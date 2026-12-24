@@ -1,0 +1,334 @@
+package content
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+// blocksOf is a stored body as readMarkdown gives it back.
+func blocksOf(t testing.TB, body json.RawMessage) []mdBlock {
+	t.Helper()
+	var stored []json.RawMessage
+	if err := json.Unmarshal(body, &stored); err != nil {
+		t.Fatal(err)
+	}
+	blocks := make([]mdBlock, len(stored))
+	for i, raw := range stored {
+		blocks[i] = markdownBlock(raw)
+		if blocks[i].kind == mdRaw {
+			var v any
+			if err := json.Unmarshal(raw, &v); err != nil {
+				t.Fatal(err)
+			}
+			blocks[i].raw, _ = json.Marshal(v)
+		}
+	}
+	return blocks
+}
+
+func checkMarkdownRoundTrip(t testing.TB, body json.RawMessage) string {
+	t.Helper()
+	markdown, err := writeMarkdown(body, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := readMarkdown([]byte(markdown), 1)
+	if err != nil {
+		t.Fatalf("read back: %v\n%s", err, markdown)
+	}
+	read.sizeImages(nil)
+	again, err := read.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, got := blocksOf(t, body), blocksOf(t, again)
+	for i := range max(len(want), len(got)) {
+		if i >= len(want) || i >= len(got) || !reflect.DeepEqual(want[i], got[i]) {
+			t.Fatalf("block %d differs\nbody:     %s\nmarkdown: %q\nread:     %s", i, body, markdown, again)
+		}
+	}
+	return markdown
+}
+
+func p(children string) string {
+	return `{"_type":"block","_key":"a","style":"normal","markDefs":[{"_type":"link","_key":"l","href":"https://example.com/a_(b)?x=1&copy;=2"}],"children":[` + children + `]}`
+}
+
+func span(text string, marks ...string) string {
+	raw, _ := json.Marshal(map[string]any{"_type": "span", "_key": "s", "text": text, "marks": append([]string{}, marks...)})
+	return string(raw)
+}
+
+func TestWriteMarkdown(t *testing.T) {
+	style := func(style, text string) string {
+		return fmt.Sprintf(`{"_type":"block","style":%q,"children":[%s]}`, style, span(text))
+	}
+	item := func(kind string, level int, text string) string {
+		return fmt.Sprintf(`{"_type":"block","style":"normal","listItem":%q,"level":%d,"children":[%s]}`, kind, level, span(text))
+	}
+	for _, tt := range []struct{ name, body, want string }{
+		{"headings", style("h2", "Two") + "," + style("h3", "Three") + "," + style("h4", "Four #"), "## Two\n\n### Three\n\n#### Four \\#\n"},
+		{"heading with a line break", style("h2", "a\nb"), "## a<br>b\n"},
+		{"marks", p(span("Plain ") + "," + span("bold", "strong") + "," + span(" and ") + "," + span("italic", "em") + "," + span(", ") + "," + span("both", "strong", "em") + "," + span(" ") + "," + span("under", "underline") + "," + span(" ") + "," + span("a`b", "code")),
+			"Plain **bold** and *italic*, ***both*** <u>under</u> ``a`b``\n"},
+		{"bold with a space at its end", p(span("bold ", "strong") + "," + span("text")), "**bold** text\n"},
+		{"bold across a link", p(span("see ", "strong") + "," + span("this", "strong", "l") + "," + span(" page", "strong")),
+			"**see [this](<https://example.com/a_(b)?x=1\\&copy;=2>) page**\n"},
+		{"bold quote behind a Hebrew letter", p(span("ב") + "," + span(`"הארץ"`, "strong") + "," + span(" היום")), "ב<strong>\"הארץ\"</strong> היום\n"},
+		{"exclamation mark before a link", p(span("Look!") + "," + span("here", "l")), "Look\\![here](<https://example.com/a_(b)?x=1\\&copy;=2>)\n"},
+		{"line break", p(span("one\ntwo")), "one\\\ntwo\n"},
+		{"quote", style("blockquote", "a\nb"), "> a\\\n> b\n"},
+		{"text like Markdown", p(span("# no\n1. no\n- no\n*no* _no_ [no](x) <b>no</b> `no` &amp; \\")),
+			"\\# no\\\n1\\. no\\\n\\- no\\\n\\*no\\* \\_no\\_ \\[no\\](x) \\<b\\>no\\</b\\> \\`no\\` \\&amp; \\\\\n"},
+		{"spaces at the ends", p(span("  a ")), "&#32; a&#32;\n"},
+		{"lists", item("bullet", 1, "a") + "," + item("bullet", 2, "b\nc") + "," + item("number", 1, "d") + "," + item("number", 1, "e") + "," + item("bullet", 2, "f"),
+			"- a\n  - b\\\n    c\n1. d\n2. e\n   - f\n"},
+		{"list item too deep", item("bullet", 1, "a") + "," + item("bullet", 3, "b"),
+			"<!-- sill:block {\"_type\":\"block\",\"style\":\"normal\",\"listItem\":\"bullet\",\"level\":1,\"children\":[{\"_key\":\"s\",\"_type\":\"span\",\"marks\":[],\"text\":\"a\"}]} -->\n\n" +
+				"<!-- sill:block {\"_type\":\"block\",\"style\":\"normal\",\"listItem\":\"bullet\",\"level\":3,\"children\":[{\"_key\":\"s\",\"_type\":\"span\",\"marks\":[],\"text\":\"b\"}]} -->\n"},
+		{"code", `{"_type":"code","language":"go","code":"a\n` + "```" + `\n"},{"_type":"codeBlock","children":[{"_type":"span","text":"x"}]}`, "````go\na\n```\n\n````\n\n```\nx\n```\n"},
+		{"image", `{"_type":"image","src":"/media/a b.jpg","alt":"A [cat]","width":3,"height":2}`, "![A \\[cat\\]](</media/a b.jpg> \"3x2\")\n"},
+		{"divider", `{"_type":"divider","_key":"d"}`, "---\n"},
+		{"unknown block", `{"_type":"video","url":"https://v.example/1","title":"--> <script>"}`,
+			`<!-- sill:block {"_type":"video","url":"https://v.example/1","title":"-\u002d\u003e \u003cscript\u003e"} -->` + "\n"},
+		{"list item with a kind", `{"_type":"block","listItem":"bullet","itemKind":"check","children":[]}`, `<!-- sill:block {"_type":"block","listItem":"bullet","itemKind":"check","children":[]} -->` + "\n"},
+		{"unsafe link stays JSON", `{"_type":"block","markDefs":[{"_type":"link","_key":"l","href":"javascript:x"}],"children":[]}`,
+			`<!-- sill:block {"_type":"block","markDefs":[{"_type":"link","_key":"l","href":"javascript:x"}],"children":[]} -->` + "\n"},
+		{"empty body", ``, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := checkMarkdownRoundTrip(t, json.RawMessage("["+tt.body+"]")); got != tt.want {
+				t.Errorf("got  %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// randomBody makes a valid body out of text that Markdown could take for formatting.
+func randomBody(rng *rand.Rand) json.RawMessage {
+	words := []string{"a", "b c", " ", "  ", "\t", "\n", "*", "**", "_", "`", "``", "~~~", "#", "# ", "-", "- ", "---", "+ ", "1. ", "12) ", "=", "===", ">", "> ", "[", "]", "[a](b)", "![x](/media/x.png)", "![", "](", "(", ")", "<b>", "</b>", "<br>", "<!--", "-->", "<", "&", "&amp;", "&#32;", ";", "\\", "\\\\", "!", "|", ":", "\"", "'", "שלום", "\"עולם\"", "\u200f", "\u00a0", "é", "漢字", "😀", "https://a.example/_b_", "x@y.z", "\r", "\u007f", "\u000b", "\u2028", "sill:block", "0", "...", "[^1]", "[x]: /y"}
+	pick := func(list ...string) string { return list[rng.IntN(len(list))] }
+	text := func() string {
+		var b strings.Builder
+		for range rng.IntN(6) {
+			b.WriteString(pick(words...))
+		}
+		return b.String()
+	}
+	textBlock := func() map[string]any {
+		defs := []any{
+			map[string]any{"_type": "link", "_key": "l1", "href": pick("/a/", "https://x.example/(a)?b=1&lt;2", "mailto:a@b.c", "tel:+123", "https://x.example/é_*")},
+			map[string]any{"_type": "link", "_key": "l2", "href": "/b"},
+		}
+		if rng.IntN(20) == 0 {
+			defs = append(defs, map[string]any{"_type": "note", "_key": "n", "text": text()})
+		}
+		var children []any
+		for range rng.IntN(6) {
+			marks := []string{}
+			for _, m := range []string{"strong", "em", "underline", "code", "l1", "l2"} {
+				if rng.IntN(4) == 0 && (m != "l2" || len(marks) == 0 || marks[len(marks)-1] != "l1") {
+					marks = append(marks, m)
+				}
+			}
+			children = append(children, map[string]any{"_type": "span", "text": text(), "marks": marks})
+		}
+		b := map[string]any{"_type": "block", "markDefs": defs, "children": children}
+		if rng.IntN(20) == 0 {
+			b["children"] = append(children, map[string]any{"_type": "global", "key": "phone"})
+		}
+		return b
+	}
+	blocks := []any{}
+	for range rng.IntN(8) {
+		var b map[string]any
+		switch rng.IntN(10) {
+		case 0:
+			b = map[string]any{"_type": "code", "code": text() + text(), "language": pick("", "go", "c++", "a b", "a`b")}
+		case 1:
+			b = map[string]any{"_type": "image", "src": pick("/media/a.png", "/media/a (1).png", "/media/<é>.png", "/media/&amp;.png"), "alt": text(), "width": 1 + rng.IntN(5000), "height": 7}
+		case 2:
+			b = map[string]any{"_type": "divider"}
+		case 3:
+			b = map[string]any{"_type": "video", "_key": "m1", "url": "https://v.example/1", "caption": text()}
+		case 4, 5, 6, 7:
+			b = textBlock()
+			b["listItem"], b["level"] = pick("bullet", "number"), 1+rng.IntN(3)
+			if rng.IntN(20) == 0 {
+				b["itemKind"] = "check"
+			}
+		default:
+			b = textBlock()
+			b["style"] = pick("normal", "normal", "blockquote", "h2", "h3", "h4", "lead")
+		}
+		blocks = append(blocks, b)
+	}
+	raw, err := json.Marshal(blocks)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+func FuzzMarkdownRoundTrip(f *testing.F) {
+	for seed := range uint64(300) {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, seed uint64) {
+		body := randomBody(rand.New(rand.NewPCG(seed, 1)))
+		checkMarkdownRoundTrip(t, body)
+	})
+}
+
+// FuzzReadMarkdown checks that any file gives a body a save accepts, without
+// an unsafe link in what was read as Markdown, and that the body survives
+// another trip.
+func FuzzReadMarkdown(f *testing.F) {
+	for _, seed := range []string{
+		"# a\n\nb *c* **d** [e](/f) `g`\n\n- h\n  1. i\n\n     j\n\n> k\n> - l\n", "[a](javascript:alert(1)) <javascript:x> [b]\n\n[b]: data:text/html,x", "<div onclick=x>\n\n<script>x</script> <b>c</b> ![d](http://x/y.png)",
+		"<!-- sill:block {\"_type\":\"divider\"} -->\n", "- ![a](/media/a.png \"1x2\") b\n\n      c\n", "a\n===\n\nb\n---\n***\n~~~x\ny", strings.Repeat("> - ", 40) + "a", "&#0; &amp; \\& \\\n a  \nb", "![](/media/a\x01b)",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, file string) {
+		if !utf8.ValidString(file) {
+			return
+		}
+		slow := time.AfterFunc(5*time.Second, func() { panic(fmt.Sprintf("still reading %q", file)) })
+		defer slow.Stop()
+		body, err := readMarkdown([]byte(file), 1)
+		if err != nil {
+			return
+		}
+		body.sizeImages(map[string]mdSize{"/media/a.png": {3, 4}})
+		for _, b := range body.blocks {
+			for _, s := range b.spans {
+				if s.href != "" && !markdownHref(s.href) {
+					t.Fatalf("kept link %q", s.href)
+				}
+			}
+		}
+		raw, err := body.JSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var blocks []map[string]any
+		if err := json.Unmarshal(raw, &blocks); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateBody(blocks); err != nil && !strings.Contains(file, "sill:block") {
+			t.Fatalf("a save refuses it: %v\n%s", err, raw)
+		} else if err == nil {
+			checkMarkdownRoundTrip(t, raw)
+		}
+	})
+}
+
+func TestReadMarkdownTakesLittleTime(t *testing.T) {
+	const size = 1 << 20
+	repeat := func(s string) string { return strings.Repeat(s, size/len(s)+1)[:size] }
+	// spread puts count copies of s in one paragraph of length bytes, and fills
+	// the file with such paragraphs.
+	spread := func(s string, count, length int) string {
+		one := strings.Repeat(s+strings.Repeat("x", max(0, length/count-len(s))), count) + "\n\n"
+		return strings.Repeat(one, size/len(one))
+	}
+	files := map[string]string{"blank lines in lists": strings.Repeat("- ", 50) + "a\n" + repeat("\n"), "tags": spread("<b>", mdMaxMarkers, size/2)}
+	for _, s := range []string{">", "> ", "- ", "1. ", "> - ", "- a\n", "[", "![", "[a](", "*a ", "*a_ ", "`", "<", "a<!--", "&", "\\", "[a]: u\n", "# ", "x", " ", "\n", "\\*", "&amp;", "a\n", "**a** ", "<b>"} {
+		files[s] = repeat(s)
+	}
+	for _, s := range []string{"[a](", "[a](<", "*a_ ", "a<!-- ", "[a]((", "a<? "} {
+		for _, length := range []int{size - 2, 1 << 14} {
+			files[fmt.Sprintf("%s in %d", s, length)] = spread(s, mdMaxMarkers/2, length)
+		}
+	}
+	for name, file := range files {
+		start := time.Now()
+		if body, err := readMarkdown([]byte(file), 1); err == nil {
+			body.sizeImages(nil)
+			if _, err := body.JSON(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if took := time.Since(start); took > 10*time.Second {
+			t.Errorf("%q took %v", name[:min(len(name), 20)], took)
+		} else if took > 500*time.Millisecond {
+			t.Logf("%q took %v", name[:min(len(name), 20)], took)
+		}
+	}
+}
+
+func TestReadFrontMatterTakesLittleTime(t *testing.T) {
+	repeat := func(s string) string { return strings.Repeat(s, MaxMarkdownFile/len(s)) }
+	numbered := func(format string) string {
+		var b strings.Builder
+		for i := 0; b.Len() < MaxMarkdownFile; i++ {
+			fmt.Fprintf(&b, format, i)
+		}
+		return b.String()
+	}
+	for name, front := range map[string]string{
+		"nested lists": "fields: " + repeat("["), "nested maps": "fields: " + repeat("{a: "), "dashes": "fields:\n  " + repeat("- "), "comments": repeat("# a\n"),
+		"keys": numbered("k%d: 1\n"), "keys of a map": "fields: {" + numbered("k%d: 1, ") + "}", "anchors": numbered("k%d: &a%[1]d 1\n"), "question marks": repeat("? "),
+		"quotes": "title: \"" + repeat("\\n"), "literal": "title: |\n" + repeat("  a\n"), "colons": repeat(": "), "tags": repeat("!a "), "bangs": repeat("!"), "indents": repeat("a:\n "), "tabs": repeat("\t"),
+		"merges": "a: &a {b: 1}\n" + repeat("<<: *a\n"), "laughs": "a: &a [x, x]\nb: &b [*a, *a]\nfields: {c: *b}\n",
+	} {
+		start := time.Now()
+		_, _, _ = readFrontMatter(front)
+		if took := time.Since(start); took > 10*time.Second {
+			t.Errorf("%s took %v", name, took)
+		} else if took > 500*time.Millisecond {
+			t.Logf("%s took %v", name, took)
+		}
+	}
+}
+
+func FuzzFrontMatter(f *testing.F) {
+	for _, seed := range []string{"a", " a ", "no", "1.0", "2026-01-01", "a: b # c", "- a", "a\nb\n", "\n---\n", "\t", "~", "\"'", "\u2028\u0085\ufeff\x7f", "*a", "&a", "!!int 1", "<<", "\r\n", "\ta\n\tb", "שלום"} {
+		f.Add(seed, seed, 1.5)
+	}
+	f.Fuzz(func(t *testing.T, title, key string, number float64) {
+		if !utf8.ValidString(title) || !utf8.ValidString(key) || math.IsNaN(number) || math.IsInf(number, 0) {
+			return
+		}
+		value := map[string]any{key: []any{title, number, true, nil, map[string]any{key: title}}, "a": title}
+		fields, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		front := frontMatter{Title: yamlText(title), Slug: "a", Lang: "en", Type: "post", Excerpt: yamlText(key), SEO: markedSEO{Title: yamlText(key), Description: yamlText(title)}}
+		if front.Fields, err = fieldsYAML(fields); err != nil {
+			t.Fatal(err)
+		}
+		file, err := markdownFile(front, "body\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		yaml, body, _, err := cutFrontMatter(string(file))
+		if err != nil || body != "\nbody\n" {
+			t.Fatalf("cut %q: %q %v", file, body, err)
+		}
+		in, notes, err := readFrontMatter(yaml)
+		if err != nil || len(notes) > 0 {
+			t.Fatalf("read %q: %v %q", file, err, notes)
+		}
+		var seo markedSEO
+		if err := json.Unmarshal(in.SEO, &seo); in.SEO != nil && err != nil {
+			t.Fatal(err)
+		}
+		if in.Title != title || *in.Excerpt != key || seo != front.SEO {
+			t.Fatalf("read %q as %q %q %q", file, in.Title, *in.Excerpt, in.SEO)
+		}
+		var got, want any
+		if json.Unmarshal(in.Fields, &got) != nil || json.Unmarshal(fields, &want) != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("fields %s read back as %s from\n%s", fields, in.Fields, file)
+		}
+	})
+}

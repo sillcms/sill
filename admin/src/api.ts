@@ -83,21 +83,32 @@ export async function whileOwnedBy(owner: PageOwner): Promise<void> {
 // tab's sign-out covers the page, the answer waits for the same user. A write
 // asked for while the page changes hands is not sent: it could only belong to
 // the page that is going away.
-export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetcher = fetch): Promise<T> {
+export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetcher = fetch, read: (res: Response) => Promise<T> = readJSON): Promise<T> {
   const owner = pageOwner.get();
-  if (!init.method || init.method === 'GET' || changesSession(path, init.method)) return request(path, init, fetcher);
+  if (!init.method || init.method === 'GET' || changesSession(path, init.method)) return request(path, init, fetcher, read);
   if (owner.changing && !changesView(path)) return never();
-  if (owner.typist === undefined) return request(path, init, fetcher);
+  if (owner.typist === undefined) return request(path, init, fetcher, read);
   try {
-    return await request(path, { ...init, headers: { 'X-CMS-User': owner.typist, ...init.headers } }, fetcher);
+    return await request(path, { ...init, headers: { 'X-CMS-User': owner.typist, ...init.headers } }, fetcher, read);
   } finally {
     await whileOwnedBy(owner);
   }
 }
 
+export type ApiFile = { file: Blob; name: string; headers: Headers };
+
+// Reads a file the API sends as an attachment, under the name it gives.
+export function apiFile(path: string, init: RequestInit = {}): Promise<ApiFile> {
+  return api(path, init, fetch, async (res) => ({
+    file: await res.blob(),
+    name: /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'download',
+    headers: res.headers,
+  }));
+}
+
 // Every request sends X-CMS-CSRF: the API refuses cookie-authenticated
 // writes without it.
-async function request<T>(path: string, init: RequestInit, fetcher: Fetcher): Promise<T> {
+async function request<T>(path: string, init: RequestInit, fetcher: Fetcher, read: (res: Response) => Promise<T>): Promise<T> {
   const res = await fetcher(`/api/v1/admin${path}`, {
     ...init,
     credentials: 'same-origin',
@@ -129,6 +140,10 @@ async function request<T>(path: string, init: RequestInit, fetcher: Fetcher): Pr
     throw new ApiError(res.status, detail, errors[0]?.field, errors, problem, retryAfter);
   }
   noteActivity();
+  return read(res);
+}
+
+async function readJSON<T>(res: Response): Promise<T> {
   // A 202 from c.SendStatus carries the status text, or no body at all, whatever
   // Content-Type it claims; a 202 with a JSON body (the two-step sign-in) decodes.
   const noBody = res.status === 202 && ['', 'Accepted'].includes((await res.clone().text()).trim());

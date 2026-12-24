@@ -245,9 +245,9 @@ test('the bulk bar offers a status change only when the user may publish a selec
   try {
     await until(() => rowBox('Summer menu') !== undefined, 'the list');
     await click(rowBox('Summer menu'));
-    expect(bar()).toBe('1 selectedClear');
+    expect(bar()).toBe('1 selectedExport selectedClear');
     await click(rowBox('Winter menu'));
-    expect(bar()).toBe('2 selectedPublishMove to trashClear');
+    expect(bar()).toBe('2 selectedPublishMove to trashExport selectedClear');
   } finally {
     await page.unmount();
   }
@@ -319,7 +319,7 @@ test('a contributor gets no bulk Publish or Move to trash, which the API refuses
   try {
     await until(() => rowBox('Winter menu') !== undefined, 'the list');
     await click(rowBox('Winter menu'));
-    expect(bar()).toBe('1 selectedClear');
+    expect(bar()).toBe('1 selectedExport selectedClear');
   } finally {
     await page.unmount();
   }

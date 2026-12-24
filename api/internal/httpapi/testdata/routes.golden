@@ -106,6 +106,7 @@ GET /api/v1/admin/entries/links 2
 GET /api/v1/admin/entries/:id 2
 GET /api/v1/admin/entries/:id/translations 2
 GET /api/v1/admin/entries/:id/releases 2
+GET /api/v1/admin/entries/:id/export 2
 GET /api/v1/admin/releases 2
 GET /api/v1/admin/releases/:id 2
 GET /api/v1/admin/releases/:id/entries/:entryId/compare 2
@@ -218,6 +219,8 @@ POST /api/v1/admin/imports/wordpress/runs/:id/retry 2
 POST /api/v1/admin/webhooks 3
 POST /api/v1/admin/entries 4
 POST /api/v1/admin/entries/bulk 2
+POST /api/v1/admin/entries/export 2
+POST /api/v1/admin/entries/import 4
 POST /api/v1/admin/entries/:id/duplicate 3
 POST /api/v1/admin/entries/:id/status 2
 POST /api/v1/admin/releases 3

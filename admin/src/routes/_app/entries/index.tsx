@@ -23,6 +23,8 @@ import {
   EntryTypeKey,
   type EntryPage,
   type EntryStatus,
+  exportEntries,
+  exportEntry,
   PAGE_SIZES,
   type PageSize,
   setStatus,
@@ -53,6 +55,7 @@ import {
   TRASH_NOTICE,
   untitledSlug,
 } from '../../../entry-list';
+import { ImportMarkdown, saveFile } from '../../../entry-markdown';
 import { fieldText, type FieldTextContext } from '../../../entry-field-text';
 import { EntryViewsMenu } from '../../../entry-views-menu';
 import {
@@ -322,6 +325,16 @@ function EntriesPage() {
     },
   });
 
+  const download = useMutation({ mutationFn: exportEntry, onSuccess: saveFile });
+  // A page has at most 100 rows, which is also the most one export takes.
+  const exportSelected = useMutation({
+    mutationFn: exportEntries,
+    onSuccess: (zip) => {
+      saveFile(zip);
+      if (zip.skipped > 0) showToast(`The zip leaves out ${entryCount(zip.skipped)} you can no longer open.`);
+    },
+  });
+
   // Runs a bulk action over the selection, 100 ids per request, keeps the
   // entries the server refused selected and names them with their reasons.
   // Returns whether every entry went through.
@@ -387,7 +400,8 @@ function EntriesPage() {
   const filtered = Boolean(filters.status || filters.author || filters.tag || filters.category || filters.q);
   const currentView: ViewConfig = { ...filters, columns };
   const shown = columns.filter((c) => c.shown);
-  const empty = <Empty type={type} canCreate={can(session.data, 'entries:create')} filtered={filtered} onClear={() => setFilter(NO_FILTERS)} />;
+  const importMarkdown = can(session.data, 'entries:create') && <ImportMarkdown editing={quickEdit !== undefined} />;
+  const empty = <Empty type={type} importMarkdown={importMarkdown} filtered={filtered} onClear={() => setFilter(NO_FILTERS)} />;
   const fieldOf = new Map(fields.map((f) => [f.key, f]));
   const labelOf = (id: string) => (isBuiltIn(id) ? COLUMN_LABELS[id] : (fieldOf.get(id)?.label ?? id));
   const context: FieldTextContext = {
@@ -405,6 +419,8 @@ function EntriesPage() {
       <div className="el-ph">
         <h1 id="el-title">{title}</h1>
         <p className="ui-num">{page ? entryCount(page.total, type) : ' '}</p>
+        <span className="el-grow" />
+        {!phone && importMarkdown}
       </div>
 
       <div className="el-bar">
@@ -423,6 +439,8 @@ function EntriesPage() {
         </div>
         <span className="el-grow" />
         <EntryViewsMenu activeId={search.view} modified={Boolean(search.modified)} current={currentView} onOpen={openView} />
+        {/* A phone hides the page header. */}
+        {phone && importMarkdown}
         {!phone && (
           <ViewMenu
             sort={filters.sort}
@@ -459,6 +477,9 @@ function EntriesPage() {
               Move to trash
             </Button>
           )}
+          <Button size="sm" disabled={bulkBusy || exportSelected.isPending} onClick={() => exportSelected.mutate(selected)}>
+            {exportSelected.isPending ? 'Exporting…' : 'Export selected'}
+          </Button>
           <Button size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])}>
             Clear
           </Button>
@@ -485,6 +506,7 @@ function EntriesPage() {
           busy={statusChange.isPending || duplicate.isPending}
           onStatus={(entry, status) => statusChange.mutate({ id: entry.id, status })}
           onDuplicate={(entry) => duplicate.mutate(entry.id)}
+          onDownload={(entry) => download.mutate(entry.id)}
           onQuickEdit={setQuickEdit}
         />
       ) : (
@@ -574,6 +596,7 @@ function EntriesPage() {
                       onQuickEdit={() => setQuickEdit(entry)}
                       onStatus={(status) => statusChange.mutate({ id: entry.id, status })}
                       onDuplicate={() => duplicate.mutate(entry.id)}
+                      onDownload={() => download.mutate(entry.id)}
                     />
                   </td>
                 </tr>
@@ -1183,6 +1206,7 @@ function RowMenu({
   onQuickEdit,
   onStatus,
   onDuplicate,
+  onDownload,
 }: {
   entry: Entry;
   canQuickEdit: boolean;
@@ -1192,6 +1216,7 @@ function RowMenu({
   onQuickEdit: () => void;
   onStatus: (status: Exclude<EntryStatus, 'scheduled'>) => void;
   onDuplicate: () => void;
+  onDownload: () => void;
 }) {
   const navigate = useNavigate();
   return (
@@ -1208,6 +1233,7 @@ function RowMenu({
       <MenuItem disabled={busy} onClick={onDuplicate}>
         Duplicate
       </MenuItem>
+      <MenuItem onClick={onDownload}>Download as Markdown</MenuItem>
       {canSetStatus && (
         <>
           <MenuSeparator />
@@ -1239,6 +1265,7 @@ function EntryCards({
   onQuickEdit,
   onStatus,
   onDuplicate,
+  onDownload,
 }: {
   rows: Entry[];
   loading: boolean;
@@ -1253,6 +1280,7 @@ function EntryCards({
   onQuickEdit: (entry: Entry) => void;
   onStatus: (entry: Entry, status: Exclude<EntryStatus, 'scheduled'>) => void;
   onDuplicate: (entry: Entry) => void;
+  onDownload: (entry: Entry) => void;
 }) {
   if (loading) {
     return (
@@ -1295,6 +1323,7 @@ function EntryCards({
               onQuickEdit={() => onQuickEdit(entry)}
               onStatus={(status) => onStatus(entry, status)}
               onDuplicate={() => onDuplicate(entry)}
+              onDownload={() => onDownload(entry)}
             />
           </span>
         </li>
@@ -1319,12 +1348,13 @@ function CardFields({ entry, fields, context }: { entry: Entry; fields: readonly
 
 function Empty({
   type,
-  canCreate,
+  importMarkdown,
   filtered,
   onClear,
 }: {
   type: ContentType | undefined;
-  canCreate: boolean;
+  // False for a person who may not create entries.
+  importMarkdown: ReactNode;
   filtered: boolean;
   onClear: () => void;
 }) {
@@ -1342,8 +1372,9 @@ function Empty({
   return (
     <div className="el-state">
       <p>
-        No {plural} yet. {canCreate ? `“New ${type?.singular ?? 'post'}” starts your first one.` : 'They show up here once someone adds one.'}
+        No {plural} yet. {importMarkdown ? `“New ${type?.singular ?? 'post'}” starts your first one.` : 'They show up here once someone adds one.'}
       </p>
+      {importMarkdown}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -86,4 +87,24 @@ func (s *Store) adminOnlyKeys(e Entry) []string {
 		}
 	}
 	return keys
+}
+
+// CheckAdminOnly refuses a value that the exporting site shows only in the
+// admin and a site with the model m would show to everyone.
+func (e ExportedEntry) CheckAdminOnly(m *model.Model) error {
+	return checkAdminOnlyFields(m, e.Type, e.Fields, e.AdminOnlyFields)
+}
+
+func checkAdminOnlyFields(m *model.Model, typ string, fields json.RawMessage, adminOnly []string) error {
+	t, _ := m.Type(typ)
+	values, err := model.ParseValues(fields)
+	if err != nil {
+		return ValidationError{Msg: "fields must be an object", Field: "fields"}
+	}
+	for _, f := range t.Fields {
+		if _, sent := values[f.Key]; sent && !f.AdminOnly && slices.Contains(adminOnly, f.Key) {
+			return ValidationError{Field: "fields." + f.Key, Msg: "fields." + f.Key + " is admin-only on the site that made the export and public on this one: mark the field AdminOnly() here, or take the value out of the file"}
+		}
+	}
+	return nil
 }
