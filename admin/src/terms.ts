@@ -1,6 +1,7 @@
 import { mutationOptions, type QueryClient, queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { ApiError, api, type Fetcher, whileOwnedBy } from './api';
+import type { ContentModel } from './content-model';
 import { entryKeys } from './entries';
 import { explainRefusal } from './entry-save';
 import { pageOwner } from './session-expiry';
@@ -12,13 +13,27 @@ export type TermDetail = components['schemas']['TermDetail'];
 export type TermInput = components['schemas']['TermInput'];
 export type TermMergeResult = components['schemas']['TermMergeResult'];
 export type TermRedirect = components['schemas']['TermRedirect'];
-export type Taxonomy = 'category' | 'tag';
+export type Taxonomy = Pick<components['schemas']['ContentTaxonomy'], 'key' | 'label' | 'singular' | 'plural' | 'nested'>;
 
-export const TAXONOMIES: readonly Taxonomy[] = ['category', 'tag'];
+const CATEGORY: Taxonomy = { key: 'category', label: 'Categories', singular: 'category', plural: 'categories', nested: true };
+const TAG: Taxonomy = { key: 'tag', label: 'Tags', singular: 'tag', plural: 'tags', nested: false };
+
+// Category and tag, which every site has and the model does not list, then the
+// taxonomies the code declares: all of them, or those that cover `type`.
+export function taxonomies(model: ContentModel | undefined, type?: string): Taxonomy[] {
+  const declared = model?.taxonomies ?? [];
+  return [CATEGORY, TAG, ...(type === undefined ? declared : declared.filter((t) => t.types.includes(type)))];
+}
+
+// The taxonomy with `key`; categories when the site has none with it.
+export function taxonomyNamed(model: ContentModel | undefined, key: string): Taxonomy {
+  return taxonomies(model).find((t) => t.key === key) ?? CATEGORY;
+}
+
 export const TERM_PAGE_SIZE = 100;
 
 export type TermListFilters = {
-  taxonomy: Taxonomy;
+  taxonomy: string;
   page: number;
   lang?: string | undefined;
   q?: string | undefined;
@@ -195,8 +210,8 @@ export function withChanges(ids: readonly string[], changes: ReadonlyMap<string,
 }
 
 // The term ids to send when the entry's terms of `taxonomy` become `ids`: its
-// terms of the other taxonomy stay.
-export function withTaxonomy(current: readonly Pick<Term, 'id' | 'taxonomy'>[], taxonomy: Taxonomy, ids: readonly string[]): string[] {
+// terms of every other taxonomy stay.
+export function withTaxonomy(current: readonly Pick<Term, 'id' | 'taxonomy'>[], taxonomy: string, ids: readonly string[]): string[] {
   return [...current.filter((t) => t.taxonomy !== taxonomy).map((t) => t.id), ...ids];
 }
 
@@ -207,7 +222,7 @@ export function withTags(current: readonly Pick<Term, 'id' | 'taxonomy'>[], tagI
 
 // The body that creates a term named `name` in `lang`, at the top level, with
 // its slug made from the name.
-export function newTermInput(taxonomy: Taxonomy, lang: string, name: string): TermInput {
+export function newTermInput(taxonomy: string, lang: string, name: string): TermInput {
   const trimmed = name.trim();
   return { taxonomy, lang, name: trimmed, slug: slugify(trimmed) };
 }
@@ -221,13 +236,13 @@ export function termNamed<T extends Pick<Term, 'name'>>(terms: readonly T[], nam
 }
 
 // What a term picker lists for the typed text `q`: up to `limit` terms the
-// entry does not have whose name contains it (categories as a tree), and the
+// entry does not have whose name contains it (as a tree when `nested`), and the
 // name to offer to create when no term of the language has that name. Terms
 // that have not loaded (undefined) give nothing, so a failed read never offers
 // to create a term that may exist.
 export function pickerOptions(
   terms: readonly AdminTerm[] | undefined,
-  taxonomy: Taxonomy,
+  nested: boolean,
   has: readonly string[],
   q: string,
   limit = 8,
@@ -235,7 +250,7 @@ export function pickerOptions(
   if (terms === undefined) return { options: [], create: undefined };
   const skip = new Set(has);
   const needle = q.trim().toLowerCase();
-  const rows = taxonomy === 'category' ? termTree(terms) : terms.map((term) => ({ term, depth: 0 }));
+  const rows = nested ? termTree(terms) : terms.map((term) => ({ term, depth: 0 }));
   const options = rows.filter((r) => !skip.has(r.term.id) && r.term.name.toLowerCase().includes(needle)).slice(0, limit);
   const create = needle !== '' && termNamed(terms, q) === undefined ? q.trim() : undefined;
   return { options, create };

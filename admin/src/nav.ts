@@ -2,7 +2,7 @@ import { type QueryClient, type QueryKey, queryOptions } from '@tanstack/react-q
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 import { can, type HasCapabilities } from './capabilities';
-import type { ContentType } from './content-model';
+import type { ContentModel, ContentType } from './content-model';
 import { publishingAccess } from './deploys';
 import { entryKeys } from './entries';
 import { settingsSections } from './settings-sections';
@@ -95,8 +95,13 @@ function typeItems(types: readonly ContentType[] | undefined, counts: ShellCount
   return [...types].sort((a, b) => place(a) - place(b)).map(item);
 }
 
+// The name of the terms screen, in the sidebar and as its title.
+export function termsLabel(model: Pick<ContentModel, 'taxonomies'> | undefined): string {
+  return model?.taxonomies?.length ? 'Taxonomies' : 'Categories and tags';
+}
+
 // Only screens that exist are listed; the boards' other items arrive with their screens.
-export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined, types?: readonly ContentType[]): NavGroup[] {
+export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined, model?: ContentModel): NavGroup[] {
   const groups: Array<{ label: string; items: Array<NavItem & { show?: boolean }> }> = [
     {
       label: 'Content',
@@ -105,7 +110,7 @@ export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined,
         { id: 'board', label: 'Board', icon: 'board', to: '/board' },
         { id: 'calendar', label: 'Calendar', icon: 'calendar', to: '/calendar' },
         { id: 'releases', label: 'Releases', icon: 'release', to: '/releases' },
-        ...typeItems(types, counts),
+        ...typeItems(model?.types, counts),
         { id: 'media', label: 'Media', icon: 'image', to: '/media', show: can(who, 'media:upload') },
       ],
     },
@@ -113,7 +118,7 @@ export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined,
       label: 'Site',
       items: [
         { id: 'menus', label: 'Menus', icon: 'menu', to: '/menus', show: can(who, 'menus:manage') },
-        { id: 'terms', label: 'Categories and tags', icon: 'tag', to: '/terms', show: can(who, 'terms:manage') },
+        { id: 'terms', label: termsLabel(model), icon: 'tag', to: '/terms', show: can(who, 'terms:manage') },
         { id: 'redirects', label: 'Redirects', icon: 'redirect', to: '/redirects', show: can(who, 'redirects:manage') },
         { id: 'translations', label: 'Translations', icon: 'lang', to: '/translations', show: can(who, 'entries:edit_any') },
       ],

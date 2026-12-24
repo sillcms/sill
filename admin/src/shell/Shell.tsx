@@ -158,7 +158,7 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
   const lang = shellLanguage(storedLang, site.data, counts.data?.lang);
   const location = useRouterState({ select: (s) => s.location });
   const model = useQuery(contentModelQuery);
-  const groups = navGroups(user, counts.data, model.data?.types);
+  const groups = navGroups(user, counts.data, model.data);
   const entryId = entryIdFromPath(location.pathname);
   // Disabled: the editor route's loader fetches the entry; this only reads it.
   const entry = useQuery({ ...entryQuery(entryId ?? ''), enabled: false });

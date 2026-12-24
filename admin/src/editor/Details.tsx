@@ -1,8 +1,8 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, ChevronDown, Folder, Image as ImageIcon, Link2, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
-import type { ContentField } from '../content-model';
+import { type ContentField, contentModelQuery } from '../content-model';
 import type { Entry } from '../entries';
 import { ApiError } from '../api';
 import {
@@ -14,6 +14,7 @@ import {
   entryTermsWritten,
   everyTermQuery,
   newTermInput,
+  taxonomies,
   type Taxonomy,
   type Term,
   pickerOptions,
@@ -28,8 +29,9 @@ import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
 import { fileName, publishDateText } from './view';
 
-// The details under the title: slug, publish date, author, categories, tags and
-// cover. On a phone they fold into one row that opens them.
+// The details under the title: slug, publish date, author, the terms of each
+// taxonomy that covers the entry's type, and cover. On a phone they fold into
+// one row that opens them.
 export function Details({
   entry,
   readOnly,
@@ -64,6 +66,7 @@ export function Details({
     entry.cover ? { url: entry.cover.url, name: fileName(entry.cover.url) } : null,
   );
   const shownCover = coverId ? cover : null;
+  const { data: model } = useQuery(contentModelQuery);
 
   return (
     <div className="ed-details" data-open={open || undefined}>
@@ -123,21 +126,17 @@ export function Details({
             )}
           </dd>
 
-          <dt>
-            <Folder size={16} aria-hidden />
-            Categories
-          </dt>
-          <dd>
-            <Terms entry={entry} taxonomy="category" canPick={canPickTags} />
-          </dd>
-
-          <dt>
-            <Tag size={16} aria-hidden />
-            Tags
-          </dt>
-          <dd>
-            <Terms entry={entry} taxonomy="tag" canPick={canPickTags} />
-          </dd>
+          {taxonomies(model, entry.type).map((t) => (
+            <Fragment key={t.key}>
+              <dt>
+                {t.nested ? <Folder size={16} aria-hidden /> : <Tag size={16} aria-hidden />}
+                {t.label}
+              </dt>
+              <dd>
+                <Terms entry={entry} taxonomy={t} canPick={canPickTags} />
+              </dd>
+            </Fragment>
+          ))}
 
           <dt>
             <ImageIcon size={16} aria-hidden />
@@ -187,18 +186,17 @@ export function Details({
   );
 }
 
-const NOUNS: Record<Taxonomy, { one: string; many: string; Many: string }> = {
-  category: { one: 'category', many: 'categories', Many: 'Categories' },
-  tag: { one: 'tag', many: 'tags', Many: 'Tags' },
-};
+// "a topic", "an area".
+function withArticle(noun: string): string {
+  return `${/^[aeiou]/i.test(noun) ? 'an' : 'a'} ${noun}`;
+}
 
-// The entry's categories or tags. They save on their own: the entry's terms
+// The entry's terms of one taxonomy. They save on their own: the entry's terms
 // are a separate resource, and every save goes through entryTermsWrite, which
-// runs one write at a time and keeps the other taxonomy's terms. Adding and
+// runs one write at a time and keeps the other taxonomies' terms. Adding and
 // creating need terms:manage; removing does not.
 function Terms({ entry, taxonomy, canPick }: { entry: Entry; taxonomy: Taxonomy; canPick: boolean }) {
   const queryClient = useQueryClient();
-  const noun = NOUNS[taxonomy];
   const terms = useQuery(entryTermsQuery(entry.id));
   const write = useMutation({
     ...entryTermsWrite(entry.id),
@@ -213,12 +211,12 @@ function Terms({ entry, taxonomy, canPick }: { entry: Entry; taxonomy: Taxonomy;
     onSettled: (_data, _error, change) =>
       'create' in change ? queryClient.invalidateQueries({ queryKey: termKeys.lists() }) : undefined,
   });
-  // Busy while either picker's write runs, so neither starts from a stale set.
+  // Busy while any picker's write runs, so none starts from a stale set.
   const busy = useIsMutating({ mutationKey: entryTermsWriteKey(entry.id) }) > 0;
 
   if (terms.isPending) return <span className="ed-muted">Loading…</span>;
-  if (terms.isError) return <span className="ed-muted">Could not load {noun.many}.</span>;
-  const mine = terms.data.filter((t) => t.taxonomy === taxonomy);
+  if (terms.isError) return <span className="ed-muted">Could not load {taxonomy.plural}.</span>;
+  const mine = terms.data.filter((t) => t.taxonomy === taxonomy.key);
   const ids = mine.map((t) => t.id);
 
   // Each write clears the last one's error, so an old failure does not stay up.
@@ -239,7 +237,7 @@ function Terms({ entry, taxonomy, canPick }: { entry: Entry; taxonomy: Taxonomy;
           {t.name}
         </Chip>
       ))}
-      {!canPick && mine.length === 0 && <span className="ed-muted">No {noun.many}</span>}
+      {!canPick && mine.length === 0 && <span className="ed-muted">No {taxonomy.plural}</span>}
       {canPick && (
         <TermPicker
           taxonomy={taxonomy}
@@ -247,12 +245,12 @@ function Terms({ entry, taxonomy, canPick }: { entry: Entry; taxonomy: Taxonomy;
           has={ids}
           disabled={busy}
           onPick={(termId) => run({ add: termId })}
-          onCreate={(name) => run({ create: newTermInput(taxonomy, entry.lang, name) })}
+          onCreate={(name) => run({ create: newTermInput(taxonomy.key, entry.lang, name) })}
         />
       )}
       {write.error && (
         <span className="ed-error" role="alert">
-          {noun.Many} not saved
+          {taxonomy.label} not saved
           {write.error instanceof ApiError && write.error.message ? `: ${write.error.message}` : '.'}
         </span>
       )}
@@ -277,11 +275,11 @@ function TermPicker({
   onPick: (termId: string) => void;
   onCreate: (name: string) => void;
 }) {
-  const noun = NOUNS[taxonomy];
-  const all = useQuery(everyTermQuery(taxonomy, lang));
+  const noun = withArticle(taxonomy.singular);
+  const all = useQuery(everyTermQuery(taxonomy.key, lang));
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const { options, create } = pickerOptions(all.data, taxonomy, has, q);
+  const { options, create } = pickerOptions(all.data, taxonomy.nested, has, q);
 
   function choose(run: () => void) {
     setOpen(false);
@@ -291,31 +289,31 @@ function TermPicker({
 
   return (
     <Popover
-      label={`Add a ${noun.one}`}
+      label={`Add ${noun}`}
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
         if (!next) setQ('');
       }}
       trigger={
-        <button type="button" className="ed-add" aria-label={`Add a ${noun.one}`} disabled={disabled}>
+        <button type="button" className="ed-add" aria-label={`Add ${noun}`} disabled={disabled}>
           <Plus size={14} aria-hidden />
-          {has.length === 0 && `Add ${noun.one}`}
+          {has.length === 0 && `Add ${taxonomy.singular}`}
         </button>
       }
     >
       <div className="ed-tag-pop">
         <input
           className="ui-inp"
-          aria-label={`Find or create a ${noun.one}`}
-          placeholder={`Find or create a ${noun.one}`}
+          aria-label={`Find or create ${noun}`}
+          placeholder={`Find or create ${noun}`}
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
         {all.isPending && <p className="ed-muted">Loading…</p>}
-        {all.isError && <LoadError what={noun.many} onRetry={() => void all.refetch()} />}
+        {all.isError && <LoadError what={taxonomy.plural} onRetry={() => void all.refetch()} />}
         {all.isSuccess && options.length === 0 && create === undefined && (
-          <p className="ed-muted">{all.data.length === 0 ? `No ${noun.many} yet. Type a name to create one.` : 'No matches.'}</p>
+          <p className="ed-muted">{all.data.length === 0 ? `No ${taxonomy.plural} yet. Type a name to create one.` : 'No matches.'}</p>
         )}
         <ul>
           {options.map(({ term, depth }) => (
