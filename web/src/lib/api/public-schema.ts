@@ -529,7 +529,6 @@ export interface components {
             /** @enum {string} */
             kind: "text" | "textarea" | "number" | "boolean" | "date" | "datetime" | "select" | "multiselect" | "url" | "email" | "media" | "reference";
             label: string;
-            help?: string;
             required: boolean;
             /** @description False when all translations of an entry share one value. */
             translatable: boolean;

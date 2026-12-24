@@ -107,9 +107,10 @@ pattern.
 
 The public API and the site show only the fields a visitor may read: a field marked `AdminOnly()` is left out of the
 public manifest, the public entry's `fields`, the rendered page, its Markdown copy, llms-full.txt and every error text.
-The public manifest is `GET /api/public/v1/content-model`, the same shape as the admin's minus the admin-only fields;
-the site reads it when it renders. When the API starts with a changed model, it publishes the whole site once: cached pages
-are purged and a static site is rebuilt, so none keeps a field that is admin-only now.
+The public manifest is `GET /api/public/v1/content-model`, the same shape as the admin's minus the admin-only fields and
+the `Help` texts, with a `model_hash` of what it shows; the site reads it when it renders. When the API starts with a changed
+model, it publishes the whole site once: cached pages are purged and a static site is rebuilt, so none keeps a field that
+is admin-only now.
 
 Public search finds the entries of a type that has `Search` on and a `URLPattern`. A result links to a page, so a type
 without pages is not searched.
@@ -172,7 +173,7 @@ Every kind also takes these:
 | Option | Meaning |
 | --- | --- |
 | `Label(text)` | Replaces the label made from the key (`starts_on` gives "Starts on") |
-| `Help(text)` | A line of guidance shown with the field |
+| `Help(text)` | A line of guidance shown with the field in the editor. The public API leaves it out |
 | `Required()` | An entry needs a value |
 | `NotTranslatable()` | All translations of an entry share one value. Without it each language has its own |
 | `Searchable()` | The value is part of entry search |

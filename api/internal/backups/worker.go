@@ -551,9 +551,10 @@ var keepAccountsSQL string
 // keptAdministrator matches the warning of keep_accounts.sql.
 var keptAdministrator = regexp.MustCompile(`kept administrator ([0-9a-f-]{36})`)
 
-// keepValidTokens fills the table revoke_tokens.sql reads. The fence already
-// refuses the writes that end a token, so none ends after this and before the
-// database is replaced.
+// keepValidTokens fills the table revoke_tokens.sql reads. The fence refuses the
+// API's writes that end a token, and keep_accounts.sql, which runs first, holds
+// off the sill command's, so none ends after this and before the database is
+// replaced.
 const keepValidTokens = `INSERT INTO pg_temp.valid_tokens
 	SELECT t.token_hash FROM api_tokens t JOIN users u ON u.id = t.user_id AND u.deactivated_at IS NULL
 		WHERE t.expires_at IS NULL OR t.expires_at > now()
@@ -612,7 +613,7 @@ func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID,
 	database := s.pool.Config().ConnConfig.Database
 	var dumpErr, sqlErr bytes.Buffer
 	sql := exec.CommandContext(ctx, "psql", "--no-psqlrc", "--quiet", "--no-password",
-		"--set=ON_ERROR_STOP=1", "--set=run="+id.String(),
+		"--set=ON_ERROR_STOP=1", "--set=VERBOSITY=terse", "--set=run="+id.String(),
 		"--set=lock_key="+strconv.FormatInt(opsLockKey, 10), "--set=lock_pid="+strconv.Itoa(int(lock.pid)), "--dbname="+database)
 	sql.Env = append(pgEnv(s.pool, database), "PGOPTIONS=-c lock_timeout=60s", "PGAPPNAME="+session)
 	sql.Stderr = &sqlErr
@@ -627,7 +628,7 @@ func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID,
 	dump := exec.CommandContext(ctx, "pg_restore", "--file=-", "--single-transaction", "--clean", "--if-exists",
 		"--no-owner", "--no-privileges", "--use-list="+listPath, path)
 	dump.Stdout, dump.Stderr = in, &dumpErr
-	_, err = io.WriteString(in, holdRun+revokeTokensSQL+keepValidTokens+keepAccountsSQL)
+	_, err = io.WriteString(in, holdRun+keepAccountsSQL+revokeTokensSQL+keepValidTokens)
 	if err == nil {
 		// pg_restore writes the COMMIT last. If it stops before that, psql's end
 		// rolls everything back.

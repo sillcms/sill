@@ -142,3 +142,36 @@ func TestDeployHookAPI(t *testing.T) {
 		t.Fatalf("POST disabled netlify/run = %d %s, want 409", status, raw)
 	}
 }
+
+func TestDeployHooksNameOnlyWhatTheCallerMaySee(t *testing.T) {
+	app, pool, admin, _ := deployHookTestApp(t, []deploy.HookConfig{{Name: "netlify", URL: "https://api.netlify.com/build_hooks/abc1234"}})
+	authStore := auth.NewStore(pool)
+	person, _ := deployRetryToken(t, authStore, auth.RoleEditor, nil)
+	_, narrow := deployRetryToken(t, authStore, auth.RoleAdministrator, []string{string(auth.CapDeploysManage)})
+	if _, err := pool.Exec(t.Context(), `INSERT INTO deploys (status, kind, summary, hook_name, actor_id, finished_at)
+		VALUES ('succeeded', 'hook', 'Published ''Secret plan''', 'netlify', $1, now())`, person); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, token string
+		sees        bool
+	}{{"administrator", admin, true}, {"token with deploys:manage only", narrow, false}} {
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploy-hooks", tc.token, nil)
+		if status != fiber.StatusOK {
+			t.Fatalf("%s: GET = %d %s", tc.name, status, raw)
+		}
+		hooks := decodeData[[]deploy.Hook](t, raw)
+		status, raw = apiRequest(t, app, http.MethodPatch, "/api/v1/admin/deploy-hooks/netlify", tc.token, map[string]any{"enabled": true})
+		if status != fiber.StatusOK {
+			t.Fatalf("%s: PATCH = %d %s", tc.name, status, raw)
+		}
+		for route, hook := range map[string]deploy.Hook{"GET": hooks[0], "PATCH": decodeData[deploy.Hook](t, raw)} {
+			if hook.LastRun == nil || hook.LastRun.HookName != "netlify" {
+				t.Fatalf("%s: %s last run = %+v, want the hook's run", tc.name, route, hook.LastRun)
+			}
+			if entry, actor := hook.LastRun.Summary != "", hook.LastRun.Actor != nil; entry != tc.sees || actor != tc.sees {
+				t.Errorf("%s: %s names the entry = %v and the person = %v, want %v", tc.name, route, entry, actor, tc.sees)
+			}
+		}
+	}
+}
