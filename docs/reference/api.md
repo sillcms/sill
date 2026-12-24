@@ -499,13 +499,16 @@ Create, update, autosave, the MCP entry tools and `sill entries import` take `fi
   more digits than a float64 holds exactly is refused.
 - A field that is not translatable has one value for the whole translation group. Send a new value to the
   default-language entry, or to the group's oldest entry when there is none; sent to another translation it is a `422`. So is
-  a new translation that sends another value than its source has, `null` included.
+  a new translation that sends another value than its source has, `null` included. An entry in the trash has the shared
+  values too, but takes a new one only when no other entry of its type in the group is outside the trash. A status, language
+  or type change that makes an entry the one to change copies its values under the same rules as a save, or is a `422`.
   While that entry is not live, a change that would show on a live or scheduled translation needs the right to publish that
   translation, and is refused when the site requires approval. It is also refused when it would take a translation or its
   working draft over the size limit below. A working draft that changed such a field and has since become a translation of
   another entry is refused (`422`) instead of losing the change: send the source's value, or set the draft's value on the
   source. A release is refused (`409`, naming the entry and the field) when a pin would go live with another value than it
-  holds, also when the release itself changes the source.
+  holds, also when the release itself changes the source. Its custom fields are checked as the whole release leaves them, so
+  the order of its entries does not matter.
 - All values together may take 256 KiB of JSON, counted like an entry's `body`; more is a `422` on `fields`.
 - Setting a published entry to `scheduled` checks its working draft the same way and answers `422` when it could not be
   published. Setting it to `draft`, `private` or `trash` is not refused for a custom field: the entry keeps the values it had

@@ -1425,3 +1425,167 @@ func TestTranslationAlignmentReadsFieldsAsTheSourcesType(t *testing.T) {
 		t.Error("fields_changed = false after the source's draft became an event with a venue, want true")
 	}
 }
+
+// The recorded source and the one of today are each read as the type they had.
+func TestTranslationAlignmentReadsTheRecordedFieldsAsTheirOwnType(t *testing.T) {
+	f := newFieldsFixture(t)
+	f.german(t)
+	source := f.publish(t, f.create(t, event("source", "en", `{"venue":"Hall"}`)))
+	german := event("quelle", "de", `{"venue":"Halle"}`)
+	german.TranslationGroup = &source.TranslationGroup
+	translation := f.create(t, german)
+	f.save(t, source.ID, validInput("source", "en"))
+	a, err := f.TranslationAlignment(t.Context(), translation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.FieldsChanged {
+		t.Error("fields_changed = false after the source's draft lost its venue with its type, want true")
+	}
+}
+
+func withGroup(in content.Input, of content.Entry) content.Input {
+	in.TranslationGroup = &of.TranslationGroup
+	return in
+}
+
+// Every way an entry becomes the source of its group leaves the whole group
+// with one shared value, entries in the trash included.
+func TestNewSourceHasTheSharedFieldsOfItsGroup(t *testing.T) {
+	setup := func(t *testing.T) fieldsFixture {
+		t.Helper()
+		f := newFieldsFixture(t)
+		f.german(t)
+		if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	join := func(t *testing.T, f fieldsFixture, to content.Entry, slug, lang, startsOn string) content.Entry {
+		t.Helper()
+		return f.create(t, withGroup(event(slug, lang, `{"venue":"Halle","starts_on":"`+startsOn+`"}`), to))
+	}
+	status := func(t *testing.T, f fieldsFixture, e content.Entry, status string) content.Entry {
+		t.Helper()
+		e, err := f.SetStatusAs(t.Context(), e.ID, status, nil, f.editor)
+		if err != nil {
+			t.Fatalf("status %s: %v", status, err)
+		}
+		return e
+	}
+	wantShared := func(t *testing.T, f fieldsFixture, group uuid.UUID, want string) {
+		t.Helper()
+		rows, err := f.pool.Query(t.Context(), `SELECT lang, coalesce(fields ->> 'starts_on', '') FROM entries WHERE translation_group = $1 AND type = 'event'`, group)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var lang, got string
+			if err := rows.Scan(&lang, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("%s starts_on = %q, want %q", lang, got, want)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const first, second, third = "2027-01-31", "2027-02-28", "2027-03-31"
+	source := func(t *testing.T, f fieldsFixture) content.Entry {
+		t.Helper()
+		return f.create(t, event("source", "en", `{"venue":"Hall","starts_on":"`+first+`"}`))
+	}
+
+	t.Run("restored from the trash", func(t *testing.T) {
+		f := setup(t)
+		english := status(t, f, source(t, f), "trash")
+		german := f.publish(t, join(t, f, english, "quelle", "de", second))
+		status(t, f, english, "draft")
+		wantShared(t, f, english.TranslationGroup, second)
+		f.publish(t, english)
+		wantShared(t, f, german.TranslationGroup, second)
+		f.save(t, english.ID, event("source", "en", `{"starts_on":"`+third+`"}`))
+		draft, err := f.GetForEdit(t.Context(), english.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.PublishDraft(t.Context(), draft.ID, draft.Version, f.editor); err != nil {
+			t.Fatal(err)
+		}
+		wantShared(t, f, german.TranslationGroup, third)
+	})
+	// The values can differ when the field was translatable before.
+	t.Run("restored with a value of its own", func(t *testing.T) {
+		f := setup(t)
+		english := source(t, f)
+		german := join(t, f, english, "quelle", "de", first)
+		status(t, f, english, "trash")
+		if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET fields = fields || '{"starts_on":"2027-02-28"}', status = 'published' WHERE id = $1`, german.ID); err != nil {
+			t.Fatal(err)
+		}
+		f.requireApproval(t, true)
+		_, err := f.SetStatusAs(t.Context(), english.ID, "draft", nil, f.editor)
+		wantRefused(t, "restore over a live translation", err, "fields.starts_on", "the site requires approval")
+		f.requireApproval(t, false)
+		status(t, f, english, "draft")
+		wantShared(t, f, english.TranslationGroup, first)
+	})
+	for name, leave := range map[string]func(t *testing.T, f fieldsFixture, e content.Entry){
+		"the source is trashed": func(t *testing.T, f fieldsFixture, e content.Entry) { status(t, f, e, "trash") },
+		"the source is deleted": func(t *testing.T, f fieldsFixture, e content.Entry) {
+			if err := f.Delete(t.Context(), e.ID, f.editor); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the source changes language": func(t *testing.T, f fieldsFixture, e content.Entry) { f.save(t, e.ID, event("source", "fr", "")) },
+		"the source changes type":     func(t *testing.T, f fieldsFixture, e content.Entry) { f.save(t, e.ID, validInput("source", "en")) },
+		"the default language changes": func(t *testing.T, f fieldsFixture, _ content.Entry) {
+			makeDefault := func(ctx context.Context, code string) {
+				if _, err := f.pool.Exec(ctx, `UPDATE languages SET is_default = false, url_prefix = code WHERE is_default`); err != nil {
+					t.Error(err)
+				}
+				if _, err := f.pool.Exec(ctx, `UPDATE languages SET is_default = true, url_prefix = '' WHERE code = $1`, code); err != nil {
+					t.Error(err)
+				}
+			}
+			t.Cleanup(func() { makeDefault(context.Background(), "en") })
+			makeDefault(t.Context(), "de")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			// The German entry is older, so it is next in line in any language.
+			german := f.create(t, event("quelle", "de", `{"venue":"Halle","starts_on":"`+first+`"}`))
+			english := join(t, f, german, "source", "en", first)
+			f.save(t, english.ID, event("source", "en", `{"starts_on":"`+second+`"}`))
+			leave(t, f, english)
+			wantShared(t, f, german.TranslationGroup, second)
+			f.save(t, german.ID, event("quelle", "de", `{"starts_on":"`+third+`"}`))
+			wantShared(t, f, german.TranslationGroup, third)
+		})
+	}
+	// The person has no fields before or after, so its stored values do not change.
+	for _, tc := range []struct{ german, want string }{{"draft", first}, {"trash", ""}} {
+		t.Run("an entry changes to the type of one in "+tc.german, func(t *testing.T) {
+			f := newFieldsFixture(t).declaring(t, model.Date("starts_on").NotTranslatable())
+			f.german(t)
+			english := f.create(t, content.Input{Type: "person", Slug: "source", Lang: "en", Title: "Ada"})
+			german := f.create(t, withGroup(event("quelle", "de", `{"starts_on":"`+first+`"}`), english))
+			status(t, f, german, tc.german)
+			f.save(t, english.ID, event("source", "en", ""))
+			wantShared(t, f, german.TranslationGroup, tc.want)
+		})
+	}
+	// Trashing the source must not put the value only its draft has on the site.
+	t.Run("the source is trashed with a draft", func(t *testing.T) {
+		f := setup(t)
+		english := f.publish(t, source(t, f))
+		german := f.publish(t, join(t, f, english, "quelle", "de", first))
+		f.save(t, english.ID, event("source", "en", `{"starts_on":"`+second+`"}`))
+		status(t, f, english, "trash")
+		wantShared(t, f, german.TranslationGroup, first)
+	})
+}

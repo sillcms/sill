@@ -918,8 +918,7 @@ func TestReleaseKeepsSharedEditWhenTheSourceChanges(t *testing.T) {
 	}
 }
 
-// The pins are applied one by one, and a link has to hold once all of them are,
-// whichever comes first.
+// A link has to hold once the whole release is live, whichever pin comes first.
 func TestReleaseChecksLinksAgainstItsOwnTypeChanges(t *testing.T) {
 	for _, targetFirst := range []bool{true, false} {
 		t.Run(fmt.Sprintf("target first %t", targetFirst), func(t *testing.T) {
@@ -981,7 +980,7 @@ func TestReleaseChecksLinksAgainstItsOwnTypeChanges(t *testing.T) {
 }
 
 // Two pins can hold one unique value once their working drafts have moved on.
-// Whichever is applied second sees the first, so no order lets both go live.
+// Only one of them can go live.
 func TestReleaseRefusesOneUniqueValueInTwoPins(t *testing.T) {
 	f := newReleaseFixture(t)
 	m, err := model.New(model.Type{Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "box",
@@ -1149,17 +1148,24 @@ func TestReleaseComparesSharedFieldsWithWhatItWrites(t *testing.T) {
 	})
 	t.Run("the pins agree", func(t *testing.T) {
 		f := setup(t, false, true)
+		events := entryEvents{}
+		f.content.WithEntryEvents(events)
 		if _, err := f.store.Publish(t.Context(), f.release.ID, nil, f.editor); err != nil {
 			t.Fatal(err)
 		}
 		wantLive(t, f, f.english.ID, "New", "B")
 		wantLive(t, f, f.german.ID, "Neu", "B")
+		for _, id := range []uuid.UUID{f.english.ID, f.german.ID} {
+			if got := events[id]; len(got) != 1 || !strings.Contains(string(got[0].StoredFields()), `"B"`) {
+				t.Errorf("entry %s has %d events, want one with room B", id, len(got))
+			}
+		}
 	})
 }
 
-// While the pins are applied, the first of two translations that change type is
-// the only one of the new type and so the source of its shared fields. That
-// must not decide whether the release goes through.
+// Neither of two translations that change type has the new one before the
+// release. The default language is the source of the shared fields all the same,
+// and the pin that is refused is the other one.
 func TestReleaseOfTwoTypeChangesDoesNotDependOnTheOrder(t *testing.T) {
 	for _, tc := range []struct {
 		order        [2]string
@@ -1211,6 +1217,10 @@ func TestReleaseOfTwoTypeChangesDoesNotDependOnTheOrder(t *testing.T) {
 			_, err = f.store.Publish(t.Context(), release.ID, nil, f.editor)
 			if got := fmt.Sprint(err); tc.want == "" && err != nil || !strings.Contains(got, tc.want) {
 				t.Errorf("publish = %s, want %q", got, tc.want)
+			}
+			var conflict content.PublishConflictError
+			if errors.As(err, &conflict) && (len(conflict.Blockers) != 1 || conflict.Blockers[0].EntryID != live["de"]) {
+				t.Errorf("refused = %+v, want the German entry %s", conflict.Blockers, live["de"])
 			}
 		})
 	}

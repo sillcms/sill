@@ -652,6 +652,9 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return Entry{}, err
 		}
+		if err := lockGroupTx(ctx, tx, group); err != nil {
+			return Entry{}, err
+		}
 		if err := checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
 		}
@@ -686,6 +689,14 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		}
 		if in.TranslationGroup != nil {
 			if err := recordSourceRevisionTx(ctx, tx, e.ID); err != nil {
+				return e, err
+			}
+			// A new source keeps the entries in the trash like itself.
+			result := writeResult{change: publishChange(e, e, false, author)}
+			if err := s.shareFieldsTx(ctx, tx, e, author, &result); err != nil {
+				return e, err
+			}
+			if err := s.queueTx(ctx, tx, result); err != nil {
 				return e, err
 			}
 		}
@@ -981,19 +992,33 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 	if err != nil {
 		return Entry{}, err
 	}
+	e := result.entry
+	// Any of these can make the entry the source of its group's shared fields.
+	if !deleted && (before.Status == "trash" || before.Type != e.Type || before.Lang != e.Lang || !fieldsEqual(before.fields, e.fields)) {
+		if err := s.shareFieldsTx(ctx, tx, e, editor, &result); err != nil {
+			return Entry{}, err
+		}
+	}
+	return s.show(e), s.queueTx(ctx, tx, result)
+}
+
+// queueTx queues the deploy and the webhooks for what a write changed on the
+// public site.
+func (s *Store) queueTx(ctx context.Context, tx pgx.Tx, result writeResult) error {
 	if len(result.tags) > 0 {
 		if err := s.notify.PublicContentChangedTx(ctx, tx, result.tags, result.change); err != nil {
-			return Entry{}, fmt.Errorf("queue publish: %w", err)
+			return fmt.Errorf("queue publish: %w", err)
 		}
 	}
-	if s.events != nil {
-		for _, ev := range result.events {
-			if err := s.events.EntryEventTx(ctx, tx, ev.name, ev.entry); err != nil {
-				return Entry{}, fmt.Errorf("queue webhooks: %w", err)
-			}
+	if s.events == nil {
+		return nil
+	}
+	for _, ev := range result.events {
+		if err := s.events.EntryEventTx(ctx, tx, ev.name, ev.entry); err != nil {
+			return fmt.Errorf("queue webhooks: %w", err)
 		}
 	}
-	return s.show(result.entry), nil
+	return nil
 }
 
 type writeResult struct {
@@ -1010,8 +1035,9 @@ type entryEvent struct {
 }
 
 // writeLockedResultTx runs a locked entry write and returns the public effect
-// it has, without queueing the deploy or webhook. Batching several entries in
-// one publish uses the same write rules and queues one deploy for them all.
+// it has, without queueing the deploy or webhook or sharing fields with the
+// entry's translations. Batching several entries in one publish uses the same
+// write rules and queues one deploy for them all.
 func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry, editor *auth.User, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (writeResult, error) {
 	id := before.ID
@@ -1054,12 +1080,6 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 			return writeResult{}, fmt.Errorf("record entry redirect: %w", err)
 		}
 	}
-	var shared []Entry
-	if !deleted && !fieldsEqual(before.fields, e.fields) {
-		if shared, err = s.shareFieldsTx(ctx, tx, e, editor); err != nil {
-			return writeResult{}, err
-		}
-	}
 	var tags []string
 	if before.Status == "published" || e.Status == "published" {
 		if !deleted {
@@ -1086,20 +1106,10 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 	if err := publishEntryChangedTx(ctx, tx, emit, editor); err != nil {
 		return writeResult{}, err
 	}
-	result := writeResult{entry: e, change: publishChange(before, e, deleted, editor)}
+	result := writeResult{entry: e, tags: tags, change: publishChange(before, e, deleted, editor)}
 	if name := EntryEventFor(before, e, deleted); name != "" {
 		result.events = append(result.events, entryEvent{name: name, entry: e})
 	}
-	for _, t := range shared {
-		sharedTags, err := entryTermTagsTx(ctx, tx, t.ID)
-		if err != nil {
-			return writeResult{}, err
-		}
-		tags = append(tags, "entry:"+t.ID.String(), "group:"+t.TranslationGroup.String(), "list:"+t.Type+":"+t.Lang)
-		tags = append(tags, sharedTags...)
-		result.events = append(result.events, entryEvent{name: EventUpdated, entry: t})
-	}
-	result.tags = tags
 	return result, nil
 }
 
