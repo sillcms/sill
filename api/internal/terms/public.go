@@ -44,6 +44,14 @@ type PublicCursor struct {
 	ID       uuid.UUID
 }
 
+// HasPublicCursor reports whether cursor is the position of a term.
+func (s *Store) HasPublicCursor(ctx context.Context, cursor PublicCursor) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM terms WHERE id = $1 AND taxonomy = $2 AND name = $3)`,
+		cursor.ID, cursor.Taxonomy, cursor.Name).Scan(&ok)
+	return ok, err
+}
+
 // ListPublicKeyset returns one page of terms in one language with counts of
 // published entries with pages, ordered by taxonomy, name and id, and whether
 // another page follows it.

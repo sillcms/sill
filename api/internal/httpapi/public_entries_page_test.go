@@ -2,10 +2,15 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -80,5 +85,73 @@ func TestPublicEntriesPageUsesCursorAndCounts(t *testing.T) {
 	}
 	if _, ok := unpaged["counts"]; !ok {
 		t.Fatalf("unpaged response lacks counts: %s", raw)
+	}
+}
+
+// Anyone can make up cursors without end, so only a page for one that Sill gave
+// out may be stored.
+func TestMadeUpCursorIsNotCacheable(t *testing.T) {
+	app, pool := testApp(t)
+	testdb.Reset(t, pool)
+	lang := publicAPILanguage(t, pool)
+	var termID uuid.UUID
+	for i := range 2 {
+		termID = uuid.New()
+		if _, err := pool.Exec(t.Context(), `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group)
+			VALUES ($1, 'tag', $2, $3, $3, $1)`, termID, lang, fmt.Sprintf("term-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := time.Date(2026, 3, 1, 0, 0, 0, 123456000, time.UTC)
+	for i := range 3 {
+		published := base.Add(time.Duration(-i) * time.Second)
+		id, _ := insertPublicAPIEntry(t, pool, lang, fmt.Sprintf("cursor-%d", i), "published", &published, nil, "", "")
+		if _, err := pool.Exec(t.Context(), `INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $2)`, id, termID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(path string) (header, next string) {
+		t.Helper()
+		res, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var body struct {
+			Next string `json:"next_cursor"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&body); err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %d, %v", path, res.StatusCode, err)
+		}
+		return res.Header.Get(fiber.HeaderCacheControl), body.Next
+	}
+	encode := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	entryMadeUp := func(real string) []string {
+		at, id, _ := strings.Cut(real, "|")
+		return []string{at + "|" + uuid.NewString(), "2026-02-01T00:00:00Z|" + id, strings.Replace(at, "Z", "000Z", 1) + "|" + id, at + "|" + strings.ToUpper(id)}
+	}
+	for path, madeUp := range map[string]func(string) []string{
+		"/api/public/v1/entries?type=post&limit=1&lang=" + lang:        entryMadeUp,
+		"/api/public/v1/terms/tag/" + lang + "/term-1/entries?limit=1": entryMadeUp,
+		"/api/public/v1/terms?taxonomy=tag&limit=1&lang=" + lang: func(real string) []string {
+			return []string{strings.Replace(real, "term-0", "term-00", 1), " " + real, strings.Replace(real, "tag", "category", 1)}
+		},
+	} {
+		header, next := get(path)
+		if next == "" || strings.Contains(header, "no-store") {
+			t.Fatalf("GET %s: next_cursor %q, Cache-Control %q", path, next, header)
+		}
+		if header, _ := get(path + "&cursor=" + next); strings.Contains(header, "no-store") {
+			t.Errorf("GET %s with its own next_cursor: Cache-Control %q, want it storable", path, header)
+		}
+		real, err := base64.RawURLEncoding.DecodeString(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, cursor := range madeUp(string(real)) {
+			if header, _ := get(path + "&cursor=" + encode(cursor)); !strings.Contains(header, "no-store") {
+				t.Errorf("GET %s with cursor %q: Cache-Control %q, want no-store", path, cursor, header)
+			}
+		}
 	}
 }

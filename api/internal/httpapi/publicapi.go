@@ -136,6 +136,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, lang) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
 		}
+		if cursor != nil {
+			if err := storeKnownCursor(c, encodeCursor(*cursor), func() (bool, error) { return d.Store.HasPublishedCursor(c.Context(), *cursor) }); err != nil {
+				return err
+			}
+		}
 		typ := publicapi.Query(c, publicapi.QueryType)
 		if typ != "" {
 			if _, ok := publicContentModel(d).Type(typ); !ok {
@@ -274,6 +279,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
+		if cursor != nil {
+			if err := storeKnownCursor(c, encodeTermCursor(*cursor), func() (bool, error) { return d.Terms.HasPublicCursor(c.Context(), *cursor) }); err != nil {
+				return err
+			}
+		}
 		list, more, err := d.Terms.ListPublicKeyset(c.Context(), publicapi.Query(c, publicapi.QueryTaxonomy), lang, limit, cursor)
 		if err != nil {
 			return err
@@ -299,6 +309,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), c.Params("slug"))
 		if err != nil {
 			return err
+		}
+		if cursor != nil {
+			if err := storeKnownCursor(c, encodeCursor(*cursor), func() (bool, error) { return d.Store.HasPublishedCursor(c.Context(), *cursor) }); err != nil {
+				return err
+			}
 		}
 		entries, more, err := d.Terms.ListEntriesKeyset(c.Context(), term.ID, limit, cursor)
 		if err != nil {
@@ -430,9 +445,26 @@ func nextCursor(entries []content.Entry, more bool) *string {
 	if last.PublishedAt == nil {
 		return nil
 	}
-	raw := last.PublishedAt.UTC().Format(time.RFC3339Nano) + "|" + last.ID.String()
-	encoded := base64.RawURLEncoding.EncodeToString([]byte(raw))
+	encoded := encodeCursor(content.PublishedCursor{PublishedAt: *last.PublishedAt, ID: last.ID})
 	return &encoded
+}
+
+func encodeCursor(cursor content.PublishedCursor) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(cursor.PublishedAt.UTC().Format(time.RFC3339Nano) + "|" + cursor.ID.String()))
+}
+
+// storeKnownCursor keeps a page out of shared caches unless its cursor is
+// written the way a page gives it out, as encoded, and exists says the item it
+// points at is still there. Made-up cursors are unbounded, and each would be
+// stored under a key of its own.
+func storeKnownCursor(c fiber.Ctx, encoded string, exists func() (bool, error)) error {
+	if publicapi.Query(c, publicapi.QueryCursor) == encoded {
+		if known, err := exists(); err != nil || known {
+			return err
+		}
+	}
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	return nil
 }
 
 func publicTermCursor(raw string) (*terms.PublicCursor, error) {
@@ -455,12 +487,13 @@ func nextTermCursor(list []terms.CountedTerm, more bool) *string {
 		return nil
 	}
 	last := list[len(list)-1]
-	raw, err := json.Marshal(terms.PublicCursor{Taxonomy: last.Taxonomy, Name: last.Name, ID: last.ID})
-	if err != nil {
-		return nil
-	}
-	encoded := base64.RawURLEncoding.EncodeToString(raw)
+	encoded := encodeTermCursor(terms.PublicCursor{Taxonomy: last.Taxonomy, Name: last.Name, ID: last.ID})
 	return &encoded
+}
+
+func encodeTermCursor(cursor terms.PublicCursor) string {
+	raw, _ := json.Marshal(cursor) // two strings and a UUID always encode
+	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
 func activeLanguage(langs []content.Language, code string) bool {
