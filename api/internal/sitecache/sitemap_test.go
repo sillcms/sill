@@ -54,6 +54,8 @@ func TestEveryChangeOfTheSitemapRefreshesTheStoredCopy(t *testing.T) {
 	notifier := &testdb.Notifier{}
 	entries := content.NewStore(pool, notifier)
 	langs := languages.NewStore(pool, notifier)
+	// Tests of other packages leave the language in the shared test database.
+	testdb.RemoveLanguages(t, pool, "de")
 	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "de") })
 	if _, err := langs.Create(ctx, languages.Input{Code: "de", Name: "Deutsch"}); err != nil {
 		t.Fatal(err)
