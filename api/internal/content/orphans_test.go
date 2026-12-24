@@ -1,11 +1,19 @@
 package content_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"gocms/api/internal/content"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/model"
+	"gocms/api/internal/releases"
 	"gocms/api/internal/testdb"
 )
 
@@ -59,7 +67,7 @@ func TestOrphanedFields(t *testing.T) {
 	if got, err := before.OrphanedFields(t.Context()); err != nil || len(got) != 0 {
 		t.Errorf("orphans while both fields are declared = %+v, %v, want none", got, err)
 	}
-	want := content.OrphanedField{Type: "event", Key: "memo", Entries: 1}
+	want := content.OrphanedField{Type: "event", Key: "memo", Entries: 1, Values: 2}
 	got, err := after.OrphanedFields(t.Context())
 	if err != nil || len(got) != 1 || got[0] != want {
 		t.Fatalf("orphans = %+v, %v, want %+v; the renamed venue is not one", got, err, want)
@@ -88,5 +96,94 @@ func TestPruneClearsSearchText(t *testing.T) {
 	}
 	if text != "" {
 		t.Errorf("search text after pruning = %q, want none", text)
+	}
+}
+
+func TestPruneWorksInBatches(t *testing.T) {
+	f := newFieldsFixture(t)
+	const published = 101
+	items := []content.ImportEntry{{Input: event("draft", "en", `{"venue":"Hall","memo":"x"}`), Status: "draft"}}
+	for i := range published {
+		items = append(items, content.ImportEntry{Input: event(fmt.Sprintf("live-%d", i), "en", `{"venue":"Hall","memo":"x"}`), Status: "published"})
+	}
+	if _, err := f.declaring(t, model.Text("venue"), model.Text("memo")).ImportEntries(t.Context(), items); err != nil {
+		t.Fatal(err)
+	}
+	f.notify.Reset()
+	m, err := model.New(model.Type{Key: "event", Label: "Events", Singular: "event", Plural: "events", Icon: "box", ListColumns: []string{"title"},
+		Fields: []model.Field{model.Text("place").Was("venue")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	store := content.NewStore(f.pool, deploy.NotifierFunc(func(ctx context.Context, tx pgx.Tx, tags []string) error {
+		if calls++; calls == 2 {
+			return errors.New("the queue is down")
+		}
+		return f.notify.PublicContentChangedTx(ctx, tx, tags)
+	})).WithModel(m)
+	left := func() (memos, venues int) {
+		t.Helper()
+		if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE fields ? 'memo'), count(*) FILTER (WHERE fields ? 'venue') FROM entries`).Scan(&memos, &venues); err != nil {
+			t.Fatal(err)
+		}
+		return memos, venues
+	}
+
+	if _, err := store.PruneOrphanedFields(t.Context()); err == nil {
+		t.Error("prune with a failing notifier = nil, want its error")
+	}
+	if memos, _ := left(); memos != 2 {
+		t.Errorf("memos after the second batch failed = %d, want its 2 kept and the first 100 gone", memos)
+	}
+	if _, err := store.PruneOrphanedFields(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if memos, venues := left(); memos != 0 || venues != len(items) {
+		t.Errorf("after pruning again %d memos and %d venues are left, want 0 and %d: place was venue", memos, venues, len(items))
+	}
+
+	rows, err := f.pool.Query(t.Context(), `SELECT 'entry:' || id FROM entries WHERE status = 'published' ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(slices.Values(f.notify.Tags())); !slices.Equal(got, want) {
+		t.Errorf("notified %d tags, want each of the %d published entries once and not the draft", len(got), published)
+	}
+}
+
+func TestPruneKeepsRevisionsAndPins(t *testing.T) {
+	f := newFieldsFixture(t)
+	before := f.declaring(t, model.Text("venue"), model.Text("memo"))
+	e := before.create(t, event("kept", "en", `{"memo":"x"}`))
+	pins := releases.NewStore(f.pool, before.Store)
+	release, err := pins.Create(t.Context(), "Kept", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := pins.AddEntry(t.Context(), release.ID, e.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	before.save(t, e.ID, event("kept", "en", `{"venue":"Hall"}`))
+
+	if _, err := f.declaring(t, model.Text("venue")).PruneOrphanedFields(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	wantFields(t, "stored fields after pruning", f.stored(t, "kept"), `{"venue":"Hall"}`)
+	for table, query := range map[string]string{
+		"revisions": `SELECT count(*) FROM entry_revisions WHERE entry_id = $1 AND fields ->> 'memo' = 'x'`,
+		"pins":      `SELECT count(*) FROM release_entries WHERE entry_id = $1 AND fields ->> 'memo' = 'x'`,
+	} {
+		var n int
+		if err := f.pool.QueryRow(t.Context(), query, e.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			t.Errorf("%s with the memo after pruning = 0, want it kept", table)
+		}
 	}
 }

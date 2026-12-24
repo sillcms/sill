@@ -32,8 +32,8 @@ func TestModelLockAndCheck(t *testing.T) {
 
 	added := eventModel(t, model.Text("venue"), model.Text("memo"))
 	stdout.Reset()
-	if err := checkLock(added, path, &stdout, &stderr); err != nil || !strings.Contains(stdout.String(), "out of date") {
-		t.Errorf("check after adding a field = %v, %q, want a pass that asks for a new lock", err, stdout.String())
+	if err := checkLock(added, path, &stdout, &stderr); err != nil || !strings.Contains(stdout.String(), "out of date") || !strings.Contains(stdout.String(), `field "memo" is new`) {
+		t.Errorf("check after adding a field = %v, %q, want a pass that names it and asks for a new lock", err, stdout.String())
 	}
 
 	removed := eventModel(t)
@@ -93,8 +93,8 @@ func TestModelPrune(t *testing.T) {
 		says, stored string
 	}{
 		{[]string{"model", "orphans"}, "event  venue  1", `{"venue": "Hall"}`},
-		{[]string{"model", "prune"}, "nothing was removed", `{"venue": "Hall"}`},
-		{[]string{"model", "prune", "--yes"}, "removed these values", `{}`},
+		{[]string{"model", "prune"}, "nothing was removed; values `sill model prune --yes` would remove for good: 1\n", `{"venue": "Hall"}`},
+		{[]string{"model", "prune", "--yes"}, "values removed from entries and working drafts: 1\n", `{}`},
 		{[]string{"model", "orphans"}, "belongs to a declared field", `{}`},
 	} {
 		var stdout, stderr bytes.Buffer

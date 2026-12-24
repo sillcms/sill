@@ -97,6 +97,11 @@ func checkLock(m *model.Model, path string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if !bytes.Equal(raw, current) {
+		for _, line := range m.Changes(lock) {
+			if err := writef(stdout, "%s\n", line); err != nil {
+				return err
+			}
+		}
 		return writef(stdout, "the content model is safe for stored entries, but the lock is out of date: run `sill model lock` and commit it\n")
 	}
 	return writef(stdout, "the content model matches its lock\n")
@@ -120,7 +125,11 @@ func listOrphans(args []string, stdout, stderr io.Writer) error {
 }
 
 func pruneOrphans(args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("sill model prune", "usage: sill model prune [--yes]", stderr)
+	flags := newFlagSet("sill model prune", `usage: sill model prune [--yes]
+
+Counts the custom field values the content model no longer declares. With --yes
+it removes them for good from entries and their working drafts. Revisions and
+release pins keep theirs, and so does a key that a field names in Was.`, stderr)
 	yes := flags.Bool("yes", false, "remove the values; without it the command only lists them")
 	if err := parseNoArgs(flags, args); err != nil {
 		return err
@@ -146,10 +155,14 @@ func prune(ctx context.Context, store *content.Store, yes bool, stdout io.Writer
 	if err := printOrphans(stdout, orphans); err != nil || len(orphans) == 0 {
 		return err
 	}
-	if yes {
-		return writef(stdout, "removed these values from entries and working drafts\n")
+	values := 0
+	for _, o := range orphans {
+		values += o.Values
 	}
-	return writef(stdout, "nothing was removed: run `sill model prune --yes` to remove these values for good\n")
+	if yes {
+		return writef(stdout, "values removed from entries and working drafts: %d\n", values)
+	}
+	return writef(stdout, "nothing was removed; values `sill model prune --yes` would remove for good: %d\n", values)
 }
 
 func printOrphans(stdout io.Writer, orphans []content.OrphanedField) error {
