@@ -144,7 +144,7 @@ var restoreSteps = []string{
 	"turn on maintenance mode",
 	"sign everyone out",
 	"back up the current site",
-	"restore the backup in one transaction, without the API tokens, app grants, invitations and share links that have ended since",
+	"restore the backup in one transaction; accounts, roles, sign-in methods, API tokens, app grants, invitations and share links that have ended since stay ended",
 	"sign everyone out again and restore the maintenance setting",
 }
 

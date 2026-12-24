@@ -20,7 +20,9 @@ while (($#)); do
       shift
       ;;
     # For a scratch database that is compared with its source, as
-    # scripts/restore-drill.sh does: nobody is signed out.
+    # scripts/restore-drill.sh does: nobody is signed out. Row counts stay those
+    # of the dump, but two steps of every restore still run: the trash starts its
+    # days again and a backup listed as running is marked failed.
     --exact)
       exact=true
       shift
@@ -55,11 +57,10 @@ if [[ ! -f "$dump_file" ]]; then
   echo "restore: dump file does not exist: $dump_file" >&2
   exit 1
 fi
-# The server's own restore runs the same two files.
-access_sql_dir="$script_dir/../api/internal/backups"
-for access_sql in sign_out.sql revoke_tokens.sql; do
-  if [[ ! -f "$access_sql_dir/$access_sql" ]]; then
-    echo "restore: $access_sql_dir/$access_sql is missing; run the script from a full checkout" >&2
+sql_dir="$script_dir/../api/internal/backups"
+for sql_file in sign_out.sql revoke_tokens.sql purge_site.sql; do
+  if [[ ! -f "$sql_dir/$sql_file" ]]; then
+    echo "restore: $sql_dir/$sql_file is missing; run the script from a full checkout" >&2
     exit 1
   fi
 done
@@ -299,24 +300,9 @@ END
   -c "DELETE FROM trash_restore_marker"
 )
 if [[ "$exact" != true ]]; then
-  # A shared page cache ignores a purge at a generation it has already seen, and
-  # this database does not know which those are. The clock in milliseconds is past
-  # every counter that goes up by one for each purge.
-  finish_args+=(
-    -f "$access_sql_dir/sign_out.sql"
-    -c "DO \$\$
-BEGIN
-  IF to_regclass('purge_generations') IS NOT NULL THEN
-    WITH tick AS (UPDATE purge_generation_state
-      SET generation = greatest(generation + 1, (extract(epoch FROM now()) * 1000)::bigint) RETURNING generation)
-    INSERT INTO purge_generations (tag, generation) SELECT 'site', generation FROM tick
-      ON CONFLICT (tag) DO UPDATE SET generation = excluded.generation;
-  END IF;
-END
-\$\$"
-  )
+  finish_args+=(-f "$sql_dir/sign_out.sql" -f "$sql_dir/purge_site.sql")
   if [[ "$keep_tokens" != true ]]; then
-    finish_args+=(-f "$access_sql_dir/revoke_tokens.sql" -c "SELECT pg_temp.revoke_tokens()")
+    finish_args+=(-f "$sql_dir/revoke_tokens.sql" -c "SELECT pg_temp.revoke_tokens()")
   fi
 fi
 if ! pg_url_exec TARGET psql -w --no-psqlrc -q -v ON_ERROR_STOP=1 --single-transaction "${finish_args[@]}" >/dev/null; then
@@ -332,10 +318,19 @@ if ((lock_state != 0)); then
   fail_restore_lock "$lock_state"
 fi
 if [[ "$exact" == true ]]; then
-  echo "restore: --exact kept every sign-in and token in the dump; do not start the API on this database"
+  echo "restore: --exact kept every sign-in and token in the dump, started the days of the trash again and marked a backup listed as running failed; do not start the API on this database"
 elif [[ "$keep_tokens" == true ]]; then
   echo "restore: signed everyone out; --keep-tokens kept the API tokens, app grants, invitations and share links in the dump, including any that were revoked after it was taken"
 else
   echo "restore: signed everyone out and revoked every API token, app grant, invitation and share link in the dump"
+fi
+if [[ "$exact" != true ]]; then
+  cat <<'CHECKS'
+restore: the accounts are the ones in the dump. Check what changed after it was taken, because the script cannot know it:
+  - accounts that were deactivated or deleted: deactivate them again
+  - roles that were lowered and publishing rights that were withdrawn: change them again
+  - passkeys, single sign-on links and two-step methods that were removed or replaced: they work again
+  - passwords that were changed: the old ones work again
+CHECKS
 fi
 printf 'restore complete\n'

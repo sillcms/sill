@@ -3,7 +3,11 @@ package backups
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -372,7 +376,82 @@ func TestStuckRestoreBlocksNothingElse(t *testing.T) {
 	}
 }
 
-func TestRecoveryDropsOnlyFinishedDrillsDatabases(t *testing.T) {
+// The older restore stopped between maintenance mode and its fence.
+func TestSiteStaysStoppedBehindARestoreThatStoppedEarly(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	captureLogs(t)
+	older := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, maintenance_before, created_at)
+		VALUES ($1, 'restore', 'failed', false, now() - interval '1 hour')`, older); err != nil {
+		t.Fatal(err)
+	}
+	newer := interruptedRestore(t, s, pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE restore_drills SET maintenance_before = true WHERE id = $1`, newer); err != nil {
+		t.Fatal(err)
+	}
+	// The backup that the newer one restored has maintenance mode off.
+	if maintenanceOn(t, pool) {
+		t.Fatal("maintenance mode is on before the test starts")
+	}
+	if _, err := pool.Exec(t.Context(), `CREATE OR REPLACE FUNCTION test_stuck() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'stuck'; END $$;
+		CREATE OR REPLACE TRIGGER test_stuck BEFORE UPDATE ON restore_drills FOR EACH ROW
+			WHEN (NEW.maintenance_before IS NULL AND OLD.id = '`+older.String()+`') EXECUTE FUNCTION test_stuck()`); err != nil {
+		t.Fatal(err)
+	}
+	unstick := func() {
+		if _, err := pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS test_stuck() CASCADE`); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(unstick)
+
+	for range 2 {
+		if err := s.Recover(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AdmitWrite(t.Context()); !errors.Is(err, ErrFenced) {
+			t.Fatalf("a write behind the unfinished restore: err = %v, want ErrFenced", err)
+		}
+		if !maintenanceOn(t, pool) {
+			t.Fatal("visitors get the site behind the unfinished restore")
+		}
+	}
+	unstick()
+	if err := s.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if fenced, err := s.Fenced(t.Context()); err != nil || fenced || maintenanceOn(t, pool) {
+		t.Errorf("fenced = %v, maintenance %v, err %v once the older restore is finished", fenced, maintenanceOn(t, pool), err)
+	}
+}
+
+func databaseExists(t *testing.T, pool *pgxpool.Pool, name string) (exists bool) {
+	t.Helper()
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	return exists
+}
+
+func createDatabase(t *testing.T, pool *pgxpool.Pool, name string) {
+	t.Helper()
+	quoted := pgx.Identifier{name}.Sanitize()
+	if _, err := pool.Exec(t.Context(), `CREATE DATABASE `+quoted); err != nil {
+		t.Fatal(err)
+	}
+	dropLater(t, pool, name)
+}
+
+func dropLater(t *testing.T, pool *pgxpool.Pool, name string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DROP DATABASE IF EXISTS `+pgx.Identifier{name}.Sanitize()); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func TestRecoveryDropsOnlyDatabasesThisSitesDrillsCreated(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	run := func(kind, status string) uuid.UUID {
 		t.Helper()
@@ -382,35 +461,151 @@ func TestRecoveryDropsOnlyFinishedDrillsDatabases(t *testing.T) {
 		}
 		return id
 	}
-	databases := map[string]bool{ // whether recovery keeps it
-		scratchDatabase(run("drill", "running")):       false,
-		scratchDatabase(run("drill", "failed")):        false,
-		scratchDatabase(run("drill", "queued")):        true,
-		scratchDatabase(run("restore", "failed")):      true,
-		scratchDatabase(run("drill", "failed")) + "_x": true,
-		scratchDatabase(uuid.New()):                    true,
-	}
-	for name := range databases {
-		quoted := pgx.Identifier{name}.Sanitize()
-		if _, err := pool.Exec(t.Context(), `CREATE DATABASE `+quoted); err != nil {
+	databases := map[string]bool{} // whether recovery keeps it
+	for _, id := range []uuid.UUID{run("drill", "running"), run("drill", "failed"), uuid.New()} {
+		name := scratchDatabase(id)
+		if err := s.createScratchDatabase(t.Context(), name); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			if _, err := pool.Exec(context.Background(), `DROP DATABASE IF EXISTS `+quoted); err != nil {
-				t.Error(err)
-			}
-		})
+		dropLater(t, pool, name)
+		databases[name] = false
 	}
+	for _, id := range []uuid.UUID{run("drill", "running"), run("drill", "failed"), run("restore", "failed"), uuid.New()} {
+		createDatabase(t, pool, scratchDatabase(id))
+		databases[scratchDatabase(id)] = true
+	}
+	otherSites := scratchDatabase(uuid.New())
+	createDatabase(t, pool, otherSites)
+	if _, err := pool.Exec(t.Context(), `COMMENT ON DATABASE `+otherSites+` IS 'Sill restore drill of database 1'`); err != nil {
+		t.Fatal(err)
+	}
+	databases[otherSites] = true
+
 	if err := s.Recover(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	for name, kept := range databases {
-		var exists bool
-		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&exists); err != nil {
+		if exists := databaseExists(t, pool, name); exists != kept {
+			t.Errorf("%s exists = %v after recovery, want %v", name, exists, kept)
+		}
+	}
+}
+
+func TestDatabaseWithADrillsNameSurvivesTheDrill(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	id := queueDrillRow(t, pool, backUp(t, s, pool))
+	name := scratchDatabase(id)
+	createDatabase(t, pool, name)
+	if err := workRun(t.Context(), s, id); err == nil {
+		t.Error("the drill ran in a database that it did not create")
+	}
+	if err := s.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !databaseExists(t, pool, name) {
+		t.Error("recovery dropped a database that the drill did not create")
+	}
+}
+
+// dumpNames records the names under which a backup writes its unfinished files.
+type dumpNames struct {
+	storage.Driver
+	dir          string
+	temp, upload string
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+func (d *dumpNames) Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
+	if f, ok := r.(*os.File); ok {
+		d.temp = f.Name()
+	}
+	return d.Driver.Put(ctx, key, readerFunc(func(p []byte) (int, error) {
+		if found, _ := filepath.Glob(filepath.Join(d.dir, "backups", ".upload-*")); len(found) == 1 {
+			d.upload = found[0]
+		}
+		return r.Read(p)
+	}), size, mime)
+}
+
+func TestRecoveryDeletesTheDumpsAKilledServerLeft(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	dir := t.TempDir()
+	local, err := storage.NewLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := &dumpNames{Driver: local, dir: dir}
+	s.driver, s.cfg.Dir = names, dir
+	backupID := backUp(t, s, pool)
+	_, fetched, err := s.fetch(t.Context(), backupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names.temp == "" || names.upload == "" {
+		t.Fatalf("unfinished files = %+v, want both names", names)
+	}
+
+	old := time.Now().Add(-abandonedAfter - time.Minute)
+	write := func(path string, modified time.Time) string {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("dump"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if exists != kept {
-			t.Errorf("%s exists = %v after recovery, want %v", name, exists, kept)
+		if err := os.Chtimes(path, modified, modified); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	sibling := func(path, name string) string { return filepath.Join(filepath.Dir(path), name) }
+	left := []string{write(names.temp, old), write(names.upload, old), write(fetched, old)}
+	kept := []string{
+		write(sibling(names.temp, ".sill-unfinished-1.dump"), time.Now()),
+		write(sibling(names.upload, ".upload-1"), time.Now()),
+		write(sibling(names.temp, "backup-20261208.dump"), old),
+		write(sibling(names.temp, ".sill-unfinished-mine.dump"), old),
+		write(sibling(names.upload, backupID.String()+".dump"), old),
+	}
+	exists := func(path string) bool {
+		_, err := os.Lstat(path)
+		return err == nil
+	}
+
+	conn, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	endSession := sync.OnceFunc(func() { db.CloseSession(conn) })
+	t.Cleanup(endSession)
+	if _, err := conn.Exec(t.Context(), `SELECT pg_advisory_lock($1)`, opsLockKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range left {
+		if !exists(path) {
+			t.Errorf("%s was deleted while a job held the operations lock", filepath.Base(path))
+		}
+	}
+	endSession()
+	if _, err := pool.Exec(t.Context(), `SELECT pg_advisory_xact_lock($1)`, opsLockKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range left {
+		if exists(path) {
+			t.Errorf("%s of a killed server is still there", filepath.Base(path))
+		}
+	}
+	for _, path := range kept {
+		if !exists(path) {
+			t.Errorf("recovery deleted %s", filepath.Base(path))
 		}
 	}
 }

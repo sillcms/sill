@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -298,12 +299,15 @@ func TestRestoreScriptEndsTheDumpsSignInsAndTokens(t *testing.T) {
 	}{
 		{"by default", "revoked every API token, app grant, invitation and share link", nil, true, true},
 		{"with --keep-tokens", "--keep-tokens kept the API tokens", []string{"--keep-tokens"}, true, false},
-		{"with --exact", "--exact kept every sign-in and token", []string{"--exact"}, false, false},
+		{"with --exact", "started the days of the trash again and marked a backup listed as running failed", []string{"--exact"}, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			restored, out := runRestoreScript(t, scratchTarget(t, pool), append(tc.args, dump)...)
 			if !strings.Contains(out, tc.says) {
 				t.Errorf("output does not say %q:\n%s", tc.says, out)
+			}
+			if listed := strings.Contains(out, "accounts that were deactivated or deleted"); listed != tc.signedOut {
+				t.Errorf("output lists what to check = %v, want %v:\n%s", listed, tc.signedOut, out)
 			}
 			for _, table := range append([]string{"admin_sessions"}, singleUseTables...) {
 				if n := countRowsIn(t, restored, table); (n == 0) != tc.signedOut {
@@ -383,9 +387,14 @@ func TestBackupWithoutARowLeavesNoFile(t *testing.T) {
 	}
 }
 
-func TestRecoveryDeletesTheFileOfAnUnfinishedBackup(t *testing.T) {
+// A database recovered or copied while its backup ran still says so, although
+// the backup finished.
+func TestRecoveryKeepsAStoredBackupForTheRetention(t *testing.T) {
 	s, pool, _ := newTestStore(t)
-	unfinished, finished := uuid.New(), uuid.New()
+	unfinished, finished, unstored := uuid.New(), uuid.New(), uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind, status) VALUES ($1, 'pre_restore', 'running')`, unstored); err != nil {
+		t.Fatal(err)
+	}
 	for id, status := range map[uuid.UUID]string{unfinished: "running", finished: "succeeded"} {
 		key := "backups/" + id.String() + ".dump"
 		if err := s.driver.Put(t.Context(), key, strings.NewReader("dump"), 4, "application/octet-stream"); err != nil {
@@ -399,16 +408,34 @@ func TestRecoveryDeletesTheFileOfAnUnfinishedBackup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := NewMaintenanceWorker(s).Work(t.Context(), &river.Job[MaintenanceArgs]{JobRow: &rivertype.JobRow{}}); err != nil {
+	maintain := func() {
+		t.Helper()
+		if err := NewMaintenanceWorker(s).Work(t.Context(), &river.Job[MaintenanceArgs]{JobRow: &rivertype.JobRow{}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	maintain()
+	if !fileStored(t, s.driver, unfinished) {
+		t.Error("the file of a backup that was marked running is gone")
+	}
+	b, err := s.Get(t.Context(), unfinished)
+	if err != nil || b.Status != "failed" || b.Downloadable {
+		t.Errorf("unfinished backup = %+v, err %v; want failed", b, err)
+	}
+	if b.ExpiresAt == nil || time.Until(*b.ExpiresAt) < s.cfg.Retention-time.Minute {
+		t.Errorf("the file expires at %v, want it kept for %v", b.ExpiresAt, s.cfg.Retention)
+	}
+	if b, err := s.Get(t.Context(), unstored); err != nil || b.Status != "failed" || b.fileKey != "" {
+		t.Errorf("backup without a file = %+v, err %v; want failed and no file named", b, err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE backups SET expires_at = now() WHERE id = $1`, unfinished); err != nil {
 		t.Fatal(err)
 	}
+	maintain()
 	if fileStored(t, s.driver, unfinished) {
-		t.Error("the file of a backup that recovery marked failed is still stored")
+		t.Error("the file is still stored after the retention")
 	}
 	if !fileStored(t, s.driver, finished) {
 		t.Error("recovery deleted the file of a finished backup")
-	}
-	if b, err := s.Get(t.Context(), unfinished); err != nil || b.Status != "failed" || b.Downloadable {
-		t.Errorf("unfinished backup = %+v, err %v; want failed", b, err)
 	}
 }

@@ -6,14 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/storage"
 )
 
 // opsLockKey names the session advisory lock a backup, drill or restore holds
@@ -264,8 +269,10 @@ func (s *Store) liftFence(ctx context.Context, lock opsLock, id uuid.UUID) error
 			}
 		}
 		// Another restore that is unfinished keeps the site stopped and puts it
-		// back later. The older of the two knows the site from before both.
-		handedOver, err := tx.Exec(ctx, `UPDATE restore_drills o SET paused_queues = o.paused_queues || r.paused_queues,
+		// back later. The older of the two knows the site from before both. It can
+		// have stopped before it raised a fence, so it gets this one's.
+		handedOver, err := tx.Exec(ctx, `UPDATE restore_drills o SET fenced = o.fenced OR r.fenced,
+				paused_queues = o.paused_queues || r.paused_queues,
 				maintenance_before = CASE WHEN r.created_at < o.created_at
 					THEN coalesce(r.maintenance_before, o.maintenance_before)
 					ELSE coalesce(o.maintenance_before, r.maintenance_before) END
@@ -274,7 +281,12 @@ func (s *Store) liftFence(ctx context.Context, lock opsLock, id uuid.UUID) error
 		if err != nil {
 			return err
 		}
-		if handedOver.RowsAffected() == 0 {
+		if handedOver.RowsAffected() > 0 {
+			// The setting can be the restored backup's.
+			if err := s.cfg.Maintenance.SetMaintenanceTx(ctx, tx, true); err != nil {
+				return err
+			}
+		} else {
 			for _, name := range paused {
 				// River deletes the row of a queue no server works on any more.
 				if err := s.jobs.QueueResumeTx(ctx, tx, name, nil); err != nil && !errors.Is(err, rivertype.ErrNotFound) {
@@ -331,7 +343,7 @@ func (s *Store) recoverUnfinished(ctx context.Context) error {
 // restore whose liftFence failed. It changes nothing while any backup, drill or
 // restore holds the operations lock, or while this server still runs a restore;
 // otherwise every run still marked running was abandoned. A restore it cannot
-// finish is logged, not returned.
+// finish, or a leftover it cannot delete, is logged, not returned.
 func (s *Store) Recover(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, recoverTimeout)
 	defer cancel()
@@ -355,7 +367,8 @@ func (s *Store) Recover(ctx context.Context) error {
 	if err := s.finishAbandoned(ctx, opsLock{conn: conn}); err != nil {
 		return err
 	}
-	return s.dropScratchDatabases(ctx)
+	deleteUnfinishedDumps(ctx, s.cfg.Dir)
+	return dropScratchDatabases(ctx, conn)
 }
 
 // finishAbandoned marks every run still marked running as failed and lifts the
@@ -376,13 +389,33 @@ func (s *Store) finishAbandoned(ctx context.Context, lock opsLock) error {
 			WHERE status = 'running'`); err != nil {
 			return err
 		}
-		// The backup's file can be stored although no row names it yet. As an
-		// expired one it is deleted by deleteExpired, which tries again.
-		_, err := tx.Exec(ctx, `UPDATE backups
-			SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now(),
-				file_key = 'backups/' || id || '.dump', expires_at = now()
-			WHERE status = 'running'`)
-		return err
+		rows, err := tx.Query(ctx, `UPDATE backups
+			SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now()
+			WHERE status = 'running' RETURNING id`)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			f, err := s.driver.Open(ctx, backupKey(id))
+			if errors.Is(err, storage.ErrNotFound) {
+				continue
+			}
+			if err == nil {
+				_ = f.Close()
+			}
+			// A stored file is complete, and in a recovered or copied database it
+			// can be a good backup of the site this one was taken from. It stays as
+			// long as any other, also when it could not be opened.
+			if _, err := tx.Exec(ctx, `UPDATE backups SET file_key = $2, expires_at = now() + make_interval(secs => $3)
+				WHERE id = $1`, id, backupKey(id), s.cfg.Retention.Seconds()); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
@@ -412,30 +445,101 @@ func logFenceNotLifted(ctx context.Context, id uuid.UUID, err error) {
 // scratchDatabase names the database drill id restores into.
 func scratchDatabase(id uuid.UUID) string { return "cms_drill_" + hex.EncodeToString(id[:8]) }
 
-// dropScratchDatabases drops the databases that finished drills left behind,
-// when their server stopped or the drop failed. Without FORCE, a database that
-// is still in use stays until the next recovery.
-func (s *Store) dropScratchDatabases(ctx context.Context) error {
-	rows, err := s.pool.Query(ctx, `SELECT r.id FROM restore_drills r
-		JOIN pg_database d ON d.datname = 'cms_drill_' || left(replace(r.id::text, '-', ''), 16)
-		WHERE r.kind = 'drill' AND r.status IN ('succeeded', 'failed')`)
+// scratchMark is the SQL for the comment on every database that this site's
+// drills create. The record is on the database, not on the drill's row, because
+// a row can be lost while the database stays. Another site on the same server
+// has another oid.
+const scratchMark = `'Sill restore drill of database ' || (SELECT oid FROM pg_database WHERE datname = current_database())`
+
+// createScratchDatabase creates a drill's database with scratchMark on it.
+// CREATE DATABASE cannot be part of a transaction. Sent as one batch, the server
+// runs both statements even if this process dies in between.
+func (s *Store) createScratchDatabase(ctx context.Context, name string) error {
+	return s.pool.AcquireFunc(ctx, func(conn *pgxpool.Conn) error {
+		var mark string
+		if err := conn.QueryRow(ctx, `SELECT `+scratchMark).Scan(&mark); err != nil {
+			return err
+		}
+		database := pgx.Identifier{name}.Sanitize()
+		var batch pgconn.Batch
+		batch.ExecParams(`CREATE DATABASE `+database, nil, nil, nil, nil)
+		// COMMENT takes no parameters; mark is fixed text and a number.
+		batch.ExecParams(`COMMENT ON DATABASE `+database+` IS '`+mark+`'`, nil, nil, nil, nil)
+		_, err := conn.Conn().PgConn().ExecBatch(ctx, &batch).ReadAll()
+		return err
+	})
+}
+
+// dropScratchDatabases drops the databases that this site's drills created and
+// left behind, when their server stopped or the drop failed. conn holds the
+// operations lock, so no drill is running. Without FORCE, a database that is
+// still in use stays until the next recovery.
+func dropScratchDatabases(ctx context.Context, conn *pgxpool.Conn) error {
+	rows, err := conn.Query(ctx, `SELECT datname FROM pg_database
+		WHERE starts_with(datname, 'cms_drill_') AND shobj_description(oid, 'pg_database') = `+scratchMark)
 	if err != nil {
 		return err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
-		if _, err := s.pool.Exec(ctx, `DROP DATABASE IF EXISTS `+pgx.Identifier{scratchDatabase(id)}.Sanitize()); err != nil {
-			logScratchNotDropped(ctx, id, err)
+	for _, name := range names {
+		if _, err := conn.Exec(ctx, `DROP DATABASE IF EXISTS `+pgx.Identifier{name}.Sanitize()); err != nil {
+			logScratchNotDropped(ctx, name, err)
 		}
 	}
 	return nil
 }
 
-func logScratchNotDropped(ctx context.Context, id uuid.UUID, err error) {
-	slog.ErrorContext(ctx, "drop drill database failed", "event", "backups.drill_drop_failed", "run_id", id, "err", err)
+func logScratchNotDropped(ctx context.Context, name string, err error) {
+	slog.ErrorContext(ctx, "drop drill database failed", "event", "backups.drill_drop_failed", "database", name, "err", err)
+}
+
+// unfinishedDump is the os.CreateTemp pattern for a dump outside the backup
+// storage. deleteUnfinishedDumps deletes by this name, so it is one that nobody
+// gives a file of their own.
+const unfinishedDump = ".sill-unfinished-*.dump"
+
+var (
+	unfinishedDumpName = regexp.MustCompile(`^\.sill-unfinished-[0-9]+\.dump$`)
+	// storage.Local writes a file under such a name until it is complete.
+	unfinishedUploadName = regexp.MustCompile(`^\.upload-[0-9]+$`)
+)
+
+// deleteUnfinishedDumps deletes the copies of the database that a killed server
+// left in the temporary directory and in backupDir. The caller holds the
+// operations lock. A job that lost it can still be writing, so files younger
+// than any job can run stay.
+func deleteUnfinishedDumps(ctx context.Context, backupDir string) {
+	for dir, name := range map[string]*regexp.Regexp{
+		os.TempDir(): unfinishedDumpName,
+		filepath.Dir(filepath.Join(backupDir, backupKey(uuid.Nil))): unfinishedUploadName,
+	} {
+		files, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			logDumpNotDeleted(ctx, dir, err)
+		}
+		for _, f := range files {
+			if !name.MatchString(f.Name()) {
+				continue
+			}
+			info, err := f.Info()
+			if err == nil && (!info.Mode().IsRegular() || time.Since(info.ModTime()) < abandonedAfter) {
+				continue
+			}
+			if err == nil {
+				err = os.Remove(filepath.Join(dir, f.Name()))
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				logDumpNotDeleted(ctx, dir, err)
+			}
+		}
+	}
+}
+
+func logDumpNotDeleted(ctx context.Context, dir string, err error) {
+	slog.ErrorContext(ctx, "delete unfinished dump failed", "event", "backups.unfinished_dump_delete_failed", "dir", dir, "err", err)
 }
 
 // endRestoreSessions ends the sessions of replaceDatabase whose application

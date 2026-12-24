@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"syscall"
@@ -188,14 +189,20 @@ func (s *Store) dropUnrecorded(ctx context.Context, id uuid.UUID, key string, ca
 	}
 	if err := s.driver.Delete(ctx, key); err != nil {
 		cause = errors.Join(cause, err)
+	} else if _, err := s.pool.Exec(ctx, `UPDATE backups SET file_key = '' WHERE id = $1`, id); err != nil {
+		// Recovery can have named the file on the row.
+		cause = errors.Join(cause, err)
 	}
 	return stageError{reason, cause}
 }
 
+// backupKey names the file of backup id in the backup storage.
+func backupKey(id uuid.UUID) string { return "backups/" + id.String() + ".dump" }
+
 // dump runs pg_dump on a snapshot it also counts rows in, so a drill can
 // compare the restored tables with exactly what the dump holds.
 func (s *Store) dump(ctx context.Context, id uuid.UUID) (string, int64, []int64, map[string]int64, error) {
-	tmp, err := os.CreateTemp("", "backup-*.dump")
+	tmp, err := os.CreateTemp("", unfinishedDump)
 	if err != nil {
 		return "", 0, nil, nil, stageError{"could not prepare the backup file", err}
 	}
@@ -242,7 +249,7 @@ func (s *Store) dump(ctx context.Context, id uuid.UUID) (string, int64, []int64,
 	if _, err := s.pool.Exec(ctx, `UPDATE backups SET progress = 80 WHERE id = $1`, id); err != nil {
 		return "", 0, nil, nil, err
 	}
-	key := "backups/" + id.String() + ".dump"
+	key := backupKey(id)
 	if err := s.driver.Put(ctx, key, tmp, info.Size(), "application/octet-stream"); err != nil {
 		return "", 0, nil, nil, stageError{"could not store the backup file", err}
 	}
@@ -388,7 +395,7 @@ func (s *Store) fetch(ctx context.Context, backupID uuid.UUID) (Backup, string, 
 		return b, "", stageError{"the backup file is missing or has expired", err}
 	}
 	defer func() { _ = src.Close() }()
-	tmp, err := os.CreateTemp("", "restore-*.dump")
+	tmp, err := os.CreateTemp("", unfinishedDump)
 	if err != nil {
 		return b, "", stageError{"could not prepare the backup file", err}
 	}
@@ -418,14 +425,14 @@ func (s *Store) drill(ctx context.Context, id, backupID uuid.UUID) error {
 	}
 
 	scratch := scratchDatabase(id)
-	if _, err := s.pool.Exec(ctx, `CREATE DATABASE `+pgx.Identifier{scratch}.Sanitize()); err != nil {
+	if err := s.createScratchDatabase(ctx, scratch); err != nil {
 		return stageError{"could not create a scratch database; the database user needs the CREATEDB privilege", err}
 	}
 	defer func() {
 		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
 		if _, err := s.pool.Exec(dropCtx, `DROP DATABASE IF EXISTS `+pgx.Identifier{scratch}.Sanitize()+` WITH (FORCE)`); err != nil {
-			logScratchNotDropped(ctx, id, err)
+			logScratchNotDropped(ctx, scratch, err)
 		}
 	}()
 	if err := s.stage(ctx, id, "restoring into a scratch database", 30); err != nil {
@@ -538,6 +545,12 @@ var signOutSQL string
 //go:embed revoke_tokens.sql
 var revokeTokensSQL string
 
+//go:embed keep_accounts.sql
+var keepAccountsSQL string
+
+// keptAdministrator matches the warning of keep_accounts.sql.
+var keptAdministrator = regexp.MustCompile(`kept administrator ([0-9a-f-]{36})`)
+
 // keepValidTokens fills the table revoke_tokens.sql reads. The fence already
 // refuses the writes that end a token, so none ends after this and before the
 // database is replaced.
@@ -560,10 +573,10 @@ const keepValidTokens = `INSERT INTO pg_temp.valid_tokens
 // The rest of the SQL, its COMMIT included, can already be on its way to psql
 // when this server dies. The deferred trigger runs at that COMMIT and fails it
 // unless the session that held the operations lock still does. Before that it
-// revokes the tokens the backup brought back, because no SQL can follow
-// pg_restore's in the same transaction. psql expands no variables inside $$, so
-// the trigger reads them from its row, and the dump empties search_path before
-// the trigger runs.
+// revokes the tokens and limits the accounts the backup brought back, because no
+// SQL can follow pg_restore's in the same transaction. psql expands no variables
+// inside $$, so the trigger reads them from its row, and the dump empties
+// search_path before the trigger runs.
 const holdRun = `BEGIN;
 SELECT 1 / count(*) FROM (SELECT FROM restore_drills WHERE id = :'run' AND fenced FOR UPDATE) held;
 CREATE TABLE pg_temp.restore_lock (key bigint, pid int, path text);
@@ -571,6 +584,7 @@ CREATE FUNCTION pg_temp.check_restore_lock() RETURNS trigger LANGUAGE plpgsql AS
 BEGIN
 	PERFORM pg_catalog.set_config('search_path', NEW.path, true);
 	PERFORM pg_temp.revoke_tokens();
+	PERFORM pg_temp.keep_accounts();
 	IF NOT EXISTS (SELECT FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.granted AND l.pid = NEW.pid
 		AND l.objsubid = 1 AND (l.classid::bigint << 32) | l.objid::bigint = NEW.key) THEN
 		RAISE EXCEPTION 'the restore lost its lock on the database';
@@ -613,7 +627,7 @@ func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID,
 	dump := exec.CommandContext(ctx, "pg_restore", "--file=-", "--single-transaction", "--clean", "--if-exists",
 		"--no-owner", "--no-privileges", "--use-list="+listPath, path)
 	dump.Stdout, dump.Stderr = in, &dumpErr
-	_, err = io.WriteString(in, holdRun+revokeTokensSQL+keepValidTokens)
+	_, err = io.WriteString(in, holdRun+revokeTokensSQL+keepValidTokens+keepAccountsSQL)
 	if err == nil {
 		// pg_restore writes the COMMIT last. If it stops before that, psql's end
 		// rolls everything back.
@@ -626,6 +640,10 @@ func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID,
 	}
 	if err != nil {
 		return newToolError("pg_restore", err, dumpErr.String())
+	}
+	if kept := keptAdministrator.FindStringSubmatch(sqlErr.String()); kept != nil {
+		slog.WarnContext(ctx, "the restore left no administrator who can sign in, so one from just before it keeps the role",
+			"event", "backups.administrator_kept", "run_id", id, "user_id", kept[1])
 	}
 	return nil
 }
