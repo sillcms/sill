@@ -39,7 +39,7 @@ export function AccountSecurityPage({
             </>
           )}
         </nav>
-        <div className="security-content">{children}</div>
+        <div className="security-content" data-screen-body>{children}</div>
       </div>
     </Page>
   );
