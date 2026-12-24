@@ -153,17 +153,12 @@ func TestSearchPageBusyRenderIsNotCached(t *testing.T) {
 	}
 }
 
-func TestNonSearchPathsKeepTheirQueryAndCaching(t *testing.T) {
+func TestNonSearchPathsDoNotSearch(t *testing.T) {
 	var renders atomic.Int64
 	app, _ := newTestDoor(t, searchPageOrigin(&renders), nil, nil)
-	for range 2 {
-		status, _, body := request(t, app, http.MethodGet, "/hello/?q=Hello%20%20World&x=1", nil)
-		if status != http.StatusOK || !strings.Contains(string(body), "query=q=Hello%20%20World&x=1<") {
-			t.Fatalf("non-search page = %d %s, want the raw query passed on", status, body)
-		}
-	}
-	if renders.Load() != 2 {
-		t.Fatalf("renders = %d, want 2: a query on another path is still never cached", renders.Load())
+	status, _, body := request(t, app, http.MethodGet, "/hello/?q=Hello%20%20World&x=1", nil)
+	if status != http.StatusOK || !strings.Contains(string(body), "query=<") {
+		t.Fatalf("non-search page = %d %s, want it rendered without a query", status, body)
 	}
 	for range publicAPISearchRate + 1 {
 		request(t, app, http.MethodGet, "/searchable/?q=x", nil)
