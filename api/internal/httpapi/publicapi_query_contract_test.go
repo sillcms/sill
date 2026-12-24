@@ -62,6 +62,10 @@ func admin(c fiber.Ctx) error { c.Query("sort"); return nil }`, ""},
 		{"direct generic read", clean + `func list(c fiber.Ctx) error { fiber.Query[int](c, "page"); return nil }`, "EntriesRoute reads the query with Query"},
 		{"read through a method", clean + `func list(c fiber.Ctx) error { return reader{}.read(c) }
 func (reader) read(c fiber.Ctx) error { c.Queries(); return nil }`, "EntriesRoute reads the query with Queries"},
+		{"method promoted from an embedded type", clean + `type innerReader struct{}
+type reader struct{ innerReader }
+func list(c fiber.Ctx) error { return reader{}.read(c) }
+func (innerReader) read(c fiber.Ctx) error { c.Queries(); return nil }`, "EntriesRoute reads the query with Queries"},
 		{"method on a variable", clean + `func list(c fiber.Ctx) error { r := reader{}; return r.read(c) }
 func (reader) read(c fiber.Ctx) error { c.Queries(); return nil }`, "EntriesRoute reads the query with Queries"},
 		{"same method name on another type", clean + `func list(c fiber.Ctx) error { return reader{}.read(c) }
@@ -94,6 +98,59 @@ func more(app *fiber.App) { app.Get(publicapi.Prefix+"/more", nil) }`, "outside 
 
 type methodName struct {
 	receiver, name string
+}
+
+// queryContractEmbeddedTypes names the types embedded in one struct type. The
+// package's embeddings are small and same-package, so a promoted method lookup
+// needs no import resolution.
+func queryContractEmbeddedTypes(decls []ast.Decl) map[string][]string {
+	embedded := map[string][]string{}
+	for _, decl := range decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			typeSpec, ok := spec.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			structure, ok := typeSpec.Type.(*ast.StructType)
+			if !ok {
+				continue
+			}
+			for _, field := range structure.Fields.List {
+				if len(field.Names) != 0 {
+					continue
+				}
+				if name := queryContractTypeName(field.Type); name != "" {
+					embedded[typeSpec.Name.Name] = append(embedded[typeSpec.Name.Name], name)
+				}
+			}
+		}
+	}
+	return embedded
+}
+
+func queryContractMethodReaches(receiver, owner string, embedded map[string][]string) bool {
+	if receiver == owner {
+		return true
+	}
+	seen := map[string]bool{}
+	var reaches func(string) bool
+	reaches = func(current string) bool {
+		if seen[current] {
+			return false
+		}
+		seen[current] = true
+		for _, inner := range embedded[current] {
+			if inner == owner || reaches(inner) {
+				return true
+			}
+		}
+		return false
+	}
+	return reaches(receiver)
 }
 
 // queryContractTypeName names the type of a method's declared receiver.
@@ -130,9 +187,13 @@ func publicAPIQueryProblems(fset *token.FileSet, files []*ast.File, routeQueries
 	}
 	functionBodies := map[string][]ast.Node{}
 	methodBodies := map[methodName][]ast.Node{}
+	embeddedTypes := map[string][]string{}
 	var functions []*ast.FuncDecl
 	var register *ast.FuncDecl
 	for _, file := range files {
+		for name, names := range queryContractEmbeddedTypes(file.Decls) {
+			embeddedTypes[name] = append(embeddedTypes[name], names...)
+		}
 		for _, decl := range file.Decls {
 			switch decl := decl.(type) {
 			case *ast.FuncDecl:
@@ -196,7 +257,7 @@ func publicAPIQueryProblems(fset *token.FileSet, files []*ast.File, routeQueries
 					selected[n.Sel] = true
 					receiver := queryContractLiteralType(n.X)
 					for method, bodies := range methodBodies {
-						if method.name == n.Sel.Name && (receiver == "" || method.receiver == receiver) {
+						if method.name == n.Sel.Name && (receiver == "" || queryContractMethodReaches(receiver, method.receiver, embeddedTypes)) {
 							for _, body := range bodies {
 								visit(body)
 							}
