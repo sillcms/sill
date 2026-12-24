@@ -282,12 +282,12 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 }
 
 // A run of * is one marker however long it is, so its nesting needs a limit of
-// its own. The file is far over the limit of an import, and the small stack
-// stands in for the one that would end the process.
+// its own. A small stack stands in for a large file: without that limit, a file
+// of 1 MB already overflows it.
 func TestReadMarkdownNesting(t *testing.T) {
 	defer debug.SetMaxStack(debug.SetMaxStack(16 << 20))
 	nested := func(levels int) string { return strings.Repeat("**", levels) + "a" + strings.Repeat("**", levels) }
-	for name, text := range map[string]string{"emphasis": nested(4 << 20), "in an image": "![" + nested(4<<20) + "](/media/a.png)"} {
+	for name, text := range map[string]string{"emphasis": nested(1 << 18), "in an image": "![" + nested(1<<18) + "](/media/a.png)"} {
 		if _, err := readMarkdown([]byte("b\n\n"+text), 3); err == nil || !strings.Contains(err.Error(), "line 5: the paragraph has too much formatting") {
 			t.Errorf("%s: error %v, want a refusal of line 5", name, err)
 		}
