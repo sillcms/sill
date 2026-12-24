@@ -266,6 +266,8 @@ func TestWordPressAttachmentFileURLMatchesUploadSettings(t *testing.T) {
 		{"file stored with its server path", "", "", "/var/www/wp-content/uploads/2008/01/a.png", "https://example.com/wp/wp-content/uploads/2008/01/a.png"},
 		{"file stored below a server path", "/srv/uploads", "https://cdn.example.com/media", "/srv/uploads/2008/01/a.png", "https://cdn.example.com/media/2008/01/a.png"},
 		{"file stored below a folder inside the installation", "files", "", "/var/www/files/2008/01/a.png", "https://example.com/wp/files/2008/01/a.png"},
+		{"Windows server path", "files", "https://cdn.example.com/media", "C:/inetpub/wwwroot/files/2008/01/a.png", "https://cdn.example.com/media/2008/01/a.png"},
+		{"Windows server path with backslashes", "", "", `C:\inetpub\wwwroot\wp-content\uploads\2008\a.png`, "https://example.com/wp/wp-content/uploads/2008/a.png"},
 		{"folder of the same name inside the uploads", "files", "https://cdn.example.com/media", "2024/files/a.png", "https://cdn.example.com/media/2024/files/a.png"},
 		{"no stored file", "", "", "", "https://example.com/guid.png"},
 	} {

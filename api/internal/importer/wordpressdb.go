@@ -21,6 +21,7 @@ import (
 
 var (
 	wordpressTablePrefixPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+	wordpressWindowsPathPattern = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
 	wordpressNumericSlugPattern = regexp.MustCompile(`^[0-9]+$`)
 )
 
@@ -811,12 +812,17 @@ func wordpressAttachmentFileURL(settings wordpressLinkSettings, guid, attachedFi
 	if attachedFile == "" {
 		return strings.TrimSpace(guid)
 	}
-	if u, err := url.Parse(attachedFile); err == nil && u.IsAbs() {
+	if u, err := url.Parse(attachedFile); err == nil && u.IsAbs() && u.Host != "" {
 		return attachedFile
+	}
+	serverPath := path.IsAbs(attachedFile)
+	if wordpressWindowsPathPattern.MatchString(attachedFile) {
+		serverPath = true
+		attachedFile = strings.ReplaceAll(attachedFile, `\`, "/")
 	}
 	// Uploads from before WordPress 2.7 are stored with their server path.
 	folder := strings.Trim(settings.uploadPath, "/")
-	if _, file, ok := strings.Cut(attachedFile, "/"+folder+"/"); ok && folder != "" && path.IsAbs(attachedFile) {
+	if _, file, ok := strings.Cut(attachedFile, "/"+folder+"/"); ok && folder != "" && serverPath {
 		attachedFile = file
 	} else if _, file, ok := strings.Cut(attachedFile, "wp-content/uploads/"); ok {
 		attachedFile = file
