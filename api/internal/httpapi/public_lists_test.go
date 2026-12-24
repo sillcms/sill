@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/content"
 	"gocms/api/internal/testdb"
 )
 
@@ -82,17 +83,22 @@ func TestPublicListTimeoutIsServiceUnavailable(t *testing.T) {
 	_, pool := testApp(t)
 	lang := publicAPILanguage(t, pool)
 	insertPublicAPITerm(t, pool, lang, "slow", uuid.New())
-	apps := map[string]*fiber.App{}
+	cursor := encodeCursor(content.PublishedCursor{PublishedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), ID: uuid.New()})
+	type connections struct{ used, fresh *fiber.App }
+	apps := map[string]connections{}
 	for _, path := range []string{
 		"/api/public/v1/entries?lang=" + lang,
 		"/api/public/v1/entries?counts=false&lang=" + lang,
+		"/api/public/v1/entries?lang=" + lang + "&cursor=" + cursor,
 		"/api/public/v1/terms?lang=" + lang,
 		"/api/public/v1/terms/tag/" + lang + "/slow/entries",
+		"/api/public/v1/terms/tag/" + lang + "/slow/entries?cursor=" + cursor,
 	} {
-		// One connection each: the request before the lock prepares the queries
-		// that the request under the lock runs.
-		apps[path] = appOn(testdb.OpenWithParam(t, pool, "pool_max_conns", "1"))
-		if status, raw := apiRequest(t, apps[path], http.MethodGet, path, "", nil); status != http.StatusOK {
+		// One connection each. The request before the lock prepares the queries on
+		// the used one, so only the new one prepares them under the lock.
+		open := func() *fiber.App { return appOn(testdb.OpenWithParam(t, pool, "pool_max_conns", "1")) }
+		apps[path] = connections{used: open(), fresh: open()}
+		if status, raw := apiRequest(t, apps[path].used, http.MethodGet, path, "", nil); status != http.StatusOK {
 			t.Fatalf("GET %s = %d %s, want 200", path, status, raw)
 		}
 	}
@@ -106,22 +112,24 @@ func TestPublicListTimeoutIsServiceUnavailable(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	for path, app := range apps {
-		wg.Go(func() {
-			resp, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil), fiber.TestConfig{Timeout: 6 * time.Second})
-			if err != nil {
-				t.Errorf("GET %s under a held lock: %v, want the statement timeout to answer first", path, err)
-				return
-			}
-			defer func() { _ = resp.Body.Close() }()
-			raw, _ := io.ReadAll(resp.Body)
-			if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" {
-				t.Errorf("timed-out GET %s = %d Retry-After %q %s, want 503 with Retry-After", path, resp.StatusCode, resp.Header.Get("Retry-After"), raw)
-			}
-			if text := strings.ToLower(string(raw)); strings.Contains(text, "statement") || strings.Contains(text, "query") {
-				t.Errorf("timed-out GET %s shows database text: %s", path, raw)
-			}
-		})
+	for path, open := range apps {
+		for conn, app := range map[string]*fiber.App{"a used": open.used, "a new": open.fresh} {
+			wg.Go(func() {
+				resp, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil), fiber.TestConfig{Timeout: 6 * time.Second})
+				if err != nil {
+					t.Errorf("GET %s on %s connection under a held lock: %v, want the time limit to answer first", path, conn, err)
+					return
+				}
+				defer func() { _ = resp.Body.Close() }()
+				raw, _ := io.ReadAll(resp.Body)
+				if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" {
+					t.Errorf("timed-out GET %s on %s connection = %d Retry-After %q %s, want 503 with Retry-After", path, conn, resp.StatusCode, resp.Header.Get("Retry-After"), raw)
+				}
+				if text := strings.ToLower(string(raw)); strings.Contains(text, "statement") || strings.Contains(text, "query") {
+					t.Errorf("timed-out GET %s shows database text: %s", path, raw)
+				}
+			})
+		}
 	}
 	wg.Wait()
 }

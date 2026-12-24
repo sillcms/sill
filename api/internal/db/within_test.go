@@ -50,6 +50,49 @@ func TestReadWithinEndsASlowQueryAndLeavesTheConnectionAsItWas(t *testing.T) {
 	}
 }
 
+// Preparing a query waits for the table's lock as well, and pgx prepares it
+// before PostgreSQL knows the limit.
+func TestReadWithinCoversPreparingOnANewConnection(t *testing.T) {
+	pool := testdb.Open(t)
+	fresh := testdb.OpenWithParam(t, pool, "pool_max_conns", "1")
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `LOCK TABLE entries IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	count := func(limit time.Duration) error {
+		_, err := db.ReadWithin(t.Context(), fresh, limit, readString, `SELECT count(*)::text FROM entries`)
+		return err
+	}
+	start := time.Now()
+	if err := count(200 * time.Millisecond); !errors.Is(err, db.ErrTimeout) || time.Since(start) > 2*time.Second {
+		t.Fatalf("query on a new connection under a held lock = %v after %v, want ErrTimeout at its limit", err, time.Since(start))
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := count(5 * time.Second); err != nil {
+		t.Fatalf("same query once the lock is gone: %v", err)
+	}
+}
+
+func TestReadWithinCoversTheWaitForAConnection(t *testing.T) {
+	pool := testdb.OpenWithParam(t, testdb.Open(t), "pool_max_conns", "1")
+	held, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := db.ReadWithin(ctx, pool, 50*time.Millisecond, readString, `SELECT 'x'`); !errors.Is(err, db.ErrTimeout) {
+		t.Fatalf("read while every connection is taken = %v, want ErrTimeout", err)
+	}
+}
+
 func TestReadWithinReportsOtherErrorsAsTheyAre(t *testing.T) {
 	pool := testdb.Open(t)
 	if _, err := db.ReadWithin(t.Context(), pool, time.Second, readString, `SELECT ('x' || $1)::int::text`, "y"); db.SQLState(err) != "22P02" {

@@ -47,9 +47,9 @@ another address.
 
 A path with repeated slashes, an encoded slash (`%2F`), a backslash or an encoded backslash (`%5C`)
 redirects to the same path with single slashes: `/blog//hello/` and `/blog%2Fhello/` go to
-`/blog/hello/`. The page is stored once, and a purge of its address reaches every copy. The redirect
-keeps the query and works in live and static mode. Other encoded characters stay as they are, so
-`/what%3F/` is a page of its own.
+`/blog/hello/`. The front door keeps no copy of a page under the address with extra slashes. The
+redirect keeps the query and works in live and static mode. Other encoded characters stay as they are,
+so `/what%3F/` is a page of its own.
 
 A redirect you manage for such a path wins, because managed redirects are checked first. For the same
 reason the redirect is a `302` with `Cache-Control: no-store`: a browser that remembered it would never

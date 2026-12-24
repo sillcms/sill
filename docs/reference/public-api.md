@@ -33,7 +33,7 @@ Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. 
 
 ### Time limit
 
-Each query for an entry list, a term list, a term archive or their counts may take at most 3 seconds in the database. A request whose query runs past that returns 503 with `Retry-After: 5` and no database detail. The front door serves its cached copy instead when it has one that no publish has purged.
+Each query for an entry list, a term list, a term archive, their counts or a `cursor` may take at most 3 seconds, the wait for a database connection included. A request whose query runs past that returns 503 with `Retry-After: 5` and no database detail. The front door serves its cached copy instead when it has one that no publish has purged.
 
 The redirect table is not part of this API. The bundled static build reads it from the private API listener, and the front door returns 404 for `/api/public/v1/redirects`.
 

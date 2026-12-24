@@ -20,10 +20,10 @@ var ErrSearchTimeout = errors.New("search timed out")
 // once the last query has answered, a late result is worth more than an error.
 const searchTimeout = 500 * time.Millisecond
 
-// ListTimeout bounds each query of a public list, counts included. Such a
-// query takes well under half a second with 100,000 entries, and a term page,
-// which runs three of them one after another, still gets its answer before the
-// front door gives up on it.
+// ListTimeout bounds each query of a public list, counts and the check of its
+// cursor included. Such a query takes well under half a second with 100,000
+// entries, and a term page, which runs three of them one after another besides
+// the check by id, still gets its answer before the front door gives up on it.
 const ListTimeout = 3 * time.Second
 
 // PublishedCursor is the position after one published entry in newest-first order.
@@ -118,17 +118,21 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 	return entries, more, nil
 }
 
-// HasPublishedCursor reports whether cursor is the position of a published entry.
+// HasPublishedCursor reports whether cursor is the position of a published
+// entry. A read past ListTimeout is db.ErrTimeout.
 func (s *Store) HasPublishedCursor(ctx context.Context, cursor PublishedCursor) (bool, error) {
 	// PostgreSQL keeps microseconds, so a finer time would compare equal to one
 	// it was never issued for.
 	if cursor.PublishedAt.Nanosecond()%1000 != 0 {
 		return false, nil
 	}
-	var ok bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entries WHERE id = $1 AND published_at = $2 AND status = 'published')`,
-		cursor.ID, cursor.PublishedAt).Scan(&ok)
-	return ok, err
+	return db.ReadWithin(ctx, s.pool, ListTimeout, func(rows pgx.Rows, err error) (bool, error) {
+		if err != nil {
+			return false, err
+		}
+		return pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool])
+	}, `SELECT EXISTS (SELECT 1 FROM entries WHERE id = $1 AND published_at = $2 AND status = 'published')`,
+		cursor.ID, cursor.PublishedAt)
 }
 
 // SearchHit is one published entry matching a search query.

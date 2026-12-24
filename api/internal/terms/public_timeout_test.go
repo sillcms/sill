@@ -35,12 +35,16 @@ func TestPublicTermQueriesStopAtTheLimit(t *testing.T) {
 			return err
 		},
 	}
-	stores := map[string]*Store{}
+	// One connection each. The call before the lock prepares the query on the
+	// used one, so only the new one prepares it under the lock.
+	type connections struct{ used, fresh *Store }
+	stores := map[string]connections{}
 	for name, query := range queries {
-		// One connection each: the call before the lock prepares the query that
-		// the call under the lock runs.
-		stores[name] = NewStore(testdb.OpenWithParam(t, pool, "pool_max_conns", "1"), &testdb.Notifier{})
-		if err := query(t.Context(), stores[name]); err != nil {
+		open := func() *Store {
+			return NewStore(testdb.OpenWithParam(t, pool, "pool_max_conns", "1"), &testdb.Notifier{})
+		}
+		stores[name] = connections{used: open(), fresh: open()}
+		if err := query(t.Context(), stores[name].used); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -54,11 +58,13 @@ func TestPublicTermQueriesStopAtTheLimit(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for name, query := range queries {
-		wg.Go(func() {
-			if err := query(t.Context(), stores[name]); !errors.Is(err, db.ErrTimeout) {
-				t.Errorf("%s under a held lock: %v, want db.ErrTimeout", name, err)
-			}
-		})
+		for conn, store := range map[string]*Store{"a used": stores[name].used, "a new": stores[name].fresh} {
+			wg.Go(func() {
+				if err := query(t.Context(), store); !errors.Is(err, db.ErrTimeout) {
+					t.Errorf("%s on %s connection under a held lock: %v, want db.ErrTimeout", name, conn, err)
+				}
+			})
+		}
 	}
 	wg.Wait()
 }
