@@ -58,8 +58,8 @@ type HitCounter struct {
 	// difference, not an increment, so writing it twice counts nothing twice.
 	hour            time.Time
 	before, written requestTotals
-	// unsaved is set while the last write is not known to have landed.
-	unsaved bool
+	// saved is the last written that is known to have landed.
+	saved   requestTotals
 	cleaned time.Time
 }
 
@@ -77,22 +77,23 @@ func (h *HitCounter) Flush(ctx context.Context) error {
 	if err := h.pool.QueryRow(ctx, `SELECT date_trunc('hour', now(), 'UTC')`).Scan(&hour); err != nil {
 		return fmt.Errorf("read the database hour: %w", err)
 	}
-	if h.unsaved && hour.Sub(h.hour) <= hitRetryFor {
-		if err := h.write(ctx); err != nil {
+	if h.saved != h.written {
+		if hour.Sub(h.hour) > hitRetryFor {
+			// Too late to write that row again, so its last counts go to this hour.
+			h.written = h.saved
+		} else if err := h.write(ctx); err != nil {
 			return err
 		}
 	}
-	h.unsaved = false
 	if now := h.counts.load(); now != h.written {
 		// A clock set back must not reopen an hour whose row is complete.
 		if hour.After(h.hour) {
 			h.hour, h.before = hour, h.written
 		}
-		h.written, h.unsaved = now, true
+		h.written = now
 		if err := h.write(ctx); err != nil {
 			return err
 		}
-		h.unsaved = false
 	}
 	if !hour.After(h.cleaned) {
 		return nil
@@ -124,6 +125,7 @@ func (h *HitCounter) write(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("write cache hit counts: %w", err)
 	}
+	h.saved = h.written
 	return nil
 }
 
@@ -163,9 +165,12 @@ func (h *HitCounter) Start(interval time.Duration, report func(error)) (stop fun
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := h.Flush(ctx); err != nil && ctx.Err() == nil {
+				// A database that stops answering must not keep a connection busy.
+				flush, cancelFlush := context.WithTimeout(ctx, interval)
+				if err := h.Flush(flush); err != nil && ctx.Err() == nil {
 					report(err)
 				}
+				cancelFlush()
 			}
 		}
 	}()

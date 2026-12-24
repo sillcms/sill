@@ -220,11 +220,38 @@ func TestHitCounterRetriesAWriteThatMayHaveLandedWithoutCountingItTwice(t *testi
 	if _, err := pool.Exec(t.Context(), `UPDATE cache_hit_hours SET hour = hour - interval '1 hour'`); err != nil {
 		t.Fatal(err)
 	}
-	h.hour, h.unsaved = h.hour.Add(-time.Hour), true
+	h.hour, h.saved = h.hour.Add(-time.Hour), requestTotals{}
 	h.counts[0][statusHit].Add(1)
 	flushHits(t, h)
 	wantHits(t, h, 24, HitPeriod{5, 0, rate(1)}, HitPeriod{})
 	wantHits(t, h, 1, HitPeriod{1, 0, rate(1)}, HitPeriod{4, 0, rate(1)})
+}
+
+func TestHitCounterKeepsCountsOfAWriteThatFailedLongAgo(t *testing.T) {
+	pool := testdb.Open(t)
+	down, err := pgxpool.New(t.Context(), "postgres://cms@127.0.0.1:1/none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(down.Close)
+	h := NewHitCounter(pool)
+	h.counts[0][statusHit].Add(4)
+	flushHits(t, h)
+
+	// The database went down between the two queries of the next flush.
+	h.counts[0][statusHit].Add(3)
+	h.written = h.counts.load()
+	h.pool = down
+	if err := h.write(t.Context()); err == nil {
+		t.Fatal("write to a database that is down reported no error")
+	}
+	h.pool = pool
+	if _, err := pool.Exec(t.Context(), `UPDATE cache_hit_hours SET hour = hour - interval '25 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	h.hour = h.hour.Add(-25 * time.Hour)
+	flushHits(t, h)
+	wantHits(t, h, 24, HitPeriod{3, 0, rate(1)}, HitPeriod{4, 0, rate(1)})
 }
 
 func TestHitCounterKeepsItsHourWhenTheClockIsSetBack(t *testing.T) {
