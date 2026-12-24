@@ -35,7 +35,7 @@ Before it finishes, a restore checks that one of the active administrators in th
 
 The server logs `backups.administrator_kept` with the `user_id` for each account that stays an administrator this way although the backup gives it a lower role, has it deactivated or does not have it. Check under Users whether it should keep the role.
 
-When you undo a restore by restoring the backup it took first, accounts that did not exist in between are deactivated and have no password; reactivate them under Users and send each a password reset.
+When you undo a restore by restoring the backup it took first, accounts that did not exist in between are deactivated and have no password; reactivate them under Users and send each a password reset. Before you restore an older backup, [copy the media files](#keep-the-newer-media-files) too.
 
 When a server stops during a backup, that backup is marked failed. If its file was already stored, the file is complete and stays in `BACKUP_DIR` for `BACKUP_RETENTION`, like any other. The scratch database of a drill that was interrupted is dropped when a server starts or within an hour. Sill marks each scratch database with a comment when it creates it and drops only databases that carry its own mark. Unfinished dumps that a stopped server left in the temporary directory or in `BACKUP_DIR` are deleted once they are 6 hours old. If the server cannot finish an interrupted restore, the site stays in maintenance mode with writes stopped, and the server logs `backups.unfence_failed` with the restore's `run_id` on every attempt. That also holds when a newer restore ends in the meantime. Scheduled backups still run.
 
@@ -120,6 +120,10 @@ The script also clears the shared page cache in Redis, if you use one: the next 
 After you overwrite a live database, the admin lists only the backups that the dump knows. The files of later backups stay in `BACKUP_DIR` and no server deletes them. Each one is a full copy of the database, so delete the `backups/<id>.dump` files that you no longer need by hand.
 
 Restore the media files or bucket objects that correspond to the same point in time. If the database is restored without matching media files, media rows can point at missing files; if media files are restored without the matching database, objects can exist in storage without a media row.
+
+### Keep the newer media files
+
+Copy the media files or bucket objects before you restore an older backup, and keep the copy until you are sure that you won't go back to the newer database. A file that was uploaded after the backup has no row in the restored database, which looks like a deleted file. If a replacement of that file had failed and was not settled yet, the hourly cleanup job deletes the file, and the newer database then has a row without a file.
 
 ### Check the accounts afterwards
 

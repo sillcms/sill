@@ -61,6 +61,14 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 	if err := checkBundleLanguages(ctx, lock, verified); err != nil {
 		return err
 	}
+	keys := make([]string, 0, len(verified.media))
+	for _, file := range verified.media {
+		keys = append(keys, file.item.StorageKey)
+	}
+	deletes, err := mediaStore.ImportDeletes(ctx, lock, keys)
+	if err != nil {
+		return fmt.Errorf("check target media: %w", err)
+	}
 	plan, err := planBundleMedia(ctx, lock, mediaStore, driver, verified.media)
 	if err != nil {
 		return err
@@ -151,7 +159,7 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 				return fmt.Errorf("import entries: %w", err)
 			}
 		}
-		return nil
+		return checkImportedFilesTx(ctx, tx, mediaStore, creates, deletes)
 	})
 	if err != nil {
 		return failed(err)
@@ -218,6 +226,27 @@ func checkReusedBundleMediaTx(ctx context.Context, tx pgx.Tx, plan []plannedMedi
 		}
 		if status != "live" || key != planned.targetKey || hash != planned.item.Upload.SHA256 {
 			return fmt.Errorf("media %s changed or was deleted in the target library while the import ran; run it again", planned.targetID)
+		}
+	}
+	return nil
+}
+
+// checkImportedFilesTx refuses to commit rows for files that a job not in deletes
+// has removed or still can. Sill takes a stored file away only with such a job, so
+// the files are not read again while the import holds its locks. A job that is
+// queued and run between this check and the commit is not noticed.
+func checkImportedFilesTx(ctx context.Context, tx pgx.Tx, store *media.Store, creates []media.ImportItem, deletes []int64) error {
+	keys := make([]string, 0, len(creates))
+	for _, item := range creates {
+		keys = append(keys, item.StorageKey)
+	}
+	found, err := store.ImportDeletes(ctx, tx, keys)
+	if err != nil {
+		return fmt.Errorf("check target media: %w", err)
+	}
+	for _, id := range found {
+		if !slices.Contains(deletes, id) {
+			return errors.New("the site deleted a file with the same storage key as one of the bundle while the import ran; run the import again")
 		}
 	}
 	return nil
