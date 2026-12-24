@@ -4416,9 +4416,12 @@ export interface components {
              * @description For an import run, the scan run it was started from
              */
             scan_run_id?: string | null;
-            /** @enum {string} */
-            source: "wxr";
-            /** @description Stable key the scanned object identities are stored under: the export's site URL, or its content hash when it carries none */
+            /**
+             * @description wxr for an uploaded export file, database for a snapshot the sill wordpress scan command read from the WordPress database
+             * @enum {string}
+             */
+            source: "wxr" | "database";
+            /** @description Stable key the scanned object identities are stored under: the site's canonical URL, or the artifact's content hash when it carries none */
             source_ref: string;
             filename: string;
             /** Format: int64 */

@@ -4,11 +4,13 @@ import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useForm } from 'react-hook-form';
+import type { Profile } from '../api';
 import type { Entry } from '../entries';
 import { type CommentDrafts, commentDrafts } from './comment-drafts';
 import { clearAllDrafts, DRAFT_TTL_MS, type DraftInput, draftKey, readDrafts, removeDraft, saveDraft } from './draft-store';
 import { type EntryFormValues, formValues } from './form';
-import { applyRestore, RestoreDraftNotice, savedForm } from './KeptDraft';
+import { sessionState } from '../session-expiry';
+import { applyRestore, RestoreDraftNotice, savedForm, useKeepDraftOnSessionEnd } from './KeptDraft';
 
 const saved: Entry = {
   id: 'e1',
@@ -34,6 +36,7 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0)) await c();
   clearAllDrafts(localStorage);
+  sessionState.signedIn();
   commentDrafts.clearAll();
   setSystemTime();
 });
@@ -78,6 +81,44 @@ async function mount(extra: Partial<DraftInput> = {}, savedAt = Date.now(), entr
   const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name);
   return { host, button, values, setEntry: (e: Entry) => act(async () => setEntry(e)), edit: (c: { title?: string; slug?: string }) => act(async () => edit(c)), comments: () => comments };
 }
+
+
+test('viewing as another user keeps no copy of an unsaved draft', async () => {
+  const impersonation: NonNullable<Profile['impersonation']> = {
+    id: 'imp1',
+    administrator_id: 'a1',
+    administrator_name: 'Admin',
+    target_id: 'u1',
+    target_name: 'Editor',
+    reason: 'check',
+    started_at: '2026-12-20T10:00:00Z',
+    expires_at: '2026-12-20T10:30:00Z',
+    ended_at: null,
+    end_cause: '',
+    active: true,
+  };
+  const base = savedForm(saved);
+  function Harness() {
+    useKeepDraftOnSessionEnd(
+      { id: 'u1', impersonation },
+      'e1',
+      () => ({ base, baseVersion: 1, values: { ...base, title: 'Unsaved' } }),
+      () => {},
+    );
+    return null;
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(<Harness />));
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  });
+  await act(async () => sessionState.end());
+  const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
+  expect(keys.some((key) => key?.startsWith('sill.draft.'))).toBe(false);
+});
 
 test('a restore keeps what changed while the notice was open: a newer saved body and the editor\'s own edits', async () => {
   const m = await mount();

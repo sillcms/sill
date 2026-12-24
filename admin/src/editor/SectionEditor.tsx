@@ -18,7 +18,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { type DragEvent, type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { activeBlockType, activeItemKind, applyItemKind, applyTextType, BLOCK_TYPES } from '../pt/blocks';
+import { activeBlockType, activeItemKind, itemKindChoices, applyItemKind, applyTextType, BLOCK_TYPES } from '../pt/blocks';
 import { fromEditor, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
 import { closeToast, showToast } from '../toast';
@@ -1506,12 +1506,6 @@ function toPM(j: JSONContent): PMNode {
 
 const TEXT_TYPES = BLOCK_TYPES.filter((t) => t.kind === 'text');
 
-const ITEM_KINDS = [
-  { value: '', label: 'Plain item' },
-  { value: 'check', label: 'Check' },
-  { value: 'caveat', label: 'Caveat' },
-];
-
 // A small editor of its own over the same block schema as the body. It keeps
 // what it last sent, so an outside change (undo in the body) replaces its
 // content while its own typing does not.
@@ -1575,7 +1569,7 @@ function BlocksField({
           label={`${label} item kind`}
           hideLabel
           value={itemKind}
-          options={ITEM_KINDS}
+          options={itemKindChoices(itemKind)}
           onValueChange={(v) => applyItemKind(editor, v)}
         />
       )}

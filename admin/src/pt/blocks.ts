@@ -57,6 +57,17 @@ export function applyItemKind(editor: Editor, kind: string) {
   editor.chain().focus().updateAttributes(NODE.text, { itemKind: kind || null }).run();
 }
 
+// The choices of the item-kind menu. A kind written by another version stays
+// selected under a name instead of showing its stored value as if it were one.
+export function itemKindChoices(kind: string): { value: string; label: string }[] {
+  const choices = [
+    { value: '', label: 'Plain item' },
+    { value: 'check', label: 'Check' },
+    { value: 'caveat', label: 'Caveat' },
+  ];
+  return choices.some((choice) => choice.value === kind) ? choices : [...choices, { value: kind, label: 'Other kind' }];
+}
+
 export type ImageAttrs = { src: string; alt: string; decorative: boolean | null; width: number; height: number };
 
 export function insertImage(editor: Editor, attrs: ImageAttrs) {

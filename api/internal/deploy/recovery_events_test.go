@@ -39,7 +39,11 @@ func TestRecoveryReportsTheInterruptedRunFailed(t *testing.T) {
 			l := &adminevents.Listener{Pool: pool, Hub: hub, OnListen: func() { listeningOnce.Do(func() { close(listening) }) }}
 			go func() { defer close(done); _ = l.Run(ctx) }()
 			t.Cleanup(func() { cancel(); <-done })
-			<-listening
+			select {
+			case <-listening:
+			case <-time.After(3 * time.Second):
+				t.Fatal("listener did not start listening")
+			}
 
 			if err := worker.Work(t.Context(), job); err != nil {
 				t.Fatalf("recover: %v", err)
