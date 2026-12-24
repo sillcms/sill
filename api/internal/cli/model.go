@@ -169,7 +169,7 @@ func prune(ctx context.Context, store *content.Store, yes bool, stdout io.Writer
 		return pruneErr
 	}
 	if err := printOrphans(stdout, orphans); err != nil || len(orphans) == 0 {
-		return err
+		return errors.Join(err, pruneErr)
 	}
 	values := 0
 	for _, o := range orphans {

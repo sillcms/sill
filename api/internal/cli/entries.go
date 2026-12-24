@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"os"
 	"slices"
@@ -272,8 +273,9 @@ func parseImportEntries(input io.Reader) ([]content.ImportEntry, error) {
 
 // checkFile refuses what an import of items would refuse on any site and only
 // the lines together show: a link to an entry of another type, two values for a
-// shared field in one translation group, and a unique value used twice in one
-// type and language.
+// shared field in one translation group, custom fields that are too large with
+// the ones a translation shares, and a unique value used twice in one type and
+// language.
 func checkFile(items []content.ImportEntry, lines []int) error {
 	type fileValue struct {
 		raw  json.RawMessage
@@ -302,19 +304,25 @@ func checkFile(items []content.ImportEntry, lines []int) error {
 			}
 		}
 	}
-	// sure is what every site keeps of a value, in one form for equal values. An
-	// import leaves an optional link out where the site lacks its target.
-	sure := func(f model.FieldDef, raw json.RawMessage) string {
-		if (f.Kind != model.KindMedia && f.Kind != model.KindReference) || f.Required {
-			return jsonbForm(raw)
-		}
-		var kept []string
+	optionalLink := func(f model.FieldDef) bool {
+		return (f.Kind == model.KindMedia || f.Kind == model.KindReference) && !f.Required
+	}
+	// keptIDs is what every site keeps of an optional link: an import leaves one
+	// out where the site lacks its target.
+	keptIDs := func(f model.FieldDef, raw json.RawMessage) (kept []string) {
 		for _, id := range f.IDs(model.Values{f.Key: raw}) {
 			if _, ok := inFile[id]; required[string(f.Kind)+id.String()] || ok && f.Kind == model.KindReference {
 				kept = append(kept, id.String())
 			}
 		}
-		return strings.Join(kept, " ")
+		return kept
+	}
+	// sure is what every site keeps of a value, in one form for equal values.
+	sure := func(f model.FieldDef, raw json.RawMessage) string {
+		if optionalLink(f) {
+			return strings.Join(keptIDs(f, raw), " ")
+		}
+		return jsonbForm(raw)
 	}
 	sharedKey := func(item content.ImportEntry, f model.FieldDef) string {
 		if f.Translatable || item.Input.TranslationGroup == nil {
@@ -343,6 +351,9 @@ func checkFile(items []content.ImportEntry, lines []int) error {
 	unique := map[string]int{}
 	for i, item := range items {
 		t, _ := content.DeclaredModel().Type(item.Input.Type)
+		// known is what every site stores of the entry's fields. unknown are the
+		// fields it can store another value for, or none.
+		known, unknown := maps.Clone(values[i]), []string{}
 		for _, f := range t.Fields {
 			raw, sent := values[i][f.Key]
 			if f.Kind == model.KindReference {
@@ -359,6 +370,15 @@ func checkFile(items []content.ImportEntry, lines []int) error {
 				} else if sure(f, raw) != sure(f, first.raw) {
 					return fmt.Errorf("line %d: %s is the same in every language, but line %d has another value", lines[i], f.Label, first.line)
 				}
+				known[f.Key] = raw
+			} else if sharedKey(item, f) != "" {
+				unknown = append(unknown, f.Key)
+			}
+			if kept := keptIDs(f, raw); optionalLink(f) && len(kept) < len(f.IDs(model.Values{f.Key: raw})) {
+				var err error
+				if known[f.Key], err = json.Marshal(kept); err != nil {
+					return fmt.Errorf("line %d: %w", lines[i], err)
+				}
 			}
 			if !f.Unique || sure(f, raw) == "" {
 				continue
@@ -368,6 +388,17 @@ func checkFile(items []content.ImportEntry, lines []int) error {
 				return fmt.Errorf("line %d: %s is already used on line %d", lines[i], f.Label, first)
 			}
 			unique[key] = lines[i]
+		}
+		least := t.Merge(nil, known)
+		for _, key := range unknown {
+			delete(least, key)
+		}
+		stored, err := least.JSON()
+		if err != nil {
+			return fmt.Errorf("line %d: %w", lines[i], err)
+		}
+		if content.StoredSize(stored) > content.MaxFieldsBytes {
+			return fmt.Errorf("line %d: fields are too large with the ones that are the same in every language: at most %d KiB together", lines[i], content.MaxFieldsBytes>>10)
 		}
 	}
 	return nil

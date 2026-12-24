@@ -679,7 +679,7 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return Entry{}, err
 		}
-		if err := lockGroupTx(ctx, tx, group); err != nil {
+		if err := lockGroupsTx(ctx, tx, group); err != nil {
 			return Entry{}, err
 		}
 		if err := s.checkReservedPathTx(ctx, tx, in); err != nil {

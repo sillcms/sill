@@ -43,7 +43,7 @@ const (
 
 // maxBundleTextBytes limits the files that are held in memory whole.
 var maxBundleTextBytes = map[string]int64{
-	"manifest.json": 16 << 20,
+	"manifest.json": 4 << 20, // one of maxBundleFiles files takes about 3 MB
 	"media.jsonl":   64 << 20,
 	"entries.jsonl": 256 << 20,
 }

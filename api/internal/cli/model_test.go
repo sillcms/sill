@@ -2,13 +2,20 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"gocms/api/internal/content"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/model"
 	"gocms/api/internal/testdb"
 )
@@ -107,5 +114,34 @@ func TestModelPrune(t *testing.T) {
 		if got := stored(); got != tc.stored {
 			t.Errorf("stored fields after %v = %s, want %s", tc.args, got, tc.stored)
 		}
+	}
+}
+
+type brokenPipe struct{}
+
+func (brokenPipe) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// A prune can stop after some of its batches. Output that fails as well must
+// not hide that values are left.
+func TestModelPruneReportsItsErrorWhenTheOutputFails(t *testing.T) {
+	pool := testdb.Open(t)
+	var items []content.ImportEntry
+	for i := range 101 {
+		items = append(items, content.ImportEntry{Status: "published", Input: content.Input{
+			Type: "event", Slug: fmt.Sprintf("old-%d", i), Lang: "en", Title: "Old", Fields: json.RawMessage(`{"venue":"Hall"}`)}})
+	}
+	if _, err := content.NewStore(pool, &testdb.Notifier{}).WithModel(eventModel(t, model.Text("venue"))).ImportEntries(t.Context(), items); err != nil {
+		t.Fatal(err)
+	}
+	queueDown := errors.New("the queue is down")
+	batches := 0
+	store := content.NewStore(pool, deploy.NotifierFunc(func(context.Context, pgx.Tx, []string) error {
+		if batches++; batches == 2 {
+			return queueDown
+		}
+		return nil
+	})).WithModel(eventModel(t, model.Text("place")))
+	if err := prune(t.Context(), store, true, brokenPipe{}); !errors.Is(err, queueDown) || !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("prune = %v, want the error of the prune and of the output", err)
 	}
 }

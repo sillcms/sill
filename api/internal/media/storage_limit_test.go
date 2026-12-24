@@ -128,7 +128,7 @@ func TestReplaceGivesUpOnAStalledWrite(t *testing.T) {
 	}
 	store := NewStore(pool, stallingBucket(t, nil), deploy.NotifierFunc(deploy.RecordTagsTx), nil)
 	expectReleased(t, pool, item.ID, func() error {
-		_, err := store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 3, 2, 120)), 1<<20, user)
+		_, err := store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 3, 2, 120)), 1<<20, user)
 		return err
 	})
 }

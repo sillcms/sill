@@ -117,6 +117,8 @@ func bulkError(ctx context.Context, id uuid.UUID, err error) string {
 		return ErrApprovalRequired.Error()
 	case errors.Is(err, ErrConflict):
 		return ErrConflict.Error()
+	case errors.Is(err, ErrAddressReserved):
+		return ErrAddressReserved.Error()
 	}
 	slog.ErrorContext(ctx, "bulk entry action failed", "event", "entries.bulk_failed", "entry_id", id, "err", err)
 	return "internal error"

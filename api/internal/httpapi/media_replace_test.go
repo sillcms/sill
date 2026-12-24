@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -110,6 +111,49 @@ func TestMediaReplaceRoute(t *testing.T) {
 	}
 	if replaced.Data.ID != id || replaced.Data.URL != created.Data.URL || replaced.Data.Width != 12 || replaced.Data.Height != 6 || replaced.Data.SHA256 == created.Data.SHA256 {
 		t.Fatalf("replaced = %+v, created = %+v", replaced.Data, created.Data)
+	}
+}
+
+// The first request has sent only a part of its file when the second one, which
+// starts later, replaces the same file.
+func TestReplaceIsRefusedWhenAnotherOneFinishesDuringItsUpload(t *testing.T) {
+	app, _ := newApp(t, withUploads(t, 10<<20))
+	status, body := upload(t, app, adminToken, "a.png", sizedPNG(t, 8, 6))
+	if status != http.StatusCreated {
+		t.Fatalf("upload = %d %s", status, body)
+	}
+	var created struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/admin/media/" + created.Data.ID
+
+	conn, _ := pipeConn(t, app)
+	// The bytes after the image are more than the server reads ahead of the handler.
+	start, end := filePart(0)+string(sizedPNG(t, 12, 6))+strings.Repeat("a", 100_000), "\r\n--x--\r\n"
+	conn.send(t, requestHead(http.MethodPut, path+"/file", adminToken, multipartType, fmt.Sprintf("Content-Length: %d", len(start+end))))
+	conn.send(t, start) // returns once the handler is reading the body
+	if status, body := replaceFile(t, app, adminToken, created.Data.ID, "b.png", sizedPNG(t, 16, 6)); status != http.StatusOK {
+		t.Fatalf("second replace = %d %s, want 200", status, body)
+	}
+	conn.send(t, end)
+	if resp, body := conn.answer(t); resp.StatusCode != http.StatusConflict || !strings.Contains(body, "the file changed while it was being replaced") {
+		t.Errorf("first replace = %d %s, want 409: another one replaced the file during its upload", resp.StatusCode, body)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if body, _ := io.ReadAll(resp.Body); !strings.Contains(string(body), `"width":16`) {
+		t.Errorf("file = %s, want the second replacement, 16 pixels wide", body)
 	}
 }
 

@@ -567,6 +567,30 @@ func TestSourceSaveAgainstWritesThatLockItsTranslation(t *testing.T) {
 	}
 }
 
+// A publish and a prune hold the release while they wait for its entries, so a
+// delete that held the entries while it cleared the release's owner would
+// deadlock with them.
+func TestDeletingAUserLocksTheirReleasesBeforeTheirEntries(t *testing.T) {
+	f := newScheduledFixture(t)
+	e, err := f.store.Create(t.Context(), content.Input{Type: "post", Slug: "owned-" + uuid.NewString()[:8], Lang: "en", Title: "Owned"}, f.author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.releases.Create(t.Context(), "Launch", f.author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.releases.AddEntry(t.Context(), r.ID, e.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	testdb.LocksInOrder(t, f.pool, func() error { return auth.NewStore(f.pool).DeleteUser(t.Context(), f.author.ID) },
+		`SELECT 1 FROM releases WHERE id = $1 FOR NO KEY UPDATE`, r.ID, `SELECT 1 FROM entries WHERE id = $1 FOR NO KEY UPDATE`, e.ID)
+	var owned bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT owner_id IS NOT NULL FROM releases WHERE id = $1`, r.ID).Scan(&owned); err != nil || owned {
+		t.Errorf("the release still has its owner = %v (%v), want it cleared", owned, err)
+	}
+}
+
 // Every other way new source content goes live flags the translations too.
 func TestPublishingASourceLocksItsTranslationsInOrder(t *testing.T) {
 	for _, tc := range []struct {
@@ -583,7 +607,7 @@ func TestPublishingASourceLocksItsTranslationsInOrder(t *testing.T) {
 			if _, err := f.store.ScheduleDraft(t.Context(), e.ID, time.Now().Add(time.Hour), f.editor); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET publish_at = now() WHERE entry_id = $1`, e.ID); err != nil {
+			if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET publish_at = now() - interval '1 minute' WHERE entry_id = $1`, e.ID); err != nil {
 				t.Fatal(err)
 			}
 			return func() error { return f.store.ApplyDueDraft(t.Context(), e.ID) }
