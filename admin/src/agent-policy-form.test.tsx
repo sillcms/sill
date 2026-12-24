@@ -135,6 +135,29 @@ test('after a 409 and a reload, the next save builds from the reloaded settings 
   }
 });
 
+test('a save the busy server refuses keeps the edits and can be sent again', async () => {
+  const detail = 'The settings were not saved. Please try again in a moment.';
+  const { host, puts, unmount } = await mount(settings(), async (_method, seen) =>
+    seen.length === 1
+      ? Response.json({ detail, code: 'busy' }, { status: 409 })
+      : Response.json({ data: settings({ agent_settings: { ai_policy: {}, ai_crawlers: {}, surfaces: {}, json_ld: {} } }) }),
+  );
+  try {
+    await act(async () => button(host, 'Use the server default')?.click());
+    await act(async () => button(host, 'Save agent settings')?.click());
+    await tick();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(detail);
+    expect(button(host, 'Reload settings')).toBeUndefined();
+    await act(async () => button(host, 'Save agent settings')?.click());
+    await tick();
+    expect(puts).toHaveLength(2);
+    expect(puts[1]).toEqual(puts[0]);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
 test('a card switch saves with the policy and records only what changed', async () => {
   const stale = settings({
     agent_settings: {

@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { createFormControl, type UseFormSetError } from 'react-hook-form';
 import { ApiError } from './api';
 import { applyServerErrors } from './form-errors';
-import { type SettingsFormValues, type SiteSettings, settingsFormValues, settingsInput, settingsSavedMessage, settingsServerFields } from './settings';
+import { type SettingsFormValues, type SiteSettings, settingsFormValues, settingsChanged, settingsInput, settingsSavedMessage, settingsServerFields } from './settings';
 
 function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
   return {
@@ -154,4 +154,10 @@ test('a save names each redirect that hides a chosen homepage once', () => {
     'Settings saved. Visitors don’t see the homepage you chose, because the redirect from /* comes first. Change or delete it under Redirects.',
   );
   expect(settingsSavedMessage([{ lang: 'de', source_path: '/de/' }, { lang: 'en', source_path: '/' }])).toContain('the redirects from /de/, / come first');
+});
+
+test('only a save against older settings asks for a reload, not one the busy server refused', () => {
+  expect(settingsChanged(new ApiError(409, 'changed', undefined, [], { code: 'conflict' }))).toBe(true);
+  expect(settingsChanged(new ApiError(409, 'busy', undefined, [], { code: 'busy' }))).toBe(false);
+  expect(settingsChanged(new ApiError(422, 'invalid'))).toBe(false);
 });

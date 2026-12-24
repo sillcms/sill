@@ -11,6 +11,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/media"
+	"gocms/api/internal/settings"
 	"gocms/api/internal/webhooks"
 )
 
@@ -131,6 +132,9 @@ func mapError(err error) errorMapping {
 		return errorMapping{status: fiber.StatusForbidden, detail: err.Error(), code: "forbidden"}
 	case errors.Is(err, content.ErrApprovalRequired):
 		return errorMapping{status: fiber.StatusConflict, detail: err.Error(), code: "approval_required"}
+	case errors.Is(err, settings.ErrBusy):
+		return errorMapping{status: fiber.StatusConflict, code: "busy",
+			detail: "The settings were not saved, because the server is still working on other changes. Please try again in a moment."}
 	case errors.Is(err, db.ErrNotFound):
 		return errorMapping{status: fiber.StatusNotFound, detail: "not found", code: "not_found"}
 	case errors.Is(err, db.ErrConflict):

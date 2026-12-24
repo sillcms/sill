@@ -3,6 +3,7 @@ package redirects
 import (
 	"context"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/model"
@@ -28,19 +29,47 @@ func LockHomepagesTx(ctx context.Context, tx pgx.Tx) error {
 // the root of a language, and at the root's Markdown copy, where the settings
 // choose a published homepage: they would win over it. It leaves redirects a
 // person made or changed, and reports whether it removed one.
+//
+// It deletes only what it finds first: a delete waits for a redirect save or
+// import, which locks the table until it ends, also when it removes nothing.
+// That write adds no redirect of this kind. An entry move that commits after the
+// look can, as it could right after a delete; the next publish removes it.
 func DropHomeRedirectsTx(ctx context.Context, tx pgx.Tx, m *model.Model) (bool, error) {
 	langs, err := homepageLanguages(ctx, tx, `e.status = 'published' AND e.type = ANY($1)`, m.PageTypeKeys())
 	if err != nil || len(langs) == 0 {
 		return false, err
 	}
-	paths := []string{}
+	const automatic = ` FROM redirects WHERE source_path = ANY($1) AND (entry_id IS NOT NULL OR term_id IS NOT NULL)`
+	paths := homePaths(langs)
+	var found bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1`+automatic+`)`, paths).Scan(&found); err != nil || !found {
+		return false, err
+	}
+	tag, err := tx.Exec(ctx, `DELETE`+automatic, paths)
+	return tag.RowsAffected() > 0, err
+}
+
+// DropEntryHomeRedirectsTx removes the redirects that moves of the entry wrote at
+// the root of an active language and at the root's Markdown copy, and reports
+// whether it removed one. Call it before the entry is deleted: the delete clears
+// entry_id, and a redirect without it counts as made by a person.
+func DropEntryHomeRedirectsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, error) {
+	langs, err := ActiveLanguages(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM redirects WHERE source_path = ANY($1) AND entry_id = $2`, homePaths(langs), entryID)
+	return tag.RowsAffected() > 0, err
+}
+
+// homePaths returns the root of each language and the root's Markdown copy.
+func homePaths(langs []Language) []string {
+	paths := make([]string, 0, 2*len(langs))
 	for _, l := range langs {
 		home := homePath(l.Code, langs)
 		paths = append(paths, home, MarkdownMirrorPath(home))
 	}
-	tag, err := tx.Exec(ctx, `DELETE FROM redirects
-		WHERE source_path = ANY($1) AND (entry_id IS NOT NULL OR term_id IS NOT NULL)`, paths)
-	return tag.RowsAffected() > 0, err
+	return paths
 }
 
 // HomeRedirectsTx lists the redirects a person manages that win at the root of

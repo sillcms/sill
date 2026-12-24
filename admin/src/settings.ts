@@ -2,7 +2,7 @@ import { queryOptions } from '@tanstack/react-query';
 import type { Path } from 'react-hook-form';
 import { z } from 'zod';
 import type { components } from '../../web/src/lib/api/admin-schema';
-import { api } from './api';
+import { api, ApiError } from './api';
 
 export type SiteSettings = components['schemas']['SiteSettings'];
 export type SiteSettingsInput = components['schemas']['SiteSettingsInput'];
@@ -20,6 +20,13 @@ export const settingsQuery = queryOptions({
 
 export function saveSettings(input: SiteSettingsInput) {
   return api<{ data: SiteSettings; home_redirects: HomeRedirect[] }>('/settings', { method: 'PUT', body: JSON.stringify(input) });
+}
+
+// Whether a save failed because the settings changed since the form read them,
+// so it has to read them again. A busy server answers 409 too, but there the
+// same save can be sent again.
+export function settingsChanged(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && err.problem.code !== 'busy';
 }
 
 export function settingsSavedMessage(homeRedirects: readonly HomeRedirect[]): string {

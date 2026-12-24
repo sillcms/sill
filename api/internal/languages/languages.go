@@ -309,8 +309,8 @@ func lock(ctx context.Context, tx pgx.Tx) error {
 // checkPrefixes rejects a URL prefix of the touched languages that another
 // language shares, or that an active language uses while a default-language
 // page has the same slug, since both would claim the same address. Trashed
-// pages and unpublished draft slugs count too: restoring or publishing them
-// does not check prefixes again. When the default moved, every active
+// pages and unpublished draft slugs count too: none of them could go live again
+// without another slug. When the default moved, every active
 // language is checked against the new default's pages.
 func checkPrefixes(ctx context.Context, tx pgx.Tx, touched []string, defaultMoved bool) error {
 	var shared bool

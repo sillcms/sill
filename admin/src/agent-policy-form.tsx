@@ -17,9 +17,9 @@ import {
   purposeLabel,
 } from './ai-crawlers';
 import { type AgentSwitch, publicURL, reachabilityQuery } from './agents';
-import { ApiError, errorText } from './api';
+import { errorText } from './api';
 import { applyServerErrors } from './form-errors';
-import { saveSettings, settingsQuery, type SiteSettings } from './settings';
+import { saveSettings, settingsChanged, settingsQuery, type SiteSettings } from './settings';
 import { showToast } from './toast';
 import { Button } from './ui/Button';
 import { Radio, RadioGroup, Switch } from './ui/Choice';
@@ -72,7 +72,7 @@ export function AgentPolicyForm({ settings, children }: { settings: SiteSettings
       showToast(saved.effective_render_mode === 'static' ? 'Saved. The site is rebuilding with the new settings.' : 'Saved. The site cache is cleared, so the new settings apply now.');
     },
     onError: (err) => {
-      if (err instanceof ApiError && err.status === 409) {
+      if (settingsChanged(err)) {
         setConflict(true);
         return;
       }
