@@ -45,6 +45,7 @@ beforeEach(() => {
         if (file === 'm0') return Response.json({ detail: 'not found' }, { status: 404 });
       }
       const file = /\/media\/(m\d)$/.exec(url.pathname)?.[1];
+      if (file === 'm7') return Response.json({ detail: 'forbidden' }, { status: 403 });
       if (file === 'm9') return Response.json({ data: { id: file, filename: 'handout.pdf', mime: 'application/pdf', url: '/handout.pdf' } });
       if (file) return Response.json({ data: image(file) });
       if (url.pathname.endsWith('/media')) {
@@ -164,6 +165,8 @@ test('every field shows its label, its help text and whether it is required', as
     const label = q(`#${venue.getAttribute('aria-labelledby')}`);
     expect(label.textContent).toContain('(required)');
     expect(row('directions').textContent).not.toContain('(required)');
+    // Only the field the site never shows says so.
+    expect(EVENT_FIELDS.map((f) => f.key).filter((key) => row(key).textContent?.includes('Not public'))).toEqual(['budget_note']);
     expect(q(`#${venue.getAttribute('aria-describedby')}`).textContent).toBe('The name on the door.');
   } finally {
     await page.unmount();
@@ -545,6 +548,18 @@ test('an entry deleted or closed to the reader since it was last read shows no t
     expect(linkRows('speakers')).toEqual(['Missing', "Entry you can't open", 'KeptDraftEN']);
     expect(row('speakers').textContent).toContain('Remove the missing link');
     expect(row('poster').textContent).toContain('File not found');
+    expect(row('poster').querySelector('img')).toBeNull();
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a file closed to the reader since it was last read shows neither its name nor its picture', async () => {
+  const seed = (client: QueryClient) => client.setQueryData<unknown>(mediaDetailQuery('m7').queryKey, image('m7'));
+  const page = await mount({ poster: 'm7' }, { seed });
+  try {
+    expect(row('poster').textContent).toContain("File you can't see");
+    expect(row('poster').textContent).not.toContain('m7.png');
     expect(row('poster').querySelector('img')).toBeNull();
   } finally {
     await page.unmount();
