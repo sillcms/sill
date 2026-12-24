@@ -439,6 +439,35 @@ func TestReleaseLeavesNewerSharedValuesInTheDraft(t *testing.T) {
 	}
 }
 
+// The German draft is an event before the English talk becomes one in a release.
+// It still has the room of the talks, so it gets the one of the event.
+func TestReleaseGivesSharedValuesToADraftOfTheirType(t *testing.T) {
+	f := newReleaseFixture(t)
+	room := []model.Field{model.Text("room").NotTranslatable()}
+	f.declare(t, model.Type{Key: "event", Fields: room}, model.Type{Key: "talk", Fields: room})
+	english := content.Input{Type: "talk", Slug: "meeting", Lang: "en", Title: "Meeting", Fields: json.RawMessage(`{"room":"A"}`)}
+	en := f.live(t, english)
+	german := content.Input{Type: "talk", Slug: "treffen", Lang: "de", Title: "Treffen", TranslationGroup: &en.TranslationGroup}
+	de := f.live(t, german)
+	english.Type, german.Type = "event", "event"
+	f.save(t, de.ID, german)
+	f.save(t, en.ID, withFields(english, `{"room":"B"}`))
+	if _, err := f.store.Publish(t.Context(), f.releaseOf(t, en.ID).ID, nil, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := f.content.GetForEdit(t.Context(), de.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := f.content.PublishDraft(t.Context(), de.ID, draft.Version, f.editor)
+	if err != nil {
+		t.Fatalf("publish the draft: %v", err)
+	}
+	if string(draft.Fields) != `{"room":"B"}` || string(live.Fields) != `{"room":"B"}` {
+		t.Errorf("draft %s, live %s, want room B in both", draft.Fields, live.Fields)
+	}
+}
+
 // Codes are unique per type, so a draft that turns the translation into a talk
 // is not held against the events.
 func TestSharedValueIgnoresATranslationsDraftOfAnotherType(t *testing.T) {
