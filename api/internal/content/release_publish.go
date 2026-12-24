@@ -449,7 +449,7 @@ func (s *Store) pinRefusalTx(ctx context.Context, tx pgx.Tx, end groupState, p r
 		}
 		// Whoever publishes a release does not see what each entry of it replaces.
 		if m.was.typ != t.Key {
-			if err := checkReplacesTrash(t, end, m.id, m.group); err != nil {
+			if err := checkReplacesTrash(t, end, m.id, m.group, func(*member) bool { return false }); err != nil {
 				return err
 			}
 		}
