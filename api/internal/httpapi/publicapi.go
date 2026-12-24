@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
@@ -128,7 +129,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		cursor, err := publicAPICursor(publicapi.Query(c, publicapi.QueryCursor))
+		cursor, offset, err := publicAPIPosition(c, limit)
+		if err != nil {
+			return err
+		}
+		withCounts, err := publicAPIFlag("counts", publicapi.Query(c, publicapi.QueryCounts), true)
 		if err != nil {
 			return err
 		}
@@ -152,22 +157,28 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 				c.Set(fiber.HeaderCacheControl, "no-store")
 			}
 		}
-		var resolve bool
-		switch publicapi.Query(c, publicapi.QueryResolveMedia) {
-		case "", "false":
-		case "true":
-			resolve = true
-		default:
-			return fiber.NewError(fiber.StatusUnprocessableEntity, "resolve_media must be true or false")
+		resolve, err := publicAPIFlag("resolve_media", publicapi.Query(c, publicapi.QueryResolveMedia), false)
+		if err != nil {
+			return err
 		}
 		fallback, err := publicFallback(c.Context(), d, langs)
 		if err != nil {
 			return err
 		}
-		entries, more, err := d.Store.ListPublishedKeyset(c.Context(), lang, typ, limit, cursor, fallback)
-		if err != nil {
-			return err
+		counts := map[string]int64{}
+		if withCounts {
+			if counts, err = d.Store.PublishedCounts(c.Context(), typ, fallback); err != nil {
+				return err
+			}
 		}
+		var entries []content.Entry
+		var more bool
+		if !withCounts || int64(offset) < counts[lang] {
+			if entries, more, err = d.Store.ListPublishedKeyset(c.Context(), lang, typ, limit, offset, cursor, fallback); err != nil {
+				return err
+			}
+		}
+		storeExistingPage(c, offset, entries)
 		// The static export renders entry pages from this list, so it asks for
 		// the detail route's library text and placeholders on body images.
 		// Other list readers skip the media query.
@@ -177,10 +188,6 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			}
 		}
 		data, err := publicEntries(c.Context(), d, entries, langs, site)
-		if err != nil {
-			return err
-		}
-		counts, err := d.Store.PublishedCounts(c.Context(), typ, fallback)
 		if err != nil {
 			return err
 		}
@@ -304,7 +311,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		cursor, err := publicAPICursor(publicapi.Query(c, publicapi.QueryCursor))
+		cursor, offset, err := publicAPIPosition(c, limit)
 		if err != nil {
 			return err
 		}
@@ -324,15 +331,19 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 				return err
 			}
 		}
-		entries, more, err := d.Terms.ListEntriesKeyset(c.Context(), term.ID, limit, cursor)
-		if err != nil {
-			return err
-		}
-		data, err := publicEntries(c.Context(), d, entries, langs, site)
-		if err != nil {
-			return err
-		}
 		count, err := d.Terms.PublishedCount(c.Context(), term)
+		if err != nil {
+			return err
+		}
+		var entries []content.Entry
+		var more bool
+		if int64(offset) < count {
+			if entries, more, err = d.Terms.ListEntriesKeyset(c.Context(), term.ID, limit, offset, cursor); err != nil {
+				return err
+			}
+		}
+		storeExistingPage(c, offset, entries)
+		data, err := publicEntries(c.Context(), d, entries, langs, site)
 		if err != nil {
 			return err
 		}
@@ -423,6 +434,36 @@ func publicAPILimit(c fiber.Ctx, route publicapi.Route) (int, error) {
 	return limit, nil
 }
 
+// publicAPIFlag reads raw, the value of the boolean parameter name.
+func publicAPIFlag(name, raw string, fallback bool) (bool, error) {
+	switch raw {
+	case "":
+		return fallback, nil
+	case "true", "false":
+		return raw == "true", nil
+	}
+	return false, fiber.NewError(fiber.StatusUnprocessableEntity, name+" must be true or false")
+}
+
+// publicAPIPosition reads where in a list of entries to start: after a cursor,
+// or after the entries that come before a numbered page.
+func publicAPIPosition(c fiber.Ctx, limit int) (*content.PublishedCursor, int, error) {
+	cursor, err := publicAPICursor(publicapi.Query(c, publicapi.QueryCursor))
+	if err != nil {
+		return nil, 0, err
+	}
+	page := publicapi.Query(c, publicapi.QueryPage)
+	if cursor != nil && page != "" {
+		return nil, 0, fiber.NewError(fiber.StatusUnprocessableEntity, "use page or cursor, not both")
+	}
+	offset, ok := publicapi.PageOffset(page, limit)
+	if !ok {
+		return nil, 0, fiber.NewError(fiber.StatusUnprocessableEntity,
+			fmt.Sprintf("page must be a positive integer within the first %d entries; use cursor to read further", publicapi.MaxPagedEntries))
+	}
+	return cursor, offset, nil
+}
+
 func publicAPICursor(raw string) (*content.PublishedCursor, error) {
 	if raw == "" {
 		return nil, nil
@@ -462,6 +503,14 @@ func storeKnownCursor(c fiber.Ctx, encoded string, exists func() (bool, error)) 
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	return nil
+}
+
+// storeExistingPage keeps a numbered page past the end of its list out of
+// shared caches. Like made-up cursors, such pages are too many to store.
+func storeExistingPage(c fiber.Ctx, offset int, entries []content.Entry) {
+	if offset > 0 && len(entries) == 0 {
+		c.Set(fiber.HeaderCacheControl, "no-store")
+	}
 }
 
 func publicTermCursor(raw string) (*terms.PublicCursor, error) {

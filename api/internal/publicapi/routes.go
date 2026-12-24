@@ -19,6 +19,8 @@ const (
 	QueryType         = "type"
 	QueryLimit        = "limit"
 	QueryCursor       = "cursor"
+	QueryPage         = "page"
+	QueryCounts       = "counts"
 	QueryResolveMedia = "resolve_media"
 	QueryQ            = "q"
 	QueryTaxonomy     = "taxonomy"
@@ -37,16 +39,21 @@ const (
 	listMaxLimit     = 100
 )
 
+// MaxPagedEntries is how far into a list a numbered page may reach: PostgreSQL
+// steps over every entry before the page. readPage in web/src/lib/cms.ts holds
+// the same number.
+const MaxPagedEntries = 100_000
+
 var (
 	LanguagesRoute    = Route{Path: "/languages"}
 	RedirectsRoute    = Route{Path: "/redirects"}
 	SettingsRoute     = Route{Path: "/settings"}
 	ContentModelRoute = Route{Path: "/content-model"}
-	EntriesRoute      = Route{Path: "/entries", Query: []string{QueryLang, QueryType, QueryLimit, QueryCursor, QueryResolveMedia}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
+	EntriesRoute      = Route{Path: "/entries", Query: []string{QueryLang, QueryType, QueryLimit, QueryCursor, QueryPage, QueryCounts, QueryResolveMedia}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
 	SearchRoute       = Route{Path: "/search", Query: []string{QueryLang, QueryLimit, QueryQ}, DefaultLimit: 20, MaxLimit: 50}
 	EntryRoute        = Route{Path: "/entries/:type/:lang/:slug"}
 	TermsRoute        = Route{Path: "/terms", Query: []string{QueryLang, QueryTaxonomy, QueryLimit, QueryCursor, QueryOffset}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
-	TermEntriesRoute  = Route{Path: "/terms/:taxonomy/:lang/:slug/entries", Query: []string{QueryLimit, QueryCursor}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
+	TermEntriesRoute  = Route{Path: "/terms/:taxonomy/:lang/:slug/entries", Query: []string{QueryLimit, QueryCursor, QueryPage}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
 	TermRoute         = Route{Path: "/terms/:taxonomy/:lang/:slug"}
 	MenuRoute         = Route{Path: "/menus/:location/:lang"}
 	GlobalsRoute      = Route{Path: "/globals/:lang"}
@@ -136,7 +143,16 @@ func (r Route) CanonicalQuery(peek func(string) (string, bool)) string {
 		case name == QueryOffset && ok:
 			// Refused whenever it is present.
 			values[name] = value
-		case value == "" || name == QueryResolveMedia && value == "false":
+		case value == "" || name == QueryResolveMedia && value == "false" || name == QueryCounts && value == "true":
+		case name == QueryPage:
+			if page, err := strconv.Atoi(value); err == nil {
+				value = strconv.Itoa(page)
+			}
+			// The first page is the list without a page. Next to a cursor any page
+			// is refused.
+			if value != "1" || values[QueryCursor] != "" {
+				values[name] = value
+			}
 		default:
 			values[name] = value
 		}
@@ -156,6 +172,20 @@ func (r Route) Limit(raw string) (int, bool) {
 		return 0, false
 	}
 	return min(limit, r.MaxLimit), true
+}
+
+// PageOffset returns how many entries come before a numbered page of limit
+// entries, 0 when raw is empty. It is false when raw is not a positive integer
+// or the page ends past MaxPagedEntries.
+func PageOffset(raw string, limit int) (int, bool) {
+	if raw == "" {
+		return 0, true
+	}
+	page, err := strconv.Atoi(raw)
+	if err != nil || page < 1 || page > MaxPagedEntries/limit {
+		return 0, false
+	}
+	return (page - 1) * limit, true
 }
 
 func (r Route) EncodeQuery(values map[string]string) string {

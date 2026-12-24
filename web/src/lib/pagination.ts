@@ -20,12 +20,8 @@ export function pageExists(page: number, total: number): boolean {
   return page <= pageCount(total);
 }
 
-export function pageOffset(page: number): number {
-  return (page - 1) * PAGE_SIZE;
-}
-
 export function pageSlice<T>(items: T[], page: number): T[] {
-  return items.slice(pageOffset(page), pageOffset(page) + PAGE_SIZE);
+  return items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 }
 
 export function pageNeighbours(basePath: string, page: number, total: number): { prev?: string | undefined; next?: string | undefined } {

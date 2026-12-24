@@ -51,7 +51,6 @@ describe("searchEntries", () => {
   });
 });
 
-
 function entry(id: number): Entry {
   return {
     id: `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`,
@@ -88,38 +87,13 @@ describe("keyset-backed site reads", () => {
     }) as typeof fetch;
 
     await withFetch(fetcher, async () => {
-      const page = await entriesPage("en", "post", 10, 0);
+      const page = await entriesPage("en", "post", 10, 1);
       expect(page.data.map((item) => item.slug)).toEqual(rows.slice(0, 10).map((item) => item.slug));
       expect(page.counts).toEqual({ en: 25 });
     });
     expect(calls).toHaveLength(1);
     expect(new URL(mustAt(calls, 0), "https://cms.test").searchParams.get("limit")).toBe("10");
   });
-
-  test("entriesPage walks cursors only as far as its offset requires", async () => {
-    const rows = Array.from({ length: 105 }, (_, index) => entry(index));
-    const calls: string[] = [];
-    const fetcher = (async (input: URL | Request | string) => {
-      const url = new URL(String(input));
-      calls.push(url.pathname + url.search);
-      const cursor = url.searchParams.get("cursor");
-      const data = cursor ? rows.slice(100) : rows.slice(0, 100);
-      return Response.json({ data, next_cursor: cursor ? null : "page-2", counts: { en: 105 } });
-    }) as typeof fetch;
-
-    await withFetch(fetcher, async () => {
-      const page = await entriesPage("en", "post", 10, 95);
-      expect(page.data.map((item) => item.slug)).toEqual(rows.slice(95, 105).map((item) => item.slug));
-      expect(page.counts).toEqual({ en: 105 });
-    });
-    expect(calls).toHaveLength(2);
-    expect(mustAt(calls, 0)).toContain("/api/public/v1/entries?");
-    expect(mustAt(calls, 0)).toContain("limit=100");
-    expect(mustAt(calls, 0)).not.toContain("cursor=");
-    expect(mustAt(calls, 1)).toContain("cursor=page-2");
-    expect(mustAt(calls, 1)).toContain("limit=5");
-  });
-
 
   test("entries lists a default-language entry another language borrows once", async () => {
     const english = entry(1);
@@ -185,85 +159,89 @@ describe("keyset-backed site reads", () => {
     }) as typeof fetch;
 
     await withFetch(fetcher, async () => {
-      const archive = await termArchive("tag", "en", "news", 10, 0);
+      const archive = await termArchive("tag", "en", "news", 10, 1);
       expect(archive?.entries.map((item) => item.slug)).toEqual(rows.slice(0, 10).map((item) => item.slug));
     });
     expect(calls).toHaveLength(1);
     expect(new URL(mustAt(calls, 0), "https://cms.test").searchParams.get("limit")).toBe("10");
   });
 
-  test("termArchive preserves the offset contract over cursored API pages", async () => {
-    const rows = Array.from({ length: 105 }, (_, index) => entry(index));
-    const calls: string[] = [];
-    const fetcher = (async (input: URL | Request | string) => {
-      const url = new URL(String(input));
-      calls.push(url.pathname + url.search);
-      const cursor = url.searchParams.get("cursor");
-      const limit = Number(url.searchParams.get("limit"));
-      const start = cursor ? 100 : 0;
-      return Response.json({
-        data: rows.slice(start, start + limit),
-        next_cursor: cursor ? null : "page-2",
-        counts: {},
-        term: { id: "term-1", taxonomy: "tag", lang: "en", slug: "news", name: "News", description: "", translation_group: "tg", count: 105 },
-        translations: [],
-      });
-    }) as typeof fetch;
-
-    await withFetch(fetcher, async () => {
-      const archive = await termArchive("tag", "en", "news", 10, 95);
-      expect(archive?.entries.map((item) => item.slug)).toEqual(rows.slice(95, 105).map((item) => item.slug));
-    });
-    expect(new URL(mustAt(calls, 0), "https://cms.test").searchParams.get("limit")).toBe("100");
-    expect(new URL(mustAt(calls, 1), "https://cms.test").searchParams.get("limit")).toBe("5");
-  });
-
-  // Answers like the public API: at most limit rows after the cursor, with the count of the whole list.
+  // Answers like the public API: at most limit rows of a numbered page or after
+  // the cursor, with the count of the whole list, and an error for a page past
+  // the first 100,000 entries.
   function longList(total: number) {
-    const rows = Array.from({ length: total }, (_, index) => entry(index));
+    const row = entry(0);
     const calls: string[] = [];
     const answer = async (input: URL | Request | string) => {
       const url = new URL(String(input));
       calls.push(url.pathname + url.search);
-      const start = Number(url.searchParams.get("cursor") ?? 0);
-      const end = start + Number(url.searchParams.get("limit"));
+      const limit = Number(url.searchParams.get("limit"));
+      const page = Number(url.searchParams.get("page") ?? 1);
+      if (page * limit > 100_000) return Response.json({ status: 422 }, { status: 422 });
+      const start = Number(url.searchParams.get("cursor") ?? (page - 1) * limit);
+      const end = Math.min(start + limit, total);
       const [, taxonomy, lang, slug] = /\/terms\/([^/]+)\/([^/]+)\/([^/]+)\/entries$/.exec(url.pathname) ?? [];
       return Response.json({
-        data: rows.slice(start, end),
+        data: Array.from({ length: Math.max(0, end - start) }, (_, index) => ({ ...row, id: String(start + index) })),
         next_cursor: end < total ? String(end) : null,
         ...(taxonomy
           ? { term: { id: "term-1", taxonomy, lang, slug, name: "News", description: "", translation_group: "tg", count: total }, translations: [] }
-          : { counts: { [url.searchParams.get("lang") ?? ""]: total } }),
+          : { counts: url.searchParams.get("counts") === "false" ? {} : { [url.searchParams.get("lang") ?? ""]: total } }),
       });
     };
-    return { rows, calls, fetcher: Object.assign(answer, { preconnect: globalThis.fetch.preconnect }) };
+    return { calls, fetcher: Object.assign(answer, { preconnect: globalThis.fetch.preconnect }) };
   }
 
-  const listKinds: [string, (offset: number) => Promise<Entry[] | undefined>][] = [
-    ["blog", async (offset) => (await entriesPage("en", "post", 10, offset)).data],
-    ["declared type", async (offset) => (await entriesPage("de", "event", 10, offset)).data],
-    ["category", async (offset) => (await termArchive("category", "en", "news", 10, offset))?.entries],
-    ["tag", async (offset) => (await termArchive("tag", "de", "news", 10, offset))?.entries],
-    ["declared taxonomy", async (offset) => (await termArchive("topic", "en", "news", 10, offset))?.entries],
+  const listKinds: [string, (page: number) => Promise<Entry[] | undefined>][] = [
+    ["blog", async (page) => (await entriesPage("en", "post", 10, page)).data],
+    ["declared type", async (page) => (await entriesPage("de", "event", 10, page)).data],
+    ["category", async (page) => (await termArchive("category", "en", "news", 10, page))?.entries],
+    ["tag", async (page) => (await termArchive("tag", "de", "news", 10, page))?.entries],
+    ["declared taxonomy", async (page) => (await termArchive("topic", "en", "news", 10, page))?.entries],
   ];
+  const ids = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => String(from + index));
+
+  test.each(listKinds)("a numbered %s page reads its own rows with one request", async (_kind, read) => {
+    const { calls, fetcher } = longList(4995);
+    await withFetch(fetcher, async () => {
+      for (const page of [1, 2, 40, 499, 500]) {
+        calls.length = 0;
+        expect((await read(page))?.map((item) => item.id)).toEqual(ids((page - 1) * 10, Math.min(page * 10, 4995)));
+        expect(calls).toHaveLength(1);
+        expect(mustAt(calls, 0)).toContain(`limit=10&page=${page}`);
+      }
+    });
+  });
 
   test.each(listKinds)("a %s page past the end costs one API request", async (_kind, read) => {
     const { calls, fetcher } = longList(5000);
     await withFetch(fetcher, async () => {
       // The first page past the end, then the highest page number a path can carry.
-      for (const offset of [5000, 9_999_980]) {
+      for (const page of [501, 999_999]) {
         calls.length = 0;
-        expect(await read(offset)).toEqual([]);
+        expect(await read(page)).toEqual([]);
         expect(calls).toHaveLength(1);
       }
     });
   });
 
-  test.each(listKinds)("a %s page that exists has its own rows, up to the last one", async (_kind, read) => {
-    const { rows, fetcher } = longList(995);
+  test.each(listKinds)("a %s page further in than the API numbers pages reads on from there", async (_kind, read) => {
+    const { calls, fetcher } = longList(100_215);
     await withFetch(fetcher, async () => {
-      for (const offset of [0, 390, 980, 990]) expect(await read(offset)).toEqual(rows.slice(offset, offset + 10));
+      expect((await read(10_000))?.map((item) => item.id)).toEqual(ids(99_990, 100_000));
+      expect(calls).toHaveLength(1);
+      expect((await read(10_001))?.map((item) => item.id)).toEqual(ids(100_000, 100_010));
+      expect((await read(10_022))?.map((item) => item.id)).toEqual(ids(100_210, 100_215));
     });
+  });
+
+  test("a whole list is read by cursor without its counts", async () => {
+    const { calls, fetcher } = longList(250);
+    await withFetch(fetcher, async () => {
+      expect((await entries("en", "post")).map((item) => item.id)).toEqual(ids(0, 250));
+    });
+    expect(calls).toHaveLength(3);
+    for (const call of calls) expect(call).toContain("counts=false");
   });
 
   test("publishedEntry reads embedded translations and terms", async () => {

@@ -33,7 +33,7 @@ func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 	}
 
 	store := content.NewStore(pool, &testdb.Notifier{})
-	entries, _, err := store.ListPublishedKeyset(ctx, "en", "post", 100, nil, content.Fallback{})
+	entries, _, err := store.ListPublishedKeyset(ctx, "en", "post", 100, 0, nil, content.Fallback{})
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("scheduled ListPublishedKeyset len/error = %d/%v, want 0/nil", len(entries), err)
 	}

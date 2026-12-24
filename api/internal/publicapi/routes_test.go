@@ -42,6 +42,11 @@ func TestCanonicalQueryJoinsEqualRequests(t *testing.T) {
 		{SearchRoute, map[string]string{QueryQ: "go", QueryLimit: "51"}, "limit=50&q=go"},
 		{SearchRoute, map[string]string{QueryQ: "go"}, "limit=20&q=go"},
 		{EntriesRoute, map[string]string{QueryLimit: "none"}, "limit=none"},
+		{EntriesRoute, map[string]string{QueryPage: "1", QueryCounts: "true"}, "limit=50"},
+		{EntriesRoute, map[string]string{QueryPage: "007", QueryCounts: "false"}, "limit=50&page=7&counts=false"},
+		{TermEntriesRoute, map[string]string{QueryPage: "01"}, "limit=50"},
+		{TermEntriesRoute, map[string]string{QueryPage: "1", QueryCursor: "next"}, "limit=50&cursor=next&page=1"},
+		{TermEntriesRoute, map[string]string{QueryPage: "none"}, "limit=50&page=none"},
 	} {
 		got := tc.route.CanonicalQuery(func(name string) (string, bool) {
 			value, ok := tc.values[name]

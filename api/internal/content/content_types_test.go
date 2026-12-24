@@ -38,7 +38,7 @@ func TestPublicListsHoldDeclaredTypesOnly(t *testing.T) {
 	for _, typ := range []string{"post", "event", "speaker", "retired-type"} {
 		f.insertPublished(t, typ, typ+"-entry")
 	}
-	entries, _, err := f.ListPublishedKeyset(t.Context(), "en", "", 10, nil, content.Fallback{})
+	entries, _, err := f.ListPublishedKeyset(t.Context(), "en", "", 10, 0, nil, content.Fallback{})
 	if err != nil {
 		t.Fatal(err)
 	}

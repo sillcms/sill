@@ -314,7 +314,7 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE entries SET publish_at = $2 WHERE id = $1`, published.ID, publishAt); err != nil {
 		t.Fatalf("set publish_at: %v", err)
 	}
-	entries, _, err := store.ListEntriesKeyset(ctx, term.ID, 100, nil)
+	entries, _, err := store.ListEntriesKeyset(ctx, term.ID, 100, 0, nil)
 	if err != nil {
 		t.Fatalf("ListEntriesKeyset: %v", err)
 	}
@@ -327,7 +327,7 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 	if entries[0].PublishAt == nil || !entries[0].PublishAt.Equal(publishAt) {
 		t.Fatalf("term entry publish_at = %v, want %v", entries[0].PublishAt, publishAt)
 	}
-	page, _, err := store.ListEntriesKeyset(ctx, term.ID, 10, nil)
+	page, _, err := store.ListEntriesKeyset(ctx, term.ID, 10, 0, nil)
 	if err != nil {
 		t.Fatalf("ListEntriesKeyset: %v", err)
 	}
@@ -467,7 +467,7 @@ func TestPublicReadsIgnoreMismatchedEntryLanguage(t *testing.T) {
 			t.Fatalf("mismatched entry counted %d times, want 0", counted.Count)
 		}
 	}
-	entries, _, err := store.ListEntriesKeyset(ctx, term.ID, 100, nil)
+	entries, _, err := store.ListEntriesKeyset(ctx, term.ID, 100, 0, nil)
 	if err != nil {
 		t.Fatalf("ListEntriesKeyset: %v", err)
 	}
