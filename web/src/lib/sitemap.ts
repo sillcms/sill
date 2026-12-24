@@ -1,6 +1,6 @@
 // XML sitemap generation. Kept free of Astro APIs so Bun tests can exercise it directly.
 import { builtinContentModel, type ContentModel, type Entry, type Language, type SiteSettings, type Term } from "./cms";
-import { entryListPath, entryPath, listableTypes, termPath } from "./paths";
+import { entryListPath, entryPath, listableTypes, servedEntries, termPath } from "./paths";
 import { entryRobots } from "./seo";
 import { termNoindex } from "./terms";
 
@@ -91,8 +91,9 @@ function termUrls(terms: Term[], langs: Language[], site: string | URL, lang: st
 
 export type LanguageSitemapOptions = { terms?: Term[]; settings?: SiteSettings; model?: ContentModel | undefined };
 
-export function languageSitemapUrls(entries: Entry[], langs: Language[], site: string | URL, lang: string, options: LanguageSitemapOptions = {}): SitemapUrl[] {
+export function languageSitemapUrls(all: Entry[], langs: Language[], site: string | URL, lang: string, options: LanguageSitemapOptions = {}): SitemapUrl[] {
   const { terms = [], settings, model } = options;
+  const entries = servedEntries(all, settings);
   return [
     ...listableTypes(model ?? builtinContentModel).map((type) => archiveIndexUrl(type.key, entries, langs, site, lang, settings, model)),
     ...entries

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -287,6 +288,9 @@ type Store struct {
 	notify deploy.PublicChangeNotifier
 	events EntryEventNotifier
 	model  *model.Model
+	// abandonedModelReads counts the PublishModelChange calls in a row that
+	// found the published model of another server unconfirmed.
+	abandonedModelReads atomic.Int32
 }
 
 func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {

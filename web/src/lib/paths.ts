@@ -69,10 +69,16 @@ export function searchPath(lang: string, langs: Language[]): string {
   return `/${prefixFor(lang, langs)}search/`;
 }
 
-// One static route per entry; a "home" page that another entry replaced as home gets none.
+// Without a "home" page that another entry replaced as home: it has no address.
+export function servedEntries<T extends PathEntry>(entries: T[], settings: SiteSettings | undefined): T[] {
+  return entries.filter(
+    (entry) => !(entry.type === "page" && entry.slug === "home") || !settings?.languages[entry.lang]?.home || isConfiguredHome(entry, settings),
+  );
+}
+
+// One static route per entry that has a page.
 export function staticEntryPaths<T extends PathEntry>(entries: T[], langs: Language[], settings: SiteSettings | undefined, model?: ContentModel) {
-  return entries
-    .filter((entry) => !(entry.type === "page" && entry.slug === "home") || !settings?.languages[entry.lang]?.home || isConfiguredHome(entry, settings))
+  return servedEntries(entries, settings)
     .map((entry) => ({ entry, path: entryPath(entry, langs, settings, model) }))
     .filter(({ path }) => path !== "");
 }

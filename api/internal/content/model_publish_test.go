@@ -102,9 +102,24 @@ func TestARunningServerTakesOverFromOneThatStopped(t *testing.T) {
 	if calls := notify.Calls(); len(calls) != 0 {
 		t.Errorf("the newer server published %v while the older one still runs", calls)
 	}
+
+	// After a database outage every record is stale. The server that kept it
+	// confirms it within a minute, whoever comes back first.
+	quietFor(10 * time.Minute)
+	step("the newer server is back first", newer.PublishModelChange)
+	step("the newer server runs", newer.PublishModelChange)
+	step("the older server is back", older.PublishModelChange)
+	step("the newer server runs", newer.PublishModelChange)
 	quietFor(4 * time.Minute)
-	step("the newer server runs on", newer.PublishModelChange)
-	step("the newer server runs on", newer.PublishModelChange)
+	step("the newer server runs", newer.PublishModelChange)
+	step("the newer server runs", newer.PublishModelChange)
+	if calls := notify.Calls(); len(calls) != 0 {
+		t.Errorf("the newer server published %v right after an outage", calls)
+	}
+
+	for range 3 {
+		step("the newer server runs on", newer.PublishModelChange)
+	}
 	if calls := notify.Calls(); len(calls) != 1 {
 		t.Errorf("the newer server published %v after the older one stopped, want the site once", calls)
 	}

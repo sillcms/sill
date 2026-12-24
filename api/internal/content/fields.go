@@ -683,8 +683,14 @@ func (s *Store) RefreshSearchText(ctx context.Context) error {
 }
 
 // modelRecordStale is how long the record of the published content model holds
-// without a server confirming it, which each one does every minute.
-const modelRecordStale = 3 * time.Minute
+// without a server confirming it, which each one does every minute. A server
+// with another model takes it over when it has found it stale in
+// abandonedModelLimit calls in a row, so that after a database outage the
+// server that kept it has time to confirm it again.
+const (
+	modelRecordStale    = 3 * time.Minute
+	abandonedModelLimit = 3
+)
 
 // NoteModelChange makes this store's content model the one the site is published
 // under, and records that the site has to be published when it was another. A
@@ -703,21 +709,34 @@ func (s *Store) NoteModelChange(ctx context.Context) error {
 // answers cached before, or built into a static site, can hold a field that is
 // admin-only now or an address no type has any more.
 //
-// It takes over a record no server has confirmed for modelRecordStale. Without
-// that, an older server that restarted during a rolling deployment and then
-// stopped would leave a model no server runs, and no static build would run.
+// It takes over a record no server has confirmed for a while. Without that, an
+// older server that restarted during a rolling deployment and then stopped would
+// leave a model no server runs, and no static build would run.
 func (s *Store) PublishModelChange(ctx context.Context) error {
 	hash := s.model.Manifest().ModelHash
+	takeOver := false
 	// Outside the transaction, so a failed publication does not make the record
 	// of a running server stale.
-	if _, err := s.pool.Exec(ctx, `UPDATE published_content_model SET seen_at = now() WHERE hash = $1`, hash); err != nil {
+	confirmed, err := s.pool.Exec(ctx, `UPDATE published_content_model SET seen_at = now() WHERE hash = $1`, hash)
+	if err == nil && confirmed.RowsAffected() == 0 {
+		var stale bool
+		if err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM published_content_model
+			WHERE hash <> $1 AND seen_at < now() - make_interval(secs => $2))`, hash, modelRecordStale.Seconds()).Scan(&stale); stale {
+			takeOver = s.abandonedModelReads.Add(1) >= abandonedModelLimit
+		}
+		if err == nil && !stale {
+			s.abandonedModelReads.Store(0)
+		}
+	}
+	if err != nil {
+		s.abandonedModelReads.Store(0)
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The row lock makes a second server wait, and then find nothing due.
 		due, err := tx.Exec(ctx, `UPDATE published_content_model SET hash = $1, pending = false, seen_at = now()
-			WHERE (hash = $1 AND pending) OR (hash <> $1 AND seen_at < now() - make_interval(secs => $2))`,
-			hash, modelRecordStale.Seconds())
+			WHERE (hash = $1 AND pending) OR ($3 AND hash <> $1 AND seen_at < now() - make_interval(secs => $2))`,
+			hash, modelRecordStale.Seconds(), takeOver)
 		if err != nil || due.RowsAffected() == 0 {
 			return err
 		}

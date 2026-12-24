@@ -3,7 +3,7 @@
 import { surfaceOn } from "./agentswitches";
 import { builtinContentModel, type ContentModel, type Entry, type Language, type SiteSettings } from "./cms";
 import { entryMarkdown, markdownMirrorPath } from "./markdown";
-import { entryPath } from "./paths";
+import { entryPath, servedEntries } from "./paths";
 
 export const llmsFullByteLimit = 5 * 1024 * 1024;
 
@@ -99,10 +99,11 @@ export function llmsText(
   const lines = [`# ${escapeMarkdownInline(siteName)}`];
   const summary = siteSummary(entries, langs, configuredDescription);
   if (summary) lines.push("", `> ${escapeMarkdownLine(summary)}`);
+  const served = servedEntries(entries, settings);
 
   for (const lang of langs) {
     lines.push("", `## ${escapeMarkdownInline(languageName(lang.code))}`, "");
-    const ofType = (key: string) => entries.filter((entry) => entry.lang === lang.code && entry.type === key);
+    const ofType = (key: string) => served.filter((entry) => entry.lang === lang.code && entry.type === key);
     const newest = (model ?? builtinContentModel).types
       .filter((type) => type.key !== "page")
       .flatMap((type) => ofType(type.key).sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? "")).slice(0, 50));
@@ -131,7 +132,7 @@ export function llmsFullText(
   settings?: SiteSettings,
   model?: ContentModel,
 ): string {
-  const parts = entriesInLanguageOrder(entries, langs)
+  const parts = entriesInLanguageOrder(servedEntries(entries, settings), langs)
     .filter((entry) => entryPath(entry, langs, settings, model) !== "")
     .map((entry) =>
       entryMarkdown(entry, canonicalURL(entry, langs, site, settings, model), site, model?.types.find((type) => type.key === entry.type)),
@@ -153,7 +154,7 @@ export function sitemapMarkdown(entries: Entry[], langs: Language[], site: strin
   const lines = ["# Sitemap"];
   for (const lang of langs) {
     lines.push("", `## ${escapeMarkdownInline(languageName(lang.code))}`, "");
-    for (const entry of entries.filter((candidate) => candidate.lang === lang.code)) {
+    for (const entry of servedEntries(entries, settings).filter((candidate) => candidate.lang === lang.code)) {
       const line = entryMirrorLine(entry, langs, site, settings, model);
       if (line) lines.push(line);
     }

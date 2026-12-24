@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { modelWithEvent, pagelessTypeModel, textField } from "../../test/content-model";
 import type { Entry, Language, PTBlock } from "./cms";
+import { languageSitemapXml } from "./sitemap";
 import { languageName, llmsCacheTags, llmsFullByteLimit, llmsFullText, llmsText, sitemapMarkdown } from "./llms";
 
 const langs: Language[] = [
@@ -219,4 +220,21 @@ test("llms indexes leave out entries of a type without pages of its own", () => 
   expect(llmsText([event], langs, site, "Site", "", { languages: {}, agent_settings: { surfaces: { markdown_copies: false } } }, model)).not.toContain("Meetup");
   expect(llmsFullText([event], langs, site, llmsFullByteLimit, undefined, model)).not.toContain("Meetup");
   expect(sitemapMarkdown([event], langs, site, undefined, model)).not.toContain("Meetup");
+});
+
+test("a home page that another entry replaced as home is in no index", () => {
+  const model = modelWithEvent();
+  const welcome = makeEntry({ type: "event", slug: "welcome", title: "Welcome" });
+  const settings = { languages: { en: { site_name: "", tagline: "", description: "", home: { type: "event", slug: "welcome" } } } };
+  const entries = [home, welcome];
+  for (const text of [
+    llmsText(entries, langs, site, "Site", "", settings, model),
+    llmsFullText(entries, langs, site, undefined, settings, model),
+    sitemapMarkdown(entries, langs, site, settings, model),
+  ]) {
+    expect(text).toContain("Welcome");
+    expect(text).not.toContain("Home");
+  }
+  const roots = languageSitemapXml(entries, langs, site, "en", { settings, model }).match(/<loc>https:\/\/example\.test\/<\/loc>/g);
+  expect(roots).toHaveLength(1);
 });
