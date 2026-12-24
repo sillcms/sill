@@ -576,7 +576,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
       expect(sectionsPage).not.toContain("Hidden fixture");
       expect(sectionsPage).not.toContain("Hidden comparison");
       expect(sectionsPage.match(/<table/g)?.length).toBe(1);
-      expect(sectionsPage).toMatch(/<div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby="([^"]+)"[^>]*>\s*<table class="cms-comparison"[^>]*>\s*<caption id="\1"[^>]*>Fixture comparison<\/caption>/);
+      expect(sectionsPage).toMatch(/<div class="cms-comparison-scroll" tabindex="0" role="region" aria-labelledby="([^"]+)"[^>]*>\s*<table class="cms-comparison"[^>]*>\s*<caption id="\1"[^>]*>Fixture comparison table<\/caption>/);
       const tableStart = sectionsPage.indexOf('<table class="cms-comparison"');
       const tableEnd = sectionsPage.indexOf("</table>", tableStart);
       const table = sectionsPage.slice(tableStart, tableEnd < 0 ? undefined : tableEnd);

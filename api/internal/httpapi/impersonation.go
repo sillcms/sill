@@ -80,8 +80,8 @@ func registerImpersonationRoutes(adm fiber.Router, d Deps) {
 }
 
 // refuseDuringImpersonation denies writes while viewing as another user
-// unless the allow list below explicitly permits them. Signing out and Exit
-// stay available; everything else needs a deliberate exception.
+// unless the allow list below permits them. Signing out and Exit stay
+// available; everything else needs a deliberate exception.
 func refuseDuringImpersonation(c fiber.Ctx) error {
 	sess, ok := auth.SessionFromContext(c)
 	if !ok || sess.Impersonation == nil || auth.SafeMethod(c.Method()) {

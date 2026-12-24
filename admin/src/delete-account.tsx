@@ -15,8 +15,16 @@ export function DeleteAccountSection() {
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const show = (next: boolean) => {
+    setPassword('');
+    setFormError(null);
+    setOpen(next);
+  };
+  // The password travels as a variable, which gcTime 0 and reset() keep out of
+  // the mutation cache; in a closure it would stay with the mutation's options.
   const del = useMutation({
-    mutationFn: () => deleteAccount(password),
+    mutationFn: (currentPassword: string) => deleteAccount(currentPassword),
+    gcTime: 0,
     // The account is gone, so the cache and any unsaved-changes guard on
     // the profile form must not keep the page.
     onSuccess: () => leaveAfterSignOut((opts) => navigate(opts), () => queryClient.clear()),
@@ -27,22 +35,25 @@ export function DeleteAccountSection() {
           ? err.message
           : 'Could not delete your account.');
     },
+    onSettled: () => {
+      del.reset();
+    },
     meta: { errorToast: false },
   });
   return (
     <section className="account-section account-danger">
       <h2>Delete account</h2>
       <p className="ui-help">Removes your sign-in, sessions and tokens. Content you made stays with the site.</p>
-      <Button variant="danger" onClick={() => { setPassword(''); setFormError(null); setOpen(true); }}>Delete my account…</Button>
+      <Button variant="danger" onClick={() => show(true)}>Delete my account…</Button>
       <Dialog
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={show}
         role="alertdialog"
         title="Delete your account?"
         description="This signs you out everywhere and cannot be undone."
         footer={<>
-          <Button onClick={() => setOpen(false)}>Keep my account</Button>
-          <Button variant="danger" disabled={del.isPending || !password} onClick={() => del.mutate()}>Delete account</Button>
+          <Button onClick={() => show(false)}>Keep my account</Button>
+          <Button variant="danger" disabled={del.isPending || !password} onClick={() => del.mutate(password)}>Delete account</Button>
         </>}
       >
         {formError && <p role="alert" className="pg-alert">{formError}</p>}
