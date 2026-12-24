@@ -4,9 +4,9 @@ Content types and their custom fields are declared in Go, one file per type in `
 the declarations when it starts and serves them, read-only, at `GET /api/v1/admin/content-model`. A change to the model is
 a code change: no screen, route or table edits it.
 
-An entry of a declared type stores its custom field values and returns them as `fields` in the admin API and, without
-the admin-only fields, in the public API. A type with a `URLPattern` gets its own pages on the site; one without it is
-served through the API only.
+An entry of a declared type stores its custom field values and returns them as `fields` in the admin API. The admin
+screens for them, the public API and the site's templates follow in
+[#772](https://github.com/sillcms/sill/issues/772) to [#774](https://github.com/sillcms/sill/issues/774).
 
 ## Add a type
 
