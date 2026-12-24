@@ -3,7 +3,6 @@ package content_test
 import (
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 
 	"gocms/api/internal/content"
@@ -107,7 +106,11 @@ func TestPublishModelChangePublishesTheSiteOnce(t *testing.T) {
 	start := func(m *model.Model) [][]string {
 		t.Helper()
 		f.notify.Reset()
-		if err := f.WithModel(m).PublishModelChange(t.Context()); err != nil {
+		s := f.WithModel(m)
+		if err := s.NoteModelChange(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PublishModelChange(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		return f.notify.Calls()
@@ -135,7 +138,7 @@ func TestPublishModelChangePublishesTheSiteOnce(t *testing.T) {
 	if err := f.pool.QueryRow(t.Context(), `SELECT array_agg(tag) FROM purge_generations WHERE tag LIKE 'model:%'`).Scan(&tags); err != nil {
 		t.Fatal(err)
 	}
-	if len(tags) != 1 || !strings.HasSuffix(tags[0], public.Manifest().ModelHash) {
+	if len(tags) != 1 || tags[0] != "model:"+public.Manifest().ModelHash {
 		t.Errorf("recorded models = %v, want only the current one", tags)
 	}
 }
@@ -146,7 +149,11 @@ func TestPublishModelChangeOnAnUpgradedSite(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO purge_generations (tag, generation) VALUES ('site', 1)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := content.NewStore(pool, notify).WithModel(siteModel(t)).PublishModelChange(t.Context()); err != nil {
+	s := content.NewStore(pool, notify).WithModel(siteModel(t))
+	if err := s.NoteModelChange(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PublishModelChange(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if calls := notify.Calls(); len(calls) != 1 {

@@ -682,41 +682,66 @@ func (s *Store) RefreshSearchText(ctx context.Context) error {
 	}
 }
 
-// modelTag names the content model the site was last published under. No page
-// carries the tag; its row in purge_generations is the record.
-const modelTag = "model:"
+// modelTag names the content model the site was last published under, and
+// pendingModelTag the one that still has to be. No page carries either; the one
+// row in purge_generations is the record.
+const (
+	modelTag        = "model:"
+	pendingModelTag = modelTag + "pending:"
+)
 
-// PublishModelChange publishes the whole site when the content model differs
-// from the one it was last published under. Pages and public API answers cached
-// before, or built into a static site, can hold a field that is admin-only now
-// or an address no type has any more.
-func (s *Store) PublishModelChange(ctx context.Context) error {
-	tag := modelTag + s.model.Manifest().ModelHash
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('content.publish_model_change'))`); err != nil {
-			return err
-		}
-		var current, published bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE tag = $1),
-			EXISTS (SELECT 1 FROM purge_generations)`, tag).Scan(&current, &published); err != nil || current {
+// NoteModelChange records that the site has to be published when the content
+// model differs from the one it was last published under. A server calls it once
+// at start, so the last one to start decides: an older server that still tries
+// to publish its model finds its record gone.
+func (s *Store) NoteModelChange(ctx context.Context) error {
+	hash := s.model.Manifest().ModelHash
+	return s.modelRecordTx(ctx, func(tx pgx.Tx) error {
+		var known, published bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE tag IN ($1, $2)),
+			EXISTS (SELECT 1 FROM purge_generations)`, modelTag+hash, pendingModelTag+hash).Scan(&known, &published); err != nil || known {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM purge_generations WHERE starts_with(tag, $1)`, modelTag); err != nil {
 			return err
 		}
+		tag := pendingModelTag + hash
 		if !published { // A new site has nothing cached.
-			_, err := tx.Exec(ctx, `INSERT INTO purge_generations (tag, generation)
-				SELECT $1, generation FROM purge_generation_state ON CONFLICT (tag) DO NOTHING`, tag)
+			tag = modelTag + hash
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO purge_generations (tag, generation)
+			SELECT $1, generation FROM purge_generation_state ON CONFLICT (tag) DO NOTHING`, tag)
+		return err
+	})
+}
+
+// PublishModelChange publishes the whole site when NoteModelChange recorded
+// this store's model. Pages and public API answers cached before, or built into
+// a static site, can hold a field that is admin-only now or an address no type
+// has any more.
+func (s *Store) PublishModelChange(ctx context.Context) error {
+	hash := s.model.Manifest().ModelHash
+	return s.modelRecordTx(ctx, func(tx pgx.Tx) error {
+		noted, err := tx.Exec(ctx, `DELETE FROM purge_generations WHERE tag = $1`, pendingModelTag+hash)
+		if err != nil || noted.RowsAffected() == 0 {
 			return err
 		}
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"site", tag},
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"site", modelTag + hash},
 			deploy.Change{Kind: deploy.KindPublish, Summary: "Published the site after a content model change"})
 	})
 }
 
+func (s *Store) modelRecordTx(ctx context.Context, fn func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('content.publish_model_change'))`); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
 // KeepPublishingModelChange runs PublishModelChange until it succeeds or ctx
-// ends. Each server tries for its own model, so during a rolling deployment an
-// older one cannot answer for a newer one.
+// ends.
 func (s *Store) KeepPublishingModelChange(ctx context.Context, every time.Duration, failed func(error)) {
 	for {
 		err := s.PublishModelChange(ctx)

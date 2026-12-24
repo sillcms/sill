@@ -200,6 +200,9 @@ func main() {
 	if err := contentStore.SyncMediaFields(ctx); err != nil {
 		fatal("media fields", err)
 	}
+	if err := contentStore.NoteModelChange(ctx); err != nil {
+		fatal("content model", err)
+	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))

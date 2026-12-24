@@ -11,6 +11,7 @@ import (
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/model"
 	"gocms/api/internal/testdb"
 )
 
@@ -35,6 +36,9 @@ func TestModelPublicationIsTriedUntilItSucceeds(t *testing.T) {
 	notifier := &failingPublishNotifier{}
 	notifier.fail.Store(true)
 	store := content.NewStore(pool, notifier).WithModel(siteModel(t))
+	if err := store.NoteModelChange(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	failures := 0
@@ -47,11 +51,52 @@ func TestModelPublicationIsTriedUntilItSucceeds(t *testing.T) {
 		t.Fatalf("ended after %d failures, %v, want a success after 2", failures, ctx.Err())
 	}
 	var published bool
-	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE tag LIKE 'model:%')`).Scan(&published); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE tag = $1)`, "model:"+siteModel(t).Manifest().ModelHash).Scan(&published); err != nil {
 		t.Fatal(err)
 	}
 	if !published {
 		t.Error("the model publication is not recorded")
+	}
+}
+
+// During a rolling deployment the old server can still be trying when the new
+// one has published. Its model must not take the newer one's place.
+func TestAnOlderServerCannotPublishOverANewerModel(t *testing.T) {
+	pool := testdb.Open(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO purge_generations (tag, generation) VALUES ('site', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	oldNotify, newNotify := &failingPublishNotifier{}, &testdb.Notifier{}
+	oldNotify.fail.Store(true)
+	oldModel, newModel := siteModel(t, model.Text("cost_center")), siteModel(t, model.Text("cost_center").AdminOnly())
+	older := content.NewStore(pool, oldNotify).WithModel(oldModel)
+	newer := content.NewStore(pool, newNotify).WithModel(newModel)
+
+	if err := older.NoteModelChange(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := older.PublishModelChange(t.Context()); err == nil {
+		t.Fatal("the older server published, want its first try to fail")
+	}
+	if err := newer.NoteModelChange(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := newer.PublishModelChange(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Still failing: a publication by the older server would be an error here.
+	if err := older.PublishModelChange(t.Context()); err != nil {
+		t.Errorf("the older server tried to publish again: %v", err)
+	}
+	var tag string
+	if err := pool.QueryRow(t.Context(), `SELECT string_agg(tag, ',') FROM purge_generations WHERE tag LIKE 'model:%'`).Scan(&tag); err != nil {
+		t.Fatal(err)
+	}
+	if want := "model:" + newModel.Manifest().ModelHash; tag != want {
+		t.Errorf("recorded model = %s, want the newer one %s", tag, want)
+	}
+	if n := len(newNotify.Calls()); n != 1 {
+		t.Errorf("the newer model was published %d times, want 1", n)
 	}
 }
 
@@ -81,6 +126,9 @@ func TestConcurrentModelPublishesAreSerialized(t *testing.T) {
 	m := siteModel(t)
 	firstStore := content.NewStore(pool, notifier).WithModel(m)
 	secondStore := content.NewStore(pool, notifier).WithModel(m)
+	if err := firstStore.NoteModelChange(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
