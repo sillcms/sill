@@ -53,8 +53,8 @@ func (s *Store) OrphanedFields(ctx context.Context) ([]OrphanedField, error) {
 // PruneOrphanedFields removes the values OrphanedFields lists from entries,
 // working drafts and releases, and returns what it removed, which is less when
 // another prune got there first. Revisions keep theirs. It commits a batch of
-// entries at a time, so after an error some values are gone and running it again
-// removes the rest.
+// entries at a time, so with an error it still returns what is gone already, and
+// running it again removes the rest.
 func (s *Store) PruneOrphanedFields(ctx context.Context) ([]OrphanedField, error) {
 	// Search text saved while a field was declared still holds its value.
 	if err := s.RefreshSearchText(ctx); err != nil {
@@ -69,6 +69,9 @@ func (s *Store) PruneOrphanedFields(ctx context.Context) ([]OrphanedField, error
 		types[i], keys[i] = o.Type, o.Key
 		orphans[i].Entries, orphans[i].Values = 0, 0
 	}
+	pruned := func() []OrphanedField {
+		return slices.DeleteFunc(orphans, func(o OrphanedField) bool { return o.Values == 0 })
+	}
 	for after := uuid.Nil; ; {
 		rows, err := s.pool.Query(ctx, `SELECT e.id FROM entries e LEFT JOIN entry_drafts d ON d.entry_id = e.id
 			WHERE e.id > $1 AND EXISTS (SELECT 1 FROM unnest($2::text[], $3::text[]) AS o(type, key)
@@ -76,19 +79,19 @@ func (s *Store) PruneOrphanedFields(ctx context.Context) ([]OrphanedField, error
 					OR EXISTS (SELECT 1 FROM release_entries r WHERE r.entry_id = e.id AND r.type = o.type AND r.fields ? o.key))
 			ORDER BY e.id LIMIT 100`, after, types, keys)
 		if err != nil {
-			return nil, err
+			return pruned(), err
 		}
 		page, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 		if err != nil {
-			return nil, err
+			return pruned(), err
 		}
 		if len(page) == 0 {
-			return slices.DeleteFunc(orphans, func(o OrphanedField) bool { return o.Values == 0 }), nil
+			return pruned(), nil
 		}
 		after = page[len(page)-1]
 		removed, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]OrphanedField, error) { return s.pruneTx(ctx, tx, page, types, keys) })
 		if err != nil {
-			return nil, err
+			return pruned(), err
 		}
 		// No entry is in two batches, so the counts add up.
 		for _, r := range removed {

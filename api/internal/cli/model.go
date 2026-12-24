@@ -128,8 +128,8 @@ func pruneOrphans(args []string, stdout, stderr io.Writer) error {
 	flags := newFlagSet("sill model prune", `usage: sill model prune [--yes]
 
 Counts the custom field values the content model no longer declares. With --yes
-it removes them for good from entries and their working drafts. Revisions and
-release pins keep theirs, and so does a key that a field names in Was.`, stderr)
+it removes them for good from entries, their working drafts and releases.
+Revisions keep theirs, and so does a key that a field names in Was.`, stderr)
 	yes := flags.Bool("yes", false, "remove the values; without it the command only lists them")
 	if err := parseNoArgs(flags, args); err != nil {
 		return err
@@ -148,9 +148,9 @@ func prune(ctx context.Context, store *content.Store, yes bool, stdout io.Writer
 	if yes {
 		find = store.PruneOrphanedFields
 	}
-	orphans, err := find(ctx)
-	if err != nil {
-		return err
+	orphans, pruneErr := find(ctx)
+	if pruneErr != nil && len(orphans) == 0 {
+		return pruneErr
 	}
 	if err := printOrphans(stdout, orphans); err != nil || len(orphans) == 0 {
 		return err
@@ -160,7 +160,7 @@ func prune(ctx context.Context, store *content.Store, yes bool, stdout io.Writer
 		values += o.Values
 	}
 	if yes {
-		return writef(stdout, "values removed from entries, working drafts and releases: %d\n", values)
+		return errors.Join(writef(stdout, "values removed from entries, working drafts and releases: %d\n", values), pruneErr)
 	}
 	return writef(stdout, "nothing was removed; values `sill model prune --yes` would remove for good: %d\n", values)
 }

@@ -130,8 +130,9 @@ func TestPruneWorksInBatches(t *testing.T) {
 		return memos, venues
 	}
 
-	if _, err := store.PruneOrphanedFields(t.Context()); err == nil {
-		t.Error("prune with a failing notifier = nil, want its error")
+	gone := content.OrphanedField{Type: "event", Key: "memo", Entries: 100, Values: 100}
+	if got, err := store.PruneOrphanedFields(t.Context()); err == nil || len(got) != 1 || got[0] != gone {
+		t.Errorf("prune with a failing notifier = %+v, %v, want its error and %+v from the first batch", got, err, gone)
 	}
 	if memos, _ := left(); memos != 2 {
 		t.Errorf("memos after the second batch failed = %d, want its 2 kept and the first 100 gone", memos)
