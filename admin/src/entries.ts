@@ -1,4 +1,5 @@
 import { queryOptions } from '@tanstack/react-query';
+import { z } from 'zod';
 import type { components, paths } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 import { explainRefusal } from './entry-save';
@@ -13,7 +14,8 @@ export type Revision = components['schemas']['Revision'];
 export const PAGE_SIZES = [25, 50, 100] as const;
 export type PageSize = (typeof PAGE_SIZES)[number];
 export const STATUSES: readonly EntryStatus[] = ['draft', 'scheduled', 'published', 'private', 'trash'];
-export const TYPES: readonly Entry['type'][] = ['post', 'page'];
+// The form of a content type's key; which keys exist is for the content model to say.
+export const EntryTypeKey = z.string().regex(/^[a-z][a-z0-9_]*$/);
 export const SORTS = [
   '-updated_at',
   'updated_at',
@@ -123,8 +125,10 @@ export function cancelScheduledDraft(id: string) {
   return api<{ data: Entry }>(`/entries/${id}/draft/schedule`, { method: 'DELETE' }).then((r) => r.data);
 }
 
-export function createEntry(input: EntryInput) {
-  return api<{ data: Entry }>('/entries', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.data);
+// `typist` is sent as X-CMS-User, as in saveEntry, by a form whose text a person typed.
+export function createEntry(input: EntryInput, typist?: string) {
+  const init = { method: 'POST', body: JSON.stringify(input), headers: { ...(typist && { 'X-CMS-User': typist }) } };
+  return api<{ data: Entry }>('/entries', init).then((r) => r.data);
 }
 
 export function restoreRevision(id: string, rev: string) {

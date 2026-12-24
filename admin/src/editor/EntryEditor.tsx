@@ -59,7 +59,8 @@ import { NewCommentDialog } from './CommentsPanel';
 import { commentDrafts } from './comment-drafts';
 import { Details } from './Details';
 import { type EditorView, readView, writeView } from './editor-view';
-import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
+import { useEntryForm } from './entry-form';
+import type { EntryFormValues } from './form';
 import { installEditorKeys, moveFocusForFocusMode, wordCount } from './focus-mode';
 import { applyRestore, RestoreDraftNotice, savedForm, useKeepDraftOnSessionEnd } from './KeptDraft';
 import { type OutlineHeading, sameOutline } from './outline';
@@ -218,6 +219,7 @@ export function EntryEditor({
   const threads = useQuery(threadsQuery(entry.id));
   const marks = useMemo(() => (threads.data?.items ?? []).filter((t) => t.state === 'open'), [threads.data]);
 
+  const { EntryFormSchema, entryFields, formValues, toInput, mayAutosave, customFields, noun } = useEntryForm(entry);
   const form = useForm<EntryFormValues>({
     resolver: zodResolver(EntryFormSchema),
     defaultValues: formValues(entry),
@@ -251,7 +253,7 @@ export function EntryEditor({
 
   const [saving, setSaving] = useState(false);
   // The saved form the edits started from, kept for a draft kept at sign-out.
-  const baseRef = useRef(savedForm(entry));
+  const baseRef = useRef(savedForm(entry, customFields));
   // The saver lives as long as the editor and outlives it by one flush, so it
   // reaches the latest committed entry through a ref.
   const entryRef = useRef(entry);
@@ -274,7 +276,7 @@ export function EntryEditor({
         if (lockRef.current.readOnly) {
           if (!lockRef.current.editor || !values.translation_status) return null;
           // Only the translation status goes through, so the rest is sent as stored.
-          return { input: { ...toInput(entryRef.current, values), seo: entryRef.current.seo }, sent: values };
+          return { input: { ...toInput(entryRef.current, values), seo: entryRef.current.seo, fields: {} }, sent: values };
         }
         if (autosave && !EntryFormSchema.safeParse(values).success) return null;
         return { input: toInput(entryRef.current, values), sent: values };
@@ -319,6 +321,8 @@ export function EntryEditor({
 
   function written(saved: Entry, endedReview = false) {
     saver.version = saved.version;
+    // A save already queued compares its fields with what this one stored.
+    entryRef.current = afterWrite(entryRef.current, saved, endedReview);
     queryClient.setQueryData<Entry>(entryKeys.detail(saved.id), (prev) => afterWrite(prev, saved, endedReview));
     void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
     void queryClient.invalidateQueries({ queryKey: translationKeys.all });
@@ -331,7 +335,9 @@ export function EntryEditor({
 
   // Off while signed out; the same user signing in again starts it.
   const { ended } = useSessionState();
-  const autosave = useAutosave(versioned && !conflict && !ended, isDirty, saving, changes, () => void saver.save(true));
+  const autosave = useAutosave(versioned && !conflict && !ended, isDirty, saving, changes, () => {
+    if (mayAutosave(getValues())) void saver.save(true);
+  });
 
   useEffect(() => () => commentDrafts.clear(entry.id), [entry.id]);
   useKeepDraftOnSessionEnd(
@@ -709,7 +715,6 @@ export function EntryEditor({
   const isPublishing = publish.isPending && (publish.variables === 'draft' || (typeof publish.variables === 'object' && publish.variables.status === 'published'));
   const saveText = saveStateText({ saving, dirty: isDirty, conflict, failed: autosaveFailed, versioned, status: entry.status, hasDraft: !!entry.has_draft, publishing: isPublishing });
   const saveIcon = conflict || autosaveFailed ? <CircleAlert size={14} aria-hidden /> : saving ? <Loader size={14} aria-hidden /> : isDirty ? <Circle size={8} fill="currentColor" aria-hidden /> : <Check size={14} aria-hidden />;
-  const backTo = entry.type === 'page' ? 'page' : 'post';
   const stageBadge = <span className={`ui-stage ui-stage-${stage.tone}`}>{stage.label}</span>;
   const review = reviewBadge(entry.review_state);
   const reviewBadgeEl = review && (
@@ -726,7 +731,7 @@ export function EntryEditor({
     <Menu
       label="Entry actions"
       trigger={
-        <IconButton label={`More actions for this ${entry.type}`} bordered className="ed-more-btn">
+        <IconButton label={`More actions for this ${noun.one}`} bordered className="ed-more-btn">
           <MoreHorizontal size={16} aria-hidden />
         </IconButton>
       }
@@ -811,7 +816,7 @@ export function EntryEditor({
     <FormProvider {...form}>
       <PageSlot name="lead">
         <div className="ed-phone-lead">
-          <Link to="/entries" search={{ type: backTo }} className="ui-ib" aria-label={`Back to ${backTo}s`}>
+          <Link to="/entries" search={{ type: entry.type }} className="ui-ib" aria-label={`Back to ${noun.many}`}>
             <ChevronLeft size={20} aria-hidden />
           </Link>
           <span className="ed-phone-title">
@@ -922,7 +927,7 @@ export function EntryEditor({
               </div>
             )}
             <h1 id="entry-heading" className="visually-hidden">
-              Edit {entry.type}
+              Edit {noun.one}
             </h1>
             <div role="alert" id="entry-error" className="ed-error">
               {errors.root?.server?.message}
@@ -939,6 +944,7 @@ export function EntryEditor({
               <RestoreDraftNotice
                 userId={session.data.id}
                 entry={entry}
+                customFields={customFields}
                 form={form}
                 onRestore={(changes, comments) => {
                   applyRestore(form, changes);
@@ -1001,6 +1007,7 @@ export function EntryEditor({
               onSchedule={publisher && canSchedule(entry) ? () => setScheduling(true) : undefined}
               canPickTags={session.data ? canPickTags(session.data) : false}
               onCoverPick={setPickedCover}
+              customFields={customFields}
             />
             <hr className="ed-hr" />
             <span id="body-label" className="visually-hidden">

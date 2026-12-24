@@ -4,9 +4,10 @@ Content types and their custom fields are declared in Go, one file per type in `
 the declarations when it starts and serves them, read-only, at `GET /api/v1/admin/content-model`. A change to the model is
 a code change: no screen, route or table edits it.
 
-An entry of a declared type stores its custom field values and returns them as `fields` in the admin API. The admin
-screens for them, the public API and the site's templates follow in
-[#772](https://github.com/sillcms/sill/issues/772) to [#774](https://github.com/sillcms/sill/issues/774).
+An entry of a declared type stores its custom field values and returns them as `fields` in the admin API. The admin lists
+the type in its sidebar and shows the fields in the entry editor; see [What editors see](#what-editors-see). Pickers with
+search for files and entries follow in [#773](https://github.com/sillcms/sill/issues/773), the public API and the site's
+templates in [#774](https://github.com/sillcms/sill/issues/774).
 
 ## Add a type
 
@@ -196,6 +197,30 @@ The API refuses a value its field does not take with `422` and names the field, 
   out a required shared field that its source has, but not clear it. Two entries in one file cannot have the same `id`. An
   entry already on the site keeps its shared values.
   A WordPress (WXR) export has no custom fields.
+
+## What editors see
+
+The admin reads the types and fields from the API, so a new type or field shows up after the API restarts, without a change
+to the admin. An editor who had the admin open reloads the page to see it.
+
+- **Sidebar.** Pages and Posts come first, then the other types in the order of `types.go`, each with its `Label` and
+  `Icon`. An icon name Lucide does not have shows a page icon.
+- **New entry.** When a required field has no default, **New event** opens a form with the title and all custom fields,
+  because the API stores no entry without its required values. **Create event** makes the draft, with the defaults as the
+  form showed them, and opens it in the editor. If you go to another page first, a message there offers to open it.
+  For a type without such a field, New opens the editor at once. A required boolean is not such a field: off is its answer
+  unless the editor switches it on.
+- **Editor.** The custom fields follow the built-in details, in the order of `Fields`, with their labels, help texts and a
+  mark on required ones. A value the API refuses shows its message under the field. Autosave waits while a required field is
+  empty.
+- **Fields shared by all languages** are read-only on a translation, with a link to the default-language entry.
+- **Media fields** open the image picker. A field that takes no images, such as one for PDF files, shows its file but cannot
+  be changed there yet; set it through the API. A user without the `media:upload` permission cannot change a media field.
+- **Reference fields** offer the 100 entries of the target type that were updated last.
+- **Admin-only fields** show to everyone who can open the entry in the admin.
+
+A user who may not edit an entry they can open sees the values read-only. Saved views, custom columns in the entry list and
+sorting by a custom field are not there yet for declared types ([#773](https://github.com/sillcms/sill/issues/773)).
 
 ## When the model changes
 

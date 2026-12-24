@@ -1,10 +1,12 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
 import type { Entry } from './entries';
-import { markTranslationUpToDate, sourceOf, type TranslationProgress, translationInput, translationListParams, translationState } from './translations';
+import { EVENT_TYPE } from './test-content-model';
+import { markTranslationUpToDate, sharedSource, sourceOf, type TranslationProgress, translationInput, translationListParams, translationState } from './translations';
 
 const de = { lang: 'de' };
 const en = { lang: 'en' };
+const de1 = { lang: 'de', status: 'draft' } as const;
 
 test('the source is the default-language member the caller can open', () => {
   const list: TranslationProgress[] = [
@@ -19,6 +21,21 @@ test('no source when the default language has no entry, or one the caller cannot
   expect(sourceOf(de, [{ lang: 'en', name: 'English', entry_exists: false, translation_status: 'not_started', source_changed: false }])).toBeUndefined();
   expect(sourceOf(de, [{ lang: 'en', name: 'English', entry_exists: true }])).toBeUndefined();
   expect(sourceOf(de, [])).toBeUndefined();
+});
+
+test('shared fields follow the default-language entry, and one in the trash follows a translation outside it', () => {
+  const item = (lang: string, status: Entry['status']): TranslationProgress => ({ lang, name: lang, entry_exists: true, entry_id: `${lang}1`, status });
+  const followed = (lang: string, status: Entry['status'], list: TranslationProgress[]) => sharedSource({ lang, status }, list)?.entry_id;
+  const live = [item('en', 'draft'), item('de', 'draft')];
+  expect(followed('de', 'draft', live)).toBe('en1');
+  expect(followed('en', 'draft', live)).toBeUndefined();
+  const trashedDefault = [item('en', 'trash'), item('de', 'draft')];
+  expect(followed('en', 'trash', trashedDefault)).toBe('de1');
+  expect(followed('de', 'draft', trashedDefault)).toBeUndefined();
+  const allTrashed = [item('en', 'trash'), item('de', 'trash')];
+  expect(followed('de', 'trash', allTrashed)).toBe('en1');
+  expect(followed('en', 'trash', allTrashed)).toBeUndefined();
+  expect(sharedSource(de1, undefined)).toBeUndefined();
 });
 
 const source: Entry = {
@@ -61,6 +78,12 @@ test('a translation copies the source content into its group in the new language
     excerpt: 'Who we are',
     cover_media_id: 'm1',
   });
+});
+
+test('a translation of a declared type takes the custom fields each language has its own value for', () => {
+  const event = { ...source, type: 'event', fields: { venue: 'Hall', starts_on: '2027-01-31', gone: 'x' } };
+  expect(translationInput(event, 'fr', EVENT_TYPE).fields).toEqual({ venue: 'Hall' });
+  expect('fields' in translationInput({ ...event, fields: { starts_on: '2027-01-31' } }, 'fr', EVENT_TYPE)).toBe(false);
 });
 
 test('a source without a cover gives a translation without one', () => {

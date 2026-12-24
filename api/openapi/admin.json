@@ -1115,7 +1115,14 @@
             "$ref": "#/components/responses/BadRequest"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "The slug is taken (code conflict), or X-CMS-User names someone other than the caller (code user_changed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
@@ -1133,6 +1140,15 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "name": "X-CMS-User",
+            "in": "header",
+            "required": false,
+            "description": "Who typed the entry, as on PUT /entries/{id}. When it names anyone but the caller, nothing is created and the answer is 409 with code user_changed. Left out, it is not checked.",
+            "schema": {
+              "type": "string"
+            }
           }
         ]
       }
@@ -15381,10 +15397,7 @@
         "in": "query",
         "schema": {
           "type": "string",
-          "enum": [
-            "post",
-            "page"
-          ]
+          "description": "Key of a declared content type (see content-model), such as post or page."
         }
       },
       "TaxonomyQuery": {
@@ -17720,10 +17733,7 @@
           },
           "type": {
             "type": "string",
-            "enum": [
-              "post",
-              "page"
-            ]
+            "description": "Key of a declared content type (see content-model), such as post or page."
           },
           "slug": {
             "type": "string"
@@ -18058,10 +18068,7 @@
         "properties": {
           "type": {
             "type": "string",
-            "enum": [
-              "post",
-              "page"
-            ]
+            "description": "Key of a declared content type (see content-model), such as post or page."
           },
           "slug": {
             "type": "string"

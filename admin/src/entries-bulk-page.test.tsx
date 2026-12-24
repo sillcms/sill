@@ -10,6 +10,7 @@ import type { Profile } from './api';
 import { type BulkResult, type Entry, entryKeys } from './entries';
 import { Route as EntriesRoute } from './routes/_app/entries';
 import { ContentLanguage } from './shell/Shell';
+import { BUILT_IN_MODEL } from './test-content-model';
 import { Toasts } from './Toasts';
 
 // A loaded machine can take longer than Bun's five seconds over a whole page.
@@ -73,6 +74,7 @@ function backend(role: Profile['role'], rows: Entry[], bulk: (ids: string[], row
     async (input: string | URL | Request, init?: RequestInit) => {
       const path = new URL(String(input), 'http://localhost').pathname.replace('/api/v1/admin', '');
       if (path === '/session') return Response.json({ data: profile(role) });
+      if (path === '/content-model') return Response.json({ data: BUILT_IN_MODEL });
       if (path === '/entries/bulk') {
         const ids: string[] = JSON.parse(String(init?.body)).ids;
         state.sent.push(ids);

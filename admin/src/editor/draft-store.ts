@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Profile } from '../api';
+import type { ContentField } from '../content-model';
 import type { PTObject } from '../pt/convert';
 import type { CommentDrafts } from './comment-drafts';
 import type { EntryFormValues } from './form';
@@ -175,40 +176,38 @@ const FormShape: z.ZodType<EntryFormValues> = z.object({
   }),
   translation_status: z.enum(['', 'in_progress', 'needs_review', 'done']),
   cover_media_id: z.string().nullable(),
+  // A copy kept before the form had custom fields holds none.
+  fields: z.record(z.string(), z.union([z.string(), z.boolean(), z.array(z.string()), z.null()])).default({}),
 });
-const DraftShape = z.object({
+const DraftShape: z.ZodType<StoredDraft> = z.object({
   savedAt: z.number(),
-  baseVersion: z.number().optional(),
+  baseVersion: z.number().exactOptional(),
   base: FormShape,
   values: FormShape,
   comments: z
     .object({
       thread: z
         .object({ anchor: z.object({ block_id: z.string(), quote: z.string(), start: z.number(), end: z.number() }), body: z.string() })
-        .optional(),
+        .exactOptional(),
       replies: z.record(z.string(), z.string()),
     })
-    .optional(),
+    .exactOptional(),
 });
 
 // Null for a copy that is broken or older than a day.
 function parseDraft(raw: string | null | undefined, now: number): StoredDraft | null {
   try {
-    const v: unknown = JSON.parse(raw ?? 'null');
-    return isDraft(v) && now - v.savedAt <= DRAFT_TTL_MS ? v : null;
+    const { data } = DraftShape.safeParse(JSON.parse(raw ?? 'null'));
+    return data && now - data.savedAt <= DRAFT_TTL_MS ? data : null;
   } catch {
     return null;
   }
 }
 
-function isDraft(v: unknown): v is StoredDraft {
-  return DraftShape.safeParse(v).success;
-}
-
 const clip = (s: string) => (s.length > 60 ? `${s.slice(0, 59)}…` : s);
 
-type Field = keyof EntryFormValues;
-const LABEL: Record<Field, string> = {
+type BuiltIn = Exclude<keyof EntryFormValues, 'fields'>;
+const LABEL: Record<BuiltIn, string> = {
   title: 'Title',
   slug: 'Slug',
   body: 'Body text',
@@ -216,24 +215,52 @@ const LABEL: Record<Field, string> = {
   cover_media_id: 'Cover image',
   translation_status: 'Translation status',
 };
-const FIELDS: Field[] = ['title', 'slug', 'body', 'seo', 'cover_media_id', 'translation_status'];
+const BUILT_INS: BuiltIn[] = ['title', 'slug', 'body', 'seo', 'cover_media_id', 'translation_status'];
+
+// Each custom field is a field of its own here, so restoring one leaves the
+// newer values of the others alone. That includes the shared values of a
+// translation, which the API lets only its source change.
+type Field = BuiltIn | `fields.${string}`;
+const isBuiltIn = (f: Field): f is BuiltIn => f in LABEL;
+const customKey = (f: Field) => f.slice('fields.'.length);
+const valueOf = (v: Partial<EntryFormValues>, f: Field): unknown => (isBuiltIn(f) ? v[f] : v.fields?.[customKey(f)]);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+// Every field of the form with the label that names it. Restoring goes by the
+// label, so a custom field called like another one shows its key too.
+function labels(customFields: readonly ContentField[]): Map<Field, string> {
+  const all = new Map<Field, string>(BUILT_INS.map((f) => [f, LABEL[f]]));
+  for (const f of customFields) all.set(`fields.${f.key}`, [...all.values()].includes(f.label) ? `${f.label} (${f.key})` : f.label);
+  return all;
+}
+
+function pick(values: Partial<EntryFormValues>, fields: readonly Field[]): Partial<EntryFormValues> {
+  const picked: Partial<EntryFormValues> = {};
+  for (const f of fields) {
+    if (isBuiltIn(f)) Object.assign(picked, { [f]: values[f] });
+    else picked.fields = Object.assign(picked.fields ?? {}, { [customKey(f)]: valueOf(values, f) });
+  }
+  return picked;
+}
+
+// The form with only the changed fields replaced.
+export function withChanges(values: EntryFormValues, changes: Partial<EntryFormValues>): EntryFormValues {
+  return { ...values, ...changes, fields: { ...values.fields, ...changes.fields } };
+}
+
 // The fields the editor changed since base.
-export function changedFields(base: EntryFormValues, values: EntryFormValues): Field[] {
-  return FIELDS.filter((f) => !same(base[f], values[f]));
+export function changedFields(base: EntryFormValues, values: EntryFormValues, customFields: readonly ContentField[]): Field[] {
+  return [...labels(customFields).keys()].filter((f) => !same(valueOf(base, f), valueOf(values, f)));
 }
 
 // One line per changed part, short enough to read before choosing.
-export function draftDiff(saved: EntryFormValues, draft: EntryFormValues): string[] {
-  const lines: string[] = [];
-  if (saved.title !== draft.title) lines.push(`Title: “${clip(saved.title)}” → “${clip(draft.title)}”`);
-  if (saved.slug !== draft.slug) lines.push(`Slug: ${clip(saved.slug)} → ${clip(draft.slug)}`);
-  if (!same(saved.body, draft.body)) lines.push('Body text changed');
-  if (!same(saved.seo, draft.seo)) lines.push('Search and sharing settings changed');
-  if (saved.cover_media_id !== draft.cover_media_id) lines.push('Cover image changed');
-  if (saved.translation_status !== draft.translation_status) lines.push('Translation status changed');
-  return lines;
+export function draftDiff(saved: EntryFormValues, draft: EntryFormValues, customFields: readonly ContentField[]): string[] {
+  const named = labels(customFields);
+  return changedFields(saved, draft, customFields).map((f) => {
+    if (f === 'title') return `Title: “${clip(saved.title)}” → “${clip(draft.title)}”`;
+    if (f === 'slug') return `Slug: ${clip(saved.slug)} → ${clip(draft.slug)}`;
+    return `${named.get(f)} changed`;
+  });
 }
 
 export type Restore = {
@@ -252,34 +279,33 @@ export type Restore = {
 
 // The fields of changes whose value in the form moved since the notice opened,
 // to something other than what the restore would put there.
-export function typedSince(opened: EntryFormValues, current: EntryFormValues, changes: Partial<EntryFormValues>): string[] {
-  return FIELDS.filter((f) => f in changes && !same(opened[f], current[f]) && !same(current[f], changes[f])).map((f) => LABEL[f]);
+export function typedSince(opened: EntryFormValues, current: EntryFormValues, changes: Partial<EntryFormValues>, customFields: readonly ContentField[]): string[] {
+  return [...labels(customFields)]
+    .filter(([f]) => valueOf(changes, f) !== undefined && !same(valueOf(opened, f), valueOf(current, f)) && !same(valueOf(current, f), valueOf(changes, f)))
+    .map(([, label]) => label);
 }
 
-export function withoutFields(changes: Partial<EntryFormValues>, labels: string[]): Partial<EntryFormValues> {
-  const left = { ...changes };
-  for (const f of FIELDS) if (labels.includes(LABEL[f])) delete left[f];
-  return left;
+export function withoutFields(changes: Partial<EntryFormValues>, named: string[], customFields: readonly ContentField[]): Partial<EntryFormValues> {
+  const left = [...labels(customFields)].filter(([f, label]) => valueOf(changes, f) !== undefined && !named.includes(label));
+  return pick(changes, left.map(([f]) => f));
 }
 
 // Compares the draft's base with the entry as saved now, at revision version.
-// Null when nothing is worth offering: no changed field and no comment text.
-export function planRestore(saved: EntryFormValues, draft: StoredDraft, version?: number): Restore | null {
-  const changed = changedFields(draft.base, draft.values);
+// Null when nothing is worth offering: no changed field and no comment text. A
+// custom field the user no longer sees is not offered.
+export function planRestore(saved: EntryFormValues, draft: StoredDraft, customFields: readonly ContentField[], version?: number): Restore | null {
+  const changed = changedFields(draft.base, draft.values, customFields);
   const comments = draft.comments && (draft.comments.thread || Object.keys(draft.comments.replies).length > 0) ? draft.comments : null;
   // A changed field already equal to the saved one has nothing to restore.
-  const open = changed.filter((f) => !same(saved[f], draft.values[f]));
+  const open = changed.filter((f) => !same(valueOf(saved, f), valueOf(draft.values, f)));
   if (open.length === 0 && !comments) return null;
   // The revision the edits started from is still the saved one: nobody saved since.
   const unmoved = version !== undefined && version === draft.baseVersion;
-  const conflicts = unmoved ? [] : open.filter((f) => !same(saved[f], draft.base[f]));
-  const keepNewer: Partial<EntryFormValues> = {};
-  const replaceNewer: Partial<EntryFormValues> = {};
-  for (const f of open) {
-    Object.assign(replaceNewer, { [f]: draft.values[f] });
-    if (!conflicts.includes(f)) Object.assign(keepNewer, { [f]: draft.values[f] });
-  }
-  const lines = draftDiff(draft.base, { ...draft.base, ...replaceNewer });
+  const conflicts = unmoved ? [] : open.filter((f) => !same(valueOf(saved, f), valueOf(draft.base, f)));
+  const keepNewer = pick(draft.values, open.filter((f) => !conflicts.includes(f)));
+  const replaceNewer = pick(draft.values, open);
+  const named = labels(customFields);
+  const lines = draftDiff(draft.base, withChanges(draft.base, replaceNewer), customFields);
   if (comments) lines.push('Comment text');
-  return { lines, conflicts: conflicts.map((f) => LABEL[f]), keepNewer, replaceNewer, comments };
+  return { lines, conflicts: conflicts.flatMap((f) => named.get(f) ?? []), keepNewer, replaceNewer, comments };
 }

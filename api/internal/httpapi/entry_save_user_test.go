@@ -102,6 +102,33 @@ func TestEntrySaveIsRefusedForAnotherUser(t *testing.T) {
 	accepted("typed and sent by the editor", editorCookie, editor.ID.String())
 	accepted("no user named", editorCookie, "")
 
+	// A new entry with required fields is typed before it exists.
+	create := func(typedBy string) (int, string) {
+		t.Helper()
+		body := `{"type":"page","slug":"new-` + uuid.NewString()[:8] + `","lang":"en","title":"Typed"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/entries", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(auth.CSRFHeader, "1")
+		req.Header.Set("X-CMS-User", typedBy)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: adminCookie})
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(raw)
+	}
+	if status, body := create(editor.ID.String()); status != http.StatusConflict || !strings.Contains(body, `"code":"user_changed"`) {
+		t.Fatalf("an entry typed by the editor, created as the administrator = %d %s, want 409 user_changed", status, body)
+	}
+	if status, body := create(admin.ID.String()); status != http.StatusCreated {
+		t.Fatalf("an entry typed and created by the administrator = %d %s, want 201", status, body)
+	}
+
 	// The quick edit writes an entry's terms in a second request.
 	saveTerms := func(typedBy string) int {
 		t.Helper()

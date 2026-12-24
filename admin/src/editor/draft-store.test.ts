@@ -4,6 +4,7 @@ import { changedFields, clearAllDrafts, DRAFT_TTL_MS, type DraftInput, draftDiff
 import { BlockedStorage, FullStorage } from '../storage-fakes';
 import type { Profile } from '../api';
 import type { EntryFormValues } from './form';
+import { field } from '../test-content-model';
 
 const values: EntryFormValues = {
   title: 'Saved title',
@@ -12,6 +13,7 @@ const values: EntryFormValues = {
   seo: { title: '', description: '', canonical: '', robots: '', og_image: '', ai_usage: { search: 'follow', ai_input: 'follow', ai_train: 'follow' } },
   translation_status: '',
   cover_media_id: null,
+  fields: {},
 };
 const u1 = { id: 'u1', impersonation: null };
 const now = Date.parse('2026-12-20T10:00:00Z');
@@ -69,8 +71,8 @@ test("signing in drops other users' drafts and expired ones, and keeps the rest"
 });
 
 test('the difference names the title change and the other changed parts', () => {
-  expect(draftDiff(values, values)).toEqual([]);
-  expect(draftDiff(values, { ...values, title: 'New title', body: [{ _type: 'block' }], cover_media_id: 'm1' })).toEqual([
+  expect(draftDiff(values, values, [])).toEqual([]);
+  expect(draftDiff(values, { ...values, title: 'New title', body: [{ _type: 'block' }], cover_media_id: 'm1' }, [])).toEqual([
     'Title: “Saved title” → “New title”',
     'Body text changed',
     'Cover image changed',
@@ -82,7 +84,7 @@ const draftOf = (extra: Partial<DraftInput> = {}) => ({ savedAt: now, ...kept(ed
 
 test('a restore lays only the editor\'s changed fields over the entry as saved now', () => {
   const newer = { ...values, body: [{ _type: 'block', _key: 'n' }] };
-  const plan = planRestore(newer, draftOf());
+  const plan = planRestore(newer, draftOf(), []);
   expect(plan?.conflicts).toEqual([]);
   expect(plan?.replaceNewer).toEqual({ title: 'My title' });
   expect(plan?.lines).toEqual(['Title: “Saved title” → “My title”']);
@@ -90,7 +92,7 @@ test('a restore lays only the editor\'s changed fields over the entry as saved n
 
 test('a field someone else saved after the editor opened is a conflict, kept unless the user replaces it', () => {
   const newer = { ...values, title: 'Their title', body: [{ _type: 'block', _key: 'n' }] };
-  const plan = planRestore(newer, draftOf());
+  const plan = planRestore(newer, draftOf(), []);
   expect(plan?.conflicts).toEqual(['Title']);
   // The body was not the editor's change: neither choice touches it.
   expect(plan?.keepNewer).toEqual({});
@@ -98,9 +100,9 @@ test('a field someone else saved after the editor opened is a conflict, kept unl
 });
 
 test('comment text alone is worth restoring, and an unchanged draft is not', () => {
-  expect(planRestore(values, { savedAt: now, ...kept() })).toBeNull();
+  expect(planRestore(values, { savedAt: now, ...kept() }, [])).toBeNull();
   const comments = { replies: { t1: 'A reply' } };
-  expect(planRestore(values, { savedAt: now, ...kept(), comments })?.lines).toEqual(['Comment text']);
+  expect(planRestore(values, { savedAt: now, ...kept(), comments }, [])?.lines).toEqual(['Comment text']);
 });
 
 test('two tabs on one entry keep a copy each, and a tab reads its own first', () => {
@@ -134,7 +136,7 @@ test('sign-out removes every kept draft', () => {
 });
 
 test('a draft made at the revision still saved has no conflicts', () => {
-  const plan = planRestore(values, draftOf({ baseVersion: 4 }), 4);
+  const plan = planRestore(values, draftOf({ baseVersion: 4 }), [], 4);
   expect(plan?.conflicts).toEqual([]);
   expect(plan?.keepNewer).toEqual({ title: 'My title' });
 });
@@ -173,10 +175,10 @@ test('a stored draft with a missing or wrong field is not offered, and pruning d
 
 test('a translation status is a change only when it differs, an emptied one included', () => {
   const done: EntryFormValues = { ...values, translation_status: 'done' };
-  expect(draftDiff(done, done)).toEqual([]);
-  expect(draftDiff(done, values)).toEqual(['Translation status changed']);
-  expect(changedFields(done, done)).toEqual([]);
-  expect(changedFields(values, done)).toEqual(['translation_status']);
+  expect(draftDiff(done, done, [])).toEqual([]);
+  expect(draftDiff(done, values, [])).toEqual(['Translation status changed']);
+  expect(changedFields(done, done, [])).toEqual([]);
+  expect(changedFields(values, done, [])).toEqual(['translation_status']);
 });
 
 test("viewing as another user keeps the administrator's own drafts", () => {
@@ -197,4 +199,20 @@ test("viewing as another user keeps the administrator's own drafts", () => {
   };
   pruneDrafts(s, { id: 'u1', impersonation }, now);
   expect(readDraft(s, 'admin', 'e1', now)?.values.title).toBe('My title');
+});
+
+test('a custom field no longer shown is not offered, and one labelled like another shows its key', () => {
+  const base = { ...values, fields: { cover: '', note: '' } };
+  const draft = { savedAt: now, base, values: { ...base, cover_media_id: 'm1', fields: { cover: 'm2', note: 'Mine' } } };
+  const plan = planRestore(base, draft, [field('cover', 'media', { label: 'Cover image' })]);
+  expect(plan?.lines).toEqual(['Cover image changed', 'Cover image (cover) changed']);
+  expect(plan?.replaceNewer).toEqual({ cover_media_id: 'm1', fields: { cover: 'm2' } });
+});
+
+test('a copy kept before the form had custom fields is still offered', () => {
+  const s = storage();
+  const { fields: _, ...before } = values;
+  s.setItem(draftKey('u1', 'e1', 'p1-1'), JSON.stringify({ savedAt: now, base: before, values: { ...before, title: 'My title' } }));
+  const draft = readDraft(s, 'u1', 'e1', now);
+  expect(draft && planRestore(values, draft, [field('venue', 'text')])?.lines).toEqual(['Title: “Saved title” → “My title”']);
 });

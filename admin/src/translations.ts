@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api, type Fetcher } from './api';
+import { type ContentModel, type ContentType, contentType } from './content-model';
 import { createEntry, type Entry, type EntryInput } from './entries';
 
 export type LanguageProgress = components['schemas']['LanguageProgress'];
@@ -11,7 +12,7 @@ export type TranslationAlignment = components['schemas']['TranslationAlignment']
 export type TranslationState = TranslationStatus | 'missing' | 'restricted' | 'source_changed' | 'draft';
 export type TranslationFilters = {
   page: number;
-  type?: Entry['type'] | undefined;
+  type?: 'post' | 'page' | undefined;
   missing?: string | undefined;
   source_changed?: boolean | undefined;
 };
@@ -111,10 +112,26 @@ export function sourceOf(entry: Pick<Entry, 'lang'>, translations: readonly Tran
   return source.entry_id;
 }
 
+// The entry that an entry's shared custom fields follow: the default-language
+// member of the group, which the list starts with. One in the trash follows
+// any translation outside it instead. Undefined for the entry the others
+// follow, and for a group without a default-language one: the API then decides.
+export function sharedSource(entry: Pick<Entry, 'lang' | 'status'>, translations: readonly TranslationProgress[] = []): TranslationProgress | undefined {
+  const others = translations.filter((t) => t.entry_exists && t.lang !== entry.lang);
+  const live = others.filter((t) => t.status !== 'trash');
+  if (entry.status === 'trash' && live.length > 0) return live[0];
+  return (entry.status === 'trash' ? others : live).find((t) => t === translations[0]);
+}
+
 // A new translation starts as a draft copy of the source in the same group.
 // Pass the entry from GET /entries/:id: list rows show a published entry's
-// live content, not its working draft.
-export function translationInput(source: Entry, lang: string): EntryInput {
+// live content, not its working draft. Of the custom fields only those with a
+// value per language go along; the API takes the shared ones from the source.
+export function translationInput(source: Entry, lang: string, type?: ContentType): EntryInput {
+  const own = (type?.fields ?? []).flatMap((f) => {
+    const value = source.fields?.[f.key];
+    return f.translatable && value !== undefined ? [[f.key, value] as const] : [];
+  });
   return {
     type: source.type,
     lang,
@@ -125,6 +142,7 @@ export function translationInput(source: Entry, lang: string): EntryInput {
     translation_group: source.translation_group,
     ...(source.excerpt !== undefined && { excerpt: source.excerpt }),
     ...(source.cover_media_id !== undefined && { cover_media_id: source.cover_media_id }),
+    ...(own.length > 0 && { fields: Object.fromEntries(own) }),
   };
 }
 
@@ -132,6 +150,6 @@ export async function markTranslationUpToDate(id: string, fetcher?: Fetcher): Pr
   return (await api<{ data: Entry }>(`/entries/${id}/translation/up-to-date`, { method: 'POST' }, fetcher)).data;
 }
 
-export function createTranslation(source: Entry, lang: string) {
-  return createEntry(translationInput(source, lang));
+export function createTranslation(source: Entry, lang: string, model: ContentModel) {
+  return createEntry(translationInput(source, lang, contentType(model, source.type)));
 }

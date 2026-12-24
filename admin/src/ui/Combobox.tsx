@@ -22,6 +22,9 @@ export function Combobox({
   createNoun = 'item',
   placeholder,
   emptyText = 'No matches.',
+  disabled = false,
+  hideLabel = false,
+  closeOnPick = false,
 }: {
   label: string;
   items: ComboItem[];
@@ -31,22 +34,35 @@ export function Combobox({
   createNoun?: string;
   placeholder?: string;
   emptyText?: string;
+  disabled?: boolean;
+  // A form row that shows the label itself keeps this one for screen readers.
+  hideLabel?: boolean;
+  // For a field that takes one value, where a pick is the end of the choice.
+  closeOnPick?: boolean;
 }) {
   const id = useId();
   const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
   const rows: Row[] = onCreate ? withCreateRow(items, query, (item) => item.label) : items;
-  const selected = items.filter((item) => value.includes(item.value));
+  const selected = value.flatMap((one) => {
+    const item = items.find((choice) => choice.value === one);
+    return item ? [item] : [];
+  });
 
   return (
     <BaseCombobox.Root<Row, true>
       items={rows}
       multiple
+      open={open}
+      onOpenChange={setOpen}
+      disabled={disabled}
       value={selected}
       onValueChange={(next) => {
         const created = next.find(isCreateRow);
         if (created && onCreate) onCreate(created.create);
         else onValueChange(next.flatMap((row) => (isCreateRow(row) ? [] : [row.value])));
         setQuery('');
+        if (closeOnPick) setOpen(false);
       }}
       inputValue={query}
       onInputValueChange={setQuery}
@@ -55,7 +71,7 @@ export function Combobox({
       isItemEqualToValue={(a, b) => rowKey(a) === rowKey(b)}
     >
       <div className="ui-field">
-        <label className="ui-label" htmlFor={id}>
+        <label className={hideLabel ? 'ui-sr' : 'ui-label'} htmlFor={id}>
           {label}
         </label>
         <BaseCombobox.InputGroup className="ui-inp ui-cbx">
@@ -65,9 +81,11 @@ export function Combobox({
                 chosen.map((row) => (
                   <BaseCombobox.Chip key={rowKey(row)} className="ui-chip" aria-label={rowLabel(row)}>
                     {rowLabel(row)}
-                    <BaseCombobox.ChipRemove aria-label={`Remove ${rowLabel(row)}`} className="ui-chip-x">
-                      <X size={12} className="ui-icon" aria-hidden />
-                    </BaseCombobox.ChipRemove>
+                    {!disabled && (
+                      <BaseCombobox.ChipRemove aria-label={`Remove ${rowLabel(row)}`} className="ui-chip-x">
+                        <X size={12} className="ui-icon" aria-hidden />
+                      </BaseCombobox.ChipRemove>
+                    )}
                   </BaseCombobox.Chip>
                 ))
               }

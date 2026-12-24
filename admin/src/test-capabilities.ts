@@ -58,3 +58,26 @@ export function holder(role: string): { capabilities: string[]; edits_own_publis
 export function withoutPublishing(role: Profile['role']): { capabilities: string[]; edits_own_published: boolean } {
   return { capabilities: capabilitiesFor(role).filter((c) => !c.startsWith('entries:publish_')), edits_own_published: editsOwnPublished(role) };
 }
+
+// A signed-in user of the role, as GET /admin/session returns it.
+export function profileFor(role: Profile['role']): Profile {
+  return {
+    id: 'u1',
+    email: 'user@example.com',
+    name: 'User',
+    role,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    display_name: '',
+    time_zone: '',
+    theme: 'system',
+    avatar_media_id: null,
+    avatar_url: null,
+    email_managed_by: null,
+    password_change_due: false,
+    password_age_days: null,
+    can_publish: true,
+    capabilities: capabilitiesFor(role),
+    edits_own_published: editsOwnPublished(role),
+  };
+}

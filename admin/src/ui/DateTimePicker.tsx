@@ -11,7 +11,7 @@ const monthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'num
 const dateValue = (day: string) => new Date(`${day}T12:00:00Z`);
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
-export function DateTimePicker({ label, value, onChange, timeZone, min = '', disabled = false, description, error }: {
+export function DateTimePicker({ label, value, onChange, timeZone, min = '', disabled = false, description, error, hideLabel = false }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -20,6 +20,8 @@ export function DateTimePicker({ label, value, onChange, timeZone, min = '', dis
   disabled?: boolean;
   description?: string;
   error?: string;
+  // A form row that shows the label itself keeps this one for screen readers.
+  hideLabel?: boolean;
 }) {
   const id = useId();
   const today = dateTimeInZone(new Date(), timeZone).slice(0, 10);
@@ -63,7 +65,7 @@ export function DateTimePicker({ label, value, onChange, timeZone, min = '', dis
   }
 
   return <div className="ui-field dtp-field">
-    <label id={`${id}-label`} className="ui-label" htmlFor={id}>{label}</label>
+    <label id={`${id}-label`} className={hideLabel ? 'ui-sr' : 'ui-label'} htmlFor={id}>{label}</label>
     <Popover label="Choose date and time" open={open} onOpenChange={(next) => {
       if (next) move(start, false);
       setOpen(next);

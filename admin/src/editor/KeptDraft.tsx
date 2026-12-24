@@ -1,11 +1,13 @@
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
 import type { Profile } from '../api';
+import type { ContentField } from '../content-model';
 import type { Entry } from '../entries';
 import { sessionState } from '../session-expiry';
 import { Button } from '../ui/Button';
 import { type CommentDrafts, commentDrafts } from './comment-drafts';
-import { browserStorage, DRAFT_TTL_MS, draftKey, type KeptCopy, newCopyId, planRestore, readDraftCopy, readDrafts, removeDraft, saveDraft, typedSince, withoutFields } from './draft-store';
+import { fieldValues } from './custom-fields';
+import { browserStorage, DRAFT_TTL_MS, draftKey, type KeptCopy, newCopyId, planRestore, readDraftCopy, readDrafts, removeDraft, saveDraft, typedSince, withChanges, withoutFields } from './draft-store';
 import { type EntryFormValues, formValues } from './form';
 
 export type Unsaved = { base: EntryFormValues; baseVersion: number | undefined; values: EntryFormValues | null };
@@ -43,7 +45,7 @@ export function useKeepDraftOnSessionEnd(user: Pick<Profile, 'id' | 'impersonati
 // Lays a restore's changed fields over the form as it is now, so edits made
 // while the notice was open stay. The form stays dirty against its saved defaults.
 export function applyRestore(form: Pick<UseFormReturn<EntryFormValues>, 'getValues' | 'reset'>, changes: Partial<EntryFormValues>) {
-  form.reset({ ...form.getValues(), ...changes }, { keepDefaultValues: true });
+  form.reset(withChanges(form.getValues(), changes), { keepDefaultValues: true });
 }
 
 const COMMENTS = 'Comment text';
@@ -56,11 +58,16 @@ const current = (form: Pick<UseFormReturn<EntryFormValues>, 'getValues'>, entry:
 };
 
 // The entry as the form holds it once saved, with the status the form leaves out.
-export const savedForm = (entry: Entry): EntryFormValues => ({ ...formValues(entry), translation_status: entry.translation_status });
+export const savedForm = (entry: Entry, customFields: readonly ContentField[]): EntryFormValues => ({
+  ...formValues(entry),
+  fields: fieldValues(customFields, entry.fields),
+  translation_status: entry.translation_status,
+});
 
 type NoticeProps = {
   userId: string;
   entry: Entry;
+  customFields: readonly ContentField[];
   form: Pick<UseFormReturn<EntryFormValues>, 'getValues'>;
   onRestore: (changes: Partial<EntryFormValues>, comments: CommentDrafts | null) => void;
 };
@@ -79,18 +86,18 @@ export function RestoreDraftNotice({ userId, ...props }: NoticeProps) {
 // named up front. A field typed in here while the notice is open is named once
 // a restore is pressed, because naming it at the first key would push the
 // field away under the typing. Replacing either takes its own button.
-function KeptCopyNotice({ copy, entry, form, onRestore, onDone }: Omit<NoticeProps, 'userId'> & { copy: KeptCopy; onDone: () => void }) {
+function KeptCopyNotice({ copy, entry, customFields, form, onRestore, onDone }: Omit<NoticeProps, 'userId'> & { copy: KeptCopy; onDone: () => void }) {
   const { draft, key, own } = copy;
   const [opened] = useState(() => current(form, entry));
-  const kept = useMemo(() => planRestore(savedForm(entry), draft, entry.version), [draft, entry]);
+  const kept = useMemo(() => planRestore(savedForm(entry, customFields), draft, customFields, entry.version), [draft, entry, customFields]);
   const typedOver = (since: EntryFormValues) => {
     if (!kept) return [];
-    const typed = typedSince(since, current(form, entry), kept.replaceNewer);
+    const typed = typedSince(since, current(form, entry), kept.replaceNewer, customFields);
     if (kept.comments && commentDrafts.typedOver(entry.id, kept.comments)) typed.push(COMMENTS);
     return typed;
   };
   // A copy restored just before this one is in the form, not saved yet.
-  const [asked, setAsked] = useState(() => typedOver(savedForm(entry)));
+  const [asked, setAsked] = useState(() => typedOver(savedForm(entry, customFields)));
   const close = () => {
     removeDraft(browserStorage(), key);
     onDone();
@@ -107,13 +114,13 @@ function KeptCopyNotice({ copy, entry, form, onRestore, onDone }: Omit<NoticePro
   const named = [...new Set([...kept.conflicts, ...asked])];
   const restore = (replace: boolean) => {
     const stored = readDraftCopy(browserStorage(), key);
-    const freshPlan = stored && planRestore(savedForm(entry), stored, entry.version);
+    const freshPlan = stored && planRestore(savedForm(entry, customFields), stored, customFields, entry.version);
     if (!freshPlan) return close();
-    const typed = typedSince(opened, current(form, entry), freshPlan.replaceNewer);
+    const typed = typedSince(opened, current(form, entry), freshPlan.replaceNewer, customFields);
     if (freshPlan.comments && commentDrafts.typedOver(entry.id, freshPlan.comments)) typed.push(COMMENTS);
     if (typed.some((label) => !named.includes(label))) return setAsked([...asked, ...typed]);
     if (replace) onRestore(freshPlan.replaceNewer, freshPlan.comments);
-    else onRestore(withoutFields(freshPlan.keepNewer, named), freshPlan.comments && commentDrafts.keepTyped(entry.id, freshPlan.comments));
+    else onRestore(withoutFields(freshPlan.keepNewer, named, customFields), freshPlan.comments && commentDrafts.keepTyped(entry.id, freshPlan.comments));
     close();
   };
   return (

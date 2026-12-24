@@ -240,6 +240,9 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 	// MCP tools that write.
 	saveLimit := limitBy(d.entrySaves, byUser, "too many saves, try again in a minute")
 	adm.Post("/entries", auth.Require(auth.CapEntriesCreate), saveLimit, idempotentCreate(d), func(c fiber.Ctx) error {
+		if err := requireTypist(c); err != nil {
+			return err
+		}
 		in, err := bindEntryInput(c)
 		if err != nil {
 			return err

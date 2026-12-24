@@ -6,6 +6,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Router
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { type Profile, sessionQuery } from '../api';
+import { contentModelQuery } from '../content-model';
 import type { Entry } from '../entries';
 import { siteQuery } from '../nav';
 import { preferencesQuery, type UserPreferences } from '../preferences';
@@ -14,6 +15,7 @@ import { startLiveEdit } from '../../../web/src/scripts/live-edit';
 import { shellCommands } from '../shell/commands';
 import { SlotContext } from '../shell/Shell';
 import { capabilitiesFor, editsOwnPublished, withoutPublishing } from '../test-capabilities';
+import { BUILT_IN_MODEL } from '../test-content-model';
 import { SAVE_REFUSED } from '../entry-save';
 import { EntryEditor } from './EntryEditor';
 import { sessionState } from '../session-expiry';
@@ -151,6 +153,7 @@ async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, who);
   client.setQueryData(preferencesQuery.queryKey, prefs);
+  client.setQueryData(contentModelQuery.queryKey, BUILT_IN_MODEL);
   client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [] });
   client.setQueryData(sectionStylesQuery.queryKey, { theme: 'business', styles: {} });
   const root = createRootRoute();

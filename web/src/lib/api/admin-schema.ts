@@ -4735,8 +4735,8 @@ export interface components {
         Entry: {
             /** Format: uuid */
             id: string;
-            /** @enum {string} */
-            type: "post" | "page";
+            /** @description Key of a declared content type (see content-model), such as post or page. */
+            type: string;
             slug: string;
             lang: string;
             /** Format: uuid */
@@ -4933,8 +4933,8 @@ export interface components {
             };
         };
         EntryInput: {
-            /** @enum {string} */
-            type: "post" | "page";
+            /** @description Key of a declared content type (see content-model), such as post or page. */
+            type: string;
             slug: string;
             lang: string;
             /** Format: uuid */
@@ -7005,7 +7005,7 @@ export interface components {
         Limit: number;
         Offset: number;
         LangQuery: string;
-        TypeQuery: "post" | "page";
+        TypeQuery: string;
         TaxonomyQuery: "category" | "tag";
         TypePath: "post" | "page";
         LangPath: string;
@@ -7681,6 +7681,8 @@ export interface operations {
             header?: {
                 /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Who typed the entry, as on PUT /entries/{id}. When it names anyone but the caller, nothing is created and the answer is 409 with code user_changed. Left out, it is not checked. */
+                "X-CMS-User"?: string;
             };
             path?: never;
             cookie?: never;
@@ -7705,7 +7707,15 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            409: components["responses"]["Conflict"];
+            /** @description The slug is taken (code conflict), or X-CMS-User names someone other than the caller (code user_changed) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

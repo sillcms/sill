@@ -2,12 +2,12 @@ import { queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api, type Fetcher } from './api';
 import { type Column, COLUMN_IDS, completeColumns } from './entry-list';
-import { SORTS, STATUSES, TYPES } from './entries';
+import { EntryTypeKey, SORTS, STATUSES } from './entries';
 
 // What a view remembers about the entries list. Every field is optional, so a
 // view saved before a filter existed still opens.
 export const ViewConfig = z.object({
-  type: z.enum(TYPES).optional().catch(undefined),
+  type: EntryTypeKey.optional().catch(undefined),
   lang: z.string().min(1).optional().catch(undefined),
   status: z.enum(STATUSES).optional().catch(undefined),
   author: z.uuid().optional().catch(undefined),
@@ -143,7 +143,8 @@ export async function setDefaultEntryView(id: string | null): Promise<void> {
 // null when they never chose any.
 export type ColumnScope = 'all' | 'post' | 'page';
 
-export const columnScope = (type: 'post' | 'page' | undefined): ColumnScope => type ?? 'all';
+// The API keeps choices for posts, pages and all entries; another type shares the last.
+export const columnScope = (type: string | undefined): ColumnScope => (type === 'post' || type === 'page' ? type : 'all');
 
 export const entryColumnsQuery = (scope: ColumnScope) =>
   queryOptions({

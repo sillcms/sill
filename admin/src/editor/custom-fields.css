@@ -1,0 +1,133 @@
+/* The fields of a content type. Each row is a form field like any other; in
+   the editor's details on a wide screen it lines up with the built-in rows:
+   the label in the first column, the control with its help or error in the
+   second. */
+.ed-cfs {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ed-new > form {
+  max-width: 720px;
+}
+
+.ed-cf-icon {
+  display: none;
+}
+
+.ed-cf-req {
+  color: var(--err);
+}
+
+.ed-cf-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+}
+
+/* The picker has its time zone under the button; the clear button stays beside
+   the button. */
+.ed-cf-when {
+  align-items: start;
+}
+
+.ed-cf-when > .ui-ib {
+  margin-block-start: 2px;
+}
+
+.ed-cf-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--fill);
+  font-size: var(--text-base);
+}
+
+.ed-cf-box:focus-within {
+  border-color: var(--line3);
+}
+
+.ed-cf[data-invalid] .ed-cf-box {
+  border-color: var(--err-dot);
+}
+
+.ed-cf-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ed-cf-date {
+  max-width: 200px;
+}
+
+@media (max-width: 767px) {
+  .ed-details > .ed-lock > .ed-cfs {
+    display: none;
+    margin-top: 16px;
+  }
+
+  .ed-details[data-open] > .ed-lock > .ed-cfs {
+    display: flex;
+  }
+}
+
+@media (width >= 768px) {
+  .ed-details .ed-cfs {
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .ed-details .ed-cf {
+    display: grid;
+    grid-template-columns: 150px minmax(0, 1fr);
+    gap: 6px 12px;
+  }
+
+  .ed-details .ed-cf > * {
+    grid-column: 2;
+  }
+
+  .ed-details .ed-cf > .ui-label {
+    grid-area: 1 / 1;
+    display: flex;
+    gap: 8px;
+    min-width: 0;
+    padding-block: 8px;
+    color: var(--mut);
+    font-weight: 400;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .ed-details .ed-cf-icon {
+    display: block;
+    flex: none;
+    margin-block: 2px;
+  }
+}
+
+/* Beside a preview the pane can be narrow; the built-in rows stack at the same
+   width (editor.css). */
+@container ed-fields (width < 360px) {
+  .ed-details .ed-cfs {
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  .ed-details .ed-cf {
+    display: flex;
+    gap: 4px;
+  }
+
+  .ed-details .ed-cf > .ui-label {
+    padding-block: 0;
+  }
+}

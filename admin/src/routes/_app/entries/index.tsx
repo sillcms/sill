@@ -6,6 +6,9 @@ import { z } from 'zod';
 import { errorText, type Profile, sessionQuery } from '../../../api';
 import { type BulkRefusal, bulkRefusalText } from '../../../bulk';
 import { can } from '../../../capabilities';
+import { contentModelQuery, contentType, visibleFields } from '../../../content-model';
+import { useCreatedEntry } from '../../../editor/created-entry';
+import { defaultFieldValues, missingFields, newFields } from '../../../editor/custom-fields';
 import { canPickTags, canPublish, reviewBadge } from '../../../editor/view';
 import {
   bulkEntries,
@@ -15,6 +18,7 @@ import {
   type Entry,
   entryKeys,
   entryListQuery,
+  EntryTypeKey,
   type EntryPage,
   type EntryStatus,
   PAGE_SIZES,
@@ -22,7 +26,6 @@ import {
   setStatus,
   SORTS,
   STATUSES,
-  TYPES,
 } from '../../../entries';
 import {
   clampPage,
@@ -81,7 +84,7 @@ import '../../../entry-list.css';
 
 const EntrySearch = z.object({
   page: z.number().int().positive().default(1).catch(1),
-  type: z.enum(TYPES).optional().catch(undefined),
+  type: EntryTypeKey.optional().catch(undefined),
   lang: z.string().min(1).optional().catch(undefined),
   status: z.enum(STATUSES).optional().catch(undefined),
   author: z.uuid().optional().catch(undefined),
@@ -340,7 +343,8 @@ function EntriesPage() {
     }
   }
 
-  const title = filters.type === 'page' ? 'Pages' : filters.type === 'post' ? 'Posts' : 'Entries';
+  const { data: model } = useQuery(contentModelQuery);
+  const title = contentType(model, filters.type)?.label ?? (filters.type === 'page' ? 'Pages' : filters.type === 'post' ? 'Posts' : 'Entries');
   const filtered = Boolean(filters.status || filters.author || filters.tag || filters.category || filters.q);
   const currentView: ViewConfig = { ...filters, columns };
   const shown = columns.filter((c) => c.shown);
@@ -350,7 +354,7 @@ function EntriesPage() {
 
   return (
     <section className="el" aria-labelledby="el-title">
-      <NewEntryAction type={filters.type ?? 'post'} lang={languages.create} />
+      <NewEntryAction type={waitingForView ? undefined : (filters.type ?? 'post')} lang={languages.create} editing={quickEdit !== undefined} />
       <div className="el-ph">
         <h1 id="el-title">{title}</h1>
         <p className="ui-num">{page ? entryCount(page.total) : ' '}</p>
@@ -371,12 +375,15 @@ function EntriesPage() {
           <TagFilter page={page} value={filters.tag} onChange={(tag) => setFilter({ tag })} />
         </div>
         <span className="el-grow" />
-        <EntryViewsMenu
-          activeId={search.view}
-          modified={Boolean(search.modified)}
-          current={currentView}
-          onOpen={openView}
-        />
+        {/* The API stores views for posts, pages and all entries only. */}
+        {(!filters.type || filters.type === scope) && (
+          <EntryViewsMenu
+            activeId={search.view}
+            modified={Boolean(search.modified)}
+            current={currentView}
+            onOpen={openView}
+          />
+        )}
         {!phone && (
           <ViewMenu
             sort={filters.sort}
@@ -675,28 +682,56 @@ function BulkChangeAuthor({ disabled, onPick }: { disabled: boolean; onPick: (pe
   );
 }
 
-function NewEntryAction({ type, lang }: { type: Entry['type']; lang: string | undefined }) {
+// The type is undefined until the saved view that decides it has loaded.
+// `editing` is true while quick edit is open over the list, with text in it.
+function NewEntryAction({ type, lang, editing }: { type: Entry['type'] | undefined; lang: string | undefined; editing: boolean }) {
   const navigate = useNavigate();
+  const { here, sameUser, stillAt, offer } = useCreatedEntry();
   const queryClient = useQueryClient();
+  const { data: session } = useQuery(sessionQuery);
+  const { data: model } = useQuery(contentModelQuery);
+  const declared = contentType(model, type);
+  const fields = visibleFields(declared, session);
+  // Nobody saw the defaults here, so the API fills in its own.
+  const withoutDefault = fields.filter((f) => f.default === undefined);
+  const initialFields = newFields(withoutDefault, defaultFieldValues(withoutDefault));
   const create = useMutation({
-    mutationFn: (language: string) => createEntry({ type, lang: language, slug: untitledSlug(), title: 'Untitled', body: [], seo: {} }),
-    onSuccess: (entry) => {
+    mutationFn: ({ key, language }: { key: string; language: string }) =>
+      createEntry({
+        type: key,
+        lang: language,
+        slug: untitledSlug(),
+        title: 'Untitled',
+        body: [],
+        seo: {},
+        ...(Object.keys(initialFields).length > 0 && { fields: initialFields }),
+      }),
+    onMutate: here,
+    onSuccess: (entry, _sent, from) => {
+      if (!sameUser(from)) return;
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
       void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
-      void navigate({ to: '/entries/$id', params: { id: entry.id } });
+      if (stillAt(from) && !editing) void navigate({ to: '/entries/$id', params: { id: entry.id } });
+      else offer(entry);
     },
   });
-  const label = `New ${type}`;
+  const label = `New ${declared?.singular ?? type ?? 'entry'}`;
+  // The API stores no entry without its required fields, so those are asked for first.
+  const asksFirst = missingFields(fields, defaultFieldValues(fields)).length > 0;
   const start = () => {
-    if (lang) create.mutate(lang);
+    if (!declared || !lang) return;
+    if (asksFirst) void navigate({ to: '/entries/new', search: { type: declared.key } });
+    else create.mutate({ key: declared.key, language: lang });
   };
+  const disabled = !declared || !lang || create.isPending;
+  if (!can(session, 'entries:create')) return null;
   return (
     <PageAction>
-      <Button variant="primary" className="el-new-full" disabled={!lang || create.isPending} onClick={start}>
+      <Button variant="primary" className="el-new-full" disabled={disabled} onClick={start}>
         <Plus size={16} className="ui-icon" aria-hidden />
         {label}
       </Button>
-      <IconButton label={label} bordered className="el-new-icon" disabled={!lang || create.isPending} onClick={start}>
+      <IconButton label={label} bordered className="el-new-icon" disabled={disabled} onClick={start}>
         <Plus size={16} className="ui-icon" aria-hidden />
       </IconButton>
     </PageAction>
