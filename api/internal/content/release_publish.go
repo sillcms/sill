@@ -119,7 +119,7 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 	if err != nil {
 		return err
 	}
-	ready, blockers, err := s.readyPinsTx(ctx, tx, pins, before, termsVersions, u)
+	ready, blockers, err := s.readyPinsTx(ctx, tx, pins, before, termsVersions)
 	if err != nil {
 		return err
 	}
@@ -183,7 +183,7 @@ type releasePin struct {
 
 // readyPinsTx sorts out the pins that cannot go live whatever else the release
 // holds, and says why.
-func (s *Store) readyPinsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry, termsVersions map[uuid.UUID]int, u *auth.User) (ready []releasePin, blockers []PublishBlocker, err error) {
+func (s *Store) readyPinsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry, termsVersions map[uuid.UUID]int) (ready []releasePin, blockers []PublishBlocker, err error) {
 	if err := lockPinAddressesTx(ctx, tx, pins, before); err != nil {
 		return nil, nil, err
 	}
@@ -220,7 +220,7 @@ func (s *Store) readyPinsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, 
 		if !approved {
 			block("needs approval")
 		}
-		reason, err := s.unpublishableReasonTx(ctx, tx, pin, e, u)
+		reason, err := s.unpublishableReasonTx(ctx, tx, pin, e)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -239,7 +239,7 @@ func (s *Store) readyPinsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, 
 	return ready, blockers, nil
 }
 
-func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry, u *auth.User) (string, error) {
+func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin PinnedEntry, before Entry) (string, error) {
 	in := pin.input()
 	if err := s.checkReservedPathTx(ctx, tx, in); err != nil {
 		var invalid ValidationError
@@ -263,7 +263,7 @@ func (s *Store) unpublishableReasonTx(ctx context.Context, tx pgx.Tx, pin Pinned
 			return "", err
 		}
 		if reservation != nil {
-			return addressReservedReason(*reservation, u), nil
+			return addressReservedReason, nil
 		}
 	}
 	if err := checkCover(ctx, tx, pin.CoverMediaID); err != nil {

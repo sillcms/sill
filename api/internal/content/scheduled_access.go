@@ -157,15 +157,10 @@ func (e reservedAddressError) Error() string {
 
 func (e reservedAddressError) Unwrap() error { return ErrAddressReserved }
 
-// addressReservedReason is the release-publish blocker form of
-// addressReservation.err, which cannot be an error there because it joins the
-// blocker sentence.
-func addressReservedReason(r addressReservation, u *auth.User) string {
-	if !auth.CanAccessEntry(u, r.authorID) {
-		return "needs an address that a scheduled change or release of another entry takes"
-	}
-	return "needs an address that " + r.holder() + " takes"
-}
+// addressReservedReason is what a release says about an entry whose address other
+// scheduled work holds. A release stores it for everyone who may read the entry,
+// so it never names the holder.
+const addressReservedReason = "needs an address that a scheduled change or release of another entry takes"
 
 // addressReservationTx returns the scheduled work of an entry other than id
 // that takes in's address, or its language in group. The caller holds both

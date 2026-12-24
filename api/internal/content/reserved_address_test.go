@@ -292,8 +292,8 @@ func TestPublishByHandDoesNotTakeAReservedAddress(t *testing.T) {
 			var conflict content.PublishConflictError
 			if _, err := f.releases.Publish(ctx, releaseID, nil, f.editor); !errors.As(err, &conflict) || len(conflict.Blockers) != 1 || conflict.Blockers[0].EntryID != pinned.ID {
 				t.Errorf("publish a release with the reserved address = %v, want a blocker for its entry", err)
-			} else if !strings.Contains(conflict.Blockers[0].Reason, `"Reserved holder"`) {
-				t.Errorf("release blocker = %q, want the holder named", conflict.Blockers[0].Reason)
+			} else if strings.Contains(conflict.Blockers[0].Reason, "Reserved holder") {
+				t.Errorf("release blocker = %q names the holder, and a release keeps it for others to read", conflict.Blockers[0].Reason)
 			}
 			if _, err := f.store.PublishDraft(ctx, drafted.ID, f.version(t, drafted.ID), f.editor); !errors.Is(err, content.ErrAddressReserved) {
 				t.Errorf("publish a draft with the reserved address = %v, want ErrAddressReserved", err)
