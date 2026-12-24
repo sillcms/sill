@@ -13,12 +13,23 @@ import (
 	"time"
 )
 
-var ErrNotFound = errors.New("storage object not found")
+var (
+	ErrNotFound = errors.New("storage object not found")
+	ErrExists   = errors.New("storage object already exists")
+)
 
 type Driver interface {
 	Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error
 	Open(ctx context.Context, key string) (io.ReadCloser, error)
 	Delete(ctx context.Context, key string) error
+}
+
+// Creator is a Driver that can store an object only where none exists. PutNew
+// returns ErrExists otherwise, and leaves the existing object as it is, even
+// when that one appears while PutNew runs.
+type Creator interface {
+	Driver
+	PutNew(ctx context.Context, key string, r io.Reader, size int64, mime string) error
 }
 
 // ObjectReader is a storage object with the metadata a server needs for
@@ -99,6 +110,18 @@ func (l *Local) path(key string) (string, error) {
 }
 
 func (l *Local) Put(ctx context.Context, key string, r io.Reader, size int64, _ string) error {
+	return l.put(ctx, key, r, size, os.Rename)
+}
+
+func (l *Local) PutNew(ctx context.Context, key string, r io.Reader, size int64, _ string) error {
+	err := l.put(ctx, key, r, size, os.Link) // unlike Rename, Link never replaces a file
+	if errors.Is(err, os.ErrExist) {
+		return ErrExists
+	}
+	return err
+}
+
+func (l *Local) put(ctx context.Context, key string, r io.Reader, size int64, finish func(tmp, path string) error) error {
 	path, err := l.path(key)
 	if err != nil {
 		return err
@@ -123,7 +146,7 @@ func (l *Local) Put(ctx context.Context, key string, r io.Reader, size int64, _ 
 	if size >= 0 && written != size {
 		return errors.New("storage object size mismatch")
 	}
-	return os.Rename(tmpName, path)
+	return finish(tmpName, path)
 }
 
 func (l *Local) Open(_ context.Context, key string) (io.ReadCloser, error) {
