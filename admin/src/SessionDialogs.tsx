@@ -123,7 +123,8 @@ export function SessionWatch() {
         // Answers wait too, until followSession knows whose page this is.
         pageOwner.hold();
       }
-      const another = sessionState.get().ended || shared.endedAt > endedAt || userMismatch || pageOwner.get().changing;
+      // Saves stay stopped after a failed check, also when the first user is back.
+      const another = sessionState.get().savesStopped || shared.endedAt > endedAt || userMismatch || pageOwner.get().changing;
       if (p.kind !== 'ended' && shared.checkedAt > 0 && another && !checking.current && backoff.current.due(Date.now())) {
         checking.current = true;
         void followSession(queryClient, router, page)
