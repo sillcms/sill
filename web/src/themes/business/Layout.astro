@@ -8,6 +8,7 @@ import GlobalsFooter from "../../components/GlobalsFooter.astro";
 import { loadGlobals } from "../../lib/globals";
 import type { LanguageLink } from "../../lib/language-links";
 import { FOOTER_MENU, HEADER_MENU, loadMenu, navLinks, type NavLink } from "../../lib/menus";
+import { isStaticOutput } from "../../lib/mode";
 import { blogPath, homePath, searchPath } from "../../lib/paths";
 import { siteNameFor, verificationMeta } from "../../lib/site";
 import "./layout.css";
@@ -88,7 +89,7 @@ const footerLinks = navLinks(footerMenu, []);
         </div>
       </div>
     </header>
-    <main id="content" tabindex="-1"><slot /></main>
+    <main id="content" tabindex="-1" data-pagefind-body={isStaticOutput ? "" : undefined}><slot /></main>
     <footer class="business-footer">
       <div class="business-footer-inner">
         <div class="business-footer-brand">

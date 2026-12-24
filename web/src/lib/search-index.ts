@@ -27,7 +27,9 @@ export function searchIndex(): AstroIntegration {
 
 /**
  * Indexes the pages that carry the sill:search tag and returns how many there
- * are. A failure rejects, so the build fails and is never published.
+ * are. Of each page Pagefind reads the element that the theme's layout marks
+ * with data-pagefind-body, so a header, menu or footer is never a match.
+ * A failure rejects, so the build fails and is never published.
  */
 export async function writeSearchIndex(outDir: string, paths: string[]): Promise<number> {
   const staged = mkdtempSync(join(tmpdir(), "sill-search-"));
@@ -39,12 +41,16 @@ export async function writeSearchIndex(outDir: string, paths: string[]): Promise
       if (!html.includes('<meta name="sill:search"')) continue;
       const copy = join(staged, path, "index.html");
       mkdirSync(dirname(copy), { recursive: true });
-      // Pagefind reads only the marked element, so a header, menu or footer is never a match.
-      writeFileSync(copy, html.replace(/<main\b/, "<main data-pagefind-body"));
+      writeFileSync(copy, html);
       count++;
     }
-    if (count === 0) return 0;
     const bundle = join(outDir, "pagefind");
+    if (count === 0) {
+      // Pagefind refuses to index nothing, and the search page reads this list of languages.
+      mkdirSync(bundle, { recursive: true });
+      writeFileSync(join(bundle, "pagefind-entry.json"), JSON.stringify({ languages: {} }));
+      return 0;
+    }
     // The command and not Pagefind's Node API: when its program dies, the API
     // leaves its promise open, and the build could end as if it had succeeded.
     // https://github.com/sillcms/sill/issues/513

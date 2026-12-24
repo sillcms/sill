@@ -37,6 +37,11 @@ function forget() {
 }
 
 async function start(): Promise<Engine> {
+  // Pagefind answers from another language when its index has no page in this one.
+  // https://github.com/sillcms/sill/issues/513
+  const list = await fetch(`${bundle}pagefind-entry.json`, { cache: "no-cache" });
+  const { languages }: { languages: Record<string, unknown> } = await list.json();
+  if (!Object.hasOwn(languages, document.documentElement.lang.toLowerCase())) return { search: async () => ({ results: [] }) };
   // Some browsers keep a module that failed to load, so a retry asks for a new address.
   const retry = starts++ > 0 ? `?retry=${starts}` : "";
   const pagefind: { createInstance(options: { noWorker: boolean }): Engine } = await import(/* @vite-ignore */ `${bundle}pagefind.js${retry}`);
@@ -107,7 +112,6 @@ function attach(root: HTMLElement) {
     input.value = query;
     root.querySelector("[data-search-query]")?.replaceChildren(query);
     if (!query) return show("prompt");
-    if (!root.querySelector("[data-search-indexed]")) return show("none");
     show("loading");
     try {
       const found = await find(query);

@@ -14,7 +14,7 @@ import { fallbackEntryPaths, fallbackLanguage, findShown, shownIn } from "../lib
 import { isStaticOutput } from "../lib/mode";
 import { entryListPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
 import { resolveRequestPath, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
-import { hasSearchIndex, isSearchable } from "../lib/searchable";
+import { isSearchable } from "../lib/searchable";
 import { archiveAlternates, archiveRobots, archiveVersions, resolveTermSeo, taxonomyEyebrow } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageExists, pageNeighbours, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
 import { siteNameFor } from "../lib/site";
@@ -274,7 +274,7 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
     {/* A static export has one file for every query, so that file counts as a results page. */}
     {(isStaticOutput || searchQuery) && <meta slot="head" name="robots" content="noindex" />}
     {isStaticOutput && <link slot="head" rel="canonical" href={absolute(searchPath(resolution.lang, langs))} />}
-    <SearchTemplate lang={resolution.lang} langs={langs} settings={settings} model={model} query={searchQuery} result={searchResult} indexed={hasSearchIndex(resolution.lang, all, langs, settings, model)} />
+    <SearchTemplate lang={resolution.lang} langs={langs} settings={settings} model={model} query={searchQuery} result={searchResult} />
   </ThemeLayout>
 ) : resolution.kind === "archive" ? (
   <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>

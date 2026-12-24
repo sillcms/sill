@@ -13,9 +13,8 @@ interface Props {
   model: ContentModel;
   query: string;
   result?: SearchResult | undefined;
-  indexed?: boolean;
 }
-const { lang, langs, settings, model, query, result, indexed = false } = Astro.props;
+const { lang, langs, settings, model, query, result } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 const hits = result?.ok ? result.hits : [];
 const refused = result?.ok === false && result.reason === "invalid";
@@ -33,7 +32,7 @@ const refused = result?.ok === false && result.reason === "invalid";
     <button type="submit">Search</button>
   </form>
   {isStaticOutput ? (
-    <StaticSearch lang={lang} indexed={indexed} textClass="muted" listClass="post-list">
+    <StaticSearch lang={lang} textClass="muted" listClass="post-list">
       <Fragment slot="prompt">Enter search terms to find published pages and posts.</Fragment>
       <Fragment slot="none">No results for “<span lang={lang} data-search-query></span>”.</Fragment>
       <li class="post-card">

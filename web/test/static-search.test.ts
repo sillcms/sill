@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { builtinContentModel, type ContentModel } from "../src/lib/cms";
+import { writeSearchIndex } from "../src/lib/search-index";
 import { themes } from "../src/themes/index";
 
 // A static export of every theme, searched in a real browser from a server
@@ -19,6 +20,7 @@ const languages = [
   { code: "he", url_prefix: "he", is_default: false, direction: "rtl" },
   { code: "ar", url_prefix: "ar", is_default: false, direction: "rtl" },
   { code: "de", url_prefix: "de", is_default: false, direction: "ltr" },
+  { code: "fr", url_prefix: "fr", is_default: false, direction: "ltr" },
 ];
 const [post] = builtinContentModel.types;
 if (!post) throw new Error("the built-in model has no post type");
@@ -47,6 +49,8 @@ const hiddenSection = { _type: "sectionCta", _key: "off", heading: "Zyhidden", b
 const entries = [
   entry("page", "en", "home", "Harbour front", [block("Boats and gulls")]),
   entry("post", "en", "lantern", "The old <lantern>", [block("Keepers lit the lanterns & watched 1 < 2 ships"), hiddenSection], { fields: { undeclared: "Zyfield" }, terms: [{ id: "news", taxonomy: "category", slug: "news", name: "News" }] }),
+  // Astro writes "<" as it is in an attribute, so this title puts a "<main>" in the page's head.
+  entry("post", "en", "main-event", "The <main> event", [block("Doors open at seven")]),
   entry("post", "en", "noindex", "Zynoindex", [block("Zynoindex lantern")], { seo: { robots: "noindex, follow" } }),
   entry("memo", "en", "memo", "Zymemo", [block("Zymemo lantern")]),
   entry("page", "he", "home", "דף הבית", [block("ברוכים הבאים")]),
@@ -54,6 +58,9 @@ const entries = [
   entry("post", "ar", "kitab", "الكتاب الجديد", [block("قرأ الأولاد في المكتبة")]),
   // The only German page is noindex, so the German search page has nothing to search.
   entry("page", "de", "home", "Startseite", [block("Zygerman lantern")], { seo: { robots: "noindex" } }),
+  // Both French entries are searchable, but the search page and the post list have their addresses.
+  entry("page", "fr", "search", "Zyrecherche", [block("Zyfrench lantern")]),
+  entry("page", "fr", "blog", "Zyjournal", [block("Zyfrench lantern")]),
 ];
 
 function answer(path: string, query: URLSearchParams): unknown {
@@ -177,6 +184,7 @@ test("the index holds each language's public entry pages and nothing else", () =
       `ar /ar/blog/kitab/ الكتاب الجديد ${at}`,
       `en / Harbour front ${at}`,
       `en /blog/lantern/ The old <lantern> ${at}`,
+      `en /blog/main-event/ The <main> event ${at}`,
       `he /he/ דף הבית ${at}`,
       `he /he/blog/gan/ הגן הקסום ${at}`,
     ]);
@@ -213,6 +221,12 @@ test("without scripts the search page explains itself instead of showing a form"
     const styles = [...html.matchAll(/href="(\/_astro\/[^"]+\.css)"/g)].map(([, path]) => read(path ?? "")).join("\n");
     expect(styles, key).toMatch(/@media \(scripting: ?none\) ?\{\[data-static-search\] :is\(form\[role="?search"?\], ?\[data-search-state\]\) ?\{display: ?none/);
   }
+});
+
+test("an export with nothing to search says so to the search page", async () => {
+  const empty = mkdtempSync(join(work, "empty-"));
+  expect(await writeSearchIndex(empty, ["search/"])).toBe(0);
+  expect(JSON.parse(readFileSync(join(empty, "pagefind/pagefind-entry.json"), "utf8"))).toEqual({ languages: {} });
 });
 
 async function until(view: Bun.WebView, script: string, want: string): Promise<boolean> {
@@ -281,13 +295,22 @@ for (const key of Object.keys(themes)) {
       expect(await view.evaluate<string>(`getComputedStyle(document.querySelector("[data-search-summary]")).direction`), path).toBe("ltr");
     }
 
-    // German has no page in the index. Pagefind alone would answer from English.
-    requests.length = 0;
-    await visit(view, "/de/search/?q=lantern");
-    expect(await until(view, shownStates, "none")).toBe(true);
-    expect(requests.filter((path) => path.startsWith("/pagefind/"))).toEqual([]);
-
     expect(violations).toEqual([]);
+  }, 120_000);
+
+  test(`${key}: a language without a page in the index finds nothing`, async () => {
+    theme = key;
+    blocked = "";
+    await using view = new Bun.WebView({ width: 1280, height: 900, backend: process.platform === "darwin" ? "webkit" : { type: "chrome", url: false } });
+    // Pagefind alone would answer from English.
+    for (const path of ["/fr/search/", "/de/search/"]) {
+      requests.length = 0;
+      await visit(view, `${path}?q=lantern`);
+      const none = await until(view, shownStates, "none");
+      expect(await results(view), path).toEqual([]);
+      expect(none, path).toBe(true);
+      expect(requests.filter((request) => request.startsWith("/pagefind/")), path).toEqual(["/pagefind/pagefind-entry.json"]);
+    }
   }, 120_000);
 
   test(`${key}: a failed download is reported as one, and a retry succeeds`, async () => {

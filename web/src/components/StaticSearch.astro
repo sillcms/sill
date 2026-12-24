@@ -8,13 +8,12 @@ import "./static-search.css";
 
 interface Props {
   lang: string;
-  indexed: boolean;
   textClass: string;
   listClass: string;
 }
-const { lang, indexed, textClass, listClass } = Astro.props;
+const { lang, textClass, listClass } = Astro.props;
 ---
-<div role="status" data-search-indexed={indexed ? "" : undefined}>
+<div role="status">
   <p class={textClass} data-search-state="prompt"><slot name="prompt" /></p>
   <p class={textClass} data-search-state="loading" hidden>Searching…</p>
   <p class={textClass} data-search-state="none" hidden><slot name="none" /></p>

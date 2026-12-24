@@ -13,9 +13,8 @@ interface Props {
   model: ContentModel;
   query: string;
   result?: SearchResult | undefined;
-  indexed?: boolean;
 }
-const { lang, langs, settings, model, query, result, indexed = false } = Astro.props;
+const { lang, langs, settings, model, query, result } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "long" });
 const hits = result?.ok ? result.hits : [];
 const refused = result?.ok === false && result.reason === "invalid";
@@ -26,7 +25,7 @@ const refused = result?.ok === false && result.reason === "invalid";
     <SearchForm action={searchPath(lang, langs)} query={query} lang={lang} errorId={refused ? "tt5-search-error" : undefined} />
   </header>
   {isStaticOutput ? (
-    <StaticSearch lang={lang} indexed={indexed} textClass="tt5-content tt5-empty" listClass="tt5-posts">
+    <StaticSearch lang={lang} textClass="tt5-content tt5-empty" listClass="tt5-posts">
       <Fragment slot="prompt">Type a word or two to look through every published page and post.</Fragment>
       <Fragment slot="none">Nothing on the site matches those words. Other or fewer words may turn something up.</Fragment>
       <li class="tt5-post">
