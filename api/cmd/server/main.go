@@ -219,9 +219,14 @@ func main() {
 	river.AddWorker(workers, backups.NewBackupWorker(backupStore))
 	river.AddWorker(workers, backups.NewRunWorker(backupStore))
 	river.AddWorker(workers, backups.NewMaintenanceWorker(backupStore))
-	if err := backupStore.Recover(ctx); err != nil {
+	recoverFailed := func(err error) {
 		slog.Warn("backup recovery", "event", "backups.recover_failed", "err", err)
 	}
+	if err := backupStore.Recover(ctx); err != nil {
+		recoverFailed(err)
+	}
+	// Started before the heartbeat, whose registration waits for the fence.
+	go backupStore.KeepRecovering(ctx, backups.RecoverInterval, recoverFailed)
 	// The heartbeat has its own context: it must keep running while shutdown
 	// waits for writers, and its row must survive a failed shutdown.
 	heartbeat, cancelHeartbeat := context.WithCancel(context.Background())

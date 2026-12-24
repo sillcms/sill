@@ -292,10 +292,8 @@ func checkFile(items []content.ImportEntry, lines []int) error {
 		}
 		return strings.Join(kept, " ")
 	}
-	// An entry in the trash is no source for the others, and whether it follows
-	// one depends on the site's default language, so it takes no part.
 	sharedKey := func(item content.ImportEntry, f model.FieldDef) string {
-		if f.Translatable || item.Input.TranslationGroup == nil || item.Status == "trash" {
+		if f.Translatable || item.Input.TranslationGroup == nil {
 			return ""
 		}
 		return strings.Join([]string{item.Input.Type, item.Input.TranslationGroup.String(), f.Key}, "\x00")

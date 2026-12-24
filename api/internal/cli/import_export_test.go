@@ -185,6 +185,9 @@ func TestEntriesImportTakesRequiredSharedFieldFromTheSource(t *testing.T) {
 	if code, stderr := run(line("de", `{"code":"B2"}`, uuid.New()), "--dry-run"); code != 1 || !strings.Contains(stderr, "line 1: Venue is required") {
 		t.Errorf("dry run without a required translatable field = %d, %s, want line 1 refused", code, stderr)
 	}
+	if code, stderr := run(line("de", `{"venue":"Halle","code":null}`, uuid.New()), "--dry-run"); code != 1 || !strings.Contains(stderr, "line 1: Code is required") {
+		t.Errorf("dry run that clears a required shared field = %d, %s, want line 1 refused", code, stderr)
+	}
 	id := `{"id":"` + uuid.NewString() + `",`
 	twice := strings.ReplaceAll(line("de", `{"venue":"Halle"}`, uuid.New())+line("fr", `{"venue":"Salle"}`, uuid.New()), `{"type"`, id+`"type"`)
 	if code, stderr := run(twice, "--dry-run"); code != 1 || !strings.Contains(stderr, "line 2: the id is already used on line 1") {
@@ -193,6 +196,24 @@ func TestEntriesImportTakesRequiredSharedFieldFromTheSource(t *testing.T) {
 	alone := strings.Replace(line("de", `{"venue":"Halle"}`, uuid.New()), "meetup", "alone", 1)
 	if code, stderr := run(alone); code != 1 || !strings.Contains(stderr, "Code is required") {
 		t.Errorf("import of a translation without its source = %d, %s, want the code to be required", code, stderr)
+	}
+
+	// An entry in the trash has the shared values of its translations as well,
+	// so restoring it changes none of them.
+	group = uuid.New()
+	trashed := func(fields string) string {
+		lines := line("en", fields, group) + line("de", `{"venue":"Halle","code":"B2"}`, group)
+		return strings.Replace(strings.ReplaceAll(lines, "meetup", "trashed"), `"fields"`, `"status":"trash","fields"`, 1)
+	}
+	if code, stderr := run(trashed(`{"venue":"Hall","code":"A1"}`)); code != 1 || !strings.Contains(stderr, "Code is the same in every language") {
+		t.Errorf("import of another shared value in the trash = %d, %s, want it refused", code, stderr)
+	}
+	if code, stderr := run(trashed(`{"venue":"Hall"}`)); code != 0 {
+		t.Fatalf("import with an entry in the trash = %d, %s", code, stderr)
+	}
+	var code string
+	if err := pool.QueryRow(t.Context(), `SELECT fields ->> 'code' FROM entries WHERE status = 'trash'`).Scan(&code); err != nil || code != "B2" {
+		t.Errorf("code in the trash = %q, %v, want the live translation's", code, err)
 	}
 }
 
@@ -256,10 +277,9 @@ func TestEntriesImportChecksTheFileAsASiteWould(t *testing.T) {
 		"a shared value one language clears": {model.Text("value").NotTranslatable(),
 			[]string{`"slug":"a","lang":"en",GROUP,"fields":{"value":"A"}`, `"slug":"b","lang":"de",GROUP,"fields":{"value":null}`},
 			"line 2: Value is the same in every language, but line 1 has another value"},
-		// Which of the two is the source depends on the site's default language,
-		// and an entry in the trash is the source of none.
 		"another value in the trash": {model.Text("value").NotTranslatable(),
-			[]string{`"slug":"a","lang":"en",GROUP,"status":"trash","fields":{"value":"A"}`, `"slug":"b","lang":"de",GROUP,"fields":{"value":"B"}`}, ""},
+			[]string{`"slug":"a","lang":"en",GROUP,"status":"trash","fields":{"value":"A"}`, `"slug":"b","lang":"de",GROUP,"fields":{"value":"B"}`},
+			"line 2: Value is the same in every language, but line 1 has another value"},
 		"a file the site may lack, twice": {model.Media("value").Unique(),
 			[]string{`"slug":"a","lang":"en","fields":{"value":"ID1"}`, `"slug":"b","lang":"en","fields":{"value":"ID1"}`}, ""},
 		"a required file, twice": {model.Media("value").Unique().Required(),

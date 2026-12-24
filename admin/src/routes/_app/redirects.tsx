@@ -219,6 +219,7 @@ function RedirectList({ search, onEdit }: { search: Search; onEdit: (t: FormTarg
                     <span className="pg-sub">
                       {MATCH_LABELS[r.match_kind]}
                       {r.entry_id && ' · auto: created when an entry moved'}
+                      {r.only_when_missing && ' · imported: applies only while this address has no page'}
                     </span>
                   </td>
                   <td data-label="To">

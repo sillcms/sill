@@ -66,6 +66,11 @@ func TestFailedRestoreUsesTempListAndDoesNotClaimUnchanged(t *testing.T) {
 	if problem := ToolsProblem(ctx, pool); problem != "" {
 		t.Skip(problem)
 	}
+	lock, err := s.lockOps(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.release()
 
 	var versions []int64
 	if err := pool.QueryRow(ctx, appliedMigrationsSQL).Scan(&versions); err != nil {
@@ -89,7 +94,7 @@ func TestFailedRestoreUsesTempListAndDoesNotClaimUnchanged(t *testing.T) {
 	}
 
 	metaPath, copyPath := fakeFailingRestoreTool(t)
-	err := s.restore(ctx, runID, backupID, true)
+	err = s.restore(ctx, lock, runID, backupID, true)
 	if err == nil {
 		t.Fatal("restore succeeded although pg_restore failed")
 	}

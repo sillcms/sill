@@ -98,6 +98,20 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			printMainUsage(stderr)
 			return 2
 		}
+	case "wordpress":
+		if len(args) < 2 {
+			printMainUsage(stderr)
+			return 2
+		}
+		switch args[1] {
+		case "scan":
+			err = wordpressScanCommand(args[2:], stdout, stderr)
+		case "import":
+			err = wordpressImportCommand(args[2:], stdout, stderr)
+		default:
+			printMainUsage(stderr)
+			return 2
+		}
 	default:
 		printMainUsage(stderr)
 		return 2
@@ -132,7 +146,9 @@ Commands:
   model lock [--file <model.lock.json>]
   model check [--file <model.lock.json>]
   model orphans
-  model prune [--yes]`)
+  model prune [--yes]
+  wordpress scan [--table-prefix wp_]
+  wordpress import [--create-accounts] <scan-run-id>`)
 }
 
 func newFlagSet(name, usage string, stderr io.Writer) *flag.FlagSet {

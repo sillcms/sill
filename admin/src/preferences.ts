@@ -14,26 +14,29 @@ export const preferencesQuery = queryOptions({
   queryFn: async ({ signal }) => (await api<{ data: UserPreferences }>('/me/preferences', { signal })).data,
 });
 
-export async function savePreferences(preferences: UserPreferences): Promise<UserPreferences> {
-  return (await api<{ data: UserPreferences }>('/me/preferences', { method: 'PUT', body: JSON.stringify(preferences) })).data;
+// Sends the one field that changed, so a cached copy of the others that went
+// stale cannot undo a change made in another tab.
+export async function saveFocusMode(enabled: boolean): Promise<UserPreferences> {
+  const body = { editor_focus_mode: enabled } satisfies UserPreferences;
+  return (await api<{ data: UserPreferences }>('/me/preferences', { method: 'PATCH', body: JSON.stringify(body) })).data;
 }
 
-type PreferenceWriter = (value: UserPreferences) => void;
+type FocusModeWriter = (enabled: boolean) => void;
 
-const preferenceWriters = new WeakMap<QueryClient, Map<string, PreferenceWriter>>();
+const focusModeWriters = new WeakMap<QueryClient, Map<string, FocusModeWriter>>();
 
 // One writer per signed-in user, shared by every editor mount: a write left
 // running by an editor the user navigated away from still goes before the next
 // editor's writes, so the last toggle is the stored one.
-export function preferenceWriter(
+export function focusModeWriter(
   queryClient: QueryClient,
   userId: string,
-  save: (value: UserPreferences) => Promise<UserPreferences> = savePreferences,
-): PreferenceWriter {
-  let byUser = preferenceWriters.get(queryClient);
+  save: (enabled: boolean) => Promise<UserPreferences> = saveFocusMode,
+): FocusModeWriter {
+  let byUser = focusModeWriters.get(queryClient);
   if (!byUser) {
     byUser = new Map();
-    preferenceWriters.set(queryClient, byUser);
+    focusModeWriters.set(queryClient, byUser);
   }
   let writer = byUser.get(userId);
   if (!writer) {
@@ -42,7 +45,7 @@ export function preferenceWriter(
       meta: { errorMessage: 'Could not save the focus mode preference.' },
     });
     writer = latestValueWriter(
-      (value: UserPreferences) => observer.mutate(value),
+      (enabled: boolean) => observer.mutate(enabled),
       (saved) => queryClient.setQueryData(preferencesQuery.queryKey, saved),
     );
     byUser.set(userId, writer);

@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import { join, relative, sep } from "node:path";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { getThemeKey, themes } from "../src/themes/index";
-import { freePort, waitForServer } from "./renderer-server";
+import { startRenderer } from "./renderer-server";
 
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
@@ -401,19 +401,17 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     await build("server", serverOut, apiURL, theme);
     await build("static", staticOut, apiURL, theme);
 
-    const port = await freePort();
-    const renderer = spawn("node", [join(serverOut, "server", "entry.mjs")], {
+    const started = await startRenderer(join(serverOut, "server", "entry.mjs"), {
       cwd: webRoot,
       env: {
         ...process.env,
-        HOST: "127.0.0.1",
-        PORT: String(port),
         CMS_API_URL: apiURL,
         SITE_URL: "https://inline-guard.test/",
         SITE_THEME: theme,
       },
-      stdio: ["ignore", "pipe", "pipe"],
     });
+    const { port } = started;
+    const renderer = started.child;
     let serverHTML = "";
     let serverNotFoundHTML = "";
     let serverSectionsHTML = "";
@@ -422,7 +420,6 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     const sections: { path: string; status: number; cacheControl: string | null; allowOrigin: string | null; html: string }[] = [];
     const samples: { path: string; status: number; cacheControl: string | null; html: string }[] = [];
     try {
-      await waitForServer(`http://127.0.0.1:${port}/`, renderer);
       const response = await fetch(`http://127.0.0.1:${port}/`);
       serverHTML = await response.text();
       speculationRules = response.headers.get("speculation-rules");

@@ -101,6 +101,11 @@ func (s *Store) ImportEntriesTx(ctx context.Context, tx pgx.Tx, items []ImportEn
 			dropped = append(dropped, in.Type+"/"+in.Lang+"/"+in.Slug+what)
 		}
 	}
+	// An entry the site had is the source of its group, so it may not change
+	// until the imported ones have its shared values.
+	if err := lockTranslationsTx(ctx, tx, ids...); err != nil {
+		return nil, nil, err
+	}
 	for i, e := range entries {
 		if e, err = s.finishImportTx(ctx, tx, e, ids); err != nil {
 			return nil, nil, fmt.Errorf("entry %d (%s/%s/%s): %w", i+1, entries[i].Type, entries[i].Lang, entries[i].Slug, err)

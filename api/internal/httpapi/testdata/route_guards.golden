@@ -138,6 +138,7 @@ GET /api/v1/admin/users/tokens none=401 administrator=passed author=403 contribu
 GET /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/deploy-hooks/:name none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/languages/:code none=401 administrator=passed author=403 contributor=403 editor=403
+PATCH /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 PATCH /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 PATCH /api/v1/admin/media/folders/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 PATCH /api/v1/admin/notifications none=401 administrator=passed author=passed contributor=passed editor=passed

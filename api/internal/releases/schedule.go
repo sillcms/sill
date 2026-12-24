@@ -128,7 +128,7 @@ func (s *Store) Unschedule(ctx context.Context, id uuid.UUID, u *auth.User) (Rel
 // once u may publish every one. An empty release cannot be scheduled.
 func (s *Store) lockForPublisherTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, u *auth.User) (string, error) {
 	var status string
-	err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status)
+	err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR NO KEY UPDATE`, id).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -216,7 +216,7 @@ func (s *Store) publishScheduled(ctx context.Context, id uuid.UUID) error {
 		var name string
 		var scheduledBy *uuid.UUID
 		err := tx.QueryRow(ctx, `SELECT name, scheduled_by FROM releases
-			WHERE id = $1 AND status = 'scheduled' AND publish_at <= now() FOR UPDATE SKIP LOCKED`, id).Scan(&name, &scheduledBy)
+			WHERE id = $1 AND status = 'scheduled' AND publish_at <= now() FOR NO KEY UPDATE SKIP LOCKED`, id).Scan(&name, &scheduledBy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

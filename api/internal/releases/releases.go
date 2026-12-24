@@ -329,7 +329,7 @@ func (s *Store) AddEntry(ctx context.Context, releaseID, entryID uuid.UUID, u *a
 	var created bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var status string
-		err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR UPDATE`, releaseID).Scan(&status)
+		err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR NO KEY UPDATE`, releaseID).Scan(&status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -436,7 +436,7 @@ func (s *Store) RemoveEntry(ctx context.Context, releaseID, entryID uuid.UUID, u
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var status string
 		var ownerID *uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT status, owner_id FROM releases WHERE id = $1 FOR UPDATE`, releaseID).Scan(&status, &ownerID)
+		err := tx.QueryRow(ctx, `SELECT status, owner_id FROM releases WHERE id = $1 FOR NO KEY UPDATE`, releaseID).Scan(&status, &ownerID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -498,7 +498,9 @@ func (s *Store) publish(ctx context.Context, id uuid.UUID, seen *time.Time, u *a
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var status, name string
 		var updatedAt time.Time
-		err := tx.QueryRow(ctx, `SELECT status, name, updated_at FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status, &name, &updatedAt)
+		// FOR UPDATE would also hold back a save that updates its own pin twice, whose
+		// foreign key check reads this row while the publish waits for the saved entry.
+		err := tx.QueryRow(ctx, `SELECT status, name, updated_at FROM releases WHERE id = $1 FOR NO KEY UPDATE`, id).Scan(&status, &name, &updatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -536,8 +538,7 @@ func (s *Store) publish(ctx context.Context, id uuid.UUID, seen *time.Time, u *a
 
 // publishPinsTx publishes pins in tx. With skipFailed it drops each entry a
 // publish names as blocked and tries the rest, until a publish succeeds or no
-// entry is left. Content refuses a batch before it writes anything, so a
-// refused attempt leaves nothing to undo.
+// entry is left. A refused attempt leaves nothing to undo.
 func (s *Store) publishPinsTx(ctx context.Context, tx pgx.Tx, pins []content.PinnedEntry, u *auth.User, name string, skipFailed bool) ([]Skipped, error) {
 	skipped := []Skipped{}
 	for {
