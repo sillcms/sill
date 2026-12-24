@@ -117,23 +117,23 @@ func (texts *ImportTexts) UnmarshalJSON(data []byte) error {
 // BundleMedia is one media.jsonl row in an export bundle. UploadedBy and
 // FolderID describe the source library only; an import does not carry them.
 type BundleMedia struct {
-	ID         uuid.UUID    `json:"id"`
-	StorageKey string       `json:"storage_key"`
-	Filename   string       `json:"filename"`
-	MIME       string       `json:"mime"`
-	Size       int64        `json:"size"`
-	Width      *int         `json:"width"`
-	Height     *int         `json:"height"`
-	Alt        string       `json:"alt"`
-	Caption    string       `json:"caption"`
-	SHA256     string       `json:"sha256"`
-	UploadedBy *uuid.UUID   `json:"uploaded_by"`
-	CreatedAt  time.Time    `json:"created_at"`
-	FolderID   *uuid.UUID   `json:"folder_id"`
-	FocalX     *float64     `json:"focal_x"`
-	FocalY     *float64     `json:"focal_y"`
-	URL        string       `json:"url"`
-	Texts      ImportTexts  `json:"translations,omitempty"`
+	ID         uuid.UUID   `json:"id"`
+	StorageKey string      `json:"storage_key"`
+	Filename   string      `json:"filename"`
+	MIME       string      `json:"mime"`
+	Size       int64       `json:"size"`
+	Width      *int        `json:"width"`
+	Height     *int        `json:"height"`
+	Alt        string      `json:"alt"`
+	Caption    string      `json:"caption"`
+	SHA256     string      `json:"sha256"`
+	UploadedBy *uuid.UUID  `json:"uploaded_by"`
+	CreatedAt  time.Time   `json:"created_at"`
+	FolderID   *uuid.UUID  `json:"folder_id"`
+	FocalX     *float64    `json:"focal_x"`
+	FocalY     *float64    `json:"focal_y"`
+	URL        string      `json:"url"`
+	Texts      ImportTexts `json:"translations,omitempty"`
 }
 
 // ImportItem is one validated bundle file ready to insert. Upload is derived
