@@ -166,7 +166,6 @@ const SECTION_LABELS: Record<string, string> = {
   entries: 'Entries',
   media: 'Media',
   menus: 'Menus',
-  terms: 'Categories and tags',
   redirects: 'Redirects',
   translations: 'Translations',
   users: 'Users',
@@ -193,7 +192,7 @@ const ACCOUNT_PAGES: Record<string, string> = {
 
 // Breadcrumbs after the site: the section, then `here` (the entry's title in
 // the editor) or "Edit" on a page below it.
-export function crumbs(groups: readonly NavGroup[], pathname: string, type: unknown, here?: string): Crumb[] {
+export function crumbs(groups: readonly NavGroup[], pathname: string, type: unknown, here?: string, model?: ContentModel): Crumb[] {
   const item = activeItem(groups, pathname, type);
   const [section, ...rest] = pathname.split('/').filter(Boolean);
   if (section === undefined) return [{ label: 'Home' }];
@@ -204,7 +203,7 @@ export function crumbs(groups: readonly NavGroup[], pathname: string, type: unkn
     const page = settingsSections.find((item) => item.to === pathname.replace(/\/$/, ''));
     if (page) return [{ label: 'Settings', to: '/settings' }, { label: page.label }];
   }
-  const label = item?.label ?? SECTION_LABELS[section] ?? section;
+  const label = item?.label ?? (section === 'terms' ? termsLabel(model) : SECTION_LABELS[section]) ?? section;
   if (rest.length === 0) return [{ label }];
   const to = item ? `${item.to}${item.type ? `?type=${item.type}` : ''}` : `/${section}`;
   if (section === 'entries' && rest[0] === 'new') return [{ label, to }, { label: item?.singular ? `New ${item.singular}` : 'New' }];

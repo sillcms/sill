@@ -138,7 +138,11 @@ describe('declared taxonomies', () => {
   });
 
   test('a user without terms:manage has no such item', () => {
+    const groups = navGroups(holder('author'), counts, TAXONOMY_MODEL);
     expect(terms('author', TAXONOMY_MODEL)).toEqual([]);
+    // Opened by its address, the page is named as its title is.
+    expect(crumbs(groups, '/terms', undefined, undefined, TAXONOMY_MODEL)).toEqual([{ label: 'Taxonomies' }]);
+    expect(crumbs(groups, '/terms', undefined, undefined, BUILT_IN_MODEL)).toEqual([{ label: 'Categories and tags' }]);
   });
 });
 

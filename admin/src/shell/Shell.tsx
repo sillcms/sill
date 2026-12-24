@@ -36,7 +36,7 @@ import { createPortal } from 'react-dom';
 import { useAdminEvents, useAdminEventsLive } from '../admin-events';
 import { logout, type Profile } from '../api';
 import { leaveAfterSignOut } from '../auth';
-import { contentModelQuery } from '../content-model';
+import { type ContentModel, contentModelQuery } from '../content-model';
 import { notificationKeys } from '../notifications';
 import { entryQuery } from '../entries';
 import { releaseQuery } from '../releases';
@@ -211,6 +211,7 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
                 pathname={location.pathname}
                 type={type}
                 here={entryId ? entry.data?.title : releaseId ? release.data?.name : undefined}
+                model={model.data}
                 slot={setCrumbSlot}
               />
               <div className="shell-tools">
@@ -385,16 +386,18 @@ function Breadcrumbs({
   pathname,
   type,
   here,
+  model,
   slot,
 }: {
   groups: NavGroup[];
   pathname: string;
   type: unknown;
   here: string | undefined;
+  model: ContentModel | undefined;
   slot: (el: HTMLElement | null) => void;
 }) {
   const router = useRouter();
-  const trail = crumbs(groups, pathname, type, here);
+  const trail = crumbs(groups, pathname, type, here, model);
   const last = trail[trail.length - 1];
   return (
     <>
