@@ -17,11 +17,11 @@ Accounts come from the backup, but a restore changes nobody's way to sign in and
 - An account signs in as it did just before the restore: with the same email address, password, two-step sign-in, unused recovery codes, passkeys and single sign-on links. A password that was changed after the backup stays changed.
 - An account that was deactivated or deleted after the backup is deactivated after the restore. A deleted one also comes back without a password or any other way to sign in, and with a random id in front of its email address if another account has that address now.
 - An account keeps the lower of its two roles, and a publishing right that was withdrawn stays withdrawn.
-- The rules on the Security page (passwords, two-step sign-in, single sign-on and session length) stay as they were just before the restore. So do the setting that entries need an approved review and the list of webhooks.
+- The rules on the Security page (passwords, two-step sign-in, single sign-on and session length) stay as they were just before the restore. So do the setting that entries need an approved review and the list of webhooks. If that setting is off now but was on in the backup, an entry the backup holds as scheduled goes live at its time without a review.
 
 All other settings and the content come from the backup, and with it who each entry belongs to: an author whose entry was given to somebody else since has it back.
 
-Don't run `sill` commands that write to the database during a restore: what they add after the backup of the current site is lost. `sill user set-role` and `sill user reset-two-factor` are safe. While the restore replaces the database they wait for it and then change the restored account. After 10 seconds they stop with an error and change nothing; run them again when the restore has finished.
+Don't run `sill` commands that write to the database during a restore: what they add after the backup of the current site is lost. `sill user set-role` and `sill user reset-two-factor` never give access back: a lowered role and a removed two-step sign-in stay. A role you raise while the current site is still being backed up is lost if the backup has the lower one. While the restore replaces the database they wait for it and then change the restored account. After 10 seconds they stop with an error and change nothing; run them again when the restore has finished.
 
 Before it finishes, a restore checks that one of the active administrators in the backup can still sign in. Only a password counts, together with an unused recovery code if the account uses two-step sign-in. An authenticator app, a passkey or a single sign-on link does not count, because each depends on the server's settings. If nobody passes the check:
 

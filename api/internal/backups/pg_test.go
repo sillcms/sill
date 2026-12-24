@@ -17,18 +17,15 @@ func TestReasonForReportsFullStorage(t *testing.T) {
 	}
 }
 
-func TestToolErrorKeepsEveryMessageWithoutItsRows(t *testing.T) {
+func TestToolErrorEndsBeforeTheFirstRow(t *testing.T) {
 	err := newToolError("pg_restore", errors.New("exit status 1"), `pg_restore: error: COPY failed for table "users": ERROR:  check failed
 DETAIL:  Failing row contains (1, secret
-second line of the secret).
-HINT:  Try again.
+HINT:  a name with a line break, secret).
 CONTEXT:  PL/pgSQL function f() line 4 at RAISE
 COPY users, line 1: "secret"
 pg_restore: warning: errors ignored on restore: 1
 `)
-	const want = `pg_restore: exit status 1: pg_restore: error: COPY failed for table "users": ERROR:  check failed
-HINT:  Try again.
-pg_restore: warning: errors ignored on restore: 1`
+	const want = `pg_restore: exit status 1: pg_restore: error: COPY failed for table "users": ERROR:  check failed`
 	if err.Error() != want {
 		t.Errorf("error =\n%s\nwant\n%s", err, want)
 	}

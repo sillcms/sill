@@ -613,7 +613,7 @@ func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID,
 	database := s.pool.Config().ConnConfig.Database
 	var dumpErr, sqlErr bytes.Buffer
 	sql := exec.CommandContext(ctx, "psql", "--no-psqlrc", "--quiet", "--no-password",
-		"--set=ON_ERROR_STOP=1", "--set=run="+id.String(),
+		"--set=ON_ERROR_STOP=1", "--set=VERBOSITY=terse", "--set=run="+id.String(),
 		"--set=lock_key="+strconv.FormatInt(opsLockKey, 10), "--set=lock_pid="+strconv.Itoa(int(lock.pid)), "--dbname="+database)
 	sql.Env = append(pgEnv(s.pool, database), "PGOPTIONS=-c lock_timeout=60s", "PGAPPNAME="+session)
 	sql.Stderr = &sqlErr

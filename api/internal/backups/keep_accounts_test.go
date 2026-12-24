@@ -403,10 +403,16 @@ func TestAccessTakenAwayWhileTheRestoreStartsStaysAway(t *testing.T) {
 			AND state_change < clock_timestamp() - interval '500 milliseconds'`) == 1
 	})
 	var returned atomic.Int32
-	changed := make(chan error, 2)
+	changed := make(chan error, 3)
 	for _, change := range []func() error{
 		func() error { _, err := users.UpdateUserRole(t.Context(), demoted, auth.RoleEditor); return err },
 		func() error { return users.RemoveTwoFactor(t.Context(), unenrolled) },
+		// A signed-in request reads its token before the account. PostgreSQL looks
+		// for a deadlock after a second, and then ends the one that asked last.
+		func() error {
+			_, err := pool.Exec(t.Context(), `SELECT 1 FROM api_tokens t JOIN users u ON u.id = t.user_id`)
+			return err
+		},
 	} {
 		go func() {
 			err := change()
@@ -415,15 +421,15 @@ func TestAccessTakenAwayWhileTheRestoreStartsStaysAway(t *testing.T) {
 		}()
 	}
 	waitUntil("the changes to finish or to wait for the restore", func() bool {
-		return int(returned.Load())+sessions(`wait_event_type = 'Lock'`) == 2
+		return int(returned.Load())+sessions(`wait_event_type = 'Lock' AND query_start < clock_timestamp() - interval '1200 milliseconds'`) == 3
 	})
 	resume()
 	if err := <-restored; err != nil {
 		t.Fatalf("restore: %v", err)
 	}
-	for range 2 {
+	for range 3 {
 		if err := <-changed; err != nil {
-			t.Errorf("a change made while the restore started: %v", err)
+			t.Errorf("a change or read made while the restore started: %v", err)
 		}
 	}
 	if got := db.account(demoted); got != "editor" {

@@ -67,24 +67,18 @@ func newToolError(tool string, err error, stderr string) *toolError {
 	return &toolError{tool: tool, err: err, stderr: strings.TrimSpace(stderr)}
 }
 
-// messagePart matches the start of a message, or of a labeled part of one, in
-// the output of the tools.
-var messagePart = regexp.MustCompile(`^(?:psql|pg_dump|pg_restore|PANIC|FATAL|ERROR|WARNING|NOTICE|HINT|DETAIL|CONTEXT):`)
+// rowDetail matches the start of the first part of a tool's output that can
+// quote a table row.
+var rowDetail = regexp.MustCompile(`(?m)^(?:DETAIL|CONTEXT):`)
 
-// withoutRows leaves out the DETAIL and CONTEXT parts of a tool's messages.
-// PostgreSQL quotes table rows in them, and a row can hold a password hash.
+// withoutRows cuts a tool's output before the first DETAIL or CONTEXT, because
+// PostgreSQL quotes table rows there and a row can hold a password hash. A value
+// can contain line breaks and labels, so nothing after that is safe to keep.
 func withoutRows(stderr string) string {
-	var b strings.Builder
-	quotesRow := false
-	for line := range strings.Lines(stderr) {
-		if part := messagePart.FindString(line); part != "" {
-			quotesRow = part == "DETAIL:" || part == "CONTEXT:"
-		}
-		if !quotesRow {
-			b.WriteString(line)
-		}
+	if at := rowDetail.FindStringIndex(stderr); at != nil {
+		return stderr[:at[0]]
 	}
-	return b.String()
+	return stderr
 }
 
 func (e *toolError) Error() string { return e.tool + ": " + e.err.Error() + ": " + e.stderr }
