@@ -55,7 +55,7 @@ func TestCleanupPendingUploadsRemovesOnlyExpiredPendingRows(t *testing.T) {
 	recent := insert("2026/12/recent.png", "pending", time.Now().UTC().Add(-time.Hour))
 	live := insert("2026/12/live.png", "live", time.Now().UTC().Add(-25*time.Hour))
 
-	worker := NewCleanupWorker(pool, driver)
+	worker := NewCleanupWorker(pool, driver, &testdb.Notifier{})
 	if err := worker.Work(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestCleanupPendingUploadsContinuesPastFailedDelete(t *testing.T) {
 	stuck := insert(stuckKey, time.Now().UTC().Add(-50*time.Hour))
 	gone := insert(goneKey, time.Now().UTC().Add(-49*time.Hour))
 
-	if err := NewCleanupWorker(pool, driver).Work(t.Context(), nil); err == nil {
+	if err := NewCleanupWorker(pool, driver, &testdb.Notifier{}).Work(t.Context(), nil); err == nil {
 		t.Fatal("cleanup reported success, want the failed delete reported")
 	}
 	count := func(id uuid.UUID) int {
@@ -139,11 +139,10 @@ func TestCleanupSweepsPendingObjectsNotOwnedByAPendingRow(t *testing.T) {
 		cleanupMemoryDriver: cleanupMemoryDriver{objects: map[string]bool{
 			"pending/2026/12/reput.png": true, "pending/2026/12/orphan.png": true,
 			"pending/2026/12/fresh.png": true, "pending/2026/12/waiting.png": true,
-			"pending/replace/old/2026/12/kept.png": true, "2026/12/reput.png": true,
+			"2026/12/reput.png": true,
 		}},
 		modified: map[string]time.Time{
-			"pending/replace/old/2026/12/kept.png": old,
-			"pending/2026/12/reput.png":            old, "pending/2026/12/orphan.png": old,
+			"pending/2026/12/reput.png": old, "pending/2026/12/orphan.png": old,
 			"pending/2026/12/fresh.png": time.Now(), "pending/2026/12/waiting.png": old,
 		},
 	}
@@ -157,7 +156,7 @@ func TestCleanupSweepsPendingObjectsNotOwnedByAPendingRow(t *testing.T) {
 	insert("2026/12/reput.png", "live")
 	insert("pending/2026/12/waiting.png", "pending")
 
-	if err := NewCleanupWorker(pool, driver).Work(t.Context(), nil); err != nil {
+	if err := NewCleanupWorker(pool, driver, &testdb.Notifier{}).Work(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]bool{
@@ -166,8 +165,6 @@ func TestCleanupSweepsPendingObjectsNotOwnedByAPendingRow(t *testing.T) {
 		"pending/2026/12/fresh.png":   true, // its grant may still be in use
 		"pending/2026/12/waiting.png": true, // its pending row has not expired
 		"2026/12/reput.png":           true,
-		// a replace that could not check its end left it
-		"pending/replace/old/2026/12/kept.png": true,
 	} {
 		if driver.objects[key] != want {
 			t.Errorf("object %s exists = %v, want %v", key, driver.objects[key], want)
@@ -188,7 +185,7 @@ func TestCleanupSweepsPendingObjectsPastTheFirstPage(t *testing.T) {
 		driver.objects[key] = true
 		driver.modified[key] = old
 	}
-	if err := NewCleanupWorker(pool, driver).Work(t.Context(), nil); err != nil {
+	if err := NewCleanupWorker(pool, driver, &testdb.Notifier{}).Work(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	left := 0

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,6 +16,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/storage"
 )
 
@@ -31,7 +33,8 @@ import (
 // A file that changed since then is not overwritten: the replace is a conflict.
 //
 // When the storage or the database fails after the new bytes may be stored, the
-// old file is put back. An UnsettledReplaceError says that this failed too.
+// old file is put back. An UnsettledReplaceError says that this failed too, and
+// that the cleanup job tries it again.
 func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.Reader, max int64, user *auth.User) (Item, error) {
 	data, err := io.ReadAll(io.LimitReader(r, max+1))
 	if err != nil {
@@ -71,12 +74,12 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.
 	put := func(key string) error {
 		return s.driver.Put(ctx, key, bytes.NewReader(upload.Data), upload.Size, upload.MIME)
 	}
-	attempt := attemptKey(id, uuid.New(), time.Now().UTC(), allowed[mime])
-	kept, uploaded := replaceKeyPrefix+"old/"+attempt, replaceKeyPrefix+"new/"+attempt
-	temporary := []string{kept}
+	attempt := uuid.New()
+	kept := keptKey(id, attempt, allowed[mime])
 	store := put
+	uploaded := ""
 	if copier, ok := s.driver.(storage.Copier); ok {
-		temporary = append(temporary, uploaded)
+		uploaded = pendingKeyPrefix + attemptKey(id, attempt, time.Now().UTC(), allowed[mime])
 		err = put(uploaded)
 		store = func(key string) error { return copier.Copy(ctx, uploaded, key) }
 	}
@@ -95,29 +98,50 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.
 	}
 	cleanupCtx, cancelCleanup := context.WithTimeout(requestCtx, storageCleanupLimit)
 	defer cancelCleanup()
+	if uploaded != "" {
+		defer func() { _ = s.driver.Delete(cleanupCtx, uploaded) }() // the cleanup job deletes one that stays
+	}
 	if err != nil && written {
-		item, err = s.settleReplace(cleanupCtx, id, was, upload.SHA256, kept, user, err)
-	}
-	if _, unsettled := errors.AsType[*UnsettledReplaceError](err); !unsettled {
-		for _, key := range temporary {
-			_ = s.driver.Delete(cleanupCtx, key) // one that stays only takes space
+		now, settleErr := s.settleReplace(cleanupCtx, id, kept, user, false)
+		if settleErr != nil {
+			return Item{}, &UnsettledReplaceError{Kept: kept, Err: errors.Join(err, settleErr)}
 		}
+		if now.SHA256 == upload.SHA256 && now.SHA256 != was.sha256 {
+			return now, nil // the commit worked and only its answer was lost
+		}
+		return Item{}, err
 	}
+	_ = s.driver.Delete(cleanupCtx, kept) // the cleanup job settles one that stays
 	if err != nil {
 		return Item{}, err
 	}
 	return item, nil
 }
 
-// replaceKeyPrefix holds the old and the new file of a replace that is under
-// way. It is under pendingKeyPrefix so that neither is served, and the cleanup
-// job leaves it alone: after an UnsettledReplaceError, or a server that stopped
-// halfway, one of them can be the only copy.
+// replaceKeyPrefix holds the old file of each replace that is not settled: it
+// still runs, its recovery failed, or its server stopped halfway. It is under
+// pendingKeyPrefix so that it is never served.
 const replaceKeyPrefix = pendingKeyPrefix + "replace/"
 
+// keptKey names the old file that a replace of id keeps.
+func keptKey(id, attempt uuid.UUID, ext string) string {
+	return replaceKeyPrefix + id.String() + "." + attempt.String() + ext
+}
+
+// keptFor returns the id in a key that keptKey made, and false for another key.
+func keptFor(key string) (uuid.UUID, bool) {
+	name, ok := strings.CutPrefix(key, replaceKeyPrefix)
+	if !ok {
+		return uuid.Nil, false
+	}
+	name, _, _ = strings.Cut(name, ".")
+	id, err := uuid.Parse(name)
+	return id, err == nil
+}
+
 // UnsettledReplaceError reports a failed replace after which the file's address
-// may serve the old bytes or the new ones. Nothing was deleted: the old file is
-// at Kept, unless it was missing before the replace.
+// may serve the old bytes or the new ones. The old file is at Kept, unless it
+// was missing before the replace, and the cleanup job works from there.
 type UnsettledReplaceError struct {
 	Kept string
 	Err  error
@@ -196,7 +220,7 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, was StoredFile, uploa
 		}
 		if err := store(was.key); err != nil {
 			// The storage can have written the file although its answer was lost.
-			if sum, sumErr := s.storedSum(ctx, was.key); sumErr != nil || sum != upload.SHA256 {
+			if s.checkSum(ctx, was.key, upload.SHA256) != nil {
 				return Item{}, err
 			}
 		}
@@ -212,59 +236,53 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, was StoredFile, uploa
 	})
 }
 
-// settleReplace brings the file and its row back in step after a replace that
-// failed with cause once it had begun to write the file's key. It returns the
-// item when the replace was committed although the answer was lost, cause when
-// the file is the one its row describes, and an UnsettledReplaceError when it
-// could not get there.
-func (s *Store) settleReplace(ctx context.Context, id uuid.UUID, was StoredFile, newSum, kept string, user *auth.User, cause error) (Item, error) {
-	var item Item
-	committed, inStep := false, false
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+// settleReplace brings file id and its row in step after a replace that failed
+// or stopped halfway, and then deletes the old file it kept. That file is the
+// record that something is left to do, so it goes only when the bytes match the
+// row and the purge of what visitors fetched meanwhile is committed. Until then
+// the cleanup job calls this again.
+//
+// repurge asks for that purge when nothing had to be put back too: an earlier
+// call can have put the file back and failed to commit. The item is the row's,
+// or the zero value when the file was deleted.
+func (s *Store) settleReplace(ctx context.Context, id uuid.UUID, kept string, user *auth.User, repurge bool) (Item, error) {
+	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
 		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
-			return err
+			return Item{}, err
 		}
-		// The lock waits for the failed transaction, which can still be committing.
+		var item Item
+		// The lock waits for the replace's transaction, which can still be committing.
 		err := scan(tx.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,focal_x,focal_y
 			FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id), &item)
 		if errors.Is(err, pgx.ErrNoRows) {
-			inStep = true // the delete's own job removes the file
-			return nil
+			return Item{}, nil // the delete's own job removes the file
 		}
 		if err != nil {
-			return err
+			return Item{}, err
 		}
-		now := StoredFile{item.StorageKey, item.SHA256}
-		if now != was && now.sha256 == newSum {
-			committed = true
-			return nil
-		}
-		sum, err := s.storedSum(ctx, now.key)
-		if err == nil && sum == now.sha256 {
-			inStep = true
-			return nil
-		}
-		if now != was {
-			return errors.Join(errors.New("the file changed again and its bytes do not match"), err)
-		}
-		if err := s.copyObject(ctx, kept, was.key, item.MIME); err != nil {
-			if sum, sumErr := s.storedSum(ctx, was.key); sumErr != nil || sum != was.sha256 {
-				return errors.Join(err, sumErr)
+		change := deploy.Change{Kind: deploy.KindRepurge}
+		if fileErr := s.checkSum(ctx, item.StorageKey, item.SHA256); fileErr != nil {
+			// What a replace keeps can be the bytes of an earlier one that is not
+			// settled either. The row's file is then what the earlier one kept.
+			if err := s.checkSum(ctx, kept, item.SHA256); err != nil {
+				return Item{}, errors.Join(fileErr, err)
 			}
+			if err := s.copyObject(ctx, kept, item.StorageKey, item.MIME); err != nil {
+				if sumErr := s.checkSum(ctx, item.StorageKey, item.SHA256); sumErr != nil {
+					return Item{}, errors.Join(err, sumErr)
+				}
+			}
+			change = mediaChange(ctx, user, "Put back file '"+item.Filename+"' after a failed replace")
+		} else if !repurge {
+			return item, nil
 		}
-		inStep = true
-		// A visitor can have fetched the new bytes meanwhile.
-		return s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, was.key, was.sha256[:min(8, len(was.sha256))]),
-			mediaChange(ctx, user, "Put back file '"+item.Filename+"' after a failed replace"))
+		return item, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, item.StorageKey, item.SHA256[:min(8, len(item.SHA256))]), change)
 	})
-	switch {
-	case committed:
-		return item, nil
-	case inStep:
-		return Item{}, errors.Join(cause, err)
-	default:
-		return Item{}, &UnsettledReplaceError{Kept: kept, Err: errors.Join(cause, err)}
+	if err != nil {
+		return Item{}, err
 	}
+	_ = s.driver.Delete(ctx, kept) // the cleanup job settles one that stays
+	return item, nil
 }
 
 // copyObject copies a stored file to another key, inside the storage where the
@@ -279,6 +297,18 @@ func (s *Store) copyObject(ctx context.Context, from, to, mime string) error {
 	}
 	defer func() { _ = r.Close() }()
 	return s.driver.Put(ctx, to, r, -1, mime)
+}
+
+// checkSum returns an error unless the bytes at key have the sha256 want.
+func (s *Store) checkSum(ctx context.Context, key, want string) error {
+	sum, err := s.storedSum(ctx, key)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", key, err)
+	}
+	if sum != want {
+		return fmt.Errorf("%s has sha256 %s, want %s", key, sum, want)
+	}
+	return nil
 }
 
 // storedSum returns the sha256 of the bytes at key. An ETag would not do: a

@@ -253,7 +253,11 @@ func loseCommitAnswers(t *testing.T, pool *pgxpool.Pool) {
 			PERFORM pg_sleep(3);
 			RETURN NULL;
 		EXCEPTION WHEN query_canceled THEN
-			PERFORM pg_sleep(0.5);
+			BEGIN
+				PERFORM pg_sleep(0.5);
+			EXCEPTION WHEN query_canceled THEN
+				NULL; -- pgx can ask twice
+			END;
 			RETURN NULL;
 		END $$;
 		DROP TRIGGER IF EXISTS test_slow_commit ON media;

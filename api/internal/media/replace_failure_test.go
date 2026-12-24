@@ -8,12 +8,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
@@ -96,25 +100,81 @@ func flakyFixture(t *testing.T, bucket bool, set func(*flakyDriver)) (replaceFix
 	return f, flaky, item
 }
 
-// refuseMedia makes PostgreSQL refuse every update of media, at once or not
-// until the commit.
-func refuseMedia(t *testing.T, pool *pgxpool.Pool, atCommit bool) {
+// refuseWrites makes PostgreSQL refuse every write to table, at once or not
+// until the commit, and until allow is called.
+func refuseWrites(t *testing.T, pool *pgxpool.Pool, table string, atCommit bool) (allow func()) {
 	t.Helper()
-	trigger := `CREATE TRIGGER test_refuse_media BEFORE UPDATE ON media`
+	name := "test_refuse_" + table
+	trigger := `CREATE TRIGGER ` + name + ` BEFORE INSERT OR UPDATE ON ` + table
 	if atCommit {
-		trigger = `CREATE CONSTRAINT TRIGGER test_refuse_media AFTER UPDATE ON media DEFERRABLE INITIALLY DEFERRED`
+		trigger = `CREATE CONSTRAINT TRIGGER ` + name + ` AFTER INSERT OR UPDATE ON ` + table + ` DEFERRABLE INITIALLY DEFERRED`
 	}
 	if _, err := pool.Exec(t.Context(), `
-		CREATE OR REPLACE FUNCTION test_refuse_media() RETURNS trigger LANGUAGE plpgsql AS $$
+		CREATE OR REPLACE FUNCTION `+name+`() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
-		DROP TRIGGER IF EXISTS test_refuse_media ON media; `+trigger+` FOR EACH ROW EXECUTE FUNCTION test_refuse_media()`); err != nil {
+		DROP TRIGGER IF EXISTS `+name+` ON `+table+`; `+trigger+` FOR EACH ROW EXECUTE FUNCTION `+name+`()`); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if _, err := pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS test_refuse_media() CASCADE`); err != nil {
+	allow = func() {
+		if _, err := pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+name+`() CASCADE`); err != nil {
 			t.Error(err)
 		}
-	})
+	}
+	t.Cleanup(allow)
+	return allow
+}
+
+// purged reports whether a purge of the replaced file is committed.
+func purged(t *testing.T, pool *pgxpool.Pool, item Item) bool {
+	t.Helper()
+	tags := fileTags(item.ID, item.StorageKey, item.SHA256[:8])
+	var count int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM purge_generations WHERE tag = ANY($1)`, tags).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count == len(tags)
+}
+
+// expectSettled runs the cleanup job, once more after an error as River does,
+// and checks that only the file with the sha256 want is left, or none.
+func expectSettled(t *testing.T, f replaceFixture, item Item, want string) {
+	t.Helper()
+	worker := NewCleanupWorker(f.pool, f.driver, f.notify)
+	if worker.Work(t.Context(), nil) != nil {
+		if err := worker.Work(t.Context(), nil); err != nil {
+			t.Errorf("the cleanup job: %v", err)
+		}
+	}
+	files := storedFiles(t, f.root)
+	if want == "" {
+		if len(files) != 0 {
+			t.Errorf("stored files = %v, want none", files)
+		}
+		return
+	}
+	if !slices.Equal(files, []string{item.StorageKey}) {
+		t.Errorf("stored files = %v, want only %s", files, item.StorageKey)
+	}
+	row, err := f.store.Get(t.Context(), item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := storedSum(t, f.driver, item.StorageKey); sum != want || row.SHA256 != want {
+		t.Errorf("stored bytes hash %.8s, row says %.8s, want %.8s in both", sum, row.SHA256, want)
+	}
+	if !purged(t, f.pool, item) {
+		t.Error("no purge of the file is committed")
+	}
+}
+
+// expectUnsettled returns the key of the old file that the failed replace kept.
+func expectUnsettled(t *testing.T, err error) string {
+	t.Helper()
+	unsettled, ok := errors.AsType[*UnsettledReplaceError](err)
+	if !ok {
+		t.Fatalf("Replace = %v, want an UnsettledReplaceError", err)
+	}
+	return unsettled.Kept
 }
 
 func TestAReplaceThatFailsLateLeavesTheRowAndTheFileInStep(t *testing.T) {
@@ -141,7 +201,7 @@ func TestAReplaceThatFailsLateLeavesTheRowAndTheFileInStep(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				f, _, item := flakyFixture(t, bucket, tc.flaky)
 				if tc.refuse != "" {
-					refuseMedia(t, f.pool, tc.refuse == commitRefused)
+					refuseWrites(t, f.pool, "media", tc.refuse == commitRefused)
 				}
 				got, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
 				if tc.replaced != (err == nil) {
@@ -168,6 +228,9 @@ func TestAReplaceThatFailsLateLeavesTheRowAndTheFileInStep(t *testing.T) {
 					want := fileTags(item.ID, item.StorageKey, item.SHA256[:8])
 					if len(calls) == 0 || !slices.Equal(calls[len(calls)-1], want) {
 						t.Errorf("purges = %v, want the last to be %v", calls, want)
+					}
+					if !purged(t, f.pool, item) {
+						t.Error("no purge of the file is committed")
 					}
 				} else if len(calls) != 0 {
 					t.Errorf("purges = %v for a file that never changed", calls)
@@ -207,11 +270,7 @@ func TestAReplaceKeepsBothFilesWhenItCannotCheckItsEnd(t *testing.T) {
 	}
 	expectBoth := func(t *testing.T, f replaceFixture, item Item, err error) {
 		t.Helper()
-		unsettled, ok := errors.AsType[*UnsettledReplaceError](err)
-		if !ok {
-			t.Fatalf("Replace = %v, want an UnsettledReplaceError", err)
-		}
-		if got := storedSum(t, f.driver, unsettled.Kept); got != item.SHA256 {
+		if got := storedSum(t, f.driver, expectUnsettled(t, err)); got != item.SHA256 {
 			t.Errorf("the kept file hashes %.8s, want the old file %.8s", got, item.SHA256)
 		}
 		var sums []string
@@ -221,6 +280,7 @@ func TestAReplaceKeepsBothFilesWhenItCannotCheckItsEnd(t *testing.T) {
 		if !slices.Contains(sums, upload.SHA256) {
 			t.Errorf("stored files hash %.8s, want the new file %.8s among them", sums, upload.SHA256)
 		}
+		expectSettled(t, f, item, item.SHA256)
 	}
 
 	for _, bucket := range []bool{false, true} {
@@ -238,7 +298,7 @@ func TestAReplaceKeepsBothFilesWhenItCannotCheckItsEnd(t *testing.T) {
 	t.Run("the row cannot be read", func(t *testing.T) {
 		setStorageWorkLimit(t, 10*time.Second, 500*time.Millisecond)
 		f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
-		refuseMedia(t, f.pool, false)
+		refuseWrites(t, f.pool, "media", false)
 		// Another session waits for the row and has it once the replace fails.
 		release, blocked := make(chan struct{}), make(chan error, 1)
 		var once sync.Once
@@ -265,6 +325,180 @@ func TestAReplaceKeepsBothFilesWhenItCannotCheckItsEnd(t *testing.T) {
 	})
 }
 
+// Both replaces start from the same file. The first one's recovery runs out of
+// time while the second one holds the row, so the second one keeps the bytes
+// that the first one left behind, and putting those back would settle nothing.
+func TestOverlappingReplacesThatFailBringTheOldFileBack(t *testing.T) {
+	setStorageWorkLimit(t, 30*time.Second, 500*time.Millisecond)
+	f, first, item := flakyFixture(t, false, func(*flakyDriver) {})
+	refuseWrites(t, f.pool, "media", false)
+	firstFile, secondFile := pngOf(t, 12, 6, 200), pngOf(t, 16, 6, 90)
+	second := &flakyDriver{Driver: f.driver, key: item.StorageKey}
+	secondStore := NewStore(f.pool, second, f.notify, nil)
+
+	var startSecond, awaitFirst sync.Once
+	firstDone, secondDone := make(chan struct{}), make(chan error, 1)
+	first.onWrite = func() {
+		startSecond.Do(func() {
+			go func() {
+				_, err := secondStore.replaceNow(context.Background(), item.ID, bytes.NewReader(secondFile), 10<<20, f.owner)
+				secondDone <- err
+			}()
+			waitForLockWait(t, f.pool, &gatedDriver{})
+		})
+	}
+	second.onWrite = func() {
+		awaitFirst.Do(func() {
+			<-firstDone
+			storageCleanupLimit = 30 * time.Second // the second one's recovery has time
+		})
+	}
+	_, firstErr := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(firstFile), 10<<20, f.owner)
+	close(firstDone)
+	secondErr := <-secondDone
+
+	expectUnsettled(t, firstErr)
+	expectUnsettled(t, secondErr)
+	expectSettled(t, f, item, item.SHA256)
+}
+
+func TestAReplaceThatPutTheFileBackPurgesLaterWhenThatCannotCommit(t *testing.T) {
+	f, _, item := flakyFixture(t, false, func(*flakyDriver) {})
+	refuseWrites(t, f.pool, "media", false)
+	allow := refuseWrites(t, f.pool, "pending_publish_tags", true)
+	_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
+	allow()
+	if purged(t, f.pool, item) {
+		t.Fatal("the purge is committed, so the test shows nothing")
+	}
+	expectUnsettled(t, err)
+	expectSettled(t, f, item, item.SHA256)
+}
+
+// stoppingDriver ends the goroutine of a replace once the new bytes are stored,
+// or before the kept file is deleted. As when the server stops, the transaction
+// is rolled back or already committed, and no later step runs.
+type stoppingDriver struct {
+	storage.Driver
+	key            string
+	afterTheCommit bool
+}
+
+func (d *stoppingDriver) Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
+	err := d.Driver.Put(ctx, key, r, size, mime)
+	if key == d.key && !d.afterTheCommit {
+		runtime.Goexit()
+	}
+	return err
+}
+
+func (d *stoppingDriver) Delete(ctx context.Context, key string) error {
+	if d.afterTheCommit {
+		runtime.Goexit()
+	}
+	return d.Driver.Delete(ctx, key)
+}
+
+// stopReplace starts a replace of item that stops halfway.
+func stopReplace(t *testing.T, f replaceFixture, item Item, file []byte, afterTheCommit bool) {
+	t.Helper()
+	store := NewStore(f.pool, &stoppingDriver{Driver: f.driver, key: item.StorageKey, afterTheCommit: afterTheCommit}, f.notify, nil)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_, err := store.replaceNow(context.Background(), item.ID, bytes.NewReader(file), 10<<20, f.owner)
+		t.Errorf("Replace = %v, want it to stop halfway", err)
+	}()
+	<-stopped
+	if files := storedFiles(t, f.root); len(files) != 2 {
+		t.Fatalf("stored files = %v, want the file and the old one", files)
+	}
+}
+
+func TestTheCleanupJobSettlesAReplaceThatStoppedHalfway(t *testing.T) {
+	stoppedFile, nextFile := pngOf(t, 12, 6, 200), pngOf(t, 16, 6, 90)
+	sumOf := func(file []byte) string {
+		upload, err := PrepareUpload(bytes.NewReader(file), 10<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return upload.SHA256
+	}
+	next := func(t *testing.T, f replaceFixture, item Item) error {
+		t.Helper()
+		_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(nextFile), 10<<20, f.owner)
+		return err
+	}
+	for _, tc := range []struct {
+		name           string
+		afterTheCommit bool
+		then           func(*testing.T, replaceFixture, Item)
+		want           func(Item) string
+	}{
+		{name: "before the commit", want: func(old Item) string { return old.SHA256 }},
+		{name: "after the commit", afterTheCommit: true, want: func(Item) string { return sumOf(stoppedFile) }},
+		{name: "and the next replace works", want: func(Item) string { return sumOf(nextFile) },
+			then: func(t *testing.T, f replaceFixture, item Item) {
+				if err := next(t, f, item); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{name: "and the next replace fails", want: func(old Item) string { return old.SHA256 },
+			then: func(t *testing.T, f replaceFixture, item Item) {
+				refuseWrites(t, f.pool, "media", false)
+				expectUnsettled(t, next(t, f, item))
+			}},
+		{name: "and the file is deleted", want: func(Item) string { return "" },
+			then: func(t *testing.T, f replaceFixture, item Item) {
+				if err := f.store.Delete(t.Context(), item.ID, f.owner); err != nil {
+					t.Fatal(err)
+				}
+				if err := workPurgeJobs(t, f.pool, NewPurgeWorker(f.pool, f.driver, f.notify)); err != nil {
+					t.Fatal(err)
+				}
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReplaceFixture(t, nil)
+			item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+			stopReplace(t, f, item, stoppedFile, tc.afterTheCommit)
+			if tc.then != nil {
+				tc.then(t, f, item)
+			}
+			expectSettled(t, f, item, tc.want(item))
+		})
+	}
+}
+
+// Neither stored file is the row's when the file was damaged before the replace.
+func TestTheCleanupJobLeavesAReplaceItCannotSettle(t *testing.T) {
+	f := newReplaceFixture(t, nil)
+	damaged, other := f.upload(t, "a.png", pngOf(t, 8, 6, 10)), f.upload(t, "b.png", pngOf(t, 8, 6, 30))
+	if err := f.driver.Put(t.Context(), damaged.StorageKey, strings.NewReader("damaged"), -1, ""); err != nil {
+		t.Fatal(err)
+	}
+	allow := refuseWrites(t, f.pool, "media", false)
+	_, err := f.store.replaceNow(t.Context(), damaged.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
+	kept := expectUnsettled(t, err)
+	allow()
+	old := time.Now().Add(-2 * signedUploadTTL)
+	if err := os.Chtimes(filepath.Join(f.root, filepath.FromSlash(kept)), old, old); err != nil {
+		t.Fatal(err)
+	}
+	otherKept := keptKey(other.ID, uuid.New(), ".png")
+	if err := f.store.copyObject(t.Context(), other.StorageKey, otherKept, other.MIME); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := NewCleanupWorker(f.pool, f.driver, f.notify).Work(t.Context(), nil); err == nil || !strings.Contains(err.Error(), kept) {
+		t.Errorf("the cleanup job = %v, want an error that names %s", err, kept)
+	}
+	files := storedFiles(t, f.root)
+	if !slices.Contains(files, kept) || slices.Contains(files, otherKept) {
+		t.Errorf("stored files = %v, want %s left and %s settled", files, kept, otherKept)
+	}
+}
+
 func TestReplaceBringsBackAMissingFile(t *testing.T) {
 	for _, bucket := range []bool{false, true} {
 		f, _, item := flakyFixture(t, bucket, func(*flakyDriver) {})
@@ -285,7 +519,7 @@ func TestReplaceBringsBackAMissingFile(t *testing.T) {
 // file: nothing is put back, and nothing of the replace stays.
 func TestAFailedReplaceDoesNotPutBackADeletedFile(t *testing.T) {
 	f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
-	refuseMedia(t, f.pool, false)
+	refuseWrites(t, f.pool, "media", false)
 	deleted := make(chan error, 1)
 	var once sync.Once
 	flaky.onWrite = func() {
@@ -421,7 +655,7 @@ func TestReplaceInABucketThatLosesTheAnswerToACopy(t *testing.T) {
 			}
 			bucket.lostKey = item.StorageKey
 			if refused {
-				refuseMedia(t, pool, false)
+				refuseWrites(t, pool, "media", false)
 			}
 
 			_, err = store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 1<<20, user)

@@ -3,8 +3,8 @@ package media
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +14,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/storage"
 )
 
@@ -35,10 +36,11 @@ type CleanupWorker struct {
 	river.WorkerDefaults[CleanupPendingArgs]
 	pool   *pgxpool.Pool
 	driver storage.Driver
+	store  *Store
 }
 
-func NewCleanupWorker(pool *pgxpool.Pool, driver storage.Driver) *CleanupWorker {
-	return &CleanupWorker{pool: pool, driver: driver}
+func NewCleanupWorker(pool *pgxpool.Pool, driver storage.Driver, notify deploy.PublicChangeNotifier) *CleanupWorker {
+	return &CleanupWorker{pool: pool, driver: driver, store: NewStore(pool, driver, notify, nil)}
 }
 
 func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupPendingArgs]) error {
@@ -83,13 +85,39 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupPendingArg
 	if err != nil {
 		return err
 	}
-	return errors.Join(append(deleteErrs, w.sweepPendingObjects(ctx))...)
+	return errors.Join(append(deleteErrs, w.settleReplaces(ctx), w.sweepPendingObjects(ctx))...)
+}
+
+// settleReplaces finishes the replaces that could not do it themselves. One that
+// still runs holds its row, so settling waits for it and then finds it in step.
+func (w *CleanupWorker) settleReplaces(ctx context.Context) error {
+	lister, ok := w.driver.(storage.Lister)
+	if !ok {
+		return nil
+	}
+	objects, err := lister.List(ctx, replaceKeyPrefix, "", sweepPageSize)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, object := range objects {
+		id, ok := keptFor(object.Key)
+		if !ok {
+			continue
+		}
+		settleCtx, cancel := context.WithTimeout(ctx, storageCleanupLimit)
+		if _, err := w.store.settleReplace(settleCtx, id, object.Key, nil, true); err != nil {
+			errs = append(errs, fmt.Errorf("settle the media replace that kept %s: %w", object.Key, err))
+		}
+		cancel()
+	}
+	return errors.Join(errs...)
 }
 
 // sweepPendingObjects removes pending/ objects that no pending row owns. A signed
 // URL stays writable until it expires, so a completed upload's pending key can
-// be written again after completion deleted it. The files of a replace are not
-// uploads and stay (see replaceKeyPrefix).
+// be written again after completion deleted it. The files that settleReplaces
+// works from stay.
 func (w *CleanupWorker) sweepPendingObjects(ctx context.Context) error {
 	lister, ok := w.driver.(storage.Lister)
 	if !ok {
@@ -117,7 +145,7 @@ const sweepPageSize = 1000
 func (w *CleanupWorker) sweepPage(ctx context.Context, objects []storage.ObjectInfo, cutoff time.Time) error {
 	var keys []string
 	for _, object := range objects {
-		if object.LastModified.Before(cutoff) && !strings.HasPrefix(object.Key, replaceKeyPrefix) {
+		if _, kept := keptFor(object.Key); !kept && object.LastModified.Before(cutoff) {
 			keys = append(keys, object.Key)
 		}
 	}
