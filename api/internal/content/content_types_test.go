@@ -87,6 +87,21 @@ func TestSitemapEntryPagesFollowTheModel(t *testing.T) {
 			t.Errorf("%s: %d sitemap pages, want %d", c.name, got, want)
 		}
 	}
+
+	// An event takes the place of the page "home", which has no address then.
+	f.insertPublished(t, "page", "home")
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO site_language_settings (lang, home_entry_id)
+		SELECT lang, id FROM entries WHERE type = 'event' AND slug = 'event-entry'
+		ON CONFLICT (lang) DO UPDATE SET home_entry_id = EXCLUDED.home_entry_id`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.SitemapEntryPages(t.Context(), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := 3 + 2*languages; got != want {
+		t.Errorf("with another homepage: %d sitemap pages, want %d", got, want)
+	}
 }
 
 func TestImportRefusesAContentListAddress(t *testing.T) {

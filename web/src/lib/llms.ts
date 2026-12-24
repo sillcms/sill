@@ -3,7 +3,7 @@
 import { surfaceOn } from "./agentswitches";
 import { builtinContentModel, type ContentModel, type Entry, type Language, type SiteSettings } from "./cms";
 import { entryMarkdown, markdownMirrorPath } from "./markdown";
-import { entryPath, servedEntries } from "./paths";
+import { entryPath, isConfiguredHome, servedEntries } from "./paths";
 
 export const llmsFullByteLimit = 5 * 1024 * 1024;
 
@@ -71,10 +71,10 @@ function entriesInLanguageOrder(entries: Entry[], langs: Language[]): Entry[] {
     .map(({ entry }) => entry);
 }
 
-function homeDescription(entries: Entry[], langs: Language[]): string {
+function homeDescription(entries: Entry[], langs: Language[], settings?: SiteSettings): string {
   const defaultLang = langs.find((lang) => lang.is_default)?.code ?? langs[0]?.code;
-  const home = entries.find((entry) => entry.type === "page" && entry.slug === "home" && entry.lang === defaultLang)
-    ?? entries.find((entry) => entry.type === "page" && entry.slug === "home");
+  const homes = servedEntries(entries, settings).filter((entry) => isConfiguredHome(entry, settings) || (entry.type === "page" && entry.slug === "home"));
+  const home = homes.find((entry) => entry.lang === defaultLang) ?? homes[0];
   return oneLine(home?.seo.description ?? "");
 }
 
@@ -83,8 +83,8 @@ export function llmsCacheTags(langs: Language[], model?: ContentModel): string[]
   return ["site", ...langs.flatMap((lang) => types.map((type) => `list:${type}:${lang.code}`))];
 }
 
-export function siteSummary(entries: Entry[], langs: Language[], configuredDescription = ""): string {
-  return oneLine(configuredDescription) || homeDescription(entries, langs);
+export function siteSummary(entries: Entry[], langs: Language[], configuredDescription = "", settings?: SiteSettings): string {
+  return oneLine(configuredDescription) || homeDescription(entries, langs, settings);
 }
 
 export function llmsText(
@@ -97,7 +97,7 @@ export function llmsText(
   model?: ContentModel,
 ): string {
   const lines = [`# ${escapeMarkdownInline(siteName)}`];
-  const summary = siteSummary(entries, langs, configuredDescription);
+  const summary = siteSummary(entries, langs, configuredDescription, settings);
   if (summary) lines.push("", `> ${escapeMarkdownLine(summary)}`);
   const served = servedEntries(entries, settings);
 

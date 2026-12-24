@@ -714,23 +714,22 @@ func (s *Store) NoteModelChange(ctx context.Context) error {
 // leave a model no server runs, and no static build would run.
 func (s *Store) PublishModelChange(ctx context.Context) error {
 	hash := s.model.Manifest().ModelHash
-	takeOver := false
+	var stale, takeOver bool
 	// Outside the transaction, so a failed publication does not make the record
 	// of a running server stale.
 	confirmed, err := s.pool.Exec(ctx, `UPDATE published_content_model SET seen_at = now() WHERE hash = $1`, hash)
 	if err == nil && confirmed.RowsAffected() == 0 {
-		var stale bool
 		if err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM published_content_model
 			WHERE hash <> $1 AND seen_at < now() - make_interval(secs => $2))`, hash, modelRecordStale.Seconds()).Scan(&stale); stale {
 			takeOver = s.abandonedModelReads.Add(1) >= abandonedModelLimit
-		}
-		if err == nil && !stale {
-			s.abandonedModelReads.Store(0)
 		}
 	}
 	if err != nil {
 		s.abandonedModelReads.Store(0)
 		return err
+	}
+	if !stale || takeOver {
+		s.abandonedModelReads.Store(0)
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The row lock makes a second server wait, and then find nothing due.

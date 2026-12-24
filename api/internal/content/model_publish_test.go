@@ -130,6 +130,15 @@ func TestARunningServerTakesOverFromOneThatStopped(t *testing.T) {
 	if want := newModel.Manifest().ModelHash; hash != want {
 		t.Errorf("published model = %s, want the newer one %s", hash, want)
 	}
+
+	// A takeover does not shorten the wait before the next one.
+	notify.Reset()
+	step("the older server restarts again", older.NoteModelChange)
+	quietFor(10 * time.Minute)
+	step("the newer server is back first after an outage", newer.PublishModelChange)
+	if calls := notify.Calls(); len(calls) != 0 {
+		t.Errorf("the newer server published %v at once after an earlier takeover", calls)
+	}
 }
 
 // During a rolling deployment the old server can still be trying when the new

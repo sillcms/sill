@@ -235,6 +235,7 @@ test("a home page that another entry replaced as home is in no index", () => {
     expect(text).toContain("Welcome");
     expect(text).not.toContain("Home");
   }
+  expect(llmsText(entries, langs, site, "Site", "", settings, model)).toContain("> Welcome description\n");
   const roots = languageSitemapXml(entries, langs, site, "en", { settings, model }).match(/<loc>https:\/\/example\.test\/<\/loc>/g);
   expect(roots).toHaveLength(1);
 });

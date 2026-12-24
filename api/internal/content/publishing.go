@@ -70,7 +70,7 @@ func (s *Store) PublishedPosts(ctx context.Context, days int) (PublishedSummary,
 // type that has one, plus every published entry in an active language that has a
 // page and is not noindex. An entry's own robots string decides when it is set;
 // otherwise its type's default (postNoindex or pageNoindex, none for other
-// types) does. A robots string that is only whitespace,
+// types) does. A home page that another entry replaced as homepage has no address. A robots string that is only whitespace,
 // as JavaScript's String.prototype.trim counts it, is unset. It scans every published entry, so
 // callers cache the result.
 func (s *Store) SitemapEntryPages(ctx context.Context, postNoindex, pageNoindex bool) (int64, error) {
@@ -83,7 +83,11 @@ func (s *Store) SitemapEntryPages(ctx context.Context, postNoindex, pageNoindex 
 	var n int64
 	err := s.pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM entries e JOIN languages l ON l.code = e.lang AND l.active
-			WHERE e.status = 'published' AND e.type = ANY($3::text[]) AND NOT CASE
+			WHERE e.status = 'published' AND e.type = ANY($3::text[])
+				AND NOT (e.type = 'page' AND e.slug = 'home' AND EXISTS (
+					SELECT 1 FROM site_language_settings s JOIN entries h ON h.id = s.home_entry_id AND h.lang = s.lang
+					WHERE s.lang = e.lang AND h.id <> e.id AND h.status = 'published' AND h.type = ANY($3::text[])))
+				AND NOT CASE
 				WHEN jsonb_typeof(e.seo->'robots') = 'string' AND btrim(e.seo->>'robots', E' \t\n\r\f\013\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff') <> ''
 					THEN position('noindex' IN lower(e.seo->>'robots')) > 0
 				ELSE (e.type = 'post' AND $1) OR (e.type = 'page' AND $2)

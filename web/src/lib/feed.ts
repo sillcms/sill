@@ -23,9 +23,9 @@ function rfc822(value: string): string {
   return new Date(value).toUTCString();
 }
 
-export function feedPosts(entries: Entry[], lang: string): Entry[] {
+export function feedPosts(entries: Entry[], lang: string, settings?: SiteSettings): Entry[] {
   return entries
-    .filter((entry) => entry.type !== "page" && entry.lang === lang && entry.published_at && !hasNoindex(entry))
+    .filter((entry) => entry.type !== "page" && entry.lang === lang && entry.published_at && !hasNoindex(entry, settings))
     .sort((a, b) => Date.parse(b.published_at!) - Date.parse(a.published_at!) || b.id.localeCompare(a.id))
     .slice(0, feedItemLimit);
 }
@@ -33,7 +33,7 @@ export function feedPosts(entries: Entry[], lang: string): Entry[] {
 export type FeedChannel = { title: string; description: string };
 
 export function rssXml(entries: Entry[], langs: Language[], site: string | URL, lang: string, channel: FeedChannel, settings?: SiteSettings, model?: ContentModel): string {
-  const posts = feedPosts(entries.filter((entry) => entryPath(entry, langs, settings, model) !== ""), lang);
+  const posts = feedPosts(entries.filter((entry) => entryPath(entry, langs, settings, model) !== ""), lang, settings);
   const self = new URL(feedPath(lang), site).href;
   const link = new URL(blogPath(lang, langs, model), site).href;
   const lastBuild = posts.map((post) => post.updated_at).sort().at(-1);

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { modelWithEvent, pagelessTypeModel } from "../../test/content-model";
-import type { Entry, Language } from "./cms";
+import type { Entry, Language, SiteSettings } from "./cms";
 import { feedCacheTags, feedPosts, feedTypes, rssXml } from "./feed";
 
 const langs: Language[] = [
@@ -73,6 +73,12 @@ test("feedPosts orders newest first and keeps only this language's indexable pos
     makeEntry({ slug: "hidden", seo: { robots: "noindex" }, published_at: "2026-04-01T00:00:00Z" }),
   ], "en");
   expect(posts.map((post) => post.slug)).toEqual(["new", "mid", "old"]);
+});
+
+test("the feed leaves out posts the site-wide default hides from search engines", () => {
+  const settings: SiteSettings = { languages: {}, seo_templates: { post: { noindex: true } } };
+  const shown = makeEntry({ slug: "shown", published_at: "2026-01-01T00:00:00Z", seo: { robots: "index" } });
+  expect(feedPosts([makeEntry({ published_at: "2026-01-02T00:00:00Z" }), shown], "en", settings).map((post) => post.slug)).toEqual(["shown"]);
 });
 
 test("feedPosts clamps the feed to 20 items", () => {

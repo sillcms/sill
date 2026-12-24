@@ -69,7 +69,7 @@ export function agentsMarkdown(
   model?: ContentModel,
 ): string {
   const lines = [`# ${escapeMarkdownInline(siteName)}`];
-  const summary = siteSummary(entries, langs, configuredDescription);
+  const summary = siteSummary(entries, langs, configuredDescription, settings);
   if (summary) lines.push("", escapeMarkdownLine(summary));
 
   lines.push(
