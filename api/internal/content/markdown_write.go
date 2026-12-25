@@ -22,7 +22,7 @@ func writeMarkdown(body json.RawMessage, sizes map[string]mdSize, limit int, wor
 	if err := json.Unmarshal(body, &stored); err != nil {
 		return "", fmt.Errorf("decode stored body: %w", err)
 	}
-	blocks, budget := make([]mdBlock, len(stored)), MaxBodyBytes
+	blocks, budget := make([]mdBlock, len(stored)), int64(MaxBodyBytes)
 	for i, raw := range stored {
 		blocks[i] = markdownBlock(raw, &budget)
 	}

@@ -210,3 +210,23 @@ func TestValidLinkHref(t *testing.T) {
 		}
 	}
 }
+
+// The addresses add up to 2^32 bytes, which a 32-bit int counts as none. Such a
+// build is made with GOARCH=386, and only it can show a count that wraps.
+func TestLinkAddressesAreCountedPastAnInt32(t *testing.T) {
+	var block map[string]any
+	if err := json.Unmarshal([]byte(linkedText("/"+strings.Repeat("a", 1<<20-1), 4096, "")), &block); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateBody([]map[string]any{block}); err == nil || !strings.Contains(err.Error(), "the addresses of the links") {
+		t.Errorf("validate: error %v, want a refusal of the addresses", err)
+	}
+	raw, err := json.Marshal(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	markdown, err := writeAlone(json.RawMessage("["+string(raw)+"]"), 4<<20)
+	if err != nil || !strings.HasPrefix(markdown, "<!-- sill:block") {
+		t.Errorf("export: error %v, want the block as a comment", err)
+	}
+}

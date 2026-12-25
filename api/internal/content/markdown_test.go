@@ -21,7 +21,7 @@ func blocksOf(t testing.TB, body json.RawMessage) []mdBlock {
 	if err := json.Unmarshal(body, &stored); err != nil {
 		t.Fatal(err)
 	}
-	blocks, budget := make([]mdBlock, len(stored)), MaxBodyBytes
+	blocks, budget := make([]mdBlock, len(stored)), int64(MaxBodyBytes)
 	for i, raw := range stored {
 		blocks[i] = markdownBlock(raw, &budget)
 		if blocks[i].kind == mdRaw {
@@ -433,7 +433,7 @@ func TestMarkdownStaysWithinBounds(t *testing.T) {
 			t.Logf("seed %d: %s took %v", seed, what, d)
 		}
 	}
-	refused := 0
+	refused, read := 0, 0
 	const seeds = 40
 	for seed := range uint64(seeds) {
 		rng := rand.New(rand.NewPCG(seed, 2))
@@ -448,18 +448,24 @@ func TestMarkdownStaysWithinBounds(t *testing.T) {
 			}
 			return b.String()
 		}
-		file := "[a]: /" + long + strings.Repeat("&a;", rng.IntN(20000)) + "\n[b]: /media/" + long + "\n[c]: /c '" + long + "'\n\n"
-		// Few of the large files are within the limits, so most are small.
-		for size := 1 << (10 + rng.IntN(10)); len(file) < size; {
-			file += text(1+rng.IntN(size)) + "\n\n"
+		defs := "[a]: /" + long + strings.Repeat("&a;", rng.IntN(20000)) + "\n[b]: /media/" + long + "\n[c]: /c '" + long + "'\n\n"
+		// Few of the large files are within the limits, so most are small. The
+		// size is that of the text: the definitions alone are larger than most.
+		body := ""
+		for size := 1 << (10 + rng.IntN(10)); len(body) < size; {
+			body += text(1+rng.IntN(size)) + "\n\n"
 		}
-		file = strings.ToValidUTF8(file[:min(len(file), MaxMarkdownFile)], "")
+		file := strings.ToValidUTF8((defs + body)[:min(len(defs)+len(body), MaxMarkdownFile)], "")
+		if len(file) <= len(defs) {
+			t.Errorf("seed %d: the file holds no text", seed)
+		}
 		took("reading", seed, func() {
 			body, err := readMarkdown([]byte(file), 1)
 			if err != nil {
 				refused++
 				return
 			}
+			read++
 			size := 0
 			for _, b := range body.blocks {
 				size += len(b.src) + len(b.alt)
@@ -516,7 +522,7 @@ func TestMarkdownStaysWithinBounds(t *testing.T) {
 	if refused == 0 || refused == seeds {
 		t.Errorf("%d of %d files were refused, want some of each", refused, seeds)
 	}
-	t.Logf("%d of %d files were refused", refused, seeds)
+	t.Logf("%d of %d files were refused, %d read", refused, seeds, read)
 }
 
 // linkedText is a stored text block with n pieces of text in links to one
