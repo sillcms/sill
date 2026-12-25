@@ -31,6 +31,8 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Publishing history for editors:** editors can read the history, live state and single runs. A run shows only the names they may open elsewhere.
 - **Release preview links in the admin:** a release's **Preview links…** lists its links with status, expiry and opens, and turns one off. `GET /api/v1/admin/releases` filters by `status`.
 - **Reset two-step verification:** an administrator can reset a user's setup that no configured key opens any more (`DELETE /api/v1/admin/users/{id}/two-factor`). It is refused while the setup still works.
+- **Keep me signed in:** a checkbox on the sign-in page keeps a session for up to 30 days without activity and 90 days in all. It is off by default, and an administrator can turn the choice off on **Security**.
+- **Login history and sign-in alerts:** the login history filters by result, method and dates and exports to CSV, and Sessions shows how each one was signed in. Five failed sign-ins within 15 minutes open an alert. When a sign-in works after them, the account always gets an email, whatever its email preferences.
 - **Smaller API additions:** `PATCH /api/v1/admin/me/preferences` changes only the fields sent; the entry list sorted by newest and the media list in its default order also page by `cursor`; `GET /api/v1/admin/entries/links` returns the titles of up to 50 entries; `X-CMS-User` names the user a write was typed for, and the API answers `409` (`user_changed`) when somebody else is signed in.
 - **Admin screens:** Home dashboard, review screen comparing a draft with the live entry, account security for two-step sign-in and passkeys, site settings, languages, invites, and the redesigned entry list, entry editor and media library.
 - **Accounts:** user invitations, password reset and change with policy rules, and single sign-on with OpenID Connect.
@@ -96,6 +98,10 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - The API's rate limiters (sign-in, password reset, invitations, two-step sign-in, passkeys, single sign-on, cache purge and the new search and save limits) each track up to 100,000 clients individually; further clients share 1,024 overflow buckets. The front door's own limits are unchanged.
 - **Before you upgrade with webhooks:** stop the old servers first. The first start encrypts the stored webhook secrets, and a server of an older release then signs with an empty one. See the [upgrade notes](docs/api/upgrading.md#check-before-you-upgrade).
 - Every spelling of a page's address, such as escaped letters or another case of percent codes, is one page with one stored copy. A managed redirect applies however its source is written, so a saved rule that never matched because of its spelling starts to apply. Two rules for one address are a `409`.
+- An address that is escaped twice, such as `/%2561bout/`, answers `404`.
+- Moving an entry or a term to an address that a redirect pattern covers answers `422`, and a redirect for the address counts in every spelling.
+- Removing a passkey or an authenticator ends the other sessions that were signed in that way.
+- Saving the session or two-step rules never opens a session again that had already ended.
 - A page asked for with a query, such as `?utm_source=`, uses the page cache. The renderer no longer gets the query, except on the search page, so a custom theme can't read it.
 - Site pages answer `405` to methods other than `GET` and `HEAD`. A path with repeated slashes redirects to the one with single slashes.
 - The public API's language counts and translations leave out switched-off languages. A list query that takes longer than 3 seconds answers `503` with `Retry-After`.
@@ -145,6 +151,8 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Security
 
+- The CSV export of the not-found log writes text that a spreadsheet would run as a formula as plain text.
+- The request log hides the token of a preview link however its address is written.
 - Withdrawing an app's access, or revoking all of a user's tokens, also ends a sign-in or refresh that is under way and codes that were not used yet. Lowering a user's role ends those codes too.
 - The front door sends the renderer the path it checked, and answers `404` for every other spelling of the image endpoint, so the image cache and its limits always apply.
 - A restore from the admin does not bring back access that ended after the backup: tokens, app access, invitations and share links that no longer worked stay revoked. `scripts/restore.sh` can't know what ended, so it revokes them all unless you pass `--keep-tokens`.
