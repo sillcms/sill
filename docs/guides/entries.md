@@ -92,7 +92,7 @@ An import requires only `title`. Without the other keys, the type is `post`, the
 
 ### What the body keeps
 
-Paragraphs with bold, italic, inline code and links, headings, lists, quotes, code blocks, images and horizontal rules are written as Markdown. Underlined text uses `<u>`. Any other block, such as a page section or a video, is written as an HTML comment that starts with `<!-- sill:block` and holds the block's JSON. So is a text whose links have more than 2 MB of addresses together with the texts before it, which only an entry saved before Sill had that limit can have. Leave these comments as they are: an import turns each one back into the same block, after the checks a save in the editor makes.
+Paragraphs with bold, italic, inline code and links, headings, lists, quotes, code blocks, images and horizontal rules are written as Markdown. Underlined text uses `<u>`. Any other block, such as a page section or a video, is written as an HTML comment that starts with `<!-- sill:block` and holds the block's JSON. So is a text whose links have more than 2 MB of addresses together with the texts before it, which only an entry saved before Sill had that limit can have. A text is written that way too when it and the texts before it have more formatting than an import reads from one file, or when a zip has very much of it. Leave these comments as they are: an import turns each one back into the same block, after the checks a save in the editor makes.
 
 An import changes Markdown that Sill has no block for:
 

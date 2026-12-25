@@ -91,6 +91,8 @@ const (
 	// 999 bytes, and the levels of formatting around it are gone through again.
 	mdMaxWork    = 1_000_000_000
 	mdMarkerWork = 5000
+	// mdMaxZipWork is mdMaxWork for all entries of one zip together.
+	mdMaxZipWork = 10 * mdMaxWork
 	// mdMaxRead is the most bytes that are read out of one file: every text, and
 	// an address each time a link or image names it and again for each piece of
 	// text in the link. The file itself can hold an address once for all of them.
@@ -143,20 +145,28 @@ var mdLineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 // of the file it comes from. It stops soon after MaxBodyBlocks blocks, more
 // than a save accepts.
 func readMarkdown(source []byte, firstLine int) (mdBody, error) {
+	work := int64(mdMaxWork)
+	return readMarkdownWithin(source, firstLine, &work)
+}
+
+// readMarkdownWithin is readMarkdown for one of several texts that share work,
+// what is left of mdMaxWork for them. A refused text takes nothing from it.
+func readMarkdownWithin(source []byte, firstLine int, work *int64) (mdBody, error) {
 	budget := mdMaxRead
 	r := mdReader{source: source, firstLine: firstLine, budget: &budget}
-	if at, problem := mdCrowded(mdOutline.Parse(text.NewReader(source)), source); problem != "" {
+	spent, at, problem := mdCrowded(mdOutline.Parse(text.NewReader(source)), source, *work)
+	if problem != "" {
 		return mdBody{}, r.refuse(at, problem)
 	}
+	*work -= spent
 	r.blocks(mdParser.Parse(text.NewReader(source)).FirstChild(), "normal", 0)
 	return r.body, r.err
 }
 
 // mdCrowded returns where the first text that passes mdMaxMarkers, mdMaxLines or,
-// with the texts before it, mdMaxWork starts, and which it is. problem is ""
-// without one.
-func mdCrowded(doc ast.Node, source []byte) (at int, problem string) {
-	work := int64(0)
+// with the texts before it, maxWork starts, and which it is. problem is ""
+// without one, and work what the markers of all texts can cost.
+func mdCrowded(doc ast.Node, source []byte, maxWork int64) (work int64, at int, problem string) {
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering || n.Type() != ast.TypeBlock || n.IsRaw() {
 			return ast.WalkContinue, nil
@@ -174,7 +184,7 @@ func mdCrowded(doc ast.Node, source []byte) (at int, problem string) {
 			problem = mdCrowdedProblem
 		case lines.Len() > mdMaxLines:
 			problem = mdLongProblem
-		case work > mdMaxWork:
+		case work > maxWork:
 			problem = mdHeavyProblem
 		default:
 			return ast.WalkContinue, nil
@@ -182,7 +192,7 @@ func mdCrowded(doc ast.Node, source []byte) (at int, problem string) {
 		at = lines.At(0).Start
 		return ast.WalkStop, nil
 	})
-	return at, problem
+	return work, at, problem
 }
 
 func mdMarkers(line []byte) int {

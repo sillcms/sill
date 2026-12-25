@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"html"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -305,16 +306,18 @@ type ptSpan struct {
 	Marks []string `json:"marks"`
 }
 
+type ptMarkDef struct {
+	Key  string `json:"_key"`
+	Type string `json:"_type"`
+	Href string `json:"href"`
+}
+
 type ptBlock struct {
-	Type     string   `json:"_type"`
-	Style    string   `json:"style"`
-	ListItem string   `json:"listItem"`
-	Children []ptSpan `json:"children"`
-	MarkDefs []struct {
-		Key  string `json:"_key"`
-		Type string `json:"_type"`
-		Href string `json:"href"`
-	} `json:"markDefs"`
+	Type     string      `json:"_type"`
+	Style    string      `json:"style"`
+	ListItem string      `json:"listItem"`
+	Children []ptSpan    `json:"children"`
+	MarkDefs []ptMarkDef `json:"markDefs"`
 	ptImage
 	Images    []ptImage `json:"images"`
 	URL       string    `json:"url"`
@@ -398,7 +401,7 @@ func bodyHTML(raw json.RawMessage, site string) string {
 		return ""
 	}
 	var b strings.Builder
-	openList := ""
+	openList, linksLeft := "", content.MaxBodyBytes
 	for _, bl := range blocks {
 		listTag := map[string]string{"number": "ol", "bullet": "ul"}[bl.ListItem]
 		if bl.Type != "block" {
@@ -415,14 +418,18 @@ func bodyHTML(raw json.RawMessage, site string) string {
 					openList = listTag
 					b.WriteString("<" + listTag + ">")
 				}
-				b.WriteString("<li>" + spansHTML(bl) + "</li>")
+				b.WriteString("<li>")
+				spansHTML(&b, bl, &linksLeft)
+				b.WriteString("</li>")
 				continue
 			}
 			t, ok := ptStyles[bl.Style]
 			if !ok {
 				t = "p"
 			}
-			b.WriteString("<" + t + ">" + spansHTML(bl) + "</" + t + ">")
+			b.WriteString("<" + t + ">")
+			spansHTML(&b, bl, &linksLeft)
+			b.WriteString("</" + t + ">")
 		case "image":
 			figureHTML(&b, []ptImage{bl.ptImage}, bl.Caption, site)
 		case "gallery":
@@ -442,15 +449,15 @@ func bodyHTML(raw json.RawMessage, site string) string {
 		case "button":
 			b.WriteString(`<p><a href="` + html.EscapeString(safeHref(bl.Href)) + `">` + html.EscapeString(bl.Text) + "</a></p>")
 		case "code", "codeBlock":
-			code := ""
+			b.WriteString("<pre><code>")
 			if bl.Code != nil {
-				code = *bl.Code
+				b.WriteString(html.EscapeString(*bl.Code))
 			} else {
 				for _, s := range bl.Children {
-					code += s.Text
+					b.WriteString(html.EscapeString(s.Text))
 				}
 			}
-			b.WriteString("<pre><code>" + html.EscapeString(code) + "</code></pre>")
+			b.WriteString("</code></pre>")
 		case "table":
 			tableHTML(&b, bl)
 		}
@@ -461,25 +468,36 @@ func bodyHTML(raw json.RawMessage, site string) string {
 	return b.String()
 }
 
-func spansHTML(bl ptBlock) string {
-	var b strings.Builder
+// spansHTML writes the text of bl. The first of two mark definitions with one
+// key counts. linksLeft is the room for the addresses of links in the rest of
+// the body: a text whose link does not fit is written without it, as
+// content.DropLinksOver does.
+func spansHTML(b *strings.Builder, bl ptBlock, linksLeft *int) {
+	defs := make(map[string]ptMarkDef, len(bl.MarkDefs))
+	for _, d := range bl.MarkDefs {
+		if _, ok := defs[d.Key]; !ok {
+			defs[d.Key] = d
+		}
+	}
 	for _, s := range bl.Children {
-		out := strings.ReplaceAll(html.EscapeString(s.Text), "\n", "<br>")
+		// The first mark is the innermost tag.
+		var open, closed []string
 		for _, mark := range s.Marks {
 			if t, ok := ptDecorators[mark]; ok {
-				out = "<" + t + ">" + out + "</" + t + ">"
-				continue
-			}
-			for _, d := range bl.MarkDefs {
-				if d.Key == mark && d.Type == "link" {
-					out = `<a href="` + html.EscapeString(safeHref(d.Href)) + `">` + out + "</a>"
-					break
-				}
+				open, closed = append(open, "<"+t+">"), append(closed, "</"+t+">")
+			} else if d := defs[mark]; d.Type == "link" && len(d.Href) <= *linksLeft {
+				*linksLeft -= len(d.Href)
+				open, closed = append(open, `<a href="`+html.EscapeString(safeHref(d.Href))+`">`), append(closed, "</a>")
 			}
 		}
-		b.WriteString(out)
+		for _, t := range slices.Backward(open) {
+			b.WriteString(t)
+		}
+		b.WriteString(strings.ReplaceAll(html.EscapeString(s.Text), "\n", "<br>"))
+		for _, t := range closed {
+			b.WriteString(t)
+		}
 	}
-	return b.String()
 }
 
 func figureHTML(b *strings.Builder, images []ptImage, caption, site string) {
