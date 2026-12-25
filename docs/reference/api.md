@@ -82,6 +82,7 @@ A client that polls a restore should keep polling through the `503`. A session h
 | Request body on every route except the uploads below | 3 MiB, also after decompression | 413 `too_large`; a compressed body that expands past the limit is a 4xx |
 | An entry's `body` on create, save, autosave, live preview, restore, duplicate and import | 2 MiB of JSON, not counting spaces between tokens and counting each number written in full (`1e6` as `1000000`) | 422 `validation` on `body`. A WordPress import lists the entry in `entry_errors` and carries on |
 | The addresses of the links in that `body`, counted once for every piece of text in a link | 2 MiB together | 422 `validation` on `body`, with the block that passes the limit in `path` |
+| The [globals](../guides/globals.md) that the texts of that `body` insert | 1,000 | 422 `validation` on `body`, with the block that passes the limit in `path` |
 | The `fields` object of an entry, on every write that takes it | 256 KiB of JSON, counted like an entry's `body` | 422 `validation` on `fields` |
 | The `seo` object of an entry or a term, on every write that takes it, imports and MCP tools included | 64 KiB of JSON, counted like an entry's `body` | 422 `validation` on `seo` |
 | `POST /api/v1/admin/media`, `PUT /api/v1/admin/media/:id/file` | `MEDIA_MAX_MB` (10 MiB) per file | 413 `too_large` |
@@ -94,7 +95,7 @@ Send uploads unencoded: one with a `Content-Encoding` header, even an empty one,
 
 An upload is authorized before its body is read, so a caller who may not upload gets the 401 or 403 at once. When most of a refused body is still unsent, the server closes the connection after its answer. A request must arrive within 60 seconds; an allowed upload gets longer, enough for a full-size file at 32 KiB a second.
 
-An entry or term that was stored over a limit before the limit existed still loads, and a published entry stays published. Before saving it again, reduce any field that exceeds its limit.
+An entry or term that was stored over a limit before the limit existed still loads, and a published entry stays published. Before saving it again, reduce any field that exceeds its limit. When a stored body has more link addresses than the limit, the public API, the site and the export for WordPress keep the links up to the limit and the text of the others. When it inserts more than 1,000 globals, the site shows the first 1,000 and nothing in place of the others.
 
 ## Rate limits
 

@@ -67,11 +67,20 @@ function inlineText(value: unknown): string {
   return "";
 }
 
-function resolveTextBlock(block: PTBlock, globals: Globals): PTBlock {
+// The most inserted globals of one body that are filled in, as many as a save
+// accepts: MaxBodyGlobals in api/internal/content/blocks.go. A body stored
+// without that limit shows nothing in place of the ones after it.
+const MAX_BODY_GLOBALS = 1000;
+
+type Filling = { globals: Globals; left: number };
+
+function resolveTextBlock(block: PTBlock, filling: Filling): PTBlock {
   const markDefs: MarkDef[] = [...(block.markDefs ?? [])];
   const children = (block.children ?? []).flatMap((child, index) => {
     if (!isGlobalRef(child)) return [child];
-    const value = globals[child.key];
+    if (filling.left === 0) return [];
+    filling.left -= 1;
+    const value = filling.globals[child.key];
     const text = inlineText(value);
     if (!text) return [];
     if (!isLink(value)) return [{ _type: "span" as const, text, marks: [] }];
@@ -82,18 +91,18 @@ function resolveTextBlock(block: PTBlock, globals: Globals): PTBlock {
   return { ...block, markDefs, children };
 }
 
-function resolveValue(value: unknown, globals: Globals): unknown {
-  if (Array.isArray(value)) return value.map((item) => resolveValue(item, globals));
+function resolveValue(value: unknown, filling: Filling): unknown {
+  if (Array.isArray(value)) return value.map((item) => resolveValue(item, filling));
   if (!isRecord(value)) return value;
-  if (typeof value._type === "string") return resolveBlock({ ...value, _type: value._type }, globals);
-  return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, resolveValue(item, globals)]));
+  if (typeof value._type === "string") return resolveBlock({ ...value, _type: value._type }, filling);
+  return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, resolveValue(item, filling)]));
 }
 
-function resolveBlock(block: PTBlock, globals: Globals): PTBlock {
-  if (block._type === "block" && (block.children ?? []).some(isGlobalRef)) return resolveTextBlock(block, globals);
+function resolveBlock(block: PTBlock, filling: Filling): PTBlock {
+  if (block._type === "block" && (block.children ?? []).some(isGlobalRef)) return resolveTextBlock(block, filling);
   const fields: Record<string, unknown> = {};
   for (const [field, item] of Object.entries(block)) {
-    if (typeof item === "object" && item !== null) fields[field] = resolveValue(item, globals);
+    if (typeof item === "object" && item !== null) fields[field] = resolveValue(item, filling);
   }
   return { ...block, ...fields };
 }
@@ -102,7 +111,8 @@ function resolveBlock(block: PTBlock, globals: Globals): PTBlock {
 // depth. A link global becomes a link to its address. A global that is
 // missing (not public, no value, deleted) leaves nothing in its place.
 export function resolveGlobals(blocks: PTBlock[], globals: Globals): PTBlock[] {
-  return blocks.map((block) => resolveBlock(block, globals));
+  const filling = { globals, left: MAX_BODY_GLOBALS };
+  return blocks.map((block) => resolveBlock(block, filling));
 }
 
 // The entry with its inserted globals filled in, in the entry's language. An

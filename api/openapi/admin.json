@@ -19248,7 +19248,7 @@
           },
           "body": {
             "$ref": "#/components/schemas/Body",
-            "description": "The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. A body stored before these limits still loads"
+            "description": "The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. The addresses of its links may take up 2 MiB, counted for every piece of text in a link, and its texts may insert 1,000 globals. A body stored before these limits still loads"
           },
           "seo": {
             "$ref": "#/components/schemas/Seo"

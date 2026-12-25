@@ -143,6 +143,32 @@ func TestValidateBodyCountsEveryUseOfAnAddress(t *testing.T) {
 	}
 }
 
+func TestValidateBodyCountsInsertedGlobals(t *testing.T) {
+	text := func(n int) string {
+		return `{"_type":"block","children":[{"_type":"span","text":"a"}` + strings.Repeat(`,{"_type":"global","_key":"g","key":"phone"}`, n) + `]}`
+	}
+	answer := func(block string) string {
+		return `{"_type":"sectionFaq","items":[{"question":"q","answer":[` + block + `]}]}`
+	}
+	for _, tt := range []struct{ name, body, path string }{
+		{"at the limit", text(MaxBodyGlobals-1) + "," + answer(text(1)), ""},
+		{"one block over it", text(MaxBodyGlobals + 1), "body[0]"},
+		{"blocks over it together", text(MaxBodyGlobals-1) + `,{"_type":"divider"},` + answer(text(2)), "body[2]"},
+	} {
+		var blocks []map[string]any
+		if err := json.Unmarshal([]byte("["+tt.body+"]"), &blocks); err != nil {
+			t.Fatal(err)
+		}
+		problem, refused := errors.AsType[ValidationError](validateBody(blocks))
+		if refused != (tt.path != "") || problem.Path != tt.path {
+			t.Errorf("%s: refused %v at %q, want %q", tt.name, refused, problem.Path, tt.path)
+		}
+		if refused && !strings.Contains(problem.Msg, "at most 1000 global values") {
+			t.Errorf("%s: message %q does not name the limit", tt.name, problem.Msg)
+		}
+	}
+}
+
 func TestImportedHTMLCount(t *testing.T) {
 	tests := []struct {
 		body string
