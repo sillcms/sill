@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,6 +59,9 @@ func OpenWithParam(t *testing.T, pool *pgxpool.Pool, name, value string) *pgxpoo
 
 func withParam(t *testing.T, databaseURL, name, value string) string {
 	t.Helper()
+	if !strings.Contains(databaseURL, "://") {
+		return databaseURL + " " + name + "=" + value
+	}
 	u, err := url.Parse(databaseURL)
 	if err != nil {
 		t.Fatal("parse test database URL")

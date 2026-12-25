@@ -1,6 +1,10 @@
 package testdb
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+)
 
 func TestResetLeavesNoRowsAndRestartsIDs(t *testing.T) {
 	pool := Open(t)
@@ -31,5 +35,21 @@ func TestResetLeavesNoRowsAndRestartsIDs(t *testing.T) {
 	}
 	if again := insertDeploy(); again != first {
 		t.Errorf("first deploy after Reset has id %d, want %d", again, first)
+	}
+}
+
+func TestWithParamKeepsBothFormsOfAConnectionString(t *testing.T) {
+	for _, databaseURL := range []string{
+		"postgres://cms:secret@db.test:5442/cms_test?sslmode=disable",
+		"host=db.test port=5442 user=cms password=secret dbname=cms_test sslmode=disable",
+	} {
+		config, err := pgx.ParseConfig(withParam(t, databaseURL, "synchronous_commit", "off"))
+		if err != nil {
+			t.Errorf("%s: %v", databaseURL, err)
+			continue
+		}
+		if config.Host != "db.test" || config.Port != 5442 || config.Database != "cms_test" || config.RuntimeParams["synchronous_commit"] != "off" {
+			t.Errorf("%s: read as %s:%d/%s with %v", databaseURL, config.Host, config.Port, config.Database, config.RuntimeParams)
+		}
 	}
 }
