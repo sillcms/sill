@@ -75,6 +75,9 @@ func TestSendTellsARefusedSenderFromOtherRefusals(t *testing.T) {
 		{"Exchange Online", ".", "550 5.7.60 SMTP; Client does not have permissions to send as this sender", to, true, "smtp mail from: 550 5.7.60"},
 		{"Exchange Online at MAIL FROM", "MAIL", "550 5.7.60 SMTP; Client does not have permissions to send as this sender", to, true, "smtp mail from: 550 5.7.60"},
 		{"Amazon SES", ".", "554 Message rejected: Email address is not verified. The following identities failed the check in region EU-WEST-1: news@example.com", to, true, "smtp mail from: 554"},
+		{"Amazon SES with a sender's name", ".", "554 Message rejected: Email address is not verified. The following identities failed the check in region EU-WEST-1: Content Team <news@example.com>", to, true, "smtp mail from: 554"},
+		{"Zoho", "RCPT", "553 Relaying disallowed as news@example.com", to, true, "smtp mail from: 553"},
+		{"Zoho after the message", ".", "553 Relaying disallowed as news@example.com", to, true, "smtp mail from: 553"},
 		{"SendGrid", ".", "403 You are not authorized to send from that email address", to, true, "smtp mail from: 403"},
 		{"Postfix with a table of recipients", "RCPT", "550 5.1.0 <news@example.com>: Sender address rejected: User unknown in local recipient table", to, true, "smtp mail from: 550 5.1.0"},
 		{"Postfix without a sign-in", "RCPT", "553 5.7.1 <news@example.com>: Sender address rejected: not logged in", to, true, "smtp mail from: 553 5.7.1"},
@@ -95,6 +98,8 @@ func TestSendTellsARefusedSenderFromOtherRefusals(t *testing.T) {
 		{"blocked content that names the sender", ".", "554 5.7.1 Message from news@example.com looks like spam", to, false, "smtp data end: 554 5.7.1"},
 		{"content by status code", ".", "554 5.6.0 Bad message from news@example.com", to, false, "smtp data end: 554 5.6.0"},
 		{"SES sandbox that refuses the recipient too", ".", "554 Message rejected: Email address is not verified. The following identities failed the check in region EU-WEST-1: news@example.com, ana@example.com", to, false, "smtp data end: 554"},
+		{"SES sandbox that refuses the recipient alone", ".", "554 Message rejected: Email address is not verified. The following identities failed the check in region EU-WEST-1: ana@example.com", to, false, "smtp data end: 554"},
+		{"relaying refused for the client", "RCPT", "550 5.7.1 Relaying denied", to, false, "smtp rcpt: 550 5.7.1"},
 		{"SendGrid without a sign-in", "MAIL", "550 Unauthenticated senders not allowed", to, false, "smtp mail: 550"},
 
 		{"unknown recipient", "RCPT", "550 5.1.1 <ana@example.com>: Recipient address rejected: User unknown", to, false, "smtp rcpt: 550 5.1.1"},

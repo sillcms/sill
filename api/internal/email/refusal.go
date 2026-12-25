@@ -57,11 +57,13 @@ var (
 	// otherCode is that code for the recipient's address or mailbox, the mail
 	// system, the network or the content.
 	otherCode = regexp.MustCompile(`^5\.(?:1\.(?:[1-6]|10)|2\.[1-4]|[346]\.\d+)$`)
-	// forbiddenSender is how Exchange Online and SendGrid say that the account may
-	// not send from the address. SendGrid does so with a 403.
+	// forbiddenSender is how Exchange Online, SendGrid, Amazon SES and Zoho say that
+	// the account may not send from the address. SendGrid does so with a 403.
 	// https://github.com/MicrosoftDocs/SupportArticles-docs/blob/main/Exchange/ExchangeOnline/email-delivery/fix-issues-with-printers-scanners-and-lob-applications-that-send-email-using-off.md
 	// https://github.com/sendgrid/docs/blob/develop/content/docs/for-developers/sending-email/smtp-errors-and-troubleshooting.md
-	forbiddenSender = regexp.MustCompile(`(?i)\bpermissions to send as this sender\b|\bnot authorized to send from that email address\b`)
+	// https://docs.aws.amazon.com/ses/latest/dg/troubleshoot-smtp.html
+	// https://github.com/wger-project/docker/issues/35 (Zoho)
+	forbiddenSender = regexp.MustCompile(`(?i)\bpermissions to send as this sender\b|\bnot authorized to send from that email address\b|\bemail address is not verified\b|\brelaying disallowed as\b`)
 	// rejectedSender is how Postfix and Exim start or end such an answer. The rest
 	// can speak of anything, such as a "recipient table" or "not logged in".
 	// https://github.com/vdukhovni/postfix/blob/master/postfix/src/smtpd/smtpd_check.c
