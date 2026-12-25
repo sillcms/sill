@@ -1744,7 +1744,7 @@ export interface paths {
         };
         /**
          * Page cache hit rate, this period against the one before
-         * @description Counts the page requests that the page cache answered (`hits`) and those that had to be rendered (`misses`), summed over every server process and kept across restarts. A period is whole hours, the running one included. Counts are written once a minute. Requests that are never cached, such as files, redirects and pages that are not found, are left out, and so are pages a CDN in front of the site answers itself. Send `hours` or `days`, not both. Requires entries:read. Without integrations:read, `hits` and `misses` are left out and `hit_rate` is rounded to whole percents.
+         * @description Counts the page requests that the page cache answered (`hits`) and those that had to be rendered (`misses`), summed over every server process and kept across restarts. A period is whole hours, the running one included. Counts are written once a minute. Requests that are never cached, such as files, redirects and pages that are not found, are left out, and so are pages a CDN in front of the site answers itself. Send `hours` or `days`, not both. Requires entries:read. Without integrations:read, `hits` and `misses` are left out and `hit_rate` is rounded to whole percents, and null for a period with fewer than 100 page requests.
          */
         get: operations["getCacheStats"];
         put?: never;
@@ -7118,7 +7118,7 @@ export interface components {
             hits?: number;
             /** @description Only for callers with integrations:read */
             misses?: number;
-            /** @description Hits divided by hits and misses, 0 to 1, or null when there were none. Rounded to whole percents without integrations:read. */
+            /** @description Hits divided by hits and misses, 0 to 1, or null when there were none. Without integrations:read it is rounded to whole percents, and null below 100 requests. */
             hit_rate: number | null;
         };
         CacheStatus: {
