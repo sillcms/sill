@@ -151,18 +151,24 @@ type DigestMailWorker struct {
 	drafts   *content.Store
 	mailer   Mailer
 	adminURL string
-	now      func() time.Time
+	// now is the database's clock, which also dates the saves of drafts.
+	now func(context.Context) (time.Time, error)
 }
 
 // NewDigestMailWorker writes the digests from drafts, with links to adminURL.
 func NewDigestMailWorker(pool *pgxpool.Pool, drafts *content.Store, mailer Mailer, adminURL string) *DigestMailWorker {
-	return &DigestMailWorker{pool: pool, drafts: drafts, mailer: mailer, adminURL: adminURL, now: time.Now}
+	now := func(ctx context.Context) (now time.Time, err error) {
+		err = pool.QueryRow(ctx, `SELECT now()`).Scan(&now)
+		return now, err
+	}
+	return &DigestMailWorker{pool: pool, drafts: drafts, mailer: mailer, adminURL: adminURL, now: now}
 }
 
 // Work writes the digest and sends it, from what the person may see and wants at
 // this moment. It sends nothing when no draft waits, when the person or the site
 // has turned the digest off, and when the account is deactivated. During the
-// person's quiet hours it snoozes the job until they end.
+// person's quiet hours it snoozes the job until they end, and while the person's
+// mail of an earlier day is being sent until that one is done.
 //
 // A digest leaves the state 'queued' before it is sent and comes back to it only
 // when the mail server surely did not take the mail. So one whose job broke off,
@@ -175,6 +181,7 @@ func (w *DigestMailWorker) Work(ctx context.Context, job *river.Job[DigestMailAr
 	}
 	var (
 		wanted     bool
+		sending    bool
 		since      *time.Time
 		start, end *int16
 		tz         string
@@ -183,12 +190,13 @@ func (w *DigestMailWorker) Work(ctx context.Context, job *river.Job[DigestMailAr
 	err = w.pool.QueryRow(ctx, `
 		SELECT u.email, u.role, NOT u.can_publish, d.covered_until, p.quiet_start, p.quiet_end, COALESCE(p.time_zone, 'UTC'),
 			u.deactivated_at IS NULL AND COALESCE(p.email_enabled AND (p.email_events ->> $3)::boolean, false)
-				AND NOT EXISTS (SELECT 1 FROM email_settings WHERE $3 = ANY(events_off))
+				AND NOT EXISTS (SELECT 1 FROM email_settings WHERE $3 = ANY(events_off)),
+			EXISTS (SELECT 1 FROM river_job WHERE kind = $4 AND state = 'running' AND id <> $5 AND args ->> 'user_id' = d.user_id::text)
 		FROM draft_digests d
 		JOIN users u ON u.id = d.user_id
 		LEFT JOIN notification_preferences p ON p.user_id = d.user_id
-		WHERE d.user_id = $1 AND d.day = $2 AND d.status = 'queued'`, u.ID, day, EventDraftsDigest).
-		Scan(&u.Email, &u.Role, &u.PublishingWithdrawn, &since, &start, &end, &tz, &wanted)
+		WHERE d.user_id = $1 AND d.day = $2 AND d.status = 'queued'`, u.ID, day, EventDraftsDigest, job.Args.Kind(), job.ID).
+		Scan(&u.Email, &u.Role, &u.PublishingWithdrawn, &since, &start, &end, &tz, &wanted, &sending)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -196,10 +204,17 @@ func (w *DigestMailWorker) Work(ctx context.Context, job *river.Job[DigestMailAr
 		return fmt.Errorf("load digest: %w", err)
 	}
 	if !wanted {
-		_, err := w.move(ctx, job.Args.UserID, day, "queued", "skipped", nil)
+		_, err := w.move(ctx, job.Args.UserID, day, "queued", "skipped")
 		return err
 	}
-	now := w.now()
+	if sending {
+		// What that mail lists is only known once it has gone out.
+		return river.JobSnooze(time.Minute)
+	}
+	now, err := w.now(ctx)
+	if err != nil {
+		return fmt.Errorf("read the database's clock: %w", err)
+	}
 	if wait := quietFor(now, start, end, tz); wait > 0 {
 		return river.JobSnooze(wait)
 	}
@@ -209,12 +224,12 @@ func (w *DigestMailWorker) Work(ctx context.Context, job *river.Job[DigestMailAr
 		return fmt.Errorf("list agent drafts: %w", err)
 	}
 	if total == 0 {
-		_, err := w.move(ctx, u.ID, day, "queued", "skipped", nil)
+		_, err := w.move(ctx, u.ID, day, "queued", "skipped")
 		return err
 	}
 	m := digestMessage(drafts, total, w.adminURL)
 	m.To = u.Email
-	if mine, err := w.move(ctx, u.ID, day, "queued", "sending", nil); err != nil || !mine {
+	if mine, err := w.move(ctx, u.ID, day, "queued", "sending"); err != nil || !mine {
 		return err
 	}
 	err = w.mailer.Send(ctx, m)
@@ -222,8 +237,12 @@ func (w *DigestMailWorker) Work(ctx context.Context, job *river.Job[DigestMailAr
 	defer cancel()
 	switch {
 	case err == nil:
-		_, err = w.move(ctx, u.ID, day, "sending", "sent", &until)
-		return err
+		// The row can be the next day's by now. That day must not list these drafts again.
+		if _, err := w.pool.Exec(ctx, `UPDATE draft_digests SET covered_until = $3, status = CASE WHEN day = $2 THEN 'sent' ELSE status END
+			WHERE user_id = $1`, u.ID, day, until); err != nil {
+			return fmt.Errorf("mark digest sent: %w", err)
+		}
+		return nil
 	case errors.Is(err, email.ErrUnconfirmed):
 		slog.WarnContext(ctx, "digest not confirmed", "event", "email.digest_not_confirmed", "user_id", u.ID, "err", err)
 		return nil
@@ -232,17 +251,17 @@ func (w *DigestMailWorker) Work(ctx context.Context, job *river.Job[DigestMailAr
 	if job.Attempt >= job.MaxAttempts {
 		next = "failed"
 	}
-	if _, merr := w.move(ctx, u.ID, day, "sending", next, nil); merr != nil {
+	if _, merr := w.move(ctx, u.ID, day, "sending", next); merr != nil {
 		return errors.Join(err, merr)
 	}
 	return err
 }
 
 // move takes the digest of a day from one state to another and reports whether
-// it was in the first. A non-nil covered is up to when it listed drafts.
-func (w *DigestMailWorker) move(ctx context.Context, userID uuid.UUID, day time.Time, from, to string, covered *time.Time) (bool, error) {
-	tag, err := w.pool.Exec(ctx, `UPDATE draft_digests SET status = $4, covered_until = COALESCE($5, covered_until)
-		WHERE user_id = $1 AND day = $2 AND status = $3`, userID, day, from, to, covered)
+// it was in the first.
+func (w *DigestMailWorker) move(ctx context.Context, userID uuid.UUID, day time.Time, from, to string) (bool, error) {
+	tag, err := w.pool.Exec(ctx, `UPDATE draft_digests SET status = $4
+		WHERE user_id = $1 AND day = $2 AND status = $3`, userID, day, from, to)
 	if err != nil {
 		return false, fmt.Errorf("mark digest %s: %w", to, err)
 	}

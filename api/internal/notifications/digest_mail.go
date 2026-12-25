@@ -76,8 +76,10 @@ func plainLine(text string, limit int) string {
 }
 
 // joinsAddress reports whether r can hold the parts of an address together, as
-// the dot of a domain does. The dots after "." are those that a browser reads as
-// one. A number such as 2.0 or a time such as 10:30 is no address.
+// the dot of a domain does. The dots after "." are those that a browser or a
+// person reads as one. A mark or a character that shows nothing after a dot is
+// part of the address, which looks whole with it. A number such as 2.0 or a time
+// such as 10:30 is no address.
 func joinsAddress(before, r, after rune) bool {
 	switch r {
 	case '\\':
@@ -86,9 +88,9 @@ func joinsAddress(before, r, after rune) bool {
 		if unicode.IsDigit(before) && unicode.IsDigit(after) {
 			return false
 		}
-	case '@', '。', '．', '｡', '․':
+	case '@', '。', '．', '｡', '․', '﹒':
 	default:
 		return false
 	}
-	return before != ' ' && (unicode.IsLetter(after) || unicode.IsDigit(after) || strings.ContainsRune("/\\[-_\u200c\u200d", after))
+	return before != ' ' && (unicode.In(after, unicode.L, unicode.Nd, unicode.M) || !unicode.IsGraphic(after) || strings.ContainsRune("/\\[-_", after))
 }

@@ -153,19 +153,25 @@ func TestNotificationPreferencesAPI(t *testing.T) {
 		t.Fatalf("rejected put changed preferences to %+v", got)
 	}
 
-	// A token with chosen scopes may change the rest, but not this choice.
+	// A token with chosen scopes may change the rest, but not these choices.
 	scoped, _, err := authStore.IssueToken(ctx, u.ID, auth.Credential{}, auth.NewToken{Name: "scoped", Scopes: []string{string(auth.CapPreferencesManageOwn)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	status, raw = apiRequest(t, app, http.MethodPut, path, scoped, map[string]any{"events": map[string]bool{notifications.EventDraftsDigest: false}})
-	if status != fiber.StatusForbidden || !strings.Contains(string(raw), "scoped tokens cannot turn the daily drafts email on or off") {
-		t.Fatalf("scoped token turning the digest off = %d %s, want 403", status, raw)
+	for _, body := range []map[string]any{
+		{"events": map[string]bool{notifications.EventDraftsDigest: false}},
+		{"email_enabled": false},
+		{"quiet_hours": nil},
+	} {
+		status, raw = apiRequest(t, app, http.MethodPut, path, scoped, body)
+		if status != fiber.StatusForbidden || !strings.Contains(string(raw), "scoped tokens cannot change email_enabled, quiet_hours or the drafts.digest event") {
+			t.Fatalf("scoped token sending %v = %d %s, want 403", body, status, raw)
+		}
 	}
 	if status, raw := apiRequest(t, app, http.MethodPut, path, scoped, map[string]any{"email_enabled": true}); status != fiber.StatusOK {
 		t.Fatalf("scoped token saving the rest = %d %s, want 200", status, raw)
 	}
-	want.Events[notifications.EventTokenExpiring], want.QuietHours = true, nil
+	want.Events[notifications.EventTokenExpiring] = true
 	if got := get(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after the scoped token's save = %+v, want %+v", got, want)
 	}

@@ -64,8 +64,8 @@ func registerNotificationRoutes(adm fiber.Router, d Deps) {
 			put = d.Notifications.PutPreferencesScoped
 		}
 		p, err := put(c.Context(), u.ID, in)
-		if errors.Is(err, notifications.ErrOptIn) {
-			return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot turn the daily drafts email on or off")
+		if errors.Is(err, notifications.ErrUserOnly) {
+			return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot change email_enabled, quiet_hours or the drafts.digest event")
 		}
 		if err != nil {
 			return err

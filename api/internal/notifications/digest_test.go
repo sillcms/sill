@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -55,22 +56,25 @@ func TestDigestDay(t *testing.T) {
 
 func TestPlainLine(t *testing.T) {
 	for in, want := range map[string]string{
-		"Release 2.0 at 10:30, e.g. today...": "Release 2.0 at 10:30, e. g. today...",
-		"Wait... what? Yes: now":              "Wait... what? Yes: now",
-		"Two\r\nlines\u2028and\u2029more\x00": "Two lines and more",
-		"tab\tand \u202egnp.exe\u202c":        "tab and gnp. exe",
-		"zero\u200bwidth\ufeff":               "zerowidth",
-		"https://evil.example/reset":          "https: //evil. example/reset",
-		"WWW.EVIL.EXAMPLE":                    "WWW. EVIL. EXAMPLE",
-		"evil.\u200dexample":                  "evil. \u200dexample",
-		"evil。example evil．example":           "evil。 example evil． example",
-		"mailto:help@evil.example":            "mailto: help@ evil. example",
-		"file:\\\\host\\share \\\\host\\x":    "file: \\ \\host\\share \\ \\host\\x",
-		"\\\\host\\share":                     "\\ \\host\\share",
-		"http://192.0.2.1/x":                  "http: //192. 0. 2. 1/x",
-		"Go to evil.example.":                 "Go to evil. example.",
-		"نامه\u200cها 👩\u200d💻":               "نامه\u200cها 👩\u200d💻",
-		"  ":                                  "",
+		"Release 2.0 at 10:30, e.g. today...":                      "Release 2.0 at 10:30, e. g. today...",
+		"Wait... what? Yes: now":                                   "Wait... what? Yes: now",
+		"Two\r\nlines\u2028and\u2029more\x00":                      "Two lines and more",
+		"tab\tand \u202egnp.exe\u202c":                             "tab and gnp. exe",
+		"zero\u200bwidth\ufeff":                                    "zerowidth",
+		"https://evil.example/reset":                               "https: //evil. example/reset",
+		"WWW.EVIL.EXAMPLE":                                         "WWW. EVIL. EXAMPLE",
+		"evil.\u200dexample":                                       "evil. \u200dexample",
+		"evil.\ufe0fexample evil.\u034fexample evil.\u0903example": "evil. \ufe0fexample evil. \u034fexample evil. \u0903example",
+		"evil.\U000e0fffexample https:\ufe0f//evil":                "evil. \U000e0fffexample https: \ufe0f//evil",
+		"evil﹒example":                                             "evil﹒ example",
+		"evil。example evil．example":                                "evil。 example evil． example",
+		"mailto:help@evil.example":                                 "mailto: help@ evil. example",
+		"file:\\\\host\\share \\\\host\\x":                         "file: \\ \\host\\share \\ \\host\\x",
+		"\\\\host\\share":                                          "\\ \\host\\share",
+		"http://192.0.2.1/x":                                       "http: //192. 0. 2. 1/x",
+		"Go to evil.example.":                                      "Go to evil. example.",
+		"نامه\u200cها 👩\u200d💻":                                    "نامه\u200cها 👩\u200d💻",
+		"  ":                                                       "",
 	} {
 		if got := plainLine(in, 100); got != want {
 			t.Errorf("plainLine(%q) = %q, want %q", in, got, want)
@@ -157,8 +161,13 @@ func (s *digestSite) queue() []DigestMailArgs {
 
 func (s *digestSite) work(args DigestMailArgs, attempt int) error {
 	s.Helper()
-	w := NewDigestMailWorker(s.pool, content.NewStore(s.pool, deploy.NotifierFunc(deploy.RecordTagsTx)), s.mailer, "https://admin.example.test")
-	w.now = func() time.Time { return s.now }
+	return s.workWith(s.mailer, args, attempt)
+}
+
+func (s *digestSite) workWith(mailer Mailer, args DigestMailArgs, attempt int) error {
+	s.Helper()
+	w := NewDigestMailWorker(s.pool, content.NewStore(s.pool, deploy.NotifierFunc(deploy.RecordTagsTx)), mailer, "https://admin.example.test")
+	w.now = func(context.Context) (time.Time, error) { return s.now, nil }
 	return w.Work(s.Context(), &river.Job[DigestMailArgs]{JobRow: &rivertype.JobRow{Attempt: attempt, MaxAttempts: 10}, Args: args})
 }
 
@@ -305,7 +314,7 @@ func TestTwoServersSendOneDigest(t *testing.T) {
 	}
 	mails := make(countingMailer, 8)
 	send := NewDigestMailWorker(s.pool, content.NewStore(s.pool, deploy.NotifierFunc(deploy.RecordTagsTx)), mails, "https://admin.example.test")
-	send.now = func() time.Time { return s.now }
+	send.now = func(context.Context) (time.Time, error) { return s.now, nil }
 	atOnce(func() error {
 		return send.Work(t.Context(), &river.Job[DigestMailArgs]{JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 10}, Args: jobs[0]})
 	})
@@ -321,6 +330,76 @@ func (m countingMailer) Send(context.Context, email.Message) error {
 	m <- struct{}{}
 	return nil
 }
+
+// The database dates the saves, so a server whose clock is ahead of it must not
+// count by its own.
+func TestDigestCountsByTheClockOfTheDatabase(t *testing.T) {
+	s := newDigestSite(t)
+	s.person(auth.RoleEditor, true)
+	s.exec(`CREATE SCHEMA slow_clock`)
+	t.Cleanup(func() {
+		if _, err := s.pool.Exec(context.Background(), `DROP SCHEMA slow_clock CASCADE`); err != nil {
+			t.Error(err)
+		}
+	})
+	s.exec(`CREATE FUNCTION slow_clock.now() RETURNS timestamptz LANGUAGE sql AS $$SELECT pg_catalog.now() - interval '5 minutes'$$`)
+	slow := testdb.OpenWithParam(t, s.pool, "search_path", "slow_clock,public,pg_catalog")
+	var now time.Time
+	if err := slow.QueryRow(t.Context(), `SELECT now()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	s.draft(s.writer, "Before the mail", "Claude", now.Add(-time.Hour))
+	job := s.queue()[0]
+	w := NewDigestMailWorker(slow, content.NewStore(slow, deploy.NotifierFunc(deploy.RecordTagsTx)), s.mailer, "https://admin.example.test")
+	if err := w.Work(t.Context(), &river.Job[DigestMailArgs]{JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 10}, Args: job}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.mailer.sent) != 1 {
+		t.Fatalf("%d mails, want 1", len(s.mailer.sent))
+	}
+	s.exec(`DELETE FROM river_job`)
+	s.draft(s.writer, "Just after the mail", "Claude", now.Add(time.Second))
+	s.now = now.Add(24 * time.Hour)
+	mails := s.day()
+	if len(mails) != 1 || !strings.Contains(mails[0].Text, "Just after") || strings.Contains(mails[0].Text, "Before") {
+		t.Errorf("%d mails the next day, want 1 with the draft saved just after the mail: %+v", len(mails), mails)
+	}
+}
+
+// A mail that waited for the end of quiet hours can still be on its way when the
+// next day is queued, and a second worker takes that one at once.
+func TestDigestRemembersAMailThatEndsAfterTheNextDayBegan(t *testing.T) {
+	s := newDigestSite(t)
+	editor := s.person(auth.RoleEditor, true)
+	s.draft(s.writer, "Waiting", "Claude", s.now.Add(-time.Hour))
+	first := s.queue()[0]
+	var next DigestMailArgs
+	var beside error
+	if err := s.workWith(mailerFunc(func(ctx context.Context, m email.Message) error {
+		s.exec(`UPDATE river_job SET state = 'running'`)
+		s.now = s.now.Add(24 * time.Hour)
+		next = s.queue()[0]
+		beside = s.work(next, 1)
+		return s.mailer.Send(ctx, m)
+	}), first, 1); err != nil {
+		t.Fatal(err)
+	}
+	var snooze *rivertype.JobSnoozeError
+	if !errors.As(beside, &snooze) || len(s.mailer.sent) != 1 {
+		t.Errorf("the next mail beside the one on its way = %v, %d mails, want a snooze and 1", beside, len(s.mailer.sent))
+	}
+	s.exec(`DELETE FROM river_job`)
+	if err := s.work(next, 1); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.mailer.sent) != 1 || s.state(editor) != "skipped" {
+		t.Errorf("%d mails with one draft, state %s, want 1 and skipped", len(s.mailer.sent), s.state(editor))
+	}
+}
+
+type mailerFunc func(context.Context, email.Message) error
+
+func (f mailerFunc) Send(ctx context.Context, m email.Message) error { return f(ctx, m) }
 
 func TestTurningTheDigestOnWaitsForTheNextDay(t *testing.T) {
 	s := newDigestSite(t)
@@ -495,7 +574,9 @@ func TestDigestCapsTheListAndKeepsTitlesOnTheirLine(t *testing.T) {
 	}
 }
 
-func TestScopedPreferencesLeaveTheDigestChoice(t *testing.T) {
+// Whether a person gets email, and when, decides about the opt-in emails and the
+// one about failed sign-ins too.
+func TestScopedPreferencesLeaveWhatDecidesAboutMail(t *testing.T) {
 	s := newDigestSite(t)
 	u := s.person(auth.RoleEditor, false)
 	put := func(body string) error {
@@ -515,18 +596,42 @@ func TestScopedPreferencesLeaveTheDigestChoice(t *testing.T) {
 		}
 		return p
 	}
-	if err := put(`{"events":{"drafts.digest":true}}`); !errors.Is(err, ErrOptIn) || saved().Events[EventDraftsDigest] {
-		t.Errorf("turning it on = %v, saved %+v", err, saved())
+	const (
+		nothing = `{}`
+		off     = `{"email_enabled":false,"events":{"drafts.digest":true}}`
+		quiet   = `{"events":{"drafts.digest":true},"quiet_hours":{"start":"22:00","end":"07:00","time_zone":"UTC"}}`
+	)
+	for _, tc := range []struct{ name, saved, body string }{
+		{"the digest on", nothing, `{"events":{"drafts.digest":true}}`},
+		{"the digest off", quiet, `{"events":{"drafts.digest":false}}`},
+		{"email on", off, `{"email_enabled":true}`},
+		{"email off", nothing, `{"email_enabled":false}`},
+		{"quiet hours on", nothing, `{"quiet_hours":{"start":"08:00","end":"07:59"}}`},
+		{"other quiet hours", quiet, `{"quiet_hours":{"start":"22:00","end":"21:59","time_zone":"UTC"}}`},
+		{"quiet hours in another time zone", quiet, `{"quiet_hours":{"start":"22:00","end":"07:00","time_zone":"Asia/Tokyo"}}`},
+		{"no quiet hours", quiet, `{"quiet_hours":null}`},
+	} {
+		s.prefer(u, tc.saved)
+		before := saved()
+		if err := put(tc.body); !errors.Is(err, ErrUserOnly) || !reflect.DeepEqual(saved(), before) {
+			t.Errorf("%s = %v, saved %+v, want ErrUserOnly and %+v", tc.name, err, saved(), before)
+		}
 	}
-	s.prefer(u, `{"events":{"drafts.digest":true}}`)
-	if err := put(`{"events":{"drafts.digest":false}}`); !errors.Is(err, ErrOptIn) {
-		t.Errorf("turning it off = %v", err)
+	for _, body := range []string{off, quiet} {
+		s.prefer(u, body)
+		want := saved()
+		want.Events[EventTokenExpiring] = false
+		// Left out, and sent as they are.
+		same := strings.Replace(body, `"events":{`, `"events":{"token.expiring":false,`, 1)
+		for _, sent := range []string{`{"events":{"token.expiring":false}}`, same} {
+			if err := put(sent); err != nil || !reflect.DeepEqual(saved(), want) {
+				t.Errorf("%s over %s = %v, saved %+v, want %+v", sent, body, err, saved(), want)
+			}
+		}
 	}
-	if err := put(`{"events":{"token.expiring":false}}`); err != nil {
-		t.Fatal(err)
-	}
-	if p := saved(); !p.Events[EventDraftsDigest] || p.Events[EventTokenExpiring] {
-		t.Errorf("after a save that leaves the digest out: %+v", p)
+	s.prefer(u, nothing)
+	if err := put(`{"email_enabled":true,"events":{"drafts.digest":false},"quiet_hours":null}`); err != nil {
+		t.Errorf("the saved values = %v", err)
 	}
 }
 

@@ -129,7 +129,8 @@ Mail that people need to sign in, or that is about the safety of their account, 
 - Password reset
 - Invitation
 - Confirm a new address, and the notice to the old address
-- Failed sign-ins, unless the person turned their own email off
+- Failed sign-ins, unless the person turned their own email off. It waits for the end of their quiet
+  hours. A token with chosen scopes can't change either choice
 - Sign-in after failed tries, whatever the person's own choices are
 - Two-step reminder, which an administrator [sends to one person](admin.md#remind-someone)
 - Two-step verification reset, to the person whose second step [an administrator removed](admin.md#help-someone-who-lost-their-device)
@@ -138,7 +139,9 @@ Mail that people need to sign in, or that is about the safety of their account, 
 
 Someone who wants to hear of the drafts that agents leave turns on **Daily list of drafts left by
 agents** under **Notifications > Email preferences**. It is off until they do. Nobody else can turn it
-on for them: not an administrator who is viewing the admin as them, and not a token with chosen scopes.
+on for them: not an administrator who is viewing the admin as them, and not a token with chosen scopes,
+which can't turn all their email back on either. After a restore from the admin, it is off for everyone
+who had it off just before.
 
 The mail goes out at 08:00 in the time zone of the site's settings, or within the next five minutes.
 After a server was down at that hour, it goes out once when the server is back. In someone's quiet

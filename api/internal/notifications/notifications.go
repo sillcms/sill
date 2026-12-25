@@ -4,11 +4,13 @@
 package notifications
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -52,9 +54,9 @@ var optInEvents = []string{EventDraftsDigest}
 // is not one: it is about the safety of an account.
 var SiteEvents = []string{EventTokenExpiring, EventInviteRenewal, EventDraftsDigest}
 
-// ErrOptIn refuses to turn an opt-in email on or off with a credential that may
-// not make that choice for the user.
-var ErrOptIn = errors.New("only the user can turn an opt-in email on or off")
+// ErrUserOnly refuses to change a preference with a credential that may not make
+// that choice for the user.
+var ErrUserOnly = errors.New("only the user can change this preference")
 
 // maxMarkIDs caps how many notifications one PATCH can name.
 const maxMarkIDs = 100
@@ -271,7 +273,8 @@ type Preferences struct {
 	EmailEnabled bool            `json:"email_enabled"`
 	Events       map[string]bool `json:"events"`
 	QuietHours   *QuietHours     `json:"quiet_hours"`
-	// named holds the events a decoded body set.
+	// named holds the events a decoded body set, and "email_enabled" and
+	// "quiet_hours" when it set those.
 	named map[string]bool
 }
 
@@ -281,6 +284,19 @@ type QuietHours struct {
 	Start    string `json:"start"`
 	End      string `json:"end"`
 	TimeZone string `json:"time_zone"`
+}
+
+// sentQuietHours tells quiet hours that a body leaves out from null.
+type sentQuietHours struct {
+	value *QuietHours
+	sent  bool
+}
+
+func (q *sentQuietHours) UnmarshalJSON(raw []byte) error {
+	q.sent = true
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return dec.Decode(&q.value)
 }
 
 var clockRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
@@ -299,7 +315,7 @@ func DecodePreferences(r io.Reader) (Preferences, error) {
 	var w struct {
 		EmailEnabled *bool           `json:"email_enabled"`
 		Events       map[string]bool `json:"events"`
-		QuietHours   *QuietHours     `json:"quiet_hours"`
+		QuietHours   sentQuietHours  `json:"quiet_hours"`
 	}
 	dec := json.NewDecoder(r)
 	dec.DisallowUnknownFields()
@@ -310,7 +326,7 @@ func DecodePreferences(r io.Reader) (Preferences, error) {
 		return Preferences{}, ValidationError{Msg: "invalid JSON body"}
 	}
 	p := defaultPreferences()
-	p.named = w.Events
+	p.named = map[string]bool{"email_enabled": w.EmailEnabled != nil, "quiet_hours": w.QuietHours.sent}
 	if w.EmailEnabled != nil {
 		p.EmailEnabled = *w.EmailEnabled
 	}
@@ -318,9 +334,9 @@ func DecodePreferences(r io.Reader) (Preferences, error) {
 		if !slices.Contains(Events, e) {
 			return Preferences{}, ValidationError{Msg: fmt.Sprintf("unknown event %q", e), Field: "events"}
 		}
-		p.Events[e] = on
+		p.Events[e], p.named[e] = on, true
 	}
-	if q := w.QuietHours; q != nil {
+	if q := w.QuietHours.value; q != nil {
 		if !clockRe.MatchString(q.Start) || !clockRe.MatchString(q.End) {
 			return Preferences{}, ValidationError{Msg: "quiet_hours start and end must be times such as 22:00", Field: "quiet_hours"}
 		}
@@ -391,9 +407,10 @@ func (s *Store) PutPreferences(ctx context.Context, userID uuid.UUID, p Preferen
 	return p, savePreferences(ctx, s.pool, userID, p)
 }
 
-// PutPreferencesScoped is PutPreferences for a token with chosen scopes, which
-// may not decide about the opt-in emails: they stay as the user left them. It
-// returns ErrOptIn when p names another choice for one.
+// PutPreferencesScoped is PutPreferences for a token with chosen scopes. It may
+// not decide about the opt-in emails, nor about what holds back the email on
+// failed sign-ins: whether the user gets email, and their quiet hours. These stay
+// as the user left them, and it returns ErrUserOnly when p names another value.
 func (s *Store) PutPreferencesScoped(ctx context.Context, userID uuid.UUID, p Preferences) (Preferences, error) {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// A row to lock, so that a choice the user makes meanwhile is not lost.
@@ -405,11 +422,16 @@ func (s *Store) PutPreferencesScoped(ctx context.Context, userID uuid.UUID, p Pr
 			return err
 		}
 		for _, e := range optInEvents {
-			if on, ok := p.named[e]; ok && on != saved.Events[e] {
-				return ErrOptIn
+			if p.named[e] && p.Events[e] != saved.Events[e] {
+				return ErrUserOnly
 			}
 			p.Events[e] = saved.Events[e]
 		}
+		if p.named["email_enabled"] && p.EmailEnabled != saved.EmailEnabled ||
+			p.named["quiet_hours"] && !reflect.DeepEqual(p.QuietHours, saved.QuietHours) {
+			return ErrUserOnly
+		}
+		p.EmailEnabled, p.QuietHours = saved.EmailEnabled, saved.QuietHours
 		return savePreferences(ctx, tx, userID, p)
 	})
 	return p, err

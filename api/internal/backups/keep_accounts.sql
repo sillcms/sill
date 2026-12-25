@@ -2,7 +2,7 @@
 -- access than they had just before it. This part runs before pg_restore and
 -- copies every table that signing in reads, the approval rule, the webhooks with
 -- their delivery log, the email settings, whose sender gets the mail that could
--- not be delivered, and which daily mails have gone out.
+-- not be delivered, which daily mails have gone out, and who wants them.
 -- The sill command writes past the fence. With the tables locked by now, a change
 -- it makes from here on waits and then goes into the restored tables.
 -- pg_temp.keep_accounts() puts the copies in the restored tables and compares
@@ -13,7 +13,7 @@ DECLARE
 	name text;
 BEGIN
 	FOREACH name IN ARRAY ARRAY['users', 'user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities',
-		'two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings', 'draft_digests', 'site_settings'] LOOP
+		'two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings', 'draft_digests', 'notification_preferences', 'site_settings'] LOOP
 		EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I', name || '_before', name);
 	END LOOP;
 END $$;
@@ -99,6 +99,11 @@ BEGIN
 		EXECUTE format('DELETE FROM %I', name);
 		EXECUTE format('INSERT INTO %I SELECT b.* FROM pg_temp.%I b JOIN users u ON u.id = b.user_id', name, name || '_before');
 	END LOOP;
+	-- Nobody but the person turns this mail on. The rest of their choices comes from
+	-- the backup, so all their email can be on again where they had it off.
+	UPDATE notification_preferences p SET email_events = p.email_events - 'drafts.digest'
+		WHERE NOT EXISTS (SELECT FROM pg_temp.notification_preferences_before b WHERE b.user_id = p.user_id
+			AND (b.email_events ->> 'drafts.digest')::boolean AND (b.email_enabled OR NOT p.email_enabled));
 	FOREACH name IN ARRAY ARRAY['two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings'] LOOP
 		EXECUTE format('DELETE FROM %I', name);
 		EXECUTE format('INSERT INTO %I SELECT * FROM pg_temp.%I', name, name || '_before');

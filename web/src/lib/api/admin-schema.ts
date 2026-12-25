@@ -4209,7 +4209,7 @@ export interface paths {
         get: operations["getMyNotificationPreferences"];
         /**
          * Replace the signed-in user's notification preferences
-         * @description Replaces every preference: an omitted field gets its default, and so does an event left out of events: drafts.digest is off, the others are on. A token with chosen scopes cannot turn drafts.digest on or off: another value than the saved one answers 403, and a body without it leaves it as it is. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false. Neither applies to the email about a sign-in that succeeded after failed tries, which is always sent, at once.
+         * @description Replaces every preference: an omitted field gets its default, and so does an event left out of events: drafts.digest is off, the others are on. A token with chosen scopes cannot change email_enabled, quiet_hours or drafts.digest: another value than the saved one answers 403, and a body without them leaves them as they are. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false. Neither applies to the email about a sign-in that succeeded after failed tries, which is always sent, at once.
          */
         put: operations["putMyNotificationPreferences"];
         post?: never;
