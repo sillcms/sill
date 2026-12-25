@@ -142,8 +142,8 @@ The **Metrics** card on Home shows which share of page requests the page cache a
 days, next to the 7 days before. `GET /api/v1/admin/cache/stats` returns the same numbers for any
 period up to 14 days, such as `?hours=24`, and with `integrations:read` (editors and administrators)
 also how many hits and misses there were.
-Without it, a period with fewer than 100 page requests has no rate, and Home says that there were too
-few requests.
+Without it there are no numbers, not even the rate, and Home says that it is available to people who
+can see integrations.
 
 A hit is a page served from the cache, and a miss is one the renderer had to make first. These count
 as neither:

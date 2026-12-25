@@ -51,7 +51,7 @@ function assignments(): MyAssignments {
   };
 }
 
-// Authors get the rate without the counts.
+// Authors get no numbers.
 const noRequests = { hit_rate: null };
 
 async function renderHome(role: Profile['role'], waiting?: MyAssignments, cache?: Partial<CacheStats>): Promise<string> {
@@ -139,18 +139,15 @@ test('a list at the 20-entry cap shows 20+ instead of a total', async () => {
 });
 
 test('Metrics shows the page cache hit rate of both weeks and what a CDN hides', async () => {
-  const html = await renderHome('author', undefined, {
-    current: { hit_rate: 0.92 },
-    previous: { hit_rate: 0.5 },
+  const counted = { hits: 0, misses: 0, hit_rate: null };
+  const html = await renderHome('editor', undefined, {
+    current: { hits: 92, misses: 8, hit_rate: 0.92 },
+    previous: { hits: 1, misses: 1, hit_rate: 0.5 },
   });
   expect(html).toContain('Page cache hit rate');
   expect(html).toContain('>92%<');
   expect(html).toContain('50% in the previous 7 days');
   expect(html).toContain('pages the CDN answers itself never reach Sill');
-  expect(await renderHome('author', undefined, { current: { hit_rate: 0 } })).toContain(
-    'Too few page requests in the previous 7 days',
-  );
-  const counted = { hits: 0, misses: 0, hit_rate: null };
   expect(await renderHome('editor', undefined, { current: { hits: 0, misses: 3, hit_rate: 0 }, previous: counted })).toContain(
     'No page requests in the previous 7 days',
   );
@@ -160,11 +157,11 @@ test('without a hit rate, Metrics says why there is none', async () => {
   const counted = { hits: 0, misses: 0, hit_rate: null };
   const fresh = await renderHome('editor', undefined, { current: counted, previous: counted });
   expect(fresh).toContain('No page requests reached Sill in the last 7 days.');
-  // Without the counts there is no rate below 100 requests either.
-  expect(await renderHome('author')).toContain('Too few page requests in the last 7 days to show a rate. It takes at least 100.');
+  // Without integrations:read there is no rate at all.
+  expect(await renderHome('author')).toContain('Available to people who can see integrations.');
   expect(fresh).toContain('pages the CDN answers itself never reach Sill');
   expect(await renderHome('author', undefined, { page_cache: 'static' })).toContain('this site does not use the page cache');
-  const off = await renderHome('author', undefined, { page_cache: 'off', current: { hit_rate: 0 } });
+  const off = await renderHome('author', undefined, { page_cache: 'off' });
   expect(off).toContain('The page cache is turned off on the server.');
   expect(off).not.toContain('0%');
 });
