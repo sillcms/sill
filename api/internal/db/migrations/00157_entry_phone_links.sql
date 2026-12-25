@@ -62,8 +62,11 @@ $$;
 -- +goose StatementEnd
 
 -- Adds the phone links of the entries and drafts that have one. The locks keep a
--- save of these waiting, so that no list is made from an older body, and are taken
--- by id as a save takes them.
+-- save of these waiting, so that no list is made from an older body. They are taken
+-- as a save takes them, by id and the entry before its draft.
+SELECT 1 FROM entries e
+WHERE e.body::text ~* '"tel:' OR EXISTS (SELECT 1 FROM entry_drafts d WHERE d.entry_id = e.id AND d.body::text ~* '"tel:')
+ORDER BY e.id FOR NO KEY UPDATE;
 SELECT entry_links_refresh(id, false, body)
 FROM (SELECT id, body FROM entries WHERE body::text ~* '"tel:' ORDER BY id FOR NO KEY UPDATE) e;
 SELECT entry_links_refresh(entry_id, true, body)

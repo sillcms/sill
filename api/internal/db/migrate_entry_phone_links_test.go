@@ -79,3 +79,24 @@ func TestMigration157LocksEntriesByID(t *testing.T) {
 	const lock = `SELECT 1 FROM entries WHERE id = $1 FOR NO KEY UPDATE`
 	testdb.LocksInOrder(t, pool, func() error { return db.Migrate(t.Context(), pool) }, lock, low, lock, high)
 }
+
+// A save locks the entry and then its draft, also when only the draft has a
+// phone link.
+func TestMigration157LocksTheEntryOfADraftFirst(t *testing.T) {
+	pool := testdb.Open(t)
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), insertLinkingPage, id, []string{"/a/"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entry_drafts (entry_id, type, lang, slug, title, body)
+		VALUES ($1, 'page', 'en', 'phone', 'Page', '[{"_type":"button","text":"Call","href":"tel:+15550199"}]')`, id); err != nil {
+		t.Fatal(err)
+	}
+	// The migration has to write the link, as on a site that stored it before.
+	if _, err := pool.Exec(t.Context(), `DELETE FROM entry_links WHERE entry_id = $1 AND in_draft`, id); err != nil {
+		t.Fatal(err)
+	}
+	forget(t, pool, 157)
+	testdb.LocksInOrder(t, pool, func() error { return db.Migrate(t.Context(), pool) },
+		`SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, id, `SELECT 1 FROM entry_drafts WHERE entry_id = $1 FOR UPDATE`, id)
+}
