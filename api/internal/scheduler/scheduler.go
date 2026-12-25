@@ -170,9 +170,9 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 // lockDueEntriesTx locks the entries that are due and returns those to publish.
 // An entry whose scheduling user may not publish it goes back to draft, where a
 // user losing that right puts it, whether or not it is approved. So does one at an
-// address the site has since reserved, with the reason as its revision note. The
-// others wait while the site requires approval and their current version and terms
-// have none.
+// address the site has since reserved; content.Entry.ScheduleFailureReason says so
+// on admin reads. The others wait while the site requires approval and their
+// current version and terms have none.
 func lockDueEntriesTx(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
 	type dueEntry struct {
 		ID, AuthorID, ScheduledBy *uuid.UUID
@@ -199,26 +199,21 @@ func lockDueEntriesTx(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
 	if err != nil {
 		return nil, err
 	}
-	var allowed, refused, misplaced []uuid.UUID
+	var allowed, stopped []uuid.UUID
 	for _, e := range entries {
 		u, err := auth.ActiveUserTx(ctx, tx, e.ScheduledBy)
 		if err != nil {
 			return nil, err
 		}
 		switch {
-		case !auth.CanPublishEntry(u, e.AuthorID):
-			refused = append(refused, *e.ID)
-		case redirects.EntryPathReserved(redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}, langs):
-			misplaced = append(misplaced, *e.ID)
+		case !auth.CanPublishEntry(u, e.AuthorID),
+			redirects.EntryPathReserved(redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}, langs):
+			stopped = append(stopped, *e.ID)
 		case approved[*e.ID]:
 			allowed = append(allowed, *e.ID)
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE entries SET revision_note = $2 WHERE id = ANY($1)`,
-		misplaced, "Not published: "+content.ReservedPathReason); err != nil {
-		return nil, err
-	}
-	return allowed, auth.UnscheduleEntriesTx(ctx, tx, append(refused, misplaced...))
+	return allowed, auth.UnscheduleEntriesTx(ctx, tx, stopped)
 }
 
 // approvedEntriesTx returns which of the locked entries need no approval or have

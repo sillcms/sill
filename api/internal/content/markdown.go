@@ -76,8 +76,12 @@ const (
 	// inside other formatting can be as many levels deep: a long run of * is one
 	// marker but many levels, and inline calls itself for each.
 	mdMaxMarkers = 1000
+	// mdMaxLines is the most lines in one paragraph. For every line that a link's
+	// text or title runs over, the parser goes through all lines after it.
+	mdMaxLines = 5000
 
 	mdCrowdedProblem = "the paragraph has too much formatting to read; split it"
+	mdLongProblem    = "the paragraph has too many lines to read; split it"
 )
 
 // mdOutline reads only the block structure of a text, in linear time, and
@@ -122,17 +126,16 @@ var mdLineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 // than a save accepts.
 func readMarkdown(source []byte, firstLine int) (mdBody, error) {
 	r := mdReader{source: source, firstLine: firstLine}
-	if at := mdCrowded(mdOutline.Parse(text.NewReader(source)), source); at >= 0 {
-		return mdBody{}, r.refuse(at, mdCrowdedProblem)
+	if at, problem := mdCrowded(mdOutline.Parse(text.NewReader(source)), source); problem != "" {
+		return mdBody{}, r.refuse(at, problem)
 	}
 	r.blocks(mdParser.Parse(text.NewReader(source)).FirstChild(), "normal", 0)
 	return r.body, r.err
 }
 
-// mdCrowded returns where the first text with more than mdMaxMarkers markers
-// starts, or -1.
-func mdCrowded(doc ast.Node, source []byte) int {
-	at := -1
+// mdCrowded returns where the first text with more than mdMaxMarkers markers or
+// mdMaxLines lines starts, and which of the two it is. problem is "" without one.
+func mdCrowded(doc ast.Node, source []byte) (at int, problem string) {
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering || n.Type() != ast.TypeBlock || n.IsRaw() {
 			return ast.WalkContinue, nil
@@ -143,13 +146,18 @@ func mdCrowded(doc ast.Node, source []byte) int {
 			segment := lines.At(i)
 			markers += mdMarkers(segment.Value(source))
 		}
-		if markers > mdMaxMarkers {
-			at = lines.At(0).Start
-			return ast.WalkStop, nil
+		switch {
+		case markers > mdMaxMarkers:
+			problem = mdCrowdedProblem
+		case lines.Len() > mdMaxLines:
+			problem = mdLongProblem
+		default:
+			return ast.WalkContinue, nil
 		}
-		return ast.WalkContinue, nil
+		at = lines.At(0).Start
+		return ast.WalkStop, nil
 	})
-	return at
+	return at, problem
 }
 
 func mdMarkers(line []byte) int {
