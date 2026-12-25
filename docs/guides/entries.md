@@ -54,8 +54,8 @@ The admin never lists another user's personal views, not even for administrators
 ## Move entries as Markdown files
 
 - **Download one entry.** Open the row's actions menu and choose **Download as Markdown**. For a published entry with unpublished changes, the file holds the changed version.
-- **Download several.** Select them and choose **Export selected** to get a zip with one file per entry. Selecting rows needs a screen at least 768 px wide. The entries of one zip may be 32 MB together before compression, and you can make 6 zips a minute.
-- **Import a file.** Choose **Import Markdown** and pick a `.md` file of at most 1 MB. Sill creates a draft in your name and opens it. A message lists what the draft lacks or holds in another form. Importing needs the right to create entries.
+- **Download several.** Select them and choose **Export selected** to get a zip with one file per entry. Selecting rows needs a screen at least 768 px wide. The entries of one zip may be 32 MB together before compression, and you can make 6 zips a minute, one at a time.
+- **Import a file.** Choose **Import Markdown** and pick a `.md` file of at most 1 MB. Sill creates a draft in your name and opens it. A message lists what the draft lacks or holds in another form. A file with very much formatting in long paragraphs is refused: split the paragraphs or the file. Importing needs the right to create entries.
 
 The file starts with YAML front matter:
 

@@ -3,13 +3,17 @@ package httpapi_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -263,6 +267,109 @@ func TestMarkdownExportsAreLimitedPerUser(t *testing.T) {
 		}
 		if resp, _ := fetchFile(t, app, tt.method, tt.path, other.token, tt.body); resp.StatusCode == http.StatusTooManyRequests {
 			t.Errorf("%s: another user shares the count", tt.name)
+		}
+	}
+}
+
+func TestMarkdownZipExportIsOneAtATimePerUser(t *testing.T) {
+	app, pool := newApp(t)
+	author, other := opsUser(t, pool, "author"), opsUser(t, pool, "author")
+	id := opsEntry(t, app, author, "one", nil)
+	body := fmt.Sprintf(`{"ids":["%s"]}`, id)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- app.Listener(ln, fiber.ListenConfig{DisableStartupMessage: true}) }()
+	t.Cleanup(func() {
+		if err := app.Shutdown(); err != nil {
+			t.Error(err)
+		}
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	})
+	export := func(ctx context.Context, token string) (int, string, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+ln.Addr().String()+"/api/v1/admin/entries/export", strings.NewReader(body))
+		if err != nil {
+			return 0, "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, err := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(raw), err
+	}
+
+	// A lock on the entries keeps an export under way for as long as the test
+	// needs, at most 10 seconds.
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(func() { _ = tx.Rollback(context.Background()) })
+	defer release()
+	defer time.AfterFunc(10*time.Second, release).Stop()
+	if _, err := tx.Exec(t.Context(), `LOCK TABLE entries IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	waiting := func(n int) {
+		t.Helper()
+		for start := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+			var got int
+			if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got == n {
+				return
+			}
+			if time.Since(start) > 5*time.Second {
+				t.Fatalf("%d exports wait for the lock, want %d", got, n)
+			}
+		}
+	}
+
+	// The first download is cancelled while its zip is being built.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancelled := make(chan struct{})
+	go func() {
+		defer close(cancelled)
+		_, _, _ = export(ctx, author.token)
+	}()
+	waiting(1)
+
+	status, raw, err := export(t.Context(), author.token)
+	if err != nil || status != http.StatusConflict || !strings.Contains(raw, "another export of yours is still running") {
+		t.Errorf("a second export = %d %.200s %v, want 409", status, raw, err)
+	}
+
+	others := make(chan int, 1)
+	go func() {
+		status, _, _ := export(t.Context(), other.token)
+		others <- status
+	}()
+	waiting(2) // another user's export starts
+
+	cancel()
+	<-cancelled
+	release()
+	if status := <-others; status != http.StatusOK {
+		t.Errorf("another user = %d, want 200", status)
+	}
+	// The cancelled export frees its place when its work ends.
+	for start := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		status, raw, err := export(t.Context(), author.token)
+		if err == nil && status == http.StatusOK {
+			break
+		}
+		if status != http.StatusConflict || time.Since(start) > 3*time.Second {
+			t.Fatalf("after the cancelled export = %d %.200s %v, want 200", status, raw, err)
 		}
 	}
 }
