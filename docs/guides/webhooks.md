@@ -126,7 +126,9 @@ Open a delivery to see the payload and the start of the receiver's answer. Sill 
 of the answer, with the signing secret replaced by `[secret]` when the receiver repeats it.
 **Send again** sends a finished delivery once more with the same `X-CMS-Delivery` and body. The
 endpoint must be on. When the delivery was dropped before a planned retry, sending it again replaces
-that retry. The API answers `409`, and the admin shows the reason, in two more cases:
+that retry. A delivery whose last attempt has no result, for example because the server stopped
+during it, ends as **Failed** once River gives up on it, about an hour later. You can then send it
+again. The API answers `409`, and the admin shows the reason, in two more cases:
 
 - An attempt of the same delivery is running. Try again when it is over.
 - 20 deliveries that were sent again still wait for the endpoint, retries included. A test event that
@@ -189,8 +191,9 @@ When `CMS_SIGNING_KEY` is set, deliveries also carry a Web Bot Auth signature (`
 - Deliveries are River jobs on the `webhooks` queue, queued in the same transaction as the content
   change. A write that rolls back sends nothing, and a committed change is delivered even if the
   server restarts first.
-- Test events and deliveries that were sent again have a queue of their own, `webhooks_manual`, with 2
-  workers. A slow receiver of those doesn't delay the events of other endpoints.
+- Deliveries that were sent again run on the `webhooks_manual` queue and test events on
+  `webhooks_tests`, with 2 workers each. A slow receiver of those doesn't delay the events of other
+  endpoints, and tests don't delay what is sent again or the log's cleanup.
 - Any response other than 2xx, a timeout or a connection error is retried with River's backoff
   (attempt⁴ seconds plus jitter), up to 10 attempts over about five hours.
 - An attempt that starts while the endpoint is off is held back as **Waiting** and does not count.

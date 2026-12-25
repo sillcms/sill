@@ -168,5 +168,30 @@ test('countText and linkedFrom', () => {
   expect(countText({ entries: 0, menus: 0 })).toBe('');
   expect(countText({ entries: 1, menus: 0 })).toBe('1 entry');
   expect(countText({ entries: 0, menus: 3 })).toBe('3 menus');
-  expect(linkedFrom(answer([page('a', 'A'), page('b', 'B')], { total: 5 }), ['a'])).toMatchObject({ total: 4, all: { entries: 4, menus: 0 } });
+  expect(linkedFrom(answer([page('a', 'A'), page('b', 'B')]), ['a'])).toMatchObject({ total: 1, all: { entries: 1, menus: 0 }, checked: undefined });
+  expect(linkedFrom(answer([page('a', 'A'), page('b', 'B')], { total: 5 }), ['a'])).toMatchObject({ total: 1, all: { entries: 1, menus: 0 }, checked: { rows: 2, of: 5 } });
+});
+
+// The API answers with the first 100, so selected entries past them can't be
+// taken out of the count.
+test('the trash of several entries says when not every link was checked', async () => {
+  const about = entry('about', 'About');
+  backend({
+    contact: [answer([page('about', 'About'), page('home', 'Home')], { total: 140 })],
+    about: [answer([page('contact', 'Contact')], { total: 120 })],
+  });
+  await mount(dialog([contact, about]));
+  await until(() => text().includes('Home'), 'the references');
+  expect([...document.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['At least 1 entry links to “Contact”', 'More may link to “About”']);
+  expect(text()).toContain('Only the first 2 of 140 were checked against your selection.');
+  expect(text()).not.toContain('139');
+  expect(text()).not.toMatch(/No (other )?entry or menu links/);
+});
+
+test('one entry counts every link, also past the first 100', async () => {
+  backend({ contact: [answer([page('home', 'Home')], { total: 140 })] });
+  await mount(dialog([contact]));
+  await until(() => text().includes('140 entries link to it'), 'the count');
+  expect(text()).toContain('And 139 more.');
+  expect(text()).not.toContain('were checked');
 });

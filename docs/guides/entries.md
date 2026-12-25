@@ -55,7 +55,7 @@ The admin never lists another user's personal views, not even for administrators
 
 In the editor, **Referenced by** under the entry's details counts the entries and menus that link to the entry. Open it to see them by name. It counts links in text, buttons, page sections, and reference and URL fields. A link by path or by the site's full address counts, and so does one that a single redirect sends to the entry. A link that is only in an entry's unpublished changes says so. Links from entries in the trash don't count.
 
-**Move to trash** in the editor, in a row's actions menu and in the bulk bar asks first, and names what links to the entries you are about to remove. You can restore an entry for 30 days.
+**Move to trash** in the editor, in a row's actions menu and in the bulk bar asks first, and names what links to the entries you are about to remove. When you remove several entries and more than 100 entries and menus link to one of them, it checks the first 100 against your selection and says so. You can restore an entry for 30 days.
 
 You see the names of entries and menus you may open, and only the number of the others. After the upgrade that adds this, Sill goes through the entries saved before it in the background. Until that is done, both places say that more may link here.
 
@@ -63,7 +63,7 @@ You see the names of entries and menus you may open, and only the number of the 
 
 - **Download one entry.** Open the row's actions menu and choose **Download as Markdown**. For a published entry with unpublished changes, the file holds the changed version.
 - **Download several.** Select them and choose **Export selected** to get a zip with one file per entry. Selecting rows needs a screen at least 768 px wide. The entries of one zip may be 32 MB together before compression, and you can make 6 zips a minute. One export of yours runs at a time, a zip or a single entry.
-- **Import a file.** Choose **Import Markdown** and pick a `.md` file of at most 1 MB. Sill creates a draft in your name and opens it. A message lists what the draft lacks or holds in another form. A paragraph may have at most 1,000 formatting marks, such as `*` and `[`, and 5,000 lines, and a file with very much formatting in long paragraphs is refused too: split the paragraphs or the file. One import of yours runs at a time. Importing needs the right to create entries.
+- **Import a file.** Choose **Import Markdown** and pick a `.md` file of at most 1 MB. Sill creates a draft in your name and opens it. A message lists what the draft lacks or holds in another form. A paragraph may have at most 1,000 formatting marks, such as `*` and `[`, and 5,000 lines; a long row of `*` or `_` counts as one mark for every ten characters. A file with very much formatting is refused too, and so is one that names a long address for very many links or images: split the paragraphs or the file, or use shorter addresses. One import of yours runs at a time. Importing needs the right to create entries.
 
 The file starts with YAML front matter:
 
@@ -92,7 +92,7 @@ An import requires only `title`. Without the other keys, the type is `post`, the
 
 ### What the body keeps
 
-Paragraphs with bold, italic, inline code and links, headings, lists, quotes, code blocks, images and horizontal rules are written as Markdown. Underlined text uses `<u>`. Any other block, such as a page section or a video, is written as an HTML comment that starts with `<!-- sill:block` and holds the block's JSON. Leave these comments as they are: an import turns each one back into the same block, after the checks a save in the editor makes.
+Paragraphs with bold, italic, inline code and links, headings, lists, quotes, code blocks, images and horizontal rules are written as Markdown. Underlined text uses `<u>`. Any other block, such as a page section or a video, is written as an HTML comment that starts with `<!-- sill:block` and holds the block's JSON. So is a text whose links have more than 2 MB of addresses together with the texts before it, which only an entry saved before Sill had that limit can have. Leave these comments as they are: an import turns each one back into the same block, after the checks a save in the editor makes.
 
 An import changes Markdown that Sill has no block for:
 

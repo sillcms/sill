@@ -2,6 +2,7 @@ package content
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -21,9 +22,9 @@ func blocksOf(t testing.TB, body json.RawMessage) []mdBlock {
 	if err := json.Unmarshal(body, &stored); err != nil {
 		t.Fatal(err)
 	}
-	blocks := make([]mdBlock, len(stored))
+	blocks, budget := make([]mdBlock, len(stored)), MaxBodyBytes
 	for i, raw := range stored {
-		blocks[i] = markdownBlock(raw)
+		blocks[i] = markdownBlock(raw, &budget)
 		if blocks[i].kind == mdRaw {
 			var v any
 			if err := json.Unmarshal(raw, &v); err != nil {
@@ -50,7 +51,7 @@ func readAsFile(markdown string) (mdBody, error) {
 
 func checkMarkdownRoundTrip(t testing.TB, body json.RawMessage) string {
 	t.Helper()
-	markdown, err := writeMarkdown(body, nil)
+	markdown, err := writeMarkdown(body, nil, math.MaxInt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +331,7 @@ func linkTitles() map[string]string {
 
 func TestReadMarkdownRefusesLongLinkTitles(t *testing.T) {
 	for name, file := range linkTitles() {
-		if _, err := readMarkdown([]byte(file), 1); err == nil || !strings.Contains(err.Error(), "line 1: the file has too much formatting in long paragraphs") {
+		if _, err := readMarkdown([]byte(file), 1); err == nil || !strings.Contains(err.Error(), "line 1: the file has too much formatting to read") {
 			t.Errorf("%s: error %v, want a refusal of the file", name, err)
 		}
 	}
@@ -341,8 +342,35 @@ func TestReadMarkdownRefusesLongLinkTitles(t *testing.T) {
 func TestReadMarkdownLongFormattedParagraphs(t *testing.T) {
 	one := "b\n\n" + strings.Repeat("a<? ", mdMaxMarkers) + "\n" + strings.Repeat("a\n", mdMaxLines-1) + "\n"
 	_, err := readMarkdown([]byte(strings.Repeat(one, MaxMarkdownFile/len(one))), 1)
-	if err == nil || !strings.Contains(err.Error(), "too much formatting in long paragraphs") {
+	if err == nil || !strings.Contains(err.Error(), "the file has too much formatting to read") {
 		t.Errorf("error %v, want a refusal of the file", err)
+	}
+}
+
+// The files are small. What counts is how often they use one address.
+func TestReadMarkdownCountsEveryUseOfAnAddress(t *testing.T) {
+	address := "/media/" + strings.Repeat("a", 10<<10)
+	const uses = 450
+	for name, text := range map[string]string{
+		"links":                    strings.Repeat("[b] c ", uses),
+		"links without text":       strings.Repeat(strings.Repeat("[][b]", uses/2)+"\n\n", 2),
+		"pieces of one link":       "[" + strings.Repeat("**c** d ", uses/2) + "][b]",
+		"images in a link":         "[" + strings.Repeat("c ![d](/media/d.png) ", uses) + "][b]",
+		"images":                   strings.Repeat("![b]", uses),
+		"images of another site":   strings.Repeat("![e]", uses),
+		"images in an image":       "![" + strings.Repeat("![b]", uses) + "](/media/c.png)",
+		"titles of images":         strings.Repeat("![t]", uses),
+		"links in several blocks":  strings.Repeat("- [b]\n", uses),
+		"links that are left out":  strings.Repeat("[j] c ", uses),
+		"text of images in images": strings.Repeat("![", uses) + address + strings.Repeat("](/c)", uses),
+	} {
+		file := "[b]: " + address + "\n[t]: /media/t.png '" + address + "'\n[j]: javascript:" + address + "\n[e]: https://e.example" + address + "\n\n" + text
+		_, err := readMarkdown([]byte(file), 1)
+		if err == nil || !strings.Contains(err.Error(), ": the file is too large to read") {
+			t.Errorf("%s: error %v, want a refusal of the file", name, err)
+		} else if name == "links" && !strings.Contains(err.Error(), "line 6:") {
+			t.Errorf("%s: error %v, want the line of the links", name, err)
+		}
 	}
 }
 
@@ -362,8 +390,10 @@ func TestReadMarkdownOrdinaryLongFiles(t *testing.T) {
 		"sections": section, "a transcript": transcript,
 		"one line per paragraph": strings.Repeat("A [link](/a), some *emphasis* and `code` in a long line. ", 20) + "\n\n",
 		"one long list":          "- see [the guide](/g) for `this`\n",
+		"lines to fill in":       strings.Repeat("Name: "+strings.Repeat("_", 60)+"\n", 20) + "\n",
+		"one address often":      strings.Repeat("Read [the guide][guide] before you start, and **again** after the first week.\n", 20) + "\n",
 	} {
-		file := strings.Repeat(one, MaxMarkdownFile/len(one))
+		file := strings.Repeat(one, MaxMarkdownFile/len(one)) + "\n[guide]: https://example.com/" + strings.Repeat("guide/", 12) + "\n"
 		// A save takes far fewer blocks than some of these hold, which is
 		// refused elsewhere, so only the reading has to succeed.
 		if _, err := readMarkdown([]byte(file), 1); err != nil {
@@ -372,9 +402,8 @@ func TestReadMarkdownOrdinaryLongFiles(t *testing.T) {
 	}
 }
 
-// A run of * is one marker however long it is, so its nesting needs a limit of
-// its own. A small stack stands in for a large file: without that limit, a file
-// of 1 MB already overflows it.
+// A small stack stands in for a large file: without a limit on the nesting, a
+// file of 1 MB already overflows it.
 func TestReadMarkdownNesting(t *testing.T) {
 	defer debug.SetMaxStack(debug.SetMaxStack(16 << 20))
 	nested := func(levels int) string { return strings.Repeat("**", levels) + "a" + strings.Repeat("**", levels) }
@@ -386,6 +415,151 @@ func TestReadMarkdownNesting(t *testing.T) {
 	body, err := readMarkdown([]byte(nested(mdMaxMarkers/2)), 1)
 	if want := []mdSpan{{"a", mdMarks{strong: true}}}; err != nil || len(body.blocks) != 1 || !reflect.DeepEqual(body.blocks[0].spans, want) {
 		t.Errorf("nested bold = %+v %v", body.blocks, err)
+	}
+	// Nesting that is fine by itself, inside as many brackets as there may be.
+	const brackets = mdMaxMarkers/2 - 10
+	inside := strings.Repeat("[", brackets) + "![" + nested(mdMaxMarkers-50) + "](/a)" + strings.Repeat("]", brackets)
+	if _, err := readMarkdown([]byte(inside), 1); err == nil || !strings.Contains(err.Error(), "line 1: the paragraph has too much formatting") {
+		t.Errorf("nested bold in brackets: error %v, want a refusal", err)
+	}
+}
+
+// Random files, and random bodies, made of a few pieces that are cheap to
+// write and may be dear to read.
+func TestMarkdownStaysWithinBounds(t *testing.T) {
+	long := strings.Repeat("a", 20<<10)
+	pieces := []string{"[", "]", "![", "](", "](/a)", "[a]", "[b]", "![b]", "![c]", "[][a]", "[*a*][a]", "*", "**", "_", "*_", "`", "<b>", "</b>", "<!--", "&", "&amp;", "\\", "(", ")", "\"", " \"a\n", "\n", "\n\n", "- ", "> ", "a", "a ", "\t", " ", "\u0390", "A", long}
+	took := func(what string, seed uint64, work func()) {
+		t.Helper()
+		start := time.Now()
+		work()
+		// As in TestReadMarkdownTakesLittleTime, most of this is room for a slow machine.
+		if d := time.Since(start); d > 3*time.Second {
+			t.Errorf("seed %d: %s took %v", seed, what, d)
+		} else if d > 500*time.Millisecond {
+			t.Logf("seed %d: %s took %v", seed, what, d)
+		}
+	}
+	refused := 0
+	const seeds = 40
+	for seed := range uint64(seeds) {
+		rng := rand.New(rand.NewPCG(seed, 2))
+		text := func(size int) string {
+			var b strings.Builder
+			for b.Len() < size {
+				one := pieces[rng.IntN(len(pieces))]
+				if rng.IntN(2) == 0 {
+					one += pieces[rng.IntN(len(pieces))]
+				}
+				b.WriteString(strings.Repeat(one, 1+rng.IntN(min(400, 1+(size-b.Len())/len(one)))))
+			}
+			return b.String()
+		}
+		file := "[a]: /" + long + strings.Repeat("&a;", rng.IntN(20000)) + "\n[b]: /media/" + long + "\n[c]: /c '" + long + "'\n\n"
+		// Few of the large files are within the limits, so most are small.
+		for size := 1 << (10 + rng.IntN(10)); len(file) < size; {
+			file += text(1+rng.IntN(size)) + "\n\n"
+		}
+		file = strings.ToValidUTF8(file[:min(len(file), MaxMarkdownFile)], "")
+		took("reading", seed, func() {
+			body, err := readMarkdown([]byte(file), 1)
+			if err != nil {
+				refused++
+				return
+			}
+			size := 0
+			for _, b := range body.blocks {
+				size += len(b.src) + len(b.alt)
+				for _, s := range b.spans {
+					size += len(s.text) + len(s.href)
+				}
+			}
+			// The spaces at the ends of a piece of text can become pieces of their own.
+			if size > 3*mdMaxRead {
+				t.Errorf("seed %d: read %d bytes from a file of %d", seed, size, len(file))
+			}
+			if _, err := body.JSON(); err != nil {
+				t.Error(err)
+			}
+		})
+
+		var blocks []any
+		for range 1 + rng.IntN(8) {
+			children := []any{}
+			for range rng.IntN(600) {
+				one := pieces[rng.IntN(len(pieces)-1)]
+				marks := []string{}
+				for _, mark := range []string{"strong", "em", "underline", "code", []string{"a", "b"}[rng.IntN(2)]} {
+					if rng.IntN(3) == 0 {
+						marks = append(marks, mark)
+					}
+				}
+				children = append(children, map[string]any{"text": strings.Repeat(one, 1+rng.IntN(5)), "marks": marks})
+			}
+			b := map[string]any{"_type": "block", "children": children, "markDefs": []any{
+				map[string]any{"_type": "link", "_key": "a", "href": "/" + strings.Repeat("a", rng.IntN(10000))},
+				map[string]any{"_type": "link", "_key": "b", "href": "/" + strings.Repeat("<", rng.IntN(10000))},
+			}}
+			if rng.IntN(2) == 0 {
+				b["listItem"], b["level"] = "bullet", 1+rng.IntN(3)
+			}
+			blocks = append(blocks, b)
+		}
+		raw, err := json.Marshal(blocks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		took("writing", seed, func() {
+			markdown, err := writeMarkdown(raw, nil, math.MaxInt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A < in an address is written as two characters and in a comment as six.
+			if most := 6*len(raw) + 2*MaxBodyBytes; len(markdown) > most {
+				t.Errorf("seed %d: wrote %d bytes for a body of %d", seed, len(markdown), len(raw))
+			}
+		})
+	}
+	if refused == 0 || refused == seeds {
+		t.Errorf("%d of %d files were refused, want some of each", refused, seeds)
+	}
+	t.Logf("%d of %d files were refused", refused, seeds)
+}
+
+// linkedText is a stored text block with n pieces of text in links to one
+// address, and as many beside them.
+func linkedText(address string, n int, more string) string {
+	pair := `{"_type":"span","text":"a","marks":["l"]},{"_type":"span","text":"b"},`
+	return `{"_type":"block",` + more + `"markDefs":[{"_type":"link","_key":"l","href":"` + address + `"}],"children":[` + strings.TrimSuffix(strings.Repeat(pair, n), ",") + `]}`
+}
+
+func TestWriteMarkdownCountsEveryUseOfAnAddress(t *testing.T) {
+	address := "/" + strings.Repeat("a", 10<<10-1)
+	const half = MaxBodyBytes / (10 << 10) / 2
+	for name, more := range map[string]string{"paragraphs": "", "list items": `"listItem":"bullet","level":1,`} {
+		// The third block is over what the first two leave, and the last one is not.
+		body := "[" + strings.Join([]string{linkedText(address, half, more), linkedText(address, half-2, more), linkedText(address, half, more), linkedText("/b", 1, more)}, ",") + "]"
+		markdown, err := writeMarkdown(json.RawMessage(body), nil, math.MaxInt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if comments := strings.Count(markdown, "<!-- sill:block"); comments != 1 || !strings.HasSuffix(markdown, "[a](/b)b\n") {
+			t.Errorf("%s: %d blocks are comments, want the third of four", name, comments)
+		}
+		if size := strings.Count(markdown, address) * len(address); size > MaxBodyBytes+len(address) {
+			t.Errorf("%s: wrote %d bytes of addresses, want at most %d", name, size, MaxBodyBytes)
+		}
+	}
+}
+
+func TestWriteMarkdownStopsAtItsLimit(t *testing.T) {
+	body := json.RawMessage("[" + p(span("one")) + "," + p(span("two")) + "]")
+	const want = "one\n\ntwo\n"
+	if got, err := writeMarkdown(body, nil, len(want)); err != nil || got != want {
+		t.Errorf("at the limit: %q %v", got, err)
+	}
+	if _, err := writeMarkdown(body, nil, len(want)-1); !errors.Is(err, ErrMarkdownZipTooLarge) {
+		t.Errorf("over the limit: error %v, want %v", err, ErrMarkdownZipTooLarge)
 	}
 }
 
@@ -408,8 +582,30 @@ func TestReadMarkdownLines(t *testing.T) {
 	checkMarkdownRoundTrip(t, raw)
 }
 
+func TestReadMarkdownDeepLists(t *testing.T) {
+	list, items := "> a\n\n", 0
+	for level := range MaxListLevel {
+		list += "> " + strings.Repeat("  ", level) + "- b\n"
+	}
+	body, err := readMarkdown([]byte(list), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range body.blocks {
+		if b.listItem != "" {
+			items++
+			if b.level != items {
+				t.Errorf("item %d has level %d", items, b.level)
+			}
+		}
+	}
+	if items != MaxListLevel {
+		t.Errorf("read %d items, want %d", items, MaxListLevel)
+	}
+}
+
 func TestMarkdownMarkers(t *testing.T) {
-	for text, want := range map[string]int{"a*b**c_d": 3, `\**a`: 1, "\\``a": 1, `\*a\_`: 0, "*_*": 3, "[a](<b>)": 3} {
+	for text, want := range map[string]int{"a*b**c_d": 3, `\**a`: 1, "\\``a": 1, `\*a\_`: 0, "*_*": 3, "[a](<b>)": 3, strings.Repeat("*", 10): 1, strings.Repeat("*", 11) + "_": 3} {
 		if got := mdMarkers([]byte(text)); got != want {
 			t.Errorf("%q has %d markers, want %d", text, got, want)
 		}

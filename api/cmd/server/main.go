@@ -183,6 +183,7 @@ func main() {
 			scheduler.Queue:      {MaxWorkers: 1},
 			"webhooks":           {MaxWorkers: 4},
 			webhooks.ManualQueue: {MaxWorkers: 2},
+			webhooks.TestQueue:   {MaxWorkers: 2},
 			exports.Queue:        {MaxWorkers: 1},
 			importer.Queue:       {MaxWorkers: 1},
 			backups.Queue:        {MaxWorkers: 1},

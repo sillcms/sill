@@ -272,12 +272,8 @@ func (s *Store) Enable(ctx context.Context, id uuid.UUID, sendWaiting bool) (End
 			}
 			return get(ctx, tx, id)
 		}
-		// The job that held back a delivery says whether someone had sent it again.
-		// River keeps finished jobs for a day.
 		rows, err := tx.Query(ctx, `UPDATE webhook_deliveries SET status = 'pending'
-			WHERE endpoint_id = $1 AND status = 'waiting' RETURNING id, endpoint_id, event, payload,
-				id IN (SELECT (args->>'delivery_id')::bigint FROM river_job
-					WHERE kind = 'webhook_delivery' AND args @> jsonb_build_object('endpoint_id', $1::uuid, 'resent', true))`, id)
+			WHERE endpoint_id = $1 AND status = 'waiting' RETURNING id, endpoint_id, event, payload, resent`, id)
 		if err != nil {
 			return Endpoint{}, err
 		}
