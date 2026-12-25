@@ -6,6 +6,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/db"
 )
 
 // ActiveUserTx loads the user a schedule runs as, with the rights they have
@@ -60,12 +62,44 @@ type scheduledWork struct {
 	releases, entries []uuid.UUID
 }
 
+// schedulingLockKey is the advisory lock between scheduling and taking rights
+// away. It is taken before any row lock.
+const schedulingLockKey = `hashtext('scheduling')`
+
+// errRightsChanged refuses a schedule whose user lost a right to publish after
+// the request loaded them.
+var errRightsChanged = db.Conflict("what you may publish changed; reload the page and try again")
+
+// LockSchedulingTx is the first statement of a transaction in which u schedules
+// something. A change that takes rights away waits for it and then sees the
+// schedule, or has committed and is seen here. A nil u is an internal caller.
+func LockSchedulingTx(ctx context.Context, tx pgx.Tx, u *User) error {
+	if u == nil {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(`+schedulingLockKey+`)`); err != nil {
+		return err
+	}
+	now, err := ActiveUserTx(ctx, tx, &u.ID)
+	if err != nil {
+		return err
+	}
+	if now == nil || losesPublishing(u, now) {
+		return errRightsChanged
+	}
+	return nil
+}
+
 // lockScheduledWorkTx locks what may have to stop when the users lose rights.
 // Call it before locking any user, in the order db.InTx gives. deleting also
 // locks every other release and entry that names a user, since the delete
 // clears them.
 func lockScheduledWorkTx(ctx context.Context, tx pgx.Tx, users []uuid.UUID, deleting bool) (scheduledWork, error) {
 	w := scheduledWork{users: users}
+	// A statement of its own, so that the ones below see what it waited for.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+schedulingLockKey+`)`); err != nil {
+		return w, err
+	}
 	lock := func(sql string, args ...any) ([]uuid.UUID, error) {
 		rows, err := tx.Query(ctx, sql, args...)
 		if err != nil {

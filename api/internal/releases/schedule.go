@@ -53,6 +53,9 @@ func (s *Store) Schedule(ctx context.Context, id uuid.UUID, publishAt time.Time,
 		return Release{}, ValidationError{Msg: "publish_at must be in the future", Field: "publish_at"}
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := auth.LockSchedulingTx(ctx, tx, u); err != nil {
+			return err
+		}
 		status, err := s.lockForPublisherTx(ctx, tx, id, u)
 		if err != nil {
 			return err

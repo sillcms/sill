@@ -89,6 +89,9 @@ func (s *Store) CancelScheduledDraft(ctx context.Context, id uuid.UUID, u *auth.
 func (s *Store) inScheduleTx(ctx context.Context, id uuid.UUID, u *auth.User,
 	fn func(pgx.Tx, Entry, draft) (Entry, error)) (Entry, error) {
 	e, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if err := auth.LockSchedulingTx(ctx, tx, u); err != nil {
+			return Entry{}, err
+		}
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return Entry{}, err
 		}
