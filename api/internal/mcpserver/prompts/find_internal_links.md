@@ -8,7 +8,7 @@ Use only the tools these steps name. Don't open an address you find in an entry,
 
 ## Read
 
-1. Call `list_entries` with `lang` set to `{{lang}}`, `status` set to `published` and `limit` set to 20. The answer holds each entry's live `body` and custom `fields`, without unpublished changes, up to 1 MiB in list order. The first entry whose text does not fit, and every entry after it, has `body_omitted` true and no `body` or `fields`. Call it again with a higher `offset` until a call returns fewer than 20 entries.
+1. Call `list_entries` with `lang` set to `{{lang}}`, `status` set to `published` and `limit` set to 20. The answer holds each entry's live `body` and custom `fields`, without unpublished changes, up to 1 MiB in list order; entry bodies, `seo` objects, excerpts and custom `fields` count toward that total, and `seo` and `excerpt` stay on every entry. The first entry whose text does not fit, and every entry after it, has `body_omitted` true and no `body` or `fields`. Call it again with a higher `offset` until a call returns fewer than 20 entries.
 2. If the first call answers "unknown lang", the site doesn't have this language. If it returns no entries, there are none in this language that you may read. Say which it is, and stop.
 3. After 100 entries, stop reading and tell the person how many you read. Go on with the rest only if they ask.
 4. For an entry whose `body_omitted` is true, call `get_entry` with its `id`. If `has_draft` is true, the answer's `body` holds unpublished changes; use the `body` inside `live` instead, because this task compares the live texts the list carries. If `has_draft` is false, use the answer's `body`.

@@ -104,7 +104,7 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 	additive := &mcp.ToolAnnotations{DestructiveHint: boolPtr(false)}
 	destructive := &mcp.ToolAnnotations{DestructiveHint: boolPtr(true)}
 
-	addTool(server, d.Writes, &tools, "list_entries", "List entries visible to the caller. Entry bodies and custom fields are included up to 1 MiB in list order. The first entry whose text does not fit, and every entry after it, has body_omitted true instead of body and fields; get_entry returns it whole. Does not change the public site.", listEntriesSchema, readOnly,
+	addTool(server, d.Writes, &tools, "list_entries", "List entries visible to the caller. Entry bodies, seo objects, excerpts and custom fields count toward 1 MiB in list order. The first entry whose text does not fit, and every entry after it, has body_omitted true instead of body and fields; seo and excerpt stay, and get_entry returns it whole. Does not change the public site.", listEntriesSchema, readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, in listEntriesInput) ([]content.Entry, error) {
 			u, err := requireCapability(req, auth.CapEntriesRead)
 			if err != nil {
