@@ -119,6 +119,30 @@ func TestBlockSchemaOlderVersionStillAccepted(t *testing.T) {
 	}
 }
 
+func TestValidateBodyCountsEveryUseOfAnAddress(t *testing.T) {
+	address := "/" + strings.Repeat("a", 10<<10-1)
+	const most = MaxBodyBytes / (10 << 10)
+	columns := func(block string) string {
+		return `{"_type":"sectionColumns","columns":[{"blocks":[` + block + `]},{"blocks":[]}]}`
+	}
+	for _, tt := range []struct{ name, body, path string }{
+		{"at the limit", linkedText(address, most, ""), ""},
+		{"one block over it", linkedText(address, most+1, ""), "body[0]"},
+		{"blocks over it together", linkedText(address, most, "") + `,{"_type":"divider"},` + linkedText(address, 1, ""), "body[2]"},
+		{"in a column", linkedText(address, most, "") + "," + columns(linkedText(address, 1, "")), "body[1]"},
+		{"one mark twice", `{"_type":"block","markDefs":[{"_type":"link","_key":"l","href":"` + address + `"}],"children":[{"text":"a","marks":[` + strings.Repeat(`"l",`, most) + `"l"]}]}`, "body[0]"},
+	} {
+		var blocks []map[string]any
+		if err := json.Unmarshal([]byte("["+tt.body+"]"), &blocks); err != nil {
+			t.Fatal(err)
+		}
+		problem, refused := errors.AsType[ValidationError](validateBody(blocks))
+		if refused != (tt.path != "") || problem.Path != tt.path {
+			t.Errorf("%s: refused %v at %q, want %q", tt.name, refused, problem.Path, tt.path)
+		}
+	}
+}
+
 func TestImportedHTMLCount(t *testing.T) {
 	tests := []struct {
 		body string

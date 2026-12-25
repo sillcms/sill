@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -71,12 +72,22 @@ func (t yamlText) node() *yaml.Node {
 // included, as a Markdown file with front matter. It returns ErrForbidden when
 // u may not read the entry.
 func (s *Store) ExportMarkdown(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, []byte, error) {
+	return s.exportMarkdown(ctx, id, u, math.MaxInt)
+}
+
+// exportMarkdown is ExportMarkdown for a zip with room for limit bytes. It
+// returns ErrMarkdownZipTooLarge without building more of the file than that.
+func (s *Store) exportMarkdown(ctx context.Context, id uuid.UUID, u *auth.User, limit int) (Entry, []byte, error) {
 	e, err := s.GetForEdit(ctx, id)
 	if err != nil {
 		return Entry{}, nil, err
 	}
 	if !u.Has(auth.CapEntriesRead) || !auth.CanAccessEntry(u, e.AuthorID) {
 		return Entry{}, nil, ErrForbidden
+	}
+	// A body in many short pieces is larger as stored than in its file.
+	if len(e.Body) > limit {
+		return Entry{}, nil, ErrMarkdownZipTooLarge
 	}
 	front := frontMatter{Title: yamlText(e.Title), Slug: e.Slug, Lang: e.Lang, Type: e.Type, Excerpt: yamlText(e.Excerpt), AdminOnlyFields: s.adminOnlyKeys(e)}
 	if err := json.Unmarshal(CheckedSEO(e.SEO), &front.SEO); err != nil {
@@ -101,11 +112,14 @@ func (s *Store) ExportMarkdown(ctx context.Context, id uuid.UUID, u *auth.User) 
 	if err != nil {
 		return Entry{}, nil, err
 	}
-	body, err := writeMarkdown(e.Body, sizes)
+	body, err := writeMarkdown(e.Body, sizes, limit)
 	if err != nil {
 		return Entry{}, nil, err
 	}
 	file, err := markdownFile(front, body)
+	if err == nil && len(file) > limit {
+		err = ErrMarkdownZipTooLarge
+	}
 	return e, file, err
 }
 
@@ -151,7 +165,7 @@ func (s *Store) ExportMarkdownZip(ctx context.Context, ids []uuid.UUID, u *auth.
 			continue
 		}
 		done[id] = true
-		e, content, err := s.ExportMarkdown(ctx, id, u)
+		e, content, err := s.exportMarkdown(ctx, id, u, MaxMarkdownZip-size)
 		if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) {
 			skipped = append(skipped, id)
 			continue
@@ -159,10 +173,7 @@ func (s *Store) ExportMarkdownZip(ctx context.Context, ids []uuid.UUID, u *auth.
 		if err != nil {
 			return nil, nil, fmt.Errorf("export entry %s: %w", id, err)
 		}
-		// A body in many short pieces is larger as stored than in its file.
-		if size += max(len(content), len(e.Body)); size > MaxMarkdownZip {
-			return nil, nil, ErrMarkdownZipTooLarge
-		}
+		size += max(len(content), len(e.Body))
 		// Entries of another type or language can have the same slug.
 		base := strings.TrimSuffix(MarkdownFileName(e), ".md")
 		name := base
