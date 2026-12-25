@@ -72,9 +72,12 @@ var (
 	// https://github.com/vdukhovni/postfix/blob/master/postfix/src/smtpd/smtpd_check.c
 	// https://github.com/Exim/exim/blob/master/src/src/acl.c
 	rejectedSender = regexp.MustCompile(`(?i)\bsender address rejected:|\bsender verify failed\b`)
-	senderWords    = regexp.MustCompile(`(?i)\b(?:sender|from) (?:address|domain|identity)\b`)
-	domainWords    = regexp.MustCompile(`(?i)\b(?:not |un)verified\b|\bnot allowed to send\b|\bdmarc\b`)
-	recipientWords = regexp.MustCompile(`(?i)\b(?:recipient|mailbox|user unknown|unknown user|no such user)\b`)
+	// rejectedRecipient is how Postfix starts an answer about the recipient, which
+	// can go on with the status code and the words of the recipient's server.
+	rejectedRecipient = regexp.MustCompile(`(?i)\brecipient address rejected:`)
+	senderWords       = regexp.MustCompile(`(?i)\b(?:sender|from) (?:address|domain|identity)\b`)
+	domainWords       = regexp.MustCompile(`(?i)\b(?:not |un)verified\b|\bnot allowed to send\b|\bdmarc\b`)
+	recipientWords    = regexp.MustCompile(`(?i)\b(?:recipient|mailbox|user unknown|unknown user|no such user)\b`)
 	// notDomain are words about the server that connects, which can have the domain's
 	// name, or about the content. A DMARC refusal can say "unauthenticated".
 	notDomain = regexp.MustCompile(`(?i)\b(?:client|host|helo|ehlo|content|spam|virus|malware|phishing)\b`)
@@ -89,6 +92,9 @@ func senderRefused(step string, reply *textproto.Error, from, to string) bool {
 	}
 	// net/smtp also returns a success that is not the one it expects.
 	if reply.Code < 400 {
+		return false
+	}
+	if rejectedRecipient.MatchString(reply.Msg) {
 		return false
 	}
 	code := enhancedCode.FindString(reply.Msg)
