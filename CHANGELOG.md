@@ -46,6 +46,13 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Rate limits for search and saves:** the API accepts 60 public search requests a minute per client (`PUBLIC_SEARCH_RATE`), 120 admin search requests a minute per user (`ADMIN_SEARCH_RATE`) and 120 entry creates, saves and autosaves a minute per user (`ENTRY_SAVE_RATE`) by default; `0` means unlimited, and each API instance counts on its own. A refused request gets `429` with `Retry-After` and the `RateLimit` headers. Searches that come through the site's own front door are limited per visitor there, and the API does not count them again. See [Configuration](docs/reference/configuration.md).
 - **Search for agents:** with `agent_settings.surfaces.search_for_agents` turned on (off by default), the site answers `GET /.well-known/search?q=&lang=` with the public search's published-only results, sharing its cache and rate limits, and `/.well-known/api-catalog` lists the address. Off, it answers `404`. See [Search for agents](docs/reference/public-api.md#search-for-agents).
 - **Site check API:** `GET /api/v1/admin/seo-check` lists the published entries in active languages that have something hurting them in search or AI answers (missing or long SEO title and description, missing excerpt, image alt text or share image, left out of the sitemap or `llms.txt`, a noindex page linked from a menu), with counts per flag. It needs `entries:read`; a caller without permission to edit every author's entries sees only their own, in the list and the counts.
+- **Webhook management and delivery log:** **Integrations → Webhooks** edits an endpoint, turns it off and on, changes its signing secret and sends a test event. Every delivery is listed with its result, status code, duration and tries, and can be sent again. The server makes the secret, shows it once and stores it encrypted; after a change the old one signs for 24 more hours. An endpoint is turned off after 10 failed attempts in a row over at least an hour. At most 5 test events and 20 repeated deliveries wait for one endpoint.
+- **Entries as Markdown:** download an entry as Markdown with front matter, export up to 100 as a zip, and import a `.md` file of up to 1 MB as a draft. Blocks that Markdown has no form for are kept in a comment, so a download can be imported again without losing them.
+- **Search in static exports:** a static build writes a search index, and each language's search page searches it in the visitor's browser, without the API. A host that sends a `Content-Security-Policy` must allow `script-src 'self' 'wasm-unsafe-eval'` and `connect-src 'self'`.
+- **What links to an entry:** the entry editor has a **Referenced by** list, and **Move to trash** first names the menus and entries that link there. Routes: `GET /api/v1/admin/entries/{id}/links` and `/references`.
+- **Outline, focus keyword and writing brief:** the outline in the SEO tab also lists the headings of page sections. A focus keyword is saved with the entry and stays out of the public API. One writing brief for the site, on **Settings → Editorial**, shows above the title in the entry editor.
+- **Page cache hit rate** on Home for the last 7 days next to the 7 before, kept across restarts (`GET /api/v1/admin/cache/stats`). The numbers of hits and misses need `integrations:read`; everyone else gets the rate in whole percent.
+- **Numbered pages in the public API:** the entry list and the term archive take `page` next to `cursor`, and `counts=false` leaves the counting out.
 - **Shared page cache** on Redis or Valkey for more than one API instance.
 - **Trash retention:** trashed entries are deleted after 30 days, with a countdown in the admin.
 - **MCP:** a `search_entries` tool over the entry full-text index.
@@ -87,6 +94,17 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Each upload is stored under its own new storage key, so a file recreated with the same id never shares a key with the one it replaced.
 - Saving an entry body over the limits returns `422` with the field path: at most 2,000 top-level blocks, and 3,000 items across the whole body, counting nested blocks and call-to-action buttons. Within sections: 3 columns of up to 200 blocks each, 6 cards, 2 hero buttons, 100 FAQ items with up to 20 blocks per answer, and 100 logos. A WordPress import lists a post over the limits in the import report's `entry_errors` and imports the rest.
 - The API's rate limiters (sign-in, password reset, invitations, two-step sign-in, passkeys, single sign-on, cache purge and the new search and save limits) each track up to 100,000 clients individually; further clients share 1,024 overflow buckets. The front door's own limits are unchanged.
+- **Before you upgrade with webhooks:** stop the old servers first. The first start encrypts the stored webhook secrets, and a server of an older release then signs with an empty one. See the [upgrade notes](docs/api/upgrading.md#check-before-you-upgrade).
+- Every spelling of a page's address, such as escaped letters or another case of percent codes, is one page with one stored copy. A managed redirect applies however its source is written, so a saved rule that never matched because of its spelling starts to apply. Two rules for one address are a `409`.
+- A page asked for with a query, such as `?utm_source=`, uses the page cache. The renderer no longer gets the query, except on the search page, so a custom theme can't read it.
+- Site pages answer `405` to methods other than `GET` and `HEAD`. A path with repeated slashes redirects to the one with single slashes.
+- The public API's language counts and translations leave out switched-off languages. A list query that takes longer than 3 seconds answers `503` with `Retry-After`.
+- Stylesheets, scripts and pages not found count as `bypass` instead of `miss` in the request log and in the `cms.frontdoor.requests` metric.
+- An entry can't go live at an address that the site serves itself, such as the home of a switched-off language (`422`).
+- A Settings save that has to wait more than 2 seconds for another write answers `409` (`busy`).
+- The server stops within 9 seconds of the signal, so Docker's default of 10 is enough.
+- Why the scheduler stopped a schedule is in `schedule_failure_reason`; the editor's revision note stays as it was.
+- Another admin screen fades in without holding up clicks.
 
 ### Removed
 
@@ -94,6 +112,11 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Fixed
 
+- A page far down a long list, and its count with language fallback, no longer take a request per page before it: `/blog/page/500/` is read with one request instead of 50.
+- A redirect that a moved entry left at a language's root goes away when Settings choose a homepage there, and when that entry is deleted for good.
+- On a phone, **Preview** and **Publish** stay in front of the text toolbar, and the media library's file sheet opens above the top bar.
+- The Terms screen suggests the right language for the first term, shows long names in full and keeps the focus after a move.
+- The business theme styles its search results.
 - A list page past the last one, and a sitemap for a language the site doesn't have, answer `404` without reading the whole list or site first.
 - When a language's URL prefix changes, the later pages of its lists redirect too, also when they show entries of the default language.
 - The admin's media field shows "File not found" for a deleted file after a server error, instead of the file.
