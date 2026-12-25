@@ -18,7 +18,7 @@ export function sourceHash(root: string, settings: readonly string[] = []): stri
     .filter((file) => file.isFile())
     .map((file) => join(file.parentPath, file.name))
     .sort();
-  for (const file of [join(root, "package.json"), join(root, "bun.lock"), ...sources]) {
+  for (const file of [join(root, "package.json"), join(root, "bun.lock"), join(root, "astro.config.mjs"), ...sources]) {
     hash.update(file.slice(root.length)).update("\0").update(readFileSync(file)).update("\0");
   }
   return hash.digest("hex");

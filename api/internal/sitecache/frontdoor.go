@@ -182,7 +182,8 @@ type frontDoor struct {
 	siteKey          string
 	timeout          time.Duration
 	pageTTL          time.Duration
-	rendererBuild    atomic.Pointer[string]
+	rendererBuild    atomic.Pointer[seenBuild]
+	rendersAsked     atomic.Uint64
 	cdnTagHeader     string
 	cdnTagSep        string
 	cdnPurgesByURL   bool
@@ -1528,6 +1529,7 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 	if preserveCredentials {
 		client = d.oauthClient
 	}
+	asked := d.rendersAsked.Add(1)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -1551,7 +1553,7 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 	build := header.Get(rendererBuildHeader)
 	header.Del(rendererBuildHeader)
 	if build != "" {
-		d.rendererBuild.Store(&build)
+		d.sawBuild(seenBuild{name: build, asked: asked})
 	}
 	return &originResponse{status: resp.StatusCode, header: header, body: data, generation: generation, build: build}, nil
 }

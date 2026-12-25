@@ -10,6 +10,7 @@ beforeEach(() => {
   mkdirSync(join(root, "one/src/themes"), { recursive: true });
   writeFileSync(join(root, "one/package.json"), "{}");
   writeFileSync(join(root, "one/bun.lock"), "{}");
+  writeFileSync(join(root, "one/astro.config.mjs"), "export default {};");
   writeFileSync(join(root, "one/src/page.astro"), "<p>page</p>");
   writeFileSync(join(root, "one/src/themes/theme.css"), "p { color: red }");
 });
@@ -27,7 +28,10 @@ test("a changed file, dependency or build setting is a new build", () => {
   const styled = sourceHash(join(root, "one"), ["https://example.test/"]);
   expect(styled).not.toBe(first);
   writeFileSync(join(root, "one/bun.lock"), '{"astro":"8"}');
-  expect(sourceHash(join(root, "one"), ["https://example.test/"])).not.toBe(styled);
+  const updated = sourceHash(join(root, "one"), ["https://example.test/"]);
+  expect(updated).not.toBe(styled);
+  writeFileSync(join(root, "one/astro.config.mjs"), 'export default { build: { assets: "files" } };');
+  expect(sourceHash(join(root, "one"), ["https://example.test/"])).not.toBe(updated);
 });
 
 test("the header follows the variables pages read at run time and no others", () => {

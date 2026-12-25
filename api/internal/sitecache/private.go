@@ -139,7 +139,7 @@ func privateRequest(c fiber.Ctx) bool {
 
 // store writes entry to the page cache unless the request is private, so a
 // response to a signed-in or token request is never served to a visitor. It
-// returns entry, with Purged set when a purge overtook its render.
+// returns entry, with Purged set when a purge overtook its render or may have.
 func (d *frontDoor) store(c fiber.Ctx, key string, entry Entry) Entry {
 	if privateRequest(c) {
 		return entry
@@ -148,13 +148,16 @@ func (d *frontDoor) store(c fiber.Ctx, key string, entry Entry) Entry {
 		own, _ := d.lifetimes(c, d.responseKind(c, key, entry))
 		entry.ExpiresAt = entry.StoredAt.Add(own.Fresh)
 	}
-	if err := d.cache.Set(requestContext(c), key, entry); err != nil {
-		return entry
+	if err := d.cache.Set(requestContext(c), key, entry); err == nil {
+		// Reading it back asks the store which purges came since the render started.
+		// A copy from a later generation is another request's, stored after a purge.
+		if kept, ok, err := d.cache.Get(requestContext(c), key); err == nil && ok {
+			entry.Purged = kept.Purged || kept.Generation > entry.Generation
+			return entry
+		}
 	}
-	// Reading it back asks the store which purges came since the render started.
-	// A copy from a later generation is another request's, stored after a purge.
-	if kept, ok, err := d.cache.Get(requestContext(c), key); err == nil && ok {
-		entry.Purged = kept.Purged || kept.Generation > entry.Generation
-	}
+	// Without a copy to ask about, any purge since then may be one of its tags.
+	generation, err := d.cache.Generation(requestContext(c))
+	entry.Purged = err != nil || generation != entry.Generation
 	return entry
 }

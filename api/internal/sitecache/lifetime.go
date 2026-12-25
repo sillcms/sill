@@ -108,6 +108,26 @@ func cacheControlValue(kind cachelifetime.Kind, l cachelifetime.Lifetime, staleI
 	return value
 }
 
+// seenBuild is a renderer build and the number of the request it answered.
+type seenBuild struct {
+	name  string
+	asked uint64
+}
+
+// sawBuild makes build the current one, unless a later request was answered
+// already: in a deployment the old renderer can finish after the new one began.
+func (d *frontDoor) sawBuild(build seenBuild) {
+	for {
+		current := d.rendererBuild.Load()
+		if current != nil && current.asked > build.asked {
+			return
+		}
+		if d.rendererBuild.CompareAndSwap(current, &build) {
+			return
+		}
+	}
+}
+
 // fresh reports whether entry may be served without asking the renderer. A page
 // of another renderer build is not fresh: the scripts and styles it links to
 // went away with that build, and the theme may have changed.
@@ -116,5 +136,5 @@ func (d *frontDoor) fresh(entry Entry) bool {
 		return false
 	}
 	build := d.rendererBuild.Load()
-	return build == nil || entry.Build == "" || entry.Build == *build
+	return build == nil || entry.Build == "" || entry.Build == build.name
 }
