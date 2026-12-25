@@ -17,15 +17,16 @@ function useSettled<T>(value: T, delay: number): T {
   return settled;
 }
 
-export function AnalysisPanel() {
-  const { control } = useFormContext<EntryFormValues>();
-  const [title, slug, body, seoTitle, description] = useWatch({
+export function AnalysisPanel({ readOnly }: { readOnly: boolean }) {
+  const {
     control,
-    name: ['title', 'slug', 'body', 'seo.title', 'seo.description'],
+    register,
+    formState: { errors },
+  } = useFormContext<EntryFormValues>();
+  const [title, slug, body, seoTitle, description, keyword] = useWatch({
+    control,
+    name: ['title', 'slug', 'body', 'seo.title', 'seo.description', 'focus_keyword'],
   });
-  // Not saved with the entry: the seo object is public, and a focus keyword is
-  // an editor's note.
-  const [keyword, setKeyword] = useState('');
   const input = useMemo(
     () => ({ title, slug, body, seoTitle, description, keyword }),
     [title, slug, body, seoTitle, description, keyword],
@@ -40,10 +41,22 @@ export function AnalysisPanel() {
         {metrics.words} words · {metrics.characters} characters · {metrics.readingMinutes} min read
       </p>
       <label htmlFor="focus-keyword">Focus keyword</label>
-      <input id="focus-keyword" value={keyword} onChange={(e) => setKeyword(e.target.value)} aria-describedby="focus-keyword-help" />
+      <input
+        id="focus-keyword"
+        dir="auto"
+        {...register('focus_keyword')}
+        readOnly={readOnly}
+        aria-invalid={errors.focus_keyword ? true : undefined}
+        aria-describedby={`focus-keyword-help${errors.focus_keyword ? ' focus-keyword-error' : ''}`}
+      />
       <p id="focus-keyword-help" className="hint">
-        Checks where the page uses it. Not saved with the entry.
+        Checks where the page uses it. Saved with the entry and shown only in the admin.
       </p>
+      {errors.focus_keyword && (
+        <p id="focus-keyword-error" className="ed-error">
+          {errors.focus_keyword.message}
+        </p>
+      )}
       <ul className="checks">
         {checks.map((c) => (
           <li key={c.id} className={`check check-${c.status}`}>

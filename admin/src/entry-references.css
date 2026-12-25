@@ -1,0 +1,82 @@
+.rf-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rf-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--sp-8);
+  align-items: center;
+  font-size: var(--text-sm);
+}
+
+.rf-list a {
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.rf-sub {
+  grid-column: 1;
+  color: var(--mut);
+  font-size: var(--text-xs);
+}
+
+.rf-list .ui-stage {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.rf-note {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--text-sm);
+}
+
+.rf-h {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.rf-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+/* Under the built-in details and the type's own fields, on the same grid. */
+.ed-details .rf-row {
+  align-items: start;
+  margin-top: 8px;
+}
+
+/* Level with the summary while the list below it is open. */
+.rf-row dt {
+  min-height: 36px;
+}
+
+.rf-more {
+  width: 100%;
+}
+
+.rf-more summary {
+  padding-block: 7px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.rf-more[open] {
+  padding-block-end: 10px;
+}
+
+.rf-more .rf-list,
+.rf-more .rf-note {
+  margin-top: var(--sp-8);
+}

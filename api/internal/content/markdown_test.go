@@ -265,6 +265,20 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 			files[fmt.Sprintf("%s in %d", s, length)] = spread(s, mdMaxMarkers/2, length)
 		}
 	}
+	// A construct that runs over the lines of a paragraph, in paragraphs as long
+	// as they may be and in one that is the whole file.
+	for _, ends := range [][2]string{{"[a](b \"", "\")"}, {"[a](b (", "))"}, {"[", "](b)"}, {"![", "](b)"}, {"[a][", "]"}, {"[a]: b '", "'"}, {"[", "]: b"},
+		{"`", "`"}, {"*", "*"}, {"<a b=\"", "\">"}, {"a<!--", "-->"}, {"*_[", "](b)_*"}} {
+		for _, lines := range []int{mdMaxLines, size / 2} {
+			one := ends[0] + strings.Repeat("a\n", lines-1) + ends[1] + "\n\n"
+			files[fmt.Sprintf("%s%s over %d lines", ends[0], ends[1], lines)] = strings.Repeat(one, max(1, size/len(one)))
+		}
+	}
+	// Formatting that never ends, over short lines.
+	for _, s := range []string{"[", "[a](b \"", "[a](b '", "*", "_", "`", "<b", "<a b=\"", "a<!--"} {
+		one := strings.Repeat(s+strings.Repeat("a\n", 5), mdMaxMarkers/2) + "\n"
+		files[s+" on short lines"] = strings.Repeat(one, size/len(one))
+	}
 	for name, file := range files {
 		start := time.Now()
 		if body, err := readMarkdown([]byte(file), 1); err == nil {
@@ -274,9 +288,9 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 			}
 		}
 		if took := time.Since(start); took > 10*time.Second {
-			t.Errorf("%q took %v", name[:min(len(name), 20)], took)
+			t.Errorf("%q took %v", name[:min(len(name), 40)], took)
 		} else if took > 500*time.Millisecond {
-			t.Logf("%q took %v", name[:min(len(name), 20)], took)
+			t.Logf("%q took %v", name[:min(len(name), 40)], took)
 		}
 	}
 }
@@ -296,6 +310,25 @@ func TestReadMarkdownNesting(t *testing.T) {
 	if want := []mdSpan{{"a", mdMarks{strong: true}}}; err != nil || len(body.blocks) != 1 || !reflect.DeepEqual(body.blocks[0].spans, want) {
 		t.Errorf("nested bold = %+v %v", body.blocks, err)
 	}
+}
+
+func TestReadMarkdownLines(t *testing.T) {
+	lines := func(n int) string { return strings.Repeat("a\n", n) }
+	if _, err := readMarkdown([]byte("b\n\n"+lines(mdMaxLines+1)), 3); err == nil || !strings.Contains(err.Error(), "line 5: the paragraph has too many lines") {
+		t.Errorf("a line too many: error %v, want a refusal of line 5", err)
+	}
+	for name, text := range map[string]string{"a paragraph": lines(mdMaxLines), "a list": strings.Repeat("- a\n", mdMaxLines+1), "code": "```\n" + lines(mdMaxLines+1) + "```\n"} {
+		if _, err := readMarkdown([]byte(text), 1); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// A stored text with more lines is kept as JSON.
+	raw, err := json.Marshal([]any{map[string]any{"_type": "block", "_key": "a", "style": "normal", "markDefs": []any{},
+		"children": []any{map[string]any{"_type": "span", "_key": "b", "text": lines(mdMaxLines) + "a", "marks": []any{}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkMarkdownRoundTrip(t, raw)
 }
 
 func TestMarkdownMarkers(t *testing.T) {

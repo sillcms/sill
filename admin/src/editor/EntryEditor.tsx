@@ -39,6 +39,7 @@ import { SAVE_REFUSED, StaleVersionError, supportsVersions, typistOf } from '../
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
 import { TRASH_NOTICE } from '../entry-list';
+import { TrashDialog } from '../entry-references';
 import { formatTime } from '../format';
 import { shellKeys, siteQuery } from '../nav';
 import { focusModeWriter, preferencesQuery } from '../preferences';
@@ -75,6 +76,7 @@ import { useDrawnSections } from './section-thumbs';
 import { SharePreviewDialog } from './ShareLink';
 import { AddToReleaseDialog } from './AddToRelease';
 import { type PanelTab, SidePanel } from './SidePanel';
+import { WritingBrief } from './WritingBrief';
 import {
   afterWrite,
   CHANGED_ELSEWHERE,
@@ -158,6 +160,7 @@ export function EntryEditor({
   const [outline, setOutline] = useState<OutlineHeading[]>([]);
   const [scheduling, setScheduling] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [trashing, setTrashing] = useState(false);
   const [panelOpen, setPanelOpen] = useState(() => !embedded && (openSeo || localStorage.getItem(PANEL_KEY) !== 'closed'));
   const [sheet, setSheet] = useState(() => openSeo && window.matchMedia(PHONE).matches);
   const [tab, setTab] = useState<PanelTab>('seo');
@@ -276,7 +279,8 @@ export function EntryEditor({
         if (lockRef.current.readOnly) {
           if (!lockRef.current.editor || !values.translation_status) return null;
           // Only the translation status goes through, so the rest is sent as stored.
-          return { input: { ...toInput(entryRef.current, values), seo: entryRef.current.seo, fields: {} }, sent: values };
+          const { seo, focus_keyword = '' } = entryRef.current;
+          return { input: { ...toInput(entryRef.current, values), seo, focus_keyword, fields: {} }, sent: values };
         }
         if (autosave && !EntryFormSchema.safeParse(values).success) return null;
         return { input: toInput(entryRef.current, values), sent: values };
@@ -804,7 +808,7 @@ export function EntryEditor({
       {publisher && entry.status !== 'trash' && (
         <>
           <MenuSeparator />
-          <MenuItem icon={<Trash2 size={16} />} danger onClick={() => publish.mutate({ status: 'trash' })} disabled={publish.isPending}>
+          <MenuItem icon={<Trash2 size={16} />} danger onClick={() => setTrashing(true)} disabled={publish.isPending}>
             Move to trash
           </MenuItem>
         </>
@@ -964,6 +968,7 @@ export function EntryEditor({
               </section>
             )}
             {readOnly && editor && <p className="ed-muted ed-note">{SAVE_REFUSED}</p>}
+            {!readOnly && <WritingBrief text={site.data?.writing_brief} />}
             <ScheduledChange
               entry={entry}
               timeZone={timeZone}
@@ -1157,7 +1162,11 @@ export function EntryEditor({
           body={body}
           dirty={isDirty}
           outline={outline}
-          onOutlineSelect={(pos) => bodyEditorRef.current?.focusAt(pos)}
+          onOutlineSelect={(heading) => {
+            // The phone sheet covers the body.
+            flushSync(() => setSheet(false));
+            bodyEditorRef.current?.focusHeading(heading);
+          }}
           onRestored={(fresh) => reload(fresh)}
           activeThread={activeThread}
           onThreadSelect={selectThread}
@@ -1245,6 +1254,16 @@ export function EntryEditor({
             </Button>
           </>
         }
+      />
+
+      <TrashDialog
+        open={trashing}
+        entries={[entry]}
+        onCancel={() => setTrashing(false)}
+        onConfirm={() => {
+          setTrashing(false);
+          publish.mutate({ status: 'trash' });
+        }}
       />
 
       <Dialog

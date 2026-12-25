@@ -50,15 +50,19 @@ type PublicCursor struct {
 	ID       uuid.UUID
 }
 
-// HasPublicCursor reports whether cursor is the position of a term.
+// HasPublicCursor reports whether cursor is the position of a term. A read
+// past content.ListTimeout is db.ErrTimeout.
 func (s *Store) HasPublicCursor(ctx context.Context, cursor PublicCursor) (bool, error) {
 	if _, declared := s.model.Taxonomy(cursor.Taxonomy); !declared {
 		return false, nil
 	}
-	var ok bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM terms WHERE id = $1 AND taxonomy = $2 AND name = $3)`,
-		cursor.ID, cursor.Taxonomy, cursor.Name).Scan(&ok)
-	return ok, err
+	return db.ReadWithin(ctx, s.pool, content.ListTimeout, func(rows pgx.Rows, err error) (bool, error) {
+		if err != nil {
+			return false, err
+		}
+		return pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool])
+	}, `SELECT EXISTS (SELECT 1 FROM terms WHERE id = $1 AND taxonomy = $2 AND name = $3)`,
+		cursor.ID, cursor.Taxonomy, cursor.Name)
 }
 
 // ListPublicKeyset returns one page of terms in one language with counts of

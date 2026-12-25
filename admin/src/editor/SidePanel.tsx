@@ -88,7 +88,7 @@ export function SidePanel({
   body: PTObject[];
   dirty: boolean;
   outline: OutlineHeading[];
-  onOutlineSelect: (pos: number) => void;
+  onOutlineSelect: (heading: OutlineHeading) => void;
   onRestored: (entry: Entry) => void;
   activeThread: string | null;
   onThreadSelect: (thread: ReviewThread) => void;
@@ -123,7 +123,7 @@ export function SidePanel({
                     </fieldset>
                     <div className="ed-side-extra">
                       <OutlinePanel headings={outline} onSelect={onOutlineSelect} />
-                      <AnalysisPanel />
+                      <AnalysisPanel readOnly={readOnly} />
                     </div>
                   </TabPanel>
                   <TabPanel value="history">

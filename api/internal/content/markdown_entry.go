@@ -27,8 +27,9 @@ import (
 const (
 	// MaxMarkdownFile is the largest Markdown file ImportMarkdown is made for.
 	MaxMarkdownFile = 1 << 20
-	// MaxMarkdownZip bounds what one export of several entries holds in memory.
-	MaxMarkdownZip = 64 << 20
+	// MaxMarkdownZip bounds the entries of one export together, uncompressed:
+	// the work grows with that size, however small the zip is.
+	MaxMarkdownZip = 32 << 20
 )
 
 // frontMatter is the YAML at the top of an exported entry.
@@ -124,7 +125,7 @@ func markdownFile(front frontMatter, body string) ([]byte, error) {
 }
 
 // ErrMarkdownZipTooLarge refuses an export of more than MaxMarkdownZip.
-var ErrMarkdownZipTooLarge = errors.New("the export is too large: select fewer entries")
+var ErrMarkdownZipTooLarge = fmt.Errorf("the selected entries are larger than %d MB together: select fewer entries", MaxMarkdownZip>>20)
 
 // ExportMarkdownZip writes one Markdown file for each of ids that u may read.
 // skipped holds the others, unknown ids included, which skipped.txt in the zip
@@ -144,7 +145,7 @@ func (s *Store) ExportMarkdownZip(ctx context.Context, ids []uuid.UUID, u *auth.
 		_, err = w.Write(content)
 		return err
 	}
-	names, done := map[string]bool{}, map[uuid.UUID]bool{}
+	names, done, size := map[string]bool{}, map[uuid.UUID]bool{}, 0
 	for _, id := range ids {
 		if done[id] {
 			continue
@@ -158,6 +159,10 @@ func (s *Store) ExportMarkdownZip(ctx context.Context, ids []uuid.UUID, u *auth.
 		if err != nil {
 			return nil, nil, fmt.Errorf("export entry %s: %w", id, err)
 		}
+		// A body in many short pieces is larger as stored than in its file.
+		if size += max(len(content), len(e.Body)); size > MaxMarkdownZip {
+			return nil, nil, ErrMarkdownZipTooLarge
+		}
 		// Entries of another type or language can have the same slug.
 		base := strings.TrimSuffix(MarkdownFileName(e), ".md")
 		name := base
@@ -167,9 +172,6 @@ func (s *Store) ExportMarkdownZip(ctx context.Context, ids []uuid.UUID, u *auth.
 		names[name] = true
 		if err := add(name+".md", content); err != nil {
 			return nil, nil, err
-		}
-		if out.Len() > MaxMarkdownZip {
-			return nil, nil, ErrMarkdownZipTooLarge
 		}
 	}
 	if len(skipped) > 0 {

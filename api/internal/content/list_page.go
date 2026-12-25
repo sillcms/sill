@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/redirects"
 )
 
 // listWhere is every admin list filter except status ($4), the chosen author
@@ -234,6 +235,9 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (EntryPage, error) {
 	if err := s.addNext(ctx, f, more, &page); err != nil {
 		return EntryPage{}, err
 	}
+	if err := s.scheduleFailures(ctx, page.Data); err != nil {
+		return EntryPage{}, err
+	}
 	return page, s.lastChanges(ctx, page.Data)
 }
 
@@ -250,6 +254,29 @@ func (s *Store) addNext(ctx context.Context, f ListFilter, more bool, page *Entr
 	}
 	if page.Remaining > 0 {
 		page.NextCursor = next
+	}
+	return nil
+}
+
+// scheduleFailures sets ScheduleFailureReason in list. The scheduler only makes
+// such an entry a draft, which keeps its publish time, and stores no reason: the
+// address gives it, and stops giving it once the entry could go live.
+func (s *Store) scheduleFailures(ctx context.Context, list []Entry) error {
+	var langs []redirects.Language
+	for i, e := range list {
+		if e.Status != "draft" || e.PublishAt == nil || e.PublishAt.After(time.Now()) ||
+			e.PublishedAt != nil && !e.PublishedAt.Before(*e.PublishAt) {
+			continue
+		}
+		if langs == nil {
+			var err error
+			if langs, err = redirects.AllLanguages(ctx, s.pool); err != nil {
+				return err
+			}
+		}
+		if redirects.EntryPathReservedForModel(redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}, langs, s.model) {
+			list[i].ScheduleFailureReason = ReservedPathReason
+		}
 	}
 	return nil
 }

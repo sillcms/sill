@@ -9,6 +9,7 @@ test('search and server field errors target the section that owns the setting', 
   expect(settingDestination('robots_txt')).toBe('/settings/seo');
   expect(settingDestination('seo_templates.post.title')).toBe('/settings/seo');
   expect(settingDestination('require_approval')).toBe('/settings/editorial');
+  expect(settingDestination('writing_brief')).toBe('/settings/editorial');
   expect(settingDestination('scheduled_publishing')).toBe('/settings/publishing');
   expect(settingSection('languages.ar.description')).toBe('seo');
   expect(settingSection('languages.ar.site_name')).toBe('general');
@@ -19,7 +20,7 @@ test('search and server field errors target the section that owns the setting', 
 test('a section-only form retains other sections and inactive language values in the replacement payload', async () => {
   const defaults = settingsFormValues({
     default_language: 'en', site_url: 'https://example.org', timezone: 'Europe/Berlin',
-    maintenance_mode: false, scheduled_publishing: false, require_approval: true,
+    maintenance_mode: false, scheduled_publishing: false, require_approval: true, writing_brief: 'Say we.',
     render_mode: null, effective_render_mode: 'live', robots_txt: 'User-agent: *\nDisallow: /private',
     google_site_verification: '', bing_site_verification: '',
     language_fallback: { post: 'default', page: 'hide' },
@@ -41,6 +42,7 @@ test('a section-only form retains other sections and inactive language values in
   expect(payload.robots_txt).toBe('User-agent: *\nDisallow: /preview');
   expect(payload.timezone).toBe('Europe/Berlin');
   expect(payload.require_approval).toBe(true);
+  expect(payload.writing_brief).toBe('Say we.');
   expect(payload.scheduled_publishing).toBe(false);
   expect(payload.languages?.fr?.description).toBe('Résumé');
   expect(payload.seo_templates?.post?.noindex).toBe(true);

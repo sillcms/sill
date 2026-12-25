@@ -1,0 +1,85 @@
+package redirects
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A lookup visits only some of the patterns, and must pick the one that wins
+// when each is tried.
+func TestLookupPicksTheWinnerOfAllPatterns(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	path := func(segments ...string) string {
+		var b strings.Builder
+		for range 1 + random.IntN(4) {
+			b.WriteString("/" + segments[random.IntN(len(segments))])
+		}
+		return b.String()
+	}
+	matched := 0
+	for range 300 {
+		var list []Redirect
+		for i := range 25 {
+			source := path("a", "b", "", ":x", ":y")
+			if random.IntN(3) == 0 {
+				source += "/*"
+			}
+			if p, ok := parseSource(source); ok && p.isPattern() && !slices.ContainsFunc(list, func(r Redirect) bool { return r.SourcePath == source }) {
+				list = append(list, Redirect{SourcePath: source, Target: fmt.Sprintf("/to-%d/", i), Status: 301})
+			}
+		}
+		table := NewTable(list)
+		for range 40 {
+			p := path("a", "b", "c", "", ":", ":x")
+			var want sourcePattern
+			for _, r := range list {
+				rule, _ := parseSource(r.SourcePath)
+				if _, ok := rule.match(p); ok && (want.source == "" || wins(rule, want)) {
+					want = rule
+				}
+			}
+			got, _, ok := table.Lookup(p)
+			if ok {
+				matched++
+			}
+			if ok != (want.source != "") || got.SourcePath != want.source {
+				t.Fatalf("%s of %+v = %q, want %q", p, list, got.SourcePath, want.source)
+			}
+		}
+	}
+	if matched < 1000 {
+		t.Errorf("only %d paths matched a pattern", matched)
+	}
+}
+
+func wins(a, b sourcePattern) bool {
+	if a.literalLen != b.literalLen {
+		return a.literalLen > b.literalLen
+	}
+	if a.splat != b.splat {
+		return b.splat
+	}
+	return a.source < b.source
+}
+
+// The patterns share no literal start, so all of them begin at one parameter.
+func TestLookupDoesNotSlowDownWithThePatterns(t *testing.T) {
+	var list []Redirect
+	for i := range 20000 {
+		list = append(list, Redirect{SourcePath: fmt.Sprintf("/:lang/old-%d/*", i), Target: "/new/", Status: 301})
+	}
+	table := NewTable(list)
+	start := time.Now()
+	for i := range 20000 {
+		if r, _, ok := table.Lookup(fmt.Sprintf("/en/old-%d/a/", i)); !ok || r.SourcePath != list[i].SourcePath {
+			t.Fatalf("path %d = %q, %v", i, r.SourcePath, ok)
+		}
+		if time.Since(start) > 5*time.Second {
+			t.Fatalf("%d lookups in %d patterns took over 5 s", i+1, len(list))
+		}
+	}
+}

@@ -7,12 +7,14 @@ import (
 )
 
 // adminSite is what the admin shell shows every role: the site's name,
-// address, scheduling zone and content languages. GET /settings and GET
-// /languages hold the same data but need settings:manage.
+// address, scheduling zone, writing brief and content languages. GET /settings
+// and GET /languages hold the same data but need settings:manage.
 type adminSite struct {
 	Name     string `json:"name"`
 	SiteURL  string `json:"site_url"`
 	Timezone string `json:"timezone"`
+	// WritingBrief is set only for a caller who may edit entries.
+	WritingBrief string `json:"writing_brief,omitempty"`
 	// Languages lists the active languages, the default first.
 	Languages []siteLanguage `json:"languages"`
 }
@@ -38,6 +40,9 @@ func registerSiteRoutes(adm fiber.Router, d Deps) {
 			SiteURL:   s.SiteURL,
 			Timezone:  s.Timezone,
 			Languages: make([]siteLanguage, 0, len(langs)),
+		}
+		if u, ok := auth.UserFromContext(c); ok && (u.Has(auth.CapEntriesEditOwn) || u.Has(auth.CapEntriesEditAny)) {
+			out.WritingBrief = s.WritingBrief
 		}
 		for _, l := range langs {
 			out.Languages = append(out.Languages, siteLanguage{Code: l.Code, Name: l.Name, Direction: l.Direction})

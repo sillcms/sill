@@ -108,3 +108,43 @@ test('sameOutline detects structural, text and position changes', () => {
   expect(sameOutline(a, shifted)).toBe(false);
   expect(sameOutline(a, [])).toBe(false);
 });
+
+const section = (type: string, key: string, extra: Record<string, unknown>): PTObject => ({ _type: type, _key: key, settings: {}, ...extra });
+const brief = (body: PTObject[]) => buildOutline(docFrom(body)).map((h) => `${'  '.repeat(h.depth)}H${h.level} ${h.text}${h.skipped ? ' (skipped)' : ''}`);
+
+test('the outline lists page section headings among the body headings, in page order and at the site levels', () => {
+  const body = [
+    section('sectionHero', 's1', { heading: 'Welcome\n home' }),
+    block('h3', 'In the text'),
+    section('sectionCards', 's2', { heading: 'Plans', cards: [{ title: 'Free' }, { title: ' ' }, { title: 'Paid' }] }),
+    section('sectionCards', 's3', { cards: [{ title: 'Alone' }] }),
+    section('sectionColumns', 's4', { columns: [{ blocks: [block('normal', 'Text'), block('h2', 'Left')] }, { blocks: [block('h3', 'Right'), block('h4', 'Deeper')] }] }),
+    section('sectionQuote', 's5', { quote: 'Said', name: 'Someone' }),
+    section('sectionFaq', 's6', { heading: '', items: [] }),
+    section('sectionCta', 's7', { heading: 'Not shown', settings: { hidden: true } }),
+  ];
+  expect(brief(body)).toEqual(['H2 Welcome home', '  H3 In the text', 'H2 Plans', '  H3 Free', '  H3 Paid', 'H2 Alone', 'H2 Left', '  H3 Right', '    H4 Deeper']);
+  expect(buildOutline(docFrom(body)).map((h) => h.section)).toEqual([
+    { key: 's1', field: 'heading' },
+    undefined,
+    { key: 's2', field: 'heading' },
+    { key: 's2', field: 'cards.0.title' },
+    { key: 's2', field: 'cards.2.title' },
+    { key: 's3', field: 'cards.0.title' },
+    { key: 's4', field: 'columns.0', nth: 0 },
+    { key: 's4', field: 'columns.1', nth: 0 },
+    { key: 's4', field: 'columns.1', nth: 1 },
+  ]);
+});
+
+test('a level is skipped or not by the heading before it on the page, in a section or not', () => {
+  expect(brief([section('sectionHero', 's1', { heading: 'Top' }), block('h3', 'Under it')])).toEqual(['H2 Top', '  H3 Under it']);
+  expect(brief([section('sectionHero', 's1', { heading: 'Top' }), block('h4', 'Too deep')])).toEqual(['H2 Top', '    H4 Too deep (skipped)']);
+  expect(brief([section('sectionHero', 's1', { heading: '' }), block('h3', 'First')])).toEqual(['  H3 First (skipped)']);
+});
+
+test('sameOutline sees a heading move to another field of its section', () => {
+  const cards = (...titles: string[]) => buildOutline(docFrom([section('sectionCards', 's1', { cards: titles.map((title) => ({ title })) })]));
+  expect(sameOutline(cards('A', ''), cards('A', ''))).toBe(true);
+  expect(sameOutline(cards('A', ''), cards('', 'A'))).toBe(false);
+});

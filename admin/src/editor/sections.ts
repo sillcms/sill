@@ -121,7 +121,7 @@ export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 export const objects = (v: unknown): Json[] => list(v).filter(isObject);
 export const settingsOf = (section: Json): Json => (isObject(section.settings) ? section.settings : {});
 
-function blockText(block: Json): string {
+export function blockText(block: Json): string {
   return objects(block.children)
     .map((c) => str(c.text))
     .join('');

@@ -1164,6 +1164,43 @@ test('a scheduled entry the user may not publish is read-only as a whole', async
   }
 });
 
+test('the editor names what links to the entry before it goes to the trash', async () => {
+  phone(false);
+  const answer = globalThis.fetch;
+  const statuses: string[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/entries/e1/references')) {
+        const about = { kind: 'entry', id: 'e2', title: 'About us', lang: 'en', type: 'page', status: 'published' };
+        return Response.json({ data: [about], total: 1, restricted_entries: 0, restricted_menus: 0, complete: true });
+      }
+      if (url.pathname.endsWith('/entries/e1/status')) {
+        statuses.push(String(init?.body));
+        return Response.json({ data: { ...entry, status: 'trash', version: 2 } });
+      }
+      return answer(input, init);
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const page = await mount('form', entry);
+  try {
+    expect(q('#entry-references').textContent).toContain('1 entry');
+    await click(need('More actions'));
+    await act(async () => menuItem('Move to trash')?.click());
+    await settle();
+    const dialog = q('[role="alertdialog"]');
+    expect(dialog.textContent).toContain('1 entry links to it');
+    expect(dialog.textContent).toContain('About us');
+    expect(statuses).toEqual([]);
+    await act(async () => [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Move to trash')?.click());
+    await settle();
+    expect(statuses).toEqual(['{"status":"trash"}']);
+  } finally {
+    await page.unmount();
+  }
+});
+
 test('the translation status of a scheduled entry can be saved without the right to publish', async () => {
   phone(false);
   const answer = globalThis.fetch;

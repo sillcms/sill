@@ -18,11 +18,12 @@ import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, se
 import { escapeUnused } from './focus-mode';
 import type { HistoryStep } from './liveEditProtocol';
 import type { DrawnSections } from './section-thumbs';
-import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
+import { buildOutline, type OutlineHeading, putCursor } from './outline';
 import { AddSectionButton, createSectionHosts, type InsertPlace, InsertSectionDialog, type LiveEditCommand, SectionLayer, type SectionLayerHandle } from './SectionEditor';
 
 export type BodyEditorHandle = {
-  focusAt: (pos: number) => void;
+  // Puts the cursor in a heading of the outline and scrolls it into view.
+  focusHeading: (heading: OutlineHeading) => void;
   commentAnchor: () => AnchorResult | null;
   // Gives a block added in the editor the _key its last save stored, so later
   // saves keep it and a thread anchored to it stays attached.
@@ -202,11 +203,10 @@ export function BodyEditor({
   useImperativeHandle(
     ref,
     () => ({
-      focusAt(pos: number) {
+      focusHeading(heading: OutlineHeading) {
         if (!editor || editor.isDestroyed) return;
-        const selection = resolveOutlineSelection(editor.state.doc, pos);
-        if (editor.view.dom instanceof HTMLElement) editor.view.dom.focus({ preventScroll: true });
-        editor.view.dispatch(editor.state.tr.setSelection(selection).scrollIntoView());
+        if (heading.section) sectionLayerRef.current?.focusHeading(heading.section);
+        else putCursor(editor, heading.pos);
       },
       commentAnchor() {
         if (!editor || editor.isDestroyed) return null;

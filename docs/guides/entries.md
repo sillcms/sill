@@ -1,6 +1,6 @@
 # Entries list
 
-The entries list shows posts and pages in the admin. This page covers choosing its columns, saving a set of filters as a named view that you can reopen, share or open by default, and moving entries as Markdown files.
+The entries list shows posts and pages in the admin. This page covers choosing its columns, saving a set of filters as a named view that you can reopen, share or open by default, seeing what links to an entry, and moving entries as Markdown files.
 
 ## Choose columns
 
@@ -51,10 +51,18 @@ Administrators can choose **Share with everyone** when they save a view. Everyon
 
 The admin never lists another user's personal views, not even for administrators. An administrator who [views the admin as that user](admin.md#view-the-admin-as-another-user) does see them. A user can have at most 50 personal views, and the site at most 100 shared views.
 
+## See what links to an entry
+
+In the editor, **Referenced by** under the entry's details counts the entries and menus that link to the entry. Open it to see them by name. It counts links in text, buttons, page sections, and reference and URL fields. A link by path or by the site's full address counts, and so does one that a single redirect sends to the entry. A link that is only in an entry's unpublished changes says so. Links from entries in the trash don't count.
+
+**Move to trash** in the editor, in a row's actions menu and in the bulk bar asks first, and names what links to the entries you are about to remove. You can restore an entry for 30 days.
+
+You see the names of entries and menus you may open, and only the number of the others. After the upgrade that adds this, Sill goes through the entries saved before it in the background. Until that is done, both places say that more may link here.
+
 ## Move entries as Markdown files
 
 - **Download one entry.** Open the row's actions menu and choose **Download as Markdown**. For a published entry with unpublished changes, the file holds the changed version.
-- **Download several.** Select them and choose **Export selected** to get a zip with one file per entry. Selecting rows needs a screen at least 768 px wide. You can make 6 zips a minute.
+- **Download several.** Select them and choose **Export selected** to get a zip with one file per entry. Selecting rows needs a screen at least 768 px wide. The entries of one zip may be 32 MB together before compression, and you can make 6 zips a minute.
 - **Import a file.** Choose **Import Markdown** and pick a `.md` file of at most 1 MB. Sill creates a draft in your name and opens it. A message lists what the draft lacks or holds in another form. Importing needs the right to create entries.
 
 The file starts with YAML front matter:
@@ -80,7 +88,7 @@ fields:
 
 An import requires only `title`. Without the other keys, the type is `post`, the language is the site's default and the slug comes from the title. When the slug is taken, the draft's slug ends in `-copy`, `-copy-2` and so on. An import never changes an existing entry.
 
-`fields` holds the [custom fields](content-types.md) of the type. `admin_only_fields` names those that the exporting site shows only in the admin; an import refuses the file when this site would make one of them public. An optional field that must be unique is left out when another entry has its value.
+`fields` holds the [custom fields](content-types.md) of the type. `admin_only_fields` names those that the exporting site shows only in the admin; an import refuses the file when this site would make one of them public. An optional field that must be unique is left out when another entry has its value. The file does not hold the entry's focus keyword.
 
 ### What the body keeps
 

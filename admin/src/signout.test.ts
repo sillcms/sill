@@ -79,6 +79,7 @@ test('signing out removes the kept drafts and comment text of this browser', asy
     seo: { title: '', description: '', canonical: '', robots: '', og_image: '', ai_usage: { search: 'follow', ai_input: 'follow', ai_train: 'follow' } },
     translation_status: '',
     cover_media_id: null,
+    focus_keyword: '',
     fields: {},
   };
   saveDraft(localStorage, 'u1', 'e1', 'p1-1', { base: form, values: form }, Date.now());

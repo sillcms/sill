@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"time"
 
@@ -37,9 +38,14 @@ func registerCacheRoutes(adm fiber.Router, d Deps) {
 		case d.CacheOff:
 			out.PageCache = "off"
 		}
-		if out.HitStats, err = d.CacheHits.Stats(c.Context(), hours); err != nil {
+		stats, err := d.CacheHits.Stats(c.Context(), hours)
+		if err != nil {
 			return err
 		}
+		u, _ := auth.UserFromContext(c)
+		counts := u.Has(auth.CapIntegrationsRead)
+		out.Hours = stats.Hours
+		out.Current, out.Previous = newCachePeriod(stats.Current, counts), newCachePeriod(stats.Previous, counts)
 		return sendData(c, fiber.StatusOK, out)
 	})
 	adm.Post("/cache/clear", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
@@ -98,8 +104,30 @@ func registerCacheRoutes(adm fiber.Router, d Deps) {
 // cacheStats says with PageCache why the counts can be empty: "off", or
 // "static" when built files answer visitors instead of the page cache.
 type cacheStats struct {
-	sitecache.HitStats
-	PageCache string `json:"page_cache"`
+	Hours     int         `json:"hours"`
+	Current   cachePeriod `json:"current"`
+	Previous  cachePeriod `json:"previous"`
+	PageCache string      `json:"page_cache"`
+}
+
+// cachePeriod has the counts only for a caller with integrations:read, which
+// the page views in the analytics reports need too.
+type cachePeriod struct {
+	Hits    *int64   `json:"hits,omitempty"`
+	Misses  *int64   `json:"misses,omitempty"`
+	HitRate *float64 `json:"hit_rate"`
+}
+
+func newCachePeriod(p sitecache.HitPeriod, counts bool) cachePeriod {
+	if counts {
+		return cachePeriod{Hits: &p.Hits, Misses: &p.Misses, HitRate: p.HitRate}
+	}
+	if p.HitRate == nil {
+		return cachePeriod{}
+	}
+	// The exact rate of a quiet site gives its counts away: 0.98039… is 50 of 51.
+	percent := math.Round(*p.HitRate*100) / 100
+	return cachePeriod{HitRate: &percent}
 }
 
 // statsHours reads the length of one period from ?hours= or ?days=, 24 hours

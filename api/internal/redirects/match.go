@@ -3,7 +3,6 @@ package redirects
 import (
 	"net/url"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -205,12 +204,83 @@ func containsString(list []string, s string) bool {
 // that sorts first.
 type Table struct {
 	exact    map[string]Redirect
-	patterns []tableRule
+	patterns *patternNode
 }
 
 type tableRule struct {
 	pattern  sourcePattern
 	redirect Redirect
+}
+
+// before reports whether r wins over o for a path both match. Of two sources
+// that spell one path, the one written as browsers send it wins.
+func (r *tableRule) before(o *tableRule) bool {
+	a, b := r.pattern, o.pattern
+	if a.literalLen != b.literalLen {
+		return a.literalLen > b.literalLen
+	}
+	if a.splat != b.splat {
+		return b.splat
+	}
+	if a.source != b.source {
+		return a.source < b.source
+	}
+	return r.redirect.SourcePath == a.source && o.redirect.SourcePath != b.source
+}
+
+// first returns the one of two rules that wins. Either can be nil.
+func first(a, b *tableRule) *tableRule {
+	if a == nil || b != nil && b.before(a) {
+		return b
+	}
+	return a
+}
+
+// patternNode holds the pattern rules that start with the same segments, so a
+// lookup visits only the rules that can match, however many there are.
+type patternNode struct {
+	literal map[string]*patternNode
+	param   *patternNode
+	// rule ends at this node, and splat goes on with a final /*.
+	rule, splat *tableRule
+}
+
+func (n *patternNode) add(r *tableRule) {
+	for _, seg := range r.pattern.segments {
+		next := n.literal[seg]
+		if strings.HasPrefix(seg, ":") {
+			next = n.param
+		}
+		if next == nil {
+			next = &patternNode{literal: map[string]*patternNode{}}
+			if strings.HasPrefix(seg, ":") {
+				n.param = next
+			} else {
+				n.literal[seg] = next
+			}
+		}
+		n = next
+	}
+	if r.pattern.splat {
+		n.splat = first(n.splat, r)
+	} else {
+		n.rule = first(n.rule, r)
+	}
+}
+
+// find returns the rule that wins for the segments of a path, or else best.
+func (n *patternNode) find(segments []string, best *tableRule) *tableRule {
+	if n == nil {
+		return best
+	}
+	if len(segments) == 0 {
+		return first(best, n.rule)
+	}
+	best = n.literal[segments[0]].find(segments[1:], first(best, n.splat))
+	if segments[0] != "" {
+		best = n.param.find(segments[1:], best)
+	}
+	return best
 }
 
 // NewTable builds a lookup table. Rules whose source does not parse are left out.
@@ -221,7 +291,10 @@ func NewTable(list []Redirect) *Table {
 		switch {
 		case !ok:
 		case p.isPattern():
-			t.patterns = append(t.patterns, tableRule{pattern: p, redirect: r})
+			if t.patterns == nil {
+				t.patterns = &patternNode{literal: map[string]*patternNode{}}
+			}
+			t.patterns.add(&tableRule{pattern: p, redirect: r})
 		default:
 			// Two stored sources can spell one path, such as one in Hebrew letters and
 			// one with their escapes. An editor's rule wins over an import's, then the
@@ -233,19 +306,6 @@ func NewTable(list []Redirect) *Table {
 			}
 		}
 	}
-	sort.SliceStable(t.patterns, func(i, j int) bool {
-		a, b := t.patterns[i].pattern, t.patterns[j].pattern
-		if a.literalLen != b.literalLen {
-			return a.literalLen > b.literalLen
-		}
-		if a.splat != b.splat {
-			return !a.splat
-		}
-		if a.source != b.source {
-			return a.source < b.source
-		}
-		return t.patterns[i].redirect.SourcePath == a.source && t.patterns[j].redirect.SourcePath != b.source
-	})
 	return t
 }
 
@@ -263,18 +323,14 @@ func (t *Table) Lookup(path string) (Redirect, string, bool) {
 	path = encodePath(path)
 	r, ok := t.exact[path]
 	target := r.Target
-	if !ok || r.OnlyWhenMissing {
-		for _, rule := range t.patterns {
-			params, matched := rule.pattern.match(path)
-			if !matched {
-				continue
-			}
+	if t.patterns != nil && (!ok || r.OnlyWhenMissing) {
+		if rule := t.patterns.find(strings.Split(path, "/"), nil); rule != nil {
+			params, _ := rule.pattern.match(path)
 			expanded, valid := expandTarget(rule.redirect.Target, params)
 			if !valid {
 				return Redirect{}, "", false
 			}
 			r, target, ok = rule.redirect, expanded, true
-			break
 		}
 	}
 	if !ok || sendsLocation(r.Status) && TargetMatchesPath(target, path) {

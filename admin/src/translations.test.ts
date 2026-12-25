@@ -89,6 +89,10 @@ test('a translation of a declared type takes the custom fields each language has
   expect('fields' in translationInput({ ...event, fields: { starts_on: '2027-01-31' } }, 'fr', EVENT_TYPE)).toBe(false);
 });
 
+test('a translation starts without the focus keyword, which is in the language of the source', () => {
+  expect('focus_keyword' in translationInput({ ...source, focus_keyword: 'about' }, 'fr')).toBe(false);
+});
+
 test('a source without a cover gives a translation without one', () => {
   const { cover_media_id: _, ...uncovered } = source;
   expect('cover_media_id' in translationInput(uncovered, 'fr')).toBe(false);
