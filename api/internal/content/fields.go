@@ -81,6 +81,9 @@ func (s *Store) carryFields(from, to string, stored json.RawMessage) (json.RawMe
 
 // show sets the custom fields a client may see on an entry the store read.
 func (s *Store) show(e Entry) Entry {
+	if e.BodyOmitted {
+		return e
+	}
 	e.Fields, e.openFields = s.visibleFields(e.Type, e.fields)
 	e.FocusKeyword = FocusKeyword(e.fields)
 	if e.Live != nil {
