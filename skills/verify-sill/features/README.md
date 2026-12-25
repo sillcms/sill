@@ -57,6 +57,8 @@ Each feature file has YAML frontmatter with `id`, `sources` (globs of the files 
 - [Account security](account-security.md): authenticator-app enrollment, recovery codes, passkeys.
 - [Publishing](publishing.md): live publish state, history, republish, cache clearing, deploy hooks and CDN purging.
 - [Redirects](redirects.md): redirects, the front door, the 404 log.
+- [Email settings](email.md): sender, domain check, test mail.
+- [Cache lifetimes](cache-settings.md): Settings → Cache.
 
 ## Not mapped yet
 
@@ -71,17 +73,14 @@ These admin routes have no feature file. Add one before relying on the map for t
 - `admin/src/routes/_app/releases/**` (releases list and release detail)
 - `admin/src/routes/_app/integrations.tsx` (integration directory)
 - `admin/src/routes/_app/integrations_.webhooks.tsx` (webhook endpoints and their delivery log)
-- `admin/src/routes/_app/integrations_.email.tsx` (email sender, domain check, switches, previews and failed mail)
 - `admin/src/routes/_app/tools.tsx` (backups, exports and WordPress imports)
 - `admin/src/routes/_app/board.tsx` (editorial board)
 - `admin/src/routes/_app/security.tsx`
-- `admin/src/routes/_app/settings/index.tsx`
 - `admin/src/routes/_app/settings/languages.tsx`
 - `admin/src/routes/_app/settings/globals.tsx`
 - `admin/src/routes/_app/settings/seo.tsx`
 - `admin/src/routes/_app/settings/editorial.tsx`
 - `admin/src/routes/_app/settings/publishing.tsx`
-- `admin/src/routes/_app/settings/cache.tsx`
 - `admin/src/routes/_app/settings/agents.tsx`
 - `admin/src/routes/_app/tokens.tsx`
 - `admin/src/routes/_app/translations/**`
