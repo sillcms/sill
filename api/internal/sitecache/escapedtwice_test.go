@@ -180,7 +180,7 @@ func TestSaveChecksFollowEverySpellingAsAVisitorDoes(t *testing.T) {
 	}
 	site := httptest.NewServer(&readingOrigin{})
 	t.Cleanup(site.Close)
-	app, err := NewApp(Config{Origin: site.URL, Cache: OffStore{}, Redirects: rules, Timeout: time.Second})
+	app, err := NewApp(Config{Origin: site.URL, Cache: &OffStore{}, Redirects: rules, Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -517,7 +517,8 @@ Each kind of response has its own lifetime. An administrator (`settings:manage`)
 - A lifetime below the default shortens `stale-while-revalidate` in proportion; a longer one leaves it
   as it is. It is never over 10 minutes, because some browsers follow it for their own copy.
 - When a purge reaches a copy that is still being rendered, the visitor who asked for it gets it with
-  `Cache-Control: no-store` and without CDN tags, and the next request renders the page again.
+  `Cache-Control: no-store` and without CDN tags, and the next request renders the page again. With
+  `PAGE_CACHE=off` any purge counts, whatever its tags.
 - A stored lifetime that is not a whole number, which only a change made directly in the database can
   leave, counts as not set. The API logs `settings.cache_lifetimes_invalid`, and the next save in
   **Settings > Cache** replaces it.

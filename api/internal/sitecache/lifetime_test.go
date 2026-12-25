@@ -361,6 +361,7 @@ func TestAnswerPurgedWhileItRenderedIsNotKept(t *testing.T) {
 		return store, store.purgeGate
 	}
 	memory := func() (Store, *PurgeGate) { return NewMemoryStore(1 << 20), nil }
+	off := func() (Store, *PurgeGate) { return &OffStore{}, nil }
 	const image = "/_image/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85"
 	for _, tc := range []struct {
 		path, contentType, tags, purge string
@@ -372,6 +373,9 @@ func TestAnswerPurgedWhileItRenderedIsNotKept(t *testing.T) {
 		{"/api/public/v1/entries?lang=en", "application/json", "", publicAPITag, redis},
 		{searchKind, "text/html", "site", publicAPITag, memory},
 		{image, "image/webp", "", "media:0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10", memory},
+		{"/hello/", "text/html", "entry:one, site", "entry:one", off},
+		{"/api/public/v1/entries?lang=en", "application/json", "", publicAPITag, off},
+		{image, "image/webp", "", "media:0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10", off},
 	} {
 		store, gate := tc.open()
 		t.Run(fmt.Sprintf("%s %T", tc.path, store), func(t *testing.T) {
