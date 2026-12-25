@@ -1201,12 +1201,20 @@ func TestAPathOverTheLimitLeadsToNoEntry(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var want []uuid.UUID
-			inBody := f.create(t, linking("body", linkText(tc.href)))
+			inBody := f.create(t, validInput("body", "en"))
+			body := linking("body", linkText(tc.href)).Body
+			if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET body = $2::jsonb WHERE id = $1`, inBody.ID, body); err != nil {
+				t.Fatalf("store the legacy body link: %v", err)
+			}
 			sources := []content.Entry{inBody}
 			if strings.HasPrefix(tc.href, "https:") {
 				in := validInput("field", "en")
+				inField := f.create(t, in)
 				in.Fields = json.RawMessage(fmt.Sprintf(`{"page":%q}`, tc.href))
-				sources = append(sources, f.create(t, in))
+				if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET fields = $2::jsonb WHERE id = $1`, inField.ID, in.Fields); err != nil {
+					t.Fatalf("store the legacy field link: %v", err)
+				}
+				sources = append(sources, inField)
 			}
 			for _, e := range sources {
 				page := f.links(t, e.ID)
