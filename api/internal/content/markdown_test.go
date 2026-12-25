@@ -293,15 +293,21 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 		files[name] = file
 	}
 	for name, file := range files {
-		start := cpuTime(t)
-		if body, err := readMarkdown([]byte(file), 1); err == nil {
-			body.sizeImages(nil)
-			if _, err := body.JSON(); err != nil {
-				t.Fatal(err)
+		// Most take well under a second; the rest is room for a slow machine. A
+		// busy one can take many times longer once, a slow reader every time.
+		const limit = 3 * time.Second
+		took := time.Duration(math.MaxInt64)
+		for try := 0; try < 3 && took > limit; try++ {
+			start := cpuTime(t)
+			if body, err := readMarkdown([]byte(file), 1); err == nil {
+				body.sizeImages(nil)
+				if _, err := body.JSON(); err != nil {
+					t.Fatal(err)
+				}
 			}
+			took = min(took, cpuTime(t)-start)
 		}
-		// Most take well under a second; the rest is room for a slow machine.
-		if took := cpuTime(t) - start; took > 3*time.Second {
+		if took > limit {
 			t.Errorf("%q took %v", name[:min(len(name), 40)], took)
 		} else if took > 500*time.Millisecond {
 			t.Logf("%q took %v", name[:min(len(name), 40)], took)
