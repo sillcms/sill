@@ -6178,7 +6178,7 @@ export interface components {
             type: components["schemas"]["GlobalType"];
             /** @description Defaults to true on create; unchanged on update when absent */
             public?: boolean;
-            /** @description Replaces every language's value; a null or empty value removes that language's value */
+            /** @description Replaces every language's value; a null or empty value removes that language's value. A link's href has at most 2,048 characters, unless the global already holds the same longer address */
             values?: {
                 [key: string]: unknown;
             };
