@@ -63,7 +63,7 @@ test('the button link takes a phone number without its spaces, and refuses what 
       await submit();
       expect(saved).toHaveLength(1);
     }
-    expect(document.querySelector('.ed-short')?.textContent).toContain('Use a site path like /about/, an http(s) address, mailto: or tel:.');
+    expect(document.querySelector('.ed-short')?.textContent).toContain('Use a site path like /about/, an http(s) address, mailto: or tel:, without spaces.');
   } finally {
     await act(async () => root.unmount());
     host.remove();

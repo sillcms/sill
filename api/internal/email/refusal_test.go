@@ -108,6 +108,8 @@ func TestSendTellsARefusedSenderFromOtherRefusals(t *testing.T) {
 		{"SendGrid without a sign-in", "MAIL", "550 Unauthenticated senders not allowed", to, false, "smtp mail: 550"},
 
 		{"unknown recipient", "RCPT", "550 5.1.1 <ana@example.com>: Recipient address rejected: User unknown", to, false, "smtp rcpt: 550 5.1.1"},
+		{"unknown recipient that quotes another server", "RCPT", "550 5.1.1 <ana@example.com>: Recipient address rejected: undeliverable address: host mx.example.net said: 550 5.1.8 <news@example.com>: Sender address rejected: Domain not found", to, false, "smtp rcpt: 550 5.1.1"},
+		{"the same with the other server's code", "RCPT", "550 5.1.8 <ana@example.com>: Recipient address rejected: undeliverable address: host mx.example.net said: 550 5.1.8 <news@example.com>: Sender address rejected: Domain not found", to, false, "smtp rcpt: 550 5.1.8"},
 		{"unknown recipient at the sender's address", "RCPT", "550 5.1.1 <news@example.com>: User unknown", from, false, "smtp rcpt: 550 5.1.1"},
 		{"unknown recipient by domain", "RCPT", "550 No such user at example.com", to, false, "smtp rcpt: 550"},
 		{"recipient that ends in the sender", "RCPT", "550 <goodnews@example.com> unknown", "goodnews@example.com", false, "smtp rcpt: 550"},

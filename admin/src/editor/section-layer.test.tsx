@@ -514,7 +514,7 @@ test('the link of a button, card and logo takes a phone number and leaves out it
 
 test('a section says which addresses a link can have', async () => {
   const { host } = await mountCard(section('sectionCta', 'c'));
-  const rule = 'Use a site path like /about/, an http(s) address, mailto: or tel:.';
+  const rule = 'Use a site path like /about/, an http(s) address, mailto: or tel:, without spaces.';
   for (const refused of ['about', 'javascript:alert(1)', '//evil.example/', ' /about/']) {
     await type(labelled(host, 'Button link'), refused);
     expect(host.textContent).toContain(rule);

@@ -97,8 +97,8 @@ func sessionTimeouts(lock time.Duration) func(context.Context, *pgx.Conn) error 
 
 func milliseconds(d time.Duration) string { return fmt.Sprintf("%dms", d.Milliseconds()) }
 
-// migrationAttempts bounds how often Migrate runs into a lock timeout before it
-// gives up. Queries queued behind the migration run in the pause between two.
+// migrationAttempts bounds how often Migrate runs into a lock timeout or a
+// deadlock before it gives up. Queries queued behind the migration run in the pause between two.
 const migrationAttempts = 5
 
 // Migrate applies the CMS schema (goose) and River's job tables. Missing
@@ -108,7 +108,8 @@ const migrationAttempts = 5
 // One caller migrates a database at a time; the others wait up to 5 minutes and
 // then find nothing left to apply. A migration that waits 5 seconds for a table
 // lock is rolled back and tried again, so it never holds up the site's queries
-// on that table for longer. Migrate uses one connection of pool at a time.
+// on that table for longer. So is one that PostgreSQL ends to break a deadlock,
+// such as with a save on a server that still runs. Migrate uses one connection of pool at a time.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer func() { _ = sqlDB.Close() }()
@@ -135,10 +136,15 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		if err == nil {
 			err = migrateJobs(ctx, sqlDB, locker, jobs)
 		}
-		if !IsLockTimeout(err) || attempt == migrationAttempts {
+		deadlock := IsDeadlock(err)
+		if !deadlock && !IsLockTimeout(err) || attempt == migrationAttempts {
 			return err
 		}
-		slog.WarnContext(ctx, "migration waited too long for a lock, trying again", "event", "db.migration_lock_timeout", "attempt", attempt, "err", err)
+		if deadlock {
+			slog.WarnContext(ctx, "migration deadlocked, trying again", "event", "db.migration_deadlock", "attempt", attempt, "err", err)
+		} else {
+			slog.WarnContext(ctx, "migration waited too long for a lock, trying again", "event", "db.migration_lock_timeout", "attempt", attempt, "err", err)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
