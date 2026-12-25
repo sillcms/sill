@@ -31,6 +31,8 @@ type DirectoryUser struct {
 	// TwoFactorUnreadable means no configured key opens the user's two-step
 	// verification secret, so their codes fail until it is reset.
 	TwoFactorUnreadable bool `json:"two_factor_unreadable"`
+	// HasSecondStep means they set up an authenticator app or a passkey.
+	HasSecondStep bool `json:"has_second_step"`
 }
 
 // Person is the part of a user that anyone signed in to the admin may see,
@@ -42,13 +44,15 @@ type Person struct {
 }
 
 // UserFilter narrows a user listing. Status is "active", "deactivated" or ""
-// for both.
+// for both. SecondStep is "missing" for people without a second step, or "" for
+// everyone.
 type UserFilter struct {
-	Q      string
-	Role   string
-	Status string
-	Limit  int
-	Offset int
+	Q          string
+	Role       string
+	Status     string
+	SecondStep string
+	Limit      int
+	Offset     int
 }
 
 // UserChange holds the fields of a user to change; nil fields stay as they are.
@@ -67,6 +71,8 @@ func (f UserFilter) validate() (pattern string, err error) {
 		return "", ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
 	case f.Status != "" && f.Status != "active" && f.Status != "deactivated":
 		return "", ValidationError{Msg: "status must be active or deactivated", Field: "status"}
+	case f.SecondStep != "" && f.SecondStep != "missing":
+		return "", ValidationError{Msg: "second_step must be missing", Field: "second_step"}
 	}
 	if q := strings.TrimSpace(f.Q); q != "" {
 		pattern = "%" + likeEscaper.Replace(q) + "%"
@@ -78,18 +84,20 @@ const directoryCols = `u.id, u.email, u.name, u.role, u.created_at, u.updated_at
 	GREATEST(
 		(SELECT max(s.last_seen_at) FROM admin_sessions s WHERE s.user_id = u.id),
 		(SELECT max(l.created_at) FROM login_history l WHERE l.user_id = u.id AND l.success)),
-	(SELECT t.secret_ciphertext FROM user_totp t WHERE t.user_id = u.id AND t.enabled)`
+	(SELECT t.secret_ciphertext FROM user_totp t WHERE t.user_id = u.id AND t.enabled),
+	` + hasSecondStep
 
 const directoryWhere = `($1 = '' OR u.name ILIKE $1 OR u.email ILIKE $1)
 	AND ($2 = '' OR u.role = $2)
-	AND ($3 = '' OR ($3 = 'active') = (u.deactivated_at IS NULL))`
+	AND ($3 = '' OR ($3 = 'active') = (u.deactivated_at IS NULL))
+	AND ($4 = '' OR NOT ` + hasSecondStep + `)`
 
 func (s *Store) scanDirectoryUser(row pgx.Row) (DirectoryUser, error) {
 	var d DirectoryUser
 	var role string
 	var sealed *string
 	err := row.Scan(&d.ID, &d.Email, &d.Name, &role, &d.CreatedAt, &d.UpdatedAt, &d.PublishingWithdrawn,
-		&d.DeactivatedAt, &d.LastActiveAt, &sealed)
+		&d.DeactivatedAt, &d.LastActiveAt, &sealed, &d.HasSecondStep)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DirectoryUser{}, ErrNotFound
 	}
@@ -108,11 +116,11 @@ func (s *Store) ListDirectory(ctx context.Context, f UserFilter) ([]DirectoryUse
 	}
 	var total int64
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users u WHERE `+directoryWhere,
-		pattern, f.Role, f.Status).Scan(&total); err != nil {
+		pattern, f.Role, f.Status, f.SecondStep).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+directoryCols+` FROM users u WHERE `+directoryWhere+`
-		ORDER BY u.email LIMIT $4 OFFSET $5`, pattern, f.Role, f.Status, f.Limit, f.Offset)
+		ORDER BY u.email LIMIT $5 OFFSET $6`, pattern, f.Role, f.Status, f.SecondStep, f.Limit, f.Offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -125,9 +133,9 @@ func (s *Store) ListDirectory(ctx context.Context, f UserFilter) ([]DirectoryUse
 
 // SearchPeople returns active users matching f, ordered by name, and how many
 // match in all. q matches the name only, so the search cannot be used to
-// probe for email addresses; f.Status is ignored.
+// probe for email addresses; f.Status and f.SecondStep are ignored.
 func (s *Store) SearchPeople(ctx context.Context, f UserFilter) ([]Person, int64, error) {
-	f.Status = ""
+	f.Status, f.SecondStep = "", ""
 	pattern, err := f.validate()
 	if err != nil {
 		return nil, 0, err
@@ -211,7 +219,8 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 			return User{}, ValidationError{Msg: "administrators can always publish", Field: "can_publish"}
 		}
 	}
-	u, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, can_publish = COALESCE($3, can_publish), updated_at = now()
+	u, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, can_publish = COALESCE($3, can_publish), updated_at = now(),
+			role_since = CASE WHEN role = $2 THEN role_since ELSE now() END
 		WHERE id = $1 RETURNING `+userCols, id, string(role), in.CanPublish))
 	if err != nil {
 		return User{}, err

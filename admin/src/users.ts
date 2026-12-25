@@ -75,7 +75,12 @@ export const usersQuery = (page: number) =>
     },
   });
 
-export type UserListFilter = { q?: string | undefined; role?: Role | undefined; status?: 'active' | 'deactivated' | undefined };
+export type UserListFilter = {
+  q?: string | undefined;
+  role?: Role | undefined;
+  status?: 'active' | 'deactivated' | undefined;
+  secondStep?: 'missing' | undefined;
+};
 
 export const directoryQuery = (page: number, filter: UserListFilter) =>
   queryOptions({
@@ -85,6 +90,7 @@ export const directoryQuery = (page: number, filter: UserListFilter) =>
       if (filter.q) q.set('q', filter.q);
       if (filter.role) q.set('role', filter.role);
       if (filter.status) q.set('status', filter.status);
+      if (filter.secondStep) q.set('second_step', filter.secondStep);
       return api<{ data: DirectoryUser[]; total: number }>(`/users?${q}`, { signal });
     },
   });
@@ -105,11 +111,13 @@ export function sendPasswordReset(id: string) {
   return api<void>(`/users/${id}/password-reset`, { method: 'POST' });
 }
 
-export function resetTwoFactor(id: string, password?: string) {
-  return api<void>(`/users/${id}/two-factor`, {
-    method: 'DELETE',
-    ...(password === undefined ? {} : { body: JSON.stringify({ password }) }),
-  });
+export function sendTwoFactorReminder(id: string) {
+  return api<void>(`/users/${id}/two-factor-reminder`, { method: 'POST' });
+}
+
+// The password is the caller's own, not the one of the account.
+export function resetTwoFactor(id: string, password: string) {
+  return api<void>(`/users/${id}/two-factor`, { method: 'DELETE', body: JSON.stringify({ password }) });
 }
 
 export function deleteUser(id: string) {

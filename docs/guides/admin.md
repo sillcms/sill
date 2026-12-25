@@ -27,7 +27,7 @@ The sign-in page and the dialog that opens when a session ends have a **Keep me 
 | Off | **Sign people out after** on the **Security** page | **Never keep a session longer than** on the same page |
 | On | 30 days | 90 days |
 
-When the **Security** page allows a longer time than the one in the second row, the longer time counts. A shorter time there does not end a kept session. A person whose role requires two-step sign-in still has to complete it to sign in. If the role starts to require it later, a kept session that was signed in without a second step goes back to the times on the **Security** page.
+When the **Security** page allows a longer time than the one in the second row, the longer time counts. A shorter time there does not end a kept session. A person whose role requires two-step sign-in still has to complete it to sign in. If the role starts to require it later, a kept session that was signed in without a second step goes back to the times on the **Security** page, at once or when the [days to set it up](#require-two-step-sign-in) are over.
 
 An administrator can turn this off with **Allow people to stay signed in** on the **Security** page. The checkbox then disappears, and sessions that were kept before go back to the times on that page at once. Turning it on again later does not bring them back. No session that has ended opens again when these times get longer or a role stops requiring two-step sign-in. After an update from a version without the checkbox, the switch is on only where the session times are still the default, 2 hours without activity and 24 hours in all. Where an administrator changed them, shorter or longer, it is off until someone turns it on.
 
@@ -36,6 +36,41 @@ A kept session ends early like any other: at a password change or reset, when th
 Removing a passkey or an authenticator ends the other sessions signed in that way, kept or not. The session you remove it from stays open. Sill does not record which passkey signed a session in, so removing one passkey ends the sessions of all of them.
 
 Sill does not ask the single sign-on provider again while a session is open. When someone leaves, deactivate their account in Sill as well as at the provider, or a session they kept can stay open for up to 90 days.
+
+## Require two-step sign-in
+
+Under **Two-step verification** on the **Security** page, an administrator chooses the roles that need a second step to sign in: an authenticator app or a passkey. The server needs [`TWO_FACTOR_ENABLED`](../reference/configuration.md) for this.
+
+Below each role, the page shows how many of its active people have a second step, and links to the ones who don't. To see everyone without one, choose **Without a second step** above the list on the **Users** page.
+
+### Give people time
+
+**Days to set it up** is a number from 0 to 90. With 0, a person without a second step has to set one up at their next sign-in. With more, they sign in as before until their days are over. A banner on every page of the admin shows them the date and links to **Account security**.
+
+The days count from the later of two times:
+
+- when their role was first required to have a second step
+- when they got the role, which for a new account is when the account was made
+
+Other changes to these rules don't start the days again. Taking a role off the list and saving, then adding it again, does. More or fewer days move the date for everyone who is still waiting.
+
+When a person's days are over, sign-in asks them to set up an authenticator app before they get in. A session they opened without a second step during those days ends then too. One they opened before the role was required keeps the times on the **Security** page and loses the longer ones of **Keep me signed in**. API tokens and connected apps keep working.
+
+### Remind someone
+
+On the **Users** page, open the menu of a person without a second step and choose **Send two-step reminder**. The email holds their date, if they have one, and a link to **Account security**. Each person can get one reminder in 24 hours. The server has to [send email](email.md).
+
+### Help someone who lost their device
+
+A person who still has a recovery code can sign in with it and set up a new device. If they don't, another administrator can reset their two-step verification:
+
+1. Make sure the request really comes from that person. After the reset, their password alone opens the account, unless their role needs a second step and their days are over.
+2. On the **Users** page, open their menu and choose **Reset two-step verification…**
+3. Enter your own password and choose **Reset**.
+
+This removes their authenticator app, their recovery codes and all their passkeys, and signs them out everywhere. Their password, API tokens and connected apps stay. They get an email about it if the server sends email. The server's log records who did it, as `auth.two_factor_reset`.
+
+You can't reset your own two-step verification this way, unless your codes stopped working because the server's key changed. Ask another administrator, or run `sill user reset-two-factor <email>` on the server.
 
 ## Check who tried to sign in
 

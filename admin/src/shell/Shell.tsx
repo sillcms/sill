@@ -67,6 +67,7 @@ import { Popover, Tooltip } from '../ui/Overlay';
 import { CommandPalette } from './CommandPalette';
 import { ImpersonationBanner } from './ImpersonationBanner';
 import { ThemeSwitcher } from './ThemeSwitcher';
+import { TwoStepBanner } from './TwoStepBanner';
 import './shell.css';
 
 const ICONS: Record<NavIcon, LucideIcon> = {
@@ -214,7 +215,11 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
             </BaseDialog.Portal>
           </BaseDialog.Root>
           <div className="shell-main">
-            {user.impersonation && <ImpersonationBanner impersonation={user.impersonation} />}
+            {user.impersonation ? (
+              <ImpersonationBanner impersonation={user.impersonation} />
+            ) : (
+              user.two_factor_deadline && <TwoStepBanner deadline={user.two_factor_deadline} />
+            )}
             <header className="shell-top">
               <IconButton
                 label={sidebar === 'slim' ? 'Expand sidebar' : 'Collapse sidebar'}

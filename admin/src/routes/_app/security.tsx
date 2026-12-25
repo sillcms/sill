@@ -14,19 +14,19 @@ import {
   type PasswordPolicy,
   passwordPolicyQuery,
   savePasswordPolicy,
-  saveTwoFactorPolicy,
   sessionPolicyQuery,
   twoFactorPolicyQuery,
 } from '../../security-policies';
 import { type OIDCSettings, parseDomains, saveSSOPolicy, ssoKeys, ssoPolicyQuery } from '../../sso';
 import { showToast } from '../../toast';
+import { TwoFactorPolicyCard } from '../../two-factor-policy-card';
 import { Button } from '../../ui/Button';
 import { Switch } from '../../ui/Choice';
 import { Field, FormAlert, Input, Textarea } from '../../ui/Field';
 import { Dialog } from '../../ui/Overlay';
 import { Card, LoadError, Page, PageHeader } from '../../ui/Page';
 import { Select } from '../../ui/Select';
-import { ROLE_NAMES, ROLES, type Role } from '../../users';
+import { ROLES } from '../../users';
 
 export const Route = createFileRoute('/_app/security')({
   loader: ({ context }) => {
@@ -98,7 +98,7 @@ function SecurityPage() {
       ) : twoFactorPolicy.isError && !twoFactorPolicy.data ? (
         <Card title="Two-step verification"><LoadError what="the two-step rules" onRetry={() => void twoFactorPolicy.refetch()} /></Card>
       ) : twoFactorPolicy.data ? (
-        <TwoFactorPolicyCard required={twoFactorPolicy.data.required_roles} unavailable={twoFactorOff} />
+        <TwoFactorPolicyCard policy={twoFactorPolicy.data} unavailable={twoFactorOff} />
       ) : null}
       {passwordPolicy.isPending ? (
         <Card title="Password policy"><span className="pg-skel" aria-hidden /></Card>
@@ -247,47 +247,6 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
         }
       />
     </form>
-  );
-}
-
-function TwoFactorPolicyCard({ required, unavailable }: { required: Role[] | null; unavailable: boolean }) {
-  const queryClient = useQueryClient();
-  const initial = required ?? [];
-  const [roles, setRoles] = useState<Role[]>(initial);
-  const dirty = JSON.stringify([...roles].sort()) !== JSON.stringify([...initial].sort());
-  const save = useMutation({
-    mutationFn: () => saveTwoFactorPolicy(roles),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(twoFactorPolicyQuery.queryKey, saved);
-      setRoles(saved.required_roles ?? []);
-      showToast('Two-step verification rules saved.');
-    },
-    meta: { errorMessage: 'Could not save the two-step rules.' },
-  });
-  const toggle = (role: Role, on: boolean) => setRoles((prev) => (on ? [...prev, role] : prev.filter((r) => r !== role)));
-  return (
-    <Card
-      title="Two-step verification"
-      description={
-        unavailable
-          ? 'Two-step verification is not enabled on this server, so these rules cannot be saved.'
-          : 'Roles that must set up an authenticator app before they can use the admin.'
-      }
-      footer={
-        <>
-          <Button disabled={!dirty || save.isPending} onClick={() => setRoles(initial)}>Discard</Button>
-          <Button variant="primary" disabled={!dirty || unavailable || save.isPending} onClick={() => save.mutate()}>
-            {save.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        </>
-      }
-    >
-      {ROLE_NAMES.map((role) => (
-        <Switch key={role} checked={roles.includes(role)} disabled={unavailable} onCheckedChange={(on) => toggle(role, on)}>
-          {ROLES[role].label}
-        </Switch>
-      ))}
-    </Card>
   );
 }
 

@@ -614,10 +614,11 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 				return outcome{}, ErrAccountLocked
 			}
 		}
-		state, secondFactor, err := s.secondFactorState(ctx, tx, u)
+		state, secondFactor, secondStepBy, err := s.secondFactorState(ctx, tx, u.ID)
 		if err != nil {
 			return outcome{}, err
 		}
+		meta.secondStepBy = secondStepBy
 		// Setting up two-step verification asks for the account password,
 		// which a provider-only account does not have.
 		if secondFactor == SecondFactorEnrollment {

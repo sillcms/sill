@@ -81,6 +81,9 @@ type LoginMetadata struct {
 	// keepOffs is the policy's switch-off count when a single sign-on stored
 	// the choice. A later switch-off cancels it.
 	keepOffs *int64
+	// secondStepBy, when set, ends the session at that time whatever its limits
+	// (see secondFactorState).
+	secondStepBy *time.Time
 }
 
 // LoginResult is the outcome of a correct email/password sign-in. A pending
@@ -244,10 +247,11 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 				return outcome{}, errPasswordHashChanged
 			}
 		}
-		state, secondFactor, err := s.secondFactorState(ctx, tx, u)
+		state, secondFactor, secondStepBy, err := s.secondFactorState(ctx, tx, u.ID)
 		if err != nil {
 			return outcome{}, err
 		}
+		meta.secondStepBy = secondStepBy
 		proof := signInProof{passwordHash: *hash}
 		if upgradedHash != "" {
 			proof.passwordHash = upgradedHash
@@ -269,36 +273,41 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 	return LoginResult{SessionToken: plaintext, User: u, ExpiresAt: out.expiresAt, SecondFactor: out.state}, nil
 }
 
-// secondFactorState returns the session state a sign-in for u starts in and
-// the second factor it still needs: verification when u has two-step
-// verification on, enrollment when u's role requires it, or neither.
-func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, u User) (state, secondFactor string, err error) {
-	var totpEnabled, roleRequired bool
-	if s.totpCipher != nil {
-		if err := tx.QueryRow(ctx, `SELECT
-			EXISTS (SELECT 1 FROM user_totp WHERE user_id = $1 AND enabled),
-			EXISTS (SELECT 1 FROM two_factor_policy p WHERE p.id = true AND $2 = ANY (p.required_roles))`,
-			u.ID, string(u.Role)).Scan(&totpEnabled, &roleRequired); err != nil {
-			return "", "", err
-		}
+// secondFactorState returns the session state a sign-in for the user starts in
+// and the second factor it still needs: verification when they have two-step
+// verification on, enrollment when their role requires it and their time to set
+// it up is over, or neither. While that time runs, by is its end, and the session
+// must not outlive it: the site's own limits can be longer.
+func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (state, secondFactor string, by *time.Time, err error) {
+	if s.totpCipher == nil {
+		return "verified", "", nil, nil
 	}
+	var totpEnabled, due bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled), d.at, COALESCE(d.at <= now(), false)
+		FROM users u LEFT JOIN two_factor_policy tp ON tp.id
+		CROSS JOIN LATERAL (SELECT `+twoFactorDeadline+` AS at) d
+		WHERE u.id = $1`, userID).Scan(&totpEnabled, &by, &due)
 	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", "", nil, ErrInvalidCredentials
+	case err != nil:
+		return "", "", nil, err
 	case totpEnabled:
-		return "pending_verification", SecondFactorVerification, nil
-	case roleRequired:
-		return "pending_enrollment", SecondFactorEnrollment, nil
+		return "pending_verification", SecondFactorVerification, nil, nil
+	case due:
+		return "pending_enrollment", SecondFactorEnrollment, nil, nil
 	}
-	return "verified", "", nil
+	return "verified", "", by, nil
 }
 
 // keptSession matches a session s that gets the KeepSignedIn limits under
 // session_policy p. It falls back to the site policy as soon as p stops allowing
 // them. So does one that used no second factor once the user's role requires
-// two-step verification: a session kept from before either change does not put it
-// off for months.
+// two-step verification and their time to set it up is over: a session kept from
+// before does not put it off for months.
 const keptSession = `(s.keep_signed_in AND p.allow_keep_signed_in AND (s.method IN ('totp', 'recovery_code', 'passkey') OR NOT EXISTS (
-		SELECT 1 FROM two_factor_policy tp JOIN users tu ON tu.role = ANY (tp.required_roles)
-		WHERE tp.id AND tu.id = s.user_id)))`
+		SELECT 1 FROM two_factor_policy tp CROSS JOIN users u
+		WHERE tp.id AND u.id = s.user_id AND ` + twoFactorDeadline + ` <= now())))`
 
 // sessionIdle and sessionAbsolute are the limits of session s under
 // session_policy p, as SQL intervals.
@@ -378,7 +387,7 @@ func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof 
 	var expiresAt time.Time
 	err = tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state, method, keep_signed_in)
 		SELECT $1, $2, $3,
-			CASE WHEN $6 = 'verified' THEN now() + make_interval(secs => CASE WHEN k.keep THEN GREATEST(p.absolute_seconds, $10) ELSE p.absolute_seconds END)
+			CASE WHEN $6 = 'verified' THEN LEAST($12, now() + make_interval(secs => CASE WHEN k.keep THEN GREATEST(p.absolute_seconds, $10) ELSE p.absolute_seconds END))
 				ELSE now() + make_interval(secs => $7) END,
 			$4, $5, $6, $8, k.keep
 		FROM session_policy p
@@ -386,7 +395,7 @@ func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof 
 			AND p.keep_signed_in_offs = COALESCE($11, p.keep_signed_in_offs) AS keep) k
 		FOR SHARE OF p
 		RETURNING expires_at`, id, userID, tokenHash[:], meta.IPAddress, meta.UserAgent, state,
-		secondFactorPendingLifetime.Seconds(), method, meta.KeepSignedIn, KeepSignedInLifetime.Seconds(), meta.keepOffs).Scan(&expiresAt)
+		secondFactorPendingLifetime.Seconds(), method, meta.KeepSignedIn, KeepSignedInLifetime.Seconds(), meta.keepOffs, meta.secondStepBy).Scan(&expiresAt)
 	if err != nil {
 		return time.Time{}, err
 	}

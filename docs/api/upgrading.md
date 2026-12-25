@@ -7,6 +7,7 @@ Sill has no tagged release yet, so these notes are for anyone who runs an earlie
 | If you | Before you upgrade |
 | --- | --- |
 | manage users with a scoped or OAuth token | Use a token without scopes, or a signed-in administrator. A scoped token gets `403` when it creates, invites or reactivates a user, changes a role or publishing permission, or changes the sign-in, session, two-step or password policies. It can still list, deactivate and delete users and revoke invites. |
+| reset someone's two-step verification with a token | Do it on the **Users** page. `DELETE /api/v1/admin/users/:id/two-factor` answers `403` to every token, and needs the administrator's own password in the body. It now also works while the person's codes still work, and removes their passkeys. |
 | start WordPress imports with a scoped token | The import no longer creates author accounts. It lists the authors in `account_follow_up`; an import that an administrator starts creates them. |
 | retry create requests with `Idempotency-Key` | A key used before the upgrade answers `422` for the rest of its 24 hours. Check whether the first request created the item before you send it with a new key. |
 | send large requests | A route that takes no file accepts 3 MiB. An entry body can have 2 MiB of JSON, and as much again in the addresses of its links, counted once for every piece of text in a link. Its texts can insert 1,000 globals. The `seo` object can have 64 KiB. A larger stored entry stays published, but can't be saved until it is smaller. |

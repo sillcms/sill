@@ -61,20 +61,55 @@ func inviteMail(adminURL, to, token, inviter string, role Role, note string, exp
 	return Mail{To: to, Subject: "You are invited to join the admin", Text: b.String()}
 }
 
+// twoFactorReminderMail names the deadline of someone whose role needs a second
+// step; it is nil for anyone else.
+func twoFactorReminderMail(adminURL, to string, deadline *time.Time, now time.Time) Mail {
+	var due string
+	switch {
+	case deadline == nil:
+	case deadline.After(now):
+		due = fmt.Sprintf("Your role needs it from %s. After that, signing in asks you to set it up first.\n\n",
+			deadline.UTC().Format("2 January 2006 at 15:04 UTC"))
+	default:
+		due = "Your role needs it, so your next sign-in asks you to set it up first.\n\n"
+	}
+	return Mail{
+		To:      to,
+		Subject: "Set up two-step verification",
+		Text: fmt.Sprintf("An administrator asks you to set up two-step verification for your account. "+
+			"Your password alone is then no longer enough to sign in as you.\n\n%s"+
+			"Set up an authenticator app on your account security page:\n\n%s/account/security\n", due, adminURL),
+	}
+}
+
+func twoFactorResetMail(adminURL, to string) Mail {
+	return Mail{
+		To:      to,
+		Subject: "Your two-step verification was reset",
+		Text: fmt.Sprintf("An administrator removed the authenticator app, recovery codes and passkeys from your account "+
+			"and signed you out everywhere. Your password did not change.\n\n"+
+			"Sign in and set up two-step verification again:\n\n%s/account/security\n\n"+
+			"If you did not ask for this, change your password and tell an administrator.\n", adminURL),
+	}
+}
+
 // SampleMails holds each mail the workers in this package send, with made-up
 // people and links that open nothing.
 type SampleMails struct {
-	PasswordReset, Invite, EmailChange, EmailChangeNotice Mail
+	PasswordReset, Invite, EmailChange, EmailChangeNotice, TwoFactorReminder, TwoFactorReset Mail
 }
 
 // Samples writes every mail as its worker does, with links to adminURL.
 func Samples(adminURL string, now time.Time) SampleMails {
 	const to, newEmail, token = "sam@example.com", "sam.new@example.com", "example"
 	adminURL = strings.TrimRight(adminURL, "/")
+	deadline := now.AddDate(0, 0, 14)
 	return SampleMails{
 		PasswordReset:     passwordResetMail(adminURL, to, token, true),
 		Invite:            inviteMail(adminURL, to, token, "Alex Example", RoleEditor, "Welcome to the team!", now.AddDate(0, 0, defaultInviteDays)),
 		EmailChange:       emailChangeConfirmation(adminURL, newEmail, token),
 		EmailChangeNotice: emailChangeNotice(to, newEmail),
+		TwoFactorReminder: twoFactorReminderMail(adminURL, to, &deadline, now),
+		TwoFactorReset:    twoFactorResetMail(adminURL, to),
 	}
 }

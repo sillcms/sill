@@ -22,7 +22,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		f := auth.UserFilter{Q: c.Query("q"), Role: c.Query("role"), Status: c.Query("status"), Limit: limit, Offset: offset}
+		f := auth.UserFilter{Q: c.Query("q"), Role: c.Query("role"), Status: c.Query("status"), SecondStep: c.Query("second_step"), Limit: limit, Offset: offset}
 		if u, _ := auth.UserFromContext(c); !u.Has(auth.CapUsersManage) {
 			people, total, err := d.Auth.SearchPeople(c.Context(), f)
 			if err != nil {
@@ -138,41 +138,62 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusAccepted)
 	})
+	adm.Post("/users/:id/two-factor-reminder", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+		if !d.TwoFactorEnabled {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		err = d.Auth.SendTwoFactorReminder(c.Context(), id)
+		if errors.Is(err, auth.ErrEmailDeliveryUnavailable) {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "the reminder is unavailable: email delivery is not configured")
+		}
+		if soon, ok := errors.AsType[auth.ReminderTooSoonError](err); ok {
+			return refuseRateLimited(c, soon.RetryAfter, soon.Error())
+		}
+		if err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusAccepted)
+	})
 	adm.Delete("/users/:id/two-factor", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
-		actor, _ := auth.UserFromContext(c)
-		if actor.ID == id {
-			// A token must not be able to test the password of the account it belongs to.
-			if _, err := sessionCookieUser(c); err != nil {
-				return err
-			}
-			type resetInput struct {
-				Password string `json:"password"`
-			}
-			var in resetInput
-			if len(c.Body()) != 0 {
-				var err error
-				if in, err = bindBody[resetInput](c); err != nil {
-					return err
-				}
-			}
-			if in.Password == "" {
-				return auth.ValidationError{Msg: "password is required", Field: "password"}
-			}
-			if err := verifyCurrentPassword(c, d, id, in.Password); err != nil {
-				return err
-			}
-		}
-		// An API token has no session to keep.
-		var keep uuid.UUID
-		if sess, ok := auth.SessionFromContext(c); ok && sess != nil {
-			keep = sess.ID
-		}
-		if err := d.Auth.ResetUnreadableTwoFactor(c.Context(), id, keep); err != nil {
+		// A token must not be able to test the password of the account it belongs to.
+		actor, err := sessionCookieUser(c)
+		if err != nil {
 			return err
+		}
+		type resetInput struct {
+			Password string `json:"password"`
+		}
+		var in resetInput
+		if len(c.Body()) != 0 {
+			if in, err = bindBody[resetInput](c); err != nil {
+				return err
+			}
+		}
+		if in.Password == "" {
+			return auth.ValidationError{Msg: "password is required", Field: "password"}
+		}
+		if err := verifyCurrentPassword(c, d, actor.ID, in.Password); err != nil {
+			return err
+		}
+		if actor.ID == id {
+			sess, _ := auth.SessionFromContext(c)
+			err = d.Auth.ResetUnreadableTwoFactor(c.Context(), id, sess.ID)
+		} else {
+			err = d.Auth.ResetTwoFactor(c.Context(), id)
+		}
+		if err != nil {
+			return err
+		}
+		if actor.ID != id {
+			d.LivePreviews.ForgetUserExcept(id, uuid.Nil)
 		}
 		logging.FromContext(c.Context()).InfoContext(c.Context(), "two-step verification reset", "event", "auth.two_factor_reset",
 			"administrator_id", actor.ID, "target_id", id)

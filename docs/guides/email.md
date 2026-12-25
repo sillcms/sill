@@ -118,6 +118,8 @@ Mail that people need to sign in, or that is about the safety of their account, 
 - Confirm a new address, and the notice to the old address
 - Failed sign-ins, unless the person turned their own email off
 - Sign-in after failed tries, whatever the person's own choices are
+- Two-step reminder, which an administrator [sends to one person](admin.md#remind-someone)
+- Two-step verification reset, to the person whose second step [an administrator removed](admin.md#help-someone-who-lost-their-device)
 
 ## Preview a mail and send a test
 

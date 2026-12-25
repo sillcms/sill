@@ -27,9 +27,9 @@ var (
 	ErrTwoFactorNotEnabled  = db.NotFound("two-step verification is not enabled")
 	ErrTwoFactorAlreadyOn   = db.Conflict("two-step verification is already enabled")
 	ErrTwoFactorKeyChanged  = db.Conflict("two-step verification key changed")
-	// ErrTwoFactorReadable means an administrator asked to reset two-step
-	// verification that the server can still check.
-	ErrTwoFactorReadable      = db.Conflict("two-step verification still works for this user")
+	// ErrTwoFactorReadable means an administrator asked to reset their own
+	// two-step verification while the server can still check it.
+	ErrTwoFactorReadable      = db.Conflict("your two-step verification still works; another administrator can reset it")
 	errTwoFactorUnavailable   = errors.New("two-step verification is unavailable")
 	ErrTwoFactorRequired      = errors.New("two-step verification is required")
 	ErrTwoFactorSetupRequired = errors.New("two-step verification setup is required")
@@ -51,10 +51,13 @@ type TwoFactorEnrollment struct {
 }
 
 // TwoFactorPolicy is the administrator-configured set of roles that must use
-// two-step verification.
+// two-step verification. GraceDays is how many days someone may still sign in
+// without it after their role began to need it, or after they got the role.
 type TwoFactorPolicy struct {
-	RequiredRoles []Role    `json:"required_roles"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	RequiredRoles []Role            `json:"required_roles"`
+	GraceDays     int               `json:"grace_days"`
+	People        []RoleSecondSteps `json:"people"`
+	UpdatedAt     time.Time         `json:"updated_at"`
 }
 
 // ConfigureTwoFactor installs the key encrypting TOTP secrets and the issuer
@@ -349,11 +352,12 @@ func (s *Store) DisableTwoFactor(ctx context.Context, userID, keepSessionID uuid
 	return s.removeAuthenticator(ctx, userID, keepSessionID, `DELETE FROM user_totp WHERE user_id = $1`)
 }
 
-// ResetUnreadableTwoFactor removes a user's enrollment when no configured key
-// opens its secret, so they can sign in with their password and enroll again,
-// also when policy requires their role. It returns ErrTwoFactorNotEnabled
-// without an enrollment and ErrTwoFactorReadable when the secret still opens,
-// so it cannot strip protection that works.
+// ResetUnreadableTwoFactor removes an administrator's own enrollment when no
+// configured key opens its secret, so they can sign in with their password and
+// enroll again, also when policy requires their role. It returns
+// ErrTwoFactorNotEnabled without an enrollment and ErrTwoFactorReadable when the
+// secret still opens, so it cannot get around DisableTwoFactor. ResetTwoFactor is
+// for anyone else.
 func (s *Store) ResetUnreadableTwoFactor(ctx context.Context, userID, keepSessionID uuid.UUID) error {
 	rec, err := s.totpRecord(ctx, userID)
 	if err != nil {
@@ -485,22 +489,35 @@ func (s *Store) twoFactorRequired(ctx context.Context, userID uuid.UUID) (bool, 
 func (s *Store) GetTwoFactorPolicy(ctx context.Context) (TwoFactorPolicy, error) {
 	var policy TwoFactorPolicy
 	var roles []string
-	err := s.pool.QueryRow(ctx, `SELECT required_roles, updated_at FROM two_factor_policy WHERE id = true`).Scan(&roles, &policy.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return TwoFactorPolicy{}, nil
-	}
-	if err != nil {
+	err := s.pool.QueryRow(ctx, `SELECT required_roles, grace_days, updated_at FROM two_factor_policy WHERE id = true`).
+		Scan(&roles, &policy.GraceDays, &policy.UpdatedAt)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return TwoFactorPolicy{}, err
 	}
+	return s.withPeople(ctx, policy, roles)
+}
+
+func (s *Store) withPeople(ctx context.Context, policy TwoFactorPolicy, roles []string) (TwoFactorPolicy, error) {
 	for _, role := range roles {
 		policy.RequiredRoles = append(policy.RequiredRoles, Role(role))
 	}
+	people, err := s.secondStepCounts(ctx)
+	if err != nil {
+		return TwoFactorPolicy{}, err
+	}
+	policy.People = people
 	return policy, nil
 }
 
 // PutTwoFactorPolicy replaces the roles required to use two-step verification.
+// A nil graceDays leaves the time to set it up as it is. A role that stays on
+// the list keeps the time it was put there, so no save gives its people more time
+// than the days allow; one that was taken off starts again.
 // A kept session that the requirement ended stays ended once it is lifted.
-func (s *Store) PutTwoFactorPolicy(ctx context.Context, roles []Role) (TwoFactorPolicy, error) {
+func (s *Store) PutTwoFactorPolicy(ctx context.Context, roles []Role, graceDays *int) (TwoFactorPolicy, error) {
+	if graceDays != nil && (*graceDays < 0 || *graceDays > MaxTwoFactorGraceDays) {
+		return TwoFactorPolicy{}, ValidationError{Msg: fmt.Sprintf("grace_days must be between 0 and %d", MaxTwoFactorGraceDays), Field: "grace_days"}
+	}
 	seen := map[Role]bool{}
 	values := make([]string, 0, len(roles))
 	for _, role := range roles {
@@ -518,16 +535,16 @@ func (s *Store) PutTwoFactorPolicy(ctx context.Context, roles []Role) (TwoFactor
 		if err := endExpiredSessions(ctx, tx); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `INSERT INTO two_factor_policy (id, required_roles)
-			VALUES (true, $1)
-			ON CONFLICT (id) DO UPDATE SET required_roles = EXCLUDED.required_roles, updated_at = now()
-			RETURNING required_roles, updated_at`, values).Scan(&stored, &policy.UpdatedAt)
+		return tx.QueryRow(ctx, `INSERT INTO two_factor_policy AS p (id, required_roles, grace_days, required_since)
+			VALUES (true, $1, COALESCE($2, 0), (SELECT COALESCE(jsonb_object_agg(role, now()), '{}') FROM unnest($1::text[]) AS role))
+			ON CONFLICT (id) DO UPDATE SET required_roles = EXCLUDED.required_roles, updated_at = now(),
+				grace_days = COALESCE($2, p.grace_days),
+				required_since = EXCLUDED.required_since || (SELECT COALESCE(jsonb_object_agg(o.key, o.value), '{}')
+					FROM jsonb_each(p.required_since) o WHERE o.key = ANY (EXCLUDED.required_roles))
+			RETURNING required_roles, grace_days, updated_at`, values, graceDays).Scan(&stored, &policy.GraceDays, &policy.UpdatedAt)
 	})
 	if err != nil {
 		return TwoFactorPolicy{}, err
 	}
-	for _, role := range stored {
-		policy.RequiredRoles = append(policy.RequiredRoles, Role(role))
-	}
-	return policy, nil
+	return s.withPeople(ctx, policy, stored)
 }
