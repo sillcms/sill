@@ -101,7 +101,11 @@ func (s *Store) lookup(ctx context.Context, name string) ([]string, error) {
 }
 
 func (r Record) with(status, message, value string, found ...string) Record {
-	r.Status, r.Message, r.Value, r.Found = status, message, printable(value), []string{}
+	r.Status, r.Message, r.Found = status, message, []string{}
+	// Cut or altered, a record to copy would be a broken one.
+	if printable(value) == value {
+		r.Value = value
+	}
 	for _, f := range found[:min(len(found), maxShown)] {
 		r.Found = append(r.Found, printable(f))
 	}

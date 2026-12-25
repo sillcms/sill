@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	netmail "net/mail"
 	"slices"
 	"strings"
 	"sync"
@@ -76,6 +77,23 @@ func TestPutRefusesASenderNameTooLongForAMailHeader(t *testing.T) {
 	for _, name := range []string{strings.Repeat("é", 100), strings.Repeat("信", 50)} {
 		if _, err := s.Put(t.Context(), Settings{SenderName: name}); err != nil {
 			t.Errorf("Put(%d x %q) = %v, want it saved", len([]rune(name)), []rune(name)[0], err)
+		}
+	}
+}
+
+func TestPutRefusesAnAddressTooLongBesideTheConfiguredName(t *testing.T) {
+	cfg := testConfig
+	cfg.From = (&netmail.Address{Name: strings.Repeat("信", 75), Address: "noreply@env.example"}).String()
+	s := NewStore(testdb.Open(t), cfg, nil)
+	long := Settings{SenderAddress: "news@" + strings.Repeat(strings.Repeat("a", 60)+".", 3) + "example"}
+	var ve ValidationError
+	if _, err := s.Put(t.Context(), long); !errors.As(err, &ve) || ve.Field != "sender_address" {
+		t.Errorf("Put(long address) = %v, want a ValidationError on sender_address", err)
+	}
+	long.SenderName = "News"
+	for _, in := range []Settings{long, {SenderAddress: "news@example.com"}, {}} {
+		if _, err := s.Put(t.Context(), in); err != nil {
+			t.Errorf("Put(%+v) = %v, want it saved", in, err)
 		}
 	}
 }
@@ -339,6 +357,12 @@ func TestCheckDomain(t *testing.T) {
 			"s1._domainkey.example.com.": {goodKey},
 			"_dmarc.example.com.":        {"v=DMARC1", "v=DMARC1; p=reject"},
 		}, "found", "found", "wrong", "v=DMARC1; p=reject"},
+		// Cut to what fits on the screen, the one to keep would be a broken record.
+		{"two DMARC records, a long one", "a@example.com", map[string][]string{
+			"example.com.":               {"v=spf1 a -all"},
+			"s1._domainkey.example.com.": {goodKey},
+			"_dmarc.example.com.":        {"v=DMARC1", "v=DMARC1; p=reject; rua=mailto:" + strings.Repeat("d", 500) + "@example.com"},
+		}, "found", "found", "wrong", ""},
 		{"DMARC on the parent", "a@news.shop.example.com", map[string][]string{
 			"news.shop.example.com.":               {"v=spf1 a -all"},
 			"s1._domainkey.news.shop.example.com.": {goodKey},

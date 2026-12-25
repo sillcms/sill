@@ -5031,7 +5031,7 @@ export interface components {
             message: string;
             /** @description What DNS answered, at most three records of 500 characters, with unprintable characters replaced */
             found: string[];
-            /** @description Value to set; empty when nothing needs to change */
+            /** @description Value to set; empty when nothing needs to change, or when the record to keep is too long to show whole */
             value: string;
         };
         EmailMail: {

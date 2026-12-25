@@ -186,8 +186,13 @@ func (s *Store) Put(ctx context.Context, in Settings) (Overview, error) {
 	}
 	in.SenderName = strings.TrimSpace(in.SenderName)
 	// SMTP allows 998 bytes on a line, and the From header is not folded.
-	if from := s.sender(in); in.SenderName != "" && len("From: "+from.String()) > 998 {
-		return Overview{}, ValidationError{Msg: "sender_name is too long once encoded for mail; use a shorter name", Field: "sender_name"}
+	if from := s.sender(in); len("From: "+from.String()) > 998 {
+		if in.SenderName != "" {
+			return Overview{}, ValidationError{Msg: "sender_name is too long once encoded for mail; use a shorter name", Field: "sender_name"}
+		}
+		if in.SenderAddress != "" {
+			return Overview{}, ValidationError{Msg: "sender_address is too long beside the name in MAIL_FROM; use a shorter address or save a sender_name", Field: "sender_address"}
+		}
 	}
 	var check *DomainCheck
 	if err := s.pool.QueryRow(ctx, `
