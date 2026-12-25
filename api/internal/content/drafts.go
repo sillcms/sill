@@ -177,6 +177,9 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 			}
 		}
 		in.fill(working)
+		if err := checkBodyLinkLengths(in.Body, before.Body, working.Body); err != nil {
+			return Entry{}, err
+		}
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
 		}

@@ -39,9 +39,9 @@ type ImportEntry struct {
 // not in this media library is imported without it, and dropped lists it as
 // type/lang/slug. An optional custom field that names a file or entry this site
 // does not have loses that link, and dropped lists it as type/lang/slug
-// fields.key. Custom fields pass the checks of a save, so a translation whose
-// shared values are not its source's is refused. Each imported translation
-// records its group's source, as creating one does.
+// fields.key. Custom fields pass the checks of a save apart from the link
+// length, so a translation whose shared values are not its source's is refused.
+// Each imported translation records its group's source, as creating one does.
 func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (dropped []string, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error

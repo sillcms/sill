@@ -334,6 +334,18 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 		}
 		merged = t.WithShared(merged, source)
 	}
+	if base.imported == nil {
+		versions := []version{{typ: base.typ, fields: base.stored}, {typ: base.liveType, fields: base.live}}
+		for _, m := range group.members {
+			versions = append(versions, m.version)
+			if m.draft != nil {
+				versions = append(versions, *m.draft)
+			}
+		}
+		if err := checkFieldLinkLengths(t, merged, s.longStoredURLs(t, versions...)); err != nil {
+			return err
+		}
+	}
 	in.fields, err = s.checkValuesTx(ctx, tx, t, merged, in.Lang, base.id, group)
 	return err
 }

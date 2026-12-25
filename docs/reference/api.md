@@ -82,6 +82,7 @@ A client that polls a restore should keep polling through the `503`. A session h
 | Request body on every route except the uploads below | 3 MiB, also after decompression | 413 `too_large`; a compressed body that expands past the limit is a 4xx |
 | An entry's `body` on create, save, autosave, live preview, restore, duplicate and import | 2 MiB of JSON, not counting spaces between tokens and counting each number written in full (`1e6` as `1000000`) | 422 `validation` on `body`. A WordPress import lists the entry in `entry_errors` and carries on |
 | The addresses of the links in that `body`, counted once for every piece of text in a link | 2 MiB together | 422 `validation` on `body`, with the block that passes the limit in `path` |
+| One link address in that `body`, or in a URL custom field | 2,048 characters | 422 `validation` on `body` or `fields.<key>`. A longer one the entry already holds can be saved unchanged; `sill entries import` keeps it |
 | The [globals](../guides/globals.md) that the texts of that `body` insert | 1,000 | 422 `validation` on `body`, with the block that passes the limit in `path` |
 | The `fields` object of an entry, on every write that takes it | 256 KiB of JSON, counted like an entry's `body` | 422 `validation` on `fields` |
 | The `seo` object of an entry or a term, on every write that takes it, imports and MCP tools included | 64 KiB of JSON, counted like an entry's `body` | 422 `validation` on `seo` |
@@ -95,7 +96,7 @@ Send uploads unencoded: one with a `Content-Encoding` header, even an empty one,
 
 An upload is authorized before its body is read, so a caller who may not upload gets the 401 or 403 at once. When most of a refused body is still unsent, the server closes the connection after its answer. A request must arrive within 60 seconds; an allowed upload gets longer, enough for a full-size file at 32 KiB a second.
 
-An entry or term that was stored over a limit before the limit existed still loads, and a published entry stays published. Before saving it again, reduce any field that exceeds its limit. When a stored body has more link addresses than the limit, the public API, the site and the export for WordPress keep the links up to the limit and the text of the others. When it inserts more than 1,000 globals, the site shows the first 1,000 and nothing in place of the others. The same happens once the values it fills in for one body take up 2 MiB together, link addresses included.
+An entry or term that was stored over a limit before the limit existed still loads, and a published entry stays published. Before saving it again, reduce any field that exceeds its limit, apart from a long link address that stays unchanged. When a stored body has more link addresses than the limit, the public API, the site and the export for WordPress keep the links up to the limit and the text of the others. When it inserts more than 1,000 globals, the site shows the first 1,000 and nothing in place of the others. The same happens once the values it fills in for one body take up 2 MiB together, link addresses included.
 
 ## Rate limits
 
@@ -481,6 +482,9 @@ here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
 The schemas are versioned on the server. When a block shape changes, the older version stays registered and a block
 that matches any version is accepted, so a body saved under an older shape can still be saved back.
 
+A link address in the body may have at most 2,048 characters. A create, update or autosave that adds a longer one is
+a `422` on `body`; an entry that already holds one can save it unchanged. `sill entries import` keeps longer addresses.
+
 Public entry responses serve only link targets the site can follow: a site path, an absolute http(s) URL, or a
 `mailto:` or `tel:` address. A `markDefs` entry with any other `href` (such as `javascript:`, `data:` or an address with a backslash) is left out, along with
 its key in the spans' `marks`, so the text stays without the link; a `button` with such an `href` is left out. An
@@ -586,6 +590,8 @@ Create, update, autosave, the MCP entry tools and `sill entries import` take `fi
   source. A release is refused (`409`, naming the entry and the field) when a pin would go live with another value than it
   holds, also when the release itself changes the source. Its custom fields are checked as the whole release leaves them, so
   the order of its entries does not matter.
+- A URL field's address may have at most 2,048 characters. A save that adds a longer one is a `422` on `fields.<key>`;
+  an entry that already holds one can save it unchanged. `sill entries import` keeps longer addresses.
 - All values together may take 256 KiB of JSON, counted like an entry's `body`; more is a `422` on `fields`.
 - Setting a published entry to `scheduled` checks its working draft the same way and answers `422` when it could not be
   published. Setting it to `draft`, `private` or `trash` is not refused for a custom field: the entry keeps the values it had

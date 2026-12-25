@@ -74,6 +74,8 @@ The link leaves the list when its address works. If the link is in a collapsed s
 
 The editor takes some links out when the entry opens, such as one with a backslash or one that starts with `javascript:`. The list names those too, until you correct them or leave the entry.
 
+A link address can have at most 2,048 characters. This covers links in text, buttons and page sections, and URL custom fields. When an entry already holds a longer address, you can save the entry while that address stays unchanged; a new or replacement address over the limit is refused. Imports keep longer addresses as they are.
+
 ## See what links to an entry
 
 In the editor, **Referenced by** under the entry's details counts the entries and menus that link to the entry. Open it to see them by name. It counts links in text, buttons, page sections, and reference and URL fields. A link by path or by the site's full address counts, and so does one that a single redirect sends to the entry. A link that is only in an entry's unpublished changes says so. Links from entries in the trash don't count.

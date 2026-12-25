@@ -731,6 +731,9 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 	if err := s.validate(&in, author); err != nil {
 		return Entry{}, err
 	}
+	if err := checkBodyLinkLengths(in.Body); err != nil {
+		return Entry{}, err
+	}
 	if author == nil {
 		return Entry{}, ErrForbidden
 	}
@@ -880,6 +883,9 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 			return Entry{}, err
 		}
 		in.fill(before)
+		if err := checkBodyLinkLengths(in.Body, before.Body); err != nil {
+			return Entry{}, err
+		}
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
 		}
