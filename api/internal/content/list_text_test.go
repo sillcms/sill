@@ -14,6 +14,7 @@ func TestTextLimitedListKeepsImportedHTMLCount(t *testing.T) {
 	store := content.NewStore(pool, &testdb.Notifier{})
 	bodies := map[string]string{
 		"count-two":    `[{"_type":"block"},{"_type":"importedHtml","html":"a"},{"_type":"importedHtml"}]`,
+		"empty-array":  `[]`,
 		"null-block":   `[{"_type":"importedHtml"},null]`,
 		"scalar-block": `[{"_type":"importedHtml"},1]`,
 		"scalar-type":  `[{"_type":1},{"_type":"importedHtml"}]`,

@@ -195,6 +195,9 @@ func TestListEntriesCountsSEOAndExcerptInTheTextLimit(t *testing.T) {
 	if string(rows[1]["seo"]) != `{}` {
 		t.Errorf("row 1 seo = %s, want the empty object kept", rows[1]["seo"])
 	}
+	if string(rows[2]["seo"]) != `{"title":"kept"}` {
+		t.Errorf("row 2 seo = %s, want the kept title", rows[2]["seo"])
+	}
 	var excerpt string
 	if err := json.Unmarshal(rows[1]["excerpt"], &excerpt); err != nil || len(excerpt) != 500*1024 {
 		t.Errorf("row 1 excerpt length = %d, want %d", len(excerpt), 500*1024)

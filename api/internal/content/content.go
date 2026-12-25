@@ -677,14 +677,15 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 			CASE WHEN text_bytes <= $25 THEN fields END AS fields,
 			CASE
 				WHEN text_bytes <= $25 THEN 0
-				WHEN jsonb_typeof(body) = 'array' AND NOT EXISTS (
-					SELECT 1 FROM jsonb_array_elements(body) AS block
-					WHERE jsonb_typeof(block.value) NOT IN ('object', 'null')
-					   OR (jsonb_typeof(block.value) = 'object' AND block.value ? '_type'
-					   AND jsonb_typeof(block.value -> '_type') NOT IN ('string', 'null'))
-				) THEN (
-					SELECT count(*)::int FROM jsonb_array_elements(body) AS block
-					WHERE jsonb_typeof(block.value) = 'object' AND block.value ->> '_type' = 'importedHtml'
+				WHEN jsonb_typeof(body) = 'array' THEN (
+					SELECT CASE WHEN bool_or(
+						jsonb_typeof(block.value) NOT IN ('object', 'null')
+						OR (jsonb_typeof(block.value) = 'object' AND block.value ? '_type'
+						AND jsonb_typeof(block.value -> '_type') NOT IN ('string', 'null'))
+					) THEN 0 ELSE count(*) FILTER (
+						WHERE jsonb_typeof(block.value) = 'object' AND block.value ->> '_type' = 'importedHtml'
+					)::int END
+					FROM jsonb_array_elements(body) AS block
 				)
 				ELSE 0
 			END AS imported_html_count,
