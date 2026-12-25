@@ -37,7 +37,7 @@ func oidcTestStore(t *testing.T, p *oidctest.Provider, policy OIDCPolicy) (*Stor
 
 func startOIDC(t *testing.T, s *Store, returnTo string) (state string, start OIDCStart) {
 	t.Helper()
-	start, err := s.StartOIDCSignIn(t.Context(), returnTo)
+	start, err := s.StartOIDCSignIn(t.Context(), returnTo, false)
 	if err != nil {
 		t.Fatalf("StartOIDCSignIn: %v", err)
 	}
@@ -298,7 +298,7 @@ func TestOIDCReturnTargets(t *testing.T) {
 		"/line\nbreak",
 	} {
 		t.Run(target, func(t *testing.T) {
-			_, err := store.StartOIDCSignIn(t.Context(), target)
+			_, err := store.StartOIDCSignIn(t.Context(), target, false)
 			var ve ValidationError
 			if !errors.As(err, &ve) || ve.Field != "redirect" {
 				t.Fatalf("err = %v, want redirect ValidationError", err)
@@ -306,7 +306,7 @@ func TestOIDCReturnTargets(t *testing.T) {
 		})
 	}
 	for _, target := range []string{"/", "/entries", "https://admin.example.test/media", "https://site.example.test/"} {
-		if _, err := store.StartOIDCSignIn(t.Context(), target); err != nil {
+		if _, err := store.StartOIDCSignIn(t.Context(), target, false); err != nil {
 			t.Errorf("StartOIDCSignIn(%q) = %v", target, err)
 		}
 	}
@@ -475,7 +475,7 @@ func TestResetRestoresOIDCPolicy(t *testing.T) {
 	if _, err := store.PutOIDCPolicy(t.Context(), OIDCPolicy{DefaultRole: RoleEditor, AllowedDomains: []string{"example.com"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.StartOIDCSignIn(t.Context(), "/"); !errors.Is(err, ErrOIDCDisabled) {
+	if _, err := store.StartOIDCSignIn(t.Context(), "/", false); !errors.Is(err, ErrOIDCDisabled) {
 		t.Fatalf("StartOIDCSignIn err = %v", err)
 	}
 	if _, err := pool.Exec(t.Context(), `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at)

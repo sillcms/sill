@@ -49,16 +49,21 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 		if err := lockTaggedEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
 			return MergeResult{}, err
 		}
+		// The merge also changes the merged term's children and both terms'
+		// translations. It locks them all here, before the redirects.
 		locked, err := s.collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
-			WHERE id = ANY($1) AND taxonomy = ANY($2) ORDER BY id FOR UPDATE`, []uuid.UUID{id, intoID}, s.TaxonomyKeys()))
+			WHERE taxonomy = ANY($2) AND (id = ANY($1) OR parent_id = $3
+				OR translation_group IN (SELECT translation_group FROM terms WHERE id = ANY($1)))
+			ORDER BY id FOR UPDATE`, []uuid.UUID{id, intoID}, s.TaxonomyKeys(), id))
 		if err != nil {
 			return MergeResult{}, err
 		}
 		var merged, kept *Term
 		for i := range locked {
-			if locked[i].ID == id {
+			switch locked[i].ID {
+			case id:
 				merged = &locked[i]
-			} else {
+			case intoID:
 				kept = &locked[i]
 			}
 		}
@@ -87,6 +92,9 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 			return MergeResult{}, err
 		}
 
+		if err := redirects.LockTx(ctx, tx); err != nil {
+			return MergeResult{}, err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE redirects SET term_id = $2 WHERE term_id = $1`, id, intoID); err != nil {
 			return MergeResult{}, err
 		}
@@ -178,19 +186,9 @@ func (s *Store) recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, fr
 	if err != nil {
 		return nil, err
 	}
-	recorded, err := redirects.RecordTermMoveTx(ctx, tx, owner, source, target, manageRedirects)
+	recorded, err := redirects.RecordTermMoveTx(ctx, tx, owner, source, target, pages, manageRedirects)
 	if err != nil {
 		return nil, fmt.Errorf("record term redirect: %w", err)
-	}
-	// The renderer answers page/1/ with a redirect to the first page.
-	if _, err := redirects.RecordTermMoveTx(ctx, tx, owner, source+"page/1/", target, manageRedirects); err != nil {
-		return nil, fmt.Errorf("record term redirect: %w", err)
-	}
-	for page := int64(2); page <= pages; page++ {
-		suffix := fmt.Sprintf("page/%d/", page)
-		if _, err := redirects.RecordTermMoveTx(ctx, tx, owner, source+suffix, target+suffix, manageRedirects); err != nil {
-			return nil, fmt.Errorf("record term redirect: %w", err)
-		}
 	}
 	if !recorded {
 		return nil, nil
@@ -208,5 +206,5 @@ func (s *Store) archivePagesTx(ctx context.Context, tx pgx.Tx, term Term) (int64
 		WHERE et.term_id = $1`, term.ID, term.Lang, term.Taxonomy, s.model.TaxonomyTypes()).Scan(&published); err != nil {
 		return 0, err
 	}
-	return (published + redirects.ArchivePageSize - 1) / redirects.ArchivePageSize, nil
+	return redirects.ArchivePages(published), nil
 }

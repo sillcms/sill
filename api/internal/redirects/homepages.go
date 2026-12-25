@@ -45,6 +45,10 @@ func DropHomeRedirectsTx(ctx context.Context, tx pgx.Tx, m *model.Model) (bool, 
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1`+automatic+`)`, paths).Scan(&found); err != nil || !found {
 		return false, err
 	}
+	// A release can still move another entry, and a move locks the table.
+	if err := LockTx(ctx, tx); err != nil {
+		return false, err
+	}
 	tag, err := tx.Exec(ctx, `DELETE`+automatic, paths)
 	return tag.RowsAffected() > 0, err
 }

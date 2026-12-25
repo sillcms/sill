@@ -55,14 +55,14 @@ func (s *Store) Import(ctx context.Context, rows []Input, createdBy *uuid.UUID, 
 		}
 		taken := make(map[string]bool, len(list))
 		for _, r := range list {
-			source, _ := encodePath(r.SourcePath)
+			source := encodePath(r.SourcePath)
 			taken[source] = true
 		}
 		results := make([]RowResult, len(rows))
 		created := 0
 		for i, in := range rows {
 			res := RowResult{Row: i + 1, SourcePath: in.SourcePath, Target: in.Target, Status: in.Status, Result: RowReady}
-			source, _ := encodePath(in.SourcePath)
+			source := encodePath(in.SourcePath)
 			err := in.validate()
 			if err == nil && taken[source] {
 				res.Result = RowExists

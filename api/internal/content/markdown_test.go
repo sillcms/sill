@@ -286,6 +286,10 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 			files[fmt.Sprintf("%sbefore %d lines", s, lines)] = strings.Repeat(one, size/len(one))
 		}
 	}
+	// Links that all end at one title, which runs over the lines of a paragraph.
+	for name, file := range linkTitles() {
+		files[name] = file
+	}
 	for name, file := range files {
 		start := time.Now()
 		if body, err := readMarkdown([]byte(file), 1); err == nil {
@@ -294,10 +298,27 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if took := time.Since(start); took > 10*time.Second {
+		// Most take well under a second; the rest is room for a slow machine.
+		if took := time.Since(start); took > 3*time.Second {
 			t.Errorf("%q took %v", name[:min(len(name), 40)], took)
 		} else if took > 500*time.Millisecond {
 			t.Logf("%q took %v", name[:min(len(name), 40)], took)
+		}
+	}
+}
+
+// linkTitles are files of one and two paragraphs, each within the limits of
+// markers and lines, that the limit of the file refuses.
+func linkTitles() map[string]string {
+	const links = mdMaxMarkers/2 - 5
+	one := strings.Repeat("[", links) + "a" + strings.Repeat("](", links) + "b \"a\n" + strings.Repeat("a\n", mdMaxLines-10) + "\" x\n\n"
+	return map[string]string{"one title for many links": one, "two titles for many links": one + one}
+}
+
+func TestReadMarkdownRefusesLongLinkTitles(t *testing.T) {
+	for name, file := range linkTitles() {
+		if _, err := readMarkdown([]byte(file), 1); err == nil || !strings.Contains(err.Error(), "line 1: the file has too much formatting in long paragraphs") {
+			t.Errorf("%s: error %v, want a refusal of the file", name, err)
 		}
 	}
 }

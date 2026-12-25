@@ -3,6 +3,7 @@ import type { components, operations } from '../../web/src/lib/api/admin-schema'
 import { noteActivity, type PageOwner, pageOwner, recordExpiry } from './session-expiry';
 
 export type PasswordRequirements = components['schemas']['PasswordRequirements'];
+export type SignInOptions = components['schemas']['SignInOptions'];
 
 export type User = {
   id: string;
@@ -184,16 +185,23 @@ export const passwordRequirementsQuery = queryOptions({
   staleTime: 60_000,
 });
 
+// Answers without a session: the sign-in page and the dialog over an ended
+// session ask it whether to show Keep me signed in.
+export const signInOptionsQuery = queryOptions({
+  queryKey: ['sign-in-options'],
+  queryFn: async ({ signal }) => (await api<{ data: SignInOptions }>('/session/options', { signal })).data,
+});
+
 export type TwoFactorChallenge = components['schemas']['TwoFactorChallenge'];
 export type TwoFactorEnrollment = components['schemas']['TwoFactorEnrollment'];
 export type LoginResult = { user: User } | { challenge: TwoFactorChallenge };
 
 // A 202 means the password was right but the account needs a second step; the
 // cookie it sets is a pending session that only the two-step endpoints accept.
-export async function login(email: string, password: string): Promise<LoginResult> {
+export async function login(email: string, password: string, keepSignedIn: boolean): Promise<LoginResult> {
   const { data } = await api<{ data: User | TwoFactorChallenge }>('/session', {
     method: 'POST',
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, keep_signed_in: keepSignedIn }),
   });
   return 'two_factor_required' in data ? { challenge: data } : { user: data };
 }
