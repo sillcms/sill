@@ -752,10 +752,10 @@ func TestWriteMarkdownTakesOnlyTheWorkOfWhatItWrites(t *testing.T) {
 	}
 }
 
-func TestReadMarkdownWithinTakesNothingForARefusedText(t *testing.T) {
-	work := int64(mdMaxWork)
-	_, err := readMarkdownWithin([]byte("**a**\n\n<!-- sill:block [ -->\n"), 1, &work)
-	if err == nil || work != mdMaxWork {
-		t.Errorf("error %v with %d of the work taken, want a refusal that takes nothing", err, mdMaxWork-work)
+func TestATextRefusedWhileItIsReadCountsAsARejectedTry(t *testing.T) {
+	work := newMDWork(mdMaxWork)
+	taken, ok := work.try("**a**\n\n<!-- sill:block [ -->\n", nil, 0, mdBlock{})
+	if ok || taken != 0 || work.written != mdMaxWork || work.rejected == mdMaxWork {
+		t.Errorf("try = %d, %v with %+v left, want a refusal that takes from rejected only", taken, ok, work)
 	}
 }

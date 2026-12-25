@@ -150,7 +150,8 @@ func readMarkdown(source []byte, firstLine int) (mdBody, error) {
 }
 
 // readMarkdownWithin is readMarkdown for one of several texts that share work,
-// what is left of mdMaxWork for them. A refused text takes nothing from it.
+// what is left of mdMaxWork for them. A text that passes a limit before it is
+// parsed takes nothing from it.
 func readMarkdownWithin(source []byte, firstLine int, work *int64) (mdBody, error) {
 	budget := mdMaxRead
 	r := mdReader{source: source, firstLine: firstLine, budget: &budget}
@@ -158,10 +159,8 @@ func readMarkdownWithin(source []byte, firstLine int, work *int64) (mdBody, erro
 	if problem != "" {
 		return mdBody{}, r.refuse(at, problem)
 	}
+	*work -= spent
 	r.blocks(mdParser.Parse(text.NewReader(source)).FirstChild(), "normal", 0)
-	if r.err == nil {
-		*work -= spent
-	}
 	return r.body, r.err
 }
 
