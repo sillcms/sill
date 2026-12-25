@@ -338,7 +338,7 @@ func TestExtendSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if _, err := store.PutSessionPolicy(ctx, 360, 3600); err != nil {
+	if _, err := store.PutSessionPolicy(ctx, 360, 3600, nil); err != nil {
 		t.Fatalf("policy: %v", err)
 	}
 	// Seen 30 seconds ago: ResolveSession would not move last_seen_at yet.
@@ -380,7 +380,7 @@ func TestSessionEndsAtDoesNotCountAsActivity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if _, err := store.PutSessionPolicy(ctx, 360, 3600); err != nil {
+	if _, err := store.PutSessionPolicy(ctx, 360, 3600, nil); err != nil {
 		t.Fatalf("policy: %v", err)
 	}
 	expire(t, ctx, pool, `UPDATE admin_sessions SET last_seen_at = now() - interval '2 minutes'`)

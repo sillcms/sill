@@ -1,4 +1,5 @@
 import type { OutlineHeading } from './outline';
+import { useEntryText } from './entry-text';
 
 export function OutlinePanel({
   headings,
@@ -7,6 +8,7 @@ export function OutlinePanel({
   headings: readonly OutlineHeading[];
   onSelect: (heading: OutlineHeading) => void;
 }) {
+  const text = useEntryText();
   return (
     <section className="panel" aria-labelledby="outline-title">
       <h2 id="outline-title">Document outline</h2>
@@ -18,7 +20,7 @@ export function OutlinePanel({
             <li key={`${h.pos} ${h.section?.field ?? ''} ${h.section?.nth ?? ''}`} className={`outline-item outline-depth-${h.depth}${h.skipped ? ' outline-skipped' : ''}`}>
               <button type="button" className="outline-button" onClick={() => onSelect(h)}>
                 <span className="outline-level">H{h.level}</span>{' '}
-                <bdi className="outline-text">{h.text || 'Untitled heading'}</bdi>
+                <bdi className="outline-text" {...text}>{h.text || 'Untitled heading'}</bdi>
                 {h.skipped && (
                   <>
                     {' '}

@@ -22,6 +22,7 @@ import { Button, IconButton } from './ui/Button';
 import { Combobox } from './ui/Combobox';
 import { Field, FormAlert, Input, Textarea } from './ui/Field';
 import { Dialog, DialogClose, Popover } from './ui/Overlay';
+import { entryText } from './editor/entry-text';
 
 // The entry and its tags are two writes, and the second can fail on its own.
 class TagsNotSavedError extends Error {
@@ -188,6 +189,7 @@ function QuickEditForm({
   const canReassign = profile ? can(profile, 'entries:edit_any') : false;
   const canTag = profile ? canPickTags(profile) : false;
   const site = useQuery(siteQuery);
+  const text = entryText(entry.lang, site.data);
   const model = useQuery(contentModelQuery);
   const allTags = useQuery({ ...everyTermQuery('tag', entry.lang), enabled: canTag });
   const loadedTagIds = useMemo(
@@ -296,7 +298,7 @@ function QuickEditForm({
         <p className="ui-help">Title, slug and excerpt are saved to the working draft. Author and tag changes can take effect immediately.</p>
       )}
       <Field label="Title" error={errors.title?.message} count={{ length: byteLength(titleValue ?? ''), max: 500, unit: 'bytes' }}>
-        <Input maxLength={500} {...register('title')} />
+        <Input {...text} maxLength={500} {...register('title')} />
       </Field>
       <Field label="Address" {...(pattern && { description: address })} error={errors.slug?.message}>
         <div className="qe-address">
@@ -305,7 +307,7 @@ function QuickEditForm({
         </div>
       </Field>
       <Field label="Excerpt" description="Shown in lists, feeds and previews." error={errors.excerpt?.message} count={{ length: excerptValue?.length ?? 0, max: 1000 }}>
-        <Textarea rows={4} maxLength={1000} {...register('excerpt')} />
+        <Textarea {...text} rows={4} maxLength={1000} {...register('excerpt')} />
       </Field>
       <section className="qe-terms" aria-busy={termsPending}>
         <TagPicker

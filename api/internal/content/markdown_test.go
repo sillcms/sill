@@ -260,7 +260,7 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 	for _, s := range []string{">", "> ", "- ", "1. ", "> - ", "- a\n", "[", "![", "[a](", "*a ", "*a_ ", "`", "<", "a<!--", "&", "\\", "[a]: u\n", "# ", "x", " ", "\n", "\\*", "&amp;", "a\n", "**a** ", "<b>", "\\``a "} {
 		files[s] = repeat(s)
 	}
-	for _, s := range []string{"[a](", "[a](<", "*a_ ", "a<!-- ", "[a]((", "a<? "} {
+	for _, s := range []string{"[a](", "[a](<", "*a_ ", "a<!-- ", "[a]((", "a<? ", "a<!A "} {
 		for _, length := range []int{size - 2, 1 << 14} {
 			files[fmt.Sprintf("%s in %d", s, length)] = spread(s, mdMaxMarkers/2, length)
 		}
@@ -279,6 +279,17 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 		one := strings.Repeat(s+strings.Repeat("a\n", 5), mdMaxMarkers/2) + "\n"
 		files[s+" on short lines"] = strings.Repeat(one, size/len(one))
 	}
+	// Many marks in front of many short lines, as often as the file has room.
+	for _, s := range []string{"a<? ", "a<!-- ", "a<!A "} {
+		for _, lines := range []int{mdMaxLines, 1000, 200} {
+			one := strings.Repeat(s, mdMaxMarkers) + "\n" + strings.Repeat("a\n", lines-1) + "\n"
+			files[fmt.Sprintf("%sbefore %d lines", s, lines)] = strings.Repeat(one, size/len(one))
+		}
+	}
+	// Links that all end at one title, which runs over the lines of a paragraph.
+	for name, file := range linkTitles() {
+		files[name] = file
+	}
 	for name, file := range files {
 		start := time.Now()
 		if body, err := readMarkdown([]byte(file), 1); err == nil {
@@ -287,10 +298,63 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if took := time.Since(start); took > 10*time.Second {
+		// Most take well under a second; the rest is room for a slow machine.
+		if took := time.Since(start); took > 3*time.Second {
 			t.Errorf("%q took %v", name[:min(len(name), 40)], took)
 		} else if took > 500*time.Millisecond {
 			t.Logf("%q took %v", name[:min(len(name), 40)], took)
+		}
+	}
+}
+
+// linkTitles are files of one and two paragraphs, each within the limits of
+// markers and lines, that the limit of the file refuses.
+func linkTitles() map[string]string {
+	const links = mdMaxMarkers/2 - 5
+	one := strings.Repeat("[", links) + "a" + strings.Repeat("](", links) + "b \"a\n" + strings.Repeat("a\n", mdMaxLines-10) + "\" x\n\n"
+	return map[string]string{"one title for many links": one, "two titles for many links": one + one}
+}
+
+func TestReadMarkdownRefusesLongLinkTitles(t *testing.T) {
+	for name, file := range linkTitles() {
+		if _, err := readMarkdown([]byte(file), 1); err == nil || !strings.Contains(err.Error(), "line 1: the file has too much formatting in long paragraphs") {
+			t.Errorf("%s: error %v, want a refusal of the file", name, err)
+		}
+	}
+}
+
+// Every paragraph here is within the limits of one paragraph, and the file is
+// full of them.
+func TestReadMarkdownLongFormattedParagraphs(t *testing.T) {
+	one := "b\n\n" + strings.Repeat("a<? ", mdMaxMarkers) + "\n" + strings.Repeat("a\n", mdMaxLines-1) + "\n"
+	_, err := readMarkdown([]byte(strings.Repeat(one, MaxMarkdownFile/len(one))), 1)
+	if err == nil || !strings.Contains(err.Error(), "too much formatting in long paragraphs") {
+		t.Errorf("error %v, want a refusal of the file", err)
+	}
+}
+
+func TestReadMarkdownOrdinaryLongFiles(t *testing.T) {
+	// Lines wrapped at 80 characters, as many editors write them.
+	const section = "## Setting up the *staging* site\n\n" +
+		"Copy the [example file](https://example.com/env) to `.env` and fill in the\n" +
+		"**database address**. The server reads it once, when it starts, so restart it\n" +
+		"after a change. Keys that begin with `SITE_` also reach the renderer; see the\n" +
+		"[configuration reference](/docs/configuration \"All settings\") for each one.\n\n" +
+		"- Run `make migrate` before the first start.\n- Open <https://example.com/admin> and sign in.\n\n" +
+		"> A *restore* replaces the database. Take a [backup](/docs/backups) first.\n\n" +
+		"```sh\nmake migrate && make run\n```\n\n"
+	// A transcript: one long paragraph after another, with little formatting.
+	transcript := strings.Repeat("**Ann:** we ship it on Friday, after the [review](/r) is done.\n", 40) + "\n"
+	for name, one := range map[string]string{
+		"sections": section, "a transcript": transcript,
+		"one line per paragraph": strings.Repeat("A [link](/a), some *emphasis* and `code` in a long line. ", 20) + "\n\n",
+		"one long list":          "- see [the guide](/g) for `this`\n",
+	} {
+		file := strings.Repeat(one, MaxMarkdownFile/len(one))
+		// A save takes far fewer blocks than some of these hold, which is
+		// refused elsewhere, so only the reading has to succeed.
+		if _, err := readMarkdown([]byte(file), 1); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

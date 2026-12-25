@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { type LoginHistoryEntry, twoFactorStatusQuery } from './account-security';
+import { type SignInAlert, twoFactorStatusQuery } from './account-security';
 import { type Profile, sessionQuery } from './api';
 import { routeTree } from './routeTree.gen';
 
@@ -176,17 +176,14 @@ test('a server without two-step verification answers 404, which reads as off', a
 });
 
 test('Change password on the login history is one link, not a button inside a link', async () => {
-  const attempt: LoginHistoryEntry = {
-    id: 'l1',
-    email: 'a@example.com',
-    created_at: '2026-12-01T10:00:00Z',
-    device: 'Firefox on Linux',
-    user_agent: 'Firefox',
-    ip_address: '192.0.2.1',
-    method: 'password',
-    success: false,
+  const alert: SignInAlert = {
+    id: 'a1',
+    failed_attempts: 5,
+    first_failed_at: '2026-12-01T10:00:00Z',
+    last_failed_at: '2026-12-01T10:05:00Z',
+    succeeded_at: null,
   };
-  const host = await open('/account/login-history', (path) => (path === '/login-history' ? json([attempt]) : undefined));
+  const host = await open('/account/login-history', (path) => (path === '/login-history/alerts' ? json([alert]) : undefined));
   const link = host.querySelector('.security-note a');
   expect(link?.textContent).toBe('Change password');
   expect(link?.getAttribute('href')).toBe('/account/sign-in');

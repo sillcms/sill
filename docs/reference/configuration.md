@@ -56,7 +56,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `OIDC_PROVIDER_NAME` | `Google` for Google's issuer, otherwise required | Name on the "Sign in with" button and on accounts whose email the provider manages |
 | `OIDC_CALLBACK_URL` | `ADMIN_URL` + `/api/v1/admin/session/oidc/callback` | Redirect URI to register with the provider |
 | `OIDC_RETURN_ORIGINS` | empty | Comma-separated absolute `http(s)` origins, besides `ADMIN_URL`'s, that a sign-in may return to |
-| `SESSION_RETENTION` | `2160h` (90 days) | How long login history is kept before the daily cleanup deletes it; the same job deletes expired sessions and expired OAuth codes, authorization states and tokens (Go duration) |
+| `SESSION_RETENTION` | `2160h` (90 days) | How long login history is kept before the daily cleanup deletes it; the same job deletes sign-in alerts of that age, expired sessions and expired OAuth codes, authorization states and tokens (Go duration) |
 | `MAIL_DRIVER` | empty (no email) | How the server sends email: `smtp`, `log` or empty. Empty keeps notifications in the admin only and makes email change requests and admin-sent password resets answer 503. `log` writes every message, body and links included, to the log instead of sending it; it needs `APP_ENV=development` |
 | `MAIL_FROM` | required when `MAIL_DRIVER` is set | Sender address, such as `Sill <noreply@example.com>` |
 | `SMTP_HOST` | required for `smtp` | SMTP server host |

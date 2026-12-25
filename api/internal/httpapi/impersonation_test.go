@@ -38,7 +38,7 @@ func TestImpersonationFlow(t *testing.T) {
 	}
 	adminCookie := sessionCookie(t, login(t, app, "admin@example.test", sessionPassword)).Value
 	editorCookie := sessionCookie(t, login(t, app, "editor@example.test", sessionPassword)).Value
-	historyBefore, err := store.ListLoginHistory(ctx, editor.ID, 100, 0)
+	historyBefore, err := store.ListLoginHistory(ctx, editor.ID, auth.LoginHistoryFilter{}, 100, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestImpersonationFlow(t *testing.T) {
 	}
 
 	// Check 7: no sign-in was recorded for the editor.
-	historyAfter, err := store.ListLoginHistory(ctx, editor.ID, 100, 0)
+	historyAfter, err := store.ListLoginHistory(ctx, editor.ID, auth.LoginHistoryFilter{}, 100, 0)
 	if err != nil || len(historyAfter) != len(historyBefore) {
 		t.Fatalf("editor login history grew from %d to %d (%v)", len(historyBefore), len(historyAfter), err)
 	}

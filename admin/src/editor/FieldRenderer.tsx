@@ -18,6 +18,7 @@ import { Select } from '../ui/Select';
 import { type FieldValue, isList } from './custom-fields';
 import { MediaPicker } from './MediaPicker';
 import { ReferenceField } from './ReferenceField';
+import { useEntryText } from './entry-text';
 
 export type ControlProps = {
   field: ContentField;
@@ -37,12 +38,13 @@ const list = (value: FieldValue) => (Array.isArray(value) ? value : []);
 // are the row's, in CustomFields.
 export function FieldRenderer(props: ControlProps) {
   const { field, id, value, onChange, onBlur, disabled } = props;
+  const entryText = useEntryText();
   const input = { id, value: text(value), onBlur, disabled, 'aria-required': field.required || undefined };
   switch (field.kind) {
     case 'text':
-      return <Input {...input} onChange={(e) => onChange(e.target.value)} />;
+      return <Input {...input} {...entryText} onChange={(e) => onChange(e.target.value)} />;
     case 'textarea':
-      return <Textarea {...input} onChange={(e) => onChange(e.target.value)} />;
+      return <Textarea {...input} {...entryText} onChange={(e) => onChange(e.target.value)} />;
     case 'number':
       // type="number" turns text it cannot read into an empty value, which would clear the field.
       return <Input {...input} inputMode="decimal" autoComplete="off" onChange={(e) => onChange(e.target.value)} />;

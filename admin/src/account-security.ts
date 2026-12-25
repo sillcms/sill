@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import qrcode from 'qrcode-generator';
-import type { components } from '../../web/src/lib/api/admin-schema';
-import { ApiError, api, errorText } from './api';
+import type { components, paths } from '../../web/src/lib/api/admin-schema';
+import { ApiError, api, apiFile, errorText } from './api';
 
 export type TwoFactorStatus = components['schemas']['TwoFactorStatus'];
 export type Passkey = components['schemas']['Passkey'];
@@ -9,6 +9,8 @@ export type PasskeyCreationOptions = components['schemas']['PasskeyCreationOptio
 export type PasskeyCredential = components['schemas']['PasskeyCredential'];
 export type AdminSession = components['schemas']['AdminSession'];
 export type LoginHistoryEntry = components['schemas']['LoginHistoryEntry'];
+export type LoginHistoryPage = paths['/api/v1/admin/login-history']['get']['responses']['200']['content']['application/json'];
+export type SignInAlert = components['schemas']['SignInAlert'];
 export type EmailChange = components['schemas']['EmailChange'];
 export type OAuthClientGrant = { client_id: string; name: string; scopes: string[] };
 export type TwoFactorProof = { password: string } | { code: string };
@@ -219,7 +221,8 @@ export function securityErrorText(err: unknown): string {
 // deletion for the signed-in account; the screens under /account use these.
 export const securityKeys = {
   sessions: ['security', 'sessions'] as const,
-  loginHistory: (offset: number) => ['security', 'login-history', offset] as const,
+  loginHistory: (filters: LoginHistoryFilters & { page: number }) => ['security', 'login-history', 'list', filters] as const,
+  signInAlerts: ['security', 'login-history', 'alerts'] as const,
   emailChange: ['security', 'email-change'] as const,
   oauthGrants: ['security', 'oauth-grants'] as const,
 };
@@ -229,12 +232,63 @@ export const adminSessionsQuery = queryOptions({
   queryFn: async ({ signal }) => (await api<{ data: AdminSession[] }>('/sessions', { signal })).data,
 });
 
-export const loginHistoryQuery = (offset: number, limit = 20) =>
-  queryOptions({
-    queryKey: securityKeys.loginHistory(offset),
-    queryFn: async ({ signal }) =>
-      (await api<{ data: LoginHistoryEntry[] }>(`/login-history?limit=${limit}&offset=${offset}`, { signal })).data,
+export const LOGIN_HISTORY_PAGE_SIZE = 100;
+export const LOGIN_METHODS = {
+  password: 'Password',
+  totp: 'Authenticator',
+  recovery_code: 'Recovery code',
+  reauth_password: 'Password check',
+  reauth_totp: 'Authenticator check',
+  passkey: 'Passkey',
+  oidc: 'Single sign-on',
+} as const satisfies Record<LoginHistoryEntry['method'], string>;
+
+export type LoginHistoryFilters = {
+  result?: 'signed_in' | 'failed' | undefined;
+  method?: LoginHistoryEntry['method'] | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+};
+
+// The list shows times in the browser's time zone, so its days start at that
+// zone's midnight. The API leaves out the end of the range, hence the day after.
+export function loginHistoryParams({ result, method, from, to }: LoginHistoryFilters): URLSearchParams {
+  const midnight = (day: string, add = 0) => {
+    const at = new Date(`${day}T00:00:00`);
+    at.setDate(at.getDate() + add);
+    return at.toISOString();
+  };
+  return new URLSearchParams({
+    ...(result && { result }),
+    ...(method && { method }),
+    ...(from && { from: midnight(from) }),
+    ...(to && { to: midnight(to, 1) }),
   });
+}
+
+export const loginHistoryQuery = ({ page, ...filters }: LoginHistoryFilters & { page: number }) =>
+  queryOptions({
+    queryKey: securityKeys.loginHistory({ page, ...filters }),
+    queryFn: ({ signal }) => {
+      const query = loginHistoryParams(filters);
+      query.set('limit', String(LOGIN_HISTORY_PAGE_SIZE));
+      query.set('offset', String((page - 1) * LOGIN_HISTORY_PAGE_SIZE));
+      return api<LoginHistoryPage>(`/login-history?${query}`, { signal });
+    },
+  });
+
+export function exportLoginHistory(filters: LoginHistoryFilters) {
+  return apiFile(`/login-history/export?${loginHistoryParams(filters)}`);
+}
+
+export const signInAlertsQuery = queryOptions({
+  queryKey: securityKeys.signInAlerts,
+  queryFn: async ({ signal }) => (await api<{ data: SignInAlert[] }>('/login-history/alerts', { signal })).data,
+});
+
+export function dismissSignInAlert(id: string) {
+  return api<void>(`/login-history/alerts/${id}/dismiss`, { method: 'POST' });
+}
 
 export const emailChangeQuery = queryOptions({
   queryKey: securityKeys.emailChange,

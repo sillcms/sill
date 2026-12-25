@@ -75,6 +75,7 @@ import {
   updateSection,
   validAnchor,
 } from './sections';
+import { ADMIN_TEXT, useEntryText } from './entry-text';
 
 type Host = { id: number; dom: HTMLElement; getPos: () => number | undefined };
 
@@ -252,6 +253,7 @@ export function SectionLayer({
   onThumbVisible?: (() => void) | undefined;
   ref?: Ref<SectionLayerHandle>;
 }) {
+  const text = useEntryText();
   const doc = useEditorState({ editor, selector: ({ editor: e }) => e?.state.doc ?? null, equalityFn: (a, b) => a === b });
   const [lift, setLift] = useState<Lift | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -496,7 +498,9 @@ export function SectionLayer({
       announce(cancelledText(label, lift.from, total));
       return;
     }
-    const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
+    // The card's bar reads in the entry's direction, so forward is left there.
+    const [forward, back] = text.dir === 'rtl' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
+    const step = e.key === 'ArrowDown' || e.key === forward ? 1 : e.key === 'ArrowUp' || e.key === back ? -1 : 0;
     if (step === 0) return;
     e.preventDefault();
     const to = lift.at + step;
@@ -725,6 +729,7 @@ export function SectionCard({
   onDragOver: (e: DragEvent<HTMLDivElement>) => void;
   onDrop: (e: DragEvent<HTMLDivElement>) => void;
 }) {
+  const text = useEntryText();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const id = useId();
   const type = sectionType(block._type);
@@ -771,6 +776,7 @@ export function SectionCard({
       role="group"
       aria-labelledby={`${id}-title`}
       className="sec-card"
+      {...ADMIN_TEXT}
       data-lifted={lifted || undefined}
       data-hidden={hidden || undefined}
       data-collapsed={(collapsed && !settingsOpen) || undefined}
@@ -778,7 +784,7 @@ export function SectionCard({
       onDragOver={editable ? onDragOver : undefined}
       onDrop={editable ? onDrop : undefined}
     >
-      <div className="sec-bar">
+      <div className="sec-bar" dir={text.dir}>
         {editable && (
           <button
             type="button"
@@ -805,7 +811,7 @@ export function SectionCard({
             Hidden on site
           </Badge>
         )}
-        {collapsed && <span className="sec-summary">{sectionSummary(block).slice(label.length + 2)}</span>}
+        {collapsed && <span className="sec-summary" {...text}>{sectionSummary(block).slice(label.length + 2)}</span>}
         {editable && (
           <div className="sec-actions">
             <HeadButton icon={ArrowUp} label={`Move ${label} up`} onClick={() => onMove(-1)} disabled={index === 0} />
@@ -949,7 +955,7 @@ function SettingsFields({
         onValueChange={(v) => setSetting('width', v === 'normal' ? undefined : v)}
       />
       <Field label="Anchor id" description="Links to #id jump to this section." error={anchorError}>
-        <Input value={anchor} onChange={(e) => onAnchor(e.target.value.trim())} />
+        <Input dir="ltr" value={anchor} onChange={(e) => onAnchor(e.target.value.trim())} />
       </Field>
       <Switch checked={settings.hidden === true} onCheckedChange={(on) => setSetting('hidden', on ? true : undefined)}>
         Hide on site
@@ -971,6 +977,7 @@ function TextField({
   maxCountsTrimmed,
   description,
   field,
+  code,
 }: {
   label: string;
   value: unknown;
@@ -983,7 +990,11 @@ function TextField({
   description?: string;
   // The section field's path, which a click on the live preview focuses.
   field?: string;
+  // An address or a command: left to right in every language.
+  code?: boolean;
 }) {
+  const entryText = useEntryText();
+  const direction = code ? ({ dir: 'ltr' } as const) : entryText;
   const text = str(value);
   const counted = maxCountsTrimmed ? trimSpace(text) : text;
   const tooLong = max !== undefined && editable && [...counted].length > max;
@@ -991,15 +1002,16 @@ function TextField({
   return (
     <Field label={label} description={description} error={error}>
       {long ? (
-        <Textarea rows={2} value={text} readOnly={!editable} data-field={field} onChange={(e) => onChange(e.target.value)} />
+        <Textarea {...direction} rows={2} value={text} readOnly={!editable} data-field={field} onChange={(e) => onChange(e.target.value)} />
       ) : (
-        <Input value={text} readOnly={!editable} data-field={field} onChange={(e) => onChange(e.target.value)} />
+        <Input {...direction} value={text} readOnly={!editable} data-field={field} onChange={(e) => onChange(e.target.value)} />
       )}
     </Field>
   );
 }
 
 function SectionFields({ block, editable, set }: { block: Json; editable: boolean; set: Patch }) {
+  const entryText = useEntryText();
   const text = (key: string, label: string, opts: { long?: boolean; required?: boolean } = {}) => (
     <TextField label={label} field={key} value={block[key]} editable={editable} onChange={(v) => set({ [key]: v })} {...opts} />
   );
@@ -1040,7 +1052,8 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
           {editable && (
             <ColumnCount columns={columns} onChange={(next) => set({ columns: next })} />
           )}
-          <div className="sec-columns" data-count={columns.length}>
+          {/* The columns run as the page shows them; each one goes back to the admin's direction. */}
+          <div className="sec-columns" data-count={columns.length} dir={entryText.dir}>
             {columns.map((c, i) => (
               <BlocksField
                 key={i}
@@ -1074,7 +1087,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
                 <TextField label="Title" field={`cards.${i}.title`} required value={c.title} editable={editable} onChange={(title) => update({ ...c, title })} />
                 <TextField label="Text" field={`cards.${i}.text`} long value={c.text} editable={editable} onChange={(t) => update({ ...c, text: t })} />
                 <ImageField label="Image" field={`cards.${i}.image`} value={c.image} editable={editable} onChange={(image) => update(withOptional(c, 'image', image))} />
-                <TextField label="Link" value={c.href} editable={editable} onChange={(href) => update(withOptional(c, 'href', href || undefined))} />
+                <TextField code label="Link" value={c.href} editable={editable} onChange={(href) => update(withOptional(c, 'href', href || undefined))} />
                 <TextField
                   label="Link label"
                   field={`cards.${i}.linkLabel`}
@@ -1159,7 +1172,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
             render={(logo, update, i) => (
               <>
                 <ImageField label="Logo" field={`logos.${i}`} required value={logo} editable={editable} onChange={(img) => img && update({ ...img, ...(logo.href !== undefined && { href: logo.href }) })} />
-                <TextField label="Link" value={logo.href} editable={editable} onChange={(href) => update(withOptional(logo, 'href', href || undefined))} />
+                <TextField code label="Link" value={logo.href} editable={editable} onChange={(href) => update(withOptional(logo, 'href', href || undefined))} />
               </>
             )}
             pick
@@ -1183,7 +1196,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
             render={(c, update) => (
               <>
                 <TextField label="Label" value={c.label} editable={editable} onChange={(label) => update({ ...c, label })} />
-                <TextField label="Command" required max={300} value={c.command} editable={editable} onChange={(command) => update({ ...c, command })} />
+                <TextField code label="Command" required max={300} value={c.command} editable={editable} onChange={(command) => update({ ...c, command })} />
               </>
             )}
           />
@@ -1351,10 +1364,11 @@ function ComparisonFields({ block, editable, set }: { block: Json; editable: boo
 function CellText({ label, field, value, editable, onChange }: { label: string; field: string; value: unknown; editable: boolean; onChange: (v: string) => void }) {
   const text = str(value);
   const length = [...text].length;
+  const direction = useEntryText();
   const error = !editable ? undefined : text.trim() === '' ? `${label} is required.` : length > MAX_CELL_TEXT ? `At most ${MAX_CELL_TEXT} characters (${length} now).` : undefined;
   return (
     <Field label={label} error={error}>
-      <Input value={text} readOnly={!editable} data-field={field} onChange={(e) => onChange(e.target.value)} />
+      <Input {...direction} value={text} readOnly={!editable} data-field={field} onChange={(e) => onChange(e.target.value)} />
     </Field>
   );
 }
@@ -1369,7 +1383,7 @@ function ButtonFields({ field, value, editable, onChange }: { field: string; val
   return (
     <div className="sec-pair">
       <TextField label="Button text" field={`${field}.text`} required value={value.text} editable={editable} onChange={(t) => onChange({ ...value, text: t })} />
-      <TextField label="Button link" required value={value.href} editable={editable} onChange={(href) => onChange({ ...value, href })} />
+      <TextField code label="Button link" required value={value.href} editable={editable} onChange={(href) => onChange({ ...value, href })} />
     </div>
   );
 }
@@ -1545,6 +1559,7 @@ function BlocksField({
   const id = useId();
   const sent = useRef(JSON.stringify(blocks));
   const insert = useBlockInsert();
+  const text = useEntryText();
   const editor = useEditor({
     extensions: ptExtensions(),
     content: toEditor(blocks),
@@ -1556,6 +1571,8 @@ function BlocksField({
         'aria-multiline': 'true',
         role: 'textbox',
         class: 'pt-editor sec-blocks-editor',
+        ...(text.lang && { lang: text.lang }),
+        ...(text.dir && { dir: text.dir }),
       },
       handleKeyDown: (_view, event) => insert.handleKey(event),
       handleDOMEvents: { keydown: (_view, event) => escapeUnused(event, insert.slash !== null) },
@@ -1585,7 +1602,7 @@ function BlocksField({
     if (editor && editor.isEditable !== editable) editor.setEditable(editable, false);
   }, [editor, editable]);
   return (
-    <div className="sec-blocks" data-field={field}>
+    <div className="sec-blocks" data-field={field} {...ADMIN_TEXT}>
       <span id={`${id}-label`} className="ui-label">
         {label}
       </span>

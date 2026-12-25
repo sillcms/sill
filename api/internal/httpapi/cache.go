@@ -3,7 +3,6 @@ package httpapi
 import (
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"time"
 
@@ -110,8 +109,9 @@ type cacheStats struct {
 	PageCache string      `json:"page_cache"`
 }
 
-// cachePeriod has the counts only for a caller with integrations:read, which
-// the page views in the analytics reports need too.
+// cachePeriod has numbers only for a caller with integrations:read, which the
+// page views in the analytics reports need too. Others get not even the rate: a
+// caller can add requests of their own until it gives the counts away.
 type cachePeriod struct {
 	Hits    *int64   `json:"hits,omitempty"`
 	Misses  *int64   `json:"misses,omitempty"`
@@ -119,15 +119,10 @@ type cachePeriod struct {
 }
 
 func newCachePeriod(p sitecache.HitPeriod, counts bool) cachePeriod {
-	if counts {
-		return cachePeriod{Hits: &p.Hits, Misses: &p.Misses, HitRate: p.HitRate}
-	}
-	if p.HitRate == nil {
+	if !counts {
 		return cachePeriod{}
 	}
-	// The exact rate of a quiet site gives its counts away: 0.98039… is 50 of 51.
-	percent := math.Round(*p.HitRate*100) / 100
-	return cachePeriod{HitRate: &percent}
+	return cachePeriod{Hits: &p.Hits, Misses: &p.Misses, HitRate: p.HitRate}
 }
 
 // statsHours reads the length of one period from ?hours= or ?days=, 24 hours

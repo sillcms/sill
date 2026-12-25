@@ -153,8 +153,9 @@ func endImpersonation(ctx context.Context, q rowQuerier, where string, arg any, 
 }
 
 // resolveImpersonation returns the user an impersonating session acts as. An
-// impersonation past its limit, or whose target was deactivated, deleted or
-// made an administrator, is ended here and the administrator is returned.
+// impersonation past its limit, idle for longer than the site policy allows a
+// session to be, or whose target was deactivated, deleted or made an
+// administrator, is ended here and the administrator is returned.
 func (s *Store) resolveImpersonation(ctx context.Context, admin *User, sess *Session) (*User, error) {
 	if sess.impersonationID == nil {
 		return admin, nil
@@ -169,7 +170,7 @@ func (s *Store) resolveImpersonation(ctx context.Context, admin *User, sess *Ses
 	}
 	cause := ""
 	var target User
-	if !time.Now().Before(imp.ExpiresAt) {
+	if sess.idlePastPolicy || !time.Now().Before(imp.ExpiresAt) {
 		cause = ImpersonationEndTimeout
 	} else {
 		var active bool

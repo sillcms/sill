@@ -36,13 +36,13 @@ func NewCleanupWorker(pool *pgxpool.Pool, retention time.Duration) *CleanupWorke
 
 func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) error {
 	return pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p
-			WHERE s.expires_at <= now()
-				OR s.last_seen_at <= now() - make_interval(secs => p.idle_seconds)
-				OR s.created_at + make_interval(secs => p.absolute_seconds) <= now()`); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p WHERE `+expiredSessionWhere); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM login_history WHERE created_at < now() - make_interval(secs => $1)`, w.retention.Seconds()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM sign_in_alerts WHERE last_failed_at < now() - make_interval(secs => $1)`, w.retention.Seconds()); err != nil {
 			return err
 		}
 		for _, sweep := range []string{

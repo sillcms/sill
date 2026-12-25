@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"sync"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -28,7 +29,11 @@ func registerEntryMarkdownRoutes(adm fiber.Router, d Deps, saveLimit fiber.Handl
 	const tooMany = "too many exports, try again in a minute"
 	limitExports := limitBy(newRateLimiter(entryExportRate), byUser, tooMany)
 	limitZips := limitBy(newRateLimiter(zipExportRate), byUser, tooMany)
-	adm.Get("/entries/:id/export", auth.Require(auth.CapEntriesRead), limitExports, func(c fiber.Ctx) error {
+	// Exports and imports can take much processor time, so each user gets one of
+	// each at a time. Both export routes share a place.
+	oneExport := onePerUser("another export of yours is still running: wait for it to finish")
+	oneImport := onePerUser("another import of yours is still running: wait for it to finish")
+	adm.Get("/entries/:id/export", auth.Require(auth.CapEntriesRead), limitExports, oneExport, func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -40,7 +45,7 @@ func registerEntryMarkdownRoutes(adm fiber.Router, d Deps, saveLimit fiber.Handl
 		}
 		return sendDownload(c, content.MarkdownFileName(e), "text/markdown; charset=utf-8", file)
 	})
-	adm.Post("/entries/export", auth.Require(auth.CapEntriesRead), limitZips, func(c fiber.Ctx) error {
+	adm.Post("/entries/export", auth.Require(auth.CapEntriesRead), limitZips, oneExport, func(c fiber.Ctx) error {
 		type exportInput struct {
 			IDs []uuid.UUID `json:"ids"`
 		}
@@ -61,7 +66,7 @@ func registerEntryMarkdownRoutes(adm fiber.Router, d Deps, saveLimit fiber.Handl
 		}
 		return sendDownload(c, "entries.zip", "application/zip", file)
 	})
-	adm.Post("/entries/import", auth.Require(auth.CapEntriesCreate), receiveUpload(d), saveLimit, func(c fiber.Ctx) error {
+	adm.Post("/entries/import", auth.Require(auth.CapEntriesCreate), receiveUpload(d), saveLimit, oneImport, func(c fiber.Ctx) error {
 		file, err := c.FormFile("file")
 		if err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "file is required")
@@ -88,6 +93,22 @@ func registerEntryMarkdownRoutes(adm fiber.Router, d Deps, saveLimit fiber.Handl
 		}
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": e.ForReader(u), "notes": notes})
 	})
+}
+
+// onePerUser answers 409 with msg while another request of the same user is
+// still in the handlers after it. The places are counted per API process.
+func onePerUser(msg string) fiber.Handler {
+	var busy sync.Map
+	return func(c fiber.Ctx) error {
+		user := byUser(c)
+		if _, taken := busy.LoadOrStore(user, true); taken {
+			return fiber.NewError(fiber.StatusConflict, msg)
+		}
+		// The work goes on when the client stops waiting, so the place is
+		// taken until it ends.
+		defer busy.Delete(user)
+		return c.Next()
+	}
 }
 
 // sendDownload sends file under a name that needs no quoting.

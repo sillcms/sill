@@ -19,6 +19,7 @@ export function saveFile({ file, name }: Pick<ApiFile, 'file' | 'name'>) {
 }
 
 export function exportErrorText(err: unknown): string {
+  if (err instanceof ApiError && err.status === 409) return 'Another export of yours is still running. Try again when it has finished.';
   return err instanceof ApiError && err.status === 429 ? 'You exported a lot in a short time. Wait a minute and try again.' : errorText(err);
 }
 

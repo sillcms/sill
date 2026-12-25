@@ -3,6 +3,7 @@ package sitecache
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -59,6 +60,19 @@ func counterValue(t *testing.T, collected metricdata.ResourceMetrics, status, la
 		gotLane, okLane := point.Attributes.Value("lane")
 		if okStatus && okLane && gotStatus.AsString() == status && gotLane.AsString() == lane {
 			return point.Value
+		}
+	}
+	return 0
+}
+
+// countedRequests is counterValue, and 0 before any request was counted.
+func countedRequests(t *testing.T, collected metricdata.ResourceMetrics, status, lane string) int64 {
+	t.Helper()
+	for _, scope := range collected.ScopeMetrics {
+		for _, metric := range scope.Metrics {
+			if metric.Name == "cms.frontdoor.requests" {
+				return counterValue(t, collected, status, lane)
+			}
 		}
 	}
 	return 0
@@ -194,8 +208,57 @@ func TestFrontDoorLane(t *testing.T) {
 		{"/readyz", ""},
 	}
 	for _, test := range tests {
-		if got := frontDoorLane([]byte(test.path)); got != test.want {
+		if got := frontDoorLane(test.path); got != test.want {
 			t.Errorf("frontDoorLane(%q) = %q, want %q", test.path, got, test.want)
+		}
+	}
+}
+
+// Each group below asks for an address the front door serves under another
+// spelling than its usual one.
+func TestFrontDoorCountsAPageUnderEverySpelling(t *testing.T) {
+	checkLane(t, "pages", "/%61bout/", "/x/%2E%2E/about/")
+}
+
+func TestFrontDoorCountsTheAPIUnderEverySpelling(t *testing.T) {
+	checkLane(t, "queries", "/api/%70ublic/v1/entries?lang=en&type=post", "/%61pi/public/v1/entries?lang=en&type=post", "/API/public/v1/entries?lang=en&type=post")
+}
+
+func TestFrontDoorCountsImagesUnderEverySpelling(t *testing.T) {
+	checkLane(t, "queries", "/_%69mage/?href=x", "/%5Fimage/?href=x")
+}
+
+func TestFrontDoorCountsNoMediaUnderEverySpelling(t *testing.T) {
+	checkLane(t, "", "/%6Dedia/a.png", "/MEDIA/a.png")
+}
+
+// checkLane asks a front door for each path and checks that the request was
+// counted in the group want and no other, or in none when want is "".
+func checkLane(t *testing.T, want string, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		reader, provider := newMetricsProvider(t)
+		var hits atomic.Int64
+		var sawCredentials atomic.Bool
+		app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) {
+			cfg.MeterProvider = provider
+			cfg.Media = &fakeMediaDriver{body: []byte("a")}
+		})
+		request(t, app, http.MethodGet, path, nil)
+		got := map[string]int64{}
+		for _, lane := range requestMetricLanes {
+			for _, status := range requestMetricStatuses {
+				if n := countedRequests(t, collectMetrics(t, reader), status, lane); n != 0 {
+					got[lane] += n
+				}
+			}
+		}
+		wanted := map[string]int64{}
+		if want != "" {
+			wanted[want] = 1
+		}
+		if !maps.Equal(got, wanted) {
+			t.Errorf("%s was counted as %v, want %v", path, got, wanted)
 		}
 	}
 }
