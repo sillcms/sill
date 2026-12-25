@@ -97,8 +97,9 @@ func senderRefused(step string, reply *textproto.Error, from, to string) bool {
 	}
 	// Someone can get mail at the address that sends it. An answer with that
 	// address alone does not say which of the two it means.
+	// Postfix can name the account that signed in, which may be the recipient too.
 	same := strings.EqualFold(from, to)
-	if !same && names(reply.Msg, to) {
+	if !same && names(reply.Msg, to) && !(reply.Code >= 500 && rejectedSender.MatchString(reply.Msg)) {
 		return false
 	}
 	if forbiddenSender.MatchString(reply.Msg) {

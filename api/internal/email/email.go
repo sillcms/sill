@@ -16,6 +16,7 @@ import (
 	"net"
 	netmail "net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -143,7 +144,11 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 		return fmt.Errorf("smtp write: %w", err)
 	}
 	if err := w.Close(); err != nil {
-		return step(stepDataEnd, err)
+		// net/smtp takes only 250 here, but RFC 5321 makes every 2xx a success. As
+		// a failure it would send the mail twice.
+		if reply, ok := errors.AsType[*textproto.Error](err); !ok || reply.Code/100 != 2 {
+			return step(stepDataEnd, err)
+		}
 	}
 	// The server has accepted the message; a failed QUIT must not cause a
 	// retry that delivers it again.
