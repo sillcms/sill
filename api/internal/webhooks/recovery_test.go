@@ -102,6 +102,66 @@ func TestCleanUpLeavesADeliveryThatIsQueuedAgainMeanwhile(t *testing.T) {
 	}
 }
 
+func TestAnAttemptLeavesTheStatusToANewerJob(t *testing.T) {
+	for name, answer := range map[string]int{"failed": http.StatusInternalServerError, "delivered": http.StatusOK} {
+		t.Run(name, func(t *testing.T) {
+			pool := testdb.Open(t)
+			store := testStore(t, pool, true)
+			var jobs []*river.Job[DeliverArgs]
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if err := pgx.BeginFunc(context.Background(), pool, func(tx pgx.Tx) error {
+					return insertJobs(context.Background(), tx, insertOnlyClient(t, pool), []DeliverArgs{jobs[0].Args})
+				}); err != nil {
+					t.Error(err)
+				}
+				w.WriteHeader(answer)
+			}))
+			t.Cleanup(srv.Close)
+			createEndpoint(t, store, srv.URL, content.EventPublished)
+			event(t, pool, content.EventPublished, content.Entry{Slug: "hello", Lang: "en"})
+			jobs = takeJobs(t, pool)
+			jobs[0].Attempt = jobs[0].MaxAttempts
+			work(t, &Worker{pool: pool, http: srv.Client(), secrets: testSecrets(t)}, jobs)
+			if got := logged(t, store, Filter{})[0]; got.Status != StatusPending || got.Attempts != 1 {
+				t.Errorf("delivery = %s after %d attempts, want it pending after 1", got.Status, got.Attempts)
+			}
+		})
+	}
+}
+
+func TestAnAttemptSeesAJobQueuedWhileItWaits(t *testing.T) {
+	pool := testdb.Open(t)
+	store := testStore(t, pool, true)
+	// A test event writes nothing to its endpoint, so only the delivery's row
+	// is shared with whoever queues it.
+	createEndpoint(t, store, newReceiver(t, http.StatusOK).srv.URL, content.EventPublished)
+	event(t, pool, content.EventPublished, content.Entry{Slug: "hello", Lang: "en"})
+	job := takeJobs(t, pool)[0]
+	job.Args.Event = EventTest
+	recorded := make(chan error, 1)
+	w := &Worker{pool: pool}
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), `UPDATE webhook_deliveries SET status = 'pending'`); err != nil {
+			return err
+		}
+		if err := insertJobs(t.Context(), tx, insertOnlyClient(t, pool), []DeliverArgs{job.Args}); err != nil {
+			return err
+		}
+		go func() {
+			recorded <- w.record(context.WithoutCancel(t.Context()), job.ID, job.Args, outcome{at: time.Now()})
+		}()
+		return waitForALock(t.Context(), pool, recorded)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-recorded; err != nil {
+		t.Fatal(err)
+	}
+	if got := logged(t, store, Filter{})[0]; got.Status != StatusPending {
+		t.Errorf("delivery = %s, want it still pending", got.Status)
+	}
+}
+
 func TestAResendHeldBackForDaysKeepsItsMark(t *testing.T) {
 	pool := testdb.Open(t)
 	store := testStore(t, pool, true)
