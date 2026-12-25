@@ -108,6 +108,7 @@ function backend(
       const path = url.pathname.replace('/api/v1/admin', '');
       if (path === '/session') await over.sessionReady;
       if (path === '/session') return json({ data: { ...profile('administrator'), ...(over.capabilities && { capabilities: over.capabilities }) } });
+      if (path === '/site') return json({ data: { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [{ code: 'en', name: 'English', direction: 'ltr' }] } });
       if (path === '/content-model') {
         await over.modelReady;
         return json({ data: over.model ?? EVENT_MODEL });
