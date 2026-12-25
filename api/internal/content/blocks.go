@@ -141,6 +141,31 @@ func plainLength(number string) int {
 	return length
 }
 
+// MaxBodyGlobals is the most globals (site-wide fields) the texts of a body may
+// insert. The body names each by its key, and a page writes out the whole value
+// every time. The site fills in no more than these of a body stored without the
+// limit: MAX_BODY_GLOBALS in web/src/lib/globals.ts.
+const MaxBodyGlobals = 1000
+
+// insertedGlobals counts the globals inserted in v, a body or a part of one.
+func insertedGlobals(v any) int {
+	n := 0
+	switch v := v.(type) {
+	case []any:
+		for _, item := range v {
+			n += insertedGlobals(item)
+		}
+	case map[string]any:
+		if v["_type"] == "global" {
+			n++
+		}
+		for _, field := range v {
+			n += insertedGlobals(field)
+		}
+	}
+	return n
+}
+
 // linkedBytes is what the addresses of the links in v, a body or a part of one,
 // add to a page or file: a body has an address once, but whatever writes it out
 // repeats the address for each piece of text in the link.
@@ -155,12 +180,7 @@ func linkedBytes(v any) int {
 		for _, field := range v {
 			n += linkedBytes(field)
 		}
-		links := map[string]int{}
-		for _, def := range objects(v["markDefs"]) {
-			key, _ := def["_key"].(string)
-			href, _ := def["href"].(string)
-			links[key] = max(links[key], len(href))
-		}
+		links := addressLengths(v)
 		for _, child := range objects(v["children"]) {
 			marks, _ := child["marks"].([]any)
 			for _, mark := range marks {
@@ -172,11 +192,50 @@ func linkedBytes(v any) int {
 	return n
 }
 
+// addressLengths maps the key of each link in block to the length of its
+// address, the longest one when two links share a key.
+func addressLengths(block map[string]any) map[string]int {
+	lengths := map[string]int{}
+	for _, def := range objects(block["markDefs"]) {
+		key, _ := def["_key"].(string)
+		href, _ := def["href"].(string)
+		lengths[key] = max(lengths[key], len(href))
+	}
+	return lengths
+}
+
+// DropLinksOver takes the addresses of the links in block from left, which is
+// MaxBodyBytes at the start of a body, and counts them as a save does. A piece
+// of text whose link does not fit stays without that link, and changed is true.
+// Only a body stored before a save had that limit can have one.
+func DropLinksOver(block map[string]any, left *int) (changed bool) {
+	lengths := addressLengths(block)
+	if len(lengths) == 0 {
+		return false
+	}
+	for _, child := range objects(block["children"]) {
+		marks, _ := child["marks"].([]any)
+		kept := make([]any, 0, len(marks))
+		for _, mark := range marks {
+			key, _ := mark.(string)
+			if lengths[key] > *left {
+				continue
+			}
+			*left -= lengths[key]
+			kept = append(kept, mark)
+		}
+		if len(kept) < len(marks) {
+			child["marks"], changed = kept, true
+		}
+	}
+	return changed
+}
+
 func validateBody(blocks []map[string]any) error {
 	if len(blocks) > MaxBodyBlocks {
 		return ValidationError{Msg: fmt.Sprintf("body must hold at most %d blocks", MaxBodyBlocks), Field: "body"}
 	}
-	nodes, linked := 0, 0
+	nodes, linked, globals := 0, 0, 0
 	for i, b := range blocks {
 		path := fmt.Sprintf("body[%d]", i)
 		t, _ := b["_type"].(string)
@@ -196,6 +255,12 @@ func validateBody(blocks []map[string]any) error {
 		if linked += linkedBytes(b); linked > MaxBodyBytes {
 			return ValidationError{
 				Msg:   fmt.Sprintf("%s: the addresses of the links in the body may take up at most %d MiB, counted for every piece of text in a link; use shorter addresses", path, MaxBodyBytes>>20),
+				Field: "body", Path: path, BlockType: t,
+			}
+		}
+		if globals += insertedGlobals(b); globals > MaxBodyGlobals {
+			return ValidationError{
+				Msg:   fmt.Sprintf("%s: the texts of a body may insert at most %d global values; write some of them as text", path, MaxBodyGlobals),
 				Field: "body", Path: path, BlockType: t,
 			}
 		}

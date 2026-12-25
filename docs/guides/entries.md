@@ -51,6 +51,16 @@ Administrators can choose **Share with everyone** when they save a view. Everyon
 
 The admin never lists another user's personal views, not even for administrators. An administrator who [views the admin as that user](admin.md#view-the-admin-as-another-user) does see them. A user can have at most 50 personal views, and the site at most 100 shared views.
 
+## See where a link leads
+
+In the editor, rest the pointer on a link in the text, or move the cursor into it. On a phone, tap it. A card opens with the title, status and address of the entry the link leads to, also through one redirect.
+
+- **No entry at this address** means that visitors get "not found", unless the address is a list, a category or tag page, a file or a redirect.
+- A link to another site shows its address only. Sill never opens the other site.
+- For an entry you may not open, the card doesn't show the title.
+
+The card also works for a link you haven't saved yet. It closes when you type, press Escape or press the card, and when you leave the link.
+
 ## See what links to an entry
 
 In the editor, **Referenced by** under the entry's details counts the entries and menus that link to the entry. Open it to see them by name. It counts links in text, buttons, page sections, and reference and URL fields. A link by path or by the site's full address counts, and so does one that a single redirect sends to the entry. A link that is only in an entry's unpublished changes says so. Links from entries in the trash don't count.
@@ -92,7 +102,7 @@ An import requires only `title`. Without the other keys, the type is `post`, the
 
 ### What the body keeps
 
-Paragraphs with bold, italic, inline code and links, headings, lists, quotes, code blocks, images and horizontal rules are written as Markdown. Underlined text uses `<u>`. Any other block, such as a page section or a video, is written as an HTML comment that starts with `<!-- sill:block` and holds the block's JSON. So is a text whose links have more than 2 MB of addresses together with the texts before it, which only an entry saved before Sill had that limit can have. Leave these comments as they are: an import turns each one back into the same block, after the checks a save in the editor makes.
+Paragraphs with bold, italic, inline code and links, headings, lists, quotes, code blocks, images and horizontal rules are written as Markdown. Underlined text uses `<u>`. Any other block, such as a page section or a video, is written as an HTML comment that starts with `<!-- sill:block` and holds the block's JSON. So is a text whose links have more than 2 MB of addresses together with the texts before it, which only an entry saved before Sill had that limit can have. A text is written that way too when it and the texts before it have more formatting than an import reads from one file, or when a zip has very much of it. Leave these comments as they are: an import turns each one back into the same block, after the checks a save in the editor makes.
 
 An import changes Markdown that Sill has no block for:
 

@@ -454,3 +454,40 @@ func TestNewerAlertDoesNotTakeAnEarlierSignIn(t *testing.T) {
 		})
 	}
 }
+
+// The checks of a run of failures can run after its sign-in and after the owner
+// dismissed an alert from days before.
+func TestALaterDismissalDoesNotHideAFailure(t *testing.T) {
+	c := newAlertCheck(t)
+	c.fail(5, 48*time.Hour)
+	older := c.open(1)[0].ID
+	if _, err := c.pool.Exec(t.Context(), `UPDATE sign_in_alerts SET created_at = now() - interval '48 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	var run []uuid.UUID
+	for range 5 {
+		run = append(run, c.record(time.Hour, false, "password"))
+	}
+	c.check(c.record(30*time.Minute, true, "password"))
+	if err := c.store.DismissSignInAlert(t.Context(), c.user, older); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range run {
+		c.check(id)
+	}
+	if got := c.open(1)[0]; got.ID == older || got.SucceededAt == nil {
+		t.Errorf("alert = %+v, want a new one that names the sign-in", got)
+	}
+}
+
+func TestALateCheckOfADismissedAttemptRaisesNothing(t *testing.T) {
+	c := newAlertCheck(t)
+	c.fail(5, 2*time.Minute)
+	late := c.record(time.Minute, false, "password")
+	if err := c.store.DismissSignInAlert(t.Context(), c.user, c.open(1)[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	c.check(late)
+	c.open(0)
+	c.wantTold(1)
+}

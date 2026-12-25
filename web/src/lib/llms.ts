@@ -132,22 +132,24 @@ export function llmsFullText(
   settings?: SiteSettings,
   model?: ContentModel,
 ): string {
-  const parts = entriesInLanguageOrder(servedEntries(entries, settings), langs)
-    .filter((entry) => entryPath(entry, langs, settings, model) !== "")
-    .map((entry) =>
-      entryMarkdown(entry, canonicalURL(entry, langs, site, settings, model), site, model?.types.find((type) => type.key === entry.type)),
-    );
-  const full = parts.join("\n---\n\n");
-  if (byteLength(full) <= byteLimit) return full;
-
+  const separator = "\n---\n\n";
   const budget = Math.max(0, byteLimit - byteLength(`\n${cutLine}`));
-  let output = "";
-  for (const part of parts) {
-    const candidate = output ? `${output}\n---\n\n${part}` : part;
-    if (byteLength(candidate) > budget) break;
-    output = candidate;
+  const parts: string[] = [];
+  // How many of the parts still fit with the cut line behind them.
+  let fitting = 0;
+  let size = 0;
+  for (const entry of entriesInLanguageOrder(servedEntries(entries, settings), langs)) {
+    if (entryPath(entry, langs, settings, model) === "") continue;
+    const part = entryMarkdown(entry, canonicalURL(entry, langs, site, settings, model), site, model?.types.find((type) => type.key === entry.type));
+    size += byteLength(parts.length ? separator + part : part);
+    if (size > byteLimit) {
+      const output = parts.slice(0, fitting).join(separator);
+      return `${output}${output ? "\n" : ""}${cutLine}`;
+    }
+    parts.push(part);
+    if (size <= budget) fitting = parts.length;
   }
-  return `${output}${output ? "\n" : ""}${cutLine}`;
+  return parts.join(separator);
 }
 
 export function sitemapMarkdown(entries: Entry[], langs: Language[], site: string | URL, settings?: SiteSettings, model?: ContentModel): string {
