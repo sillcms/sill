@@ -408,6 +408,10 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		// The count of a role with one person is about that person (see hideSecondStep).
+		if u, _ := auth.UserFromContext(c); u.Scopes != nil {
+			policy.People = []auth.RoleSecondSteps{}
+		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
 	adm.Put("/security/two-factor-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {

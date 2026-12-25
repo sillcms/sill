@@ -354,6 +354,7 @@ func TestScopedTokensDoNotLearnWhoHasASecondStep(t *testing.T) {
 	app, pool, _ := twoStepApp(t)
 	person := testdb.User(t, pool, "author")
 	limited := scopedToken(t, pool, testdb.User(t, pool, "administrator"), auth.CapUsersManage)
+	settings := scopedToken(t, pool, testdb.User(t, pool, "administrator"), auth.CapSettingsManage)
 	const field = `"has_second_step"`
 	for _, tt := range []struct {
 		name, method, path, token string
@@ -363,6 +364,7 @@ func TestScopedTokensDoNotLearnWhoHasASecondStep(t *testing.T) {
 		{"the list with a limited token", http.MethodGet, "/api/v1/admin/users", limited, http.StatusOK, person.String(), field},
 		{"the filter with a limited token", http.MethodGet, "/api/v1/admin/users?second_step=missing", limited, http.StatusForbidden, "scoped tokens cannot filter by second_step", person.String()},
 		{"a deactivation with a limited token", http.MethodPost, "/api/v1/admin/users/" + person.String() + "/deactivate", limited, http.StatusOK, person.String(), field},
+		{"the counts with a limited token", http.MethodGet, twoStepPolicyPath, settings, http.StatusOK, `"people":[]`, "with_second_step"},
 		{"the list with a full token", http.MethodGet, "/api/v1/admin/users", adminToken, http.StatusOK, field + ":false", "scoped"},
 	} {
 		status, body := request(t, app, tt.method, tt.path, tt.token, "")

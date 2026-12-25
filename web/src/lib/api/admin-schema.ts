@@ -7439,7 +7439,7 @@ export interface components {
             required_roles: ("administrator" | "editor" | "author" | "contributor")[];
             /** @description Days a person may still sign in without a second step, counted from when their role was first required or from when they got the role, whichever is later. 0 asks at the next sign-in. */
             grace_days: number;
-            /** @description Every role with its active users, by whether they have an authenticator app or a passkey */
+            /** @description Every role with its active users, by whether they have an authenticator app or a passkey. Empty for a scoped or OAuth token. */
             people: {
                 role: components["schemas"]["Role"];
                 with_second_step: number;
