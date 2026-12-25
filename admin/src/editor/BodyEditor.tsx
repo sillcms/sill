@@ -3,13 +3,15 @@ import { type Editor, Extension } from '@tiptap/core';
 import { redoDepth, undoDepth } from '@tiptap/pm/history';
 import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
+import { CircleAlert } from 'lucide-react';
+import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type Global, type GlobalValueLanguage, globalsQuery, pickableGlobals, pickerValue } from '../globals';
 import { activeBlockType } from '../pt/blocks';
 import { fromEditor, MARK, NODE, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
-import { countUnsafeLinks, LINK_RULE, textHref } from '../pt/href';
+import { linkHref, LINK_RULE } from '../pt/href';
 import type { ReviewThread, ThreadAnchor } from '../review';
+import { closeToast, showToast } from '../toast';
 import { Button } from '../ui/Button';
 import { Dialog, Tooltip } from '../ui/Overlay';
 import { LoadError } from '../ui/Page';
@@ -21,6 +23,7 @@ import type { DrawnSections } from './section-thumbs';
 import { buildOutline, type OutlineHeading, putCursor } from './outline';
 import { AddSectionButton, createSectionHosts, type InsertPlace, InsertSectionDialog, type LiveEditCommand, SectionLayer, type SectionLayerHandle } from './SectionEditor';
 import { EntryTextContext } from './entry-text';
+import { type RefusedLink, refusedLinks } from './refused-links';
 
 export type BodyEditorHandle = {
   // Puts the cursor in a heading of the outline and scrolls it into view.
@@ -47,6 +50,8 @@ const CommentMarks = Extension.create({
 });
 
 const isCommentKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && e.altKey && e.code === 'KeyM';
+
+const REFUSED_TOAST = 'refused-links';
 
 const MARK_BUTTONS = [
   { mark: 'bold', label: 'Bold', shortcut: 'Mod+B' },
@@ -104,11 +109,11 @@ export function BodyEditor({
   ref?: Ref<BodyEditorHandle>;
 }) {
   const insert = useBlockInsert();
-  const [linkOpen, setLinkOpen] = useState(false);
+  // The link the dialog is open for, and the editor its text is in.
+  const [linking, setLinking] = useState<{ at: Editor; href: string; removed: boolean } | null>(null);
   const [globalOpen, setGlobalOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  const [unsafeLinks] = useState(() => countUnsafeLinks(initial));
   const [sectionHosts] = useState(createSectionHosts);
   const hosts = useSyncExternalStore(sectionHosts.subscribe, sectionHosts.snapshot);
   const [sectionFocus, setSectionFocus] = useState<number | null>(null);
@@ -171,6 +176,48 @@ export function BodyEditor({
           }
         : null,
   });
+
+  const doc = useEditorState({ editor, selector: ({ editor }) => editor?.state.doc ?? null, equalityFn: (a, b) => a === b });
+  const refused = useMemo(() => (doc && editable ? refusedLinks(doc) : []), [doc, editable]);
+  const refusedTitle = refused.length === 1 ? "A link won't work on the site" : `${refused.length} links won't work on the site`;
+
+  const noticeRef = useRef<HTMLElement>(null);
+  const told = useRef(0);
+
+  // The notice is above the text, and a link can be pasted far below it.
+  useEffect(() => {
+    const before = told.current;
+    if (refused.length === before) return;
+    told.current = refused.length;
+    if (refused.length < before) {
+      closeToast(REFUSED_TOAST);
+      return;
+    }
+    const notice = noticeRef.current;
+    const box = notice?.getBoundingClientRect();
+    if (!notice || !box || (box.bottom > 0 && box.top < window.innerHeight)) return;
+    const show = () => {
+      notice.scrollIntoView({ block: 'center' });
+      notice.querySelector('button')?.focus({ preventScroll: true });
+    };
+    showToast(refusedTitle, { label: 'Show', onClick: show }, { id: REFUSED_TOAST });
+  }, [refused.length, refusedTitle]);
+  useEffect(
+    () => () => {
+      if (told.current > 0) closeToast(REFUSED_TOAST);
+    },
+    [],
+  );
+
+  function correctLink({ section, from, to, href, removed }: RefusedLink) {
+    // Visual mode shows the selected section only.
+    if (section) onSelect(section.key);
+    const at = section ? sectionLayerRef.current?.textEditor(section) : editor;
+    if (!at) return;
+    putCursor(at, from);
+    at.commands.setTextSelection({ from, to });
+    setLinking({ at, href, removed });
+  }
 
   function tellHistory({ state }: Editor) {
     onHistoryChange?.(undoDepth(state) > 0, redoDepth(state) > 0);
@@ -277,7 +324,7 @@ export function BodyEditor({
             {b.label}
           </button>
         ))}
-        <button type="button" tabIndex={-1} aria-pressed={state.link} onClick={() => setLinkOpen(true)}>
+        <button type="button" tabIndex={-1} aria-pressed={state.link} onClick={() => setLinking({ at: editor, href: (editor.getAttributes(MARK.link).href as string | undefined) ?? '', removed: false })}>
           Link
         </button>
         <button type="button" tabIndex={-1} aria-haspopup="dialog" onClick={() => setGlobalOpen(true)}>
@@ -332,11 +379,27 @@ export function BodyEditor({
           {state.comment.ok ? '' : state.comment.reason}
         </span>
       </div>
-      {unsafeLinks > 0 && (
-        <p role="status" className="form-error">
-          {unsafeLinks === 1 ? 'A link was' : `${unsafeLinks} links were`} removed because the address was not a site path,
-          http(s), mailto: or tel:. The linked text is kept. Saving stores the body without {unsafeLinks === 1 ? 'it' : 'them'}.
-        </p>
+      <div role="status" className="visually-hidden">
+        {refused.length > 0 && refusedTitle}
+      </div>
+      {refused.length > 0 && (
+        <section className="ed-draft-notice" aria-label="Links to correct" data-attention ref={noticeRef}>
+          <CircleAlert size={18} aria-hidden />
+          <div>
+            <h2>{refusedTitle}</h2>
+            <p>The site can't use the address, so visitors get the text without its link. Choose a link to correct it.</p>
+            <ul className="outline">
+              {refused.map((link) => (
+                <li key={`${link.section?.key ?? ''} ${link.section?.field ?? ''} ${link.from}`}>
+                  <button type="button" className="outline-button" onClick={() => correctLink(link)}>
+                    <bdi className="outline-text" {...text}>{link.text}</bdi> <bdi dir="ltr">{link.href || 'No address'}</bdi>
+                    {link.removed && <span className="outline-skip">Removed here. Saving stores the text without it.</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
       )}
       <p className="hint" id={`${menuId}-hint`}>
         Type / at the start of an empty block for block types.
@@ -368,17 +431,21 @@ export function BodyEditor({
       <BlockInsertMenus editor={editor} insert={insert} />
 
       <LinkDialog
-        open={linkOpen}
-        initial={(editor.getAttributes(MARK.link).href as string | undefined) ?? ''}
+        open={linking !== null}
+        initial={linking?.href ?? ''}
         onClose={() => {
-          setLinkOpen(false);
-          editor.commands.focus();
+          setLinking(null);
+          linking?.at.commands.focus();
         }}
         onApply={(href) => {
-          setLinkOpen(false);
-          const chain = editor.chain().focus().extendMarkRange(MARK.link);
-          if (!href) chain.unsetMark(MARK.link).run();
-          else chain.setMark(MARK.link, { key: editor.getAttributes(MARK.link).key ?? null, href }).run();
+          if (!linking) return;
+          const { at, removed } = linking;
+          setLinking(null);
+          const chain = at.chain().focus().extendMarkRange(MARK.link);
+          if (href) chain.setMark(MARK.link, { key: at.getAttributes(MARK.link).key ?? null, href }).run();
+          // The stored span is what still names the address of a removed link.
+          else if (removed) chain.unsetMark(MARK.span).run();
+          else chain.unsetMark(MARK.link).run();
         }}
       />
       {globalOpen && (
@@ -481,10 +548,10 @@ function LinkDialog({
 }
 
 // The dialog mounts its content only while open, so each opening starts from
-// the current link with no error left over.
+// the current link, and says at once what is wrong with a stored address.
 function LinkForm({ initial, onApply }: { initial: string; onApply: (href: string) => void }) {
   const [href, setHref] = useState(initial);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initial === '' || linkHref(initial) === initial ? '' : LINK_RULE);
   return (
     <form
       id="link-form"
@@ -492,7 +559,7 @@ function LinkForm({ initial, onApply }: { initial: string; onApply: (href: strin
       onSubmit={(e) => {
         e.preventDefault();
         const value = href.trim();
-        const safe = value ? textHref(value) : '';
+        const safe = value ? linkHref(value) : '';
         if (safe === null) {
           setError(LINK_RULE);
           return;

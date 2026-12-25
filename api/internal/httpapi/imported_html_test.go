@@ -129,9 +129,9 @@ func TestPublicBodyDropsUnsafeLinks(t *testing.T) {
 	link := func(key, href string) string {
 		return `{"_type":"link","_key":"` + key + `","href":"` + href + `"}`
 	}
-	body := `[{"_type":"block","markDefs":[` + link("bad", "javascript:alert(1)") + `,` + link("data", "data:text/html,x") + `,` +
+	body := `[{"_type":"block","markDefs":[` + link("bad", "javascript:alert(1)") + `,` + link("data", "data:text/html,x") + `,` + link("slash", `/a\\b/`) + `,` +
 		link("ok", "https://example.com/") + `,` + link("mail", "mailto:a@example.com") + `,` + link("phone", "tel:+15550100") + `,{"_type":"link","_key":"none"}],` +
-		`"children":[{"_type":"span","text":"a","marks":["bad","strong"]},{"_type":"span","text":"b","marks":["data"]},` +
+		`"children":[{"_type":"span","text":"a","marks":["bad","strong"]},{"_type":"span","text":"b","marks":["data","slash"]},` +
 		`{"_type":"span","text":"c","marks":["ok"]},{"_type":"span","text":"d","marks":["mail","none"]},{"_type":"span","text":"e","marks":["phone"]}]},` +
 		`{"_type":"button","text":"Go","href":"javascript:alert(1)"},{"_type":"button","text":"Ok","href":"/go/"}]`
 	got := string(publicBody(json.RawMessage(body), site))

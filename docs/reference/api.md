@@ -464,7 +464,7 @@ here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
 | `gallery` | `images`: non-empty array of image objects with the image block's fields; `caption`? string |
 | `divider` | No other fields |
 | `table` | `rows`: non-empty array of `{"_key"?:string,"cells":[string]}`; `headerRow`? boolean |
-| `button` | Button link: `text` non-blank string; `href` a site path, an absolute http(s) URL, or a `mailto:` or `tel:` address. An address has no spaces, a phone number included: `tel:+15550100` |
+| `button` | Button link: `text` non-blank string; `href` a site path, an absolute http(s) URL, or a `mailto:` or `tel:` address. An address has no spaces, a phone number included: `tel:+15550100`. A backslash after the start of a path or URL is saved, but public responses leave the button out |
 | `code`, `codeBlock` | `code`? string, read instead of the span `children` when present; `language`? string |
 | `importedHtml` | A block an importer could not convert: `html`? string of at most 256 KiB, the original markup; `blockName` and `attrs`, the source block's name and attributes, are not checked. Review-only: public entry responses (and so the site, feeds and preview links) omit it. Admin entry reads carry `imported_html_count`, and the admin entry list takes `imported_html=true` or `false` |
 
@@ -472,7 +472,7 @@ The schemas are versioned on the server. When a block shape changes, the older v
 that matches any version is accepted, so a body saved under an older shape can still be saved back.
 
 Public entry responses serve only link targets the site can follow: a site path, an absolute http(s) URL, or a
-`mailto:` or `tel:` address. A `markDefs` entry with any other `href` (such as `javascript:` or `data:`) is left out, along with
+`mailto:` or `tel:` address. A `markDefs` entry with any other `href` (such as `javascript:`, `data:` or an address with a backslash) is left out, along with
 its key in the spans' `marks`, so the text stays without the link; a `button` with such an `href` is left out. An
 image's `src`, a redirect's target, a menu item's address and the SEO fields `canonical` and `og_image` can't be a
 `mailto:` or `tel:` address.
@@ -545,7 +545,7 @@ Public entry responses return each section as stored, any `schemaVersion` or lat
 changes: a section with `settings.hidden` true is left out, so the site, the Markdown copy and preview links never
 show it; the blocks in its columns and FAQ answers are cleaned like top-level blocks (imported HTML dropped, unsafe
 links dropped, image srcs absolute); a button in the section or in one of its cards is left out, and a card or logo
-loses its link, when the `href` is one a `button` block may not have; and its own image srcs are made absolute. The
+loses its link, when the public API would leave out a `button` block with that `href`; and its own image srcs are made absolute. The
 bundled themes render all nine types; see [Page sections in themes](../guides/page-sections.md).
 
 ### Custom fields

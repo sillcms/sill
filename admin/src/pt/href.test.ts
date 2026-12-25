@@ -3,7 +3,7 @@ import { getSchema } from '@tiptap/core';
 import { describe, expect, test } from 'bun:test';
 import { fromEditor, MARK, type PMNode, setKeySource, toEditor } from './convert';
 import { ptExtensions } from './extensions';
-import { countUnsafeLinks, safeHref, sectionHref, textHref } from './href';
+import { linkHref, safeHref } from './href';
 import { must, mustAt } from '../test-utils';
 
 describe('safeHref', () => {
@@ -45,26 +45,18 @@ describe('safeHref', () => {
     test(`refuses ${JSON.stringify(bad)}`, () => expect(safeHref(bad)).toBeNull());
 });
 
-// The API's test reads the same file.
-describe('addresses the API takes', async () => {
+// The tests of the API and the site read the same file.
+describe('addresses the site links to', async () => {
   const hrefs: { accepted: string[]; refused: string[] } = await Bun.file(
     new URL('../../../api/internal/content/testdata/link-hrefs.json', import.meta.url),
   ).json();
 
-  test('a section keeps what the API accepts, and nothing else', () => {
-    expect(hrefs.accepted.filter((href) => sectionHref(href) !== href)).toEqual([]);
-    expect(hrefs.refused.filter((href) => sectionHref(href) !== null)).toEqual([]);
+  test('the editor keeps what the API accepts, and nothing else', () => {
+    expect(hrefs.accepted.filter((href) => linkHref(href) !== href)).toEqual([]);
+    expect(hrefs.refused.filter((href) => linkHref(href) !== null)).toEqual([]);
   });
 
-  test('a text does too, except that it refuses a backslash', () => {
-    expect(hrefs.accepted.filter((href) => textHref(href) !== href)).toEqual(hrefs.accepted.filter((href) => href.includes('\\')));
-    expect(hrefs.refused.filter((href) => textHref(href) !== null)).toEqual([]);
-  });
-
-  test('a phone number loses its spaces', () => {
-    expect(sectionHref('tel:+1 555 0100')).toBe('tel:+15550100');
-    expect(textHref(' tel:+1 555 0100 ')).toBe('tel:+15550100');
-  });
+  test('a phone number loses its spaces', () => expect(linkHref(' tel:+1 555 0100 ')).toBe('tel:+15550100'));
 });
 
 const schema = getSchema(ptExtensions());
@@ -94,11 +86,6 @@ describe('stored links', () => {
   test('a safe stored href comes back unchanged', () => {
     const body = [block('/about/')];
     expect(fromEditor(schema.nodeFromJSON(toEditor(body)).toJSON() as PMNode)).toEqual(body);
-  });
-
-  test('countUnsafeLinks counts unsafe links some text uses', () => {
-    const unused = { ...block('javascript:x'), children: [{ _type: 'span', _key: 's1', text: 'a', marks: [] }] };
-    expect(countUnsafeLinks([block('javascript:x'), block(' vbscript:x'), block('/ok/'), unused, { _type: 'image' }])).toBe(2);
   });
 });
 

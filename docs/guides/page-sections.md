@@ -25,7 +25,7 @@ the title.
 
 The link of a button, card or logo can be a site path such as `/about/`, an `http(s)` address, or a `mailto:` or `tel:`
 address. For a **Call us** button, enter `tel:` and the number, such as `tel:+1 555 0100`. The editor takes out the
-spaces, because an address can't have any.
+spaces, because an address can't have any. The site leaves out an address with a backslash (`\`), and the field says so.
 
 Each column of a **Columns** section holds the blocks the body editor adds: paragraphs, headings, quotes, lists and images.
 Type `/` at the start of an empty block in the column, or use the block type dropdown above it. The arrow keys choose
