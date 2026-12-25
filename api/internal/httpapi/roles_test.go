@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -255,6 +256,65 @@ func TestInviteMailNamesTheRole(t *testing.T) {
 		runInviteJobs(t, pool, mailer)
 		if len(mailer.sent) != 1 || !strings.Contains(mailer.sent[0].Text, want) {
 			t.Errorf("mails for the role %s = %+v, want one with %q", role, mailer.sent, want)
+		}
+	}
+}
+
+// Changing an entry's author needs the right that the caller would gain by it.
+func TestChangingAnAuthorNeedsTheRightItGives(t *testing.T) {
+	app, pool := newApp(t)
+	admin := func(method, path, body string) (int, []byte) { return request(t, app, method, path, adminToken, body) }
+	author, colleague := opsUser(t, pool, "author"), opsUser(t, pool, "author")
+	for _, tc := range []struct {
+		name, capabilities string
+		mayBecomeAuthor    bool
+	}{
+		{"publish-own", `"entries:publish_own"`, false},
+		{"delete-own", `"entries:delete_own"`, false},
+		{"publish-any-delete-own", `"entries:publish_own","entries:publish_any","entries:delete_own"`, false},
+		{"edit-only", `"menus:manage"`, true},
+		{"both-any", `"entries:publish_own","entries:publish_any","entries:delete_own","entries:delete_any"`, true},
+	} {
+		role := saveRole(t, admin, `{"label":"`+tc.name+`","capabilities":["entries:edit_own","entries:edit_any",`+tc.capabilities+`]}`)
+		caller := opsUser(t, pool, string(role.Key))
+		for _, status := range []string{"draft", "published"} {
+			slug := tc.name + "-" + status
+			id := opsEntry(t, app, author, slug, nil)
+			if status == "published" {
+				if code, raw := admin(http.MethodPost, "/api/v1/admin/entries/"+id.String()+"/status", `{"status":"published"}`); code != http.StatusOK {
+					t.Fatalf("publish %s = %d %s", slug, code, raw)
+				}
+			}
+			put := func(to uuid.UUID) bool {
+				var version int
+				if err := pool.QueryRow(t.Context(), `SELECT version FROM entries WHERE id = $1`, id).Scan(&version); err != nil {
+					t.Fatal(err)
+				}
+				code, raw := sendJSON(t, app, http.MethodPut, "/api/v1/admin/entries/"+id.String(), caller.token,
+					map[string]any{"type": "post", "slug": slug, "lang": "en", "title": "Hello", "body": []any{}, "author_id": to}, strconv.Quote(strconv.Itoa(version)))
+				if code != http.StatusOK && code != http.StatusForbidden {
+					t.Fatalf("save %s = %d %s, want 200 or 403", slug, code, raw)
+				}
+				return code == http.StatusOK
+			}
+			bulkSet := func(to uuid.UUID) bool {
+				code, out, raw := bulk(t, app, caller.token, map[string]any{"ids": []uuid.UUID{id}, "action": "set_author", "author_id": to})
+				if code != http.StatusOK || len(out.Results) != 1 || !out.Results[0].OK && out.Results[0].Error != "forbidden" {
+					t.Fatalf("set_author for %s = %d %s", slug, code, raw)
+				}
+				return out.Results[0].OK
+			}
+			for way, set := range map[string]func(uuid.UUID) bool{"PUT": put, "bulk": bulkSet} {
+				if !set(colleague.id) {
+					t.Errorf("%s: %s refused another author", slug, way)
+				}
+				if got := set(caller.id); got != tc.mayBecomeAuthor {
+					t.Errorf("%s: %s with the caller as the author allowed = %t, want %t", slug, way, got, tc.mayBecomeAuthor)
+				}
+				if _, err := pool.Exec(t.Context(), `UPDATE entries SET author_id = $2 WHERE id = $1`, id, author.id); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 	}
 }

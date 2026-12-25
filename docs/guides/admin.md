@@ -193,7 +193,7 @@ Every site has four roles: administrator, editor, author and contributor. When n
 3. Enter a name and say what the role is for. The list of roles and the invite form show the description.
 4. Tick what the role may do, and choose **Create role**. Ticking a permission also ticks the ones it needs.
 
-You can then choose the role on the **People** tab, in an invite, and on the **Security** page.
+You can then choose the role on the **People** tab, in an invite, and on the **Security** page. A copy of a role that has to use two-step verification doesn't have to until you choose it there too.
 
 A role you make can't manage users, other people's API tokens, settings, webhooks, deploys, backups, exports or imports. Those stay with administrators.
 
@@ -203,7 +203,7 @@ A role without **Publish, schedule and trash their own entries** works like a co
 
 **Edit…** and **Delete…** are in the row menu of the roles you made. The four built-in roles can only be copied.
 
-A change counts from the next click of everyone who has the role, and from the next request of their API tokens. Nobody is signed out. If you take publishing away, [what these people scheduled stops](../reference/api.md#entries-that-go-live-later), as when one person loses it. If someone else saved the role while you had it open, the form asks you to load their version first.
+A change counts from the next click of everyone who has the role, and from the next request of their API tokens. Nobody is signed out. If you take a permission away, their connected apps are disconnected. If you take publishing away, [what these people scheduled stops](../reference/api.md#entries-that-go-live-later), as when one person loses it. If someone else saved the role while you had it open, the form asks you to load their version first.
 
 You can delete a role that nobody has. While people or open invites still have it, **Delete…** shows how many and links to them. When single sign-on gives the role to new people, choose another one on the **Security** page first.
 

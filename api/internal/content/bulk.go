@@ -150,7 +150,8 @@ func checkAuthor(ctx context.Context, q interface {
 }
 
 func (s *Store) setAuthor(ctx context.Context, id, authorID uuid.UUID, u *auth.User) error {
-	_, err := s.write(ctx, id, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
+	allowed := func(before Entry) bool { return auth.CanSetAuthor(u, before.AuthorID, &authorID) }
+	_, err := s.write(ctx, id, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
 		if err := CheckSaveTx(ctx, tx, id, u); err != nil {
 			return Entry{}, err
 		}

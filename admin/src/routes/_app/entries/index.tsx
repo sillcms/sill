@@ -10,7 +10,7 @@ import { type ContentField, type ContentType, contentModelQuery, contentType, vi
 import { scheduleTimeZone } from '../../../calendar';
 import { useCreatedEntry } from '../../../editor/created-entry';
 import { defaultFieldValues, missingFields, newFields } from '../../../editor/custom-fields';
-import { canPickTags, canPublish, reviewBadge } from '../../../editor/view';
+import { canPickTags, canPublish, canSetAuthor, reviewBadge } from '../../../editor/view';
 import {
   bulkEntries,
   type BulkInput,
@@ -254,6 +254,7 @@ function EntriesPage() {
   const canReassign = session.data ? can(session.data, 'entries:edit_any') : false;
   // In a mixed selection the API refuses the other entries one by one.
   const canSetStatus = pickedRows.some((e) => session.data !== undefined && canPublish(e, session.data));
+  const mayBeAuthor = (id: string) => pickedRows.some((e) => session.data !== undefined && canSetAuthor(e, id, session.data));
   useEffect(() => {
     if (!list.data || list.isPlaceholderData) return;
     const clamped = clampPage(search.page, list.data.total, perPage);
@@ -494,7 +495,7 @@ function EntriesPage() {
             </Button>
           )}
           {canTag && <BulkAddTag lang={selectionLanguage(selected, Object.fromEntries(rows.map((e) => [e.id, e.lang])))} disabled={bulkBusy} onPick={(tag) => void bulkTag(tag)} />}
-          {canReassign && <BulkChangeAuthor disabled={bulkBusy} onPick={(person) => void bulkAuthor(person)} />}
+          {canReassign && <BulkChangeAuthor disabled={bulkBusy} mayPick={mayBeAuthor} onPick={(person) => void bulkAuthor(person)} />}
           {canSetStatus && (
             <Button size="sm" variant="danger" busy={bulkBusy} onClick={askBulkTrash}>
               Move to trash
@@ -724,11 +725,19 @@ function BulkAddTag({ lang, disabled, onPick }: { lang: string | undefined; disa
 }
 
 // "Change author…" in the bulk bar, for roles that may edit anyone's entries.
-function BulkChangeAuthor({ disabled, onPick }: { disabled: boolean; onPick: (person: Person) => void }) {
+function BulkChangeAuthor({
+  disabled,
+  mayPick,
+  onPick,
+}: {
+  disabled: boolean;
+  mayPick: (id: string) => boolean;
+  onPick: (person: Person) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const people = useQuery({ ...peopleQuery(q.trim()), enabled: open });
-  const options = people.data ?? [];
+  const options = (people.data ?? []).filter((p) => mayPick(p.id));
 
   return (
     <Popover

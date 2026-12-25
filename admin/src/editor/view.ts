@@ -95,6 +95,18 @@ export function canPublish(entry: Pick<Entry, 'author_id'>, user: Who): boolean 
   return can(user, 'entries:publish_any') || (can(user, 'entries:publish_own') && entry.author_id === user.id);
 }
 
+// Mirrors auth.CanSetAuthor for a new author the picker offers: making someone
+// else the author gives the user nothing, and making themselves the author needs
+// what that would give them.
+export function canSetAuthor(entry: Pick<Entry, 'author_id'>, author: string, user: Who): boolean {
+  if (!can(user, 'entries:edit_any')) return false;
+  if (author !== user.id || entry.author_id === user.id) return true;
+  return (
+    (can(user, 'entries:publish_any') || !can(user, 'entries:publish_own')) &&
+    (can(user, 'entries:delete_any') || !can(user, 'entries:delete_own'))
+  );
+}
+
 // Mirrors POST /entries/{id}/preview-links: a publisher of the entry, or its
 // author while they may still edit it (contributors only their drafts).
 export function canSharePreview(entry: Pick<Entry, 'author_id' | 'status'>, user: Who): boolean {

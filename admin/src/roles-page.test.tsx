@@ -37,7 +37,7 @@ function person(name: string, role: string): DirectoryUser {
 }
 
 // Opens the Users page over a server that has the custom roles and answers writes with respond.
-async function mountUsers(search: string, server: { roles: RoleDetails[]; people?: DirectoryUser[] }, respond: (write: Write) => Response) {
+async function mountUsers(search: string, server: { roles: RoleDetails[]; people?: DirectoryUser[]; twoStepRoles?: string[] }, respond: (write: Write) => Response) {
   const client = createQueryClient();
   client.setQueryData(sessionQuery.queryKey, profileFor('administrator'));
   const writes: Write[] = [];
@@ -54,6 +54,7 @@ async function mountUsers(search: string, server: { roles: RoleDetails[]; people
       if (url === '/roles') return Response.json(roleList(...server.roles));
       if (url.startsWith('/users?')) return Response.json({ data: people, total: people.length });
       if (url.startsWith('/invites')) return Response.json({ data: [], total: 0, counts: { people: people.length, invites: 0 } });
+      if (url === '/security/two-factor-policy') return Response.json({ data: { required_roles: server.twoStepRoles ?? [], grace_days: 0 } });
       return Response.json({ data: { enabled: true, required: false, recovery_codes_remaining: 10 } });
     },
     { preconnect: realFetch.preconnect },
@@ -144,6 +145,25 @@ test('Roles shows what each role may do and offers changes to custom roles only'
     await press('Actions for Reviewer');
     await until(() => items().length > 0, 'the menu of the custom role');
     expect(items()).toEqual(['Edit…', 'Copy…', 'Delete…']);
+  } finally {
+    await page.close();
+  }
+});
+
+test('the copy of a role that has to use two-step verification says that it does not', async () => {
+  const page = await mountUsers('tab=roles', { roles: [reviewer()], twoStepRoles: ['editor'] }, () => new Response(null, { status: 500 }));
+  const note = () => dialog()?.textContent?.includes('has to use two-step verification') ?? false;
+  try {
+    await until(() => page.host.querySelectorAll('tbody tr').length === 5, 'the roles');
+    await press('Actions for Editor');
+    await press('Copy…');
+    await until(note, 'the note');
+    await press('Cancel');
+    await until(() => dialog() === null, 'the form to close');
+    await press('Actions for Reviewer');
+    await press('Copy…');
+    await until(() => dialog() !== null, 'the form of the other copy');
+    expect(note()).toBe(false);
   } finally {
     await page.close();
   }

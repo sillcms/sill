@@ -9,6 +9,7 @@ import {
   roleChoices,
   roleLabel,
   roleOptions,
+  RoleSchema,
   switchCapability,
 } from './roles';
 import { capabilitiesFor, roleFixture, roleList } from './test-capabilities';
@@ -87,6 +88,23 @@ test('a copy of the administrator role holds only what a custom role may', () =>
   expect(copy.label).toBe('Copy of Administrator');
   expect(copy.capabilities).toContain('entries:publish_any');
   expect(copy.capabilities).not.toContain('users:manage');
+});
+
+test('a copy has the description only when it may do all that the original does', () => {
+  const administrator = role('administrator');
+  const contributor = role('contributor');
+  if (!administrator || !contributor) throw new Error('a built-in role is missing');
+  expect(copyOfRole(administrator, assignable).description).toBe('');
+  const all = contributor.capabilities.map((capability) => ({ capability, requires: [], always: false }));
+  expect(copyOfRole(contributor, all).description).toBe(contributor.description);
+});
+
+test('the limits count characters as the API does', () => {
+  const values = (label: string, description: string) => RoleSchema.safeParse({ label, description, capabilities: [] }).success;
+  expect(values('📰'.repeat(60), '📰'.repeat(300))).toBe(true);
+  expect(values('📰'.repeat(61), '')).toBe(false);
+  expect(values('Desk', 'x'.repeat(301))).toBe(false);
+  expect(copyOfRole(roleFixture('news', '📰'.repeat(60), []), assignable).label).toBe(`Copy of ${'📰'.repeat(52)}`);
 });
 
 // Every capability the API knows has words here, or the Roles screen would

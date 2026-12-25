@@ -23,6 +23,7 @@ import {
   switchCapability,
   updateRole,
 } from './roles';
+import { twoFactorPolicyQuery } from './security-policies';
 import { showToast } from './toast';
 import { Badge } from './ui/Badge';
 import { Button, IconButton } from './ui/Button';
@@ -34,8 +35,9 @@ import { LoadError, SkeletonRows } from './ui/Page';
 import { Table } from './ui/Table';
 import { userKeys } from './users';
 
-// What the form opens with: an existing role to edit, or the values of a new one.
-type Editing = { role?: RoleDetails; values: RoleValues };
+// What the form opens with: an existing role to edit, or the values of a new
+// one and the role that they were copied from.
+type Editing = { role?: RoleDetails; copied?: RoleDetails; values: RoleValues };
 
 const EMPTY: RoleValues = { label: '', description: '', capabilities: [] };
 
@@ -108,7 +110,7 @@ export function RolesPanel() {
                     }
                   >
                     {!role.built_in && <MenuItem onClick={() => setEditing({ role, values: valuesOf(role) })}>Edit…</MenuItem>}
-                    <MenuItem onClick={() => setEditing({ values: copyOfRole(role, assignable) })}>Copy…</MenuItem>
+                    <MenuItem onClick={() => setEditing({ copied: role, values: copyOfRole(role, assignable) })}>Copy…</MenuItem>
                     {!role.built_in && <MenuItem danger onClick={() => setDeleting(role)}>Delete…</MenuItem>}
                   </Menu>
                 </td>
@@ -178,6 +180,8 @@ function RoleForm({
       if (err instanceof ApiError && err.status === 409) void queryClient.invalidateQueries({ queryKey: roleKeys.all });
     },
   });
+  const { copied } = editing;
+  const twoFactor = useQuery({ ...twoFactorPolicyQuery, enabled: copied !== undefined });
   const stale = opened !== undefined && current !== undefined && current.updated_at !== opened.updated_at;
   const capabilities = watch('capabilities');
   const stopsPublishing = opened !== undefined && opened.people > 0 && publishingIsWithdrawable(opened) && !capabilities.includes('entries:publish_own');
@@ -187,7 +191,13 @@ function RoleForm({
       open
       onOpenChange={(open) => !open && onDone()}
       title={opened ? `Edit ${opened.label}` : 'New role'}
-      description={opened && opened.people > 0 ? `${opened.people === 1 ? '1 person has' : `${opened.people} people have`} this role. A change counts from their next click, and nobody is signed out.` : undefined}
+      description={
+        opened && opened.people > 0
+          ? `${opened.people === 1 ? '1 person has' : `${opened.people} people have`} this role. A change counts from their next click, and nobody is signed out.`
+          : copied && twoFactor.data?.required_roles?.includes(copied.key)
+            ? `${copied.label} has to use two-step verification, but the copy doesn’t until you choose it on the Security page.`
+            : undefined
+      }
       footer={
         <>
           <Button onClick={onDone}>Cancel</Button>

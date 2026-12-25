@@ -1587,10 +1587,10 @@ func (e Entry) fieldsBase(in Input, editor *auth.User) fieldsBase {
 	return base
 }
 
-// checkReassign refuses a change of author unless the editor may edit any
-// entry. A nil editor is an internal caller.
+// checkReassign refuses a change of author that auth.CanSetAuthor does not allow
+// the editor. A nil editor is an internal caller.
 func checkReassign(before Entry, in Input, editor *auth.User) error {
-	if in.AuthorID == nil || sameID(before.AuthorID, in.AuthorID) || editor == nil || editor.Has(auth.CapEntriesEditAny) {
+	if in.AuthorID == nil || sameID(before.AuthorID, in.AuthorID) || editor == nil || auth.CanSetAuthor(editor, before.AuthorID, in.AuthorID) {
 		return nil
 	}
 	return ErrForbidden

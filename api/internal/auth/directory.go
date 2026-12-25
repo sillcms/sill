@@ -200,6 +200,9 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 			return User{}, err
 		}
 	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(`+roleMembersLockKey+`)`); err != nil {
+		return User{}, err
+	}
 	work, err := lockScheduledWorkTx(ctx, tx, []uuid.UUID{id}, false)
 	if err != nil {
 		return User{}, err
@@ -254,17 +257,22 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 		}
 	}
 	if !previous.within(next) {
-		if _, err := tx.Exec(ctx, `DELETE FROM oauth_authorization_codes WHERE user_id = $1`, id); err != nil {
-			return User{}, err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1`, id); err != nil {
-			return User{}, err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, id); err != nil {
+		if err := endAppGrantsTx(ctx, tx, []uuid.UUID{id}); err != nil {
 			return User{}, err
 		}
 	}
 	return u, nil
+}
+
+// endAppGrantsTx ends every app grant of users. The caller holds their rows
+// locked, so that no grant is issued meanwhile.
+func endAppGrantsTx(ctx context.Context, tx pgx.Tx, users []uuid.UUID) error {
+	for _, table := range []string{"oauth_authorization_codes", "oauth_access_tokens", "oauth_refresh_tokens"} {
+		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = ANY($1)`, users); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // promotionLockKey is the advisory lock on becoming an administrator, for user

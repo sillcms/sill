@@ -254,6 +254,8 @@ var loaders = map[string][]string{
 		"Profile", "ResolveOAuthToken", "ResolvePendingSecondFactor", "ResolveToken", "UpdateRole", "holdRole", "login",
 		"resolveGraceToken", "resolveImpersonation", "scanDirectoryUser", "scanRoleDetails", "scanSessionUser", "scanUser",
 		"IssueToken", "updateUserTx", "DeactivateUser",
+		// TestInviteCanPublishFollowsTheRole
+		"lookupInvite", "scanInvite",
 	},
 	// TestCustomRoleOutsideTheAuthPackage in internal/httpapi
 	"content":  {"checkAssigneeTx", "checkAuthor"},
@@ -476,8 +478,13 @@ func TestRoleLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(copied.Capabilities) != len(customRoleCapabilities) || copied.Description == "" {
-		t.Errorf("copy of the administrator = %+v, want all that a custom role may hold and its description", copied)
+	if len(copied.Capabilities) != len(customRoleCapabilities) || copied.Description != "" {
+		t.Errorf("copy of the administrator = %+v, want all that a custom role may hold and no description of the rest", copied)
+	}
+	if author, err := store.CreateRole(ctx, admin, RoleInput{Label: "Writer"}, RoleAuthor); err != nil || author.Description == "" {
+		t.Errorf("copy of the author = %+v, %v; want its description", author, err)
+	} else if err := store.DeleteRole(ctx, author.Key); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := store.CreateRole(ctx, admin, RoleInput{Label: "x"}, "nobody"); err == nil {
 		t.Error("copied a role that does not exist")
@@ -760,6 +767,134 @@ func TestARoleThatLosesPublishingStopsItsSchedules(t *testing.T) {
 	want("without publishing", "draft", "draft", "scheduled")
 }
 
+// The change of a role and the move of a person to or from it take turns: a
+// schedule stands when its person left before the role lost publishing, and
+// stops for everyone who has the role by then.
+func TestARoleThatLosesPublishingWhileSomebodyMoves(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	store := NewStore(pool)
+	for name, tc := range map[string]struct{ from, to Role }{
+		"leaves": {"desk", RoleEditor},
+		"joins":  {RoleEditor, "desk"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testdb.Reset(t, pool)
+			d := newTestRole(t, store, "Desk", CapEntriesEditOwn, CapEntriesPublishOwn)
+			mover := testdb.User(t, pool, string(tc.from))
+			// Entries are locked by id, so the change of the role waits for the
+			// first one before it locks the mover's.
+			ids := []uuid.UUID{uuid.MustParse("00000000-0000-7000-8000-000000000001"), uuid.MustParse("00000000-0000-7000-8000-000000000002")}
+			for i, writer := range []uuid.UUID{testdb.User(t, pool, string(d.Key)), mover} {
+				if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, scheduled_by, status, title, publish_at)
+					VALUES ($1, 'post', $2, 'en', $1, $3, $3, 'scheduled', $2, now() + interval '1 day')`, ids[i], fmt.Sprint("entry-", i), writer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			holding, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = holding.Rollback(ctx) }()
+			if _, err := holding.Exec(ctx, `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, ids[0]); err != nil {
+				t.Fatal(err)
+			}
+			saved, moved := make(chan error, 1), make(chan error, 1)
+			go func() {
+				_, err := store.UpdateRole(ctx, &User{Role: RoleAdministrator}, d.Key, RoleInput{Label: "Desk", Capabilities: []Capability{CapEntriesEditOwn}})
+				saved <- err
+			}()
+			waitForRoleLock(t, pool, saved)
+			go func() { _, err := store.UpdateUserRole(ctx, mover, tc.to); moved <- err }()
+			movedFirst := false
+			for deadline := time.Now().Add(10 * time.Second); !movedFirst; time.Sleep(10 * time.Millisecond) {
+				var waiting int
+				if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+					t.Fatal(err)
+				}
+				if waiting == 2 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the move neither ended nor waits")
+				}
+				select {
+				case err := <-moved:
+					if err != nil {
+						t.Fatal(err)
+					}
+					movedFirst = true
+				default:
+				}
+			}
+			if err := holding.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-saved; err != nil {
+				t.Fatal(err)
+			}
+			if !movedFirst {
+				if err := <-moved; err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := "draft"
+			if movedFirst && tc.to == RoleEditor {
+				want = "scheduled"
+			}
+			var got string
+			if err := pool.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1`, ids[1]).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("entry of somebody who %s (before the role changed: %t) is %s, want %s", name, movedFirst, got, want)
+			}
+		})
+	}
+}
+
+// An invitation says whether the person can publish in the role as it is now.
+func TestInviteCanPublishFollowsTheRole(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	store := NewStore(pool)
+	admin := testdb.User(t, pool, "administrator")
+	drafts := newTestRole(t, store, "Drafts", CapEntriesEditOwn)
+	publishes := newTestRole(t, store, "Publishes", CapEntriesEditOwn, CapEntriesPublishOwn)
+	off := false
+	links := map[Role]string{}
+	for _, role := range []Role{drafts.Key, publishes.Key, RoleContributor, RoleAuthor} {
+		_, link, err := store.CreateInvite(ctx, admin, InviteInput{Email: string(role) + "@example.test", Role: string(role), SendEmail: &off})
+		if err != nil {
+			t.Fatal(err)
+		}
+		links[role] = link[len(link)-64:]
+	}
+	want := func(when string, wants map[Role]bool) {
+		t.Helper()
+		list, _, _, err := store.ListInvites(ctx, 50, 0, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, inv := range list {
+			if inv.CanPublish != wants[inv.Role] {
+				t.Errorf("%s: the list says can_publish %t for %s", when, inv.CanPublish, inv.Role)
+			}
+		}
+		for role, token := range links {
+			if d, err := store.LookupInvite(ctx, token); err != nil || d.CanPublish != wants[role] {
+				t.Errorf("%s: the invitation says can_publish %t for %s, %v", when, d.CanPublish, role, err)
+			}
+		}
+	}
+	want("sent", map[Role]bool{publishes.Key: true, RoleAuthor: true})
+	if _, err := store.UpdateRole(ctx, &User{Role: RoleAdministrator}, publishes.Key, RoleInput{Label: "Publishes", Capabilities: []Capability{CapEntriesEditOwn}}); err != nil {
+		t.Fatal(err)
+	}
+	want("after the role lost publishing", map[Role]bool{RoleAuthor: true})
+}
+
 func TestWithdrawnPublishingInACustomRole(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
@@ -819,5 +954,53 @@ func TestGrantsEndWithARoleThatHoldsLess(t *testing.T) {
 				t.Errorf("%d app grants left, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// A role that loses something ends the app grants of everyone who has it, and
+// they stay ended when it gets it back.
+func TestGrantsEndWhenTheirRoleLosesSomething(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	store := NewStore(pool)
+	d := newTestRole(t, store, "Desk", CapMenusManage)
+	person, other := testdb.User(t, pool, string(d.Key)), testdb.User(t, pool, "editor")
+	if _, err := pool.Exec(ctx, `INSERT INTO oauth_clients (client_id, name, redirect_uris) VALUES ('grants', 'Grants', '{}') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []uuid.UUID{person, other} {
+		if _, err := pool.Exec(ctx, `WITH code AS (
+				INSERT INTO oauth_authorization_codes (code_hash, user_id, client_id, redirect_uri, scopes, code_challenge, expires_at)
+				VALUES (uuid_send($1), $1, 'grants', 'https://agent.example/', '{menus:manage}', 'x', now() + interval '1 hour')
+			), access AS (
+				INSERT INTO oauth_access_tokens (token_hash, family_id, user_id, client_id, scopes, expires_at)
+				VALUES (uuid_send($1), $1, $1, 'grants', '{menus:manage}', now() + interval '1 hour')
+			) INSERT INTO oauth_refresh_tokens (token_hash, family_id, user_id, client_id, scopes, expires_at)
+				VALUES (uuid_send($1), $1, $1, 'grants', '{menus:manage}', now() + interval '1 hour')`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct {
+		name string
+		held []Capability
+		want int
+	}{
+		{"gains", []Capability{CapMenusManage, CapTermsManage}, 3},
+		{"loses", []Capability{CapTermsManage}, 0},
+		{"gets it back", []Capability{CapMenusManage, CapTermsManage}, 0},
+	} {
+		if _, err := store.UpdateRole(ctx, &User{Role: RoleAdministrator}, d.Key, RoleInput{Label: "Desk", Capabilities: step.held}); err != nil {
+			t.Fatal(err)
+		}
+		for id, want := range map[uuid.UUID]int{person: step.want, other: 3} {
+			var got int
+			if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM oauth_authorization_codes WHERE user_id = $1)
+				+ (SELECT count(*) FROM oauth_access_tokens WHERE user_id = $1) + (SELECT count(*) FROM oauth_refresh_tokens WHERE user_id = $1)`, id).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("the role %s: %d codes and tokens left, want %d (in the role: %t)", step.name, got, want, id == person)
+			}
+		}
 	}
 }

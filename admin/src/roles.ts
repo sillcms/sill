@@ -165,20 +165,32 @@ export function switchCapability(assignable: readonly RoleCapability[], held: re
   return [...next];
 }
 
-// The API's limits, and nothing stricter.
+const MAX_LABEL = 60;
+const MAX_DESCRIPTION = 300;
+
+// The API's limits, and nothing stricter. It counts code points, so an emoji is one.
 export const RoleSchema = z.object({
-  label: z.string().trim().min(1, 'Enter a name.').max(60, 'Enter at most 60 characters.'),
-  description: z.string().trim().max(300, 'Enter at most 300 characters.'),
+  label: z
+    .string()
+    .trim()
+    .min(1, 'Enter a name.')
+    .refine((label) => [...label].length <= MAX_LABEL, `Enter at most ${MAX_LABEL} characters.`),
+  description: z
+    .string()
+    .trim()
+    .refine((description) => [...description].length <= MAX_DESCRIPTION, `Enter at most ${MAX_DESCRIPTION} characters.`),
   capabilities: z.array(z.string()),
 });
 export type RoleValues = z.infer<typeof RoleSchema>;
 export const roleFields = ['label', 'description', 'capabilities'] as const;
 
-// A copy starts with what a custom role may hold of the original.
+// A copy starts with what a custom role may hold of the original. When that is
+// not all of it, the description would promise too much, so the copy has none.
 export function copyOfRole(role: RoleDetails, assignable: readonly RoleCapability[]): RoleValues {
+  const capabilities = role.capabilities.filter((c) => assignable.some((a) => a.capability === c));
   return {
-    label: `Copy of ${role.label}`.slice(0, 60),
-    description: role.description,
-    capabilities: role.capabilities.filter((c) => assignable.some((a) => a.capability === c)),
+    label: [...`Copy of ${role.label}`].slice(0, MAX_LABEL).join(''),
+    description: capabilities.length === role.capabilities.length ? role.description : '',
+    capabilities,
   };
 }

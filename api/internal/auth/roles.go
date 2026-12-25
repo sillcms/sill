@@ -335,7 +335,8 @@ func newRoleKey(text string, taken []string) string {
 
 // CreateRole adds a custom role on behalf of by. A copyOf that names a role
 // gives the description and the capabilities that in leaves out, except those
-// that no custom role may hold. It returns ErrRoleLabelTaken for a name in use
+// that no custom role may hold. A role with such capabilities gives no
+// description, since that speaks of them. It returns ErrRoleLabelTaken for a name in use
 // and MissingCapabilityError for a capability that by does not have.
 func (s *Store) CreateRole(ctx context.Context, by *User, in RoleInput, copyOf Role) (RoleDetails, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (RoleDetails, error) {
@@ -347,13 +348,15 @@ func (s *Store) CreateRole(ctx context.Context, by *User, in RoleInput, copyOf R
 			if err != nil {
 				return RoleDetails{}, err
 			}
+			allowed := slices.DeleteFunc(slices.Clone(from.Capabilities), func(c Capability) bool {
+				_, ok := customRoleCapability(c)
+				return !ok
+			})
 			if in.Capabilities == nil {
-				in.Capabilities = slices.DeleteFunc(from.Capabilities, func(c Capability) bool {
-					_, ok := customRoleCapability(c)
-					return !ok
-				})
+				in.Capabilities = allowed
 			}
-			if strings.TrimSpace(in.Description) == "" {
+			// Otherwise the description names what the copy cannot do.
+			if strings.TrimSpace(in.Description) == "" && len(allowed) == len(from.Capabilities) {
 				in.Description = from.Description
 			}
 		}
@@ -386,6 +389,13 @@ func (s *Store) CreateRole(ctx context.Context, by *User, in RoleInput, copyOf R
 	})
 }
 
+// roleMembersLockKey is the advisory lock on who has which role. UpdateRole
+// holds it while a role loses a capability, and updateUserTx shares it, so that
+// no account changes to or from the role between the reading of its people and
+// the commit. A new account needs no lock: it has no schedules or app grants.
+// It is taken before any row lock.
+const roleMembersLockKey = `hashtextextended('role_members', 0)`
+
 func mapRoleErr(err error) error {
 	if db.Constraint(err) == "roles_label_key" {
 		return ErrRoleLabelTaken
@@ -395,10 +405,11 @@ func mapRoleErr(err error) error {
 
 // UpdateRole replaces the name, description and capabilities of a custom role
 // on behalf of by. The people who have it hold the new capabilities from their
-// next request. When the role loses publishing, what they scheduled stops, as it
-// does for one person in UpdateUser. It returns ErrRoleNotFound, ErrRoleBuiltIn,
-// ErrRoleStale, ErrRoleLabelTaken, or MissingCapabilityError for a new
-// capability that by does not have.
+// next request. When the role loses a capability, their app grants end, and when
+// it loses publishing, what they scheduled stops, as for one person in
+// UpdateUser. It returns ErrRoleNotFound, ErrRoleBuiltIn, ErrRoleStale,
+// ErrRoleLabelTaken, or MissingCapabilityError for a new capability that by does
+// not have.
 func (s *Store) UpdateRole(ctx context.Context, by *User, key Role, in RoleInput) (RoleDetails, error) {
 	if key.BuiltIn() {
 		return RoleDetails{}, ErrRoleBuiltIn
@@ -421,19 +432,30 @@ func (s *Store) UpdateRole(ctx context.Context, by *User, key Role, in RoleInput
 		was := User{Role: key, custom: capabilitySet(before.Capabilities...)}
 		now := User{Role: key, custom: capabilitySet(in.Capabilities...)}
 		var work scheduledWork
-		if losesPublishing(&was, &now) {
-			// Before the role, in the order that db.InTx gives. A person who gets
-			// the role meanwhile is not in this list, and their schedules stop when
-			// they are due.
-			rows, err := tx.Query(ctx, `SELECT id FROM users WHERE role = $1 AND can_publish AND deactivated_at IS NULL`, string(key))
-			if err != nil {
+		var people []uuid.UUID
+		if !was.grant().within(now.grant()) {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+roleMembersLockKey+`)`); err != nil {
 				return RoleDetails{}, err
 			}
-			people, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-			if err != nil {
-				return RoleDetails{}, err
+			list := func(sql string) ([]uuid.UUID, error) {
+				rows, err := tx.Query(ctx, sql, string(key))
+				if err != nil {
+					return nil, err
+				}
+				return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 			}
-			if work, err = lockScheduledWorkTx(ctx, tx, people, false); err != nil {
+			// The work and then the people, before the role, in the order that db.InTx gives.
+			if losesPublishing(&was, &now) {
+				publishers, err := list(`SELECT id FROM users WHERE role = $1 AND can_publish AND deactivated_at IS NULL`)
+				if err != nil {
+					return RoleDetails{}, err
+				}
+				if work, err = lockScheduledWorkTx(ctx, tx, publishers, false); err != nil {
+					return RoleDetails{}, err
+				}
+			}
+			// Waits for an app grant that is being issued, as lockUserTx does.
+			if people, err = list(`SELECT id FROM users WHERE role = $1 ORDER BY id FOR NO KEY UPDATE`); err != nil {
 				return RoleDetails{}, err
 			}
 		}
@@ -449,6 +471,9 @@ func (s *Store) UpdateRole(ctx context.Context, by *User, key Role, in RoleInput
 			return RoleDetails{}, ErrRoleStale
 		}
 		if err := work.stopTx(ctx, tx, &was, &now); err != nil {
+			return RoleDetails{}, err
+		}
+		if err := endAppGrantsTx(ctx, tx, people); err != nil {
 			return RoleDetails{}, err
 		}
 		return roleDetails(ctx, tx, key)

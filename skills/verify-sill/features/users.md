@@ -11,7 +11,7 @@ Administrators see every user with their role and start date, and change a role 
 
 - `users-list` lists users with name, email, `Role` and `Since`; your own row says `(you)` and has no role control.
 - `users-role-change` changes another user's role through the `Role of <name>` control and the `Change this role?` confirmation.
-- `users-roles` lists every role on the `Roles` tab with what it may do and how many people have it. `New role` makes one, and the row menu has `Edit…`, `Copy…` and `Delete…`; a built-in role has only `Copy…`.
+- `users-roles` lists every role on the `Roles` tab with what it may do and how many people have it. `New role` makes one, and the row menu has `Edit…`, `Copy…` and `Delete…`; a built-in role has only `Copy…`. The copy of a role that has to use two-step verification says that the copy doesn't.
 - `users-custom-role` gives someone a role of the site's own. They get the screens and buttons that its permissions allow, and a change of the role counts from their next click.
 - `users-denied` shows `Only administrators can manage users.` to editors and authors.
 - `users-two-factor-reset` offers `Reset two-step verification…` in the row menu of anyone else with a second step. It asks for your own password; a wrong one keeps the dialog open with `Wrong password`. A user whose two-step secret no server key opens is marked `Two-step codes stopped working`, and only then does your own row offer it too.

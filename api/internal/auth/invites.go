@@ -105,20 +105,21 @@ type AcceptInput struct {
 const inviteStatusSQL = `CASE WHEN i.used_at IS NOT NULL THEN 'used' WHEN i.revoked_at IS NOT NULL THEN 'revoked'
 	WHEN i.expires_at <= now() THEN 'expired' ELSE 'pending' END`
 
-const inviteCols = `i.id, i.email, COALESCE(i.role, ''), i.can_publish, i.note, i.invited_by, COALESCE(u.name, ''), ` + inviteStatusSQL + `,
+var inviteCols = `i.id, i.email, ` + RoleColumn("i.role") + `, i.can_publish, i.note, i.invited_by, COALESCE(u.name, ''), ` + inviteStatusSQL + `,
 	i.email_status, i.last_sent_at, i.expires_at, i.used_at, i.revoked_at, i.created_at`
 
 const inviteFrom = ` FROM user_invites i LEFT JOIN users u ON u.id = i.invited_by`
 
 func scanInvite(row pgx.Row) (Invite, error) {
 	var inv Invite
-	var role string
-	err := row.Scan(&inv.ID, &inv.Email, &role, &inv.CanPublish, &inv.Note, &inv.InvitedBy, &inv.InvitedByName,
+	var invited User
+	err := row.Scan(&inv.ID, &inv.Email, invited.ScanRole(), &inv.CanPublish, &inv.Note, &inv.InvitedBy, &inv.InvitedByName,
 		&inv.Status, &inv.EmailStatus, &inv.SentAt, &inv.ExpiresAt, &inv.UsedAt, &inv.RevokedAt, &inv.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Invite{}, ErrNotFound
 	}
-	inv.Role = Role(role)
+	inv.Role = invited.Role
+	inv.CanPublish = inv.CanPublish && invited.grant().canPublish()
 	return inv, err
 }
 
@@ -411,12 +412,12 @@ func (s *Store) lookupInvite(ctx context.Context, token string) (uuid.UUID, Invi
 	hash := HashToken(token)
 	var id uuid.UUID
 	var d InviteDetails
-	var role string
 	var stored []byte
-	err := s.pool.QueryRow(ctx, `SELECT i.token_hash, i.id, i.email, COALESCE(i.role, ''),
+	var invited User
+	err := s.pool.QueryRow(ctx, `SELECT i.token_hash, i.id, i.email, `+RoleColumn("i.role")+`,
 			COALESCE((SELECT label FROM roles WHERE key = i.role), ''), i.can_publish, COALESCE(u.name, ''), i.expires_at, `+inviteStatusSQL+
 		inviteFrom+` WHERE i.token_hash = $1`, hash[:]).
-		Scan(&stored, &id, &d.Email, &role, &d.RoleName, &d.CanPublish, &d.InvitedByName, &d.ExpiresAt, &d.State)
+		Scan(&stored, &id, &d.Email, invited.ScanRole(), &d.RoleName, &d.CanPublish, &d.InvitedByName, &d.ExpiresAt, &d.State)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, InviteDetails{}, ErrNotFound
 	}
@@ -428,7 +429,8 @@ func (s *Store) lookupInvite(ctx context.Context, token string) (uuid.UUID, Invi
 	if constantTimeCompare(stored, hash[:]) != 1 {
 		return uuid.Nil, InviteDetails{}, ErrNotFound
 	}
-	d.Role = Role(role)
+	d.Role = invited.Role
+	d.CanPublish = d.CanPublish && invited.grant().canPublish()
 	return id, d, nil
 }
 

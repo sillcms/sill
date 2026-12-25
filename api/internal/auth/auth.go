@@ -299,6 +299,18 @@ func CanDeleteEntry(u *User, authorID *uuid.UUID, status string) bool {
 	return u.grant().canPublish() || status == "draft"
 }
 
+// CanSetAuthor reports whether the user may change an entry's author from one to
+// the other: they may edit every entry, and hold already each right that the
+// change would give them.
+func CanSetAuthor(u *User, from, to *uuid.UUID) bool {
+	// Every role that may delete its own entries may delete its own drafts, and
+	// an entry can become a draft later.
+	const status = "draft"
+	return u.Has(CapEntriesEditAny) &&
+		(CanPublishEntry(u, from) || !CanPublishEntry(u, to)) &&
+		(CanDeleteEntry(u, from, status) || !CanDeleteEntry(u, to, status))
+}
+
 const TokenPrefix = "cms_"
 
 // GenerateToken returns a new plaintext API token. Only its SHA-256 hash may

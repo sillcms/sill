@@ -3210,7 +3210,7 @@ export interface paths {
         get: operations["getRole"];
         /**
          * Replace the label, description and capabilities of a custom role
-         * @description The people who have the role, and their tokens, hold the new capabilities from their next request. When the role loses publishing, every schedule that its people made stops, as when one person loses it. A built-in role is a 409, and so is an updated_at that is not the current one. A scoped or OAuth token gets 403 when it adds a capability that it does not have itself.
+         * @description The people who have the role, and their tokens, hold the new capabilities from their next request. When the role loses a capability, the access of every app that its people connected ends. When it loses publishing, every schedule that its people made stops, as when one person loses it. A built-in role is a 409, and so is an updated_at that is not the current one. A scoped or OAuth token gets 403 when it adds a capability that it does not have itself.
          */
         put: operations["updateRole"];
         post?: never;
@@ -6809,7 +6809,7 @@ export interface components {
             description?: string;
             /** @description Added to what every custom role holds: entries:read, tokens:manage_own and preferences:manage_own */
             capabilities?: string[];
-            /** @description Role to take the capabilities and the description from, where the request leaves them out. Capabilities that are for administrators only are not copied. Without copy_of, capabilities is required */
+            /** @description Role to take the capabilities and the description from, where the request leaves them out. Capabilities that are for administrators only are not copied, and a role that has them gives no description. Without copy_of, capabilities is required */
             copy_of?: components["schemas"]["Role"];
         };
         DirectoryUser: components["schemas"]["User"] & {
@@ -7084,6 +7084,7 @@ export interface components {
             email: string;
             /** @description Empty when the role was deleted after the invite was used or revoked */
             role: components["schemas"]["Role"];
+            /** @description Whether the person can publish once they accept: the role allows it and it was not switched off */
             can_publish: boolean;
             note: string;
             /** Format: uuid */
@@ -7141,6 +7142,7 @@ export interface components {
             role: components["schemas"]["Role"];
             /** @description What the site calls the role */
             role_name: string;
+            /** @description Whether the person can publish once they accept: the role allows it and it was not switched off */
             can_publish: boolean;
             invited_by_name: string;
             /** Format: date-time */
@@ -9507,7 +9509,7 @@ export interface operations {
                     term_id?: string;
                     /**
                      * Format: uuid
-                     * @description With action set_author: an active user who may edit entries.
+                     * @description With action set_author: an active user who may edit entries. For each entry the caller needs the right that they would gain by it.
                      */
                     author_id?: string;
                 };
