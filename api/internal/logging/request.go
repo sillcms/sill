@@ -27,20 +27,21 @@ func Path(path string) string {
 	return path
 }
 
-// entersPreview reports whether path names something below /preview/ on its way,
-// also when later dot segments leave it again.
+// entersPreview reports whether anything follows a first segment "preview" in
+// path, also after ".." segments. The site counts empty segments when it
+// resolves "..", and redirects to a path with its slashes joined, so what a
+// ".." takes back cannot be told from the path alone.
 func entersPreview(path string) bool {
-	depth, inPreview := 0, false
+	depth, preview := 0, false
 	for segment := range strings.SplitSeq(path, "/") {
 		switch {
 		case segment == "" || segment == ".":
 		case segment == "..":
 			depth = max(depth-1, 0)
-		case depth == 0:
-			depth, inPreview = 1, segment == "preview"
-		case inPreview:
+		case preview:
 			return true
 		default:
+			preview = depth == 0 && segment == "preview"
 			depth++
 		}
 	}

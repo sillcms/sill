@@ -373,18 +373,26 @@ func (s *Store) lockedTermTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Term
 // and each later page it has to redirects.DeletedTermTarget; manageRedirects is
 // as for Update.
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, manageRedirects bool) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
-			return err
-		}
-		if err := lockTaggedEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
-			return err
-		}
-		term, err := s.lockedTermTx(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		return s.deleteTx(ctx, tx, []Term{term}, manageRedirects)
+	return retryTaggedLate(func() error {
+		return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+				return err
+			}
+			if err := lockTaggedEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
+				return err
+			}
+			if err := lockWithChildrenTx(ctx, tx, []uuid.UUID{id}); err != nil {
+				return err
+			}
+			if err := lockLateEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
+				return err
+			}
+			term, err := s.lockedTermTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			return s.deleteTx(ctx, tx, []Term{term}, manageRedirects)
+		})
 	})
 }
 

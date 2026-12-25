@@ -3,6 +3,7 @@ package terms
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -42,6 +43,15 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 	if id == intoID {
 		return MergeResult{}, ValidationError{Msg: "a term cannot be merged into itself", Field: "into_id"}
 	}
+	var result MergeResult
+	err := retryTaggedLate(func() (err error) {
+		result, err = s.merge(ctx, id, intoID, manageRedirects)
+		return err
+	})
+	return result, err
+}
+
+func (s *Store) merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects bool) (MergeResult, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (MergeResult, error) {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return MergeResult{}, err
@@ -56,6 +66,9 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 				OR translation_group IN (SELECT translation_group FROM terms WHERE id = ANY($1)))
 			ORDER BY id FOR UPDATE`, []uuid.UUID{id, intoID}, s.TaxonomyKeys(), id))
 		if err != nil {
+			return MergeResult{}, err
+		}
+		if err := lockLateEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
 			return MergeResult{}, err
 		}
 		var merged, kept *Term
@@ -155,8 +168,42 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 // working draft. Removing a term changes them, so they come before the terms, in
 // the order db.InTx gives.
 func lockTaggedEntriesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
-	_, err := tx.Exec(ctx, `SELECT 1 FROM entries WHERE id IN (SELECT entry_id FROM entry_terms WHERE term_id = ANY($1)
-		UNION SELECT entry_id FROM entry_draft_terms WHERE term_id = ANY($1)) ORDER BY id FOR NO KEY UPDATE`, ids)
+	_, err := tx.Exec(ctx, taggedEntriesSQL, ids)
+	return err
+}
+
+const taggedEntriesSQL = `SELECT 1 FROM entries WHERE id IN (SELECT entry_id FROM entry_terms WHERE term_id = ANY($1)
+	UNION SELECT entry_id FROM entry_draft_terms WHERE term_id = ANY($1)) ORDER BY id FOR NO KEY UPDATE`
+
+var errTaggedLate = errors.New("another write holds an entry that just got the term")
+
+// lockLateEntriesTx locks the entries that got one of ids after
+// lockTaggedEntriesTx read them. The caller holds those terms, so no entry can
+// get one from here on. The write that holds such an entry may next wait for a
+// lock the caller has, so this does not wait for it and returns errTaggedLate.
+func lockLateEntriesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
+	_, err := tx.Exec(ctx, taggedEntriesSQL+` NOWAIT`, ids)
+	if db.IsLockTimeout(err) {
+		return errTaggedLate
+	}
+	return err
+}
+
+// retryTaggedLate runs write, a whole transaction, again while it ends with
+// errTaggedLate. The next run waits for that entry before it locks the terms.
+// Nothing a write does outlives its rolled back transaction.
+func retryTaggedLate(write func() error) error {
+	for try := 1; ; try++ {
+		if err := write(); try == 5 || !errors.Is(err, errTaggedLate) {
+			return err
+		}
+	}
+}
+
+// lockWithChildrenTx locks ids and their child terms, which deleting them
+// changes, so that a delete holds no redirects while it waits for a child.
+func lockWithChildrenTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM terms WHERE id = ANY($1) OR parent_id = ANY($1) ORDER BY id FOR UPDATE`, ids)
 	return err
 }
 
