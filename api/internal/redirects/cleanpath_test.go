@@ -70,7 +70,9 @@ func TestFollowIncludesTheRedirectToTheCleanPath(t *testing.T) {
 func TestPagePath(t *testing.T) {
 	for want, spellings := range map[string][]string{
 		"/":                  {"/", "/.", "/..", "/%2e%2E", "/a/..", "/%0A"},
-		"/about/":            {"/%61bout/", "/%61%62%6F%75%74/", "/./about/", "/x/../about/", "/../about/", "/about/.", "/about/x/..", "/about%09/", "/a%0db%0Aout/", "/x/.%09./about/"},
+		"/about/":            {"/%61bout/", "/%61%62%6F%75%74/", "/./about/", "/x/../about/", "/../about/", "/about/.", "/about/x/..", "/about%09/", "/a%0db%0Aout/", "/x/.%09./about/", "/%FF/../about%09/"},
+		"/x/b/":              {"/x/%09./../b/", "/x/%2e%09/%2e%2E/b/"},
+		"/50%/":              {"/x/../50%/"},
 		"/Az09-._~":          {"/%41%7a%30%39%2D%2e%5F%7e"},
 		"/%D7%A9/":           {"/ש/", "/%d7%a9/", "/%d7\xa9/", "/%D7%A9%09/"},
 		"/what%3F/":          {"/what%3f/", "/wh%61t%3F/"},
@@ -147,6 +149,9 @@ func TestLookupIgnoresHowCharactersAreEncoded(t *testing.T) {
 		{"pattern in letters", []Redirect{{SourcePath: "/שלום/:slug/", Target: "/new/:slug/", Status: 301}}, encoded + "a/", "/new/a/"},
 		{"both sources", []Redirect{{SourcePath: encoded, Target: "/first/", Status: 301}, {SourcePath: letters, Target: "/second/", Status: 301}}, encoded, "/first/"},
 		{"both sources, other order", []Redirect{{SourcePath: letters, Target: "/second/", Status: 301}, {SourcePath: encoded, Target: "/first/", Status: 301}}, encoded, "/first/"},
+		{"an editor's source over an import's", []Redirect{{SourcePath: encoded, Target: "/import/", Status: 301, OnlyWhenMissing: true}, {SourcePath: letters, Target: "/editor/", Status: 301}}, encoded, "/editor/"},
+		{"an editor's source over an import's, other order", []Redirect{{SourcePath: letters, Target: "/editor/", Status: 301}, {SourcePath: encoded, Target: "/import/", Status: 301, OnlyWhenMissing: true}}, encoded, "/editor/"},
+		{"both patterns", []Redirect{{SourcePath: "/%d7%a9/*", Target: "/second/", Status: 301}, {SourcePath: "/%D7%A9/*", Target: "/first/", Status: 301}}, "/%D7%A9/a/", "/first/"},
 		{"target is the source in escapes", []Redirect{{SourcePath: letters, Target: encoded, Status: 301}}, encoded, ""},
 		{"escaped question mark", []Redirect{{SourcePath: "/what?", Target: "/new/", Status: 301}}, "/what%3F", ""},
 		{"escaped tab", []Redirect{{SourcePath: "/a%09/", Target: "/new/", Status: 301}}, "/a/", ""},
@@ -158,5 +163,41 @@ func TestLookupIgnoresHowCharactersAreEncoded(t *testing.T) {
 	err := checkLoop([]Redirect{{SourcePath: "/b/", Target: encoded, Status: 301}}, [16]byte{}, Input{SourcePath: letters, Target: "/b/", Status: 301})
 	if _, ok := errors.AsType[ValidationError](err); !ok {
 		t.Errorf("a loop through another spelling: err = %v, want a ValidationError", err)
+	}
+}
+
+// The front door looks a rule up for the path as it was sent and then for its
+// page, so a target can lead back through either.
+func TestSaveRefusesALoopThroughAnySpelling(t *testing.T) {
+	stored := func(source, target string) []Redirect {
+		return []Redirect{{ID: [16]byte{1}, SourcePath: source, Target: target, Status: 301}}
+	}
+	for _, tc := range []struct {
+		source, target string
+		list           []Redirect
+		loops          bool
+	}{
+		{"/self/", "/self%09/", nil, true},
+		{"/self/", "/%0Aself%0d/?a=1", nil, true},
+		{"/self/", "/x/../self/", nil, true},
+		{"/self/", "/x/.%09./self/", nil, true},
+		{"/typo%09/", "/x/../typo%09/", nil, true},
+		{"/old/*", "/old%09/:splat", nil, true},
+		{"/a/", "/b%09/", stored("/b/", "/a/"), true},
+		{"/a/", "/x/../b/", stored("/b/", "/a/"), true},
+		{"/b/", "/a/", stored("/a/", "/b%09/"), true},
+		{"/a/b/", "/a/%09/b/", nil, true},
+		{"/typo%09/", "/typo/", nil, false},
+		{"/typo%09/", "/new/", stored("/new/", "/typo/"), false},
+		{"/self/", "/self%2C/", nil, false},
+	} {
+		in := Input{SourcePath: tc.source, Target: tc.target, Status: 301}
+		err := in.validate()
+		if err == nil {
+			err = checkLoop(tc.list, [16]byte{}, in)
+		}
+		if v, ok := errors.AsType[ValidationError](err); ok != tc.loops || ok && v.Field != "target" {
+			t.Errorf("save %s to %s beside %v: err = %v, want refused %v", tc.source, tc.target, tc.list, err, tc.loops)
+		}
 	}
 }

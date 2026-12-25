@@ -222,9 +222,12 @@ func NewTable(list []Redirect) *Table {
 		case p.isPattern():
 			t.patterns = append(t.patterns, tableRule{pattern: p, redirect: r})
 		default:
-			// Two sources can spell one path, such as one in Hebrew letters and one
-			// with their escapes. The one written as browsers send it wins.
-			if _, taken := t.exact[p.source]; !taken || r.SourcePath == p.source {
+			// Two stored sources can spell one path, such as one in Hebrew letters and
+			// one with their escapes. An editor's rule wins over an import's, then the
+			// source written as browsers send it.
+			old, taken := t.exact[p.source]
+			if !taken || old.OnlyWhenMissing && !r.OnlyWhenMissing ||
+				old.OnlyWhenMissing == r.OnlyWhenMissing && r.SourcePath == p.source {
 				t.exact[p.source] = r
 			}
 		}
@@ -237,7 +240,10 @@ func NewTable(list []Redirect) *Table {
 		if a.splat != b.splat {
 			return !a.splat
 		}
-		return a.source < b.source
+		if a.source != b.source {
+			return a.source < b.source
+		}
+		return t.patterns[i].redirect.SourcePath == a.source && t.patterns[j].redirect.SourcePath != b.source
 	})
 	return t
 }
@@ -276,6 +282,23 @@ func (t *Table) Lookup(path string) (Redirect, string, bool) {
 	return r, target, true
 }
 
+// lookupPaths returns the two paths the front door looks up the rules with for
+// a request to path: the path as Fiber reads it, then its page.
+func lookupPaths(path string) [2]string {
+	sent, _ := encodePath(path)
+	return [2]string{resolveDotSegments(sent), PagePath(path)}
+}
+
+// lookupRequest is Lookup for a visitor's request to path.
+func (t *Table) lookupRequest(path string) (Redirect, string, bool) {
+	for _, p := range lookupPaths(path) {
+		if r, target, ok := t.Lookup(p); ok {
+			return r, target, true
+		}
+	}
+	return Redirect{}, "", false
+}
+
 // Hop is one redirect followed from Path. Slash marks the site's own
 // redirect, to the clean path or to add a trailing slash; its Rule is empty.
 type Hop struct {
@@ -289,24 +312,28 @@ type Hop struct {
 // starts with a slash, that the front door files a page under. Paths share it
 // only when the renderer reads them as the same address: an escaped letter,
 // digit, "-", ".", "_" or "~" stands for itself, other escapes have capital
-// digits, a byte that a URL path cannot hold is escaped, escaped tabs and line
-// breaks are left out, and "." and ".." segments are resolved.
+// digits, a byte that a URL path cannot hold is escaped, "." and ".." segments
+// are resolved, and escaped tabs and line breaks are left out.
+//
+// Fiber resolves dot segments before the front door sees a path, so PagePath
+// does that first too: a path has the same page as it was sent and as Fiber
+// reads it. Leaving out a tab can uncover another dot segment, which is resolved
+// as well.
 //
 // An escaped reserved character keeps its escape, so "/what%3F/" and "/a%2Cb/"
 // are pages of their own. Extra slashes stay, for CleanPath. A path with a
-// malformed escape is returned as it is.
+// malformed escape keeps every escape as it is.
 func PagePath(path string) string {
 	page, ok := encodePath(path)
-	if !ok {
-		return path
+	page = resolveDotSegments(page)
+	if !ok || !strings.Contains(page, "%0") {
+		return page
 	}
-	if strings.Contains(page, "%0") {
-		// The renderer decodes no part of a path that is not UTF-8.
-		if text, err := url.PathUnescape(page); err == nil && utf8.ValidString(text) {
-			page = escapedBreaks.Replace(page)
-		}
+	// The renderer decodes no part of a path that is not UTF-8.
+	if text, err := url.PathUnescape(page); err != nil || !utf8.ValidString(text) {
+		return page
 	}
-	return resolveDotSegments(page)
+	return resolveDotSegments(escapedBreaks.Replace(page))
 }
 
 // escapedBreaks removes what a browser-style URL parser, the renderer's
@@ -314,6 +341,8 @@ func PagePath(path string) string {
 // so no replacement can join two others.
 var escapedBreaks = strings.NewReplacer("%09", "", "%0A", "", "%0D", "")
 
+// resolveDotSegments resolves "." and ".." segments as Fiber does, which leaves
+// one slash, not two, of "//.".
 func resolveDotSegments(path string) string {
 	if !strings.Contains(path, "/.") {
 		return path
@@ -329,7 +358,7 @@ func resolveDotSegments(path string) string {
 			kept = append(kept, seg)
 			continue
 		}
-		if i == len(segments)-1 {
+		if i == len(segments)-1 && (len(kept) == 0 || kept[len(kept)-1] != "") {
 			kept = append(kept, "")
 		}
 	}
@@ -476,16 +505,16 @@ func (t *Table) follow(path string, hasPage func(path string) bool) ([]Hop, bool
 	hops := []Hop{}
 	seen := map[string]bool{}
 	visit := func(path string) (again bool) {
-		path, _ = encodePath(path)
-		again = seen[path]
-		seen[path] = true
+		sent := lookupPaths(path)[0]
+		again = seen[sent]
+		seen[sent] = true
 		return again
 	}
 	visit(path)
 	for len(hops) < maxHops {
-		r, target, ok := t.Lookup(path)
+		r, target, ok := t.lookupRequest(path)
 		if !ok || r.OnlyWhenMissing && hasPage(path) {
-			next, slash := slashRedirect(path)
+			next, slash := slashRedirect(PagePath(path))
 			if !slash {
 				return hops, false
 			}

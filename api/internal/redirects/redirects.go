@@ -341,14 +341,12 @@ func (s *Store) CreateExactTx(ctx context.Context, tx pgx.Tx, in Input) (Redirec
 	if err != nil {
 		return Redirect{}, false, err
 	}
-	existing, err := scan(tx.QueryRow(ctx, selectRedirects+` WHERE r.source_path = $1`, in.SourcePath))
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return Redirect{}, false, err
-	}
-	if err == nil {
-		if existing.Target == in.Target && existing.Status == in.Status {
-			return existing, false, nil
+	for _, r := range list {
+		if sameSource(r.SourcePath, in.SourcePath) && r.Target == in.Target && r.Status == in.Status {
+			return r, false, nil
 		}
+	}
+	if sourceTaken(list, uuid.Nil, in.SourcePath) {
 		return Redirect{}, false, ErrConflict
 	}
 	if patternCovers(list, in.SourcePath) {
@@ -371,6 +369,20 @@ func (s *Store) CreateExactTx(ctx context.Context, tx pgx.Tx, in Input) (Redirec
 	}
 	created, err := scan(tx.QueryRow(ctx, selectRedirects+` WHERE r.id = $1`, id))
 	return created, true, err
+}
+
+// sameSource reports whether two sources differ at most in how their characters
+// are encoded, so that they match the same paths.
+func sameSource(a, b string) bool {
+	a, _ = encodePath(a)
+	b, _ = encodePath(b)
+	return a == b
+}
+
+// sourceTaken reports whether a rule in list other than id has source, which the
+// unique index on source_path sees only when both are spelled alike.
+func sourceTaken(list []Redirect, id uuid.UUID, source string) bool {
+	return slices.ContainsFunc(list, func(r Redirect) bool { return r.ID != id && sameSource(r.SourcePath, source) })
 }
 
 func patternCovers(list []Redirect, path string) bool {
@@ -418,6 +430,9 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, summary string
 		savedID, err := write(tx)
 		if err != nil {
 			return Saved{}, mapErr(err)
+		}
+		if sourceTaken(list, savedID, in.SourcePath) {
+			return Saved{}, ErrConflict
 		}
 		r, err := scan(tx.QueryRow(ctx, selectRedirects+` WHERE r.id = $1`, savedID))
 		if err != nil {
@@ -671,19 +686,23 @@ func targetMatchedBySource(p sourcePattern, target string) bool {
 	if !local {
 		return false
 	}
-	targetPath, _ = encodePath(targetPath)
-	_, matched := p.match(targetPath)
-	return matched
+	for _, path := range lookupPaths(targetPath) {
+		if _, matched := p.match(path); matched {
+			return true
+		}
+	}
+	return false
 }
 
-// TargetMatchesPath reports whether target is the same site path as path,
-// ignoring how characters are encoded, and a query or fragment because the front
-// door matches only the path.
+// TargetMatchesPath reports whether a visitor sent to target is back at the rule
+// for path, because the front door looks target up as path. It ignores how
+// characters are encoded, and a query or fragment because the front door matches
+// only the path.
 func TargetMatchesPath(target, path string) bool {
 	targetPath, local := localTargetPath(target)
-	targetPath, _ = encodePath(targetPath)
 	path, _ = encodePath(path)
-	return local && targetPath == path
+	paths := lookupPaths(targetPath)
+	return local && slices.Contains(paths[:], path)
 }
 
 func localTargetPath(target string) (string, bool) {

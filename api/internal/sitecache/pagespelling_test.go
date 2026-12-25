@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/valyala/fasthttp"
 
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
@@ -240,6 +242,133 @@ func TestTheNotFoundLogHasOneRowForEverySpelling(t *testing.T) {
 	}
 	if got := strings.Join(notFound.paths, " "); got != "/gone/ "+hebrewRow {
 		t.Errorf("paths logged by beacons = %q, want /gone/ and %s once each", got, hebrewRow)
+	}
+}
+
+// lookupRecorder has no rules and keeps the last path it was asked for.
+type lookupRecorder struct{ last string }
+
+func (l *lookupRecorder) GetBySourcePath(_ context.Context, path string) (redirects.Redirect, error) {
+	l.last = path
+	return redirects.Redirect{}, redirects.ErrNotFound
+}
+
+// A purge and a beacon name a path that Fiber has not read, so PagePath has to
+// come to the page the front door comes to after Fiber's own reading.
+func TestFrontDoorPurgeAndBeaconReadAPathTheSameWay(t *testing.T) {
+	for raw, page := range map[string]string{
+		"/x/%09./../b/":            "/x/b/",
+		"/x/%2e%0A/%2E./b/":        "/x/b/",
+		"/%FF/../about%09/":        "/about/",
+		"/%ff/%2e%2e/a%0Dbout/":    "/about/",
+		"/%FF/about%09/":           "/%FF/about%09/",
+		"/x/.%09./about/":          "/about/",
+		"/%09./%09../x/../about/":  "/about/",
+		"/a/%0d../../%d7%a9%09/./": "/a/%D7%A9/",
+		"/x/../50%/":               "/50%/",
+		"/a//.":                    "/a/",
+	} {
+		origin := &readingOrigin{}
+		cache := NewMemoryStore(1 << 20)
+		live, _ := newTestDoor(t, origin, cache, nil)
+		rawRequest(t, live, http.MethodGet, raw, nil)
+		if _, stored := cache.entries[page]; !stored || len(cache.entries) != 1 {
+			t.Errorf("GET %s stored %d copies, want one at %s", raw, len(cache.entries), page)
+		}
+		// settings.Store.PurgePaths writes this tag.
+		if err := cache.PurgeTags(t.Context(), []string{deploy.PathTag(redirects.CleanPath(redirects.PagePath(raw)))}); err != nil {
+			t.Fatal(err)
+		}
+		rawRequest(t, live, http.MethodGet, page, nil)
+		if got := origin.renders.Load(); got != 2 {
+			t.Errorf("renders of %s after a purge of %s = %d, want 2", page, raw, got)
+		}
+
+		// A door logs a path once a minute, so each gets one request.
+		missing, visited := newTestDoor(t, liveSite(), nil, nil)
+		rawRequest(t, missing, http.MethodGet, raw, nil)
+		missing, reported := newTestDoor(t, liveSite(), nil, nil)
+		postBeacon(t, missing, `{"path":"`+raw+`"}`, nil)
+		if got := append(visited.paths, reported.paths...); !slices.Equal(got, []string{page, page}) {
+			t.Errorf("paths logged for %s by a visit and a beacon = %q, want %s from each", raw, got, page)
+		}
+	}
+
+	rules := &lookupRecorder{}
+	app, err := NewApp(Config{Origin: "http://127.0.0.1:1", Cache: NewMemoryStore(1 << 20), Redirects: rules, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := app.Handler()
+	parts := []string{"/", ".", "..", "%2e", "%09", "%0a", "a", "%FF", "%d7%a9"}
+	var visit func(path string, depth int)
+	visit = func(path string, depth int) {
+		if depth > 0 {
+			for _, part := range parts {
+				visit(path+part, depth-1)
+			}
+			return
+		}
+		// The front door looks up the rules of a POST and answers 405 without a render.
+		var req fasthttp.RequestCtx
+		req.Request.Header.SetMethod(http.MethodPost)
+		req.Request.SetRequestURI("http://site.example" + path)
+		handler(&req)
+		if got := redirects.PagePath(path); got != rules.last {
+			t.Fatalf("PagePath(%q) = %q, want %q as in the front door", path, got, rules.last)
+		}
+	}
+	visit("/", 5)
+}
+
+// The loop check on save has to walk the chain that a visitor walks.
+func TestTheLoopCheckFollowsWhatVisitorsGet(t *testing.T) {
+	site := httptest.NewServer(&readingOrigin{})
+	t.Cleanup(site.Close)
+	for _, tc := range []struct {
+		rules []string
+		loop  bool
+	}{
+		{[]string{"/a/ /b%09/", "/b/ /a/"}, true},
+		{[]string{"/a/ /x/../b/", "/b/ /a/"}, true},
+		{[]string{"/a/ /b/c/", "/b/c/ /b/%09/c/"}, true},
+		{[]string{"/a/ /a%09/"}, false},
+		{[]string{"/a/ /b%09/", "/b%09/ /b/"}, false},
+		{[]string{"/a/ /b%09/", "/b%09/ /c/", "/c/ /b/"}, false},
+	} {
+		var list []redirects.Redirect
+		for _, rule := range tc.rules {
+			source, target, _ := strings.Cut(rule, " ")
+			list = append(list, redirects.Redirect{SourcePath: source, Target: target, Status: http.StatusFound})
+		}
+		rules, err := NewRedirectCache(t.Context(), &fakeRedirectTable{items: list})
+		if err != nil {
+			t.Fatal(err)
+		}
+		app, err := NewApp(Config{Origin: site.URL, Cache: NewMemoryStore(1 << 20), Redirects: rules, Timeout: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		visited, at := []string{}, "/a/"
+		for len(visited) < 10 {
+			_, header, _ := rawRequest(t, app, http.MethodGet, at, nil)
+			if at = header.Get("Location"); at == "" {
+				break
+			}
+			visited = append(visited, at)
+		}
+		if loops := len(visited) == 10; loops != tc.loop {
+			t.Errorf("%v: a visitor to /a/ goes to %v, want a loop %v", tc.rules, visited, tc.loop)
+		}
+		hops, loop := redirects.NewTable(list).Follow("/a/")
+		if loop != tc.loop {
+			t.Errorf("%v: Follow(/a/) = %+v loop %v, want %v", tc.rules, hops, loop, tc.loop)
+		}
+		for i, hop := range hops {
+			if i >= len(visited) || visited[i] != hop.Target {
+				t.Errorf("%v: Follow(/a/) hop %d = %q, want the visitor's %v", tc.rules, i, hop.Target, visited)
+			}
+		}
 	}
 }
 
