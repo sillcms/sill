@@ -114,7 +114,9 @@ func senderRefused(step string, reply *textproto.Error, from, to string) bool {
 		return false
 	}
 	// The recipient was accepted, so a domain by itself is the sender's.
-	if afterRcpt && domainWords.MatchString(reply.Msg) && !clientWords.MatchString(reply.Msg) && names(reply.Msg, from[strings.LastIndexByte(from, '@')+1:]) {
+	domain := strings.ToLower(from[strings.LastIndexByte(from, '@')+1:])
+	rest := strings.ReplaceAll(strings.ToLower(reply.Msg), domain, "")
+	if afterRcpt && domainWords.MatchString(reply.Msg) && !clientWords.MatchString(rest) && names(reply.Msg, domain) {
 		return true
 	}
 	if otherWords.MatchString(reply.Msg) {

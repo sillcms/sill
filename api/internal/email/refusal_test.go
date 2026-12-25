@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"net"
+	"net/textproto"
 	"strings"
 	"testing"
 	"time"
@@ -126,5 +127,16 @@ func TestSendTellsARefusedSenderFromOtherRefusals(t *testing.T) {
 				t.Errorf("error = %q, want %q", err, tc.err)
 			}
 		})
+	}
+}
+
+func TestARefusedDomainCanHaveAClientWordInItsName(t *testing.T) {
+	for _, msg := range []string{"5.7.1 Domain host.example.com is not verified", "5.7.1 Domain Host.Example.com is not verified"} {
+		if !senderRefused(stepDataEnd, &textproto.Error{Code: 550, Msg: msg}, "news@host.example.com", "ana@example.org") {
+			t.Errorf("%q does not count as a refused sender", msg)
+		}
+	}
+	if senderRefused(stepDataEnd, &textproto.Error{Code: 550, Msg: "5.7.1 Client host [host.example.com] not verified"}, "news@host.example.com", "ana@example.org") {
+		t.Error("an unverified client counts as a refused sender")
 	}
 }
