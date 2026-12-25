@@ -5,7 +5,9 @@
 export function safeHref(href: string): string | null {
   const value = href.trim();
   if (/[\\\x00-\x1f\x7f]/.test(value)) return null;
-  return /^(https?:\/\/|mailto:|tel:|\/(?!\/))/i.test(value) ? value : null;
+  // The site refuses an address with a space, and people type phone numbers with them.
+  if (/^tel:/i.test(value)) return value.replace(/\s/g, '');
+  return /^(https?:\/\/|mailto:|\/(?!\/))/i.test(value) ? value : null;
 }
 
 type Def = { _key?: unknown; _type?: unknown; href?: unknown };

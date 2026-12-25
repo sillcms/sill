@@ -68,6 +68,7 @@ func TestConvertKeepsSafeLinks(t *testing.T) {
 		{"https", `<!-- wp:paragraph --><p><a href="https://example.com/a">x</a></p><!-- /wp:paragraph -->`, `"href":"https://example.com/a"`},
 		{"site path", `<!-- wp:paragraph --><p><a href="/about/">x</a></p><!-- /wp:paragraph -->`, `"href":"/about/"`},
 		{"mailto", `<!-- wp:paragraph --><p><a href="mailto:ann@example.com">x</a></p><!-- /wp:paragraph -->`, `"href":"mailto:ann@example.com"`},
+		{"tel", `<!-- wp:paragraph --><p><a href="tel:+15550100">x</a></p><!-- /wp:paragraph -->`, `"href":"tel:+15550100"`},
 		{"classic image linked to its file", `<p><a href="https://old.example/a.jpg"><img src="https://old.example/a-300x200.jpg" alt=""></a></p>`, `"_type":"image"`},
 		{"gallery linked to media files", `<!-- wp:gallery {"linkTo":"media"} --><figure class="wp-block-gallery"><!-- wp:image {"id":1,"linkDestination":"media"} --><figure class="wp-block-image"><a href="https://old.example/a"><img src="https://old.example/a.jpg" alt="" class="wp-image-1"/></a></figure><!-- /wp:image --></figure><!-- /wp:gallery -->`, `"_type":"gallery"`},
 		{"image linked to its attachment page by ID", `<p><a href="https://old.example/?attachment_id=4"><img class="wp-image-4" src="https://old.example/a.jpg" alt=""></a></p>`, `"_type":"image"`},

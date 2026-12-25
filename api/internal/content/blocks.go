@@ -521,13 +521,16 @@ func importedHTMLBlockV1(b map[string]any) *blockProblem {
 
 // ValidLinkHref reports whether href may be served as a link target: a site
 // path or an absolute http(s) URL, as redirects.ValidTarget allows, or a
-// mailto: address. These are the targets the public renderers link to; any
-// other scheme (javascript:, data:, vbscript:) is refused.
+// mailto: or tel: address. These are the targets the public renderers link to;
+// any other scheme (javascript:, data:, vbscript:) is refused.
 func ValidLinkHref(href string) bool {
 	if redirects.ValidTarget(href) {
 		return true
 	}
 	addr, ok := cutPrefixFold(href, "mailto:")
+	if !ok {
+		addr, ok = cutPrefixFold(href, "tel:")
+	}
 	return ok && addr != "" && !strings.ContainsFunc(href, isSpaceOrControl) && !strings.Contains(href, `\`)
 }
 
