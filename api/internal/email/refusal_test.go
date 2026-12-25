@@ -88,6 +88,8 @@ func TestSendTellsARefusedSenderFromOtherRefusals(t *testing.T) {
 		{"recipient that takes no mail from the sender", "RCPT", "550 5.7.1 Recipient does not accept mail from news@example.com", to, false, "smtp rcpt: 550 5.7.1"},
 		{"blocked client that names an address", "RCPT", "554 5.7.1 Mail from address 192.0.2.1 blocked", to, false, "smtp rcpt: 554 5.7.1"},
 		{"blocked client that names the sender", "RCPT", "554 5.7.1 Client host blocked, sender news@example.com", to, false, "smtp rcpt: 554 5.7.1"},
+		{"unverified client that has the domain's name", ".", "550 5.7.1 Client host [example.com] not verified", to, false, "smtp data end: 550 5.7.1"},
+		{"unverified greeting that has the domain's name", "DATA", "550 5.7.1 HELO example.com is unverified", to, false, "smtp data: 550 5.7.1"},
 		{"blocked content that names the domain", ".", "554 5.7.1 Blocked by policy of example.com", to, false, "smtp data end: 554 5.7.1"},
 		{"blocked content that names the sender", ".", "554 5.7.1 Message from news@example.com looks like spam", to, false, "smtp data end: 554 5.7.1"},
 		{"content by status code", ".", "554 5.6.0 Bad message from news@example.com", to, false, "smtp data end: 554 5.6.0"},

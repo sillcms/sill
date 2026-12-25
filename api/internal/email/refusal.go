@@ -70,6 +70,8 @@ var (
 	senderWords    = regexp.MustCompile(`(?i)\b(?:sender|from) (?:address|domain|identity)\b`)
 	domainWords    = regexp.MustCompile(`(?i)\b(?:not |un)verified\b|\bnot allowed to send\b|\bdmarc\b`)
 	recipientWords = regexp.MustCompile(`(?i)\b(?:recipient|mailbox|user unknown|unknown user|no such user)\b`)
+	// clientWords are about the server that connects, which can have the domain's name.
+	clientWords = regexp.MustCompile(`(?i)\b(?:client|host|helo|ehlo)\b`)
 	// otherWords are about the sign-in, the client or the content.
 	otherWords = regexp.MustCompile(`(?i)\b(?:auth|(?:un)?authenticat\w*|authorization|log(?:ged)?[ -]?in|password|credentials?|client|host|helo|ehlo|tls|connection|relay\w*|ip|\d{1,3}(?:\.\d{1,3}){3}|content|spam|virus|malware|phishing)\b`)
 )
@@ -112,7 +114,7 @@ func senderRefused(step string, reply *textproto.Error, from, to string) bool {
 		return false
 	}
 	// The recipient was accepted, so a domain by itself is the sender's.
-	if afterRcpt && domainWords.MatchString(reply.Msg) && names(reply.Msg, from[strings.LastIndexByte(from, '@')+1:]) {
+	if afterRcpt && domainWords.MatchString(reply.Msg) && !clientWords.MatchString(reply.Msg) && names(reply.Msg, from[strings.LastIndexByte(from, '@')+1:]) {
 		return true
 	}
 	if otherWords.MatchString(reply.Msg) {
