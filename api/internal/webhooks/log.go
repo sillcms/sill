@@ -50,12 +50,13 @@ const (
 	LogPerEndpoint = 5000
 )
 
-// A test without a result ends as failed at the first cleanup after its job is
-// over or testLifetime old: its attempt was cut off, its result could not be
-// saved, or no server ran.
+// A pending delivery ends as failed at the first cleanup after its job is over:
+// the last attempt was cut off, or its result could not be saved. A test also
+// ends when its job is testLifetime old, such as when no server ran.
 const (
 	testLifetime = 3 * time.Minute
 	testLost     = "webhook: the test has no result; send another one"
+	eventLost    = "webhook: the last attempt has no result; send it again"
 )
 
 // Delivery is one row of the log. StatusCode, Error and DurationMS describe the
@@ -163,9 +164,9 @@ func (s *Store) Retry(ctx context.Context, id int64) (Delivery, error) {
 			return Delivery{}, err
 		}
 		args := DeliverArgs{DeliveryID: id}
-		err = tx.QueryRow(ctx, `UPDATE webhook_deliveries SET status = 'pending'
-			WHERE id = $1 AND status NOT IN ('pending', 'waiting') RETURNING endpoint_id, event, payload`, id).
-			Scan(&args.EndpointID, &args.Event, &args.Payload)
+		err = tx.QueryRow(ctx, `UPDATE webhook_deliveries SET status = 'pending', resent = event <> $2
+			WHERE id = $1 AND status NOT IN ('pending', 'waiting') RETURNING endpoint_id, event, payload, resent`, id, EventTest).
+			Scan(&args.EndpointID, &args.Event, &args.Payload, &args.Resent)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Delivery{}, errNotRetryable
 		}
@@ -181,7 +182,6 @@ func (s *Store) Retry(ctx context.Context, id int64) (Delivery, error) {
 		if err := checkRoom(ctx, tx, args.EndpointID, args.Event); err != nil {
 			return Delivery{}, err
 		}
-		args.Resent = args.Event != EventTest
 		if err := insertJobs(ctx, tx, s.jobs, []DeliverArgs{args}); err != nil {
 			return Delivery{}, err
 		}
@@ -212,7 +212,7 @@ func deletePlannedJob(ctx context.Context, tx pgx.Tx, delivery int64) error {
 // KEY UPDATE, so two callers can't both take the last place.
 func checkRoom(ctx context.Context, tx pgx.Tx, endpoint uuid.UUID, event string) error {
 	var tests, resends int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE d.event = $2), count(*) FILTER (WHERE j.args @> '{"resent": true}')
+	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE d.event = $2), count(*) FILTER (WHERE d.resent)
 		FROM river_job j JOIN webhook_deliveries d ON d.id = (j.args->>'delivery_id')::bigint
 		WHERE j.kind = 'webhook_delivery' AND j.finalized_at IS NULL AND j.args @> jsonb_build_object('endpoint_id', $1::uuid)
 			AND d.status = 'pending'`, endpoint, EventTest).Scan(&tests, &resends); err != nil {
@@ -277,8 +277,8 @@ func (CleanupArgs) InsertOpts() river.InsertOpts {
 	}
 }
 
-// CleanupWorker keeps the log bounded, ends tests without a result and forgets
-// replaced secrets that no longer sign.
+// CleanupWorker keeps the log bounded, ends deliveries that will get no result
+// and forgets replaced secrets that no longer sign.
 type CleanupWorker struct {
 	river.WorkerDefaults[CleanupArgs]
 	pool *pgxpool.Pool
@@ -295,11 +295,16 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) err
 // cleanUp keeps pending deliveries past perEndpoint, since a large import queues
 // more than the log keeps.
 func cleanUp(ctx context.Context, pool *pgxpool.Pool, retention time.Duration, perEndpoint int) error {
-	if _, err := pool.Exec(ctx, `UPDATE webhook_deliveries d SET status = 'failed', error = $2
-		WHERE event = $1 AND status = 'pending' AND NOT EXISTS (SELECT 1 FROM river_job
-			WHERE kind = 'webhook_delivery' AND finalized_at IS NULL AND created_at > now() - make_interval(secs => $3)
-				AND args @> jsonb_build_object('delivery_id', d.id))`, EventTest, testLost, testLifetime.Seconds()); err != nil {
-		return fmt.Errorf("end webhook tests without a result: %w", err)
+	// A delivery can be dropped and sent again while this runs. The check of xmin
+	// then leaves its row, since the new job is not visible to this statement.
+	if _, err := pool.Exec(ctx, `WITH lost AS (
+			SELECT id, xmin AS version FROM webhook_deliveries d WHERE status = 'pending' AND NOT EXISTS (SELECT 1 FROM river_job
+				WHERE kind = 'webhook_delivery' AND finalized_at IS NULL AND (args->>'delivery_id')::bigint = d.id
+					AND (d.event <> $1 OR created_at > now() - make_interval(secs => $2))))
+		UPDATE webhook_deliveries d SET status = 'failed', error = CASE WHEN d.event = $1 THEN $3 ELSE $4 END
+		FROM lost WHERE d.id = lost.id AND d.xmin = lost.version`,
+		EventTest, testLifetime.Seconds(), testLost, eventLost); err != nil {
+		return fmt.Errorf("end webhook deliveries without a result: %w", err)
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM webhook_deliveries WHERE created_at < now() - make_interval(secs => $1)`,
 		retention.Seconds()); err != nil {

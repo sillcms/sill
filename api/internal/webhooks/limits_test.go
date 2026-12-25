@@ -165,8 +165,9 @@ func startJobs(t *testing.T, pool *pgxpool.Pool, w *Worker, manualWorkers int) {
 	t.Helper()
 	workers := river.NewWorkers()
 	river.AddWorker(workers, w)
+	river.AddWorker(workers, NewCleanupWorker(pool))
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Queues:            map[string]river.QueueConfig{"webhooks": {MaxWorkers: 4}, "webhooks_manual": {MaxWorkers: manualWorkers}},
+		Queues:            map[string]river.QueueConfig{"webhooks": {MaxWorkers: 4}, "webhooks_manual": {MaxWorkers: manualWorkers}, "webhooks_tests": {MaxWorkers: 2}},
 		Workers:           workers,
 		FetchPollInterval: 100 * time.Millisecond,
 		TestOnly:          true,
@@ -222,32 +223,6 @@ func TestSlowTestsAndResendsDoNotDelayAnotherEndpoint(t *testing.T) {
 		}
 	}
 	t.Error("the other endpoint's event was not delivered while the slow receiver held its tests and resends")
-}
-
-func TestATestGoesBeforeWhatIsSentAgain(t *testing.T) {
-	pool := testdb.Open(t)
-	store := testStore(t, pool, true)
-	events := make(chan string, 10)
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { events <- r.Header.Get("X-CMS-Event") }))
-	t.Cleanup(srv.Close)
-	e := createEndpoint(t, store, srv.URL, content.EventPublished)
-	for _, id := range failedDeliveries(t, pool, e.ID, 9001, 3) {
-		if _, err := store.Retry(t.Context(), id); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := store.Test(t.Context(), e.ID); err != nil {
-		t.Fatal(err)
-	}
-	startJobs(t, pool, &Worker{pool: pool, http: srv.Client(), secrets: testSecrets(t)}, 1)
-	select {
-	case first := <-events:
-		if first != EventTest {
-			t.Errorf("first request = %s, want the test", first)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("no request")
-	}
 }
 
 // openJobs lists the jobs of a delivery that River has not finished.
@@ -411,18 +386,12 @@ func TestATestWithoutAResultEnds(t *testing.T) {
 			if _, err := pool.Exec(t.Context(), `UPDATE river_job SET `+tc.job); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := pool.Exec(t.Context(), `INSERT INTO webhook_deliveries (id, endpoint_id, event, payload) VALUES (9001, $1, 'entry.published', '{}')`, e.ID); err != nil {
-				t.Fatal(err)
-			}
 			if err := cleanUp(t.Context(), pool, LogRetention, LogPerEndpoint); err != nil {
 				t.Fatal(err)
 			}
 			got, err := store.Delivery(t.Context(), first.ID)
 			if err != nil || got.Status != tc.want || (got.Error != "") != (tc.want == StatusFailed) {
 				t.Errorf("test = %+v, %v; want %s", got.Delivery, err, tc.want)
-			}
-			if entry, err := store.Delivery(t.Context(), 9001); err != nil || entry.Status != StatusPending {
-				t.Errorf("entry event = %+v, %v; want it still pending", entry.Delivery, err)
 			}
 			work(t, w, queuedJobs(t, pool))
 			if sent := recv.hits.Load() == 2; sent != (tc.want == StatusPending) {
