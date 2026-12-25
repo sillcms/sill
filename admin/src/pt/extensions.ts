@@ -8,7 +8,7 @@ import { PtListNumbers } from './list-numbers';
 // HTML attributes, and not copied to the new block when Enter splits one.
 const stored = (defaultValue: unknown = null) => ({ default: defaultValue, rendered: false, keepOnSplit: false });
 
-const TAGS: Record<string, string> = { h2: 'h2', h3: 'h3', h4: 'h4', blockquote: 'blockquote' };
+const TAGS = new Set(['h2', 'h3', 'h4', 'blockquote']);
 
 // Paragraphs, headings, quotes and list items are one node type, as they are
 // one block type in Portable Text: list items stay flat with a level, so the
@@ -56,7 +56,7 @@ const PtText = Node.create({
         0,
       ];
     }
-    return [TAGS[style ?? ''] ?? 'p', HTMLAttributes, 0];
+    return [style !== null && TAGS.has(style) ? style : 'p', HTMLAttributes, 0];
   },
 });
 
