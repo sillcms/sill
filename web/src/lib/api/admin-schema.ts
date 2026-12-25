@@ -615,7 +615,7 @@ export interface paths {
         };
         /**
          * Download an entry as Markdown
-         * @description Needs entries:read and access to the entry. The file is <slug>.md: YAML front matter with title, slug, lang, type, excerpt, seo (title and description), fields and admin_only_fields, then the body. An entry with a working draft is exported with the draft's content. A block Markdown has no form for is an HTML comment with the block's JSON, which an import reads back unchanged. At most 60 a minute per user.
+         * @description Needs entries:read and access to the entry. The file is <slug>.md: YAML front matter with title, slug, lang, type, excerpt, seo (title and description), fields and admin_only_fields, then the body. An entry with a working draft is exported with the draft's content. A block Markdown has no form for is an HTML comment with the block's JSON, which an import reads back unchanged. At most 60 a minute per user. 409 while another export of the same user, of one entry or a zip, is still running.
          */
         get: operations["exportEntryMarkdown"];
         put?: never;
@@ -637,7 +637,7 @@ export interface paths {
         put?: never;
         /**
          * Download several entries as Markdown files in a zip
-         * @description Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the entries together are over 32 MiB before compression. At most 6 a minute per user. 409 while another zip of the same user is still being built.
+         * @description Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the entries together are over 32 MiB before compression. At most 6 a minute per user. 409 while another export of the same user, of one entry or a zip, is still running.
          */
         post: operations["exportEntriesMarkdown"];
         delete?: never;
@@ -657,7 +657,7 @@ export interface paths {
         put?: never;
         /**
          * Create a draft from a Markdown file
-         * @description Needs entries:create. Creates a draft owned by the caller from a UTF-8 Markdown file with the front matter of GET /entries/{id}/export. Only title is required: without them, type is post, lang the default language and slug comes from the title. A taken slug becomes <slug>-copy, <slug>-copy-2 and so on. The body and the custom fields pass the checks of POST /entries. Counts toward the save rate limit.
+         * @description Needs entries:create. Creates a draft owned by the caller from a UTF-8 Markdown file with the front matter of GET /entries/{id}/export. Only title is required: without them, type is post, lang the default language and slug comes from the title. A taken slug becomes <slug>-copy, <slug>-copy-2 and so on. The body and the custom fields pass the checks of POST /entries. Counts toward the save rate limit. 409 while another import of the same user is still running.
          */
         post: operations["importEntryMarkdown"];
         delete?: never;
@@ -1787,7 +1787,7 @@ export interface paths {
         };
         /**
          * Page cache hit rate, this period against the one before
-         * @description Counts the page requests that the page cache answered (`hits`) and those that had to be rendered (`misses`), summed over every server process and kept across restarts. A period is whole hours, the running one included. Counts are written once a minute. Requests that are never cached, such as files, redirects and pages that are not found, are left out, and so are pages a CDN in front of the site answers itself. Send `hours` or `days`, not both. Requires entries:read. Without integrations:read, `hits` and `misses` are left out and `hit_rate` is rounded to whole percents, and null for a period with fewer than 100 page requests.
+         * @description Counts the page requests that the page cache answered (`hits`) and those that had to be rendered (`misses`), summed over every server process and kept across restarts. A period is whole hours, the running one included. Counts are written once a minute. Requests that are never cached, such as files, redirects and pages that are not found, are left out, and so are pages a CDN in front of the site answers itself. Send `hours` or `days`, not both. Requires entries:read. Without integrations:read, `hits` and `misses` are left out and `hit_rate` is null.
          */
         get: operations["getCacheStats"];
         put?: never;
@@ -7224,7 +7224,7 @@ export interface components {
             hits?: number;
             /** @description Only for callers with integrations:read */
             misses?: number;
-            /** @description Hits divided by hits and misses, 0 to 1, or null when there were none. Without integrations:read it is rounded to whole percents, and null below 100 requests. */
+            /** @description Hits divided by hits and misses, 0 to 1, or null when there were none. Always null without integrations:read. */
             hit_rate: number | null;
         };
         CacheStatus: {
