@@ -344,6 +344,8 @@ const (
 	keyInvite            = "invite"
 	keyEmailChange       = "email_change"
 	keyEmailChangeNotice = "email_change_notice"
+	keyTwoFactorReminder = "two_factor_reminder"
+	keyTwoFactorReset    = "two_factor_reset"
 	// keySignedIn is the sign-in alert that ignores a person's own choices. It
 	// shares its event with the alert about failed sign-ins alone.
 	keySignedIn = "sign_in.after_failures"
@@ -364,6 +366,8 @@ func (s *Store) catalog(now time.Time) []catalogEntry {
 		{keyInvite, "Invitation", "The link to join the admin.", message(account.Invite)},
 		{keyEmailChange, "Confirm a new address", "The link that confirms a new sign-in address. It goes to the new address.", message(account.EmailChange)},
 		{keyEmailChangeNotice, "Address about to change", "Tells the old address that someone asked to change it.", message(account.EmailChangeNotice)},
+		{keyTwoFactorReminder, "Two-step reminder", "Asks someone to set up two-step verification, sent by an administrator from the users list.", message(account.TwoFactorReminder)},
+		{keyTwoFactorReset, "Two-step verification reset", "Tells someone that an administrator removed their authenticator app and passkeys.", message(account.TwoFactorReset)},
 		{notifications.EventSignInAlert, "Failed sign-ins", "Tells someone about several failed sign-ins in a row on their account, unless they turned their own email off.", events.FailedSignIns},
 		{keySignedIn, "Sign-in after failed tries", "Tells someone that a sign-in worked after several failed ones, also when they turned their own email off.", events.SignedInAfterFailures},
 		{notifications.EventTokenExpiring, "API token expires soon", "Reminds the owner of an API token a week before it expires.", events.TokenExpiring},
@@ -494,10 +498,12 @@ type Failure struct {
 // drops a job a week after its last attempt.
 func (s *Store) Failures(ctx context.Context, limit, offset int) ([]Failure, error) {
 	kinds := map[string]string{
-		auth.PasswordResetMailArgs{}.Kind(): keyPasswordReset,
-		auth.InviteMailArgs{}.Kind():        keyInvite,
-		auth.EmailChangeMailArgs{}.Kind():   keyEmailChange,
-		notifications.MailArgs{}.Kind():     "notification",
+		auth.PasswordResetMailArgs{}.Kind():     keyPasswordReset,
+		auth.InviteMailArgs{}.Kind():            keyInvite,
+		auth.EmailChangeMailArgs{}.Kind():       keyEmailChange,
+		auth.TwoFactorReminderMailArgs{}.Kind(): keyTwoFactorReminder,
+		auth.TwoFactorResetMailArgs{}.Kind():    keyTwoFactorReset,
+		notifications.MailArgs{}.Kind():         "notification",
 	}
 	jobKinds := make([]string, 0, len(kinds))
 	for k := range kinds {

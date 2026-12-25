@@ -11633,7 +11633,7 @@
       "get": {
         "operationId": "listUsers",
         "summary": "List users",
-        "description": "Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status is ignored.",
+        "description": "Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status and second_step are ignored.",
         "tags": [
           "users"
         ],
@@ -11665,6 +11665,17 @@
               ]
             },
             "description": "Directory only; omit for both"
+          },
+          {
+            "name": "second_step",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "missing"
+              ]
+            },
+            "description": "Directory only: just the users without an authenticator app or passkey. A scoped or OAuth token with users:manage gets 403"
           },
           {
             "$ref": "#/components/parameters/Limit"
@@ -12127,8 +12138,8 @@
     "/api/v1/admin/users/{id}/two-factor": {
       "delete": {
         "operationId": "resetUserTwoFactor",
-        "summary": "Reset a user's two-step verification that no server key opens",
-        "description": "Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. The user's sessions signed in with a code or a recovery code, or with no recorded method, end, except the caller's. A scoped token answers 403. A caller resetting their own enrollment needs a browser session (an API token answers 403) and must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.",
+        "summary": "Reset a user's two-step verification",
+        "description": "For someone who lost their device. Removes the authenticator, its recovery codes and the passkeys, ends all the user's sessions and queues an email to them when email delivery is configured. Their password, API tokens and connected apps stay. They sign in with their password and, when their role requires it, set up two-step verification again. Needs a browser session (an API or OAuth token answers 403) and the caller's own account password: a wrong one answers 401 and repeated wrong passwords answer 429. 404 when the user has no second step. A caller can reset their own two-step verification only while no server key opens its secret, and gets 409 otherwise; their passkeys and the calling session then stay.",
         "tags": [
           "users"
         ],
@@ -12137,7 +12148,7 @@
             "$ref": "#/components/parameters/Id"
           }
         ],
-        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; required when the caller resets their own enrollment"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password"], "properties": {"password": {"type": "string", "description": "Current account password of the caller"}}}}}},
         "responses": {
           "204": {
             "description": "Two-step verification was reset"
@@ -12199,6 +12210,64 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "Email delivery is not configured; nothing was queued",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}/two-factor-reminder": {
+      "post": {
+        "operationId": "sendUserTwoFactorReminder",
+        "summary": "Email the user a reminder to set up two-step verification",
+        "description": "The email holds the user's deadline when their role has one and a link to their account security page. One user gets at most one reminder in 24 hours: a second one answers 429 with Retry-After and sends nothing. 404 when two-step verification is off on the server. A scoped or OAuth token gets 403.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The email is queued"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "description": "The user is deactivated or already has a second step",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -17002,7 +17071,7 @@
     "/api/v1/admin/security/two-factor-policy": {
       "get": {
         "operationId": "getTwoFactorPolicy",
-        "summary": "Read the roles required to use two-step verification",
+        "summary": "Read the two-step rules and how many people have a second step",
         "tags": ["security"],
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorPolicy"}}}}}},
@@ -17013,8 +17082,8 @@
       },
       "put": {
         "operationId": "putTwoFactorPolicy",
-        "summary": "Replace the roles required to use two-step verification",
-        "description": "Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.",
+        "summary": "Replace the two-step rules",
+        "description": "A role that stays on the list keeps the time it was first required, so saving does not start anybody's deadline again; taking a role off and adding it again does. Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.",
         "tags": ["security"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TwoFactorPolicyInput"}}}},
         "responses": {
@@ -22615,6 +22684,10 @@
                 "format": "date-time",
                 "description": "Latest admin session activity or successful sign-in"
               },
+              "has_second_step": {
+                "type": "boolean",
+                "description": "Whether the user has set up an authenticator app or a passkey. Left out for a scoped or OAuth token"
+              },
               "two_factor_unreadable": {
                 "type": "boolean",
                 "description": "No configured server key opens the user's two-step verification secret, so their codes fail until an administrator resets it"
@@ -22752,6 +22825,11 @@
                   "null"
                 ],
                 "description": "Whole days since the password was set; null unless password_change_due is true"
+              },
+              "two_factor_deadline": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When sign-in starts to ask the caller to set up two-step verification. Present only while that is still to come and the caller has no authenticator app or passkey; always absent for scoped tokens."
               },
               "session_expires_at": {
                 "type": "string",
@@ -25062,9 +25140,38 @@
       },
       "TwoFactorPolicy": {
         "type": "object",
-        "required": ["required_roles", "updated_at"],
+        "required": ["required_roles", "grace_days", "people", "updated_at"],
         "properties": {
           "required_roles": {"type": "array", "items": {"type": "string", "enum": ["administrator", "editor", "author", "contributor"]}},
+          "grace_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 90,
+            "description": "Days a person may still sign in without a second step, counted from when their role was first required or from when they got the role, whichever is later. 0 asks at the next sign-in."
+          },
+          "people": {
+            "type": "array",
+            "description": "Every role with its active users, by whether they have an authenticator app or a passkey. Empty for a scoped or OAuth token.",
+            "items": {
+              "type": "object",
+              "required": [
+                "role",
+                "with_second_step",
+                "without_second_step"
+              ],
+              "properties": {
+                "role": {
+                  "$ref": "#/components/schemas/Role"
+                },
+                "with_second_step": {
+                  "type": "integer"
+                },
+                "without_second_step": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "updated_at": {"type": "string", "format": "date-time"}
         }
       },
@@ -25072,7 +25179,13 @@
         "type": "object",
         "required": ["required_roles"],
         "properties": {
-          "required_roles": {"type": "array", "items": {"type": "string", "enum": ["administrator", "editor", "author", "contributor"]}}
+          "required_roles": {"type": "array", "items": {"type": "string", "enum": ["administrator", "editor", "author", "contributor"]}},
+          "grace_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 90,
+            "description": "Stays as it is when left out"
+          }
         }
       },
       "Notification": {

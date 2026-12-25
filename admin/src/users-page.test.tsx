@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import './test-dom';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -10,6 +10,8 @@ import { createRoot } from 'react-dom/client';
 import type { Profile } from './api';
 import { impersonationsQuery } from './impersonation';
 import { sessionQuery } from './api';
+import { createQueryClient } from './query-client';
+import { toastManager } from './toast';
 import { type DirectoryUser, directoryQuery, type Invite, inviteKeys, invitesQuery, pendingInvitesQuery } from './users';
 import { Route as UsersRoute } from './routes/_app/users';
 
@@ -123,7 +125,7 @@ test('a filtered Invites tab with no rows names that filter', async () => {
   expect(html).not.toContain('No invites yet.');
 });
 
-function person(id: string, name: string, unreadable: boolean): DirectoryUser {
+function person(id: string, name: string, unreadable: boolean, secondStep = unreadable): DirectoryUser {
   return {
     id,
     email: `${name.toLowerCase()}@example.org`,
@@ -134,6 +136,7 @@ function person(id: string, name: string, unreadable: boolean): DirectoryUser {
     can_publish: true,
     deactivated_at: null,
     last_active_at: null,
+    has_second_step: secondStep,
     two_factor_unreadable: unreadable,
   };
 }
@@ -218,7 +221,7 @@ test('your own row offers only the two-step reset, which says what the next sign
     expect(actions()).toContain('Delete user…');
     await act(async () => menuItem('Reset two-step verification…')?.click());
     await settle(() => document.querySelector('[role="alertdialog"]') !== null, "another person's reset confirmation");
-    expect(document.querySelector('[role="alertdialog"] input[type="password"]')).toBeNull();
+    expect(document.querySelector('[role="alertdialog"] input[type="password"]')).not.toBeNull();
     await act(async () => button('Cancel')?.click());
     await settle(() => document.querySelector('[role="alertdialog"]') === null, "another person's reset confirmation to close");
 
@@ -264,6 +267,128 @@ test('your own row offers only the two-step reset, which says what the next sign
     await act(async () => mounted.unmount());
     host.remove();
     client.clear();
+  }
+});
+
+// Opens /users for an administrator and answers its writes with respond.
+async function mountPeople(search: string, people: DirectoryUser[], respond: (body: string) => Response | Promise<Response>) {
+  const client = createQueryClient();
+  client.setQueryData(sessionQuery.queryKey, profile('administrator'));
+  const calls: string[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input).replace('/api/v1/admin', '');
+      const method = init?.method ?? 'GET';
+      const body = init && typeof init.body === 'string' ? init.body : '';
+      calls.push(`${method} ${url}`);
+      if (method !== 'GET') return respond(body);
+      if (url.startsWith('/users?')) return Response.json({ data: people, total: people.length });
+      if (url.startsWith('/invites')) return Response.json({ data: [], total: 0, counts: { people: people.length, invites: 0 } });
+      return Response.json({ data: { enabled: true, required: false, recovery_codes_remaining: 10 } });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const component = UsersRoute.options.component;
+  if (!component) throw new Error('the users route has no component');
+  const root = createRootRoute();
+  const app = createRoute({ getParentRoute: () => root, id: '_app' });
+  const page = createRoute({ getParentRoute: () => app, path: '/users', validateSearch: UsersRoute.options.validateSearch, component });
+  const router = createRouter({
+    routeTree: root.addChildren([app.addChildren([page])]),
+    history: createMemoryHistory({ initialEntries: [`/users?${search}`] }),
+    origin: 'http://admin.test',
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const mounted = createRoot(host);
+  await act(async () => {
+    mounted.render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+  });
+  await act(async () => router.load());
+  const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  return {
+    calls,
+    openMenu: async (name: string) => {
+      await settle(() => document.querySelector(`button[aria-label="Actions for ${name}"]`) !== null, `the row of ${name}`);
+      await act(async () => document.querySelector<HTMLElement>(`button[aria-label="Actions for ${name}"]`)?.click());
+      await settle(() => items().length > 0, `the menu of ${name}`);
+      return items().map((item) => item.textContent);
+    },
+    choose: (text: string) => act(async () => items().find((item) => item.textContent === text)?.click()),
+    close: async () => {
+      await act(async () => mounted.unmount());
+      host.remove();
+      client.clear();
+    },
+  };
+}
+
+test('someone without a second step can be reminded, and someone with one can be reset', async () => {
+  let reminders = 0;
+  const toasts = spyOn(toastManager, 'add');
+  const page = await mountPeople('secondStep=missing&role=editor', [person('u2', 'Bea', false), person('u3', 'Cid', false, true)], () => {
+    reminders += 1;
+    return reminders === 1 ? new Response(null, { status: 202 }) : Response.json({ detail: 'too soon' }, { status: 429 });
+  });
+  try {
+    const bea = await page.openMenu('Bea');
+    expect(page.calls.filter((c) => c.startsWith('GET /users?'))).toEqual(['GET /users?limit=50&offset=0&role=editor&second_step=missing']);
+    expect(bea).toContain('Send two-step reminder');
+    expect(bea).not.toContain('Reset two-step verification…');
+    await page.choose('Send two-step reminder');
+    await settle(() => page.calls.includes('POST /users/u2/two-factor-reminder'), 'the reminder');
+    await settle(() => document.querySelector('[role="menuitem"]') === null, 'the menu to close');
+    expect(document.querySelector<HTMLButtonElement>('button[aria-label="Actions for Bea"]')?.disabled).toBe(false);
+    await page.openMenu('Bea');
+    await page.choose('Send two-step reminder');
+    const shown = () => toasts.mock.calls.map(([toast]) => toast.description);
+    await settle(() => shown().length > 1, 'the answer to the second reminder');
+    expect(shown()).toEqual(['A reminder to bea@example.org is queued.', 'This person already got a reminder in the last 24 hours.']);
+    await settle(() => document.querySelector('[role="menuitem"]') === null, 'the menu to close again');
+    const cid = await page.openMenu('Cid');
+    expect(cid).toContain('Reset two-step verification…');
+    expect(cid).not.toContain('Send two-step reminder');
+  } finally {
+    toasts.mockRestore();
+    await page.close();
+  }
+});
+
+test("resetting someone's second step needs your password, and the button keeps the focus while it runs", async () => {
+  const answer = Promise.withResolvers<void>();
+  const bodies: string[] = [];
+  const page = await mountPeople('', [person('u3', 'Cid', false, true)], async (body) => {
+    bodies.push(body);
+    await answer.promise;
+    return new Response(null, { status: 204 });
+  });
+  const dialog = () => document.querySelector('[role="alertdialog"]');
+  const reset = () => [...document.querySelectorAll('button')].find((b) => b.getAttribute('form') === 'reset-two-factor');
+  try {
+    await page.openMenu('Cid');
+    await page.choose('Reset two-step verification…');
+    await settle(() => dialog() !== null, 'the confirmation');
+    expect(dialog()?.textContent).toContain('Their authenticator app, recovery codes and passkeys are removed, and they are signed out everywhere.');
+    const password = dialog()?.querySelector<HTMLInputElement>('input[type="password"]');
+    if (!password) throw new Error('the reset confirmation asks for no password');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(password, 'correct horse');
+      password.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => reset()?.click());
+    await settle(() => reset()?.getAttribute('aria-disabled') === 'true', 'the reset to run');
+    expect(reset()?.disabled).toBe(false);
+    await act(async () => reset()?.click());
+    expect(bodies).toEqual(['{"password":"correct horse"}']);
+    answer.resolve();
+    await settle(() => dialog() === null, 'the confirmation to close');
+  } finally {
+    answer.resolve();
+    await page.close();
   }
 });
 

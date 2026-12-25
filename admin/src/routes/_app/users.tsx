@@ -4,8 +4,8 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import { MoreHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { z } from 'zod';
-import { securityErrorText } from '../../account-security';
-import { sessionQuery } from '../../api';
+import { securityErrorText, twoFactorStatusQuery } from '../../account-security';
+import { ApiError, errorText, sessionQuery } from '../../api';
 import { formatDate, formatDateTime } from '../../format';
 import { canViewAs, IMPERSONATIONS_PAGE_SIZE, impersonationsQuery } from '../../impersonation';
 import { InviteButton, invitedBy, InvitesTable } from '../../invites-ui';
@@ -39,6 +39,7 @@ import {
   resetTwoFactor,
   roleChangeSummary,
   sendPasswordReset,
+  sendTwoFactorReminder,
   setUserRole,
   updateUser,
   userKeys,
@@ -54,6 +55,7 @@ export const Route = createFileRoute('/_app/users')({
     q: z.string().max(200).optional().catch(undefined),
     role: z.enum(['administrator', 'editor', 'author', 'contributor']).optional().catch(undefined),
     status: z.enum(['active', 'deactivated']).optional().catch(undefined),
+    secondStep: z.enum(['missing']).optional().catch(undefined),
     inviteStatus: z.enum(['pending', 'expired', 'used', 'revoked']).optional().catch(undefined),
   }),
   loaderDeps: ({ search }) => search,
@@ -61,7 +63,7 @@ export const Route = createFileRoute('/_app/users')({
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
     if (!me || !can(me, 'users:manage')) return;
     if (deps.tab === 'people') {
-      void context.queryClient.query(directoryQuery(deps.page, { q: deps.q, role: deps.role, status: deps.status })).catch(noop);
+      void context.queryClient.query(directoryQuery(deps.page, { q: deps.q, role: deps.role, status: deps.status, secondStep: deps.secondStep })).catch(noop);
       void context.queryClient.query(pendingInvitesQuery).catch(noop);
     }
     if (deps.tab === 'invites') void context.queryClient.query(invitesQuery(deps.page, deps.inviteStatus)).catch(noop);
@@ -76,18 +78,20 @@ const ROLE_OPTIONS = ROLE_NAMES.map((r) => ({ value: r, label: ROLES[r].label })
 
 function UsersPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
-  const { tab, page, q, role, status, inviteStatus } = Route.useSearch();
+  const { tab, page, q, role, status, secondStep, inviteStatus } = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
   const allowed = can(me, 'users:manage');
   const { data: directory, isPending, isError, isPlaceholderData, refetch } = useQuery({
-    ...directoryQuery(page, { q, role, status }),
+    ...directoryQuery(page, { q, role, status, secondStep }),
     placeholderData: keepPreviousData,
     enabled: allowed && tab === 'people',
   });
   const data = directory?.data;
   // The filtered response carries the tab counts, so People never reads the unfiltered invite list.
   const pendingQuery = useQuery({ ...pendingInvitesQuery, enabled: allowed && tab === 'people' });
+  const twoFactor = useQuery({ ...twoFactorStatusQuery, enabled: allowed && tab === 'people' });
+  const twoFactorOff = twoFactor.error instanceof ApiError && twoFactor.error.status === 404;
   const invites = useQuery({
     ...invitesQuery(tab === 'invites' ? page : 1, inviteStatus),
     placeholderData: keepInvitesWithinStatus(inviteStatus),
@@ -121,7 +125,7 @@ function UsersPage() {
   };
   // gcTime 0 and reset() keep the password out of the mutation cache.
   const userAction = useMutation({
-    mutationFn: async ({ kind, user, password }: { kind: UserActionKind; user: DirectoryUser; password?: string }) => {
+    mutationFn: async ({ kind, user, password }: { kind: UserActionKind; user: DirectoryUser; password: string }) => {
       if (kind === 'deactivate') await deactivateUser(user.id);
       else if (kind === 'reactivate') await reactivateUser(user.id);
       else if (kind === 'unpublish') await updateUser(user.id, { can_publish: false });
@@ -140,11 +144,11 @@ function UsersPage() {
       refresh();
     },
     onError: (err, action) => {
-      if (action.kind === 'reset-two-factor' && action.user.id === me.id) setProofError(securityErrorText(err));
+      if (action.kind === 'reset-two-factor') setProofError(securityErrorText(err));
     },
     onSettled: (_result, err, action) => {
       userAction.reset();
-      if (err && action.kind === 'reset-two-factor' && action.user.id === me.id) return;
+      if (err && action.kind === 'reset-two-factor') return;
       closeConfirm();
     },
   });
@@ -160,6 +164,14 @@ function UsersPage() {
     onSuccess: (_r, user) => showToast(`A password reset email to ${user.email} is queued.`),
     meta: { errorMessage: 'Could not send the password reset email.' },
   });
+  const reminder = useMutation({
+    mutationFn: (user: DirectoryUser) => sendTwoFactorReminder(user.id),
+    onSuccess: (_r, user) => showToast(`A reminder to ${user.email} is queued.`),
+    meta: {
+      errorMessage: (err) =>
+        err instanceof ApiError && err.status === 429 ? 'This person already got a reminder in the last 24 hours.' : errorText(err),
+    },
+  });
 
   if (!allowed) {
     return (
@@ -173,9 +185,9 @@ function UsersPage() {
   }
 
   const rows = data ?? [];
-  const selfTwoFactorReset = confirm?.kind === 'reset-two-factor' && confirm.user.id === me.id;
+  const needsPassword = confirm?.kind === 'reset-two-factor';
   const runConfirmedAction = () => {
-    if (confirm) userAction.mutate({ ...confirm, ...(selfTwoFactorReset && { password: proofPassword }) });
+    if (confirm && !userAction.isPending) userAction.mutate({ ...confirm, password: proofPassword });
   };
   const activeCounts = tab === 'people' ? pendingQuery.data?.counts : invites.data?.counts;
   const inactiveCounts = tab === 'people' ? invites.data?.counts : pendingQuery.data?.counts;
@@ -222,6 +234,16 @@ function UsersPage() {
               ]}
               value={status ?? ''}
               onValueChange={(value) => void navigate({ search: (prev) => ({ ...prev, status: value === 'active' || value === 'deactivated' ? value : undefined, page: 1 }) })}
+            />
+            <Select
+              hideLabel
+              label="Filter by second step"
+              options={[
+                { value: '', label: 'With or without a second step' },
+                { value: 'missing', label: 'Without a second step' },
+              ]}
+              value={secondStep ?? ''}
+              onValueChange={(value) => void navigate({ search: (prev) => ({ ...prev, secondStep: value === 'missing' ? value : undefined, page: 1 }) })}
             />
           </Toolbar>
           {page === 1 && pendingTotal > pendingInvites.length && (
@@ -330,7 +352,7 @@ function UsersPage() {
                               </IconButton>
                             }
                           >
-                            {user.two_factor_unreadable && (
+                            {(user.two_factor_unreadable || (user.has_second_step && user.id !== me.id)) && (
                               <MenuItem
                                 onClick={() => {
                                   setProofPassword('');
@@ -352,6 +374,9 @@ function UsersPage() {
                                   )
                                 )}
                                 {!user.deactivated_at && <MenuItem onClick={() => resetLink.mutate(user)}>Send password reset</MenuItem>}
+                                {!user.deactivated_at && !user.has_second_step && !twoFactorOff && (
+                                  <MenuItem disabled={reminder.isPending} onClick={() => reminder.mutate(user)}>Send two-step reminder</MenuItem>
+                                )}
                                 {user.deactivated_at ? (
                                   <MenuItem onClick={() => setConfirm({ kind: 'reactivate', user })}>Reactivate…</MenuItem>
                                 ) : (
@@ -368,7 +393,7 @@ function UsersPage() {
                 </tbody>
               </Table>
               {!isPending && rows.length === 0 && pendingInvites.length === 0 && (
-                <EmptyState title={q || role || status ? 'Nobody matches this filter.' : 'No users on this page.'} />
+                <EmptyState title={q || role || status || secondStep ? 'Nobody matches this filter.' : 'No users on this page.'} />
               )}
             </div>
           )}
@@ -516,7 +541,7 @@ function UsersPage() {
                 : confirm?.kind === 'reset-two-factor' && confirm.user.id === me.id
                   ? 'Your authenticator app and recovery codes are removed, so your next sign-in needs only your password. If your role requires two-step verification, you must set it up again before you get in.'
                   : confirm?.kind === 'reset-two-factor'
-                    ? 'Their authenticator app and recovery codes are removed, so their next sign-in needs only their password. If their role requires two-step verification, they must set it up again before they get in. Check with them first.'
+                    ? 'Their authenticator app, recovery codes and passkeys are removed, and they are signed out everywhere. Their password stays. If their role requires two-step verification, sign-in asks them to set it up again. They get an email about it when email is on. Make sure first that the request is really theirs.'
                 : 'This removes the user. Their entries stay but lose the author link. This cannot be undone.'
         }
         footer={
@@ -525,9 +550,9 @@ function UsersPage() {
             <Button
               variant={confirm?.kind === 'reactivate' ? 'primary' : 'danger'}
               busy={userAction.isPending}
-              type={selfTwoFactorReset ? 'submit' : 'button'}
-              form={selfTwoFactorReset ? 'reset-own-two-factor' : undefined}
-              onClick={selfTwoFactorReset ? undefined : runConfirmedAction}
+              type={needsPassword ? 'submit' : 'button'}
+              form={needsPassword ? 'reset-two-factor' : undefined}
+              onClick={needsPassword ? undefined : runConfirmedAction}
             >
               {userAction.isPending ? 'Working…'
                 : confirm?.kind === 'deactivate' ? 'Deactivate'
@@ -539,15 +564,15 @@ function UsersPage() {
           </>
         }
       >
-        {selfTwoFactorReset && confirm && (
+        {needsPassword && (
           <form
-            id="reset-own-two-factor"
+            id="reset-two-factor"
             onSubmit={(event) => {
               event.preventDefault();
               runConfirmedAction();
             }}
           >
-            <Field label="Password" error={proofError}>
+            <Field label="Your password" error={proofError}>
               <Input
                 type="password"
                 autoComplete="current-password"

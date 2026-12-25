@@ -1,6 +1,6 @@
 ---
 id: account-security
-sources: [admin/src/routes/_app/account/security.tsx, admin/src/account-security.ts, admin/src/shell/Shell.tsx, api/internal/httpapi/twofactor.go, api/internal/httpapi/passkeys.go, api/internal/settings/setup.go]
+sources: [admin/src/routes/_app/account/security.tsx, admin/src/account-security.ts, admin/src/two-factor-policy-card.tsx, admin/src/shell/Shell.tsx, admin/src/shell/TwoStepBanner.tsx, api/internal/httpapi/twofactor.go, api/internal/httpapi/passkeys.go, api/internal/settings/setup.go]
 last-verified: 5bbd55de 2026-12-14
 ---
 # Account security
@@ -16,6 +16,7 @@ A signed-in user turns an authenticator app on, signs in with it or a recovery c
 - `recovery-regenerate` replaces recovery codes after proof with a current authenticator code, shows the new set once, and returns the count to ten.
 - `passkey-manage` adds a passkey, names it `Laptop`, renames it `Work laptop`, removes it, and keeps each answer after a reload.
 - `totp-required` hides `Turn off` when the user's role is in the required-two-step policy.
+- `two-step-deadline` shows a banner on every screen, with the date and a link to `/account/security`, while the days to set up a second step run.
 - `setup-two-step-link` reports the setup-checklist `two_step` item done with `"link":"/account/security"`.
 
 ## How to get to it (user POV)
@@ -38,6 +39,7 @@ Preconditions:
 - **Add and rename a passkey.** `vs drive passkey-register --name Laptop` waits until `Laptop` is listed. `vs drive click --role button --name "Rename Laptop"`; `vs drive fill --role textbox --name "Name" --value "Work laptop"`; `vs drive click --role button --name "Rename"`. `vs drive open /account/security` still lists `Work laptop`, and `vs drive api GET /api/v1/admin/security/passkeys --as author --out account-security/passkeys-renamed.json` agrees.
 - **Remove the passkey.** `vs drive click --role button --name "Remove Work laptop"`; `vs drive fill --role textbox --name "Password" --value verify-sill-password`; `vs drive click --role button --name "Continue"`. `No passkeys yet.` is present after `vs drive open /account/security`, and the passkeys API returns an empty list.
 - **Required role.** `vs drive api PUT /api/v1/admin/security/two-factor-policy --as admin --body '{"required_roles":["author"]}'`; `vs drive open /account/security`. The status includes `Required by your role` and `vs drive expect --role button --name "Turn off" --absent` passes.
+- **Time to set it up.** `vs drive open /security --as admin`; `vs drive fill --role spinbutton --name "Days to set it up" --value 14`; `vs drive click --role switch --name Editor`; `vs drive click --role button --name Save --nth 1`. `Two-step verification rules saved.` is present. `vs drive open / --as editor` shows the region `Two-step verification` with a date in 14 days and the link `Set it up`.
 
 ## Gotchas
 

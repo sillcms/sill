@@ -1,0 +1,33 @@
+/* Scrolls away with the page, so the text can wrap and the sticky top bar
+   needs no offset. */
+.shell-two-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-12);
+  padding: var(--sp-8) var(--sp-20);
+  padding-left: max(var(--sp-20), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--sp-20), env(safe-area-inset-right, 0px));
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-bottom: 1px solid var(--warn-bd);
+}
+
+.shell-two-step a {
+  color: inherit;
+  font-weight: 600;
+}
+
+@media (max-width: 767px) {
+  .shell-two-step {
+    padding-inline: var(--sp-12);
+  }
+}
+
+@media (pointer: coarse) {
+  .shell-two-step a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}

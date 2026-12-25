@@ -29,7 +29,7 @@ DELETE /api/v1/admin/terms/:id none=401 administrator=passed author=403 contribu
 DELETE /api/v1/admin/tokens/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/users/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
-DELETE /api/v1/admin/users/:id/two-factor none=401 administrator=passed author=403 contributor=403 editor=403
+DELETE /api/v1/admin/users/:id/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
 DELETE /api/v1/admin/webhooks/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/webhooks/:id/previous-secret none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/agent-readiness none=401 administrator=passed author=403 contributor=403 editor=403
@@ -256,6 +256,7 @@ POST /api/v1/admin/users/:id/deactivate none=401 administrator=passed author=403
 POST /api/v1/admin/users/:id/impersonate none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/users/:id/password-reset none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/users/:id/reactivate none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/users/:id/two-factor-reminder none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/webhooks/:id/disable none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/webhooks/:id/enable none=401 administrator=passed author=403 contributor=403 editor=403
