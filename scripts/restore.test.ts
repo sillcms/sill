@@ -139,13 +139,13 @@ fi
   chmodSync(join(bin, "psql"), 0o755);
   chmodSync(join(bin, "pg_restore"), 0o755);
 
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` };
+  const env: Record<string, string | undefined> = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` };
   delete env.DATABASE_URL;
   env.RESTORE_DATABASE_URL = "postgres://cms:cms@example.com:5432/target?sslmode=disable";
   return { dir, state, log, dump, env, psql: join(bin, "psql") };
 }
 
-function runRestore(options: { heartbeats?: string; flags?: string[] } = {}) {
+function runRestore(options: { heartbeats?: string; flags?: readonly string[] } = {}) {
   const fixture = makeRestoreFixture(options);
   const result = spawnSync("bash", [script, "--force", ...(options.flags ?? []), fixture.dump], { encoding: "utf8", env: fixture.env });
   return {

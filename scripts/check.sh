@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The repo's done check: Go format, vet, lint on changed lines and tests (one package at a time), web type checks (.ts and .astro) and tests, admin type check, build, tests and React Doctor, TypeScript suppressions and assertions.
+# The repo's done check: Go format, vet, lint on changed lines and tests (one package at a time), web type checks (.ts and .astro) and tests, admin type check, build, tests and React Doctor, scripts type check and tests, TypeScript suppressions and assertions.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Each checkout gets its own test database, so agents working in parallel worktrees
@@ -56,5 +56,7 @@ fi
 scripts/react-doctor.sh
 scripts/ts-suppressions.sh
 scripts/ts-casts.sh
-bun test ./scripts
+# Every file in scripts/: `bun test --check` only reaches the tests and what they import.
+bun check --no-script -p scripts
+bun test --check ./scripts
 echo "check: ok"
