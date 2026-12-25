@@ -23,7 +23,7 @@ export function markNotificationsRead(ids?: string[], fetcher?: Fetcher) {
   return api('/notifications', { method: 'PATCH', body: JSON.stringify(ids ? { ids } : { all: true }) }, fetcher);
 }
 export const NotificationSettingsSchema = z.object({
-  email_enabled: z.boolean(), token_expiring: z.boolean(), quiet_enabled: z.boolean(),
+  email_enabled: z.boolean(), token_expiring: z.boolean(), drafts_digest: z.boolean(), quiet_enabled: z.boolean(),
   start: z.string(), end: z.string(), time_zone: z.string().trim(),
 }).superRefine((values, ctx) => {
   if (!values.quiet_enabled) return;
@@ -37,6 +37,7 @@ export function notificationSettingsValues(prefs: NotificationPreferences): Noti
   return {
     email_enabled: prefs.email_enabled !== false,
     token_expiring: prefs.events?.['token.expiring'] !== false,
+    drafts_digest: prefs.events?.['drafts.digest'] === true,
     quiet_enabled: !!prefs.quiet_hours,
     start: prefs.quiet_hours?.start ?? '22:00', end: prefs.quiet_hours?.end ?? '08:00',
     time_zone: prefs.quiet_hours?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -44,7 +45,7 @@ export function notificationSettingsValues(prefs: NotificationPreferences): Noti
 }
 export function notificationSettingsInput(values: NotificationSettingsValues, previous: NotificationPreferences): NotificationPreferences {
   const parsed = NotificationSettingsSchema.parse(values);
-  return { email_enabled: parsed.email_enabled, events: { ...previous.events, 'token.expiring': parsed.token_expiring },
+  return { email_enabled: parsed.email_enabled, events: { ...previous.events, 'token.expiring': parsed.token_expiring, 'drafts.digest': parsed.drafts_digest },
     quiet_hours: parsed.quiet_enabled ? { start: parsed.start, end: parsed.end, time_zone: parsed.time_zone } : null };
 }
 export async function saveNotificationPreferences(values: NotificationSettingsValues, previous: NotificationPreferences, fetcher?: Fetcher): Promise<NotificationPreferences> {

@@ -167,6 +167,7 @@ func main() {
 	emailStore := emailsettings.NewStore(pool, emailsettings.Config{Driver: cfg.MailDriver, From: cfg.MailFrom, AdminURL: cfg.AdminURL}, mailer)
 	notificationStore := notifications.NewStore(pool, cfg.AdminURL)
 	river.AddWorker(workers, notifications.NewTokenExpiryWorker(notificationStore))
+	river.AddWorker(workers, notifications.NewDraftsDigestWorker(notificationStore))
 	river.AddWorker(workers, auth.NewSignInAlertWorker(pool, notificationStore.NotifySignInAlert))
 	if mailer != nil {
 		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, authMailer{emailStore}, cfg.AdminURL))
@@ -181,7 +182,7 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), notifications.DraftsDigestPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault:   {MaxWorkers: 2},
@@ -226,6 +227,9 @@ func main() {
 	}
 	if err := contentStore.SyncMediaFields(ctx); err != nil {
 		fatal("media fields", err)
+	}
+	if mailer != nil {
+		river.AddWorker(workers, notifications.NewDigestMailWorker(pool, contentStore, emailStore, cfg.AdminURL))
 	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, content.NewLinkIndexWorker(contentStore))

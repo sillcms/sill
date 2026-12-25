@@ -75,19 +75,10 @@ func matchSettings(q string, limit, offset int) []shellSettingHit {
 	return hits[offset:min(offset+limit, len(hits))]
 }
 
-// ownEntriesOnly is the author filter the entry list applies: callers who
-// cannot edit everyone's entries see only their own.
-func ownEntriesOnly(u *auth.User) *uuid.UUID {
-	if u.Has(auth.CapEntriesEditAny) {
-		return nil
-	}
-	return &u.ID
-}
-
 func registerShellRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/counts", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
-		counts, err := d.Store.CountByType(c.Context(), c.Query("lang"), ownEntriesOnly(u))
+		counts, err := d.Store.CountByType(c.Context(), c.Query("lang"), auth.OwnEntriesOnly(u))
 		if err != nil {
 			return err
 		}
@@ -108,7 +99,7 @@ func registerShellRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		entries, err := d.Store.ListAll(c.Context(), content.ListFilter{AuthorID: ownEntriesOnly(u), Lang: lang, Q: q,
+		entries, err := d.Store.ListAll(c.Context(), content.ListFilter{AuthorID: auth.OwnEntriesOnly(u), Lang: lang, Q: q,
 			Limit: limit, Offset: offset})
 		if err != nil {
 			return err

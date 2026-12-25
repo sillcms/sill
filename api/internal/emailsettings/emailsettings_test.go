@@ -331,6 +331,7 @@ func TestFailuresNameTheMailButNotItsOwner(t *testing.T) {
 	add("password_reset_mail", "discarded", `{"user_id":"00000000-0000-0000-0000-000000000000","email":"ana@example.com"}`, refused, 4*time.Hour)
 	add("email_change_mail", "discarded", `{"notice_to":"ana@example.com","new_email":"eve@example.com"}`, refused, 3*time.Hour)
 	add("notification_mail", "retryable", `{"outbox_id":"00000000-0000-0000-0000-000000000000"}`, "smtp auth: 535 no", 2*time.Hour)
+	add("drafts_digest_mail", "discarded", `{"user_id":"00000000-0000-0000-0000-000000000000","day":"2026-12-10"}`, "smtp dial: no route", 5*time.Hour)
 	add("webhook_delivery", "discarded", `{}`, "smtp dial: other", time.Hour)
 	add("invite_mail", "completed", `{}`, "smtp dial: other", time.Hour)
 
@@ -350,6 +351,7 @@ func TestFailuresNameTheMailButNotItsOwner(t *testing.T) {
 		{"notification", "Notification", "The mail server refused the sign-in (535)", true},
 		{"email_change_notice", "Address about to change", "The mail server refused the recipient (550)", false},
 		{"password_reset", "Password reset", "The mail server refused the recipient (550)", false},
+		{"drafts.digest", "Drafts left by agents", "Could not connect to the mail server", false},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("failures = %+v, want %+v", got, want)
