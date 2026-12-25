@@ -16774,7 +16774,7 @@
           "field": {"type": "string", "description": "body, or the key of the custom field that holds the link"},
           "block": {"type": "integer", "minimum": 0, "description": "For a link in the body, the index in body of the top-level block that holds it"},
           "href": {"type": "string", "description": "The address as saved; absent for a reference field"},
-          "text": {"type": "string", "description": "The link's text, at most 300 characters"},
+          "text": {"type": "string", "description": "The link's text, at most 300 characters. One body keeps 256 KiB of link text; the links after that have none"},
           "state": {
             "type": "string",
             "enum": ["published", "scheduled", "draft", "private", "trash", "deleted", "not_public", "no_entry", "external"],

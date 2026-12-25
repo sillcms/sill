@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
@@ -799,4 +801,123 @@ func waitForLock(t *testing.T, pool *pgxpool.Pool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("the job never waited for the save")
+}
+
+// Links that share one text each store a copy, so one body may not keep more
+// than 256 KiB of it. An ordinary body keeps every text.
+func TestLinkTextOfOneBodyIsLimited(t *testing.T) {
+	f := newLinksFixture(t)
+	var defs, marks []string
+	for i := range 33000 {
+		marks = append(marks, fmt.Sprintf(`"%d"`, i))
+		defs = append(defs, fmt.Sprintf(`{"_key":"%d","_type":"link","href":"/%d"}`, i, i))
+	}
+	crafted := linking("shared-text", fmt.Sprintf(`{"_type":"block","children":[{"_type":"span","text":%q,"marks":[%s]}],"markDefs":[%s]}`,
+		strings.Repeat("𝕏", 300), strings.Join(marks, ","), strings.Join(defs, ",")))
+	var before string
+	if err := f.pool.QueryRow(t.Context(), `SELECT pg_current_wal_insert_lsn()::text`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	e := f.create(t, crafted)
+	var rows, textBytes, rowBytes, walBytes int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*), sum(octet_length(link_text)), sum(pg_column_size(l.*)),
+		pg_wal_lsn_diff(pg_current_wal_insert_lsn(), $2::pg_lsn)::bigint FROM entry_links l WHERE entry_id = $1`, e.ID, before).Scan(&rows, &textBytes, &rowBytes, &walBytes); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("body %d bytes: %d rows of %d bytes, %d of them text; %d bytes of write-ahead log for the save", len(crafted.Body), rows, rowBytes, textBytes, walBytes)
+	if rows != 33000 || textBytes > 256<<10 {
+		t.Errorf("rows = %d with %d bytes of text, want 33000 with at most %d", rows, textBytes, 256<<10)
+	}
+	if got := f.links(t, e.ID).Data[0].Text; utf8.RuneCountInString(got) != 300 {
+		t.Errorf("first link's text has %d characters, want 300", utf8.RuneCountInString(got))
+	}
+
+	ordinary := make([]string, 500)
+	for i := range ordinary {
+		ordinary[i] = fmt.Sprintf("/blog/%s-%d/", strings.Repeat("y", 100), i)
+	}
+	o := f.create(t, linking("ordinary", linkText(ordinary...)))
+	var kept int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM entry_links WHERE entry_id = $1 AND link_text = href`, o.ID).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept != len(ordinary) {
+		t.Errorf("%d of %d links kept their text", kept, len(ordinary))
+	}
+}
+
+func TestBodyLinksInReadingOrder(t *testing.T) {
+	f := newLinksFixture(t)
+	e := f.create(t, linking("order", `{"_type":"block","children":[
+		{"_type":"span","text":"one","marks":["a"]},{"_type":"span","text":" and "},
+		{"_type":"span","text":"two","marks":["b"]},{"_type":"span","text":" again","marks":["a"]}],
+		"markDefs":[{"_key":"b","_type":"link","href":"/two/"},{"_key":"a","_type":"link","href":"/one/"}]}`))
+	var got []string
+	for _, l := range f.links(t, e.ID).Data {
+		got = append(got, l.Href+" "+l.Text)
+	}
+	if want := []string{"/one/ one again", "/two/ two"}; !slices.Equal(got, want) {
+		t.Errorf("links = %q, want %q", got, want)
+	}
+}
+
+// The site serves a page at every spelling of its address that redirects.PagePath
+// reads as the same, so a link with such a spelling leads there too.
+func TestReferencesByEscapedAddress(t *testing.T) {
+	f := newLinksFixture(t)
+	target, _ := publishedEntry(t, f.Store, f.editor, "target")
+	if _, err := redirects.NewStore(f.pool, &testdb.Notifier{}).Create(t.Context(), redirects.Input{SourcePath: "/moved/", Target: "/blog/t%61rget/", Status: 301}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var want []uuid.UUID
+	for i, href := range []string{"/blog/%74arget/", "/%62log/target", "https://site.test/blog/targe%74/", "/blog/./target/", "/blog/x/%2E%2E/target/", "/moved/"} {
+		e := f.create(t, linking(fmt.Sprintf("spelled-%d", i), linkText(href)))
+		want = append(want, e.ID)
+		if got := f.links(t, e.ID).Data[0]; got.State != "published" || got.EntryID == nil || *got.EntryID != target.ID {
+			t.Errorf("link %s = %+v, want the target", href, got)
+		}
+	}
+	// An escaped reserved character is another address.
+	f.create(t, linking("reserved", linkText("/blog/target%3F/")))
+	f.wantFrom(t, "target", target.ID, want...)
+}
+
+// queryLog keeps the first argument of every query that unnests addresses.
+type queryLog struct{ paths [][]string }
+
+func (l *queryLog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(q.SQL, "AS r (path, type, lang, slug)") {
+		if paths, ok := q.Args[0].([]string); ok {
+			l.paths = append(l.paths, paths)
+		}
+	}
+	return ctx
+}
+
+func (l *queryLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// However many links a redirect leads to one address, its entry is looked up once.
+func TestRedirectTargetIsLookedUpOnce(t *testing.T) {
+	f := newLinksFixture(t)
+	target, _ := publishedEntry(t, f.Store, f.editor, "target")
+	if _, err := redirects.NewStore(f.pool, &testdb.Notifier{}).Create(t.Context(), redirects.Input{SourcePath: "/old/*", Target: "/blog/target/", Status: 301}, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.linkingPosts(t, 1, 50, "/old/")
+	log := &queryLog{}
+	config := f.pool.Config()
+	config.ConnConfig.Tracer = log
+	pool, err := pgxpool.NewWithConfig(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	f.Store = content.NewStore(pool, &testdb.Notifier{})
+	if got := f.references(t, target.ID, f.reader).Total; got != 1 {
+		t.Fatalf("references = %d, want 1", got)
+	}
+	// The last query is the one for the targets of the redirects.
+	if last := log.paths[len(log.paths)-1]; !slices.Equal(last, []string{"/blog/target/"}) {
+		t.Errorf("looked up %d paths for one target: %q", len(last), last[:min(len(last), 3)])
+	}
 }

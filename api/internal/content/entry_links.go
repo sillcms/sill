@@ -175,13 +175,15 @@ func (s *Store) targetsByID(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID
 	return out, collectTargets(out, rows, err)
 }
 
-// entriesAt returns the entry whose own address is each site path, or else the
-// one last deleted there. The root of a language belongs to the published entry
+// entriesAt returns the entry whose own address is each site path, in any
+// spelling the front door reads as that address, or else the one last deleted
+// there. The root of a language belongs to the published entry
 // its settings choose as homepage.
 func (s *Store) entriesAt(ctx context.Context, paths []string, langs []redirects.Language) (map[string]linkTarget, error) {
 	var at, types, codes, slugs []string
-	for _, p := range paths {
-		if ref, ok := redirects.EntryRefAtPathForModel(p, langs, s.model); ok {
+	// Many links can lead to one address, so each is looked up once.
+	for _, p := range slices.Compact(slices.Sorted(slices.Values(paths))) {
+		if ref, ok := redirects.EntryRefAtPathForModel(redirects.PagePath(p), langs, s.model); ok {
 			at, types, codes, slugs = append(at, p), append(types, ref.Type), append(codes, ref.Lang), append(slugs, ref.Slug)
 		}
 	}
@@ -497,7 +499,7 @@ func (s *Store) keysTo(ctx context.Context, e Entry, site linkSite, urls fieldLo
 	// Any entry can be its language's homepage.
 	home := redirects.HomePath(e.Lang, langs)
 	leadsHere := func(path string) bool {
-		path = strings.TrimSuffix(path, "/") + "/"
+		path = strings.TrimSuffix(redirects.PagePath(path), "/") + "/"
 		return path == own || path == home
 	}
 	rules, err := redirects.Rules(ctx, s.pool)
