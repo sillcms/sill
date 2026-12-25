@@ -169,6 +169,38 @@ func TestValidateBodyCountsInsertedGlobals(t *testing.T) {
 	}
 }
 
+// The image is checked the same way in a block, a gallery and a section.
+func TestValidateBodyChecksImagePlaceholders(t *testing.T) {
+	const library, threeByThree = `"LATI:j|cfQ|c|co1fQo1fQfQfQfQ"`, `"KATI:j|cfQ|c|co1fQo1fQ"`
+	for _, tt := range []struct {
+		name, blurhash string
+		refused        bool
+	}{
+		{"from the library", library, false},
+		{"another number of parts", threeByThree, true},
+		{"parts missing", `"LATI:j"`, true},
+		{"a character blurhash has not", `"LATI:j|cfQ|c|co1fQo1fQfQfQ\""`, true},
+		{"empty", `""`, true},
+		{"not a string", `28`, true},
+	} {
+		image := `"src":"/media/a.png","alt":"","width":1,"height":1,"blurhash":` + tt.blurhash
+		for path, block := range map[string]string{
+			"body[0].blurhash":           `{"_type":"image",` + image + `}`,
+			"body[0].images[0].blurhash": `{"_type":"gallery","images":[{` + image + `}]}`,
+			"body[0].image.blurhash":     `{"_type":"sectionHero","schemaVersion":1,"heading":"H","image":{` + image + `}}`,
+		} {
+			var blocks []map[string]any
+			if err := json.Unmarshal([]byte("["+block+"]"), &blocks); err != nil {
+				t.Fatal(err)
+			}
+			problem, refused := errors.AsType[ValidationError](validateBody(blocks))
+			if refused != tt.refused || refused && problem.Path != path {
+				t.Errorf("%s: refused %v at %q, want %v at %q", tt.name, refused, problem.Path, tt.refused, path)
+			}
+		}
+	}
+}
+
 func TestImportedHTMLCount(t *testing.T) {
 	tests := []struct {
 		body string

@@ -107,12 +107,21 @@ export function encodePNG(pixels: Uint8Array, width: number, height: number): Bu
   ]);
 }
 
+const drawn = new WeakMap<Placeholder, string | undefined>();
+
 // Returns a PNG data URL of the blurhash, or of the dominant colour when there
-// is no usable blurhash, or undefined when the image has neither.
+// is no usable blurhash, or undefined when the image has neither. An image
+// object is drawn once, however many components ask for its placeholder.
 export function placeholderSrc(placeholder?: Placeholder | null): string | undefined {
-  const pixels = placeholder?.blurhash ? decodeBlurhash(placeholder.blurhash, size, size) : null;
+  if (!placeholder) return undefined;
+  if (!drawn.has(placeholder)) drawn.set(placeholder, draw(placeholder));
+  return drawn.get(placeholder);
+}
+
+function draw(placeholder: Placeholder): string | undefined {
+  const pixels = placeholder.blurhash ? decodeBlurhash(placeholder.blurhash, size, size) : null;
   if (pixels) return `data:image/png;base64,${encodePNG(pixels, size, size).toString("base64")}`;
-  const color = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(placeholder?.dominant_color ?? "");
+  const color = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(placeholder.dominant_color ?? "");
   if (!color) return undefined;
   const rgb = Uint8Array.from(color.slice(1), (hex) => parseInt(hex, 16));
   return `data:image/png;base64,${encodePNG(rgb, 1, 1).toString("base64")}`;

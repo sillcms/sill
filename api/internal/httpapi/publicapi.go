@@ -688,8 +688,9 @@ func absolutePublicURL(site *url.URL, value string) string {
 // publicBody is body as visitors may see it: imported HTML blocks are
 // dropped, so their raw markup never reaches the site; sections marked hidden
 // are dropped; links and buttons whose target content.ValidLinkHref refuses
-// are dropped, keeping a link's text; and image srcs are made absolute. The
-// same applies to the blocks inside a section's columns and FAQ answers and
+// are dropped, keeping a link's text; image srcs are made absolute; and an
+// image's blurhash that content.ValidBlurhash refuses is dropped. The same
+// applies to the blocks inside a section's columns and FAQ answers and
 // to its images, buttons, cards and logos (a card or logo stays without its
 // link); other section fields are returned as stored. A link that takes the
 // addresses in the body over what a save accepts is dropped as well, see
@@ -756,6 +757,14 @@ func publicBlocks(blocks []map[string]any, site *url.URL, linksLeft *int) ([]map
 					changed = true
 				}
 			}
+			changed = dropForeignBlurhash(block) || changed
+		}
+		if t == "gallery" {
+			images, _ := block["images"].([]any)
+			for _, raw := range images {
+				img, _ := raw.(map[string]any)
+				changed = dropForeignBlurhash(img) || changed
+			}
 		}
 		kept = append(kept, block)
 	}
@@ -764,7 +773,7 @@ func publicBlocks(blocks []map[string]any, site *url.URL, linksLeft *int) ([]map
 
 // publicSection cleans the blocks a section holds, a column's blocks and an
 // FAQ answer's text blocks, drops its link targets that a button block may not
-// have, and makes its image srcs absolute like an image block's.
+// have, and treats its images like image blocks.
 func publicSection(section map[string]any, site *url.URL, linksLeft *int) bool {
 	changed := dropUnsafeButtons(section)
 	images := []any{section["image"], section["photo"]}
@@ -792,6 +801,7 @@ func publicSection(section map[string]any, site *url.URL, linksLeft *int) bool {
 				changed = true
 			}
 		}
+		changed = dropForeignBlurhash(img) || changed
 	}
 	clean := func(raw any) ([]any, bool) {
 		list, ok := raw.([]any)
@@ -827,6 +837,17 @@ func publicSection(section map[string]any, site *url.URL, linksLeft *int) bool {
 		}
 	}
 	return changed
+}
+
+// dropForeignBlurhash removes the blurhash of an image when the media library
+// cannot have made it, and reports whether it did.
+func dropForeignBlurhash(img map[string]any) bool {
+	raw, present := img["blurhash"]
+	if hash, _ := raw.(string); !present || content.ValidBlurhash(hash) {
+		return false
+	}
+	delete(img, "blurhash")
+	return true
 }
 
 func validPublicHref(raw any) bool {

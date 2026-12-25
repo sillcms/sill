@@ -462,6 +462,11 @@ func imageProblem(img map[string]any, at string) *blockProblem {
 	if !positiveJSONInt(img["height"]) {
 		return &blockProblem{at + ".height", "image height must be a positive integer"}
 	}
+	if raw, present := img["blurhash"]; present {
+		if hash, _ := raw.(string); !ValidBlurhash(hash) {
+			return &blockProblem{at + ".blurhash", "image blurhash must be one the media library made, or be left out"}
+		}
+	}
 	return nil
 }
 
@@ -599,6 +604,18 @@ func ValidImageSrc(src string) bool {
 		}
 	}
 	return true
+}
+
+// libraryBlurhash matches a blurhash of blurhashX by blurhashY components
+// (api/internal/media/placeholder.go): the first character gives their number,
+// which sets the length.
+var libraryBlurhash = regexp.MustCompile(`^L[0-9A-Za-z#$%*+,\-.:;=?@\[\]^_{|}~]{27}$`)
+
+// ValidBlurhash reports whether hash has the shape of the image placeholders
+// that the media library makes. A body stored with another one still loads, but
+// the public API leaves the blurhash out.
+func ValidBlurhash(hash string) bool {
+	return libraryBlurhash.MatchString(hash)
 }
 
 func positiveJSONInt(value any) bool {

@@ -230,6 +230,50 @@ test('a press on the card closes it, to reach the text below, and leaves the foc
   expect(document.activeElement).toBe(find('.ProseMirror'));
 });
 
+test('closing a card keeps away the card of the pointer link and of the caret link', async () => {
+  await mount();
+  await caret(link('about us'));
+  await hover(link('the plan'));
+  await opened();
+  await press('Escape', find('.ProseMirror'));
+  await caret(link('about us'));
+  await wait(600);
+  expect(card()).toBeNull();
+});
+
+test('a card closed with a press, or with Escape after a tap, opens again when the caret comes back', async () => {
+  const closings = [
+    async () => {
+      await hover(find('.ed-link-card'));
+      await act(async () => void find('.ed-link-card').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+    },
+    async () => void (await press('Escape', find('.ProseMirror'))),
+  ];
+  for (const [i, close] of closings.entries()) {
+    await unmount();
+    await mount(i === 0 ? entry : readOnly, i === 0 ? 'editor' : 'contributor');
+    if (i === 0) await hover(link('about us'));
+    else await tap(link('about us'));
+    await caret(link('about us'));
+    await opened();
+    await close();
+    expect(card()).toBeNull();
+    await act(async () => find('#title').focus());
+    await caret(link('about us'));
+    await opened();
+  }
+});
+
+test('a link that was drawn again no longer counts as the one under the pointer', async () => {
+  await mount();
+  const old = link('about us');
+  await hover(old);
+  await opened();
+  await act(async () => old.replaceWith(old.cloneNode(true)));
+  await caret(link('the plan'));
+  await until(() => card()?.[0] === 'The plan Draft', 'the card of the caret link');
+});
+
 test('the card closes when the pointer leaves the window', async () => {
   await mount();
   await hover(link('about us'));

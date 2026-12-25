@@ -40,7 +40,7 @@ func TestMemoryStoreLRUByteBound(t *testing.T) {
 }
 
 func TestOffStoreNeverCaches(t *testing.T) {
-	store := OffStore{}
+	store := &OffStore{}
 	ctx := context.Background()
 	if err := store.Set(ctx, "/x/", Entry{Body: []byte("x")}); err != nil {
 		t.Fatal(err)
