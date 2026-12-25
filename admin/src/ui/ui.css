@@ -494,6 +494,12 @@ textarea.ui-inp {
   color: var(--mut);
 }
 
+.ui-selb > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Combobox: the input group looks like an input and wraps its chips */
 .ui-cbx {
   height: auto;

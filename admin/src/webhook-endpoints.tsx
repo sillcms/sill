@@ -18,7 +18,7 @@ import { EmptyState, LoadError, PrevNext, SkeletonRows } from './ui/Page';
 import { Table } from './ui/Table';
 import { DeliveryFacts } from './webhook-deliveries';
 import {
-  createWebhook, deleteWebhook, deliveryQuery, disableWebhook, enableWebhook, endPreviousWebhookSecret, EVENT_HELP, eventCount, formatDuration, rotateWebhookSecret, testWebhook,
+  createWebhook, deleteWebhook, deliveryQuery, disableWebhook, enableWebhook, endPreviousWebhookSecret, EVENT_HELP, eventCount, formatDuration, refusalText, rotateWebhookSecret, testWebhook,
   updateWebhook, type Webhook, WEBHOOK_PAGE_SIZE, webhookEvents, webhookKeys, webhookName, WebhookSchema, type WebhookValues, webhooksQuery,
 } from './webhooks';
 
@@ -327,7 +327,7 @@ function TestDialog({ hook, onClose }: { hook: Webhook; onClose: () => void }) {
   const send = useMutation({
     mutationFn: () => testWebhook(hook.id),
     onSuccess: () => client.invalidateQueries({ queryKey: webhookKeys.deliveries() }),
-    meta: { errorMessage: 'Could not send a test event.' },
+    meta: { errorMessage: refusalText('Could not send a test event') },
   });
   const result = useQuery({ ...deliveryQuery(send.data?.id ?? 0), enabled: send.data !== undefined });
   const busy = send.isPending || (send.data !== undefined && !result.isError && (result.data?.status ?? 'pending') === 'pending');

@@ -207,7 +207,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Changes, readsPaylo
 }
 
 // holdAddress returns ErrAddressHeld when address differs from the endpoint's
-// and a delivery has yet to be sent.
+// and an entry event has yet to be sent. A test event names no entry.
 func holdAddress(ctx context.Context, tx pgx.Tx, id uuid.UUID, address string) error {
 	var current string
 	// Queuing a delivery takes a key share lock on this row, which only FOR UPDATE
@@ -221,9 +221,9 @@ func holdAddress(ctx context.Context, tx pgx.Tx, id uuid.UUID, address string) e
 	}
 	// A job queued before the log existed has no row until its first attempt.
 	var queued bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE endpoint_id = $1 AND status IN ('pending', 'waiting'))
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE endpoint_id = $1 AND status IN ('pending', 'waiting') AND event <> $2)
 		OR EXISTS (SELECT 1 FROM river_job WHERE kind = 'webhook_delivery' AND finalized_at IS NULL
-			AND args @> jsonb_build_object('endpoint_id', $1::uuid) AND NOT args ? 'delivery_id')`, id).Scan(&queued); err != nil {
+			AND args @> jsonb_build_object('endpoint_id', $1::uuid) AND NOT args ? 'delivery_id')`, id, EventTest).Scan(&queued); err != nil {
 		return err
 	}
 	if queued {
@@ -272,8 +272,12 @@ func (s *Store) Enable(ctx context.Context, id uuid.UUID, sendWaiting bool) (End
 			}
 			return get(ctx, tx, id)
 		}
+		// The job that held back a delivery says whether someone had sent it again.
+		// River keeps finished jobs for a day.
 		rows, err := tx.Query(ctx, `UPDATE webhook_deliveries SET status = 'pending'
-			WHERE endpoint_id = $1 AND status = 'waiting' RETURNING id, endpoint_id, event, payload`, id)
+			WHERE endpoint_id = $1 AND status = 'waiting' RETURNING id, endpoint_id, event, payload,
+				id IN (SELECT (args->>'delivery_id')::bigint FROM river_job
+					WHERE kind = 'webhook_delivery' AND args @> jsonb_build_object('endpoint_id', $1::uuid, 'resent', true))`, id)
 		if err != nil {
 			return Endpoint{}, err
 		}
