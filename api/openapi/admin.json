@@ -1896,7 +1896,7 @@
         "tags": [
           "entries"
         ],
-        "description": "For an address that is not saved in an entry yet, such as one just typed in the editor. The answer is what listEntryLinks says of a saved link, without field, block and text: an address of this site leads to the entry at that path, or to the one that one redirect leads to. Other addresses are never fetched. Needs entries:read. An empty href, or one over 2048 bytes, is a 422.",
+        "description": "For an address that is not saved in an entry yet, such as one just typed in the editor. The answer is what listEntryLinks says of a saved link, without field, block and text: an address of this site leads to the entry at that path, or to the one that one redirect leads to. Other addresses are never fetched. Needs entries:read. An empty href, one over 2048 bytes, and one with invalid UTF-8 or a NUL character are a 422.",
         "parameters": [
           {
             "name": "href",

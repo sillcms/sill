@@ -145,6 +145,8 @@ func TestLinkTarget(t *testing.T) {
 		{"a token without entries:read", "/blog/open/", noRead, http.StatusForbidden, ""},
 		{"no address", "", adminToken, http.StatusUnprocessableEntity, `"href"`},
 		{"the longest address", "/" + strings.Repeat("a", 2047), adminToken, http.StatusOK, `"state":"no_entry"`},
+		{"bytes that are not UTF-8", "/%ff/", adminToken, http.StatusUnprocessableEntity, `"href"`},
+		{"a NUL", "/a%00b/", adminToken, http.StatusUnprocessableEntity, `"href"`},
 		{"a longer address", "/" + strings.Repeat("a", 2048), adminToken, http.StatusUnprocessableEntity, `"href"`},
 	} {
 		status, raw := request(t, app, http.MethodGet, path+tc.query, tc.token, "")

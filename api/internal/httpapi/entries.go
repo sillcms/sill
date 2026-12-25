@@ -222,6 +222,9 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if href == "" || len(href) > maxLinkAddress {
 			return content.ValidationError{Msg: fmt.Sprintf("href must be an address of at most %d bytes", maxLinkAddress), Field: "href"}
 		}
+		if !utf8.ValidString(href) || strings.ContainsRune(href, 0) {
+			return content.ValidationError{Msg: "href must be UTF-8 text without NUL characters", Field: "href"}
+		}
 		u, _ := auth.UserFromContext(c)
 		link, err := d.Store.LinkTo(c.Context(), href, linkReader(u, d))
 		if err != nil {
