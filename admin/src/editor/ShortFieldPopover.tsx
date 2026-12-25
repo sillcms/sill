@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { LINK_RULE, safeHref } from '../pt/href';
+import { LINK_RULE, sectionHref } from '../pt/href';
 import { Button } from '../ui/Button';
 import { Field, Input } from '../ui/Field';
 import { AnchoredPopover, PopoverClose, type PopoverAnchor } from '../ui/Overlay';
@@ -12,8 +12,8 @@ const filled = (message: string) => z.string().refine((v) => v.trim() !== '', me
 const ButtonSchema = z.object({
   text: filled('Button text is required.'),
   href: filled('Button link is required.')
-    .refine((v) => v.trim() === '' || safeHref(v) !== null, LINK_RULE)
-    .transform((v) => safeHref(v) ?? v),
+    .refine((v) => v.trim() === '' || sectionHref(v) !== null, LINK_RULE)
+    .transform((v) => sectionHref(v) ?? v),
 });
 const ImageSchema = z.object({ alt: z.string() });
 

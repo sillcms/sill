@@ -16,6 +16,13 @@ export function safeHref(href: string): string | null {
   return /^(https?:\/\/|mailto:|tel:|\/(?!\/))/i.test(value) ? phoneWithoutSpaces(value) : null;
 }
 
+// The same for a button, card or logo, whose address the API also takes with a
+// backslash after the start of its path.
+export function sectionHref(href: string): string | null {
+  const value = href.trim();
+  return safeHref(value) ?? (/^(https?:\/\/[^\s/\\]+\/|\/(?![/\\]))[^\s\x00-\x1f\x7f]*$/i.test(value) ? value : null);
+}
+
 type Def = { _key?: unknown; _type?: unknown; href?: unknown };
 type Block = { markDefs?: unknown; children?: unknown };
 

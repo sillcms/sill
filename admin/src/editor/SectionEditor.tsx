@@ -21,7 +21,7 @@ import { createPortal } from 'react-dom';
 import { activeBlockType, activeItemKind, itemKindChoices, applyItemKind } from '../pt/blocks';
 import { fromEditor, NODE, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
-import { LINK_RULE, phoneWithoutSpaces, safeHref } from '../pt/href';
+import { LINK_RULE, phoneWithoutSpaces, sectionHref } from '../pt/href';
 import { closeToast, showToast } from '../toast';
 import { Badge } from '../ui/Badge';
 import { Button, IconButton } from '../ui/Button';
@@ -1029,7 +1029,7 @@ function AddressField({
   required?: boolean;
 }) {
   const href = str(value);
-  const refused = editable && href !== '' && safeHref(href) !== href;
+  const refused = editable && href !== '' && sectionHref(href) !== href;
   return (
     <TextField code label={label} required={required} value={href} editable={editable} problem={refused ? LINK_RULE : undefined} onChange={(v) => onChange(phoneWithoutSpaces(v))} />
   );
