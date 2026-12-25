@@ -1135,6 +1135,10 @@ func TestAPathOverTheLimitLeadsToNoEntry(t *testing.T) {
 		{"a redirect at the limit", path(2048, "/old/", "a", "/"), "published"},
 		{"a redirect over it", path(2049, "/old/", "a", "/"), "no_entry"},
 		{"another site", "https://other.test" + path(2049, "/blog/", "a", up), "external"},
+		{"slashes that join", linkSiteURL + "/blog" + strings.Repeat("/", 3000) + "target/", "published"},
+		{"slashes at the start that join", linkSiteURL + strings.Repeat("/", 3000) + "blog/target/", "published"},
+		{"escaped slashes that join", linkSiteURL + "/blog" + strings.Repeat("%2F", 700) + "target/", "published"},
+		{"slashes that stay before a \"..\"", linkSiteURL + "/blog" + strings.Repeat("/", 3000) + "x/../target/", "no_entry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var want []uuid.UUID

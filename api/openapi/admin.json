@@ -23845,11 +23845,11 @@
               "integer",
               "null"
             ],
-            "description": "Of the last attempt; null when no response arrived"
+            "description": "Of the last attempt, or of the one that arrived while status is delivered, as are error, duration_ms, last_attempt_at and response_body; null when no response arrived"
           },
           "error": {
             "type": "string",
-            "description": "Why the last attempt failed, empty when it did not; a fixed text for a caller without webhooks:manage"
+            "description": "Why the last attempt failed, empty when it did not and while status is delivered; a fixed text for a caller without webhooks:manage"
           },
           "duration_ms": {
             "type": [

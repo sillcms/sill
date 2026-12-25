@@ -1,7 +1,6 @@
 package content
 
 import (
-	"cmp"
 	"context"
 	"maps"
 	"net/url"
@@ -143,15 +142,14 @@ func linkPath(path string) string {
 	}
 }
 
-// hrefPath is path for an address the database has not made a key of.
+// hrefPath is path for the target of a redirect, which has no key.
 func (l linkSite) hrefPath(href string) (string, bool) {
 	// A browser reads a backslash as a slash.
 	u, err := url.Parse(strings.ReplaceAll(href, `\`, "/"))
 	if err != nil {
 		return "", false
 	}
-	// As it was written, so that it is as long as in a key.
-	path := "/" + strings.TrimPrefix(cmp.Or(u.RawPath, u.EscapedPath()), "/")
+	path := "/" + strings.TrimPrefix(u.EscapedPath(), "/")
 	switch {
 	case u.Host != "":
 		return l.path("//" + strings.ToLower(u.Host) + path)
@@ -361,28 +359,49 @@ func (s *Store) EntryLinks(ctx context.Context, e Entry, r LinkReader, limit, of
 	inFields := s.fieldLinks(e)
 	page.Total = inBody + len(inFields)
 	from := min(max(offset-inBody, 0), len(inFields))
-	for _, l := range inFields[from:min(from+limit-len(page.Data), len(inFields))] {
-		path := ""
-		if l.Href != "" {
-			path, _ = site.hrefPath(l.Href)
-		}
-		page.Data, paths = append(page.Data, l), append(paths, path)
+	inFields = inFields[from:min(from+limit-len(page.Data), len(inFields))]
+	hrefs := make([]string, len(inFields))
+	for i, l := range inFields {
+		hrefs[i] = l.Href
 	}
+	fieldPaths, err := s.pathsOf(ctx, site, hrefs)
+	if err != nil {
+		return page, err
+	}
+	page.Data, paths = append(page.Data, inFields...), append(paths, fieldPaths...)
 	return page, s.resolveLinks(ctx, page.Data, paths, site, r)
+}
+
+// pathsOf returns the site path of each address, or "" for one that has none. It
+// takes them from the key the index has for the address, so that an address
+// leads to the same place, and is as long, wherever it is saved.
+func (s *Store) pathsOf(ctx context.Context, site linkSite, hrefs []string) ([]string, error) {
+	if len(hrefs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT COALESCE(entry_link_key(href), '') FROM unnest($1::text[]) WITH ORDINALITY AS a (href, n) ORDER BY n`, hrefs)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
+		var key string
+		err := row.Scan(&key)
+		path, _ := site.path(key)
+		return path, err
+	})
 }
 
 // LinkTo returns the link a body would have with the address href in it, for an
 // address that need not be saved. It has no Field, Block or Text. href is UTF-8
 // without NUL characters, as all text in a body is.
 func (s *Store) LinkTo(ctx context.Context, href string, r LinkReader) (EntryLink, error) {
-	var key string
-	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(entry_link_key($1), '')`, href).Scan(&key); err != nil {
+	site := newLinkSite(r.SiteURL)
+	paths, err := s.pathsOf(ctx, site, []string{href})
+	if err != nil {
 		return EntryLink{}, err
 	}
-	site := newLinkSite(r.SiteURL)
-	path, _ := site.path(key)
 	links := []EntryLink{{Href: href}}
-	err := s.resolveLinks(ctx, links, []string{path}, site, r)
+	err = s.resolveLinks(ctx, links, paths, site, r)
 	return links[0], err
 }
 

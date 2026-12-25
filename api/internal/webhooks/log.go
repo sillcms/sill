@@ -59,8 +59,9 @@ const (
 	eventLost    = "webhook: the last attempt has no result; send it again"
 )
 
-// Delivery is one row of the log. StatusCode, Error and DurationMS describe the
-// last attempt.
+// Delivery is one row of the log. StatusCode, Error, DurationMS and
+// LastAttemptAt describe the last attempt, or the one that arrived while Status
+// is delivered.
 type Delivery struct {
 	ID            int64      `json:"id"`
 	EndpointID    uuid.UUID  `json:"endpoint_id"`
