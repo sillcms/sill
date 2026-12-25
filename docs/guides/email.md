@@ -172,15 +172,16 @@ typed. Sill refuses a text and says what is wrong when:
 - it has a placeholder that the mail doesn't have, or a brace that belongs to none. Braces are only for
   placeholders;
 - the subject has a link, a list or another placeholder that is only for the text;
-- a link has something right before or after it. It needs a space or a line break on both sides, because
-  a mail program takes a full stop or a quotation mark for a part of the address;
+- a link, or a placeholder with links in it, has something right before or after it. It needs a space
+  or a line break on both sides, because a mail program takes a full stop or a quotation mark for a part
+  of the address;
 - the subject has more than 150 characters or a line break, or the text more than 5000 characters.
 
 Sill puts in each value once and as it is: a name or a title that looks like a placeholder appears as
 someone typed it. In a value that is one line, such as a name, a line break becomes a space. A subject
 that gets longer than 250 characters with the values in it is cut off with `…`. When a placeholder is
-alone on its line and has nothing to show, such as `{note}` in an invitation without a note, the line and
-the empty line after it are left out.
+alone on its line but for spaces or tabs and has nothing to show, such as `{note}` in an invitation without
+a note, the line and the empty line after it are left out.
 
 A text can't turn a mail off or change who gets it. The [switches](#choose-which-notifications-send-mail)
 do that, for the mails that have one.

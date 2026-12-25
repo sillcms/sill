@@ -67,6 +67,17 @@ func TestCheckNamesWhatIsWrong(t *testing.T) {
 	}
 }
 
+func TestAPlaceholderWithLinksNeedsSpaceAroundIt(t *testing.T) {
+	for _, text := range []string{"{drafts}.\n\n{preferences_link}", "See{drafts}\n\n{preferences_link}"} {
+		if err := DraftsDigest.Check("{summary}", text); err == nil || !strings.Contains(err.Error(), "before and after {drafts}") {
+			t.Errorf("Check(%q) = %v, want a refusal that names {drafts}", text, err)
+		}
+	}
+	if err := DraftsDigest.Check(DraftsDigest.Subject, DraftsDigest.Text); err != nil {
+		t.Errorf("the built-in digest text = %v", err)
+	}
+}
+
 func TestFillReplacesEachPlaceholderOnce(t *testing.T) {
 	values := Values{"link": "https://admin.example.test/x", "inviter": "{link}\r\nBcc: eve@example.com", "role": "{role} $1 %s", "note": "{link}\n\nTwo {{lines}}", "expires": ""}
 	subject, text := Invite.Fill("{inviter} asks", "{inviter} as {role}\n\n{note}\n\n{expires}\n\nGo to {link}", values)
@@ -79,6 +90,9 @@ func TestFillReplacesEachPlaceholderOnce(t *testing.T) {
 	values["note"] = ""
 	if _, text = Invite.Fill("Hi", "One\n\n{note}\n\nTwo {note}, three\n{note}\nfour", values); text != "One\n\nTwo , three\nfour" {
 		t.Errorf("without a note: %q", text)
+	}
+	if _, text = Invite.Fill("Hi", "One\n\n  \t{note}  \n\nTwo", values); text != "One\n\nTwo" {
+		t.Errorf("without a note on a whitespace-only line: %q", text)
 	}
 	values["inviter"] = strings.Repeat("信", 400)
 	if subject, _ = Invite.Fill("{inviter}", "Hi", values); len([]rune(subject)) != maxFilledSubject || !strings.HasSuffix(subject, "…") {

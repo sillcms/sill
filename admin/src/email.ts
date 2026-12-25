@@ -35,8 +35,12 @@ export function senderValues({ sender_name, sender_address, reply_to, dkim_selec
   return { sender_name, sender_address, reply_to, dkim_selector };
 }
 
-const MAX_SUBJECT = 150;
-const MAX_TEXT = 5000;
+export const MAX_SUBJECT = 150;
+export const MAX_TEXT = 5000;
+
+export function codePointCount(value: string): number {
+  return [...value].length;
+}
 
 export const TextSchema = z.object({
   subject: z.string().trim().min(1, 'Enter a subject.').max(MAX_SUBJECT, `Use at most ${MAX_SUBJECT} characters.`),

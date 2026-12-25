@@ -128,7 +128,7 @@ var (
 		Text: "{intro}\n\n{drafts}\n\nYou get this mail because you turned it on. " +
 			"To stop it, change your email preferences:\n{preferences_link}",
 		Placeholders: []Placeholder{
-			{Name: "drafts", Description: "The list: the title, type, agent and link of each draft, and how many more there are", Required: true, TextOnly: true,
+			{Name: "drafts", Description: "The list: the title, type, agent and link of each draft, and how many more there are", Required: true, HasLinks: true, TextOnly: true,
 				Sample: "Opening hours for the holidays\npage, left by Writing assistant\n" + sampleAdmin + "/entries/1\n\n" +
 					"What we shipped in spring\npost, left by Newsletter export\n" + sampleAdmin + "/entries/2"},
 			{Name: "preferences_link", Description: "The address where the person turns this mail off", Sample: sampleAdmin + "/notifications?view=preferences", Required: true, Link: true},

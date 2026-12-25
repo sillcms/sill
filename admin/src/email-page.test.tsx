@@ -8,7 +8,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { z } from 'zod';
 import { type Profile, sessionQuery } from './api';
-import type { EmailFailure, EmailMail, EmailSettings, EmailText } from './email';
+import { TextSchema, type EmailFailure, type EmailMail, type EmailSettings, type EmailText } from './email';
 import { routeTree } from './routeTree.gen';
 
 class SilentEventSource {
@@ -75,7 +75,11 @@ function textsApi() {
     edit(input.subject, input.text);
     return Response.json({ data: texts.find((t) => t.key === 'password_reset') });
   };
-  return { answer, edit, now: () => texts.find((t) => t.key === 'password_reset') };
+  const restore = () => {
+    const original = builtIn[0];
+    if (original) change(original);
+  };
+  return { answer, edit, restore, now: () => texts.find((t) => t.key === 'password_reset') };
 }
 
 const EventsBody = z.object({ events: z.record(z.string(), z.boolean()) });
@@ -493,6 +497,27 @@ test('an edited text is previewed by the server, saved with the version that was
   await page.unmount();
 });
 
+test('the text check counts Unicode code points as the server does', () => {
+  expect(TextSchema.safeParse({ subject: '😀'.repeat(76), text: 'Open {link}' }).success).toBe(true);
+  expect(TextSchema.safeParse({ subject: 'x'.repeat(151), text: 'Open {link}' }).success).toBe(false);
+  expect(TextSchema.safeParse({ subject: 'Hi', text: `${'😀'.repeat(4993)} {link}` }).success).toBe(true);
+  expect(TextSchema.safeParse({ subject: 'Hi', text: `Open {link} ${'😀'.repeat(5000)}` }).success).toBe(false);
+});
+
+test('the text fields count Unicode code points and do not cut them off in UTF-16 units', async () => {
+  fakeApi();
+  const page = await openText();
+  const subject = document.querySelector('input[name="subject"]');
+  if (!(subject instanceof HTMLInputElement)) throw new Error('no subject');
+  await type('subject', '😀'.repeat(76));
+  await until(() => text().includes('76 of 150 characters'), 'the subject count');
+  expect(subject.value).toBe('😀'.repeat(76));
+  expect(subject.hasAttribute('maxlength')).toBe(false);
+  expect(area().hasAttribute('maxlength')).toBe(false);
+  expect(text()).toContain('11 of 5000 characters');
+  await page.unmount();
+});
+
 test('a placeholder goes where the cursor was, and one for the text never into the subject', async () => {
   fakeApi();
   const page = await openText();
@@ -540,6 +565,53 @@ test('a text saved by someone else is not overwritten, and leaving with edits as
   await write('Both {link}');
   await submit('Text');
   await until(() => texts.now()?.text === 'Both {link}', 'the save after the reload');
+  await page.unmount();
+});
+
+test('what is typed while the latest text is being loaded stays, and is not saved yet', async () => {
+  const texts = textsApi();
+  fakeApi({ texts });
+  const answer = globalThis.fetch;
+  const held: (() => void)[] = [];
+  let reads = 0;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost');
+    if ((init?.method ?? 'GET') === 'GET' && url.pathname.endsWith('/integrations/email/texts') && ++reads === 2) {
+      await new Promise<void>((resolve) => held.push(resolve));
+      return answer(input, init);
+    }
+    return answer(input, init);
+  }, { preconnect: realFetch.preconnect });
+  const page = await openText();
+  texts.edit('Theirs', 'Theirs {link}');
+  await write('Mine {link}');
+  await submit('Text');
+  await until(() => text().includes('This text changed since you opened it.'), 'the conflict');
+  await click(find('button', 'Reload text'));
+  await until(() => held.length === 1, 'the reload');
+  await type('subject', 'Mine too');
+  await write('Mine again {link}');
+  await act(async () => held.pop()?.());
+  await until(() => !text().includes('This text changed since you opened it.'), 'the end of the reload');
+  const subject = document.querySelector('input[name="subject"]');
+  if (!(subject instanceof HTMLInputElement)) throw new Error('no subject');
+  expect([subject.value, area().value]).toEqual(['Mine too', 'Mine again {link}']);
+  expect(find('button', 'Save text').hasAttribute('disabled')).toBe(false);
+  await page.unmount();
+});
+
+test('a restore from an older read shows the conflict and keeps what was typed', async () => {
+  const texts = textsApi();
+  texts.edit('Ours', 'Ours {link}');
+  fakeApi({ texts });
+  const page = await openText();
+  await write('Mine {link}');
+  texts.restore();
+  await click(find('button', 'Restore the built-in text'));
+  await click(find('button', 'Restore'));
+  await until(() => text().includes('This text changed since you opened it.'), 'the conflict');
+  expect(area().value).toBe('Mine {link}');
+  expect(texts.now()?.edited).toBe(false);
   await page.unmount();
 });
 

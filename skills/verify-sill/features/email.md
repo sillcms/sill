@@ -1,7 +1,7 @@
 ---
 id: email
 sources: [admin/src/routes/_app/integrations_.email.tsx, admin/src/email.ts, admin/src/email-sender.tsx, admin/src/email-mails.tsx, admin/src/email-text.tsx, api/internal/emailsettings/**, api/internal/mailtexts/**, api/internal/httpapi/email.go]
-last-verified: 8752c44b 2026-12-25
+last-verified: dbfeda98 2026-12-25
 ---
 # Email settings
 

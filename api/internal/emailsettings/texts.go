@@ -189,16 +189,17 @@ func (s *Store) PutText(ctx context.Context, key string, in TextInput) (Text, er
 
 // RestoreText removes the edited text of the mail called key, which then goes out
 // with the built-in one again. It returns ErrNoText for an unknown key, and
-// ErrStaleText when the text was saved after readAt, which can be nil.
+// ErrStaleText when the text was saved or restored after readAt, which can be nil.
 func (s *Store) RestoreText(ctx context.Context, key string, readAt *time.Time) (Text, error) {
 	mail := mailtexts.Find(key)
 	if mail == nil {
 		return Text{}, ErrNoText
 	}
 	var stale bool
+	readEdited := readAt != nil && !readAt.Equal(never)
 	err := s.pool.QueryRow(ctx, `
 		WITH removed AS (DELETE FROM email_texts WHERE key = $1 AND ($2::timestamptz IS NULL OR updated_at = $2) RETURNING key)
-		SELECT EXISTS (SELECT 1 FROM email_texts WHERE key = $1) AND NOT EXISTS (SELECT 1 FROM removed)`, key, readAt).Scan(&stale)
+		SELECT NOT EXISTS (SELECT 1 FROM removed) AND (EXISTS (SELECT 1 FROM email_texts WHERE key = $1) OR $3)`, key, readAt, readEdited).Scan(&stale)
 	if err != nil {
 		return Text{}, fmt.Errorf("restore mail text: %w", err)
 	}

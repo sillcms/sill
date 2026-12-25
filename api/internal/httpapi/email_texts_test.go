@@ -373,6 +373,8 @@ func TestATextChangedSinceItWasReadIsNotOverwritten(t *testing.T) {
 	if restored := okData[emailsettings.Text](t, status, out); restored.Edited {
 		t.Errorf("the restore answered %+v", restored)
 	}
+	status, out = restore(second.UpdatedAt)
+	refused("a restore of a text that was restored since", status, out)
 	status, out = put("Five", second.UpdatedAt)
 	refused("a save of a text that was restored since", status, out)
 	if status, out := request(t, app, http.MethodDelete, emailBase+"/texts/invite?updated_at=yesterday", adminToken, ""); status != http.StatusBadRequest {

@@ -2437,7 +2437,7 @@ export interface paths {
         get?: never;
         /**
          * Edit a mail's text
-         * @description Replaces the subject and text of one mail. Mail that is queued already goes out with the new text too. An unknown placeholder, a missing required one, a brace outside a placeholder, a link without a space or line break on both sides, a subject of several lines and a subject or text that is too long answer 422. Send the updated_at from the last read to refuse the save with 409 when the text was saved or restored since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         * @description Replaces the subject and text of one mail. Mail that is queued already goes out with the new text too. An unknown placeholder, a missing required one, a brace outside a placeholder, a link or a placeholder with links in it without a space or line break on both sides, a subject of several lines and a subject or text that is too long answer 422. Send the updated_at from the last read to refuse the save with 409 when the text was saved or restored since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
          */
         put: operations["putEmailText"];
         post?: never;
@@ -13256,7 +13256,7 @@ export interface operations {
     restoreEmailText: {
         parameters: {
             query?: {
-                /** @description updated_at from the last read; the restore fails with 409 if the text was saved since. Without it, that is not checked */
+                /** @description updated_at from the last read; the restore fails with 409 if the text was saved or restored since. Without it, that is not checked */
                 updated_at?: string;
             };
             header?: never;

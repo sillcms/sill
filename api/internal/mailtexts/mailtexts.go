@@ -42,6 +42,9 @@ type Placeholder struct {
 	Required bool
 	// Link is an address in the admin that whoever gets the mail opens.
 	Link bool
+	// HasLinks marks a value with addresses in it. They need the room around them
+	// that a Link needs.
+	HasLinks bool
 	// TextOnly keeps a value that can be long, empty or several lines out of the
 	// subject.
 	TextOnly bool
@@ -92,8 +95,9 @@ var (
 	// bracesRe also finds a brace that belongs to no placeholder, so that Check
 	// can refuse a mistyped one.
 	bracesRe = regexp.MustCompile(`\{[^{}\r\n]*\}|[{}]`)
-	// ownLineRe finds a placeholder alone on its line, with the empty line after it.
-	ownLineRe = regexp.MustCompile(`(?m)^\{[^{}\r\n]*\}\n\n?`)
+	// ownLineRe finds a placeholder alone on its line but for spaces and tabs,
+	// with the empty line after it.
+	ownLineRe = regexp.MustCompile(`(?m)^[ \t]*\{[^{}\r\n]*\}[ \t]*\n\n?`)
 )
 
 func nameOf(braces string) string { return strings.Trim(braces, "{}") }
@@ -166,7 +170,7 @@ func (m *Mail) checkBraces(field, value string) error {
 		// A mail program takes what touches a link for a part of its address.
 		before, _ := utf8.DecodeLastRuneInString(value[:at[0]])
 		after, _ := utf8.DecodeRuneInString(value[at[1]:])
-		if p.Link && (at[0] > 0 && !unicode.IsSpace(before) || at[1] < len(value) && !unicode.IsSpace(after)) {
+		if (p.Link || p.HasLinks) && (at[0] > 0 && !unicode.IsSpace(before) || at[1] < len(value) && !unicode.IsSpace(after)) {
 			return ValidationError{Msg: field + " needs a space or a line break before and after " + found + ", so that the link works", Field: field}
 		}
 	}
@@ -186,7 +190,7 @@ func (m *Mail) Fill(subject, text string, values Values) (string, string) {
 		return oneLine(values[name])
 	}
 	text = ownLineRe.ReplaceAllStringFunc(text, func(line string) string {
-		if value(strings.TrimRight(line, "\n")) == "" {
+		if value(bracesRe.FindString(line)) == "" {
 			return ""
 		}
 		return line

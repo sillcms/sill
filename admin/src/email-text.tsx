@@ -4,7 +4,7 @@ import { Link, useBlocker } from '@tanstack/react-router';
 import { type FocusEvent, useEffect, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { ApiError, errorText } from './api';
-import { emailKeys, type EmailText, emailTextPreviewQuery, emailTextsQuery, restoreEmailText, saveEmailText, TextSchema, type TextValues } from './email';
+import { codePointCount, emailKeys, type EmailText, emailTextPreviewQuery, emailTextsQuery, MAX_SUBJECT, MAX_TEXT, restoreEmailText, saveEmailText, TextSchema, type TextValues } from './email';
 import { TextState } from './email-mails';
 import { applyServerErrors } from './form-errors';
 import { settingsChanged } from './settings';
@@ -86,12 +86,16 @@ function TextEditor({ text }: { text: EmailText }) {
     onSettled: () => setRestoring(false),
   });
   async function reload() {
+    const before = getValues();
     setReloading(true);
     try {
       const fresh = (await client.query({ ...emailTextsQuery, staleTime: 0 })).find((t) => t.key === text.key);
       if (fresh) {
         store(fresh);
+        const typed = getValues();
         reset(valuesOf(fresh));
+        // A keystroke that followed the click is newer than the text the click asked for.
+        for (const name of fields) if (typed[name] !== before[name]) setValue(name, typed[name], { shouldDirty: true });
       }
     } catch (error) {
       setError('root.server', { message: errorText(error) });
@@ -110,6 +114,7 @@ function TextEditor({ text }: { text: EmailText }) {
     if (target instanceof HTMLInputElement) lastField.current = 'subject';
     else if (target instanceof HTMLTextAreaElement) lastField.current = 'text';
   }
+  const [subjectValue, textValue] = useWatch({ control, name: fields });
   const unsaved = isDirty || save.isPending;
   // The list of mails replaces this form, so a change of ?mail= asks too.
   const blocker = useBlocker({ shouldBlockFn: () => unsaved, enableBeforeUnload: () => unsaved, withResolver: true });
@@ -128,11 +133,11 @@ function TextEditor({ text }: { text: EmailText }) {
                 <div className="pg-row"><Button size="sm" busy={reloading} onClick={() => void reload()}>{reloading ? 'Reloading…' : 'Reload text'}</Button></div>
               </div>
             )}
-            <Field label="Subject" error={errors.subject?.message}>
-              <Input dir="auto" autoComplete="off" maxLength={150} {...register('subject')} />
+            <Field label="Subject" error={errors.subject?.message} count={{ length: codePointCount(subjectValue.trim()), max: MAX_SUBJECT }}>
+              <Input dir="auto" autoComplete="off" {...register('subject')} />
             </Field>
-            <Field label="Text" description="Plain text. Web addresses become links in most mail programs." error={errors.text?.message}>
-              <Textarea className="email-text-area" dir="auto" rows={12} maxLength={5000} {...register('text')} />
+            <Field label="Text" description="Plain text. Web addresses become links in most mail programs." error={errors.text?.message} count={{ length: codePointCount(textValue.trim()), max: MAX_TEXT }}>
+              <Textarea className="email-text-area" dir="auto" rows={12} {...register('text')} />
             </Field>
             <div className="pg-row">
               <Button type="submit" variant="primary" busy={save.isPending} disabled={!isDirty}>{save.isPending ? 'Saving…' : 'Save text'}</Button>
