@@ -3,7 +3,7 @@ import { getSchema } from '@tiptap/core';
 import { describe, expect, test } from 'bun:test';
 import { fromEditor, MARK, type PMNode, setKeySource, toEditor } from './convert';
 import { ptExtensions } from './extensions';
-import { countUnsafeLinks, safeHref } from './href';
+import { countUnsafeLinks, safeHref, sectionHref, textHref } from './href';
 import { must, mustAt } from '../test-utils';
 
 describe('safeHref', () => {
@@ -43,6 +43,28 @@ describe('safeHref', () => {
     '',
   ])
     test(`refuses ${JSON.stringify(bad)}`, () => expect(safeHref(bad)).toBeNull());
+});
+
+// The API's test reads the same file.
+describe('addresses the API takes', async () => {
+  const hrefs: { accepted: string[]; refused: string[] } = await Bun.file(
+    new URL('../../../api/internal/content/testdata/link-hrefs.json', import.meta.url),
+  ).json();
+
+  test('a section keeps what the API accepts, and nothing else', () => {
+    expect(hrefs.accepted.filter((href) => sectionHref(href) !== href)).toEqual([]);
+    expect(hrefs.refused.filter((href) => sectionHref(href) !== null)).toEqual([]);
+  });
+
+  test('a text does too, except that it refuses a backslash', () => {
+    expect(hrefs.accepted.filter((href) => textHref(href) !== href)).toEqual(hrefs.accepted.filter((href) => href.includes('\\')));
+    expect(hrefs.refused.filter((href) => textHref(href) !== null)).toEqual([]);
+  });
+
+  test('a phone number loses its spaces', () => {
+    expect(sectionHref('tel:+1 555 0100')).toBe('tel:+15550100');
+    expect(textHref(' tel:+1 555 0100 ')).toBe('tel:+15550100');
+  });
 });
 
 const schema = getSchema(ptExtensions());

@@ -1,5 +1,5 @@
-// What the editor says about an address safeHref refuses.
-export const LINK_RULE = 'Use a site path like /about/, an http(s) address, mailto: or tel:.';
+// What the editor says about an address textHref or sectionHref refuses.
+export const LINK_RULE = 'Use a site path like /about/, an http(s) address, mailto: or tel:, without spaces.';
 
 // The site refuses an address with a space, and people type phone numbers with them.
 export function phoneWithoutSpaces(href: string): string {
@@ -16,11 +16,29 @@ export function safeHref(href: string): string | null {
   return /^(https?:\/\/|mailto:|tel:|\/(?!\/))/i.test(value) ? phoneWithoutSpaces(value) : null;
 }
 
-// The same for a button, card or logo, whose address the API also takes with a
-// backslash after the start of its path.
+// Whether the API takes the address of a link; content.ValidLinkHref in Go is
+// the rule, and both are tested with the same addresses.
+function apiTakes(href: string): boolean {
+  if (/^(?:mailto|tel):/i.test(href)) return /^[^:]+:[^\x00-\x20\x7f\\]+$/.test(href);
+  if (/[\p{White_Space}\p{Cc}]/u.test(href)) return false;
+  if (href.startsWith('/')) return !/^\/[/\\]/.test(href);
+  const url = /^https?:\/\/(?:[^/?#@\\]*@)?([^/?#@]+)(\/[^?#]*)?(?:\?[^#]*)?(#.*)?$/i.exec(href);
+  if (!url) return false;
+  const [, host = '', path = '', fragment = ''] = url;
+  return /^(?:\[[^\]]+\]|[^:\\^`{|}%]+)(?::\d*)?$/.test(host) && !/%(?![\da-f]{2})/i.test(path + fragment);
+}
+
+// The address of a button, card or logo as it is saved, or null when the API
+// refuses it.
 export function sectionHref(href: string): string | null {
-  const value = href.trim();
-  return safeHref(value) ?? (/^(https?:\/\/[^\s/\\]+\/|\/(?![/\\]))[^\s\x00-\x1f\x7f]*$/i.test(value) ? value : null);
+  const value = phoneWithoutSpaces(href.trim());
+  return apiTakes(value) ? value : null;
+}
+
+// The same for a link someone types into a text, which must also be safe.
+export function textHref(href: string): string | null {
+  const value = safeHref(href);
+  return value !== null && apiTakes(value) ? value : null;
 }
 
 type Def = { _key?: unknown; _type?: unknown; href?: unknown };

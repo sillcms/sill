@@ -3,6 +3,7 @@ package content
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -217,33 +218,27 @@ func TestImportedHTMLCount(t *testing.T) {
 	}
 }
 
+// The admin's tests read the same file, so that the editor and the API agree.
 func TestValidLinkHref(t *testing.T) {
-	for href, want := range map[string]bool{
-		"https://example.com/a":       true,
-		"http://example.com":          true,
-		"/about/":                     true,
-		"mailto:ann@example.com":      true,
-		"MAILTO:ann@example.com":      true,
-		"mailto:":                     false,
-		"mailto:a b@example.com":      false,
-		"tel:+15550100":               true,
-		"TEL:+15550100":               true,
-		"tel:":                        false,
-		"tel:+1 555 0100":             false,
-		"tel:+1555\\0100":             false,
-		"javascript:alert(1)":         false,
-		"JavaScript:alert(1)":         false,
-		"data:text/html,x":            false,
-		"vbscript:msgbox":             false,
-		"//evil.example/":             false,
-		"/\\evil.example/":            false,
-		"#top":                        false,
-		"about.html":                  false,
-		"":                            false,
-		"https://example.com/\x00bad": false,
-	} {
-		if got := ValidLinkHref(href); got != want {
-			t.Errorf("ValidLinkHref(%q) = %v, want %v", href, got, want)
+	raw, err := os.ReadFile("testdata/link-hrefs.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hrefs struct{ Accepted, Refused []string }
+	if err := json.Unmarshal(raw, &hrefs); err != nil {
+		t.Fatal(err)
+	}
+	if len(hrefs.Accepted) == 0 || len(hrefs.Refused) == 0 {
+		t.Fatal("testdata/link-hrefs.json has an empty list")
+	}
+	for _, href := range hrefs.Accepted {
+		if !ValidLinkHref(href) {
+			t.Errorf("ValidLinkHref(%q) = false, want true", href)
+		}
+	}
+	for _, href := range append(hrefs.Refused, "tel:+1 555 0100") {
+		if ValidLinkHref(href) {
+			t.Errorf("ValidLinkHref(%q) = true, want false", href)
 		}
 	}
 }
