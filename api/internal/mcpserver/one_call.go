@@ -8,8 +8,7 @@ import (
 )
 
 // oneCall refuses a request that holds a list of calls. The SDK accepts lists
-// for protocol version 2025-03-26 and keeps every answer in memory until the
-// last one is ready. Later versions have no lists.
+// for protocol version 2025-03-26, and later versions have none.
 func oneCall(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := bufio.NewReader(r.Body)
