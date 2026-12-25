@@ -12,7 +12,7 @@ import (
 // them, with and without the trailing slash, and every pattern. Its rules carry
 // only what matching and following one needs.
 func RulesFor(ctx context.Context, q Querier, paths []string) (*Table, error) {
-	sources := make([]string, 0, 2*len(paths))
+	var sources []string
 	for _, p := range paths {
 		sources = append(sources, p)
 		if slashed, ok := slashRedirect(p); ok {
