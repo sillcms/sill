@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"runtime/debug"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -291,7 +292,7 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 		files[name] = file
 	}
 	for name, file := range files {
-		start := time.Now()
+		start := cpuTime(t)
 		if body, err := readMarkdown([]byte(file), 1); err == nil {
 			body.sizeImages(nil)
 			if _, err := body.JSON(); err != nil {
@@ -299,12 +300,24 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 			}
 		}
 		// Most take well under a second; the rest is room for a slow machine.
-		if took := time.Since(start); took > 3*time.Second {
+		if took := cpuTime(t) - start; took > 3*time.Second {
 			t.Errorf("%q took %v", name[:min(len(name), 40)], took)
 		} else if took > 500*time.Millisecond {
 			t.Logf("%q took %v", name[:min(len(name), 40)], took)
 		}
 	}
+}
+
+// cpuTime is the processor time this process has used. Unlike the wall clock,
+// it stands still while the test waits for a processor that the tests of other
+// packages hold.
+func cpuTime(t *testing.T) time.Duration {
+	t.Helper()
+	var used syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &used); err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(used.Utime.Nano() + used.Stime.Nano())
 }
 
 // linkTitles are files of one and two paragraphs, each within the limits of
