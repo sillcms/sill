@@ -64,7 +64,7 @@ function LoginHistoryPage() {
       title="Login history"
       sub="Every time someone tried to sign in as you."
       actions={
-        <Button size="sm" onClick={() => download.mutate()} disabled={!totals?.total || download.isPending}>
+        <Button size="sm" onClick={() => download.mutate()} busy={download.isPending} disabled={!totals?.total}>
           <Download size={14} aria-hidden />{download.isPending ? 'Downloading…' : 'Download CSV'}
         </Button>
       }
@@ -157,7 +157,7 @@ function AlertNote({ alert, viewingAs }: { alert: SignInAlert; viewingAs: boolea
         </p>
       </div>
       <div className="security-actions">
-        {!viewingAs && <Button size="sm" disabled={dismiss.isPending} onClick={() => dismiss.mutate()}>It was me</Button>}
+        {!viewingAs && <Button size="sm" busy={dismiss.isPending} onClick={() => dismiss.mutate()}>It was me</Button>}
         <Link to="/account/sign-in" className="ui-btn ui-btn-sm">Change password</Link>
       </div>
     </section>

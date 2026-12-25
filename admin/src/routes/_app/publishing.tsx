@@ -116,7 +116,7 @@ function PublishingPage() {
         sub="What was published, when and by whom. Republish the site or clear cached pages."
         actions={
           access.republish && (
-            <Button variant="primary" onClick={() => republish.mutate()} disabled={republish.isPending}>
+            <Button variant="primary" onClick={() => republish.mutate()} busy={republish.isPending}>
               {republish.isPending ? 'Queuing…' : 'Republish site'}
             </Button>
           )
@@ -280,8 +280,9 @@ function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watc
       {(page > 1 || query.data?.hasNext) && (
         <PrevNext
           label={`Page ${page}`}
-          prevDisabled={page <= 1 || query.isPlaceholderData}
-          nextDisabled={!query.data?.hasNext || query.isPlaceholderData}
+          busy={query.isPlaceholderData}
+          prevDisabled={page <= 1}
+          nextDisabled={!query.data?.hasNext}
           onPrev={() => void navigate({ search: { page: page - 1 } })}
           onNext={() => void navigate({ search: { page: page + 1 } })}
         />
@@ -328,7 +329,7 @@ function HistoryRow({
       </td>
       <td className="pb-act">
         {canRetry && (
-          <Button size="sm" onClick={onRetry} disabled={retrying}>
+          <Button size="sm" onClick={onRetry} busy={retrying}>
             {retrying ? 'Queuing…' : 'Run again'}
           </Button>
         )}
@@ -414,12 +415,12 @@ function ClearCacheCard({
         )}
         <div className="pb-purge-actions">
           {mayPurge && (
-            <Button type="submit" variant="primary" disabled={purge.isPending}>
+            <Button type="submit" variant="primary" busy={purge.isPending}>
               {purge.isPending ? 'Clearing…' : 'Clear addresses'}
             </Button>
           )}
           {clearAll && (
-            <Button variant="danger" onClick={() => setConfirming(true)} disabled={clear.isPending}>
+            <Button variant="danger" onClick={() => setConfirming(true)} busy={clear.isPending}>
               Clear everything
             </Button>
           )}
@@ -436,7 +437,7 @@ function ClearCacheCard({
           footer={
             <>
               <Button onClick={() => setConfirming(false)}>Cancel</Button>
-              <Button variant="danger" onClick={() => clear.mutate()} disabled={clear.isPending}>
+              <Button variant="danger" onClick={() => clear.mutate()} busy={clear.isPending}>
                 {clear.isPending ? 'Clearing…' : 'Clear everything'}
               </Button>
             </>
@@ -537,7 +538,7 @@ function HookRow({ hook, onQueued }: { hook: DeployHook; onQueued: () => void })
             if (v === 'publish' || v === 'manual') update.mutate({ runs: v });
           }}
         />
-        <Button size="sm" onClick={() => run.mutate()} disabled={!hook.enabled || run.isPending}>
+        <Button size="sm" onClick={() => run.mutate()} busy={run.isPending} disabled={!hook.enabled}>
           {run.isPending ? 'Queuing…' : 'Run'}
         </Button>
       </div>
@@ -576,7 +577,7 @@ function CDNCard() {
       description="When content is published, the CDN in front of the site is asked to drop the changed pages. The CDN address and credentials are set on the server."
       footer={
         data.cdn.configured && (
-          <Button variant="secondary" onClick={() => test.mutate()} disabled={test.isPending}>
+          <Button variant="secondary" onClick={() => test.mutate()} busy={test.isPending}>
             {test.isPending ? 'Testing…' : 'Test connection'}
           </Button>
         )

@@ -23,6 +23,7 @@ export type StatusChange = { status: Exclude<EntryStatus, 'scheduled'> } | { sta
 export function PublishButton({
   entry,
   busy,
+  disabled: blocked = false,
   onPublish,
   onStatus,
   onSchedule,
@@ -31,6 +32,7 @@ export function PublishButton({
 }: {
   entry: Entry;
   busy: boolean;
+  disabled?: boolean;
   onPublish: () => void;
   onStatus: (change: StatusChange) => void;
   onSchedule: () => void;
@@ -38,13 +40,13 @@ export function PublishButton({
   className?: string;
 }) {
   const action = primaryAction(entry);
-  const disabled = busy || (action.kind === 'publish-draft' && action.disabled);
+  const disabled = blocked || (action.kind === 'publish-draft' && action.disabled);
   return (
     <div className={['ui-split', 'ed-split', className].filter(Boolean).join(' ')}>
       <Button
         variant="primary"
+        busy={busy}
         disabled={disabled}
-        aria-busy={busy}
         onClick={onPublish}
         {...(action.kind === 'publish-draft' && action.disabled && { title: 'No saved changes to publish yet' })}
       >
@@ -53,7 +55,7 @@ export function PublishButton({
       <Menu
         label="Publish options"
         trigger={
-          <Button variant="primary" className="ed-split-more" aria-label="More publish options" disabled={busy}>
+          <Button variant="primary" className="ed-split-more" aria-label="More publish options" busy={busy} disabled={blocked}>
             <ChevronDown size={16} aria-hidden />
           </Button>
         }
@@ -126,8 +128,7 @@ export function ScheduleDialog({
           </DialogClose>
           <Button
             variant="primary"
-            disabled={busy}
-            aria-busy={busy}
+            busy={busy}
             onClick={() => {
               const result = zonedInstant(when, timeZone);
               if (result.kind !== 'valid') {

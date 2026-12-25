@@ -21,7 +21,7 @@ import { errorText } from './api';
 import { applyServerErrors } from './form-errors';
 import { saveSettings, settingsChanged, settingsQuery, type SiteSettings } from './settings';
 import { showToast } from './toast';
-import { Button } from './ui/Button';
+import { Button, Pressable } from './ui/Button';
 import { Radio, RadioGroup, Switch } from './ui/Choice';
 import { FormAlert } from './ui/Field';
 import { Dialog } from './ui/Overlay';
@@ -114,7 +114,7 @@ export function AgentPolicyForm({ settings, children }: { settings: SiteSettings
             values.
           </p>
           <div className="pg-row">
-            <Button size="sm" disabled={reloading} onClick={() => void reloadSettings()}>
+            <Button size="sm" busy={reloading} onClick={() => void reloadSettings()}>
               {reloading ? 'Reloading…' : 'Reload settings'}
             </Button>
           </div>
@@ -152,9 +152,9 @@ export function AgentPolicyForm({ settings, children }: { settings: SiteSettings
                   ) : (
                     <>
                       Set here. Server default: {onOff(defaults[sw.key])}.{' '}
-                      <button type="button" className="ag-link" disabled={busy} onClick={() => setValue(sw.key, null, { shouldDirty: true })}>
+                      <Pressable type="button" className="ag-link" busy={busy} onClick={() => setValue(sw.key, null, { shouldDirty: true })}>
                         Use the server default<span className="visually-hidden"> for {sw.label}</span>
-                      </button>
+                      </Pressable>
                     </>
                   )}
                 </p>
@@ -214,7 +214,7 @@ export function AgentPolicyForm({ settings, children }: { settings: SiteSettings
       </Card>
       {children}
       <div className="pg-row ag-save">
-        <Button type="submit" variant="primary" disabled={save.isPending || (!isDirty && !base.agent_settings_unreadable)}>
+        <Button type="submit" variant="primary" busy={save.isPending} disabled={!isDirty && !base.agent_settings_unreadable}>
           <Save size={16} aria-hidden /><span>{save.isPending ? 'Saving…' : 'Save agent settings'}</span>
         </Button>
         <span aria-live="polite" className="pg-note">

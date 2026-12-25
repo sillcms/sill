@@ -489,18 +489,18 @@ function EntriesPage() {
           <span className="el-grow" />
           {bulkBusy && <span aria-live="polite">Working…</span>}
           {canSetStatus && (
-            <Button size="sm" disabled={bulkBusy} onClick={() => void bulkPublish()}>
+            <Button size="sm" busy={bulkBusy} onClick={() => void bulkPublish()}>
               Publish
             </Button>
           )}
           {canTag && <BulkAddTag lang={selectionLanguage(selected, Object.fromEntries(rows.map((e) => [e.id, e.lang])))} disabled={bulkBusy} onPick={(tag) => void bulkTag(tag)} />}
           {canReassign && <BulkChangeAuthor disabled={bulkBusy} onPick={(person) => void bulkAuthor(person)} />}
           {canSetStatus && (
-            <Button size="sm" variant="danger" disabled={bulkBusy} onClick={askBulkTrash}>
+            <Button size="sm" variant="danger" busy={bulkBusy} onClick={askBulkTrash}>
               Move to trash
             </Button>
           )}
-          <Button size="sm" disabled={bulkBusy || exportSelected.isPending} onClick={() => exportSelected.mutate(selected)}>
+          <Button size="sm" busy={bulkBusy || exportSelected.isPending} onClick={() => exportSelected.mutate(selected)}>
             {exportSelected.isPending ? 'Exporting…' : 'Export selected'}
           </Button>
           <Button size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])}>
@@ -680,11 +680,12 @@ function BulkAddTag({ lang, disabled, onPick }: { lang: string | undefined; disa
       label="Add a tag to the selected entries"
       open={open}
       onOpenChange={(next) => {
+        if (next && disabled) return;
         setOpen(next);
         if (!next) setQ('');
       }}
       trigger={
-        <Button size="sm" disabled={disabled}>
+        <Button size="sm" busy={disabled}>
           Add tag…
         </Button>
       }
@@ -733,11 +734,12 @@ function BulkChangeAuthor({ disabled, onPick }: { disabled: boolean; onPick: (pe
       label="Change the author of the selected entries"
       open={open}
       onOpenChange={(next) => {
+        if (next && disabled) return;
         setOpen(next);
         if (!next) setQ('');
       }}
       trigger={
-        <Button size="sm" disabled={disabled}>
+        <Button size="sm" busy={disabled}>
           Change author…
         </Button>
       }
@@ -818,15 +820,15 @@ function NewEntryAction({ type, lang, editing }: { type: Entry['type'] | undefin
     if (asksFirst) void navigate({ to: '/entries/new', search: { type: declared.key } });
     else create.mutate({ key: declared.key, language: lang });
   };
-  const disabled = !declared || !lang || create.isPending;
+  const disabled = !declared || !lang;
   if (!can(session, 'entries:create')) return null;
   return (
     <PageAction>
-      <Button variant="primary" className="el-new-full" disabled={disabled} onClick={start}>
+      <Button variant="primary" className="el-new-full" busy={create.isPending} disabled={disabled} onClick={start}>
         <Plus size={16} className="ui-icon" aria-hidden />
         {label}
       </Button>
-      <IconButton label={label} bordered className="el-new-icon" disabled={disabled} onClick={start}>
+      <IconButton label={label} bordered className="el-new-icon" busy={create.isPending} disabled={disabled} onClick={start}>
         <Plus size={16} className="ui-icon" aria-hidden />
       </IconButton>
     </PageAction>

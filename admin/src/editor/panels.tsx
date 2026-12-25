@@ -302,7 +302,7 @@ export function LanguagePanel({ entry, readOnly, onBeforeTranslate, onMarkUpToDa
         </fieldset>
       )}
       {isTranslation && source.entry_id && entry.source_changed && <Button
-        disabled={markingUpToDate || translate.isPending} onClick={onMarkUpToDate}>
+        busy={markingUpToDate || translate.isPending} onClick={onMarkUpToDate}>
         {markingUpToDate ? 'Updating…' : 'Mark as up to date'}
       </Button>}
       <h3>Translations</h3>
@@ -325,7 +325,7 @@ export function LanguagePanel({ entry, readOnly, onBeforeTranslate, onMarkUpToDa
         <h3>Translate</h3>
         <p className="hint">Starts a draft copy of your saved content in the other language, linked to this entry.</p>
         {missing.map((member) => (
-          <Button key={member.lang} disabled={translate.isPending || markingUpToDate} onClick={() => translate.mutate(member.lang)}>
+          <Button key={member.lang} busy={translate.isPending || markingUpToDate} onClick={() => translate.mutate(member.lang)}>
             Create {member.name || member.lang.toUpperCase()} translation
           </Button>
         ))}
@@ -419,7 +419,7 @@ export function RevisionsPanel({
               </ul>
               {!readOnly && (
                 <Button
-                  disabled={restore.isPending}
+                  busy={restore.isPending}
                   onClick={() => {
                     if (dirty) setRestoring(selected);
                     else restore.mutate(selected);
@@ -442,7 +442,7 @@ export function RevisionsPanel({
         footer={
           <>
             <Button onClick={() => setRestoring(null)} disabled={restore.isPending}>Keep editing</Button>
-            <Button variant="primary" onClick={() => { if (restoring) restore.mutate(restoring); }} disabled={restore.isPending} aria-busy={restore.isPending}>
+            <Button variant="primary" onClick={() => { if (restoring) restore.mutate(restoring); }} busy={restore.isPending}>
               {restore.isPending ? 'Restoring…' : 'Restore revision'}
             </Button>
           </>

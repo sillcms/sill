@@ -1,4 +1,5 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Pressable } from '../ui/Button';
 import { Calendar, ChevronDown, Folder, Image as ImageIcon, Link2, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
@@ -295,14 +296,15 @@ function TermPicker({
       label={`Add ${noun}`}
       open={open}
       onOpenChange={(next) => {
+        if (next && disabled) return;
         setOpen(next);
         if (!next) setQ('');
       }}
       trigger={
-        <button type="button" className="ed-add" aria-label={`Add ${noun}`} disabled={disabled}>
+        <Pressable type="button" className="ed-add" aria-label={`Add ${noun}`} busy={disabled}>
           <Plus size={14} aria-hidden />
           {has.length === 0 && `Add ${taxonomy.singular}`}
-        </button>
+        </Pressable>
       }
     >
       <div className="ed-tag-pop">

@@ -30,7 +30,7 @@ import {
 import { showToast } from '../../../toast';
 import { Avatar } from '../../../ui/Avatar';
 import { Badge } from '../../../ui/Badge';
-import { Button, IconButton } from '../../../ui/Button';
+import { Button, IconButton, Pressable } from '../../../ui/Button';
 import { DateTimePicker } from '../../../ui/DateTimePicker';
 import { zonedInstant } from '../../../ui/date-time';
 import { Menu, MenuItem } from '../../../ui/Menu';
@@ -142,7 +142,7 @@ function ReleasePage() {
         actions={
           <>
             {canPublishNow && release.status !== 'failed' && (
-              <Button variant="primary" disabled={busy} onClick={() => confirm(false)}>
+              <Button variant="primary" busy={busy} onClick={() => confirm(false)}>
                 Publish now…
               </Button>
             )}
@@ -188,7 +188,7 @@ function ReleasePage() {
             )}
             {canPublishNow && (
               <div className="rl-alert-a">
-                <Button variant="primary" disabled={busy} onClick={() => confirm(true)}>
+                <Button variant="primary" busy={busy} onClick={() => confirm(true)}>
                   Publish the rest
                 </Button>
               </div>
@@ -211,10 +211,10 @@ function ReleasePage() {
               </Button>
               {mayChooseVersion(me, release, entry.stage) && (
                 <>
-                  <Button size="sm" variant="primary" disabled={choose.isPending} onClick={() => choose.mutate({ entry, use: 'latest' })}>
+                  <Button size="sm" variant="primary" busy={choose.isPending} onClick={() => choose.mutate({ entry, use: 'latest' })}>
                     Use the latest version
                   </Button>
-                  <Button size="sm" disabled={choose.isPending} onClick={() => choose.mutate({ entry, use: 'pinned' })}>
+                  <Button size="sm" busy={choose.isPending} onClick={() => choose.mutate({ entry, use: 'pinned' })}>
                     Keep version {entry.pinned_version}
                   </Button>
                 </>
@@ -269,7 +269,7 @@ function ReleasePage() {
                     </td>
                     <td className="pg-act">
                       {live && mayRemove(me, release, entry.stage) && (
-                        <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate(entry)}>
+                        <Button size="sm" variant="ghost" busy={remove.isPending} onClick={() => remove.mutate(entry)}>
                           Remove<span className="ui-sr"> {entry.title}</span>
                         </Button>
                       )}
@@ -300,11 +300,11 @@ function ReleasePage() {
             )}
             {canPublishNow && (
               <div className="rl-side-a">
-                <Button size="sm" disabled={busy} onClick={() => setScheduling(true)}>
+                <Button size="sm" busy={busy} onClick={() => setScheduling(true)}>
                   {release.status === 'open' ? 'Schedule…' : 'Change time…'}
                 </Button>
                 {release.status === 'scheduled' && (
-                  <Button size="sm" disabled={busy} aria-busy={unschedule.isPending} onClick={() => unschedule.mutate()}>
+                  <Button size="sm" busy={busy} onClick={() => unschedule.mutate()}>
                     Unschedule
                   </Button>
                 )}
@@ -342,7 +342,7 @@ function ReleasePage() {
             <DialogClose>
               <Button disabled={publish.isPending}>Cancel</Button>
             </DialogClose>
-            <Button variant="primary" disabled={publish.isPending} aria-busy={publish.isPending} onClick={() => confirming && publish.mutate(confirming)}>
+            <Button variant="primary" busy={publish.isPending} onClick={() => confirming && publish.mutate(confirming)}>
               {confirming?.rest ? 'Publish the rest' : `Publish ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`}
             </Button>
           </>
@@ -378,7 +378,7 @@ function ReleasePage() {
             <DialogClose>
               <Button disabled={destroy.isPending}>Cancel</Button>
             </DialogClose>
-            <Button variant="danger" disabled={destroy.isPending} aria-busy={destroy.isPending} onClick={() => destroy.mutate()}>
+            <Button variant="danger" busy={destroy.isPending} onClick={() => destroy.mutate()}>
               Delete release
             </Button>
           </>
@@ -437,8 +437,7 @@ function ScheduleReleaseDialog({ release, onDone, onClose }: { release: Release;
           </DialogClose>
           <Button
             variant="primary"
-            disabled={schedule.isPending}
-            aria-busy={schedule.isPending}
+            busy={schedule.isPending}
             onClick={() => {
               const result = zonedInstant(when, zone);
               if (result.kind !== 'valid') {
@@ -512,12 +511,12 @@ function AddEntriesDialog({ release, onAdded, onClose }: { release: Release; onA
           )}
           {rows.map((e) => (
             <li key={e.id}>
-              <button type="button" className="rl-pick-btn" disabled={add.isPending || found.isPlaceholderData || inRelease.has(e.id)} onClick={() => add.mutate(e.id)}>
+              <Pressable type="button" className="rl-pick-btn" busy={add.isPending || found.isPlaceholderData} disabled={inRelease.has(e.id)} onClick={() => add.mutate(e.id)}>
                 <span className="rl-pick-name">
                   <bdi>{e.title || 'Untitled'}</bdi> <span className="rl-lang">{e.lang.toUpperCase()}</span>
                 </span>
                 <span className="pg-mut">{inRelease.has(e.id) ? 'Added' : 'Add'}</span>
-              </button>
+              </Pressable>
             </li>
           ))}
         </ul>

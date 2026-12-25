@@ -57,7 +57,7 @@ export function SenderForm({ settings }: { settings: EmailSettings }) {
           <Input autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={100} {...register('dkim_selector')} />
         </Field>
         <div className="pg-row">
-          <Button type="submit" variant="primary" disabled={save.isPending || !isDirty}>{save.isPending ? 'Saving…' : 'Save sender'}</Button>
+          <Button type="submit" variant="primary" busy={save.isPending} disabled={!isDirty}>{save.isPending ? 'Saving…' : 'Save sender'}</Button>
         </div>
       </form>
       <Dialog
@@ -87,7 +87,7 @@ export function DomainCard({ settings }: { settings: EmailSettings }) {
     <Card
       title="Domain check"
       description={domain ? <>Looks up the DNS records of <bdi>{domain}</bdi> that tell receivers this mail is really yours.</> : 'Looks up the DNS records that tell receivers this mail is really yours.'}
-      actions={domain && <Button disabled={check.isPending} onClick={() => check.mutate()}>{check.isPending ? 'Checking…' : last ? 'Check again' : 'Check now'}</Button>}
+      actions={domain && <Button busy={check.isPending} onClick={() => check.mutate()}>{check.isPending ? 'Checking…' : last ? 'Check again' : 'Check now'}</Button>}
     >
       {check.isError && <p role="alert" className="pg-alert">{errorText(check.error)}</p>}
       <div role="status" className="pg-note">{check.isPending ? 'Looking up the records…' : last && <CheckSummary check={last} />}</div>

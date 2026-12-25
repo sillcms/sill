@@ -92,7 +92,7 @@ function ReviewScreen({ entry }: { entry: Entry }) {
               <>
                 <Button onClick={() => setRequesting(true)}>Request changes</Button>
                 {canApprove && (
-                  <Button variant="success" onClick={() => approve.mutate()} disabled={approve.isPending} aria-busy={approve.isPending}>
+                  <Button variant="success" onClick={() => approve.mutate()} busy={approve.isPending}>
                     <CircleCheck size={16} aria-hidden />
                     Approve
                   </Button>

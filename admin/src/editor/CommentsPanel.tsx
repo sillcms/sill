@@ -134,7 +134,7 @@ export function Thread({
       )}
       <ReplyForm entryId={entryId} threadId={t.id} label={`Reply to the comments on “${t.anchor.quote}”`} onAnnounce={onAnnounce} />
       <div className="ed-thread-actions">
-        <Button size="sm" onClick={() => toggle.mutate()} disabled={toggle.isPending}>
+        <Button size="sm" onClick={() => toggle.mutate()} busy={toggle.isPending}>
           {resolved ? 'Reopen' : 'Resolve'}
         </Button>
       </div>
@@ -190,7 +190,7 @@ function ReplyForm({
         <Textarea rows={2} aria-label={label} {...register('body')} />
       </Field>
       {body.trim() !== '' && (
-        <Button type="submit" size="sm" variant="primary" disabled={reply.isPending || commentTooLong(body)}>
+        <Button type="submit" size="sm" variant="primary" busy={reply.isPending} disabled={commentTooLong(body)}>
           Post reply
         </Button>
       )}

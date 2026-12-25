@@ -60,7 +60,7 @@ function SignInPage() {
               <small role={statusFailed ? 'alert' : undefined}>{statusFailed ? 'Could not load the two-step status.' : twoFactor.isPending ? 'Checking status…' : status?.enabled ? `Authenticator app on${status.required ? ' · required for your role' : ''}` : 'Authenticator app off'}</small>
             </div></div>
             <div className="security-actions">
-              {statusFailed && <Button size="sm" onClick={() => void twoFactor.refetch()} disabled={twoFactor.isFetching}>Try again</Button>}
+              {statusFailed && <Button size="sm" onClick={() => void twoFactor.refetch()} busy={twoFactor.isFetching}>Try again</Button>}
               <Link className="ui-btn ui-btn-sm" to="/account/security">Manage</Link>
             </div>
           </div>
@@ -102,7 +102,7 @@ function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   });
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Change password" description="Your other sessions, passkeys and personal API tokens are removed, and a pending email change is cancelled. This device stays signed in."
-      footer={<><Button onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" type="submit" form="change-password" disabled={save.isPending}>{save.isPending ? 'Changing…' : 'Change password'}</Button></>}>
+      footer={<><Button onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" type="submit" form="change-password" busy={save.isPending}>{save.isPending ? 'Changing…' : 'Change password'}</Button></>}>
       <form id="change-password" className="rd-form" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
         <FormAlert errors={errors} />
         <Field label="Current password" error={errors.current_password?.message}><Input type="password" autoComplete="current-password" {...register('current_password')} /></Field>
@@ -141,7 +141,7 @@ function ConnectedAppsCard() {
                 <strong>{grant.name}</strong>
                 <small>{grant.scopes.length ? `Can ${grant.scopes.join(', ')}` : 'Full access as you'}</small>
               </div></div>
-              <div className="security-actions"><Button size="sm" disabled={revoke.isPending} onClick={() => setRevoking(grant)}>Disconnect…</Button></div>
+              <div className="security-actions"><Button size="sm" busy={revoke.isPending} onClick={() => setRevoking(grant)}>Disconnect…</Button></div>
             </div>
           ))}
         </div>
@@ -155,7 +155,7 @@ function ConnectedAppsCard() {
         description="Its access stops at once. Connect it again by signing in there."
         footer={<>
           <Button onClick={() => setRevoking(undefined)}>Keep it connected</Button>
-          <Button variant="danger" disabled={revoke.isPending} onClick={() => revoking && revoke.mutate(revoking)}>Disconnect</Button>
+          <Button variant="danger" busy={revoke.isPending} onClick={() => revoking && revoke.mutate(revoking)}>Disconnect</Button>
         </>}
       />
     </Card>

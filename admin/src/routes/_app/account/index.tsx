@@ -64,7 +64,7 @@ function AccountPage() {
   });
 
   return <AccountSecurityPage profile={profile} className="account-page" title="Your profile" sub="Your identity and preferences on this site." actions={
-    <Button variant="primary" type="submit" form="account-profile" disabled={!isDirty || isSubmitting || photo.isPending}>
+    <Button variant="primary" type="submit" form="account-profile" busy={isSubmitting} disabled={!isDirty || photo.isPending}>
       {isSubmitting ? 'Saving…' : 'Save profile'}
     </Button>
   }>
@@ -99,8 +99,8 @@ function AccountPage() {
           <h2>Profile photo</h2>
           <div className="account-identity"><Avatar name={profile.name} {...(profile.avatar_url ? { src: profile.avatar_url } : {})} size="xl" /><div><strong><bdi>{profile.display_name || profile.name}</bdi></strong><Badge>{ROLES[profile.role].label}</Badge></div></div>
           <div className="account-actions">
-            {can(profile, 'media:upload') && <Button disabled={photo.isPending || isSubmitting} onClick={() => setPicking(true)}>Choose photo</Button>}
-            {profile.avatar_media_id && <Button disabled={photo.isPending || isSubmitting} onClick={() => photo.mutate(null)}>Remove photo</Button>}
+            {can(profile, 'media:upload') && <Button busy={photo.isPending || isSubmitting} onClick={() => setPicking(true)}>Choose photo</Button>}
+            {profile.avatar_media_id && <Button busy={photo.isPending || isSubmitting} onClick={() => photo.mutate(null)}>Remove photo</Button>}
           </div>
           <p className="ui-help">Your initials appear when no photo is set.</p>
         </section>
@@ -147,8 +147,8 @@ function EmailChangeControl() {
           changes once you open it. The link expires {formatDateTime(change.expires_at)}.
         </p>
         <div className="account-actions">
-          <Button size="sm" disabled={resend.isPending} onClick={() => resend.mutate()}>Resend email</Button>
-          <Button size="sm" disabled={cancel.isPending} onClick={() => setConfirmCancel(true)}>Cancel change</Button>
+          <Button size="sm" busy={resend.isPending} onClick={() => resend.mutate()}>Resend email</Button>
+          <Button size="sm" busy={cancel.isPending} onClick={() => setConfirmCancel(true)}>Cancel change</Button>
         </div>
         <Dialog
           open={confirmCancel}
@@ -159,7 +159,7 @@ function EmailChangeControl() {
           description={`The link sent to ${change.new_email} stops working.`}
           footer={<>
             <Button onClick={() => setConfirmCancel(false)}>Keep the change</Button>
-            <Button variant="danger" disabled={cancel.isPending} onClick={() => cancel.mutate()}>Cancel change</Button>
+            <Button variant="danger" busy={cancel.isPending} onClick={() => cancel.mutate()}>Cancel change</Button>
           </>}
         />
       </div>
@@ -209,7 +209,7 @@ function ChangeEmailDialog({ onClose }: { onClose: () => void }) {
       description="We email a confirmation link to the new address. Your sign-in email changes once you open it."
       footer={<>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" disabled={request.isPending || invalid || !password} onClick={() => request.mutate({ email: newEmail.trim(), password })}>
+        <Button variant="primary" busy={request.isPending} disabled={invalid || !password} onClick={() => request.mutate({ email: newEmail.trim(), password })}>
           Send confirmation
         </Button>
       </>}

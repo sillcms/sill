@@ -176,7 +176,7 @@ function ResetPasswordForm({ token, requirements }: { token: string; requirement
           />
           {errors.confirm && <AuthError id="confirm-error">{errors.confirm.message}</AuthError>}
         </div>
-        <Button type="submit" variant="primary" size="lg" className="auth-submit" disabled={!token || reset.isPending}>
+        <Button type="submit" variant="primary" size="lg" className="auth-submit" busy={reset.isPending} disabled={!token}>
           {reset.isPending ? 'Saving…' : 'Save password'}
         </Button>
       </form>

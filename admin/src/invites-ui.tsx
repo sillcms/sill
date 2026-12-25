@@ -142,7 +142,7 @@ function InviteForm({ onDone, onManualLink }: { onDone: () => void; onManualLink
       footer={
         <>
           <Button onClick={onDone}>Cancel</Button>
-          <Button type="submit" form={formId} variant="primary" disabled={send.isPending}>
+          <Button type="submit" form={formId} variant="primary" busy={send.isPending}>
             {send.isPending ? 'Sending…' : delivery === 'email' ? 'Send invite' : 'Create and copy link'}
           </Button>
         </>
@@ -320,7 +320,7 @@ export function InvitesTable({
                     <Menu
                       label={`Actions for ${invite.email}`}
                       trigger={
-                        <IconButton label={`Actions for ${invite.email}`} disabled={working}>
+                        <IconButton label={`Actions for ${invite.email}`} busy={working}>
                           <MoreHorizontal size={16} className="ui-icon" aria-hidden />
                         </IconButton>
                       }
@@ -359,7 +359,7 @@ export function InvitesTable({
             </DialogClose>
             <Button
               variant={confirm?.kind === 'revoke' ? 'danger' : 'primary'}
-              disabled={working}
+              busy={working}
               onClick={() => {
                 if (!confirm) return;
                 if (confirm.kind === 'revoke') revoke.mutate(confirm.invite);

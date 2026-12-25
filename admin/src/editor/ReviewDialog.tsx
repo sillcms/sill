@@ -45,7 +45,7 @@ export function SendForReviewDialog({
       footer={
         <>
           <Button disabled={sending} onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="submit" form="review-send-form" variant="primary" disabled={sending} aria-busy={sending}>
+          <Button type="submit" form="review-send-form" variant="primary" busy={sending}>
             {sending ? 'Sending…' : 'Send for review'}
           </Button>
         </>

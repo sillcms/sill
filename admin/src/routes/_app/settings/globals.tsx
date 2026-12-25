@@ -179,7 +179,7 @@ export function DeleteGlobal({ global, onDone, onDeleted }: { global: Global; on
           <DialogClose>
             <Button>Cancel</Button>
           </DialogClose>
-          <Button variant="danger" disabled={remove.isPending || !checked} onClick={() => remove.mutate()}>
+          <Button variant="danger" busy={remove.isPending} disabled={!checked} onClick={() => remove.mutate()}>
             {remove.isPending ? 'Deleting…' : 'Delete global'}
           </Button>
         </>
@@ -330,7 +330,7 @@ function GlobalForm({
         ) : (
           <>
             <Button onClick={requestClose}>Cancel</Button>
-            <Button type="submit" form={formId} variant="primary" disabled={save.isPending}>
+            <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
               {save.isPending ? 'Saving…' : global ? 'Save' : 'Add global'}
             </Button>
           </>

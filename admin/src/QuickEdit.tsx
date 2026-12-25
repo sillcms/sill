@@ -80,7 +80,7 @@ export function QuickEditDrawer({
         description={<bdi>{entry.title || 'Untitled'}</bdi>}
         actions={
           <>
-            <Button size="sm" type="button" onClick={requestEditor} disabled={detail.isPending || saving}>
+            <Button size="sm" type="button" onClick={requestEditor} busy={saving} disabled={detail.isPending}>
               <ExternalLink size={14} aria-hidden />
               Open editor
             </Button>
@@ -97,7 +97,7 @@ export function QuickEditDrawer({
             <Button type="button" onClick={requestClose} disabled={detail.isPending || saving}>
               Cancel
             </Button>
-            <Button variant="primary" type="submit" form="quick-edit" disabled={!detail.data || !canQuickEdit(entry, profile) || saving}>
+            <Button variant="primary" type="submit" form="quick-edit" busy={saving} disabled={!detail.data || !canQuickEdit(entry, profile)}>
               {saving ? 'Saving…' : 'Save to draft'}
             </Button>
           </>

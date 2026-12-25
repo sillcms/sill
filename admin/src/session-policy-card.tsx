@@ -58,7 +58,7 @@ export function SessionPolicyCard({ policy }: { policy: SessionPolicy }) {
       footer={
         <>
           <Button disabled={!dirty || save.isPending} onClick={() => { setForm(initial); setFormError(''); }}>Discard</Button>
-          <Button variant="primary" disabled={!dirty || save.isPending} onClick={submit}>
+          <Button variant="primary" busy={save.isPending} disabled={!dirty} onClick={submit}>
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         </>

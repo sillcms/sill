@@ -357,7 +357,7 @@ test('Run goes from the 404 of a site never checked, through the busy state, to 
 
     await act(async () => run().click());
     await settle(() => run().textContent === 'Running…', 'the busy state');
-    expect(run().disabled).toBe(true);
+    expect(run().getAttribute('aria-disabled')).toBe('true');
     expect(host.querySelector('section')?.getAttribute('aria-busy')).toBe('true');
     await act(async () => run().click());
     await act(async () => answerRun(Response.json({ data: lastRun })));

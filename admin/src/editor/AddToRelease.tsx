@@ -4,7 +4,7 @@ import { errorText } from '../api';
 import { ReleaseNameDialog, StatusBadge, useReleaseTime } from '../release-ui';
 import { addToRelease, createRelease, entryReleasesQuery, type Release, releaseKeys, releaseListQuery, removeFromRelease } from '../releases';
 import { closeToast, showToast } from '../toast';
-import { Button } from '../ui/Button';
+import { Button, Pressable } from '../ui/Button';
 import { Dialog, DialogClose } from '../ui/Overlay';
 
 // The editor's "Add to release": the open and scheduled releases, or a new one.
@@ -94,7 +94,7 @@ export function AddToReleaseDialog({
           {list.isError && <li className="pg-mut">Could not load releases.</li>}
           {releases.map((release) => (
             <li key={release.id}>
-              <button type="button" className="rl-pick-btn" disabled={add.isPending || held.isPending || holding.has(release.id) || (release.status === 'scheduled' && !mayPublish)} onClick={() => add.mutate(release)}>
+              <Pressable type="button" className="rl-pick-btn" busy={add.isPending} disabled={held.isPending || holding.has(release.id) || (release.status === 'scheduled' && !mayPublish)} onClick={() => add.mutate(release)}>
                 <span className="rl-pick-name">{release.name}</span>
                 {holding.has(release.id) ? (
                   <span className="pg-mut">Already in it</span>
@@ -105,7 +105,7 @@ export function AddToReleaseDialog({
                 ) : (
                   <StatusBadge status={release.status} />
                 )}
-              </button>
+              </Pressable>
             </li>
           ))}
           <li>

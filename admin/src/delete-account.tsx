@@ -53,7 +53,7 @@ export function DeleteAccountSection() {
         description="This signs you out everywhere and cannot be undone."
         footer={<>
           <Button onClick={() => show(false)}>Keep my account</Button>
-          <Button variant="danger" disabled={del.isPending || !password} onClick={() => del.mutate(password)}>Delete account</Button>
+          <Button variant="danger" busy={del.isPending} disabled={!password} onClick={() => del.mutate(password)}>Delete account</Button>
         </>}
       >
         {formError && <p role="alert" className="pg-alert">{formError}</p>}

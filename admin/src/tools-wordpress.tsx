@@ -40,7 +40,7 @@ export function WordPressPanel({ runId, onRun }: { runId: string | undefined; on
         setFileError(next && next.size > 64 * 1024 * 1024 ? 'Choose a WXR export no larger than 64 MiB. Do not trim content out to make it fit.' : '');
       }} /></Field>
       <p className="ui-help">A complete WordPress WXR export, up to 64 MiB. Scanning creates no entries, users, terms, media or redirects.</p>
-      <Button type="submit" variant="primary" disabled={scan.isPending || !file || !!fileError}>{scan.isPending ? 'Uploading export…' : 'Scan export'}</Button>
+      <Button type="submit" variant="primary" busy={scan.isPending} disabled={!file || !!fileError}>{scan.isPending ? 'Uploading export…' : 'Scan export'}</Button>
     </form>
     {runId && (run.isPending ? <p role="status">Loading the import run…</p> : run.isError ? <LoadError what="the import run" onRetry={() => void run.refetch()} /> : current && <>
       <Toolbar><h2>{current.mode === 'scan' ? 'Scan report' : 'Import run'}</h2><Badge tone={current.status === 'failed' ? 'err' : current.status === 'succeeded' || current.status === 'scanned' ? 'ok' : 'default'}>{LABELS[current.status]}</Badge><span className="pg-grow" /><Button disabled={run.isFetching} onClick={() => void run.refetch()}>Refresh</Button></Toolbar>
@@ -51,7 +51,7 @@ export function WordPressPanel({ runId, onRun }: { runId: string | undefined; on
       {current.report && <ScanReport report={current.report} />}
       {current.import_report && <ImportReport report={current.import_report} />}
       {current.mode === 'scan' && current.status === 'scanned' && <div className="ops-form-footer"><p className="ui-help">Importing can create public entries and contributor accounts, and fetch attachment URLs. Take a backup first.</p><Button variant="primary" onClick={() => setConfirming(true)}>Review and import…</Button></div>}
-      {current.status === 'failed' && <Button disabled={retry.isPending} onClick={() => retry.mutate(current.id)}>{retry.isPending ? 'Queuing resume…' : 'Resume failed run'}</Button>}
+      {current.status === 'failed' && <Button busy={retry.isPending} onClick={() => retry.mutate(current.id)}>{retry.isPending ? 'Queuing resume…' : 'Resume failed run'}</Button>}
     </>)}
     <Dialog open={confirming} onOpenChange={(open) => { if (!start.isPending) setConfirming(open); }} role="alertdialog" title="Import this WordPress content?" description="This writes to your site. Published WordPress entries can become public, new authors become contributors without usable passwords, and media is fetched from public attachment URLs. Unsupported content remains skipped." footer={<><Button disabled={start.isPending} onClick={() => setConfirming(false)}>Cancel</Button><Button variant="primary" disabled={start.isPending || !current || current.mode !== 'scan' || current.status !== 'scanned'} onClick={() => { if (current) start.mutate(current.id, { onSuccess: (saved) => onRun(saved.id) }); }}>{start.isPending ? 'Starting import…' : 'Import content'}</Button></>}>
       <p className="ops-confirm">{current && <><bdi>{current.filename}</bdi>. </>}Have a current backup before continuing. Existing accounts are linked by email without changing their passwords or roles.</p>

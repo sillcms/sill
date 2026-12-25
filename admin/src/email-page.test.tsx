@@ -280,3 +280,37 @@ test('failed mail that does not load says so and can be loaded again', async () 
   expect(api.sent('GET', '/integrations/email/failures')).toHaveLength(2);
   await page.unmount();
 });
+
+test('Check now and Send me a test keep the focus while the request runs, and send it once (#1030)', async () => {
+  const api = fakeApi();
+  const answer = globalThis.fetch;
+  const held: (() => void)[] = [];
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') await new Promise<void>((resolve) => held.push(resolve));
+    return answer(input, init);
+  }, { preconnect: realFetch.preconnect });
+  const page = await mount('/integrations/email');
+  await until(() => text().includes('Not checked yet'), 'the unchecked state');
+
+  async function press(name: string, busy: string) {
+    const button = find('button', name);
+    button.focus();
+    await click(button);
+    await until(() => button.textContent === busy, busy);
+    expect(button.hasAttribute('disabled')).toBe(false);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    await click(button);
+    expect(held).toHaveLength(1);
+    await act(async () => held.pop()?.());
+    await until(() => !button.hasAttribute('aria-busy'), 'the end of the request');
+    expect(document.activeElement).toBe(button);
+  }
+  await press('Check now', 'Checking…');
+  await click(find('[role="tab"]', 'Mails'));
+  await until(() => text().includes('Always sent'), 'the mails');
+  await click(find('button', 'Preview Password reset'));
+  await until(() => text().includes('Send me a test'), 'the preview');
+  await press('Send me a test', 'Sending…');
+  expect(api.sent('POST', '/integrations/email/test')).toHaveLength(1);
+  await page.unmount();
+});

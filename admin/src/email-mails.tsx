@@ -69,7 +69,7 @@ function PreviewDialog({ mail, settings, to, onClose }: { mail: EmailMail; setti
       description="The mail as Sill sends it, with made-up names and links."
       footer={
         <>
-          {!off && <Button disabled={test.isPending || !previews.isSuccess} onClick={() => test.mutate()}>{test.isPending ? 'Sending…' : 'Send me a test'}</Button>}
+          {!off && <Button busy={test.isPending} disabled={!previews.isSuccess} onClick={() => test.mutate()}>{test.isPending ? 'Sending…' : 'Send me a test'}</Button>}
           <Button variant="primary" onClick={onClose}>Close</Button>
         </>
       }
@@ -101,7 +101,7 @@ export function FailuresPanel() {
     <div className="email-panel pg-stack">
       <div className="pg-row">
         <p className="pg-note email-grow">Mail the mail server did not take in the last week, at most {EMAIL_FAILURES_SHOWN}. A mail it took and returned later is not listed here: that answer goes to the sender address.</p>
-        <Button disabled={failures.isFetching} onClick={() => void failures.refetch()}>Refresh</Button>
+        <Button busy={failures.isFetching} onClick={() => void failures.refetch()}>Refresh</Button>
       </div>
       {failures.isError ? (
         <LoadError what="the failed mail" onRetry={() => void failures.refetch()} />
