@@ -72,7 +72,12 @@ function inlineText(value: unknown): string {
 // without that limit shows nothing in place of the ones after it.
 const MAX_BODY_GLOBALS = 1000;
 
-type Filling = { globals: Globals; left: number };
+// The most bytes their values may add to one body, as many as a save accepts
+// for the body itself. The first value that does not fit is left out, and so is
+// every one after it.
+const MAX_BODY_GLOBAL_BYTES = 2 * 1024 * 1024;
+
+type Filling = { globals: Globals; left: number; bytesLeft: number };
 
 function resolveTextBlock(block: PTBlock, filling: Filling): PTBlock {
   const markDefs: MarkDef[] = [...(block.markDefs ?? [])];
@@ -83,6 +88,12 @@ function resolveTextBlock(block: PTBlock, filling: Filling): PTBlock {
     const value = filling.globals[child.key];
     const text = inlineText(value);
     if (!text) return [];
+    const bytes = Buffer.byteLength(text) + (isLink(value) ? Buffer.byteLength(value.href) : 0);
+    if (bytes > filling.bytesLeft) {
+      filling.left = 0;
+      return [];
+    }
+    filling.bytesLeft -= bytes;
     if (!isLink(value)) return [{ _type: "span" as const, text, marks: [] }];
     const linkKey = `${child._key ?? `global-${index}`}-link`;
     markDefs.push({ _type: "link", _key: linkKey, href: value.href });
@@ -111,7 +122,7 @@ function resolveBlock(block: PTBlock, filling: Filling): PTBlock {
 // depth. A link global becomes a link to its address. A global that is
 // missing (not public, no value, deleted) leaves nothing in its place.
 export function resolveGlobals(blocks: PTBlock[], globals: Globals): PTBlock[] {
-  const filling = { globals, left: MAX_BODY_GLOBALS };
+  const filling = { globals, left: MAX_BODY_GLOBALS, bytesLeft: MAX_BODY_GLOBAL_BYTES };
   return blocks.map((block) => resolveBlock(block, filling));
 }
 
