@@ -339,7 +339,7 @@ test('a selection opens the card when it has text of the link only', async () =>
   expect(card()).toBeNull();
   // The whole link, as the editor selects it after a double click.
   expect(await select(5, 9)).toBe('us and us');
-  expect(card()?.[0]).toBe('About us Published');
+  await until(() => card()?.[0] === 'About us Published', 'the card');
 });
 
 test('typing in a link closes the card and asks nothing', async () => {
