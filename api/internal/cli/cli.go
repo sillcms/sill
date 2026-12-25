@@ -134,7 +134,7 @@ func printMainUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, `usage: sill <command> [arguments]
 
 Commands:
-  user create --email <email> --name <name> --role <administrator|editor|author|contributor>
+  user create --email <email> --name <name> --role <administrator|editor|author|contributor|key of a custom role>
   user reset-link [--admin-url <url>] <email>
   user reset-two-factor <email>
   users list

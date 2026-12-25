@@ -219,6 +219,77 @@ func TestRestoreGivesNobodyMoreAccessThanJustBefore(t *testing.T) {
 	}
 }
 
+// The roles are those from just before the restore, and each account keeps the
+// lower of its two roles as they are now.
+func TestRestoreGivesNobodyMoreThroughACustomRole(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	role := func(key string, capabilities ...auth.Capability) {
+		t.Helper()
+		db.exec(`INSERT INTO roles (key, label, capabilities) VALUES ($1, 'Name of ' || $1, $2)
+			ON CONFLICT (key) DO UPDATE SET capabilities = excluded.capabilities, updated_at = now()`, key, capabilities)
+	}
+	invite := func(key, state string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		db.exec(`INSERT INTO user_invites (id, email, role, expires_at, email_status, revoked_at)
+			VALUES ($1, $1::uuid::text || '@example.test', $2, now() + interval '1 day', 'sent', CASE WHEN $3 = 'revoked' THEN now() END)`, id, key, state)
+		return id
+	}
+	draft := []auth.Capability{auth.CapEntriesRead, auth.CapEntriesCreate, auth.CapEntriesEditOwn, auth.CapEntriesDeleteOwn, auth.CapTokensManageOwn, auth.CapPreferencesManageOwn}
+	role("desk", append(draft, auth.CapEntriesEditAny, auth.CapMenusManage)...)
+	role("library", auth.CapEntriesRead, auth.CapTokensManageOwn, auth.CapPreferencesManageOwn, auth.CapMediaUpload)
+	role("menus", append(draft, auth.CapMenusManage)...)
+	role("gone", append(draft, auth.CapTermsManage)...)
+
+	admin := db.user("administrator")
+	same, raised, lowered := db.user("desk"), db.user("menus"), db.user("desk")
+	apart, apartFromLibrary, wasGone, wasGoneNowLibrary := db.user("author"), db.user("menus"), db.user("gone"), db.user("gone")
+	deleted := db.user("gone")
+	closed, sent := invite("gone", "revoked"), invite("gone", "sent")
+	backupID := backUp(t, s, pool)
+
+	role("desk", append(draft, auth.CapMenusManage)...)
+	db.exec(`UPDATE roles SET label = CASE key WHEN 'desk' THEN 'Name of menus' ELSE 'Name of desk' END || ' now' WHERE key IN ('desk', 'menus')`)
+	role("new", append(draft, auth.CapRedirectsManage)...)
+	db.exec(`UPDATE users SET role = 'editor' WHERE id = $1`, raised)
+	db.exec(`UPDATE users SET role = 'contributor' WHERE id = $1`, lowered)
+	db.exec(`UPDATE users SET role = 'new' WHERE id = $1`, apart)
+	db.exec(`UPDATE users SET role = 'library' WHERE id = ANY($1)`, []uuid.UUID{apartFromLibrary, wasGoneNowLibrary})
+	db.exec(`UPDATE users SET role = 'new' WHERE id = $1`, wasGone)
+	db.exec(`DELETE FROM users WHERE id = $1`, deleted)
+	db.exec(`UPDATE user_invites SET revoked_at = now() WHERE id = $1`, sent)
+	db.exec(`DELETE FROM roles WHERE key = 'gone'`)
+	before := db.texts(`SELECT to_jsonb(r)::text FROM roles r`)
+	restoreAs(t, s, pool, admin, backupID)
+
+	if after := db.texts(`SELECT to_jsonb(r)::text FROM roles r`); !slices.Equal(after, before) {
+		t.Errorf("roles after the restore:\n%s\nwant those from just before it:\n%s", strings.Join(after, "\n"), strings.Join(before, "\n"))
+	}
+	for _, tc := range []struct {
+		name string
+		id   uuid.UUID
+		want string
+	}{
+		{"with the same role", same, "desk"},
+		{"with a role that holds more now", raised, "menus"},
+		{"with a role that holds less now", lowered, "contributor"},
+		{"whose two roles each hold something more", apart, "contributor"},
+		{"who can do less than a contributor now", apartFromLibrary, "library"},
+		{"whose role was deleted", wasGone, "contributor"},
+		{"whose role was deleted and who can do less than a contributor now", wasGoneNowLibrary, "library"},
+		{"who is only in the backup", deleted, "contributor, disabled"},
+	} {
+		if got := db.account(tc.id); got != tc.want {
+			t.Errorf("account %s = %q after the restore, want %q", tc.name, got, tc.want)
+		}
+	}
+	if got := db.texts(`SELECT coalesce(role, 'no role') || CASE WHEN revoked_at IS NULL THEN ', open' ELSE ', closed' END FROM user_invites WHERE id = ANY($1)`,
+		[]uuid.UUID{closed, sent}); !slices.Equal(got, []string{"no role, closed", "no role, closed"}) {
+		t.Errorf("invitations with a deleted role = %v, want both closed and without a role", got)
+	}
+}
+
 func TestRestoreChangesNobodysWayToSignIn(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	db, users, logs := site{t, pool}, auth.NewStore(pool), captureLogs(t)

@@ -103,7 +103,11 @@ func TestUserDirectoryFiltersAndCounts(t *testing.T) {
 		t.Fatalf("row has no last_active_at: %v", first)
 	}
 
-	for _, bad := range []string{"?role=owner", "?status=gone"} {
+	// A link to the people with a role can outlive the role.
+	if page := getUsers(t, app, adminToken, "?role=owner"); page.Total != 0 || len(page.Data) != 0 {
+		t.Errorf("an unknown role: total %d with %d rows, want none", page.Total, len(page.Data))
+	}
+	for _, bad := range []string{"?role=Not+a+key", "?status=gone"} {
 		if status, body := request(t, app, http.MethodGet, "/api/v1/admin/users"+bad, adminToken, ""); status != http.StatusUnprocessableEntity {
 			t.Errorf("GET /users%s = %d %s, want 422", bad, status, body)
 		}

@@ -5,7 +5,7 @@ last-verified: 0f42630f 2026-12-17
 ---
 # Media library
 
-Editors and authors upload images and files, find them by name or alt text, and edit each file's alt text and caption in a details panel that also shows where the file is used.
+Editors and authors upload images and files, find them by name or alt text, and edit each file's alt text and caption in a details panel that also shows where the file is used. Someone who can't manage everyone's files, such as an author, sees the details of a colleague's file but can't change them.
 
 ## Sub-features
 

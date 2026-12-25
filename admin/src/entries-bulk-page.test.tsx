@@ -317,6 +317,32 @@ test('the row menu offers the trash and its undo only where the API allows a sta
   }
 });
 
+test('the row menu offers a copy only to people who may create entries', async () => {
+  for (const [capabilities, offered] of [
+    [['entries:read', 'entries:edit_own', 'entries:edit_any', 'entries:create'], true],
+    [['entries:read', 'entries:edit_own', 'entries:edit_any'], false],
+  ] as const) {
+    backend('desk', mine);
+    const answer = globalThis.fetch;
+    globalThis.fetch = Object.assign(
+      async (input: string | URL | Request, init?: RequestInit) =>
+        String(input).endsWith('/session') ? Response.json({ data: { ...profile('desk'), capabilities } }) : answer(input, init),
+      { preconnect: realFetch.preconnect },
+    );
+    const page = await mount();
+    try {
+      await until(() => rowBox('Winter menu') !== undefined, 'the list');
+      await click([...document.querySelectorAll<HTMLElement>('button')].find((b) => b.getAttribute('aria-label') === 'Actions for Winter menu'));
+      const items = () => [...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent?.trim() ?? '');
+      await until(() => items().length > 0, 'the menu');
+      expect([capabilities.length, items().includes('Duplicate')]).toEqual([capabilities.length, offered]);
+    } finally {
+      await page.unmount();
+      document.body.innerHTML = '';
+    }
+  }
+});
+
 test('the row menu moves an entry to the trash only after the question is answered', async () => {
   backend('editor', [entry('e1', 'Winter menu', 'u1')]);
   const answer = globalThis.fetch;

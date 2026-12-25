@@ -615,6 +615,7 @@ function EntriesPage() {
                       entry={entry}
                       canQuickEdit={canQuickEdit(entry, session.data)}
                       canSetStatus={session.data !== undefined && canPublish(entry, session.data)}
+                      canDuplicate={can(session.data, 'entries:create')}
                       busy={statusChange.isPending || duplicate.isPending}
                       onQuickEdit={() => setQuickEdit(entry)}
                       onStatus={(status) => changeStatus(entry, status)}
@@ -1238,6 +1239,7 @@ function RowMenu({
   entry,
   canQuickEdit,
   canSetStatus,
+  canDuplicate,
   busy,
   onQuickEdit,
   onStatus,
@@ -1248,6 +1250,7 @@ function RowMenu({
   canQuickEdit: boolean;
   // Trashing and restoring are status changes, which need the publish right.
   canSetStatus: boolean;
+  canDuplicate: boolean;
   busy: boolean;
   onQuickEdit: () => void;
   onStatus: (status: Exclude<EntryStatus, 'scheduled'>) => void;
@@ -1266,9 +1269,11 @@ function RowMenu({
     >
       {canQuickEdit && <MenuItem onClick={onQuickEdit}>Quick edit</MenuItem>}
       <MenuItem onClick={() => void navigate({ to: '/entries/$id', params: { id: entry.id } })}>Edit</MenuItem>
-      <MenuItem disabled={busy} onClick={onDuplicate}>
-        Duplicate
-      </MenuItem>
+      {canDuplicate && (
+        <MenuItem disabled={busy} onClick={onDuplicate}>
+          Duplicate
+        </MenuItem>
+      )}
       <MenuItem onClick={onDownload}>Download as Markdown</MenuItem>
       {canSetStatus && (
         <>
@@ -1355,6 +1360,7 @@ function EntryCards({
               entry={entry}
               canQuickEdit={canQuickEdit(entry, profile)}
               canSetStatus={profile !== undefined && canPublish(entry, profile)}
+              canDuplicate={can(profile, 'entries:create')}
               busy={busy}
               onQuickEdit={() => onQuickEdit(entry)}
               onStatus={(status) => onStatus(entry, status)}

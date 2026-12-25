@@ -7,6 +7,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { formatShortDate } from './format';
 import { type TwoFactorPolicy, twoFactorPolicyQuery } from './security-policies';
+import { roleList } from './test-capabilities';
 import { TwoStepBanner } from './shell/TwoStepBanner';
 import { TwoFactorPolicyCard } from './two-factor-policy-card';
 
@@ -74,7 +75,7 @@ test('the two-step card says who is missing and saves the days with the roles', 
   client.setQueryData(twoFactorPolicyQuery.queryKey, policy);
   const { host, unmount } = await mount(() => {
     const { data } = useQuery({ ...twoFactorPolicyQuery, staleTime: Infinity });
-    return data ? <TwoFactorPolicyCard policy={data} unavailable={false} /> : null;
+    return data ? <TwoFactorPolicyCard roles={roleList().data} policy={data} unavailable={false} /> : null;
   }, client);
   const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === text);
   const days = host.querySelector<HTMLInputElement>('input[type="number"]');
@@ -89,8 +90,8 @@ test('the two-step card says who is missing and saves the days with the roles', 
   try {
     expect([...host.querySelectorAll('.pg-note')].slice(0, 4).map((p) => p.textContent)).toEqual([
       '1 of 1 person has a second step.',
-      '2 of 5 people have a second step. Show editors without one',
-      '0 of 1 person has a second step. Show authors without one',
+      '2 of 5 people have a second step. Show who has none with the role Editor',
+      '0 of 1 person has a second step. Show who has none with the role Author',
       'Nobody has this role.',
     ]);
     const link = new URL(host.querySelector('a')?.getAttribute('href') ?? '', 'http://admin.test');
@@ -144,7 +145,7 @@ test('the two-step card keeps one method on and saves which count and whether br
     { preconnect: realFetch.preconnect },
   );
   const client = new QueryClient();
-  const { host, unmount } = await mount(() => <TwoFactorPolicyCard policy={policy} unavailable={false} />, client);
+  const { host, unmount } = await mount(() => <TwoFactorPolicyCard roles={roleList().data} policy={policy} unavailable={false} />, client);
   const save = () => act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Save')?.click());
   const label = (text: string) => [...host.querySelectorAll('label')].find((l) => l.textContent === text);
   const toggle = (text: string) => act(async () => label(text)?.querySelector('input')?.click());

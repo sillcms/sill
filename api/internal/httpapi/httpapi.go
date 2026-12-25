@@ -246,6 +246,7 @@ func New(d Deps) *fiber.App {
 	registerDeployRoutes(adm, d)
 	registerDeployHookRoutes(adm, d)
 	registerUserRoutes(adm, d)
+	registerRoleRoutes(adm, d)
 	registerInviteRoutes(adm, d)
 	registerTokenRoutes(adm, d)
 	registerShellRoutes(adm, d)

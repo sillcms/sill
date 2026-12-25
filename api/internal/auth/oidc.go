@@ -707,7 +707,7 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIdentity, 
 			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotInvited}
 		}
 		name := oidcDisplayName(id.claims.Name, email)
-		if err := validateUserInput(email, name, policy.DefaultRole); err != nil {
+		if err := validateUserInput(email, name); err != nil {
 			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
 		}
 		if userID, err = db.NewID(); err != nil {
@@ -737,7 +737,7 @@ func oidcInviteUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIden
 	var email, role, state string
 	var canPublish bool
 	var stored []byte
-	err := tx.QueryRow(ctx, `SELECT i.email, i.role, i.can_publish, i.token_hash, `+inviteStatusSQL+`
+	err := tx.QueryRow(ctx, `SELECT i.email, COALESCE(i.role, ''), i.can_publish, i.token_hash, `+inviteStatusSQL+`
 		FROM user_invites i WHERE i.id = $1 FOR UPDATE`, inviteID).Scan(&email, &role, &canPublish, &stored, &state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedInviteClosed}
@@ -764,7 +764,7 @@ func oidcInviteUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIden
 		return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
 	}
 	name := oidcDisplayName(id.claims.Name, email)
-	if err := validateUserInput(email, name, Role(role)); err != nil {
+	if err := validateUserInput(email, name); err != nil {
 		return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
 	}
 	userID, err := db.NewID()

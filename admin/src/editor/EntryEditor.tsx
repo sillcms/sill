@@ -795,7 +795,7 @@ export function EntryEditor({
           Withdraw from review
         </MenuItem>
       )}
-      {entry.has_draft && (
+      {entry.has_draft && !readOnly && (
         <>
           <MenuSeparator />
           <MenuItem
@@ -891,7 +891,7 @@ export function EntryEditor({
             onSchedule={() => setScheduling(true)}
             onSendForReview={() => void startReview()}
           />
-        ) : (
+        ) : !readOnly && (
           <Button variant="primary" className="ed-top-publish" onClick={() => void startReview()} disabled={conflict}>
             <MessageSquareShare size={16} aria-hidden />
             Send for review
@@ -1045,7 +1045,7 @@ export function EntryEditor({
               }}
               marks={marks}
               activeMark={activeThread}
-              onComment={() => void startComment()}
+              onComment={editor ? () => void startComment() : undefined}
               onMarkSelect={(id) => {
                 setActiveThread(id);
                 showPanel('comments');
@@ -1154,7 +1154,7 @@ export function EntryEditor({
         <SidePanel
           entry={entry}
           readOnly={readOnly}
-          statusReadOnly={!editor}
+          editReadOnly={!editor}
           pickedCover={pickedCover}
           tab={tab}
           onTab={setTab}
@@ -1206,7 +1206,7 @@ export function EntryEditor({
             >
               {entry.status === 'published' ? 'Publish changes' : entry.status === 'scheduled' ? 'Publish now' : 'Publish'}
             </Button>
-          ) : (
+          ) : !readOnly && (
             <Button size="lg" variant="primary" className="ed-phone-primary" onClick={() => void startReview()} disabled={conflict}>
               Send for review
             </Button>

@@ -346,7 +346,7 @@ function AccountMenu({ user, slim }: { user: Profile; slim: boolean }) {
               <span className="shell-me-t">
                 <span className="shell-me-n"><bdi>{user.display_name || user.name}</bdi></span>
                 <span className="shell-me-s">
-                  {roleName(user.role)} · {site}
+                  {user.role === 'administrator' ? 'Admin' : (user.role_name ?? user.role)} · {site}
                 </span>
               </span>
               <ChevronsUpDown size={14} className="shell-ic" aria-hidden />
@@ -367,11 +367,6 @@ function AccountMenu({ user, slim }: { user: Profile; slim: boolean }) {
       </MenuGroup>
     </Menu>
   );
-}
-
-function roleName(role: string): string {
-  if (role === 'administrator') return 'Admin';
-  return role.charAt(0).toUpperCase() + role.slice(1);
 }
 
 function SiteSwitcher() {

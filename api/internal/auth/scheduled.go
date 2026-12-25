@@ -53,19 +53,19 @@ const ReasonSchedulerCannotPublish = "the user who scheduled it can no longer pu
 const reasonAuthorCannotPublish = "the author can no longer publish"
 
 // scheduledWork holds the scheduled releases, and the entries scheduled
-// themselves or by their working draft, that a user wrote or scheduled. For a
-// delete it also holds the other releases and entries that name the user.
+// themselves or by their working draft, that the users wrote or scheduled. For a
+// delete it also holds the other releases and entries that name them.
 type scheduledWork struct {
-	userID            uuid.UUID
+	users             []uuid.UUID
 	releases, entries []uuid.UUID
 }
 
-// lockScheduledWorkTx locks what may have to stop when the user loses rights.
+// lockScheduledWorkTx locks what may have to stop when the users lose rights.
 // Call it before locking any user, in the order db.InTx gives. deleting also
-// locks every other release and entry that names the user, since the delete
+// locks every other release and entry that names a user, since the delete
 // clears them.
-func lockScheduledWorkTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, deleting bool) (scheduledWork, error) {
-	w := scheduledWork{userID: userID}
+func lockScheduledWorkTx(ctx context.Context, tx pgx.Tx, users []uuid.UUID, deleting bool) (scheduledWork, error) {
+	w := scheduledWork{users: users}
 	lock := func(sql string, args ...any) ([]uuid.UUID, error) {
 		rows, err := tx.Query(ctx, sql, args...)
 		if err != nil {
@@ -76,27 +76,33 @@ func lockScheduledWorkTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, delet
 	var err error
 	// FOR UPDATE would also hold back a save of an entry this waits for: updating
 	// its own pin twice makes the foreign key check read the release.
-	if w.releases, err = lock(`SELECT id FROM releases WHERE status = 'scheduled' AND (scheduled_by = $1 OR id IN (
-			SELECT m.release_id FROM release_entries m JOIN entries e ON e.id = m.entry_id WHERE e.author_id = $1))
-			OR $2 AND $1 IN (owner_id, scheduled_by)
-		ORDER BY id FOR NO KEY UPDATE`, userID, deleting); err != nil {
+	if w.releases, err = lock(`SELECT id FROM releases WHERE status = 'scheduled' AND (scheduled_by = ANY($1) OR id IN (
+			SELECT m.release_id FROM release_entries m JOIN entries e ON e.id = m.entry_id WHERE e.author_id = ANY($1)))
+			OR $2 AND ARRAY[owner_id, scheduled_by] && $1
+		ORDER BY id FOR NO KEY UPDATE`, users, deleting); err != nil {
 		return w, err
 	}
 	w.entries, err = lock(`SELECT id FROM entries WHERE id IN (
-			SELECT id FROM entries WHERE status = 'scheduled' AND (author_id = $1 OR scheduled_by = $1)
+			SELECT id FROM entries WHERE status = 'scheduled' AND (author_id = ANY($1) OR scheduled_by = ANY($1))
 			UNION SELECT d.entry_id FROM entry_drafts d JOIN entries e ON e.id = d.entry_id
-				WHERE d.publish_at IS NOT NULL AND (e.author_id = $1 OR d.scheduled_by = $1)
-			UNION SELECT id FROM entries WHERE $2 AND $1 IN (author_id, created_by, updated_by, updated_by_impersonator,
-				published_by, scheduled_by, source_changed_by)
-			UNION SELECT entry_id FROM entry_drafts WHERE $2 AND $1 IN (updated_by, scheduled_by))
-		ORDER BY id FOR NO KEY UPDATE`, userID, deleting)
+				WHERE d.publish_at IS NOT NULL AND (e.author_id = ANY($1) OR d.scheduled_by = ANY($1))
+			UNION SELECT id FROM entries WHERE $2 AND ARRAY[author_id, created_by, updated_by, updated_by_impersonator,
+				published_by, scheduled_by, source_changed_by] && $1
+			UNION SELECT entry_id FROM entry_drafts WHERE $2 AND ARRAY[updated_by, scheduled_by] && $1)
+		ORDER BY id FOR NO KEY UPDATE`, users, deleting)
 	return w, err
 }
 
-// stopTx stops what the user loses the right to publish when they change from
-// was to now: work they wrote, whoever scheduled it, and work they scheduled for
-// others. was is what lockUserTx returned; now is nil once they are gone, which
-// stops everything they scheduled. A right they never had stops nothing, so an
+// losesPublishing reports whether a right to publish that was has is missing in now.
+func losesPublishing(was, now *User) bool {
+	return was.Has(CapEntriesPublishOwn) && !now.Has(CapEntriesPublishOwn) ||
+		was.Has(CapEntriesPublishAny) && !now.Has(CapEntriesPublishAny)
+}
+
+// stopTx stops what each of the users loses the right to publish when they
+// change from was to now: work they wrote, whoever scheduled it, and work they
+// scheduled for others. For one user, was is what lockUserTx returned; now is nil
+// once they are gone, which stops everything they scheduled. A right they never had stops nothing, so an
 // editor's schedule of a contributor's entry stands. Each kind stops where its
 // scheduled run would leave it: entries go back to draft, drafts need a review
 // and releases fail.
@@ -104,13 +110,13 @@ func (w scheduledWork) stopTx(ctx context.Context, tx pgx.Tx, was, now *User) er
 	gone := now == nil
 	lostOwn := was.Has(CapEntriesPublishOwn) && !now.Has(CapEntriesPublishOwn)
 	lostAny := was.Has(CapEntriesPublishAny) && !now.Has(CapEntriesPublishAny)
-	if !gone && !lostOwn && !lostAny {
+	if !gone && !losesPublishing(was, now) {
 		return nil
 	}
-	const stops = `(e.author_id = $2 AND $3 OR s.scheduled_by = $2 AND ($4 OR $5 AND e.author_id IS DISTINCT FROM $2))`
+	const stops = `(e.author_id = ANY($2) AND $3 OR s.scheduled_by = ANY($2) AND ($4 OR $5 AND e.author_id IS DISTINCT FROM s.scheduled_by))`
 
 	rows, err := tx.Query(ctx, `SELECT e.id FROM entries e JOIN entries s ON s.id = e.id
-		WHERE e.id = ANY($1) AND e.status = 'scheduled' AND `+stops, w.entries, w.userID, lostOwn, gone, lostAny)
+		WHERE e.id = ANY($1) AND e.status = 'scheduled' AND `+stops, w.entries, w.users, lostOwn, gone, lostAny)
 	if err != nil {
 		return err
 	}
@@ -122,13 +128,13 @@ func (w scheduledWork) stopTx(ctx context.Context, tx pgx.Tx, was, now *User) er
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE entry_drafts s SET needs_review = true,
-			needs_review_reason = CASE WHEN s.scheduled_by = $2 THEN $6 ELSE $7 END
+			needs_review_reason = CASE WHEN s.scheduled_by = ANY($2) THEN $6 ELSE $7 END
 		FROM entries e WHERE e.id = s.entry_id AND e.id = ANY($1) AND s.publish_at IS NOT NULL AND NOT s.needs_review AND `+stops,
-		w.entries, w.userID, lostOwn, gone, lostAny, ReasonSchedulerCannotPublish, reasonAuthorCannotPublish); err != nil {
+		w.entries, w.users, lostOwn, gone, lostAny, ReasonSchedulerCannotPublish, reasonAuthorCannotPublish); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `WITH blocked AS (
-			SELECT s.id, m.entry_id, CASE WHEN s.scheduled_by = $2 THEN $6 ELSE $7 END AS reason
+			SELECT s.id, m.entry_id, CASE WHEN s.scheduled_by = ANY($2) THEN $6 ELSE $7 END AS reason
 			FROM releases s JOIN release_entries m ON m.release_id = s.id JOIN entries e ON e.id = m.entry_id
 			WHERE s.id = ANY($1) AND s.status = 'scheduled' AND `+stops+`
 		), failed AS (
@@ -138,6 +144,6 @@ func (w scheduledWork) stopTx(ctx context.Context, tx pgx.Tx, was, now *User) er
 		UPDATE release_entries m SET release_status = 'failed',
 			failure_reason = coalesce((SELECT b.reason FROM blocked b WHERE b.id = m.release_id AND b.entry_id = m.entry_id), '')
 		WHERE m.release_id IN (SELECT id FROM blocked)`,
-		w.releases, w.userID, lostOwn, gone, lostAny, ReasonSchedulerCannotPublish, reasonAuthorCannotPublish)
+		w.releases, w.users, lostOwn, gone, lostAny, ReasonSchedulerCannotPublish, reasonAuthorCannotPublish)
 	return err
 }

@@ -453,7 +453,7 @@ func TestOIDCDisplayNameFitsByteLimit(t *testing.T) {
 	if len(name) > maxNameBytes || !utf8.ValidString(name) {
 		t.Fatalf("name is %d bytes, valid UTF-8 = %v; want at most %d valid bytes", len(name), utf8.ValidString(name), maxNameBytes)
 	}
-	if err := validateUserInput("ada@example.test", name, RoleContributor); err != nil {
+	if err := validateUserInput("ada@example.test", name); err != nil {
 		t.Fatalf("validateUserInput: %v", err)
 	}
 }

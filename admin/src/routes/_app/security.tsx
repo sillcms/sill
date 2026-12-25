@@ -17,6 +17,7 @@ import {
   sessionPolicyQuery,
   twoFactorPolicyQuery,
 } from '../../security-policies';
+import { roleOptions, type RoleDetails, rolesQuery } from '../../roles';
 import { type OIDCSettings, parseDomains, saveSSOPolicy, ssoKeys, ssoPolicyQuery } from '../../sso';
 import { showToast } from '../../toast';
 import { TwoFactorPolicyCard } from '../../two-factor-policy-card';
@@ -26,12 +27,12 @@ import { Field, FormAlert, Input, Textarea } from '../../ui/Field';
 import { Dialog } from '../../ui/Overlay';
 import { Card, LoadError, Page, PageHeader } from '../../ui/Page';
 import { Select } from '../../ui/Select';
-import { ROLES } from '../../users';
 
 export const Route = createFileRoute('/_app/security')({
   loader: ({ context }) => {
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
     if (!me || !can(me, 'settings:manage')) return;
+    void context.queryClient.query(rolesQuery).catch(noop);
     void context.queryClient.query(ssoPolicyQuery).catch(noop);
     void context.queryClient.query(passwordPolicyQuery).catch(noop);
     void context.queryClient.query(sessionPolicyQuery).catch(noop);
@@ -40,13 +41,9 @@ export const Route = createFileRoute('/_app/security')({
   component: SecurityPage,
 });
 
-// Administrator is not offered: a domain rule must never hand out full control.
-const DEFAULT_ROLES = ['editor', 'author', 'contributor'] as const;
-const ROLE_OPTIONS = DEFAULT_ROLES.map((role) => ({ value: role, label: ROLES[role].label }));
-
 const PolicySchema = z.object({
   allowed_domains: z.string().refine((s) => parseDomains(s).length <= 100, 'List at most 100 domains.'),
-  default_role: z.enum(DEFAULT_ROLES),
+  default_role: z.string().min(1),
   invite_only: z.boolean(),
   link_verified_email: z.boolean(),
 });
@@ -65,6 +62,7 @@ function SecurityPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
   const allowed = can(me, 'settings:manage');
   const { data, isPending, isError, refetch } = useQuery({ ...ssoPolicyQuery, enabled: allowed });
+  const roles = useQuery({ ...rolesQuery, enabled: allowed });
   const passwordPolicy = useQuery({ ...passwordPolicyQuery, enabled: allowed });
   const sessionPolicy = useQuery({ ...sessionPolicyQuery, enabled: allowed });
   const twoFactorPolicy = useQuery({ ...twoFactorPolicyQuery, enabled: allowed });
@@ -91,15 +89,23 @@ function SecurityPage() {
           ))}
         </Card>
       ) : (
-        <SSOCard settings={data} />
+        <SSOCard settings={data} roles={roles.data?.data} />
       )}
-      {twoFactorPolicy.isPending ? (
+      {twoFactorPolicy.isPending || roles.isPending ? (
         <Card title="Two-step verification"><span className="pg-skel" aria-hidden /></Card>
-      ) : twoFactorPolicy.isError && !twoFactorPolicy.data ? (
-        <Card title="Two-step verification"><LoadError what="the two-step rules" onRetry={() => void twoFactorPolicy.refetch()} /></Card>
-      ) : twoFactorPolicy.data ? (
-        <TwoFactorPolicyCard policy={twoFactorPolicy.data} unavailable={twoFactorOff} />
-      ) : null}
+      ) : twoFactorPolicy.data && roles.data ? (
+        <TwoFactorPolicyCard policy={twoFactorPolicy.data} roles={roles.data.data} unavailable={twoFactorOff} />
+      ) : (
+        <Card title="Two-step verification">
+          <LoadError
+            what="the two-step rules"
+            onRetry={() => {
+              void twoFactorPolicy.refetch();
+              void roles.refetch();
+            }}
+          />
+        </Card>
+      )}
       {passwordPolicy.isPending ? (
         <Card title="Password policy"><span className="pg-skel" aria-hidden /></Card>
       ) : passwordPolicy.isError && !passwordPolicy.data ? (
@@ -118,7 +124,7 @@ function SecurityPage() {
   );
 }
 
-function SSOCard({ settings }: { settings: OIDCSettings }) {
+function SSOCard({ settings, roles }: { settings: OIDCSettings; roles: readonly RoleDetails[] | undefined }) {
   const queryClient = useQueryClient();
   const {
     register,
@@ -199,7 +205,8 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
           render={({ field }) => (
             <Select
               label="Role for new accounts"
-              options={ROLE_OPTIONS}
+              // Administrator is not offered: a domain rule must never hand out full control.
+              options={roleOptions(roles, field.value).filter((r) => r.value !== 'administrator')}
               value={field.value}
               onValueChange={field.onChange}
               disabled={inviteOnly}

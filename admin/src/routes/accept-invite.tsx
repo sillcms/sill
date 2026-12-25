@@ -18,7 +18,6 @@ import {
   type InviteDetails,
   inviteDeadEnd,
   inviteLookupQuery,
-  ROLES,
   requestNewInvite,
   startInviteSSO,
 } from '../users';
@@ -226,7 +225,7 @@ function AcceptInviteForm({
           <div>
             <dt>Role</dt>
             <dd>
-              {ROLES[invite.role].label}
+              {invite.role_name}
               {invite.can_publish ? ', can publish' : ''}
             </dd>
           </div>

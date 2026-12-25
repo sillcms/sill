@@ -17,6 +17,8 @@ import (
 // Profile is the signed-in user's own view of their account.
 type Profile struct {
 	User
+	// RoleName is what the site calls the user's role.
+	RoleName      string     `json:"role_name"`
 	DisplayName   string     `json:"display_name"`
 	TimeZone      string     `json:"time_zone"`
 	Theme         string     `json:"theme"`
@@ -76,20 +78,19 @@ var avatarTypes = []string{"image/jpeg", "image/png", "image/gif", "image/webp",
 
 func (s *Store) Profile(ctx context.Context, userID uuid.UUID) (Profile, error) {
 	var p Profile
-	var role string
 	var storageKey *string
 	var passwordChangedAt *time.Time
 	var changeEveryDays int
 	var now time.Time
-	err := s.pool.QueryRow(ctx, `SELECT u.id, u.email, u.name, u.role, u.created_at, u.updated_at,
+	err := s.pool.QueryRow(ctx, `SELECT u.id, u.email, u.name, `+RoleColumn("u.role")+`, r.label, u.created_at, u.updated_at,
 			u.display_name, u.time_zone, u.theme, u.avatar_media_id, m.storage_key, u.email_managed_by, NOT u.can_publish,
 			CASE WHEN u.password_hash IS NULL THEN NULL ELSE u.password_changed_at END,
 			COALESCE((SELECT change_every_days FROM password_policy WHERE id = true), 0), now(),
 			CASE WHEN d.at > now() AND NOT `+hasSecondStep("$2")+` THEN d.at END
-		FROM users u LEFT JOIN media m ON m.id = u.avatar_media_id
+		FROM users u JOIN roles r ON r.key = u.role LEFT JOIN media m ON m.id = u.avatar_media_id
 		LEFT JOIN two_factor_policy tp ON tp.id
 		CROSS JOIN LATERAL (SELECT `+twoFactorDeadline("$2")+` AS at) d
-		WHERE u.id = $1`, userID, s.passkeyRP()).Scan(&p.ID, &p.Email, &p.Name, &role, &p.CreatedAt, &p.UpdatedAt,
+		WHERE u.id = $1`, userID, s.passkeyRP()).Scan(&p.ID, &p.Email, &p.Name, p.ScanRole(), &p.RoleName, &p.CreatedAt, &p.UpdatedAt,
 		&p.DisplayName, &p.TimeZone, &p.Theme, &p.AvatarMediaID, &storageKey, &p.EmailManagedBy, &p.PublishingWithdrawn,
 		&passwordChangedAt, &changeEveryDays, &now, &p.TwoFactorDeadline)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -101,7 +102,6 @@ func (s *Store) Profile(ctx context.Context, userID uuid.UUID) (Profile, error) 
 	if s.totpCipher == nil {
 		p.TwoFactorDeadline = nil
 	}
-	p.Role = Role(role)
 	p.CanPublish = p.Has(CapEntriesPublishAny) || p.Has(CapEntriesPublishOwn)
 	p.Capabilities = p.EffectiveCapabilities()
 	p.EditsOwnPublished = p.User.EditsOwnPublished()

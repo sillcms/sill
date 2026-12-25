@@ -5,13 +5,13 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { sessionQuery } from './api';
 import { applyServerErrors } from './form-errors';
+import { type Role, type RoleDetails, roleOptions } from './roles';
 import { type SecondStepMethod, saveTwoFactorPolicy, type TwoFactorPolicy, twoFactorPolicyQuery } from './security-policies';
 import { showToast } from './toast';
 import { Button } from './ui/Button';
 import { Switch } from './ui/Choice';
 import { Field, FormAlert, Input } from './ui/Field';
 import { Card } from './ui/Page';
-import { ROLE_NAMES, ROLES, type Role } from './users';
 import './screens.css';
 
 const MAX_GRACE_DAYS = 90;
@@ -24,7 +24,7 @@ const METHODS = [
 const METHOD_NAMES = METHODS.map(({ method }) => method);
 
 const PolicySchema = z.object({
-  required_roles: z.array(z.enum(['administrator', 'editor', 'author', 'contributor'])),
+  required_roles: z.array(z.string()),
   grace_days: z.number(DAYS_ERROR).int(DAYS_ERROR).min(0, DAYS_ERROR).max(MAX_GRACE_DAYS, DAYS_ERROR),
   allowed_methods: z.array(z.enum(METHOD_NAMES)).min(1),
   allow_trusted_browsers: z.boolean(),
@@ -33,19 +33,30 @@ type PolicyForm = z.infer<typeof PolicySchema>;
 
 // One order for the roles and the methods, so that switching one off and on
 // again is no change.
-const inOrder = (roles: readonly Role[]) => ROLE_NAMES.filter((role) => roles.includes(role));
+const inOrder = (roles: readonly RoleDetails[], picked: readonly Role[]): Role[] => {
+  const listed = roles.map((r) => r.key).filter((key) => picked.includes(key));
+  return [...listed, ...picked.filter((key) => !listed.includes(key))];
+};
 const methodsInOrder = (methods: readonly SecondStepMethod[]) => METHOD_NAMES.filter((method) => methods.includes(method));
 
-function formValues(policy: TwoFactorPolicy): PolicyForm {
+function formValues(policy: TwoFactorPolicy, roles: readonly RoleDetails[]): PolicyForm {
   return {
-    required_roles: inOrder(policy.required_roles ?? []),
+    required_roles: inOrder(roles, policy.required_roles ?? []),
     grace_days: policy.grace_days,
     allowed_methods: methodsInOrder(policy.allowed_methods ?? METHOD_NAMES),
     allow_trusted_browsers: policy.allow_trusted_browsers ?? false,
   };
 }
 
-export function TwoFactorPolicyCard({ policy, unavailable }: { policy: TwoFactorPolicy; unavailable: boolean }) {
+export function TwoFactorPolicyCard({
+  policy,
+  roles,
+  unavailable,
+}: {
+  policy: TwoFactorPolicy;
+  roles: readonly RoleDetails[];
+  unavailable: boolean;
+}) {
   const queryClient = useQueryClient();
   const {
     register,
@@ -57,7 +68,7 @@ export function TwoFactorPolicyCard({ policy, unavailable }: { policy: TwoFactor
   } = useForm<PolicyForm>({
     resolver: zodResolver(PolicySchema),
     // A background refetch updates the untouched fields and keeps the edited ones.
-    values: formValues(policy),
+    values: formValues(policy, roles),
     resetOptions: { keepDirtyValues: true },
   });
   const save = useMutation({
@@ -65,7 +76,7 @@ export function TwoFactorPolicyCard({ policy, unavailable }: { policy: TwoFactor
     meta: { errorToast: false },
     onSuccess: (saved) => {
       queryClient.setQueryData(twoFactorPolicyQuery.queryKey, saved);
-      reset(formValues(saved), { keepDirtyValues: false });
+      reset(formValues(saved, roles), { keepDirtyValues: false });
       showToast('Two-step verification rules saved.');
       // The rules can give the person who saves them a deadline too.
       void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
@@ -101,16 +112,16 @@ export function TwoFactorPolicyCard({ policy, unavailable }: { policy: TwoFactor
           name="required_roles"
           render={({ field }) => (
             <>
-              {ROLE_NAMES.map((role) => (
+              {roleOptions(roles).map(({ value: role, label }) => (
                 <div key={role} className="ui-field">
                   <Switch
                     checked={field.value.includes(role)}
                     disabled={unavailable}
-                    onCheckedChange={(on) => field.onChange(on ? inOrder([...field.value, role]) : field.value.filter((r) => r !== role))}
+                    onCheckedChange={(on) => field.onChange(on ? inOrder(roles, [...field.value, role]) : field.value.filter((r) => r !== role))}
                   >
-                    {ROLES[role].label}
+                    {label}
                   </Switch>
-                  <SecondStepCount role={role} people={policy.people} />
+                  <SecondStepCount role={role} label={label} people={policy.people} />
                 </div>
               ))}
             </>
@@ -173,7 +184,7 @@ export function TwoFactorPolicyCard({ policy, unavailable }: { policy: TwoFactor
   );
 }
 
-function SecondStepCount({ role, people }: { role: Role; people: TwoFactorPolicy['people'] }) {
+function SecondStepCount({ role, label, people }: { role: Role; label: string; people: TwoFactorPolicy['people'] }) {
   const count = people.find((p) => p.role === role);
   if (!count) return null;
   const { with_second_step: having, without_second_step: missing } = count;
@@ -186,7 +197,7 @@ function SecondStepCount({ role, people }: { role: Role; people: TwoFactorPolicy
         <>
           {' '}
           <Link to="/users" search={{ tab: 'people', page: 1, role, status: 'active', secondStep: 'missing' }}>
-            Show {ROLES[role].label.toLowerCase()}s without one
+            Show who has none<span className="ui-sr"> with the role {label}</span>
           </Link>
         </>
       )}

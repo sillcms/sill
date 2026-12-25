@@ -174,10 +174,8 @@ func (s *Store) resolveImpersonation(ctx context.Context, admin *User, sess *Ses
 		cause = ImpersonationEndTimeout
 	} else {
 		var active bool
-		var role string
 		err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, deactivated_at IS NULL FROM users WHERE id = $1`, imp.TargetID).
-			Scan(&target.ID, &target.Email, &target.Name, &role, &target.CreatedAt, &target.UpdatedAt, &target.PublishingWithdrawn, &active)
-		target.Role = Role(role)
+			Scan(&target.ID, &target.Email, &target.Name, target.ScanRole(), &target.CreatedAt, &target.UpdatedAt, &target.PublishingWithdrawn, &active)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			cause = ImpersonationEndTargetDisabled

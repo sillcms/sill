@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers staying signed in, login history, sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, the live preview, the daily mail about agents' drafts, how an administrator changes what a mail says, and how an administrator views the admin as another user.
+The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers staying signed in, login history, sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, the live preview, the daily mail about agents' drafts, how an administrator changes what a mail says, how to make roles, and how an administrator views the admin as another user.
 
 ## Return to the page after sign-in
 
@@ -175,6 +175,29 @@ An administrator can replace the subject and text of any mail that Sill sends, s
 3. Compare with the preview, which follows what you type, and choose **Save text**.
 
 To go back, choose **Restore the built-in text** in the same place. When you leave with unsaved changes, the admin asks first. [Email](email.md#change-what-a-mail-says) has the limits, who may change a text and what happens after an upgrade.
+
+## Make a role
+
+Every site has four roles: administrator, editor, author and contributor. When none of them fits, such as for a reviewer who corrects everyone's texts and doesn't publish, an administrator makes another one.
+
+1. Open **Users** and choose the **Roles** tab. It lists each role with what it may do and how many people have it.
+2. Choose **New role**. To start from a role that is close, open its row menu and choose **Copy…** instead.
+3. Enter a name and say what the role is for. The list of roles and the invite form show the description.
+4. Tick what the role may do, and choose **Create role**. Ticking a permission also ticks the ones it needs.
+
+You can then choose the role on the **People** tab, in an invite, and on the **Security** page.
+
+A role you make can't manage users, other people's API tokens, settings, webhooks, deploys, backups, exports or imports. Those stay with administrators.
+
+A role without **Publish, schedule and trash their own entries** works like a contributor: its people edit their own drafts and send them for review. **Edit everyone's entries** covers published entries too. The site keeps showing the published version until someone who may publish puts the change live.
+
+### Change or delete a role
+
+**Edit…** and **Delete…** are in the row menu of the roles you made. The four built-in roles can only be copied.
+
+A change counts from the next click of everyone who has the role, and from the next request of their API tokens. Nobody is signed out. If you take publishing away, [what these people scheduled stops](../reference/api.md#entries-that-go-live-later), as when one person loses it. If someone else saved the role while you had it open, the form asks you to load their version first.
+
+You can delete a role that nobody has. While people or open invites still have it, **Delete…** shows how many and links to them. When single sign-on gives the role to new people, choose another one on the **Security** page first.
 
 ## View the admin as another user
 

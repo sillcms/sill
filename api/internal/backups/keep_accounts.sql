@@ -1,9 +1,9 @@
 -- A restore from the admin changes nobody's way to sign in and gives nobody more
 -- access than they had just before it. This part runs before pg_restore and
--- copies every table that signing in reads, the approval rule, the webhooks with
--- their delivery log, the email settings, whose sender gets the mail that could
--- not be delivered, the edited mail texts, which daily mails have gone out, and
--- who wants them.
+-- copies every table that signing in reads, the roles, the approval rule, the
+-- webhooks with their delivery log, the email settings, whose sender gets the
+-- mail that could not be delivered, the edited mail texts, which daily mails have
+-- gone out, and who wants them.
 -- The sill command writes past the fence. With the tables locked by now, a change
 -- it makes from here on waits and then goes into the restored tables.
 -- pg_temp.keep_accounts() puts the copies in the restored tables and compares
@@ -13,7 +13,7 @@ DO $$
 DECLARE
 	name text;
 BEGIN
-	FOREACH name IN ARRAY ARRAY['users', 'user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities',
+	FOREACH name IN ARRAY ARRAY['users', 'roles', 'user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities',
 		'two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings', 'email_texts', 'draft_digests', 'notification_preferences', 'site_settings'] LOOP
 		EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I', name || '_before', name);
 	END LOOP;
@@ -39,9 +39,26 @@ CREATE TEMP TABLE last_administrators ON COMMIT DROP AS
 		FROM users u WHERE u.role = 'administrator' AND u.deactivated_at IS NULL)
 	SELECT id FROM administrators WHERE started_it
 	UNION (SELECT id FROM administrators ORDER BY is_sure DESC, has_a_way DESC, started_it DESC, created_at, id LIMIT 1);
+-- What a role could do just before the restore, or null when there was no such
+-- role. The capabilities of the built-in roles are in the code, which puts them in
+-- pg_temp.built_in_capabilities before this script.
+CREATE FUNCTION pg_temp.role_capabilities(role text) RETURNS text[] LANGUAGE sql AS $$
+	SELECT coalesce((SELECT array_agg(c.capability) FROM pg_temp.built_in_capabilities c WHERE c.role = $1),
+		(SELECT r.capabilities FROM pg_temp.roles_before r WHERE r.key = $1))
+$$;
+-- The lower of the role that an account has in the backup and the one it had just
+-- before the restore: the one that can do nothing the other cannot. When each can
+-- do something more, or the role of the backup is gone, the account becomes a
+-- contributor. It keeps the role from just before when a contributor could do
+-- more than that.
+CREATE FUNCTION pg_temp.lower_role(backup text, before text) RETURNS text LANGUAGE sql AS $$
+	SELECT CASE WHEN pg_temp.role_capabilities(before) <@ pg_temp.role_capabilities(backup) THEN before
+		WHEN pg_temp.role_capabilities(backup) <@ pg_temp.role_capabilities(before) THEN backup
+		WHEN pg_temp.role_capabilities('contributor') <@ pg_temp.role_capabilities(before) THEN 'contributor'
+		ELSE before END
+$$;
 CREATE FUNCTION pg_temp.keep_accounts() RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
-	roles CONSTANT text[] := ARRAY['contributor', 'author', 'editor', 'administrator'];
 	kept uuid[];
 	account uuid;
 	address text;
@@ -51,8 +68,16 @@ BEGIN
 	UPDATE users u SET deactivated_at = now()
 		WHERE u.deactivated_at IS NULL AND NOT EXISTS
 			(SELECT FROM pg_temp.users_before b WHERE b.id = u.id AND b.deactivated_at IS NULL);
-	UPDATE users u SET role = b.role FROM pg_temp.users_before b
-		WHERE b.id = u.id AND array_position(roles, b.role) < array_position(roles, u.role);
+	-- The roles stay as they were just before the restore. Two roles can have
+	-- swapped their names since the backup, so the names it has go first. A role
+	-- that only the backup has is deleted at the end, when nothing names it.
+	UPDATE roles SET label = gen_random_uuid();
+	INSERT INTO roles SELECT * FROM pg_temp.roles_before
+		ON CONFLICT (key) DO UPDATE SET label = excluded.label, description = excluded.description,
+			capabilities = excluded.capabilities, created_at = excluded.created_at, updated_at = excluded.updated_at;
+	UPDATE users u SET role = pg_temp.lower_role(u.role, b.role) FROM pg_temp.users_before b
+		WHERE b.id = u.id AND b.role <> u.role;
+	UPDATE users u SET role = 'contributor' WHERE pg_temp.role_capabilities(u.role) IS NULL;
 	UPDATE users u SET can_publish = false FROM pg_temp.users_before b
 		WHERE b.id = u.id AND u.can_publish AND NOT b.can_publish;
 	IF NOT EXISTS (SELECT FROM users u JOIN pg_temp.could_sign_in b ON b.id = u.id
@@ -110,6 +135,7 @@ BEGIN
 		EXECUTE format('DELETE FROM %I', name);
 		EXECUTE format('INSERT INTO %I SELECT * FROM pg_temp.%I', name, name || '_before');
 	END LOOP;
+	DELETE FROM roles r WHERE NOT EXISTS (SELECT FROM pg_temp.roles_before b WHERE b.key = r.key);
 	INSERT INTO site_settings (id, require_approval) SELECT id, require_approval FROM pg_temp.site_settings_before
 		ON CONFLICT (id) DO UPDATE SET require_approval = excluded.require_approval;
 EXCEPTION WHEN OTHERS THEN

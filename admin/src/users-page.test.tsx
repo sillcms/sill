@@ -1,5 +1,5 @@
 /// <reference types="bun" />
-import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
+import { capabilitiesFor, editsOwnPublished, roleList } from './test-capabilities';
 import './test-dom';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -284,6 +284,7 @@ async function mountPeople(search: string, people: DirectoryUser[], respond: (bo
       if (method !== 'GET') return respond(body);
       if (url.startsWith('/users?')) return Response.json({ data: people, total: people.length });
       if (url.startsWith('/invites')) return Response.json({ data: [], total: 0, counts: { people: people.length, invites: 0 } });
+      if (url === '/roles') return Response.json(roleList());
       return Response.json({ data: { enabled: true, required: false, recovery_codes_remaining: 10 } });
     },
     { preconnect: realFetch.preconnect },

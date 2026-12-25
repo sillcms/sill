@@ -47,8 +47,9 @@ func (e InviteGoneError) Error() string { return "this invite is " + e.State }
 
 // Invite is an invitation as administrators see it. It never carries a token.
 type Invite struct {
-	ID            uuid.UUID  `json:"id"`
-	Email         string     `json:"email"`
+	ID    uuid.UUID `json:"id"`
+	Email string    `json:"email"`
+	// Role is empty for a used or revoked invite whose role was deleted.
 	Role          Role       `json:"role"`
 	CanPublish    bool       `json:"can_publish"`
 	Note          string     `json:"note"`
@@ -67,6 +68,7 @@ type Invite struct {
 type InviteDetails struct {
 	Email         string    `json:"email"`
 	Role          Role      `json:"role"`
+	RoleName      string    `json:"role_name"`
 	CanPublish    bool      `json:"can_publish"`
 	InvitedByName string    `json:"invited_by_name"`
 	ExpiresAt     time.Time `json:"expires_at"`
@@ -103,7 +105,7 @@ type AcceptInput struct {
 const inviteStatusSQL = `CASE WHEN i.used_at IS NOT NULL THEN 'used' WHEN i.revoked_at IS NOT NULL THEN 'revoked'
 	WHEN i.expires_at <= now() THEN 'expired' ELSE 'pending' END`
 
-const inviteCols = `i.id, i.email, i.role, i.can_publish, i.note, i.invited_by, COALESCE(u.name, ''), ` + inviteStatusSQL + `,
+const inviteCols = `i.id, i.email, COALESCE(i.role, ''), i.can_publish, i.note, i.invited_by, COALESCE(u.name, ''), ` + inviteStatusSQL + `,
 	i.email_status, i.last_sent_at, i.expires_at, i.used_at, i.revoked_at, i.created_at`
 
 const inviteFrom = ` FROM user_invites i LEFT JOIN users u ON u.id = i.invited_by`
@@ -136,13 +138,16 @@ func inviteDays(days *int) (int, error) {
 	return *days, nil
 }
 
-func validatePublishing(role Role, canPublish *bool) error {
+// validatePublishing checks a choice of Can publish against what role allows.
+func validatePublishing(role roleGrant, canPublish *bool) error {
 	switch {
 	case canPublish == nil:
 		return nil
-	case *canPublish && role == RoleContributor:
+	case *canPublish && role.role == RoleContributor:
 		return ValidationError{Msg: "contributors cannot publish; make them an author to let them publish", Field: "can_publish"}
-	case !*canPublish && role == RoleAdministrator:
+	case *canPublish && !role.canPublish():
+		return ValidationError{Msg: "this role cannot publish; choose one that can to let them publish", Field: "can_publish"}
+	case !*canPublish && role.role == RoleAdministrator:
 		return ValidationError{Msg: "administrators can always publish", Field: "can_publish"}
 	}
 	return nil
@@ -160,9 +165,6 @@ func (s *Store) CreateInvite(ctx context.Context, inviter uuid.UUID, in InviteIn
 	}
 	role, err := ParseRole(in.Role)
 	if err != nil {
-		return Invite{}, "", err
-	}
-	if err := validatePublishing(role, in.CanPublish); err != nil {
 		return Invite{}, "", err
 	}
 	canPublish := in.CanPublish == nil || *in.CanPublish
@@ -195,6 +197,13 @@ func (s *Store) CreateInvite(ctx context.Context, inviter uuid.UUID, in InviteIn
 	}
 	inv, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Invite, error) {
 		if err := holdInviter(ctx, tx, inviter); err != nil {
+			return Invite{}, err
+		}
+		held, err := holdRole(ctx, tx, role, "role")
+		if err != nil {
+			return Invite{}, err
+		}
+		if err := validatePublishing(held, in.CanPublish); err != nil {
 			return Invite{}, err
 		}
 		var taken bool
@@ -404,9 +413,10 @@ func (s *Store) lookupInvite(ctx context.Context, token string) (uuid.UUID, Invi
 	var d InviteDetails
 	var role string
 	var stored []byte
-	err := s.pool.QueryRow(ctx, `SELECT i.token_hash, i.id, i.email, i.role, i.can_publish, COALESCE(u.name, ''), i.expires_at, `+inviteStatusSQL+
+	err := s.pool.QueryRow(ctx, `SELECT i.token_hash, i.id, i.email, COALESCE(i.role, ''),
+			COALESCE((SELECT label FROM roles WHERE key = i.role), ''), i.can_publish, COALESCE(u.name, ''), i.expires_at, `+inviteStatusSQL+
 		inviteFrom+` WHERE i.token_hash = $1`, hash[:]).
-		Scan(&stored, &id, &d.Email, &role, &d.CanPublish, &d.InvitedByName, &d.ExpiresAt, &d.State)
+		Scan(&stored, &id, &d.Email, &role, &d.RoleName, &d.CanPublish, &d.InvitedByName, &d.ExpiresAt, &d.State)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, InviteDetails{}, ErrNotFound
 	}
@@ -500,7 +510,7 @@ func (s *Store) AcceptInvite(ctx context.Context, in AcceptInput) (User, error) 
 		var email, role, state string
 		var canPublish bool
 		var stored []byte
-		err := tx.QueryRow(ctx, `SELECT i.token_hash, i.id, i.email, i.role, i.can_publish, `+inviteStatusSQL+`
+		err := tx.QueryRow(ctx, `SELECT i.token_hash, i.id, i.email, COALESCE(i.role, ''), i.can_publish, `+inviteStatusSQL+`
 			FROM user_invites i WHERE i.token_hash = $1 FOR UPDATE`, hash[:]).Scan(&stored, &inviteID, &email, &role, &canPublish, &state)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return User{}, ErrNotFound
@@ -585,7 +595,7 @@ func (w *InviteWorker) send(ctx context.Context, args InviteMailArgs) error {
 		return err
 	}
 	hash := HashToken(token)
-	var email, role, note, inviter string
+	var email, role, roleName, note, inviter string
 	var expiresAt time.Time
 	// Each attempt issues a fresh token, so the plaintext is never stored and
 	// a retry replaces the link an earlier attempt may have sent. Only a
@@ -594,16 +604,16 @@ func (w *InviteWorker) send(ctx context.Context, args InviteMailArgs) error {
 	err = w.pool.QueryRow(ctx, `UPDATE user_invites i SET token_hash = $2
 		WHERE i.id = $1 AND i.email_generation = $3 AND i.email_status = 'queued'
 			AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
-		RETURNING i.email, i.role, i.note,
+		RETURNING i.email, i.role, (SELECT label FROM roles WHERE key = i.role), i.note,
 			COALESCE((SELECT u.name FROM users u WHERE u.id = i.invited_by), ''), i.expires_at`, id, hash[:], args.Generation).
-		Scan(&email, &role, &note, &inviter, &expiresAt)
+		Scan(&email, &role, &roleName, &note, &inviter, &expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	m := inviteMail(w.adminURL, email, token, inviter, Role(role), note, expiresAt)
+	m := inviteMail(w.adminURL, email, token, inviter, Role(role), roleName, note, expiresAt)
 	if err := w.mailer.Send(ctx, m); err != nil {
 		return err
 	}
