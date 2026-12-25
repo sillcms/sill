@@ -117,13 +117,19 @@ func (l linkSite) path(key string) (string, bool) {
 	return rest, true
 }
 
+// linkPath reads a site path in the front door's order: "." and ".." segments
+// first, then runs of slashes.
+func linkPath(path string) string {
+	return redirects.CleanPath(redirects.PagePath(path))
+}
+
 // hrefPath is path for an address the database has not made a key of.
 func (l linkSite) hrefPath(href string) (string, bool) {
 	u, err := url.Parse(href)
 	if err != nil {
 		return "", false
 	}
-	path := redirects.CleanPath("/" + u.EscapedPath())
+	path := linkPath("/" + strings.TrimPrefix(u.EscapedPath(), "/"))
 	switch {
 	case u.Host != "":
 		return l.path("//" + strings.ToLower(u.Host) + path)
@@ -180,11 +186,17 @@ func (s *Store) targetsByID(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID
 // there. The root of a language belongs to the published entry
 // its settings choose as homepage.
 func (s *Store) entriesAt(ctx context.Context, paths []string, langs []redirects.Language) (map[string]linkTarget, error) {
+	// Many links, in many spellings, can lead to one address, so each address is
+	// looked up once.
+	spellings := map[string][]string{}
+	for _, p := range paths {
+		page := linkPath(p)
+		spellings[page] = append(spellings[page], p)
+	}
 	var at, types, codes, slugs []string
-	// Many links can lead to one address, so each is looked up once.
-	for _, p := range slices.Compact(slices.Sorted(slices.Values(paths))) {
-		if ref, ok := redirects.EntryRefAtPathForModel(redirects.PagePath(p), langs, s.model); ok {
-			at, types, codes, slugs = append(at, p), append(types, ref.Type), append(codes, ref.Lang), append(slugs, ref.Slug)
+	for page := range spellings {
+		if ref, ok := redirects.EntryRefAtPathForModel(page, langs, s.model); ok {
+			at, types, codes, slugs = append(at, page), append(types, ref.Type), append(codes, ref.Lang), append(slugs, ref.Slug)
 		}
 	}
 	out := map[string]linkTarget{}
@@ -204,7 +216,16 @@ func (s *Store) entriesAt(ctx context.Context, paths []string, langs []redirects
 				JOIN entries h ON h.id = s.home_entry_id AND h.status = 'published'
 				WHERE r.type = 'page' AND r.slug = 'home' AND s.lang = r.lang),
 			(SELECT o.id FROM entries o WHERE o.type = r.type AND o.lang = r.lang AND o.slug = r.slug))`, at, types, codes, slugs)
-	return out, collectTargets(out, rows, err)
+	if err := collectTargets(out, rows, err); err != nil {
+		return nil, err
+	}
+	bySpelling := map[string]linkTarget{}
+	for page, t := range out {
+		for _, p := range spellings[page] {
+			bySpelling[p] = t
+		}
+	}
+	return bySpelling, nil
 }
 
 // targetsAt returns the entry a link to each site path leads to, by its own
@@ -499,7 +520,7 @@ func (s *Store) keysTo(ctx context.Context, e Entry, site linkSite, urls fieldLo
 	// Any entry can be its language's homepage.
 	home := redirects.HomePath(e.Lang, langs)
 	leadsHere := func(path string) bool {
-		path = strings.TrimSuffix(redirects.PagePath(path), "/") + "/"
+		path = strings.TrimSuffix(linkPath(path), "/") + "/"
 		return path == own || path == home
 	}
 	rules, err := redirects.Rules(ctx, s.pool)

@@ -846,6 +846,18 @@ func TestLinkTextOfOneBodyIsLimited(t *testing.T) {
 	}
 }
 
+func TestLinkTextOfOneMarkIsCutBeforeItIsCopied(t *testing.T) {
+	f := newLinksFixture(t)
+	spans := strings.Repeat(fmt.Sprintf(`{"_type":"span","text":%q,"marks":["a"]},`, strings.Repeat("y", 300)), 200)
+	defs := strings.Repeat(`{"_key":"a","_type":"link","href":"/a/"},`, 2000)
+	f.Store = content.NewStore(testdb.OpenWithParam(t, f.pool, "temp_file_limit", "20MB"), &testdb.Notifier{})
+	e := f.create(t, linking("one-mark", `{"_type":"block","children":[`+strings.TrimSuffix(spans, ",")+`],"markDefs":[`+strings.TrimSuffix(defs, ",")+`]}`))
+	page := f.links(t, e.ID)
+	if page.Total != 2000 || page.Data[0].Text != strings.Repeat("y", 300) {
+		t.Errorf("links = %d, the first with %d bytes of text, want 2000 with 300", page.Total, len(page.Data[0].Text))
+	}
+}
+
 func TestBodyLinksInReadingOrder(t *testing.T) {
 	f := newLinksFixture(t)
 	e := f.create(t, linking("order", `{"_type":"block","children":[
@@ -869,8 +881,12 @@ func TestReferencesByEscapedAddress(t *testing.T) {
 	if _, err := redirects.NewStore(f.pool, &testdb.Notifier{}).Create(t.Context(), redirects.Input{SourcePath: "/moved/", Target: "/blog/t%61rget/", Status: 301}, nil); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := redirects.NewStore(f.pool, &testdb.Notifier{}).Create(t.Context(), redirects.Input{SourcePath: "/moved-twice/", Target: "/blog//../target/", Status: 301}, nil); err != nil {
+		t.Fatal(err)
+	}
 	var want []uuid.UUID
-	for i, href := range []string{"/blog/%74arget/", "/%62log/target", "https://site.test/blog/targe%74/", "/blog/./target/", "/blog/x/%2E%2E/target/", "/moved/"} {
+	for i, href := range []string{"/blog/%74arget/", "/%62log/target", "https://site.test/blog/targe%74/", "/blog/./target/", "/blog/x/%2E%2E/target/", "/moved/",
+		"/blog//../target/", "https://site.test/blog//%2E./target/", "/moved-twice/"} {
 		e := f.create(t, linking(fmt.Sprintf("spelled-%d", i), linkText(href)))
 		want = append(want, e.ID)
 		if got := f.links(t, e.ID).Data[0]; got.State != "published" || got.EntryID == nil || *got.EntryID != target.ID {
@@ -896,14 +912,9 @@ func (l *queryLog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.Trace
 
 func (l *queryLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-// However many links a redirect leads to one address, its entry is looked up once.
-func TestRedirectTargetIsLookedUpOnce(t *testing.T) {
-	f := newLinksFixture(t)
-	target, _ := publishedEntry(t, f.Store, f.editor, "target")
-	if _, err := redirects.NewStore(f.pool, &testdb.Notifier{}).Create(t.Context(), redirects.Input{SourcePath: "/old/*", Target: "/blog/target/", Status: 301}, nil); err != nil {
-		t.Fatal(err)
-	}
-	f.linkingPosts(t, 1, 50, "/old/")
+// logQueries makes f use a pool that logs its look-ups of addresses.
+func (f *linksFixture) logQueries(t *testing.T) *queryLog {
+	t.Helper()
 	log := &queryLog{}
 	config := f.pool.Config()
 	config.ConnConfig.Tracer = log
@@ -913,11 +924,44 @@ func TestRedirectTargetIsLookedUpOnce(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	f.Store = content.NewStore(pool, &testdb.Notifier{})
+	return log
+}
+
+// However many links a redirect leads to one address, its entry is looked up once.
+func TestRedirectTargetIsLookedUpOnce(t *testing.T) {
+	f := newLinksFixture(t)
+	target, _ := publishedEntry(t, f.Store, f.editor, "target")
+	if _, err := redirects.NewStore(f.pool, &testdb.Notifier{}).Create(t.Context(), redirects.Input{SourcePath: "/old/*", Target: "/blog/target/", Status: 301}, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.linkingPosts(t, 1, 50, "/old/")
+	log := f.logQueries(t)
 	if got := f.references(t, target.ID, f.reader).Total; got != 1 {
 		t.Fatalf("references = %d, want 1", got)
 	}
 	// The last query is the one for the targets of the redirects.
 	if last := log.paths[len(log.paths)-1]; !slices.Equal(last, []string{"/blog/target/"}) {
 		t.Errorf("looked up %d paths for one target: %q", len(last), last[:min(len(last), 3)])
+	}
+}
+
+// Spellings of one address are looked up together.
+func TestSpellingsOfOneAddressAreLookedUpOnce(t *testing.T) {
+	f := newLinksFixture(t)
+	target, _ := publishedEntry(t, f.Store, f.editor, "target")
+	hrefs := []string{"/blog/%74arget/", "/blog//../target/"}
+	for i := range 50 {
+		hrefs = append(hrefs, fmt.Sprintf("/blog/a%d/../target/", i))
+	}
+	e := f.create(t, linking("spellings", linkText(hrefs...)))
+	log := f.logQueries(t)
+	f.wantFrom(t, "target", target.ID, e.ID)
+	if len(log.paths) == 0 {
+		t.Fatal("no look-up was logged")
+	}
+	for _, paths := range log.paths {
+		if !slices.Equal(paths, []string{"/blog/target/"}) {
+			t.Errorf("looked up %d paths for one address: %q", len(paths), paths[:min(len(paths), 3)])
+		}
 	}
 }

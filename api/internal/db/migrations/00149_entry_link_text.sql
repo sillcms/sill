@@ -1,9 +1,41 @@
 -- +goose Up
--- entry_body_links as 00147 has it, with two changes. The links of a paragraph
+-- entry_link_slashes writes every run of slashes in path as one, as
+-- redirects.CleanPath does. A path with a double slash and a ".." segment stays
+-- as it is: the front door resolves ".." before it joins slashes, so that
+-- "/blog//../x" is "/blog/x" and not "/x". The API does both to a key.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION entry_link_slashes(path text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE WHEN path ~ '//' AND path ~* '/(\.|%2e){2}(/|$)' THEN path
+        ELSE regexp_replace(path, '(/|\\|%2[Ff]|%5[Cc])+', '/', 'g') END
+$$;
+-- +goose StatementEnd
+
+-- entry_link_key as 00147 has it, with entry_link_slashes for the slashes.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION entry_link_key(href text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE
+        WHEN href ~ '[[:space:][:cntrl:]]' THEN NULL
+        WHEN href ~ '^/([^/\\]|$)' THEN
+            entry_link_slashes(regexp_replace(href, '[?#].*$', ''))
+        WHEN href ~* '^https?://[^/?#\\]' THEN
+            '//' || lower(substring(href from '^[^:]+://([^/?#\\]+)')) || entry_link_slashes(
+                regexp_replace(regexp_replace(substring(href from '^[^:]+://[^/?#\\]+(.*)$'), '[?#].*$', ''), '^/?', '/'))
+    END
+$$;
+-- +goose StatementEnd
+
+-- A save and the background job leave the key of an unchanged link as it is.
+UPDATE entry_links SET key = entry_link_key(href) WHERE key IS DISTINCT FROM entry_link_key(href);
+
+-- entry_body_links as 00147 has it, with three changes. The links of a paragraph
 -- come in reading order: by the first text that uses each mark, not by the order
 -- of markDefs. And one body keeps at most 256 KiB of link text, after which the
 -- links have none: many marks on one text each got a copy of it, so a body under
--- the size limit could write tens of megabytes of rows in one save.
+-- the size limit could write tens of megabytes of rows in one save. And the text
+-- of a mark is cut before its links get their copies, so that a save needs less
+-- temporary space.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION entry_body_links(body jsonb)
 RETURNS TABLE (pos integer, block integer, href text, link_text text)
@@ -49,7 +81,7 @@ LANGUAGE sql IMMUTABLE AS $$
             WHERE m.key IN (SELECT key FROM defs)
         )
         SELECT t.first, d.n, d.href, t.link_text FROM defs d JOIN (
-            SELECT u.key, min(c.n) AS first, string_agg(c.piece, '' ORDER BY c.n) AS link_text FROM used u JOIN pieces c USING (n) GROUP BY u.key
+            SELECT u.key, min(c.n) AS first, left(string_agg(c.piece, '' ORDER BY c.n), 300) AS link_text FROM used u JOIN pieces c USING (n) GROUP BY u.key
         ) t USING (key))
         UNION ALL
         SELECT 1, 1, p.v->>'href', COALESCE(p.v->>'text', p.v->>'linkLabel', p.v->>'title', p.v->>'alt', '')
