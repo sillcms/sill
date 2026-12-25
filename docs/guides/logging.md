@@ -25,7 +25,7 @@ door each write one record per request, skipping `/healthz` and `/readyz`. Field
 | Field | Meaning |
 |---|---|
 | `method` | HTTP method |
-| `path` | Request path, never the query string |
+| `path` | Request path, never the query string. A preview link shows as `/preview/[redacted]/` in every spelling of its path, and a path that is [escaped twice](caching-and-publishing.md#one-address-per-page) as `/[escaped twice]/` |
 | `route` | The matched Fiber route pattern (such as `/api/v1/admin/entries/:id`), when Fiber knows it |
 | `status` | Response status code |
 | `duration_ms` | Handler time in milliseconds |

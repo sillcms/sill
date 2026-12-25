@@ -57,8 +57,13 @@ every request one way before it looks for a page:
 
 The visitor gets the page at the address they asked for, without a redirect. The cached copy, a purge
 of the address and the not-found log use the one spelling. Other escapes stay, so `/what%3F/` and
-`/a%2Cb/` are pages of their own. A path with a broken escape, such as `/50%/`, is used as it was
-sent. So is every path in static mode, where `/about%09/` is a page that is not found.
+`/a%2Cb/` are pages of their own, and so does a `%` that starts no escape, as in `/50%/`. In static mode
+every path is used as it was sent, so `/about%09/` is a page that is not found.
+
+A path that is escaped twice, so that an escaped percent sign (`%25`) stands before two hex digits, is
+not an address of the site. The front door answers `404` for `/%2561bout/` in live and static mode, also
+when a redirect you manage has that source. The request log shows such a request as
+`/[escaped twice]/`, and the not-found log leaves it out.
 
 A path with repeated slashes, an encoded slash (`%2F`), a backslash or an encoded backslash (`%5C`)
 redirects to the same path with single slashes: `/blog//hello/` and `/blog%2Fhello/` go to
@@ -142,6 +147,8 @@ The **Metrics** card on Home shows which share of page requests the page cache a
 days, next to the 7 days before. `GET /api/v1/admin/cache/stats` returns the same numbers for any
 period up to 14 days, such as `?hours=24`, and with `integrations:read` (editors and administrators)
 also how many hits and misses there were.
+Without it there are no numbers, not even the rate, and Home says that it is available to people who
+can see integrations.
 
 A hit is a page served from the cache, and a miss is one the renderer had to make first. These count
 as neither:

@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"gocms/api/internal/db"
 )
@@ -25,6 +24,12 @@ const (
 	SessionRotationInterval = 15 * time.Minute
 	// SessionRotationGrace lets requests already in flight finish after a rotation.
 	SessionRotationGrace = 2 * time.Minute
+
+	// KeepSignedInIdle and KeepSignedInLifetime are the idle limit and the
+	// absolute end of a session whose sign-in asked to be kept. A site policy
+	// that allows more wins, so asking never shortens a session.
+	KeepSignedInIdle     = 30 * 24 * time.Hour
+	KeepSignedInLifetime = 90 * 24 * time.Hour
 )
 
 var (
@@ -54,8 +59,11 @@ type Session struct {
 	// user through this session; the resolved user is then that user.
 	Impersonation   *Impersonation
 	impersonationID *uuid.UUID
-	tokenHash       [32]byte
-	grace           bool
+	// idlePastPolicy is true when the session had been idle for longer than the
+	// site policy allows and only keep_signed_in still holds it open.
+	idlePastPolicy bool
+	tokenHash      [32]byte
+	grace          bool
 }
 
 // LoginMetadata is request metadata recorded on a session or login attempt.
@@ -66,6 +74,13 @@ type LoginMetadata struct {
 	// Empty means IPAddress.
 	ClientKey string
 	UserAgent string
+	// KeepSignedIn asks for the KeepSignedIn limits, and is ignored while the
+	// session policy does not allow them. Only starting a session reads it; a
+	// two-step sign-in keeps what its first step asked for.
+	KeepSignedIn bool
+	// keepOffs is the policy's switch-off count when a single sign-on stored
+	// the choice. A later switch-off cancels it.
+	keepOffs *int64
 }
 
 // LoginResult is the outcome of a correct email/password sign-in. A pending
@@ -88,24 +103,18 @@ type SessionInfo struct {
 	CreatedAt  time.Time `json:"created_at"`
 	LastSeenAt time.Time `json:"last_seen_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
+	// Method is how the session was signed in, with the login history's names,
+	// or empty for a session older than the record.
+	Method       string `json:"method,omitempty"`
+	KeepSignedIn bool   `json:"keep_signed_in"`
 }
 
-// LoginHistoryEntry is one recorded authentication attempt.
-type LoginHistoryEntry struct {
-	ID        uuid.UUID `json:"id"`
-	Email     string    `json:"email"`
-	Success   bool      `json:"success"`
-	Device    string    `json:"device"`
-	IPAddress string    `json:"ip_address,omitempty"`
-	UserAgent string    `json:"user_agent,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	Method    string    `json:"method"`
-}
-
-// SessionPolicy holds the administrator-configured session lifetimes in seconds.
+// SessionPolicy holds the administrator-configured session lifetimes in seconds
+// and whether a sign-in may ask for the longer KeepSignedIn limits.
 type SessionPolicy struct {
 	IdleTimeoutSeconds      int       `json:"idle_timeout_seconds"`
 	AbsoluteLifetimeSeconds int       `json:"absolute_lifetime_seconds"`
+	AllowKeepSignedIn       bool      `json:"allow_keep_signed_in"`
 	UpdatedAt               time.Time `json:"updated_at"`
 }
 
@@ -134,9 +143,14 @@ func validHex64(s string) bool {
 }
 
 func cleanLoginMetadata(in LoginMetadata) LoginMetadata {
-	in.IPAddress = strings.TrimSpace(in.IPAddress)
-	in.ClientKey = strings.TrimSpace(in.ClientKey)
-	in.UserAgent = strings.TrimSpace(in.UserAgent)
+	// The database refuses invalid UTF-8 and NUL, and an attempt it cannot
+	// store is neither counted nor shown.
+	clean := func(s string) string {
+		return strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "\uFFFD"))
+	}
+	in.IPAddress = clean(in.IPAddress)
+	in.ClientKey = clean(in.ClientKey)
+	in.UserAgent = clean(in.UserAgent)
 	if utf8.RuneCountInString(in.IPAddress) > 100 {
 		in.IPAddress = string([]rune(in.IPAddress)[:100])
 	}
@@ -238,12 +252,12 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 		if upgradedHash != "" {
 			proof.passwordHash = upgradedHash
 		}
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, proof, tokenHash, meta, state)
+		expiresAt, err := insertLoginSession(ctx, tx, u.ID, proof, tokenHash, "password", meta, state)
 		if err != nil {
 			return outcome{}, err
 		}
 		if state == "verified" {
-			if err := recordLogin(ctx, tx, &u.ID, email, true, "password", meta); err != nil {
+			if err := s.recordLoginTx(ctx, tx, &u.ID, email, true, "password", meta); err != nil {
 				return outcome{}, err
 			}
 		}
@@ -277,12 +291,47 @@ func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, u User) (state
 	return "verified", "", nil
 }
 
+// keptSession matches a session s that gets the KeepSignedIn limits under
+// session_policy p. It falls back to the site policy as soon as p stops allowing
+// them. So does one that used no second factor once the user's role requires
+// two-step verification: a session kept from before either change does not put it
+// off for months.
+const keptSession = `(s.keep_signed_in AND p.allow_keep_signed_in AND (s.method IN ('totp', 'recovery_code', 'passkey') OR NOT EXISTS (
+		SELECT 1 FROM two_factor_policy tp JOIN users tu ON tu.role = ANY (tp.required_roles)
+		WHERE tp.id AND tu.id = s.user_id)))`
+
+// sessionIdle and sessionAbsolute are the limits of session s under
+// session_policy p, as SQL intervals.
+var (
+	sessionIdle     = sessionLimit("p.idle_seconds", KeepSignedInIdle)
+	sessionAbsolute = sessionLimit("p.absolute_seconds", KeepSignedInLifetime)
+)
+
+func sessionLimit(policySeconds string, kept time.Duration) string {
+	return fmt.Sprintf(`make_interval(secs => CASE WHEN %s THEN GREATEST(%s, %d) ELSE %s END)`,
+		keptSession, policySeconds, int(kept.Seconds()), policySeconds)
+}
+
+// expiredSessionWhere matches a session s whose time is up.
+var expiredSessionWhere = `(s.expires_at <= now()
+			OR s.last_seen_at <= now() - ` + sessionIdle + `
+			OR s.created_at + ` + sessionAbsolute + ` <= now())`
+
 func deleteExpiredSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p
-		WHERE s.user_id = $1
-		AND (s.expires_at <= now()
-			OR s.last_seen_at <= now() - make_interval(secs => p.idle_seconds)
-			OR s.created_at + make_interval(secs => p.absolute_seconds) <= now())`, userID)
+		WHERE s.user_id = $1 AND `+expiredSessionWhere, userID)
+	return err
+}
+
+// endExpiredSessions deletes every session whose time is up. A change to a rule
+// that sessionIdle and sessionAbsolute read calls it before the new rule applies,
+// or a looser one would open sessions that have ended. It locks the policy row
+// first, so a save that waited for another one deletes under that one's rules.
+func endExpiredSessions(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM session_policy WHERE id FOR UPDATE`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p WHERE `+expiredSessionWhere)
 	return err
 }
 
@@ -303,7 +352,7 @@ type signInProof struct {
 // what that change committed, that the user is still active and that proof
 // still holds, so a sign-in verified with the old password or a revoked
 // passkey cannot leave a session behind the change's deletes.
-func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof signInProof, tokenHash [32]byte, meta LoginMetadata, state string) (time.Time, error) {
+func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof signInProof, tokenHash [32]byte, method string, meta LoginMetadata, state string) (time.Time, error) {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
 		return time.Time{}, err
 	}
@@ -319,40 +368,54 @@ func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof 
 	if err != nil {
 		return time.Time{}, err
 	}
-	if err := deleteExpiredSessions(ctx, tx, userID); err != nil {
-		return time.Time{}, err
-	}
 	id, err := db.NewID()
 	if err != nil {
 		return time.Time{}, err
 	}
+	// The share lock on the policy, taken before any session row as in
+	// PutSessionPolicy, makes a sign-in and the switch being turned off run one
+	// after the other, so no kept session slips in behind the switch.
 	var expiresAt time.Time
-	err = tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state)
+	err = tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state, method, keep_signed_in)
 		SELECT $1, $2, $3,
-			CASE WHEN $6 = 'verified' THEN now() + make_interval(secs => p.absolute_seconds)
+			CASE WHEN $6 = 'verified' THEN now() + make_interval(secs => CASE WHEN k.keep THEN GREATEST(p.absolute_seconds, $10) ELSE p.absolute_seconds END)
 				ELSE now() + make_interval(secs => $7) END,
-			$4, $5, $6
+			$4, $5, $6, $8, k.keep
 		FROM session_policy p
+		CROSS JOIN LATERAL (SELECT $9 AND p.allow_keep_signed_in
+			AND p.keep_signed_in_offs = COALESCE($11, p.keep_signed_in_offs) AS keep) k
+		FOR SHARE OF p
 		RETURNING expires_at`, id, userID, tokenHash[:], meta.IPAddress, meta.UserAgent, state,
-		secondFactorPendingLifetime.Seconds()).Scan(&expiresAt)
-	return expiresAt, err
-}
-
-type execer interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+		secondFactorPendingLifetime.Seconds(), method, meta.KeepSignedIn, KeepSignedInLifetime.Seconds(), meta.keepOffs).Scan(&expiresAt)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return expiresAt, deleteExpiredSessions(ctx, tx, userID)
 }
 
 func (s *Store) recordLogin(ctx context.Context, userID *uuid.UUID, email string, success bool, method string, meta LoginMetadata) error {
-	return recordLogin(ctx, s.pool, userID, email, success, method, meta)
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return s.recordLoginTx(ctx, tx, userID, email, success, method, meta)
+	})
 }
 
-func recordLogin(ctx context.Context, ex execer, userID *uuid.UUID, email string, success bool, method string, meta LoginMetadata) error {
+// recordLoginTx adds a login history row and queues the check for a suspicious
+// run of failures. The check is a job, queued for an email without an account
+// too, so a sign-in does the same work and takes the same time whether or not
+// the account exists.
+func (s *Store) recordLoginTx(ctx context.Context, tx pgx.Tx, userID *uuid.UUID, email string, success bool, method string, meta LoginMetadata) error {
 	id, err := db.NewID()
 	if err != nil {
 		return err
 	}
-	_, err = ex.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, client_key, user_agent, method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, userID, email, success, meta.IPAddress, meta.ClientKey, meta.UserAgent, method)
+	if _, err := tx.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, client_key, user_agent, method)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, userID, email, success, meta.IPAddress, meta.ClientKey, meta.UserAgent, method); err != nil {
+		return err
+	}
+	if s.signInJobs == nil {
+		return nil
+	}
+	_, err = s.signInJobs.InsertTx(ctx, tx, SignInAlertArgs{LoginID: id}, nil)
 	return err
 }
 
@@ -361,17 +424,16 @@ func recordLogin(ctx context.Context, ex execer, userID *uuid.UUID, email string
 // out before it, and the rows a restore brings in belong to the backup. Those
 // are older than the restore and never count, so a pg_restore that commits
 // after its fence was lifted brings no session back.
-const activeSessionWhere = `
-		s.expires_at > now()
-		AND s.last_seen_at > now() - make_interval(secs => p.idle_seconds)
-		AND s.created_at + make_interval(secs => p.absolute_seconds) > now()
+var activeSessionWhere = `
+		NOT ` + expiredSessionWhere + `
 		AND NOT EXISTS (SELECT 1 FROM restore_drills r
 			WHERE r.pre_restore_backup IS NOT NULL AND (r.fenced OR r.started_at >= s.created_at))`
 
 const sessionUserCols = `s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at,
 		s.ip_address, s.user_agent, s.token_created_at, s.token_hash,
 		u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish,
-		(SELECT i.id FROM impersonations i WHERE i.session_id = s.id AND i.ended_at IS NULL)`
+		(SELECT i.id FROM impersonations i WHERE i.session_id = s.id AND i.ended_at IS NULL),
+		s.last_seen_at <= now() - make_interval(secs => p.idle_seconds)`
 
 func scanSessionUser(row pgx.Row) (Session, User, time.Time, error) {
 	var sess Session
@@ -381,7 +443,7 @@ func scanSessionUser(row pgx.Row) (Session, User, time.Time, error) {
 	var tokenHash []byte
 	err := row.Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
 		&sess.IPAddress, &sess.UserAgent, &tokenCreatedAt, &tokenHash,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sess.impersonationID)
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sess.impersonationID, &sess.idlePastPolicy)
 	copy(sess.tokenHash[:], tokenHash)
 	u.Role = Role(role)
 	return sess, u, tokenCreatedAt, err
@@ -432,6 +494,12 @@ func (s *Store) resolveSession(ctx context.Context, plaintext string, touch bool
 	if err != nil {
 		return nil, nil, err
 	}
+	// Before last_seen_at moves, or a request in parallel would no longer see
+	// that an impersonation had been idle for too long.
+	acting, err := s.resolveImpersonation(ctx, &u, &sess)
+	if err != nil {
+		return nil, nil, err
+	}
 	if touch {
 		if _, err := s.pool.Exec(ctx, `UPDATE admin_sessions SET last_seen_at = now()
 			WHERE id = $1 AND last_seen_at < now() - interval '1 minute'`, sess.ID); err != nil {
@@ -446,10 +514,6 @@ func (s *Store) resolveSession(ctx context.Context, plaintext string, touch bool
 		if rotated != "" {
 			sess.RefreshedToken = rotated
 		}
-	}
-	acting, err := s.resolveImpersonation(ctx, &u, &sess)
-	if err != nil {
-		return nil, nil, err
 	}
 	return acting, &sess, nil
 }
@@ -469,7 +533,7 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 	var tokenHash []byte
 	err := row.Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
 		&sess.IPAddress, &sess.UserAgent, &tokenCreatedAt, &tokenHash,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sess.impersonationID, &sealed)
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sess.impersonationID, &sess.idlePastPolicy, &sealed)
 	copy(sess.tokenHash[:], tokenHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrInvalidToken
@@ -487,15 +551,15 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 		return nil, nil, ErrInvalidToken
 	}
 	sess.RefreshedToken = next
+	acting, err := s.resolveImpersonation(ctx, &u, &sess)
+	if err != nil {
+		return nil, nil, err
+	}
 	if touch {
 		if _, err := s.pool.Exec(ctx, `UPDATE admin_sessions SET last_seen_at = now()
 			WHERE id = $1 AND last_seen_at < now() - interval '1 minute'`, sess.ID); err != nil {
 			return nil, nil, err
 		}
-	}
-	acting, err := s.resolveImpersonation(ctx, &u, &sess)
-	if err != nil {
-		return nil, nil, err
 	}
 	return acting, &sess, nil
 }
@@ -524,9 +588,7 @@ func (s *Store) rotateSession(ctx context.Context, sess *Session, touch bool) (s
 				last_seen_at = CASE WHEN $7 THEN now() ELSE s.last_seen_at END
 			FROM session_policy p
 			WHERE s.id = $1 AND s.token_hash = $2
-				AND s.expires_at > now()
-				AND s.last_seen_at > now() - make_interval(secs => p.idle_seconds)
-				AND s.created_at + make_interval(secs => p.absolute_seconds) > now()
+				AND NOT `+expiredSessionWhere+`
 				AND s.token_created_at <= now() - make_interval(secs => $6)
 			RETURNING s.id
 		), pruned AS (
@@ -551,8 +613,8 @@ func (s *Store) rotateSession(ctx context.Context, sess *Session, touch bool) (s
 
 // sessionEnds is when a session ends without further activity: the earliest
 // of its idle timeout, absolute lifetime and stored expiry.
-const sessionEnds = `LEAST(s.expires_at, s.last_seen_at + make_interval(secs => p.idle_seconds),
-		s.created_at + make_interval(secs => p.absolute_seconds))`
+var sessionEnds = `LEAST(s.expires_at, s.last_seen_at + ` + sessionIdle + `,
+		s.created_at + ` + sessionAbsolute + `)`
 
 // ExtendSession counts now as activity on an open session and returns when it
 // ends. Unlike ResolveSession it moves last_seen_at even within the minute, so
@@ -596,7 +658,7 @@ func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
 
 // ListSessions returns the user's live sessions, current first.
 func (s *Store) ListSessions(ctx context.Context, userID, currentID uuid.UUID, limit, offset int) ([]SessionInfo, error) {
-	rows, err := s.pool.Query(ctx, `SELECT s.id, s.created_at, s.last_seen_at, s.expires_at, s.ip_address, s.user_agent
+	rows, err := s.pool.Query(ctx, `SELECT s.id, s.created_at, s.last_seen_at, s.expires_at, s.ip_address, s.user_agent, s.method, `+keptSession+`
 		FROM admin_sessions s CROSS JOIN session_policy p
 		WHERE s.user_id = $1 AND s.second_factor_state = 'verified' AND`+activeSessionWhere+`
 		ORDER BY (s.id = $2) DESC, s.last_seen_at DESC
@@ -606,7 +668,7 @@ func (s *Store) ListSessions(ctx context.Context, userID, currentID uuid.UUID, l
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (SessionInfo, error) {
 		var out SessionInfo
-		err := row.Scan(&out.ID, &out.CreatedAt, &out.LastSeenAt, &out.ExpiresAt, &out.IPAddress, &out.UserAgent)
+		err := row.Scan(&out.ID, &out.CreatedAt, &out.LastSeenAt, &out.ExpiresAt, &out.IPAddress, &out.UserAgent, &out.Method, &out.KeepSignedIn)
 		out.Current = out.ID == currentID
 		out.Device = DeviceLabel(out.UserAgent)
 		return out, err
@@ -630,21 +692,6 @@ func (s *Store) RevokeSession(ctx context.Context, userID, sessionID uuid.UUID) 
 func (s *Store) RevokeOtherSessions(ctx context.Context, userID, currentID uuid.UUID) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1 AND id <> $2`, userID, currentID)
 	return err
-}
-
-// ListLoginHistory returns the user's authentication attempts, newest first.
-func (s *Store) ListLoginHistory(ctx context.Context, userID uuid.UUID, limit, offset int) ([]LoginHistoryEntry, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, email, success, ip_address, user_agent, created_at, method
-		FROM login_history WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LoginHistoryEntry, error) {
-		var out LoginHistoryEntry
-		err := row.Scan(&out.ID, &out.Email, &out.Success, &out.IPAddress, &out.UserAgent, &out.CreatedAt, &out.Method)
-		out.Device = DeviceLabel(out.UserAgent)
-		return out, err
-	})
 }
 
 // DeviceLabel summarizes a user agent for a session list without storing a second parsed value.
@@ -700,14 +747,14 @@ func DeviceLabel(userAgent string) string {
 	return browser + " on " + system
 }
 
-// GetSessionPolicy reads the configured lifetimes, or the defaults when the
+// GetSessionPolicy reads the configured policy, or the defaults when the
 // singleton row has not been inserted yet.
 func (s *Store) GetSessionPolicy(ctx context.Context) (SessionPolicy, error) {
 	var p SessionPolicy
-	err := s.pool.QueryRow(ctx, `SELECT idle_seconds, absolute_seconds, updated_at FROM session_policy WHERE id = true`).
-		Scan(&p.IdleTimeoutSeconds, &p.AbsoluteLifetimeSeconds, &p.UpdatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT idle_seconds, absolute_seconds, allow_keep_signed_in, updated_at FROM session_policy WHERE id = true`).
+		Scan(&p.IdleTimeoutSeconds, &p.AbsoluteLifetimeSeconds, &p.AllowKeepSignedIn, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return SessionPolicy{IdleTimeoutSeconds: DefaultSessionIdleSeconds, AbsoluteLifetimeSeconds: DefaultSessionAbsoluteSeconds}, nil
+		return SessionPolicy{IdleTimeoutSeconds: DefaultSessionIdleSeconds, AbsoluteLifetimeSeconds: DefaultSessionAbsoluteSeconds, AllowKeepSignedIn: true}, nil
 	}
 	return p, err
 }
@@ -725,19 +772,37 @@ func validateSessionPolicy(idleSeconds, absoluteSeconds int) error {
 	return nil
 }
 
-// PutSessionPolicy replaces the idle and absolute lifetimes.
-func (s *Store) PutSessionPolicy(ctx context.Context, idleSeconds, absoluteSeconds int) (SessionPolicy, error) {
+// PutSessionPolicy replaces the idle and absolute lifetimes. A nil
+// allowKeepSignedIn leaves that switch as it is. While the switch is off, every
+// earlier choice to be kept is forgotten, so turning it on again reopens nothing.
+// Neither do longer times: a session that has ended stays ended.
+func (s *Store) PutSessionPolicy(ctx context.Context, idleSeconds, absoluteSeconds int, allowKeepSignedIn *bool) (SessionPolicy, error) {
 	if err := validateSessionPolicy(idleSeconds, absoluteSeconds); err != nil {
 		return SessionPolicy{}, err
 	}
-	var p SessionPolicy
-	err := s.pool.QueryRow(ctx, `INSERT INTO session_policy (id, idle_seconds, absolute_seconds)
-		VALUES (true, $1, $2)
-		ON CONFLICT (id) DO UPDATE SET idle_seconds = EXCLUDED.idle_seconds,
-			absolute_seconds = EXCLUDED.absolute_seconds, updated_at = now()
-		RETURNING idle_seconds, absolute_seconds, updated_at`, idleSeconds, absoluteSeconds).
-		Scan(&p.IdleTimeoutSeconds, &p.AbsoluteLifetimeSeconds, &p.UpdatedAt)
-	return p, err
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (SessionPolicy, error) {
+		if err := endExpiredSessions(ctx, tx); err != nil {
+			return SessionPolicy{}, err
+		}
+		var p SessionPolicy
+		err := tx.QueryRow(ctx, `INSERT INTO session_policy AS p (id, idle_seconds, absolute_seconds, allow_keep_signed_in)
+			VALUES (true, $1, $2, COALESCE($3, true))
+			ON CONFLICT (id) DO UPDATE SET idle_seconds = EXCLUDED.idle_seconds,
+				absolute_seconds = EXCLUDED.absolute_seconds,
+				allow_keep_signed_in = COALESCE($3, p.allow_keep_signed_in), updated_at = now(),
+				keep_signed_in_offs = p.keep_signed_in_offs + (NOT COALESCE($3, p.allow_keep_signed_in))::int
+			RETURNING idle_seconds, absolute_seconds, allow_keep_signed_in, updated_at`, idleSeconds, absoluteSeconds, allowKeepSignedIn).
+			Scan(&p.IdleTimeoutSeconds, &p.AbsoluteLifetimeSeconds, &p.AllowKeepSignedIn, &p.UpdatedAt)
+		if err != nil || p.AllowKeepSignedIn {
+			return p, err
+		}
+		// The stored end comes down too, so longer times set later do not
+		// lengthen a session that is still open.
+		_, err = tx.Exec(ctx, `UPDATE admin_sessions
+			SET keep_signed_in = false, expires_at = LEAST(expires_at, created_at + make_interval(secs => $1))
+			WHERE keep_signed_in`, p.AbsoluteLifetimeSeconds)
+		return p, err
+	})
 }
 
 // CreateResetToken issues a one-time password reset token for the user and

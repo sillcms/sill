@@ -266,6 +266,8 @@ func TestFrontDoorPurgeAndBeaconReadAPathTheSameWay(t *testing.T) {
 		"/%09./%09../x/../about/":  "/about/",
 		"/a/%0d../../%d7%a9%09/./": "/a/%D7%A9/",
 		"/x/../50%/":               "/50%/",
+		"/50%/%61/%d7%a9/":         "/50%/a/%D7%A9/",
+		"/50%/%2e%2e/about%09/":    "/about/",
 		"/a//.":                    "/a/",
 	} {
 		origin := &readingOrigin{}
@@ -300,7 +302,7 @@ func TestFrontDoorPurgeAndBeaconReadAPathTheSameWay(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := app.Handler()
-	parts := []string{"/", ".", "..", "%2e", "%09", "%0a", "a", "%FF", "%d7%a9"}
+	parts := []string{"/", ".", "..", "%2e", "%09", "%0a", "a", "%", "%61", "%FF", "%d7%a9"}
 	var visit func(path string, depth int)
 	visit = func(path string, depth int) {
 		if depth > 0 {
@@ -309,13 +311,17 @@ func TestFrontDoorPurgeAndBeaconReadAPathTheSameWay(t *testing.T) {
 			}
 			return
 		}
+		page := redirects.PagePath(path)
+		if redirects.EscapedTwice(page) {
+			return
+		}
 		// The front door looks up the rules of a POST and answers 405 without a render.
 		var req fasthttp.RequestCtx
 		req.Request.Header.SetMethod(http.MethodPost)
 		req.Request.SetRequestURI("http://site.example" + path)
 		handler(&req)
-		if got := redirects.PagePath(path); got != rules.last {
-			t.Fatalf("PagePath(%q) = %q, want %q as in the front door", path, got, rules.last)
+		if page != rules.last {
+			t.Fatalf("PagePath(%q) = %q, want %q as in the front door", path, page, rules.last)
 		}
 	}
 	visit("/", 5)

@@ -490,14 +490,19 @@ function CacheHitRate() {
 function CacheHitRateValue({ stats }: { stats: CacheStats }) {
   const now = stats.current.hit_rate;
   const before = stats.previous.hit_rate;
+  // Without integrations:read the API leaves out the counts and the rate.
+  const counted = stats.current.hits !== undefined;
   if (stats.page_cache === 'off') return <p className="hm-empty">The page cache is turned off on the server.</p>;
   if (stats.page_cache === 'static' && now === null) {
     return <p className="hm-empty">Visitors get the pages of the last build, so this site does not use the page cache.</p>;
   }
+  if (!counted) return <p className="hm-empty">Available to people who can see integrations.</p>;
   return (
     <>
       {now === null ? (
-        <p className="hm-empty">No page requests reached Sill in the last 7 days. New ones show up here within a minute or two.</p>
+        <p className="hm-empty">
+          No page requests reached Sill in the last 7 days. New ones show up here within a minute or two.
+        </p>
       ) : (
         <div className="hm-metric-main">
           <span className="hm-big ui-num">{percent(now)}</span>

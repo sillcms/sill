@@ -5,6 +5,7 @@ import { Button } from '../ui/Button';
 import { Field, Input } from '../ui/Field';
 import { AnchoredPopover, PopoverClose, type PopoverAnchor } from '../ui/Overlay';
 import type { ShortField, ShortFieldPatch } from './short-fields';
+import { useEntryText } from './entry-text';
 
 const filled = (message: string) => z.string().refine((v) => v.trim() !== '', message);
 const ButtonSchema = z.object({ text: filled('Button text is required.'), href: filled('Button link is required.') });
@@ -71,6 +72,7 @@ function ButtonForm({ value, onSave }: { value: Extract<ShortField, { kind: 'but
     setError,
     formState: { errors },
   } = useForm({ resolver: zodResolver(ButtonSchema), defaultValues: { text: value.text, href: value.href } });
+  const text = useEntryText();
   return (
     <form
       className="ed-short-form"
@@ -80,10 +82,10 @@ function ButtonForm({ value, onSave }: { value: Extract<ShortField, { kind: 'but
       })}
     >
       <Field label="Button text" error={errors.text?.message}>
-        <Input {...register('text')} />
+        <Input {...text} {...register('text')} />
       </Field>
       <Field label="Button link" error={errors.href?.message}>
-        <Input {...register('href')} />
+        <Input dir="ltr" {...register('href')} />
       </Field>
       <Refused message={errors.root?.message} />
       <Actions />
@@ -98,6 +100,7 @@ function ImageForm({ value, onSave }: { value: Extract<ShortField, { kind: 'imag
     setError,
     formState: { errors },
   } = useForm({ resolver: zodResolver(ImageSchema), defaultValues: { alt: value.alt } });
+  const text = useEntryText();
   return (
     <form
       className="ed-short-form"
@@ -108,7 +111,7 @@ function ImageForm({ value, onSave }: { value: Extract<ShortField, { kind: 'imag
     >
       <img src={value.src} alt="" className="sec-thumb" />
       <Field label="Alternative text">
-        <Input {...register('alt')} />
+        <Input {...text} {...register('alt')} />
       </Field>
       <Refused message={errors.root?.message} />
       <Actions />

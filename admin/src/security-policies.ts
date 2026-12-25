@@ -6,6 +6,7 @@ import type { Role } from './users';
 export type PasswordPolicy = components['schemas']['PasswordPolicy'];
 export type PasswordPolicyInput = components['schemas']['PasswordPolicyInput'];
 export type SessionPolicy = components['schemas']['SessionPolicy'];
+export type SessionPolicyInput = components['schemas']['SessionPolicyInput'];
 export type TwoFactorPolicy = components['schemas']['TwoFactorPolicy'];
 
 export const policyKeys = {
@@ -28,7 +29,7 @@ export const sessionPolicyQuery = queryOptions({
   queryFn: async ({ signal }) => (await api<{ data: SessionPolicy }>('/security/session-policy', { signal })).data,
 });
 
-export function saveSessionPolicy(input: { idle_timeout_seconds: number; absolute_lifetime_seconds: number }) {
+export function saveSessionPolicy(input: SessionPolicyInput) {
   return api<{ data: SessionPolicy }>('/security/session-policy', { method: 'PUT', body: JSON.stringify(input) }).then((r) => r.data);
 }
 

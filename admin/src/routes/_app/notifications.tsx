@@ -77,7 +77,7 @@ function PreferencesForm({ initial }: { initial: NotificationPreferences }) {
       <p className="ui-help">In-app notifications remain available when email is off.</p>
       <Switch checked={watch('token_expiring')} onCheckedChange={(value) => setValue('token_expiring', value, { shouldDirty: true })}>API token expiry reminders</Switch>
       <Switch checked={watch('quiet_enabled')} onCheckedChange={(value) => setValue('quiet_enabled', value, { shouldDirty: true })}>Quiet hours</Switch>
-      <p className="ui-help">Email waits until quiet hours end. A window can run overnight.</p>
+      <p className="ui-help">Email waits until quiet hours end. A window can run overnight. If someone signs in to your account after several failed tries, that email is always sent, even during quiet hours or when email is off.</p>
       {watch('quiet_enabled') && <div className="notification-quiet">
         <Field label="Start time" error={errors.start?.message}><Input type="time" {...register('start')} /></Field>
         <Field label="End time" error={errors.end?.message}><Input type="time" {...register('end')} /></Field>

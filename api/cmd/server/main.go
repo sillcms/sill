@@ -161,6 +161,7 @@ func main() {
 	mailer := newMailer(cfg)
 	notificationStore := notifications.NewStore(pool, cfg.AdminURL)
 	river.AddWorker(workers, notifications.NewTokenExpiryWorker(notificationStore))
+	river.AddWorker(workers, auth.NewSignInAlertWorker(pool, notificationStore.NotifySignInAlert))
 	if mailer != nil {
 		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, authMailer{mailer}, cfg.AdminURL))
 		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, authMailer{mailer}, cfg.AdminURL))
@@ -387,6 +388,7 @@ func main() {
 	authStore := auth.NewStore(pool)
 	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
 	authStore.AdminURL = cfg.AdminURL
+	authStore.SetSignInAlertJobs(jobs)
 	if mailer != nil {
 		authStore.SetEmailJobs(jobs)
 	}

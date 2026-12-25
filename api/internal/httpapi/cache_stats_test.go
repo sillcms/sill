@@ -73,11 +73,11 @@ func TestCacheStatsComparesTheWeekBefore(t *testing.T) {
 	}
 }
 
-// 50 of 51 is the only share that is 0.98039… for a site this quiet, so the
-// exact rate would give the counts away.
+// A rate gives the counts of a quiet site away, at any number of requests: a
+// caller can add their own until a rounded one says how many hits there were.
 func TestCacheStatsCountsNeedIntegrationsRead(t *testing.T) {
 	app, pool := newApp(t)
-	addHits(t, pool, 0, 50, 1)
+	addHits(t, pool, 0, 100, 2)
 	store := auth.NewStore(pool)
 	token := func(role string, scopes ...string) string {
 		plaintext, _, err := store.IssueToken(t.Context(), testdb.User(t, pool, role), auth.Credential{}, auth.NewToken{Name: "stats", Scopes: scopes})
@@ -87,8 +87,8 @@ func TestCacheStatsCountsNeedIntegrationsRead(t *testing.T) {
 		return plaintext
 	}
 	const (
-		counts = `{"data":{"hours":24,"current":{"hits":50,"misses":1,"hit_rate":0.9803921568627451},"previous":{"hits":0,"misses":0,"hit_rate":null},"page_cache":"on"}}`
-		rate   = `{"data":{"hours":24,"current":{"hit_rate":0.98},"previous":{"hit_rate":null},"page_cache":"on"}}`
+		counts = `{"data":{"hours":24,"current":{"hits":100,"misses":2,"hit_rate":0.9803921568627451},"previous":{"hits":0,"misses":0,"hit_rate":null},"page_cache":"on"}}`
+		rate   = `{"data":{"hours":24,"current":{"hit_rate":null},"previous":{"hit_rate":null},"page_cache":"on"}}`
 	)
 	entriesRead, integrationsRead := string(auth.CapEntriesRead), string(auth.CapIntegrationsRead)
 	for _, tt := range []struct{ name, token, want string }{

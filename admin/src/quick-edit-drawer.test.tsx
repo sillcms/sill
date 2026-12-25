@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client';
 import type { Profile } from './api';
 import { contentModelQuery } from './content-model';
 import { type Entry, entryKeys } from './entries';
+import { siteQuery } from './nav';
 import { QuickEditDrawer } from './QuickEdit';
 import { EVENT_MODEL } from './test-content-model';
 
@@ -64,10 +65,11 @@ async function settle(done: () => boolean) {
   expect(done()).toBe(true);
 }
 
-async function renderDrawer() {
+async function renderDrawer(direction: 'ltr' | 'rtl' = 'ltr') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(entryKeys.detail('e1'), entry);
   client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
+  client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [{ code: 'en', name: 'English', direction }] });
   const root = createRootRoute();
   const page = createRoute({
     getParentRoute: () => root,
@@ -355,6 +357,21 @@ test('quick edit names its typist on the terms save, and says the entry was save
     await act(async () => form()?.requestSubmit());
     await settle(() => ifMatch.length === 2);
     expect(ifMatch).toEqual(['"2"', '"3"']);
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});
+
+test("the title and excerpt are typed in the entry language's direction, the slug left to right", async () => {
+  globalThis.fetch = Object.assign(async () => Response.json({ data: [] }), { preconnect: realFetch.preconnect });
+  const { mounted } = await renderDrawer('rtl');
+  try {
+    const field = (name: string) => document.querySelector(`#quick-edit [name="${name}"]`);
+    await settle(() => field('title') !== null);
+    expect(field('title')?.getAttribute('dir')).toBe('rtl');
+    expect(field('excerpt')?.getAttribute('dir')).toBe('rtl');
+    expect(field('excerpt')?.getAttribute('lang')).toBe('en');
+    expect(field('slug')?.getAttribute('dir')).toBe('ltr');
   } finally {
     await act(async () => mounted.unmount());
   }

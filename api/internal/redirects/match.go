@@ -2,6 +2,7 @@ package redirects
 
 import (
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -33,7 +34,7 @@ type sourcePattern struct {
 // the reserved name splat, and a name used twice. The pattern holds the source
 // as encodePath writes it, so a path passed to match has to be written that way.
 func parseSource(source string) (sourcePattern, bool) {
-	source, _ = encodePath(source)
+	source = encodePath(source)
 	p := sourcePattern{source: source, literalLen: len(source)}
 	segments := strings.Split(source, "/")
 	if segments[len(segments)-1] == "*" {
@@ -319,7 +320,7 @@ func NewTable(list []Redirect) *Table {
 // A source and path match when they differ only in how characters are encoded,
 // so a source in Hebrew letters matches the escapes a browser sends.
 func (t *Table) Lookup(path string) (Redirect, string, bool) {
-	path, _ = encodePath(path)
+	path = encodePath(path)
 	r, ok := t.exact[path]
 	target := r.Target
 	if t.patterns != nil && (!ok || r.OnlyWhenMissing) {
@@ -341,13 +342,16 @@ func (t *Table) Lookup(path string) (Redirect, string, bool) {
 // lookupPaths returns the two paths the front door looks up the rules with for
 // a request to path: the path as Fiber reads it, then its page.
 func lookupPaths(path string) [2]string {
-	sent, _ := encodePath(path)
-	return [2]string{resolveDotSegments(sent), PagePath(path)}
+	return [2]string{resolveDotSegments(encodePath(path)), PagePath(path)}
 }
 
 // lookupRequest is Lookup for a visitor's request to path.
 func (t *Table) lookupRequest(path string) (Redirect, string, bool) {
-	for _, p := range lookupPaths(path) {
+	paths := lookupPaths(path)
+	if EscapedTwice(paths[1]) {
+		return Redirect{}, "", false
+	}
+	for _, p := range paths {
 		if r, target, ok := t.Lookup(p); ok {
 			return r, target, true
 		}
@@ -377,15 +381,15 @@ type Hop struct {
 // as well.
 //
 // An escaped reserved character keeps its escape, so "/what%3F/" and "/a%2Cb/"
-// are pages of their own. Extra slashes stay, for CleanPath. A path with a
-// malformed escape keeps every escape as it is.
+// are pages of their own. Extra slashes stay, for CleanPath, and so does a "%"
+// that starts no escape. A path EscapedTwice reports has no page at all.
 func PagePath(path string) string {
-	page, ok := encodePath(path)
-	page = resolveDotSegments(page)
-	if !ok || !strings.Contains(page, "%0") {
+	page := resolveDotSegments(encodePath(path))
+	if !strings.Contains(page, "%0") {
 		return page
 	}
-	// The renderer decodes no part of a path that is not UTF-8.
+	// The renderer decodes no part of a path with a malformed escape, or one that
+	// is not UTF-8.
 	if text, err := url.PathUnescape(page); err != nil || !utf8.ValidString(text) {
 		return page
 	}
@@ -421,38 +425,59 @@ func resolveDotSegments(path string) string {
 	return "/" + strings.Join(kept, "/")
 }
 
+// EscapedTwice reports whether page, a path PagePath returned, holds an escaped
+// "%" followed by two hex digits, as "/%2561bout/" does. The renderer decodes a
+// path until it stops changing, so it reads such a path as another address. The
+// front door answers it 404. The site has no page there: slugs, language
+// prefixes, URL patterns and media keys cannot hold a "%".
+func EscapedTwice(page string) bool {
+	for {
+		_, after, found := strings.Cut(page, "%25")
+		if !found {
+			return false
+		}
+		if _, ok := escapeAt("%"+after, 0); ok {
+			return true
+		}
+		page = after
+	}
+}
+
 // encodePath writes each character of path one way, as PagePath describes,
 // without changing which characters it has. "?" and "#" stay, because in a
-// redirect source they end the path. A path with a malformed escape, a space or
-// a control character has no such form: it returns path and false.
-func encodePath(path string) (string, bool) {
+// redirect source they end the path. A "%" that starts no escape stays, unless
+// the digits after it come from escapes: it is then written "%25", as Fiber does,
+// so that it does not start an escape nobody sent. A path with a space or a
+// control character is returned as it is, and ValidTarget refuses it.
+func encodePath(path string) string {
 	odd := false
 	for i := 0; i < len(path); i++ {
-		c := path[i]
-		if c <= ' ' || c == 0x7f {
-			return path, false
+		if path[i] <= ' ' || path[i] == 0x7f {
+			return path
 		}
-		if c != '%' {
-			odd = odd || !inPath(c)
+		if path[i] != '%' {
+			odd = odd || !inPath(path[i])
 			continue
 		}
-		value, ok := escapeAt(path, i)
-		if !ok {
-			return path, false
+		if value, ok := escapeAt(path, i); ok {
+			odd = odd || unreserved(value) || path[i+1] >= 'a' || path[i+2] >= 'a'
+			i += 2
 		}
-		odd = odd || unreserved(value) || path[i+1] >= 'a' || path[i+2] >= 'a'
-		i += 2
 	}
 	if !odd {
-		return path, true
+		return path
 	}
 	const digits = "0123456789ABCDEF"
 	var b strings.Builder
 	b.Grow(len(path))
 	for i := 0; i < len(path); i++ {
-		c, escaped := path[i], path[i] == '%'
-		if escaped {
-			c, _ = escapeAt(path, i)
+		c, escaped := path[i], false
+		if c == '%' {
+			if c, escaped = escapeAt(path, i); !escaped {
+				// A zero byte, which path cannot have, marks it.
+				b.WriteByte(0)
+				continue
+			}
 			i += 2
 		}
 		if unreserved(c) || !escaped && inPath(c) {
@@ -463,10 +488,19 @@ func encodePath(path string) (string, bool) {
 			b.WriteByte(digits[c&15])
 		}
 	}
-	return b.String(), true
+	encoded := b.String()
+	if !strings.Contains(encoded, "\x00") {
+		return encoded
+	}
+	return strings.ReplaceAll(madeEscape.ReplaceAllString(encoded, "%25$1"), "\x00", "%")
 }
 
-// escapeAt returns the byte that the escape at path[i], a "%", stands for.
+// madeEscape finds a "%" without an escape, marked by encodePath, in front of
+// two hex digits.
+var madeEscape = regexp.MustCompile(`\x00([0-9A-Fa-f]{2})`)
+
+// escapeAt returns the byte that the two hex digits after path[i], a "%", stand
+// for, and false when there are none.
 func escapeAt(path string, i int) (byte, bool) {
 	if i+2 >= len(path) {
 		return 0, false
@@ -536,6 +570,9 @@ func slashLen(s string) int {
 // (trailingSlash "always") and static mode add a trailing slash to a path whose
 // last segment is not a file name.
 func slashRedirect(path string) (string, bool) {
+	if EscapedTwice(path) {
+		return "", false
+	}
 	if clean := CleanPath(path); clean != path {
 		return clean, true
 	}

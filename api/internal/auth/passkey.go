@@ -542,18 +542,20 @@ func (s *Store) RenamePasskey(ctx context.Context, userID, passkeyID uuid.UUID, 
 		RETURNING `+passkeyViewCols, passkeyID, userID, svc.rpID, name))
 }
 
-// DeletePasskey removes one of the user's passkeys.
-func (s *Store) DeletePasskey(ctx context.Context, userID, passkeyID uuid.UUID) error {
+// DeletePasskey removes one of the user's passkeys and ends the sessions a
+// passkey signed in, except keepSessionID.
+func (s *Store) DeletePasskey(ctx context.Context, userID, passkeyID, keepSessionID uuid.UUID) error {
 	svc, err := s.passkeyService()
 	if err != nil {
 		return err
 	}
-	res, err := s.pool.Exec(ctx, `DELETE FROM passkey_credentials
-		WHERE id = $1 AND user_id = $2 AND rp_id = $3`, passkeyID, userID, svc.rpID)
+	// A session does not record which passkey signed it in.
+	removed, err := s.removeSignInMethod(ctx, userID, keepSessionID, []string{"passkey"},
+		`DELETE FROM passkey_credentials WHERE user_id = $1 AND id = $2 AND rp_id = $3`, passkeyID, svc.rpID)
 	if err != nil {
 		return err
 	}
-	if res.RowsAffected() == 0 {
+	if !removed {
 		return ErrPasskeyNotFound
 	}
 	return nil
@@ -575,11 +577,11 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 	}
 	tokenHash := HashToken(plaintext)
 	expiresAt, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (time.Time, error) {
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, meta, "verified")
+		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, "passkey", meta, "verified")
 		if err != nil {
 			return time.Time{}, err
 		}
-		if err := recordLogin(ctx, tx, &u.ID, u.Email, true, "passkey", meta); err != nil {
+		if err := s.recordLoginTx(ctx, tx, &u.ID, u.Email, true, "passkey", meta); err != nil {
 			return time.Time{}, err
 		}
 		return expiresAt, nil

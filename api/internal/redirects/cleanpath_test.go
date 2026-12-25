@@ -83,7 +83,9 @@ func TestPagePath(t *testing.T) {
 		"/.well-known/x":     {"/%2ewell-known/x"},
 		"/a%2541/":           {"/%61%2541/", "/a%25%0941/"},
 		"/%6%0961bout/":      {"/%6%0961bout/"},
-		"/50%/%61/":          {"/50%/%61/"},
+		"/50%/a/":            {"/50%/%61/"},
+		"/50%/%D7%A9/":       {"/50%/ש/", "/50%/%d7%a9/"},
+		"/%2561bout/":        {"/%%36%31bout/", "/%6%31bout/", "/%%361bout/", "/%25%36%31bout/"},
 		"/%D7%09/":           {"/%d7%09/"},
 		"/a%0B%00%7F%20%2F/": {"/%61%0b%00%7f%20%2f/"},
 	} {
@@ -187,6 +189,11 @@ func TestSaveRefusesALoopThroughAnySpelling(t *testing.T) {
 		{"/a/", "/x/../b/", stored("/b/", "/a/"), true},
 		{"/b/", "/a/", stored("/a/", "/b%09/"), true},
 		{"/a/b/", "/a/%09/b/", nil, true},
+		{"/self/", "/50%/%2e%2e/self/", nil, true},
+		{"/50%/a/", "/50%/%61/", nil, true},
+		{"/50%/%D7%A9/", "/50%/ש/", nil, true},
+		{"/a/", "/50%/%62/", stored("/50%/b/", "/a/"), true},
+		{"/50%-off/", "/sale/", nil, false},
 		{"/typo%09/", "/typo/", nil, false},
 		{"/typo%09/", "/new/", stored("/new/", "/typo/"), false},
 		{"/self/", "/self%2C/", nil, false},
@@ -199,5 +206,39 @@ func TestSaveRefusesALoopThroughAnySpelling(t *testing.T) {
 		if v, ok := errors.AsType[ValidationError](err); ok != tc.loops || ok && v.Field != "target" {
 			t.Errorf("save %s to %s beside %v: err = %v, want refused %v", tc.source, tc.target, tc.list, err, tc.loops)
 		}
+	}
+}
+
+func TestEscapedTwice(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/%2561bout/": true, "/abou%2574/": true, "/a%25%34%31/": true, "/a%25%0941/": true, "/a%252541/": true,
+		"/%%36%31bout/": true, "/%25ff": true, "/a%252Fb/": true, "/%2525": true,
+		"/about/": false, "/%61bout/": false, "/50%25/": false, "/50%25-off/": false, "/50%25of/": false, "/%254": false,
+		"/50%/": false, "/%D7%A9/": false, "/25/": false,
+	} {
+		if got := EscapedTwice(PagePath(path)); got != want {
+			t.Errorf("EscapedTwice for %s = %v, want %v", path, got, want)
+		}
+	}
+}
+
+// No visitor gets past an address that is escaped twice, so a chain ends there
+// and a rule for it would never apply.
+func TestARuleForAnAddressEscapedTwice(t *testing.T) {
+	for _, source := range []string{"/a%2541/", "/a%2541/*", "/%%34%31/"} {
+		err := Input{SourcePath: source, Target: "/new/", Status: 301}.validate()
+		if v, ok := errors.AsType[ValidationError](err); !ok || v.Field != "source_path" {
+			t.Errorf("a rule for %s: err = %v, want a ValidationError for source_path", source, err)
+		}
+	}
+	table := NewTable([]Redirect{
+		{SourcePath: "/start/", Target: "/a%2541/", Status: 301},
+		{SourcePath: "/a%2541/", Target: "/start/", Status: 301},
+	})
+	if hops, loop := table.Follow("/start/"); loop || len(hops) != 1 {
+		t.Errorf("Follow(/start/) = %+v loop %v, want the one redirect", hops, loop)
+	}
+	if r, _, ok := table.lookupRequest("/a%2541/"); ok {
+		t.Errorf("the rule for a visitor to /a%%2541/ = %+v, want none", r)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/logging"
@@ -165,7 +166,12 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 				return err
 			}
 		}
-		if err := d.Auth.ResetUnreadableTwoFactor(c.Context(), id); err != nil {
+		// An API token has no session to keep.
+		var keep uuid.UUID
+		if sess, ok := auth.SessionFromContext(c); ok && sess != nil {
+			keep = sess.ID
+		}
+		if err := d.Auth.ResetUnreadableTwoFactor(c.Context(), id, keep); err != nil {
 			return err
 		}
 		logging.FromContext(c.Context()).InfoContext(c.Context(), "two-step verification reset", "event", "auth.two_factor_reset",
