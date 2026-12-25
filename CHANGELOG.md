@@ -118,7 +118,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Fixed
 
-- A page far down a long list, and its count with language fallback, no longer take a request per page before it: `/blog/page/500/` is read with one request instead of 50.
+- A page far down a long list is read with one request: for `/blog/page/500/` the site read the list 100 entries at a time, in 50 requests. A list with language fallback is also counted without looking up each missing translation.
 - A redirect that a moved entry left at a language's root goes away when Settings choose a homepage there, and when that entry is deleted for good.
 - On a phone, **Preview** and **Publish** stay in front of the text toolbar, and the media library's file sheet opens above the top bar.
 - The Terms screen suggests the right language for the first term, shows long names in full and keeps the focus after a move.

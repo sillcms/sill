@@ -35,7 +35,9 @@ import (
 // When the storage or the database fails after the new bytes may be stored, the
 // old file is put back, or the new one deleted when the old one was missing. An
 // UnsettledReplaceError says that this failed too, and that the cleanup job tries
-// it again.
+// it again. After a write that the storage answered with an error, the old file
+// is put back but its kept copy stays: the write can still finish, and the
+// cleanup job puts the old file back again.
 func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.Reader, max int64, user *auth.User) (Item, error) {
 	data, err := io.ReadAll(io.LimitReader(r, max+1))
 	if err != nil {
@@ -104,7 +106,11 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.
 		defer s.discard(settleCtx, uploaded)
 	}
 	if err != nil && written {
-		now, settleErr := s.settleReplace(settleCtx, old, kept, user)
+		settle := s.settleReplace
+		if errors.Is(err, errWriteUnanswered) {
+			settle = s.restore
+		}
+		now, settleErr := settle(settleCtx, old, kept, user)
 		if settleErr != nil {
 			return Item{}, &UnsettledReplaceError{Kept: kept, Err: errors.Join(err, settleErr)}
 		}
@@ -119,6 +125,10 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, was StoredFile, r io.
 	}
 	return item, nil
 }
+
+// errWriteUnanswered marks a failed replace whose write of the new file may not
+// have ended.
+var errWriteUnanswered = errors.New("the storage answered the write with an error")
 
 // replaceKeyPrefix holds the old file of each replace that is not settled: it
 // still runs, its recovery failed, or its server stopped halfway. It is under
@@ -234,7 +244,7 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, was StoredFile, uploa
 		if err := store(was.key); err != nil {
 			// The storage can have written the file although its answer was lost.
 			if s.checkSum(ctx, was.key, upload.SHA256) != nil {
-				return Item{}, err
+				return Item{}, fmt.Errorf("%w: %w", errWriteUnanswered, err)
 			}
 		}
 		var m Item
@@ -249,19 +259,31 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, was StoredFile, uploa
 	})
 }
 
-// settleReplace brings the file old and its row in step after a replace that
-// failed or stopped halfway, and then deletes the old file it kept. That file is
-// the record that something is left to do, so it goes only when the bytes match the
-// row and the purge of what visitors fetched meanwhile is committed. Until then
-// the cleanup job calls this again. The purge is due also when the bytes match
-// already: another call can have put the file back and failed to commit.
+// settleReplace is restore for a replace whose write has ended: once it succeeds,
+// nothing is left to do, and the old file it kept is deleted.
+func (s *Store) settleReplace(ctx context.Context, old PurgeDeletedArgs, kept string, user *auth.User) (Item, error) {
+	item, err := s.restore(ctx, old, kept, user)
+	if err != nil {
+		return Item{}, err
+	}
+	s.discard(ctx, kept)
+	return item, nil
+}
+
+// restore brings the file old and its row in step after a replace that failed or
+// stopped halfway. The old file it kept is the record that something is left to
+// do, so it is deleted only when the bytes match the row and the purge of what
+// visitors fetched meanwhile is committed. Until then the cleanup job calls
+// settleReplace again. The purge is due also when the bytes match already: another
+// call can have put the file back and failed to commit.
 //
 // When the replace kept missingMarker, there is nothing to put back: the file it
-// left at the key is deleted, and the row's file is missing as before.
+// left at the key is deleted, and the row's file is missing as before. Once the
+// row has another version, the file is a later one and stays.
 //
 // The item is the row's, or the zero value when no row names the file any more.
-func (s *Store) settleReplace(ctx context.Context, old PurgeDeletedArgs, kept string, user *auth.User) (Item, error) {
-	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
+func (s *Store) restore(ctx context.Context, old PurgeDeletedArgs, kept string, user *auth.User) (Item, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
 		if err := db.AllowSlowWorkTx(ctx, tx); err != nil {
 			return Item{}, err
 		}
@@ -301,7 +323,7 @@ func (s *Store) settleReplace(ctx context.Context, old PurgeDeletedArgs, kept st
 				// Nothing is deleted: a shared network disk can say this for a while
 				// about a file that is there, and that one can be the row's own.
 			// A file that can't be read stays: after a commit it is the row's own.
-			case isMissingMarker(keptErr) && wasRead:
+			case isMissingMarker(keptErr) && wasRead && fileVersion(item.SHA256) == old.Version:
 				if err := checkLocked(ctx, tx, item.ID); err != nil {
 					return Item{}, err
 				}
@@ -315,11 +337,6 @@ func (s *Store) settleReplace(ctx context.Context, old PurgeDeletedArgs, kept st
 		}
 		return item, s.notify.PublicContentChangedTx(ctx, tx, fileTags(item.ID, item.StorageKey, fileVersion(item.SHA256)), change)
 	})
-	if err != nil {
-		return Item{}, err
-	}
-	s.discard(ctx, kept)
-	return item, nil
 }
 
 // checkLocked returns an error when tx lost its connection while it read the

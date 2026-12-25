@@ -20,18 +20,18 @@ A single sign-on started with a return target on another origin in `OIDC_RETURN_
 
 ## Stay signed in
 
-The sign-in page and the dialog that opens when a session ends have a **Keep me signed in** checkbox. It is off each time the page opens, and applies to a password and to single sign-on, through the two-step code when one is needed.
+The sign-in page and the dialog that opens when a session ends have a **Keep me signed in** checkbox. It is off each time the page opens, and applies to a password and to single sign-on, through the two-step code when one is needed. A passkey sign-in through the API can [ask for it too](../reference/api.md).
 
 | | Without activity | At the latest |
 | --- | --- | --- |
 | Off | **Sign people out after** on the **Security** page | **Never keep a session longer than** on the same page |
 | On | 30 days | 90 days |
 
-When the **Security** page allows a longer time than the one in the second row, the longer time counts. A shorter time there does not end a kept session. A person whose role requires two-step sign-in still needs the code to sign in. If the role starts to require it later, a kept session that was signed in without a code goes back to the times on the **Security** page.
+When the **Security** page allows a longer time than the one in the second row, the longer time counts. A shorter time there does not end a kept session. A person whose role requires two-step sign-in still has to complete it to sign in. If the role starts to require it later, a kept session that was signed in without a second step goes back to the times on the **Security** page.
 
 An administrator can turn this off with **Allow people to stay signed in** on the **Security** page. The checkbox then disappears, and sessions that were kept before go back to the times on that page at once. Turning it on again later does not bring them back. No session that has ended opens again when these times get longer or a role stops requiring two-step sign-in. After an update from a version without the checkbox, the switch is on only where the session times are still the default, 2 hours without activity and 24 hours in all. Where an administrator changed them, shorter or longer, it is off until someone turns it on.
 
-A kept session ends early like any other: at a password change or reset, when the account is deactivated, with **Sign out all other sessions** on the **Sessions** page, or with **Sign out** next to it in the list. Viewing the admin as another user still ends after 30 minutes.
+A kept session ends early like any other: at a password change or reset, when the account is deactivated, with **Sign out all other sessions** on the **Sessions** page, or with **Sign out** next to it in the list. Viewing the admin as another user ends when your own session does, and after 30 minutes at the latest. On a kept session the view also ends once the session has been idle for longer than the site policy allows, although you stay signed in.
 
 Removing a passkey or an authenticator ends the other sessions signed in that way, kept or not. The session you remove it from stays open. Sill does not record which passkey signed a session in, so removing one passkey ends the sessions of all of them.
 
@@ -103,7 +103,7 @@ An administrator can see the admin with another user's permissions, for example 
 
 Only the current browser session changes. The user is not signed out, and their login history and **Last active** time do not change. Anything you save or publish while viewing as them is real and is recorded under their name; publishing runs [name you as well](caching-and-publishing.md#who-a-run-is-credited-to), except deploy hook runs, which show only the user.
 
-Every admin screen shows a banner reading `Viewing as <name> (<reason>).` with an **Exit** button. **Exit** returns the session to your own account without signing in again. The session also returns to your account after 30 minutes, or when the user is deactivated, deleted or made an administrator. Signing out ends both the view and your own session.
+Every admin screen shows a banner reading `Viewing as <name> (<reason>).` with an **Exit** button. **Exit** returns the session to your own account without signing in again. The session also returns to your account after 30 minutes, or when the user is deactivated, deleted or made an administrator. Signing out ends both the view and your own session. The view also ends when your own session expires.
 
 While viewing as someone, you cannot change their password, two-step verification, passkeys, API tokens, email, profile, sessions, preferences, notifications, saved views or entries list columns, approve access for a connected app, or start viewing as someone else. The API answers those requests with 403.
 

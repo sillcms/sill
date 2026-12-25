@@ -20,6 +20,7 @@ Sill has no tagged release yet, so these notes are for anyone who runs an earlie
 | have managed redirects with non-Latin letters or percent codes in the source | Open **Redirects** after the upgrade. A rule that never matched because of its spelling now applies, and two rules that turn out to lead to each other send visitors in a loop until you change one. The redirect test shows it. |
 | changed the session times | **Allow people to stay signed in** starts off, so your times still hold for everyone. Turn it on under **Security** if you want it. Where the times are still the default it starts on. |
 | set the session times with a script | Send `allow_keep_signed_in` too. Without it the choice stays as it is, and shorter times alone don't end sessions that people chose to keep. |
+| publish a static export behind a strict `Content-Security-Policy` | Allow `script-src 'self' 'wasm-unsafe-eval'` and `connect-src 'self'`, or the search page can't search. [Hosting](../guides/hosting.md) explains both. |
 | run your own theme | Don't read the query on any page except the search page: it is empty there now. Don't send a `POST` to a site address. |
 | run several API servers | Each opens up to 20 database connections. Set `pool_max_conns` in `DATABASE_URL` when that is more than the database allows. |
 

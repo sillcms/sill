@@ -798,3 +798,41 @@ func TestRemovingASignInMethodEndsItsSessions(t *testing.T) {
 		})
 	}
 }
+
+// A view lasts as long as the administrator's own session does: a kept one past
+// the site policy's total time, and neither one past its own.
+func TestImpersonationEndsWithTheAdministratorsSession(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	admin := userWithTestPassword(t, pool, store, "admin@example.test", RoleAdministrator)
+	editor := userWithTestPassword(t, pool, store, "editor@example.test", RoleEditor)
+	for _, tt := range []struct {
+		name string
+		meta LoginMetadata
+		age  time.Duration
+		open bool
+	}{
+		{"usual, past the policy's total time", LoginMetadata{}, 8 * day, false},
+		{"kept, past the policy's total time", kept, 8 * day, true},
+		{"kept, past its own total time", kept, 91 * day, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			token := signInForTest(t, store, admin, tt.meta).SessionToken
+			_, sess, err := store.ResolveSession(t.Context(), token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.StartImpersonation(t.Context(), &admin, sess.ID, editor.ID, "check"); err != nil {
+				t.Fatal(err)
+			}
+			ageSession(t, pool, token, tt.age, time.Minute)
+			u, _, err := store.ResolveSession(t.Context(), token)
+			switch {
+			case tt.open && (err != nil || u.ID != editor.ID):
+				t.Errorf("resolved %+v, %v; want the viewed user", u, err)
+			case !tt.open && !errors.Is(err, ErrInvalidToken):
+				t.Errorf("resolved %+v, %v; want the session and its view ended", u, err)
+			}
+		})
+	}
+}
