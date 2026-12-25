@@ -274,6 +274,11 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 			p.SessionExpiresAt = &ends
 			p.Impersonation = sess.Impersonation
 		}
+		if u.Scopes != nil {
+			// A limited token has no need to know that a password alone opens
+			// the account.
+			p.TwoFactorDeadline = nil
+		}
 		return sendData(c, fiber.StatusOK, p)
 	})
 	adm.Delete("/session", refuseOAuthToken, func(c fiber.Ctx) error {
@@ -403,6 +408,10 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		// The count of a role with one person is about that person (see hideSecondStep).
+		if u, _ := auth.UserFromContext(c); u.Scopes != nil {
+			policy.People = []auth.RoleSecondSteps{}
+		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
 	adm.Put("/security/two-factor-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
@@ -411,6 +420,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		type policyInput struct {
 			RequiredRoles []string `json:"required_roles"`
+			GraceDays     *int     `json:"grace_days"`
 		}
 		in, err := bindBody[policyInput](c)
 		if err != nil {
@@ -424,7 +434,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 			}
 			roles = append(roles, role)
 		}
-		policy, err := d.Auth.PutTwoFactorPolicy(c.Context(), roles)
+		policy, err := d.Auth.PutTwoFactorPolicy(c.Context(), roles, in.GraceDays)
 		if err != nil {
 			return err
 		}

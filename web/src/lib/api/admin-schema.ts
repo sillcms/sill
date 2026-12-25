@@ -3117,7 +3117,7 @@ export interface paths {
         };
         /**
          * List users
-         * @description Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status is ignored.
+         * @description Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status and second_step are ignored.
          */
         get: operations["listUsers"];
         put?: never;
@@ -3244,8 +3244,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Reset a user's two-step verification that no server key opens
-         * @description Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. The user's sessions signed in with a code or a recovery code, or with no recorded method, end, except the caller's. A scoped token answers 403. A caller resetting their own enrollment needs a browser session (an API token answers 403) and must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.
+         * Reset a user's two-step verification
+         * @description For someone who lost their device. Removes the authenticator, its recovery codes and the passkeys, ends all the user's sessions and queues an email to them when email delivery is configured. Their password, API tokens and connected apps stay. They sign in with their password and, when their role requires it, set up two-step verification again. Needs a browser session (an API or OAuth token answers 403) and the caller's own account password: a wrong one answers 401 and repeated wrong passwords answer 429. 404 when the user has no second step. A caller can reset their own two-step verification only while no server key opens its secret, and gets 409 otherwise; their passkeys and the calling session then stay.
          */
         delete: operations["resetUserTwoFactor"];
         options?: never;
@@ -3264,6 +3264,26 @@ export interface paths {
         put?: never;
         /** Email the user a password reset link */
         post: operations["sendUserPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/two-factor-reminder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email the user a reminder to set up two-step verification
+         * @description The email holds the user's deadline when their role has one and a link to their account security page. One user gets at most one reminder in 24 hours: a second one answers 429 with Retry-After and sends nothing. 404 when two-step verification is off on the server. A scoped or OAuth token gets 403.
+         */
+        post: operations["sendUserTwoFactorReminder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4614,11 +4634,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the roles required to use two-step verification */
+        /** Read the two-step rules and how many people have a second step */
         get: operations["getTwoFactorPolicy"];
         /**
-         * Replace the roles required to use two-step verification
-         * @description Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         * Replace the two-step rules
+         * @description A role that stays on the list keeps the time it was first required, so saving does not start anybody's deadline again; taking a role off and adding it again does. Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
          */
         put: operations["putTwoFactorPolicy"];
         post?: never;
@@ -6543,6 +6563,8 @@ export interface components {
              * @description Latest admin session activity or successful sign-in
              */
             last_active_at: string | null;
+            /** @description Whether the user has set up an authenticator app or a passkey. Left out for a scoped or OAuth token */
+            has_second_step?: boolean;
             /** @description No configured server key opens the user's two-step verification secret, so their codes fail until an administrator resets it */
             two_factor_unreadable: boolean;
         };
@@ -6585,6 +6607,11 @@ export interface components {
             password_change_due: boolean;
             /** @description Whole days since the password was set; null unless password_change_due is true */
             password_age_days: number | null;
+            /**
+             * Format: date-time
+             * @description When sign-in starts to ask the caller to set up two-step verification. Present only while that is still to come and the caller has no authenticator app or passkey; always absent for scoped tokens.
+             */
+            two_factor_deadline?: string;
             /**
              * Format: date-time
              * @description When the caller's browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. GET /session counts as activity, so the idle timeout restarts. Only on GET with a session cookie; absent for tokens and on PATCH.
@@ -7420,11 +7447,21 @@ export interface components {
         };
         TwoFactorPolicy: {
             required_roles: ("administrator" | "editor" | "author" | "contributor")[];
+            /** @description Days a person may still sign in without a second step, counted from when their role was first required or from when they got the role, whichever is later. 0 asks at the next sign-in. */
+            grace_days: number;
+            /** @description Every role with its active users, by whether they have an authenticator app or a passkey. Empty for a scoped or OAuth token. */
+            people: {
+                role: components["schemas"]["Role"];
+                with_second_step: number;
+                without_second_step: number;
+            }[];
             /** Format: date-time */
             updated_at: string;
         };
         TwoFactorPolicyInput: {
             required_roles: ("administrator" | "editor" | "author" | "contributor")[];
+            /** @description Stays as it is when left out */
+            grace_days?: number;
         };
         Notification: {
             /** Format: uuid */
@@ -14580,6 +14617,8 @@ export interface operations {
                 role?: components["schemas"]["Role"];
                 /** @description Directory only; omit for both */
                 status?: "active" | "deactivated";
+                /** @description Directory only: just the users without an authenticator app or passkey. A scoped or OAuth token with users:manage gets 403 */
+                second_step?: "missing";
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
@@ -14827,11 +14866,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; required when the caller resets their own enrollment */
-                    password?: string;
+                    /** @description Current account password of the caller */
+                    password: string;
                 };
             };
         };
@@ -14876,6 +14915,50 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sendUserTwoFactorReminder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The email is queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The user is deactivated or already has a second step */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
             /** @description Email delivery is not configured; nothing was queued */
             503: {

@@ -89,7 +89,11 @@ function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
   const [proofAction, setProofAction] = useState<'enable' | 'disable' | 'recovery' | null>(null);
   const [enrollment, setEnrollment] = useState<{ uri: string; recovery_codes: string[] } | null>(null);
   const [newCodes, setNewCodes] = useState<string[] | null>(null);
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.twoFactor() });
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.twoFactor() });
+    // The session says whether a deadline to set up a second step still runs.
+    void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  };
 
   return (
     <Card
@@ -453,7 +457,10 @@ function PasskeysCard({ passkeys }: { passkeys: Passkey[] | null }) {
   const [naming, setNaming] = useState<PasskeyCredential | null>(null);
   const [renaming, setRenaming] = useState<Passkey | null>(null);
   const [removing, setRemoving] = useState<Passkey | null>(null);
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.passkeys() });
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.passkeys() });
+    void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  };
 
   if (passkeys === null) {
     return (

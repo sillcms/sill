@@ -26,7 +26,7 @@ func (s *Store) ResolvePendingSecondFactor(ctx context.Context, plaintext string
 		s.ip_address, s.user_agent, s.second_factor_state,
 		u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish
 		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN session_policy p
-		WHERE s.token_hash = $1 AND s.second_factor_state IN ('pending_verification', 'pending_enrollment') AND`+activeSessionWhere,
+		WHERE s.token_hash = $1 AND s.second_factor_state IN ('pending_verification', 'pending_enrollment') AND`+s.activeSession(),
 		hash[:]).Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
 		&sess.IPAddress, &sess.UserAgent, &sess.SecondFactorState,
 		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)

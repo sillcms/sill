@@ -332,6 +332,32 @@ func TestRestoreKeepsTheEmailSettings(t *testing.T) {
 	}
 }
 
+// The time to set up two-step sign-in is part of the site's rules, so a restore
+// must not start it again or bring an older one back.
+func TestRestoreKeepsTheTwoStepDeadlines(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin, editor, promoted := db.user("administrator"), db.user("editor"), db.user("author")
+	times := func(accounts ...uuid.UUID) []string {
+		t.Helper()
+		return db.texts(`SELECT 'rule ' || to_jsonb(p)::text FROM two_factor_policy p
+			UNION ALL SELECT 'role ' || to_jsonb(t)::text FROM (SELECT id, role, role_since, two_factor_reminded_at FROM users) t WHERE id = ANY($1)`, accounts)
+	}
+	db.exec(`UPDATE users SET role_since = now() - interval '300 days'`)
+	backupID := backUp(t, s, pool)
+	db.exec(`UPDATE two_factor_policy SET required_roles = '{editor}', grace_days = 14, required_since = '{"editor": "2026-03-01T12:00:00+00:00"}'`)
+	db.exec(`UPDATE users SET role_since = now() - interval '3 days', two_factor_reminded_at = now() - interval '1 hour' WHERE id = $1`, editor)
+	db.exec(`UPDATE users SET role = 'editor', role_since = now() - interval '2 days' WHERE id = $1`, promoted)
+	before := times(admin, editor)
+	restoreAs(t, s, pool, admin, backupID)
+	if after := times(admin, editor); !slices.Equal(after, before) {
+		t.Errorf("after the restore:\n%s\nwant what was there just before it:\n%s", strings.Join(after, "\n"), strings.Join(before, "\n"))
+	}
+	if got := db.texts(`SELECT role || ' for ' || extract(day FROM now() - role_since) || ' days' FROM users WHERE id = $1`, promoted); !slices.Equal(got, []string{"author for 300 days"}) {
+		t.Errorf("an account that the restore put back a role = %v, want the role with its own time", got)
+	}
+}
+
 func TestPasswordChangedAfterTheBackupStays(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	db, users := site{t, pool}, auth.NewStore(pool)

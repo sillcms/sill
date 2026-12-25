@@ -264,6 +264,7 @@ POST /api/v1/admin/users 4
 POST /api/v1/admin/users/:id/deactivate 2
 POST /api/v1/admin/users/:id/reactivate 3
 POST /api/v1/admin/users/:id/password-reset 2
+POST /api/v1/admin/users/:id/two-factor-reminder 2
 POST /api/v1/admin/invites 3
 POST /api/v1/admin/invites/:id/resend 3
 POST /api/v1/admin/invites/:id/link 3
