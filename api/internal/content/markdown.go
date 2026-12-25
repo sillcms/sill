@@ -444,19 +444,12 @@ func (r *mdReader) inline(parent ast.Node, marks mdMarks) {
 }
 
 func (r *mdReader) linked(marks mdMarks, href string) mdMarks {
-	if markdownHref(href) {
+	if ValidLinkHref(href) {
 		marks.href = href
 	} else {
 		r.body.lostLinks++
 	}
 	return marks
-}
-
-// markdownHref reports whether a link to href is kept: the targets the site
-// links to, and the phone numbers the editor accepts too.
-func markdownHref(href string) bool {
-	number, ok := cutPrefixFold(href, "tel:")
-	return ValidLinkHref(href) || ok && number != "" && !strings.ContainsFunc(number, isSpaceOrControl) && !strings.Contains(number, `\`)
 }
 
 // mdImageSize is the title of an image whose size the media library cannot tell.
@@ -856,7 +849,7 @@ func markdownSpans(b map[string]any) (pieces []mdPiece, ok bool) {
 		def, _ := raw.(map[string]any)
 		key, _ := def["_key"].(string)
 		href, _ := def["href"].(string)
-		if len(def) != 3 || def["_type"] != "link" || !markdownHref(href) || mdDecoratorOf(key) != nil {
+		if len(def) != 3 || def["_type"] != "link" || !ValidLinkHref(href) || mdDecoratorOf(key) != nil {
 			return nil, false
 		}
 		links[key] = href

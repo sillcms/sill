@@ -130,14 +130,14 @@ func TestPublicBodyDropsUnsafeLinks(t *testing.T) {
 		return `{"_type":"link","_key":"` + key + `","href":"` + href + `"}`
 	}
 	body := `[{"_type":"block","markDefs":[` + link("bad", "javascript:alert(1)") + `,` + link("data", "data:text/html,x") + `,` +
-		link("ok", "https://example.com/") + `,` + link("mail", "mailto:a@example.com") + `,{"_type":"link","_key":"none"}],` +
+		link("ok", "https://example.com/") + `,` + link("mail", "mailto:a@example.com") + `,` + link("phone", "tel:+15550100") + `,{"_type":"link","_key":"none"}],` +
 		`"children":[{"_type":"span","text":"a","marks":["bad","strong"]},{"_type":"span","text":"b","marks":["data"]},` +
-		`{"_type":"span","text":"c","marks":["ok"]},{"_type":"span","text":"d","marks":["mail","none"]}]},` +
+		`{"_type":"span","text":"c","marks":["ok"]},{"_type":"span","text":"d","marks":["mail","none"]},{"_type":"span","text":"e","marks":["phone"]}]},` +
 		`{"_type":"button","text":"Go","href":"javascript:alert(1)"},{"_type":"button","text":"Ok","href":"/go/"}]`
 	got := string(publicBody(json.RawMessage(body), site))
 	want := `[{"_type":"block","children":[{"_type":"span","marks":["strong"],"text":"a"},{"_type":"span","marks":[],"text":"b"},` +
-		`{"_type":"span","marks":["ok"],"text":"c"},{"_type":"span","marks":["mail"],"text":"d"}],` +
-		`"markDefs":[` + `{"_key":"ok","_type":"link","href":"https://example.com/"},{"_key":"mail","_type":"link","href":"mailto:a@example.com"}]},` +
+		`{"_type":"span","marks":["ok"],"text":"c"},{"_type":"span","marks":["mail"],"text":"d"},{"_type":"span","marks":["phone"],"text":"e"}],` +
+		`"markDefs":[` + `{"_key":"ok","_type":"link","href":"https://example.com/"},{"_key":"mail","_type":"link","href":"mailto:a@example.com"},{"_key":"phone","_type":"link","href":"tel:+15550100"}]},` +
 		`{"_type":"button","href":"/go/","text":"Ok"}]`
 	if got != want {
 		t.Errorf("publicBody = %s\nwant %s", got, want)
