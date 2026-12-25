@@ -250,7 +250,7 @@ const textBlock: Converter = {
         // A link the editor removed goes; a definition nothing used stays.
         if (def._type !== 'link' || !(a.referenced as string[] | undefined)?.includes(key)) markDefs.push(def);
         else if (used.has(key)) {
-          const href = links.get(key);
+          const href = links.get(key) ?? undefined;
           markDefs.push(href === undefined || href === def.href ? def : assemble(Object.keys(def), { ...def, href }));
         }
       }
