@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { modelWithEvent, pagelessTypeModel, textField } from "../../test/content-model";
 import type { Entry, Language, PTBlock } from "./cms";
 import { languageSitemapXml } from "./sitemap";
@@ -250,5 +250,25 @@ test("the writing brief stays out of llms.txt, llms-full.txt and the Markdown si
   ]) {
     expect(text).toContain("Hello");
     expect(text).not.toMatch(/quokka|writing_brief/);
+  }
+});
+
+test("llms-full.txt reads each entry it holds once and none behind the byte cap", () => {
+  const read = new Set<string>();
+  const entries = Array.from({ length: 200 }, (_, index) => {
+    const entry = makeEntry({ slug: `entry-${index}` });
+    return Object.defineProperty({ ...entry }, "body", { get: () => (read.add(entry.slug), entry.body) });
+  });
+  const encode = spyOn(TextEncoder.prototype, "encode");
+  try {
+    const output = llmsFullText(entries, langs.slice(0, 1), site, 20_000);
+    const held = output.match(/^title: /gm)?.length ?? 0;
+    expect(held).toBeGreaterThan(50);
+    // One more may fit without the cut line behind it, and the next shows that there is more.
+    expect(read.size).toBeLessThanOrEqual(held + 2);
+    const measured = encode.mock.calls.reduce((sum, [text]) => sum + (text?.length ?? 0), 0);
+    expect(measured).toBeLessThan(2 * output.length);
+  } finally {
+    encode.mockRestore();
   }
 });

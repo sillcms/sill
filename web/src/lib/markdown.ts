@@ -2,8 +2,8 @@
 // deliberately plain enough for agents to parse without depending on HTML.
 import type { ContentType, Entry, PTBlock, PTSpan } from "./cms";
 import { displayFields } from "./entry-fields";
-import { caveatWord } from "./portabletext";
-import { textSpans } from "./pt-spans";
+import { caveatWord, MAX_LIST_LEVEL } from "./portabletext";
+import { markDefinitions, textSpans } from "./pt-spans";
 import { badgeOf, buttons, cardLinkLabel, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isObj, isSection, objects, sectionEmpty, sectionHidden, sectionLabel, text, type SectionButton } from "./sections";
 
 // Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
@@ -79,6 +79,7 @@ function destination(href: string): string {
 }
 
 function inline(block: PTBlock): string {
+  const defs = markDefinitions(block);
   const spans = textSpans(block)
     .map((span: PTSpan) => {
       const marks = new Set(span.marks ?? []);
@@ -91,10 +92,7 @@ function inline(block: PTBlock): string {
       if (core && marks.has("strong")) text = `**${text}**`;
       if (core && marks.has("em")) text = `*${text}*`;
       if (marks.has("underline")) text = `<u>${text}</u>`;
-      const linkKey = (span.marks ?? []).find((mark) =>
-        block.markDefs?.some((def) => def._key === mark && def._type === "link"),
-      );
-      const link = block.markDefs?.find((def) => def._key === linkKey);
+      const link = (span.marks ?? []).map((mark) => defs.get(mark)).find((def) => def?._type === "link");
       if (link) text = `[${text}](${destination(link.href ?? "")})`;
       return lead + text + trail;
     });
@@ -124,7 +122,7 @@ function listForest(blocks: PTBlock[]): ListNode[] {
   const stack: ListNode[] = [];
   for (const block of blocks) {
     const requested = Number.isFinite(block.level) ? Math.max(1, Math.floor(block.level ?? 1)) : 1;
-    const depth = Math.min(requested, stack.length + 1);
+    const depth = Math.min(requested, stack.length + 1, MAX_LIST_LEVEL);
     const node: ListNode = { block, children: [] };
     stack.length = Math.max(0, depth - 1);
     if (depth === 1) {
@@ -137,8 +135,7 @@ function listForest(blocks: PTBlock[]): ListNode[] {
   return roots;
 }
 
-function renderListNodes(nodes: ListNode[], indent: string): string[] {
-  const lines: string[] = [];
+function renderListNodes(nodes: ListNode[], indent: string, lines: string[] = []): string[] {
   let index = 0;
   while (index < nodes.length) {
     const first = nodes[index];
@@ -158,7 +155,7 @@ function renderListNodes(nodes: ListNode[], indent: string): string[] {
       lines.push(`${indent}${marker} ${content[0] ?? ""}`);
       const childIndent = `${indent}${" ".repeat(marker.length + 1)}`;
       for (const line of content.slice(1)) lines.push(`${childIndent}${line}`);
-      lines.push(...renderListNodes(node.children, childIndent));
+      renderListNodes(node.children, childIndent, lines);
     });
   }
   return lines;

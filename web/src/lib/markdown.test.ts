@@ -299,3 +299,15 @@ test("drops only the empty lines at the end of code", () => {
   expect(portableTextMarkdown([{ _type: "code", code: "\n\na\n\nb \n\n" }])).toBe("```\n\n\na\n\nb \n```\n");
   expect(portableTextMarkdown([{ _type: "code", code: "\n\n" }])).toBe("```\n\n```\n");
 });
+
+test("nests lists as deep as the page does, whatever the stored level", () => {
+  const blocks = Array.from({ length: 12 }, (_, index) => textBlock(`item ${index + 1}`, { listItem: "bullet", level: index + 1 }));
+  const lines = portableTextMarkdown(blocks).trimEnd().split("\n");
+  expect(lines.at(7)).toBe(`${" ".repeat(14)}- item 8`);
+  expect(lines.at(11)).toBe(`${" ".repeat(14)}- item 12`);
+});
+
+test("writes a nested list item with very many lines", () => {
+  const item = textBlock("a\n".repeat(1_000_000), { listItem: "bullet", level: 2 });
+  expect(portableTextMarkdown([textBlock("first", { listItem: "bullet" }), item])).toStartWith("- first\n  - a\\\n    a\\\n");
+});

@@ -2,7 +2,7 @@
 // http(s), mailto and site-relative URLs. Unknown block types render nothing
 // and are reported, so a missing renderer is visible at build time.
 import type { PTBlock, PTSpan } from "./cms";
-import { textSpans } from "./pt-spans";
+import { markDefinitions, textSpans } from "./pt-spans";
 
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -12,7 +12,7 @@ const esc = (s: string) =>
 export const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) && !/[\\\x00-\x1f\x7f]/.test(href) ? href : "#");
 
 const decorators = new Map([["strong", "strong"], ["em", "em"], ["code", "code"], ["underline", "u"]]);
-const MAX_LIST_LEVEL = 8;
+export const MAX_LIST_LEVEL = 8;
 const styles = new Map([["normal", "p"], ["h2", "h2"], ["h3", "h3"], ["h4", "h4"], ["blockquote", "blockquote"]]);
 
 export type PTImage = {
@@ -45,6 +45,7 @@ export function imageBlock(block: PTBlock, allowedOrigin: string): PTImage | nul
 }
 
 function spans(block: PTBlock): string {
+  const defs = markDefinitions(block);
   return textSpans(block)
     .map((span: PTSpan) => {
       let html = esc(span.text ?? "").replace(/\n/g, "<br>");
@@ -54,7 +55,7 @@ function spans(block: PTBlock): string {
           html = `<${tag}>${html}</${tag}>`;
           continue;
         }
-        const def = block.markDefs?.find((d) => d._key === mark);
+        const def = defs.get(mark);
         if (def?._type === "link") html = `<a href="${esc(safeHref(def.href))}">${html}</a>`;
       }
       return html;

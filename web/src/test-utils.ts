@@ -6,8 +6,8 @@ export function mustAt<T>(items: readonly T[] | undefined, index: number): T {
 
 /**
  * Fails when run(awkward) takes far longer than run(ordinary), two inputs of
- * the same size. The slowest work this accepts is dozens of times the ordinary
- * one, so a busy machine does not fail it, and one of three tries is enough.
+ * the same size. It accepts 20 times the ordinary work, and one good try of
+ * three, so that a busy machine does not fail it.
  */
 export function expectSimilarWork<T>(run: (input: T) => unknown, awkward: T, ordinary: T): void {
   const time = (input: T) => {
@@ -17,7 +17,7 @@ export function expectSimilarWork<T>(run: (input: T) => unknown, awkward: T, ord
   };
   const results: string[] = [];
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const allowed = 40 * Math.max(time(ordinary), 1);
+    const allowed = 20 * Math.max(time(ordinary), 2);
     const took = time(awkward);
     if (took <= allowed) return;
     results.push(`${Math.round(took)} ms, at most ${Math.round(allowed)} ms expected`);
