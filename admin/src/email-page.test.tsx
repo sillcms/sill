@@ -40,7 +40,7 @@ const mails: EmailMail[] = [
 ];
 
 type Call = { method: string; path: string; body: unknown };
-type Answers = { settings?: EmailSettings; failures?: EmailFailure[]; put?: () => Response; test?: () => Response; events?: () => Response };
+type Answers = { settings?: EmailSettings; failures?: EmailFailure[]; put?: () => Response; test?: () => Response; events?: () => Response; list?: () => Response };
 
 function fakeApi(answers: Answers = {}) {
   let saved = answers.settings ?? settings;
@@ -60,7 +60,7 @@ function fakeApi(answers: Answers = {}) {
       case 'PUT /integrations/email/events': return answers.events?.() ?? Response.json({ data: mails });
       case 'GET /integrations/email/previews':
         return Response.json({ data: [{ key: 'password_reset', name: 'Password reset', lang: 'en', subject: 'Reset your password', text: '<b>Open</b> this link' }] });
-      case 'GET /integrations/email/failures': return Response.json({ data: answers.failures ?? [] });
+      case 'GET /integrations/email/failures': return answers.list?.() ?? Response.json({ data: answers.failures ?? [] });
       case 'POST /integrations/email/test': return answers.test?.() ?? Response.json({ data: { sent: true, to: 'me@example.com', reason: '' } });
       case 'POST /integrations/email/domain/check': {
         const domain_check = { domain: 'env.example', selector: '', checked_at: '2026-12-24T10:00:00Z', records: [
@@ -221,5 +221,18 @@ test('failed mail is listed with its reason, and an empty list says so', async (
   fakeApi();
   page = await mount('/integrations/email?view=failures');
   await until(() => text().includes('No failed mail'), 'the empty state');
+  await page.unmount();
+});
+
+test('failed mail that does not load says so and can be loaded again', async () => {
+  let broken = true;
+  const api = fakeApi({ list: () => broken ? Response.json({ detail: 'no' }, { status: 500 }) : Response.json({ data: [] }) });
+  const page = await mount('/integrations/email?view=failures');
+  await until(() => document.querySelector('[role="alert"]') !== null, 'the error');
+  expect(text()).not.toContain('No failed mail');
+  broken = false;
+  await click(find('[role="alert"] button', 'Try again'));
+  await until(() => text().includes('No failed mail'), 'the list after a retry');
+  expect(api.sent('GET', '/integrations/email/failures')).toHaveLength(2);
   await page.unmount();
 });
