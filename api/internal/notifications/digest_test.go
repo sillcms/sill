@@ -343,7 +343,9 @@ func TestDigestCountsByTheClockOfTheDatabase(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	s.exec(`CREATE FUNCTION slow_clock.now() RETURNS timestamptz LANGUAGE sql AS $$SELECT pg_catalog.now() - interval '5 minutes'$$`)
+	for _, clock := range []string{"now", "statement_timestamp"} {
+		s.exec(`CREATE FUNCTION slow_clock.` + clock + `() RETURNS timestamptz LANGUAGE sql AS $$SELECT pg_catalog.` + clock + `() - interval '5 minutes'$$`)
+	}
 	slow := testdb.OpenWithParam(t, s.pool, "search_path", "slow_clock,public,pg_catalog")
 	var now time.Time
 	if err := slow.QueryRow(t.Context(), `SELECT now()`).Scan(&now); err != nil {
@@ -550,6 +552,25 @@ func TestDigestSeesAChangeThatEndsBeforeItIsClaimed(t *testing.T) {
 				t.Errorf("the mail went to %q, want %q", to, tc.to)
 			}
 		})
+	}
+}
+
+// The claim can wait for its locks until quiet hours have begun.
+func TestDigestReadsTheClockAfterItsLocks(t *testing.T) {
+	s := newDigestSite(t)
+	w := NewDigestMailWorker(s.pool, nil, nil, "")
+	if err := pgx.BeginFunc(t.Context(), s.pool, func(tx pgx.Tx) error {
+		var began time.Time
+		if err := tx.QueryRow(t.Context(), `SELECT now() FROM pg_sleep(0.01)`).Scan(&began); err != nil {
+			return err
+		}
+		now, err := w.now(t.Context(), tx)
+		if waited := now.Sub(began); err == nil && waited < 10*time.Millisecond {
+			t.Errorf("the clock reads %v after the transaction began, want at least 10ms", waited)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -150,14 +150,15 @@ type DigestMailWorker struct {
 	drafts   *content.Store
 	mailer   Mailer
 	adminURL string
-	// now is the database's clock, which also dates the saves of drafts.
+	// now is the database's clock, which also dates the saves of drafts, at the
+	// moment it is read and not at the start of the transaction.
 	now func(context.Context, pgx.Tx) (time.Time, error)
 }
 
 // NewDigestMailWorker writes the digests from drafts, with links to adminURL.
 func NewDigestMailWorker(pool *pgxpool.Pool, drafts *content.Store, mailer Mailer, adminURL string) *DigestMailWorker {
 	now := func(ctx context.Context, tx pgx.Tx) (now time.Time, err error) {
-		err = tx.QueryRow(ctx, `SELECT now()`).Scan(&now)
+		err = tx.QueryRow(ctx, `SELECT statement_timestamp()`).Scan(&now)
 		return now, err
 	}
 	return &DigestMailWorker{pool: pool, drafts: drafts, mailer: mailer, adminURL: adminURL, now: now}
@@ -297,7 +298,7 @@ func (w *DigestMailWorker) claimTx(ctx context.Context, tx pgx.Tx, job *river.Jo
 // the transactions of the server's own role, which the sill command uses too.
 func periodEnd(ctx context.Context, tx pgx.Tx, now time.Time) (end time.Time, err error) {
 	err = tx.QueryRow(ctx, `SELECT LEAST($1, min(xact_start)) FROM pg_stat_activity
-		WHERE datname = current_database() AND backend_type = 'client backend'`, now.Add(-digestLag)).Scan(&end)
+		WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()`, now.Add(-digestLag)).Scan(&end)
 	if err != nil {
 		return end, fmt.Errorf("find the oldest running transaction: %w", err)
 	}

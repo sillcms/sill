@@ -145,8 +145,9 @@ who had it off just before.
 
 The mail goes out at 08:00 in the time zone of the site's settings, or within the next five minutes.
 After a server was down at that hour, it goes out once when the server is back. In someone's quiet
-hours it waits until those end. When they turn it on in the first minutes after 08:00, the first mail
-can still come that morning. Later in the day, it comes the next day.
+hours it waits until those end. When they turn it on before the server has prepared that day's mails,
+which is a few minutes after 08:00 or when the server is back, the first mail comes that day.
+Otherwise it comes the next day.
 
 It lists the title, content type and agent of each draft, with a link to it in the admin:
 
