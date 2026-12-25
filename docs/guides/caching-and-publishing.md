@@ -117,6 +117,11 @@ and a call that fails or times out counts as a miss and the page is rendered. Af
 instance skips Redis for a second, so a down server does not add a timeout to every request. The API
 starts even when Redis is down.
 
+While Redis can't be reached, pages, public API answers and images go out with `Cache-Control: no-store`
+and without CDN tags, because the front door can't tell whether a purge came while they rendered. A CDN
+then takes no new pages, so the renderer gets more load until Redis is back. The copies the CDN already
+has stay until their lifetime runs out.
+
 Every public write bumps the purge generations of its tags in PostgreSQL in the write's own
 transaction, and those rows are the durable copy of the invalidation. With both drivers the purge
 listener compares them with the broadcasts it heard, once a minute and each time it connects, and applies
