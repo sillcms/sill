@@ -471,12 +471,13 @@ func TestPathHidesPreviewTokensInEverySpelling(t *testing.T) {
 	for _, path := range []string{
 		"/preview/lp_1/", "/Preview/lp_1", "/preview/lp_1/section/a", "//preview//lp_1/", "/preview%2flp_1/", "/preview\\lp_1/", "/%70review/lp_1/",
 		"/%2570review/lp_1/", "/%%370review/lp_1/", "/%25%37%30review/lp_1/", "/pre%09view/lp_1/", "/a/../preview/lp_1/", "/a/%2e%2e/preview/lp_1%/", "/./preview/%2E/lp_1/",
+		"/preview/lp_1/../../about/", "/preview/lp_1/..", "/a/../preview/lp_1/%2e%2e/%2E%2e/about/", "/preview/../preview/lp_1/../",
 	} {
 		if got := Path(path); got != "/preview/[redacted]/" {
 			t.Errorf("Path(%q) = %q, want the token replaced", path, got)
 		}
 	}
-	for _, path := range []string{"/", "/preview/", "/previews/lp_1/", "/blog/preview/lp_1/", "/About//%D7%A9/", "/50%/", "/%", "/%2", "/%zz/", ""} {
+	for _, path := range []string{"/", "/preview/", "/preview/../about/", "/a/preview/lp_1/../", "/previews/lp_1/", "/blog/preview/lp_1/", "/About//%D7%A9/", "/50%/", "/%", "/%2", "/%zz/", ""} {
 		if got := Path(path); got != path {
 			t.Errorf("Path(%q) = %q, want it unchanged", path, got)
 		}

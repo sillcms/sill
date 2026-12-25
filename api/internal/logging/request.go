@@ -3,7 +3,6 @@ package logging
 import (
 	"context"
 	"log/slog"
-	pathpkg "path"
 	"strconv"
 	"strings"
 	"time"
@@ -22,15 +21,35 @@ type cacheStateKey struct{}
 // token is replaced, however the path is spelled: anyone who reads the logs could
 // otherwise open the preview.
 func Path(path string) string {
-	if rest, ok := strings.CutPrefix(plainPath(path), "/preview/"); ok && rest != "" {
+	if entersPreview(plainPath(path)) {
 		return "/preview/[redacted]/"
 	}
 	return path
 }
 
-// plainPath returns path in small letters without escapes, extra slashes and dot
-// segments. It decodes an escape that another one was hiding too, so it can read
-// more than the site does, which costs a log record nothing.
+// entersPreview reports whether path names something below /preview/ on its way,
+// also when later dot segments leave it again.
+func entersPreview(path string) bool {
+	depth, inPreview := 0, false
+	for segment := range strings.SplitSeq(path, "/") {
+		switch {
+		case segment == "" || segment == ".":
+		case segment == "..":
+			depth = max(depth-1, 0)
+		case depth == 0:
+			depth, inPreview = 1, segment == "preview"
+		case inPreview:
+			return true
+		default:
+			depth++
+		}
+	}
+	return false
+}
+
+// plainPath returns path in small letters without escapes. It decodes an escape
+// that another one was hiding too, so it can read more than the site does, which
+// costs a log record nothing.
 func plainPath(path string) string {
 	if strings.ContainsAny(path, "%\\") {
 		plain := make([]byte, 0, len(path))
@@ -47,7 +66,7 @@ func plainPath(path string) string {
 		// The renderer reads a backslash as a slash and drops tabs and line breaks.
 		path = strings.NewReplacer("\\", "/", "\t", "", "\n", "", "\r", "").Replace(string(plain))
 	}
-	return strings.ToLower(pathpkg.Clean(path))
+	return strings.ToLower(path)
 }
 
 // RequestLogger writes one structured record for each request it wraps.
