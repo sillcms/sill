@@ -3,6 +3,7 @@ package content_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/db"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
@@ -673,7 +675,7 @@ func TestLinksInCustomFields(t *testing.T) {
 	}
 	in := linking("talk", linkText("/people/ada/"))
 	in.Type = "event"
-	in.Fields = json.RawMessage(fmt.Sprintf(`{"speakers":[%q,%q],"host":%q,"page":"https://site.test/people/joan/?a"}`, people["ada"].ID, people["grace"].ID, people["grace"].ID))
+	in.Fields = json.RawMessage(fmt.Sprintf(`{"speakers":[%q,%q],"host":%q,"page":"https://site.test/people\\x/../joan/?a"}`, people["ada"].ID, people["grace"].ID, people["grace"].ID))
 	talk := f.create(t, in)
 	// Stored before the field was renamed.
 	in = validInput("old-talk", "en")
@@ -886,7 +888,13 @@ func TestReferencesByEscapedAddress(t *testing.T) {
 	}
 	var want []uuid.UUID
 	for i, href := range []string{"/blog/%74arget/", "/%62log/target", "https://site.test/blog/targe%74/", "/blog/./target/", "/blog/x/%2E%2E/target/", "/moved/",
-		"/blog//../target/", "https://site.test/blog//%2E./target/", "/moved-twice/"} {
+		"/blog//../target/", "https://site.test/blog//%2E./target/", "/moved-twice/",
+		// ".." takes back a whole segment before runs of slashes are joined,
+		// also when that segment is an escaped slash, and a browser reads a
+		// backslash as a slash before it resolves "..".
+		"/blog/%2F/../target/", "https://site.test/blog/%5c/%2E%2e/target/", `/blog/\/../target/`, `/blog\x/..//target/`,
+		// The front door sends a visitor of this one to "/blog/../target/".
+		"/x/%2F../blog/y/../target/"} {
 		e := f.create(t, linking(fmt.Sprintf("spelled-%d", i), linkText(href)))
 		want = append(want, e.ID)
 		if got := f.links(t, e.ID).Data[0]; got.State != "published" || got.EntryID == nil || *got.EntryID != target.ID {
@@ -895,6 +903,8 @@ func TestReferencesByEscapedAddress(t *testing.T) {
 	}
 	// An escaped reserved character is another address.
 	f.create(t, linking("reserved", linkText("/blog/target%3F/")))
+	// The front door sends a visitor of this one to "/target/".
+	f.create(t, linking("glued", linkText("/blog/%2F../target/")))
 	f.wantFrom(t, "target", target.ID, want...)
 }
 
@@ -963,5 +973,84 @@ func TestSpellingsOfOneAddressAreLookedUpOnce(t *testing.T) {
 		if !slices.Equal(paths, []string{"/blog/target/"}) {
 			t.Errorf("looked up %d paths for one address: %q", len(paths), paths[:min(len(paths), 3)])
 		}
+	}
+}
+
+// Addresses can be longer than an index row, and the index covers the whole of
+// each.
+func TestReferencesByLongAddresses(t *testing.T) {
+	f := newLinksFixture(t)
+	target, _ := publishedEntry(t, f.Store, f.editor, "target")
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, body)
+		SELECT gen_random_uuid(), 'post', 'long-' || n, 'en', gen_random_uuid(), 'published', 'Old', (SELECT jsonb_agg(jsonb_build_object('_type', 'button', 'text', 'Go',
+			'href', '/blog/' || repeat('y', 520) || n || '-' || i || '/../target/')) FROM generate_series(1, 3300) i)
+		FROM generate_series(1, 2) n`); err != nil {
+		t.Fatal(err)
+	}
+	// Beside many ordinary links, with the statistics of a live database,
+	// PostgreSQL picks other plans.
+	f.linkingPosts(t, 800, 100, "/other/")
+	if _, err := f.pool.Exec(t.Context(), `ANALYZE entry_links; ANALYZE entries`); err != nil {
+		t.Fatal(err)
+	}
+	e, err := f.Get(t.Context(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	start := time.Now()
+	page, err := f.EntryReferences(ctx, e, f.reader, 50, 0)
+	if err != nil {
+		t.Fatalf("references after %s: %v", time.Since(start).Round(time.Millisecond), err)
+	}
+	t.Logf("took %s", time.Since(start).Round(time.Millisecond))
+	if page.Total != 2 {
+		t.Errorf("references = %d, want 2", page.Total)
+	}
+}
+
+func TestReferencesHaveATimeLimit(t *testing.T) {
+	f := newLinksFixture(t)
+	target, _ := publishedEntry(t, f.Store, f.editor, "target")
+	e, err := f.Get(t.Context(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	// Only the query that finds the references reads the menus.
+	if _, err := tx.Exec(t.Context(), `LOCK TABLE menus IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*content.ListTimeout)
+	defer cancel()
+	if _, err := f.EntryReferences(ctx, e, f.reader, 50, 0); !errors.Is(err, db.ErrTimeout) {
+		t.Errorf("references under a held lock: %v, want db.ErrTimeout", err)
+	}
+}
+
+// Every mark keeps 300 characters of text, and the pieces past those are not
+// gathered for it.
+func TestLinkTextOfOneMarkStopsAt300Characters(t *testing.T) {
+	f := newLinksFixture(t)
+	a, b := strings.Repeat("a", 200), strings.Repeat("b", 200)
+	var marks, defs []string
+	for i := range 1500 {
+		marks = append(marks, fmt.Sprintf(`"%d"`, i))
+		defs = append(defs, fmt.Sprintf(`{"_key":"%d","_type":"link","href":"/a/"}`, i))
+	}
+	var spans []string
+	for _, text := range append([]string{a, "", b}, slices.Repeat([]string{strings.Repeat("c", 300)}, 100)...) {
+		spans = append(spans, fmt.Sprintf(`{"_type":"span","text":%q,"marks":[%s]}`, text, strings.Join(marks, ",")))
+	}
+	f.Store = content.NewStore(testdb.OpenWithParam(t, f.pool, "temp_file_limit", "24MB"), &testdb.Notifier{})
+	e := f.create(t, linking("many-marks", `{"_type":"block","children":[`+strings.Join(spans, ",")+`],"markDefs":[`+strings.Join(defs, ",")+`]}`))
+	page := f.links(t, e.ID)
+	if want := a + b[:100]; page.Total != 1500 || page.Data[0].Text != want {
+		t.Errorf("links = %d, the first with text %q, want 1500 with %q", page.Total, page.Data[0].Text, want)
 	}
 }

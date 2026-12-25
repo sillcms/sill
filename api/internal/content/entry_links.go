@@ -10,7 +10,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
@@ -118,14 +120,17 @@ func (l linkSite) path(key string) (string, bool) {
 }
 
 // linkPath reads a site path in the front door's order: "." and ".." segments
-// first, then runs of slashes.
+// first, then runs of slashes. The front door redirects to the path with its
+// slashes joined, where a browser resolves a ".." that was part of a segment
+// with an escaped slash, as in "%2F..".
 func linkPath(path string) string {
-	return redirects.CleanPath(redirects.PagePath(path))
+	return redirects.PagePath(redirects.CleanPath(redirects.PagePath(path)))
 }
 
 // hrefPath is path for an address the database has not made a key of.
 func (l linkSite) hrefPath(href string) (string, bool) {
-	u, err := url.Parse(href)
+	// A browser reads a backslash as a slash.
+	u, err := url.Parse(strings.ReplaceAll(href, `\`, "/"))
 	if err != nil {
 		return "", false
 	}
@@ -442,7 +447,7 @@ const urlFieldsSQL = `SELECT v.entry_id, v.in_draft, entry_link_key(v.fields->>u
 const referencesSQL = `WITH keys AS MATERIALIZED (
 		SELECT DISTINCT key FROM unnest($4::text[]) key
 	), linking AS (
-		SELECT l.entry_id, l.in_draft FROM keys JOIN entry_links l ON left(l.key, 500) = left(keys.key, 500) AND l.key = keys.key
+		SELECT l.entry_id, l.in_draft FROM keys JOIN entry_links l ON l.key = keys.key
 		UNION ALL
 		SELECT entry_id, in_draft FROM (` + urlFieldsSQL + `) addresses WHERE key IN (SELECT key FROM keys)
 		UNION ALL
@@ -463,7 +468,8 @@ const referencesSQL = `WITH keys AS MATERIALIZED (
 
 // EntryReferences lists the menus and then the entries that link to e, the live
 // entry: by its address, through one redirect or with a reference field. The
-// entry's links to itself do not count.
+// entry's links to itself do not count. A read past ListTimeout is
+// db.ErrTimeout.
 func (s *Store) EntryReferences(ctx context.Context, e Entry, r LinkReader, limit, offset int) (ReferencePage, error) {
 	page := ReferencePage{Data: []Reference{}}
 	var err error
@@ -486,17 +492,23 @@ func (s *Store) EntryReferences(ctx context.Context, e Entry, r LinkReader, limi
 		return page, err
 	}
 	args := []any{urls.types, urls.keys, urls.current, keys, refs.types, refs.keys, refs.current, e.ID, r.Menus, r.AuthorID}
-	if err := s.pool.QueryRow(ctx, referencesSQL+`SELECT count(*) FILTER (WHERE visible),
+	if _, err := db.ReadWithin(ctx, s.pool, ListTimeout, func(rows pgx.Rows, err error) (pgconn.CommandTag, error) {
+		if err != nil {
+			return pgconn.CommandTag{}, err
+		}
+		return pgx.ForEachRow(rows, []any{&page.Total, &page.RestrictedEntries, &page.RestrictedMenus}, func() error { return nil })
+	}, referencesSQL+`SELECT count(*) FILTER (WHERE visible),
 			count(*) FILTER (WHERE NOT visible AND kind = '`+ReferenceEntry+`'), count(*) FILTER (WHERE NOT visible AND kind = '`+ReferenceMenu+`')
-		FROM found`, args...).Scan(&page.Total, &page.RestrictedEntries, &page.RestrictedMenus); err != nil {
+		FROM found`, args...); err != nil {
 		return page, err
 	}
-	rows, err := s.pool.Query(ctx, referencesSQL+`SELECT kind, id, title, lang, type, status, location, draft_only
+	list, err := db.ReadWithin(ctx, s.pool, ListTimeout, func(rows pgx.Rows, err error) ([]Reference, error) {
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, pgx.RowToStructByPos[Reference])
+	}, referencesSQL+`SELECT kind, id, title, lang, type, status, location, draft_only
 		FROM found WHERE visible ORDER BY kind DESC, title, id LIMIT $11 OFFSET $12`, append(args, limit, offset)...)
-	if err != nil {
-		return page, err
-	}
-	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Reference])
 	if err != nil {
 		return page, err
 	}
