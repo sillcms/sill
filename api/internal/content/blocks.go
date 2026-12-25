@@ -168,9 +168,10 @@ func insertedGlobals(v any) int {
 
 // linkedBytes is what the addresses of the links in v, a body or a part of one,
 // add to a page or file: a body has an address once, but whatever writes it out
-// repeats the address for each piece of text in the link.
-func linkedBytes(v any) int {
-	n := 0
+// repeats the address for each piece of text in the link. The sum can pass what
+// a 32-bit int holds.
+func linkedBytes(v any) int64 {
+	n := int64(0)
 	switch v := v.(type) {
 	case []any:
 		for _, item := range v {
@@ -185,7 +186,7 @@ func linkedBytes(v any) int {
 			marks, _ := child["marks"].([]any)
 			for _, mark := range marks {
 				key, _ := mark.(string)
-				n += links[key]
+				n += int64(links[key])
 			}
 		}
 	}
@@ -235,7 +236,7 @@ func validateBody(blocks []map[string]any) error {
 	if len(blocks) > MaxBodyBlocks {
 		return ValidationError{Msg: fmt.Sprintf("body must hold at most %d blocks", MaxBodyBlocks), Field: "body"}
 	}
-	nodes, linked, globals := 0, 0, 0
+	nodes, linked, globals := 0, int64(0), 0
 	for i, b := range blocks {
 		path := fmt.Sprintf("body[%d]", i)
 		t, _ := b["_type"].(string)
@@ -462,6 +463,11 @@ func imageProblem(img map[string]any, at string) *blockProblem {
 	if !positiveJSONInt(img["height"]) {
 		return &blockProblem{at + ".height", "image height must be a positive integer"}
 	}
+	if raw, present := img["blurhash"]; present {
+		if hash, _ := raw.(string); !ValidBlurhash(hash) {
+			return &blockProblem{at + ".blurhash", "image blurhash must be one the media library made, or be left out"}
+		}
+	}
 	return nil
 }
 
@@ -599,6 +605,18 @@ func ValidImageSrc(src string) bool {
 		}
 	}
 	return true
+}
+
+// libraryBlurhash matches a blurhash of blurhashX by blurhashY components
+// (api/internal/media/placeholder.go): the first character gives their number,
+// which sets the length.
+var libraryBlurhash = regexp.MustCompile(`^L[0-9A-Za-z#$%*+,\-.:;=?@\[\]^_{|}~]{27}$`)
+
+// ValidBlurhash reports whether hash has the shape of the image placeholders
+// that the media library makes. A body stored with another one still loads, but
+// the public API leaves the blurhash out.
+func ValidBlurhash(hash string) bool {
+	return libraryBlurhash.MatchString(hash)
 }
 
 func positiveJSONInt(value any) bool {

@@ -29,7 +29,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `PAGE_CACHE` | `memory` | Page cache driver: `memory`, `redis` or `off`. `redis` shares one cache between API instances |
 | `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance; ignored by `redis`, whose `maxmemory` setting bounds it |
 | `PAGE_CACHE_REDIS_URL` | empty | `redis://` or `rediss://` URL of the Redis or Valkey server; required when `PAGE_CACHE=redis` |
-| `PAGE_CACHE_TTL` | empty | One lifetime for every page kind that has none saved in **Settings > Cache** (Go duration, minimum `1s`). Empty: each kind has [its own default](../guides/caching-and-publishing.md#cache-lifetimes) |
+| `PAGE_CACHE_TTL` | empty | One lifetime for every page kind that has none saved in **Settings > Cache** (Go duration, minimum `1s`). It does not change the search page, the public API and redirects. Empty: each kind has [its own default](../guides/caching-and-publishing.md#cache-lifetimes) |
 | `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `static`, `cdn`; static mode requires `static`. `webhook` is still accepted for existing configurations, but deploy hooks run from `DEPLOY_HOOKS` or `DEPLOY_HOOK_URL` without it |
 | `CDN_PURGE_URL` | empty | Purge endpoint of the CDN in front of the site, an absolute http(s) URL; required when `PUBLISHERS` includes `cdn`. See [Purging a CDN](../guides/caching-and-publishing.md#purging-a-cdn) |
 | `CDN_PURGE_METHOD` | `POST` | HTTP method of the purge request: `POST`, `PUT`, `PATCH` or `DELETE` |

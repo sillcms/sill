@@ -150,7 +150,8 @@ func readMarkdown(source []byte, firstLine int) (mdBody, error) {
 }
 
 // readMarkdownWithin is readMarkdown for one of several texts that share work,
-// what is left of mdMaxWork for them. A refused text takes nothing from it.
+// what is left of mdMaxWork for them. A text that passes a limit before it is
+// parsed takes nothing from it.
 func readMarkdownWithin(source []byte, firstLine int, work *int64) (mdBody, error) {
 	budget := mdMaxRead
 	r := mdReader{source: source, firstLine: firstLine, budget: &budget}
@@ -765,7 +766,7 @@ var mdDecorators = []mdDecorator{
 // markdownBlock reads a stored block, as mdRaw when it holds anything Markdown
 // has no form for. It takes the linkedBytes of the block from budget, and reads
 // a block with more than that as mdRaw too.
-func markdownBlock(raw json.RawMessage, budget *int) mdBlock {
+func markdownBlock(raw json.RawMessage, budget *int64) mdBlock {
 	kept := mdBlock{kind: mdRaw, raw: raw}
 	var b map[string]any
 	if err := json.Unmarshal(raw, &b); err != nil {

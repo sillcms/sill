@@ -118,12 +118,20 @@ func (l linkSite) path(key string) (string, bool) {
 	return rest, true
 }
 
-// linkPath reads a site path in the front door's order: "." and ".." segments
-// first, then runs of slashes. The front door redirects to the path with its
-// slashes joined, where a browser resolves a ".." that was part of a segment
-// with an escaped slash, as in "%2F..".
+// linkPath returns the path of the page a visitor of a site path ends on. The
+// front door redirects to the path with its slashes joined, where a browser
+// resolves a ".." that was part of a segment with an escaped slash, as in
+// "%2F..", and it can then leave out a tab that a malformed escape kept. A path
+// that is escaped twice has no page, so nothing is joined there.
 func linkPath(path string) string {
-	return redirects.PagePath(redirects.CleanPath(redirects.PagePath(path)))
+	for {
+		page := redirects.PagePath(path)
+		clean := redirects.CleanPath(page)
+		if clean == page || redirects.EscapedTwice(page) {
+			return page
+		}
+		path = clean
+	}
 }
 
 // hrefPath is path for an address the database has not made a key of.
@@ -485,7 +493,7 @@ const urlFieldsSQL = `SELECT v.entry_id, v.in_draft, entry_link_key(v.fields->>u
 // Entries in the trash are left out: their links are not on the site, nor will
 // they be unless someone restores the entry.
 const referencesSQL = `WITH keys AS MATERIALIZED (
-		SELECT DISTINCT ON (md5(key)) md5(key) AS hash, key FROM unnest($4::text[]) key
+		SELECT DISTINCT md5(key) AS hash, key FROM unnest($4::text[]) key
 	), linking AS (
 		SELECT l.entry_id, l.in_draft FROM keys JOIN entry_links l ON md5(l.key) = keys.hash AND l.key = keys.key
 		UNION ALL
@@ -588,7 +596,10 @@ func (s *Store) keysTo(read linkRead, e Entry, site linkSite, urls fieldLookup) 
 	}, redirects.RulesSQL); err != nil {
 		return nil, err
 	}
-	// The keys that can lead to e, by their path on this site.
+	// The keys that can lead to e, by their path on this site. The query reads
+	// them in the order of the index on md5(key), so they arrive while it runs, and
+	// leaves out a key that follows itself. Two keys with one md5 can alternate, and
+	// then come more than once, which adds no reference.
 	candidates := map[string][]string{}
 	var key string
 	collect := func() error {
@@ -612,11 +623,11 @@ func (s *Store) keysTo(read linkRead, e Entry, site linkSite, urls fieldLookup) 
 		}
 		_, err = pgx.ForEachRow(rows, []any{&key}, collect)
 		return err
-	}, `SELECT DISTINCT ON (md5(key)) key FROM (
+	}, `SELECT key FROM (SELECT key, lag(key) OVER (ORDER BY md5(key)) AS previous FROM (
 			SELECT key FROM entry_links
 			UNION ALL SELECT key FROM (`+urlFieldsSQL+`) addresses
 			UNION ALL SELECT entry_link_key(url) FROM menu_items WHERE kind = 'url'
-		) k WHERE left(key, 2) <> '//' OR starts_with(key, $4)`, urls.types, urls.keys, urls.current, site.prefix); err != nil {
+		) k WHERE left(key, 2) <> '//' OR starts_with(key, $4)) ordered WHERE key IS DISTINCT FROM previous`, urls.types, urls.keys, urls.current, site.prefix); err != nil {
 		return nil, err
 	}
 	targets, err := s.targetsAt(read, site, rules, slices.Collect(maps.Keys(candidates)), langs)

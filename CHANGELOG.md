@@ -59,6 +59,9 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Trash retention:** trashed entries are deleted after 30 days, with a countdown in the admin.
 - **MCP:** a `search_entries` tool over the entry full-text index.
 - **Guides:** server requirements for each service and deployment size.
+- **Email settings:** Settings → Email sets the sender's name, address and reply-to, checks the domain's SPF, DKIM and DMARC records, shows a preview of every mail Sill sends and sends a test to yourself. The mails about an expiring API token and a requested invite can be switched off for the whole site, and mail that was not delivered is listed. The mail server itself stays in the environment. See [Email](docs/guides/email.md).
+- **Cache lifetimes:** Settings → Cache sets how long each kind of page stays cached, from an entry page (one hour by default) to the search page (one minute). A CDN gets the longer times only while Sill purges it by tag. See [Cache lifetimes](docs/guides/caching-and-publishing.md#cache-lifetimes).
+- **See where a link leads:** rest the pointer or the cursor on a link in the entry editor, and a card shows the title, status and address of the entry behind it, or says that there is none. `GET /api/v1/admin/entries/link-target` answers the same for one address.
 
 ### Changed
 
@@ -111,6 +114,10 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - The server stops within 9 seconds of the signal, so Docker's default of 10 is enough.
 - Why the scheduler stopped a schedule is in `schedule_failure_reason`; the editor's revision note stays as it was.
 - Another admin screen fades in without holding up clicks.
+- An entry body can insert at most 1,000 globals and hold 2 MiB of link addresses (`422` over that). A Markdown import has one limit for everything in a file, so some very densely formatted files near 1 MB have to be split. In a Markdown export, a block over the limit becomes a comment that holds its JSON.
+- The links list of an entry keeps at most 256 KiB of link text for one body. After the upgrade a background job reads the links of all entries again, and until it is done the lists answer `complete: false`. A references list that takes too long answers `503` with `Retry-After`.
+- Cached pages from an older renderer build are rendered again after a deploy, and `PAGE_CACHE_TTL` is empty by default. See the [upgrade notes](docs/api/upgrading.md#check-before-you-upgrade).
+- Webhook test events have their own queue, so they no longer hold up resends.
 
 ### Removed
 
@@ -148,6 +155,11 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Changing or deleting an entry's own share image clears the cached copies of its page and of the lists that can draw it. With CDN purging turned off, it also clears pages whose tag list did not fit the CDN header.
 - Going from three columns to two in a **Columns** section asks first when the third holds content, and typing a label, badge or link label on the live preview no longer counts the spaces around it.
 - A page's FAQ structured data follows the **Page type (article or page)** switch in Settings → Agents.
+- A webhook delivery whose last attempt was cut off no longer stays **Pending** for good, and a resend that was held back still counts in the limit.
+- The body editor numbers lists as the published page does. In a right-to-left entry the SEO fields and the **New entry** form follow the entry's direction.
+- The links and references lists read an address the way the site does, escapes and `..` included.
+- Merging or deleting terms no longer runs into a deadlock with entries that are saved at the same time.
+- When the storage answers a media replace with an error but finishes the write later, the old file is put back again.
 
 ### Security
 
@@ -173,3 +185,4 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Single sign-on from an invite is refused if the invite link was replaced after the sign-in started.
 - Deleting a media file removes the stored object and purges caches in a retried job queued with the delete, so a storage failure no longer leaves the file publicly reachable while the API reports it deleted.
 - A cache clear that runs in the same deploy batch as a media re-purge stays retryable, so a failed publish no longer leaves its addresses cached.
+- The request log also hides preview addresses that are written with `..`.

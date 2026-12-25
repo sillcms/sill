@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Entry, PTBlock } from "./cms";
 import { globalLinks, globalsLoader, globalText, resolveGlobals, usesGlobals, withGlobals, type GlobalsLocals } from "./globals";
-import { entryMarkdown } from "./markdown";
+import { entryMarkdown, portableTextMarkdown } from "./markdown";
 import { toHTML } from "./portabletext";
 
 const callUs = (key: string): PTBlock => ({
@@ -42,10 +42,26 @@ describe("resolveGlobals", () => {
     expect(toHTML(resolveGlobals([callUs("logo")], { logo: { src: "/media/logo.png", alt: "Logo" } }))).toBe("<p>Call  today.</p>");
   });
 
-  test("two inserts of one link global get separate link definitions", () => {
+  test("every insert of a link global gets a name of its own, new in each render and never on the page", () => {
     const block: PTBlock = { ...callUs("booking"), children: [{ _type: "global", _key: "a", key: "booking" }, { _type: "global", _key: "b", key: "booking" }] };
-    const [resolved] = resolveGlobals([block], { booking: { label: "Book", href: "https://example.com/book" } });
-    expect(resolved?.markDefs?.map((def) => def._key)).toEqual(["a-link", "b-link"]);
+    const render = () => resolveGlobals([block, block], { booking: { label: "Book", href: "https://example.com/book" } });
+    const [first, second] = [render(), render()];
+    const names = [first, second].flatMap((body) => body.flatMap((filled) => filled.markDefs?.map((def) => def._key) ?? []));
+    expect(new Set(names).size).toBe(8);
+    expect(toHTML(first)).toBe(toHTML(second));
+    const copy = portableTextMarkdown(first, "https://example.test/");
+    expect(copy).toBe(portableTextMarkdown(second, "https://example.test/"));
+    for (const name of names) expect(toHTML(first) + toHTML(second) + copy).not.toContain(name);
+  });
+
+  test("a link global leads to its own address, whatever the other links of the text are called", () => {
+    const block: PTBlock = {
+      ...callUs("booking"),
+      markDefs: [{ _type: "link", _key: "g1-link", href: "/about/" }],
+      children: [{ _type: "span", text: "About", marks: ["g1-link"] }, { _type: "global", _key: "g1", key: "booking" }, { _type: "global", _key: "g2", key: "map" }],
+    };
+    const html = toHTML(resolveGlobals([block], { booking: { label: "Book", href: "/book/" }, map: { label: "Map", href: "/map/" } }));
+    expect(html).toBe('<p><a href="/about/">About</a><a href="/book/">Book</a><a href="/map/">Map</a></p>');
   });
 
   test("a body stored with more globals than a save accepts shows the first 1,000 of them", () => {
@@ -56,6 +72,31 @@ describe("resolveGlobals", () => {
     expect(toHTML(first ? [first] : [])).toBe(`<p>${"x".repeat(600)}end</p>`);
     expect(JSON.stringify(section).match(/"text":"x"/g)).toHaveLength(400);
     expect(JSON.stringify(section)).toContain('"text":"end"');
+  });
+
+  test("the values filled into one body stop at 2 MiB, sections included", () => {
+    const long = "é".repeat(256 * 1024);
+    const ref = (key: string) => ({ _type: "global" as const, key });
+    const end = { _type: "span" as const, text: "end", marks: [] };
+    const block: PTBlock = { _type: "block", children: [ref("long"), ref("long"), end] };
+    const columns: PTBlock = { _type: "sectionColumns", columns: [{ blocks: [{ _type: "block", children: [ref("long"), ref("booking"), ref("long"), ref("phone"), end] }] }] };
+    const [first, section] = resolveGlobals([block, columns], { long, phone: "555 0100", booking: { label: "Book", href: "/book" } });
+    expect(first?.children).toHaveLength(3);
+    expect(JSON.stringify(section).split(long)).toHaveLength(2);
+    expect(JSON.stringify(section)).toContain('"href":"/book"');
+    expect(JSON.stringify(section)).not.toContain("555 0100");
+    expect(JSON.stringify(section)).toContain('"text":"end"');
+
+    const full = resolveGlobals([{ _type: "block", children: Array.from({ length: 5 }, () => ref("long")) }], { long });
+    expect(full[0]?.children).toHaveLength(4);
+  });
+
+  test("the address of a link counts for the 2 MiB", () => {
+    const booking = { label: "Book", href: `/${"a".repeat(512 * 1024 - 5)}` };
+    const refs = Array.from({ length: 5 }, () => ({ _type: "global" as const, key: "booking" }));
+    const [resolved] = resolveGlobals([{ _type: "block", children: refs }], { booking });
+    expect(resolved?.children).toHaveLength(4);
+    expect(resolved?.markDefs).toHaveLength(4);
   });
 
   test("a body without globals is not marked as using them", () => {

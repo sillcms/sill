@@ -72,14 +72,14 @@ func (t yamlText) node() *yaml.Node {
 // included, as a Markdown file with front matter. It returns ErrForbidden when
 // u may not read the entry.
 func (s *Store) ExportMarkdown(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, []byte, error) {
-	work := int64(mdMaxWork)
+	work := newMDWork(mdMaxWork)
 	return s.exportMarkdown(ctx, id, u, math.MaxInt, &work)
 }
 
 // exportMarkdown is ExportMarkdown for a zip with room for limit bytes and with
 // work left for writeMarkdown. It returns ErrMarkdownZipTooLarge without building
 // more of the file than that.
-func (s *Store) exportMarkdown(ctx context.Context, id uuid.UUID, u *auth.User, limit int, work *int64) (Entry, []byte, error) {
+func (s *Store) exportMarkdown(ctx context.Context, id uuid.UUID, u *auth.User, limit int, work *mdWork) (Entry, []byte, error) {
 	e, err := s.GetForEdit(ctx, id)
 	if err != nil {
 		return Entry{}, nil, err
@@ -161,7 +161,7 @@ func (s *Store) ExportMarkdownZip(ctx context.Context, ids []uuid.UUID, u *auth.
 		_, err = w.Write(content)
 		return err
 	}
-	names, done, size, work := map[string]bool{}, map[uuid.UUID]bool{}, 0, int64(mdMaxZipWork)
+	names, done, size, work := map[string]bool{}, map[uuid.UUID]bool{}, 0, newMDWork(mdMaxZipWork)
 	for _, id := range ids {
 		if done[id] {
 			continue

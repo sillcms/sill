@@ -117,6 +117,11 @@ and a call that fails or times out counts as a miss and the page is rendered. Af
 instance skips Redis for a second, so a down server does not add a timeout to every request. The API
 starts even when Redis is down.
 
+While Redis can't be reached, pages, public API answers and images go out with `Cache-Control: no-store`
+and without CDN tags, because the front door can't tell whether a purge came while they rendered. A CDN
+then takes no new pages, so the renderer gets more load until Redis is back. The copies the CDN already
+has stay until their lifetime runs out.
+
 Every public write bumps the purge generations of its tags in PostgreSQL in the write's own
 transaction, and those rows are the durable copy of the invalidation. With both drivers the purge
 listener compares them with the broadcasts it heard, once a minute and each time it connects, and applies
@@ -512,7 +517,8 @@ Each kind of response has its own lifetime. An administrator (`settings:manage`)
 - A lifetime below the default shortens `stale-while-revalidate` in proportion; a longer one leaves it
   as it is. It is never over 10 minutes, because some browsers follow it for their own copy.
 - When a purge reaches a copy that is still being rendered, the visitor who asked for it gets it with
-  `Cache-Control: no-store` and without CDN tags, and the next request renders the page again.
+  `Cache-Control: no-store` and without CDN tags, and the next request renders the page again. With
+  `PAGE_CACHE=off` any purge counts, whatever its tags.
 - A stored lifetime that is not a whole number, which only a change made directly in the database can
   leave, counts as not set. The API logs `settings.cache_lifetimes_invalid`, and the next save in
   **Settings > Cache** replaces it.

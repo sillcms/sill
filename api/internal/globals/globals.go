@@ -51,6 +51,7 @@ const (
 	maxText     = 500
 	maxLongText = 5000
 	maxLinks    = 50
+	maxHref     = 2048
 )
 
 var keyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
@@ -161,7 +162,7 @@ func (s *Store) Create(ctx context.Context, in Input) (Global, error) {
 		return Global{}, ValidationError{Msg: "key must start with a letter and use only a-z, 0-9 and _ (at most 63 characters)", Field: "key"}
 	}
 	return s.write(ctx, "Created", func(tx pgx.Tx) (Global, error) {
-		values, err := cleanValues(ctx, tx, in)
+		values, err := cleanValues(ctx, tx, in, nil)
 		if err != nil {
 			return Global{}, err
 		}
@@ -173,7 +174,11 @@ func (s *Store) Create(ctx context.Context, in Input) (Global, error) {
 
 func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Global, error) {
 	return s.write(ctx, "Changed", func(tx pgx.Tx) (Global, error) {
-		values, err := cleanValues(ctx, tx, in)
+		stored, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM globals WHERE id = $1 FOR UPDATE`, id))
+		if err != nil {
+			return Global{}, err
+		}
+		values, err := cleanValues(ctx, tx, in, storedHrefs(stored))
 		if err != nil {
 			return Global{}, err
 		}
@@ -261,9 +266,32 @@ func (s *Store) write(ctx context.Context, verb string, fn func(pgx.Tx) (Global,
 	})
 }
 
+// storedHrefs returns the link addresses g holds. A save may send them again
+// whatever their length: one over maxHref can be in a language the Globals
+// screen does not show, where nobody could shorten it. A value that does not
+// decode holds no address, so its error is dropped.
+func storedHrefs(g Global) map[string]bool {
+	hrefs := map[string]bool{}
+	for _, raw := range g.Values {
+		var links []Link
+		switch g.Type {
+		case TypeLink:
+			links = make([]Link, 1)
+			_ = json.Unmarshal(raw, &links[0])
+		case TypeLinks:
+			_ = json.Unmarshal(raw, &links)
+		}
+		for _, link := range links {
+			hrefs[link.Href] = true
+		}
+	}
+	return hrefs
+}
+
 // cleanValues validates in's label, type and values, and returns the values
-// to store: one per known language, with empty values left out.
-func cleanValues(ctx context.Context, tx pgx.Tx, in Input) (map[string]json.RawMessage, error) {
+// to store: one per known language, with empty values left out. Only an
+// address in stored may be longer than maxHref.
+func cleanValues(ctx context.Context, tx pgx.Tx, in Input, stored map[string]bool) (map[string]json.RawMessage, error) {
 	label := strings.TrimSpace(in.Label)
 	if label == "" || utf8.RuneCountInString(label) > 100 {
 		return nil, ValidationError{Msg: "label must be 1 to 100 characters", Field: "label"}
@@ -290,9 +318,9 @@ func cleanValues(ctx context.Context, tx pgx.Tx, in Input) (map[string]json.RawM
 		if !known[lang] {
 			return nil, ValidationError{Msg: fmt.Sprintf("unknown language %q", lang), Field: "values"}
 		}
-		value, err := cleanValue(in.Type, raw)
+		value, err := cleanValue(in.Type, raw, stored)
 		if err != nil {
-			return nil, ValidationError{Msg: fmt.Sprintf("%s value: %s", lang, err.Error()), Field: "values"}
+			return nil, ValidationError{Msg: fmt.Sprintf("%s value: %s", lang, err.Error()), Field: "values." + lang}
 		}
 		if value != nil {
 			out[lang] = value
@@ -303,7 +331,7 @@ func cleanValues(ctx context.Context, tx pgx.Tx, in Input) (map[string]json.RawM
 
 // cleanValue checks one value against the field type and returns it
 // re-encoded, or nil when the value is empty.
-func cleanValue(typ string, raw json.RawMessage) (json.RawMessage, error) {
+func cleanValue(typ string, raw json.RawMessage, stored map[string]bool) (json.RawMessage, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
@@ -332,7 +360,7 @@ func cleanValue(typ string, raw json.RawMessage) (json.RawMessage, error) {
 		if link.Href == "" && link.Label == "" {
 			return nil, nil
 		}
-		if err := checkLink(link); err != nil {
+		if err := checkLink(link, stored); err != nil {
 			return nil, err
 		}
 		return json.Marshal(link)
@@ -360,7 +388,7 @@ func cleanValue(typ string, raw json.RawMessage) (json.RawMessage, error) {
 			return nil, fmt.Errorf("must have at most %d links", maxLinks)
 		}
 		for _, link := range links {
-			if err := checkLink(link); err != nil {
+			if err := checkLink(link, stored); err != nil {
 				return nil, err
 			}
 		}
@@ -375,12 +403,15 @@ func decodeStrict(raw json.RawMessage, v any) error {
 	return dec.Decode(v)
 }
 
-func checkLink(link Link) error {
+func checkLink(link Link, stored map[string]bool) error {
 	if strings.TrimSpace(link.Label) == "" || utf8.RuneCountInString(link.Label) > maxText {
 		return fmt.Errorf("link label must be 1 to %d characters", maxText)
 	}
 	if !validHref(link.Href) {
 		return errors.New("link href must be a site path, an http(s) URL, or a mailto: or tel: address")
+	}
+	if utf8.RuneCountInString(link.Href) > maxHref && !stored[link.Href] {
+		return fmt.Errorf("link href must be at most %d characters", maxHref)
 	}
 	return nil
 }
