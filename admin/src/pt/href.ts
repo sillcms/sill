@@ -1,5 +1,5 @@
-// What the editor says about an address textHref or sectionHref refuses.
-export const LINK_RULE = 'Use a site path like /about/, an http(s) address, mailto: or tel:, without spaces.';
+// What the editor says about an address linkHref refuses.
+export const LINK_RULE = 'Use a site path like /about/, an http(s) address, mailto: or tel:, without spaces or backslashes. Write a lone % as %25.';
 
 // The site refuses an address with a space, and people type phone numbers with them.
 export function phoneWithoutSpaces(href: string): string {
@@ -16,9 +16,10 @@ export function safeHref(href: string): string | null {
   return /^(https?:\/\/|mailto:|tel:|\/(?!\/))/i.test(value) ? phoneWithoutSpaces(value) : null;
 }
 
-// Whether the API takes the address of a link; content.ValidLinkHref in Go is
-// the rule, and both are tested with the same addresses.
-function apiTakes(href: string): boolean {
+// Whether a save takes an address on a button, card or logo. It is
+// content.storableLinkHref in Go: what linkHref keeps, and a backslash after
+// the start of a path or URL, which stored buttons can have.
+export function apiTakes(href: string): boolean {
   if (/^(?:mailto|tel):/i.test(href)) return /^[^:]+:[^\x00-\x20\x7f\\]+$/.test(href);
   if (/[\p{White_Space}\p{Cc}]/u.test(href)) return false;
   if (href.startsWith('/')) return !/^\/[/\\]/.test(href);
@@ -29,32 +30,10 @@ function apiTakes(href: string): boolean {
   return /^(?:\[[^\]]+\]|(?:[^:\\^`{|}%]|%[89a-f][\da-f]|%25)+)(?::\d*)?$/i.test(host) && !/%(?![\da-f]{2})/i.test(path + fragment);
 }
 
-// The address of a button, card or logo as it is saved, or null when the API
-// refuses it.
-export function sectionHref(href: string): string | null {
-  const value = phoneWithoutSpaces(href.trim());
-  return apiTakes(value) ? value : null;
-}
-
-// The same for a link someone types into a text, which must also be safe.
-export function textHref(href: string): string | null {
+// The address of a link in a text, or on a button, card or logo, as it is
+// saved, or null when the site would leave the link out. content.ValidLinkHref
+// in Go is the rule, and both are tested with the same addresses.
+export function linkHref(href: string): string | null {
   const value = safeHref(href);
   return value !== null && apiTakes(value) ? value : null;
-}
-
-type Def = { _key?: unknown; _type?: unknown; href?: unknown };
-type Block = { markDefs?: unknown; children?: unknown };
-
-// How many stored links, used by some text, carry an address safeHref
-// refuses. The editor shows their text without the link, so the editor is told.
-export function countUnsafeLinks(body: readonly unknown[]): number {
-  let n = 0;
-  for (const block of body) {
-    const { markDefs, children } = (block ?? {}) as Block;
-    if (!Array.isArray(markDefs) || !Array.isArray(children)) continue;
-    const used = new Set(children.flatMap((c) => ((c as { marks?: unknown })?.marks as unknown[] | undefined) ?? []));
-    for (const d of markDefs as Def[])
-      if (d?._type === 'link' && typeof d.href === 'string' && used.has(d._key) && safeHref(d.href) === null) n++;
-  }
-  return n;
 }

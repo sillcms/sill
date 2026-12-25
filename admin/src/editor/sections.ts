@@ -290,13 +290,11 @@ export function newSection(type: SectionType, taken: ReadonlySet<string>): Json 
   return { _type: type.type, _key: keySource(), ...type.starter(), settings: { anchorId: uniqueAnchor(type.anchor, taken) } };
 }
 
-// A copy with new keys and an anchor id no other section has.
+// A copy with a new key and an anchor id no other section has. It shares its
+// texts with the original, because toEditor finds their removed links by block.
 export function duplicateSection(s: Json, taken: ReadonlySet<string>): Json {
-  const copy: Json = JSON.parse(JSON.stringify(s));
-  copy._key = keySource();
   const base = str(settingsOf(s).anchorId) || sectionType(s._type)?.anchor || 'section';
-  copy.settings = { ...settingsOf(copy), anchorId: uniqueAnchor(base, taken) };
-  return copy;
+  return { ...s, _key: keySource(), settings: { ...settingsOf(s), anchorId: uniqueAnchor(base, taken) } };
 }
 
 export type SectionAt = { pos: number; node: PMNode; block: Json };

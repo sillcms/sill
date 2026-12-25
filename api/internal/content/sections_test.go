@@ -82,6 +82,7 @@ func TestSectionSchemas(t *testing.T) {
 		{"cards phone and mail links", `{"_type":"sectionCards","cards":[{"title":"t","href":"tel:+15550100"},{"title":"t","href":"mailto:ann@example.com"}]}`, "", true},
 		{"cards intro, buttons, badge and link label", `{"_type":"sectionCards","intro":"i","buttons":[` + btn + `,` + btn + `],"cards":[{"title":"T","href":"/a/","linkLabel":" ` + strings.Repeat("é", MaxCardLinkLabel) + ` ","badge":" ` + strings.Repeat("é", MaxSectionBadge) + ` "},` + card + `]}`, "", true},
 		{"cards intro number", `{"_type":"sectionCards","intro":1,"cards":[` + cards(2) + `]}`, "body[0].intro", false},
+		{"cards backslash", `{"_type":"sectionCards","buttons":[{"text":"x","href":"/a\\b/"}],"cards":[{"title":"T","href":"https://example.com/a\\b"},` + card + `]}`, "", true},
 		{"cards 3 buttons", `{"_type":"sectionCards","buttons":[` + repeat(btn, 3) + `],"cards":[` + cards(2) + `]}`, "body[0].buttons", false},
 		{"cards bad button", `{"_type":"sectionCards","buttons":[{"text":"x","href":"javascript:x"}],"cards":[` + cards(2) + `]}`, "body[0].buttons[0].href", false},
 		{"card link label number", `{"_type":"sectionCards","cards":[` + card + `,{"title":"t","linkLabel":1}]}`, "body[0].cards[1].linkLabel", false},

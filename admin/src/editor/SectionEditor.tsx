@@ -21,7 +21,7 @@ import { createPortal } from 'react-dom';
 import { activeBlockType, activeItemKind, itemKindChoices, applyItemKind } from '../pt/blocks';
 import { fromEditor, NODE, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
-import { LINK_RULE, phoneWithoutSpaces, sectionHref } from '../pt/href';
+import { linkHref, LINK_RULE, phoneWithoutSpaces } from '../pt/href';
 import { closeToast, showToast } from '../toast';
 import { Badge } from '../ui/Badge';
 import { Button, IconButton } from '../ui/Button';
@@ -217,6 +217,9 @@ export type SectionLayerHandle = {
   writeText: (key: string, field: string, text: string, group: string) => string | null;
   // Puts the cursor in a section's heading, or on its card while that is collapsed.
   focusHeading: (target: SectionTarget) => void;
+  // The editor of a text in a section. While its card is collapsed there is
+  // none, and the card takes the focus.
+  textEditor: (target: SectionTarget) => Editor | null;
 };
 
 export function SectionLayer({
@@ -391,6 +394,11 @@ export function SectionLayer({
     return true;
   }
 
+  function textEditor(index: number, field: string): Editor | null {
+    const dom = placed.find((p) => p.index === index)?.host.dom.querySelector(`[data-field="${CSS.escape(field)}"] .pt-editor`);
+    return dom && 'editor' in dom && dom.editor instanceof Editor ? dom.editor : null;
+  }
+
   useImperativeHandle(ref, () => ({
     readShort(key, field) {
       const at = sections.find((s) => s.block._key === key);
@@ -423,11 +431,16 @@ export function SectionLayer({
         if (!focusCard(index, field)) focusCard(index, undefined);
         return;
       }
-      const dom = placed.find((p) => p.index === index)?.host.dom.querySelector(`[data-field="${CSS.escape(field)}"] .pt-editor`);
-      const column = dom && 'editor' in dom && dom.editor instanceof Editor ? dom.editor : null;
+      const column = textEditor(index, field);
       const heading = column ? buildOutline(column.state.doc)[nth] : undefined;
       if (column && heading) putCursor(column, heading.pos);
       else focusCard(index, undefined);
+    },
+    textEditor({ key, field }) {
+      const index = sections.findIndex((s) => s.block._key === key);
+      const found = textEditor(index, field);
+      if (!found) focusCard(index, undefined);
+      return found;
     },
     run(command) {
       const index = sections.findIndex((s) => command.key !== null && s.block._key === command.key);
@@ -1029,7 +1042,7 @@ function AddressField({
   required?: boolean;
 }) {
   const href = str(value);
-  const refused = editable && href !== '' && sectionHref(href) !== href;
+  const refused = editable && href !== '' && linkHref(href) !== href;
   return (
     <TextField code label={label} required={required} value={href} editable={editable} problem={refused ? LINK_RULE : undefined} onChange={(v) => onChange(phoneWithoutSpaces(v))} />
   );
@@ -1166,7 +1179,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
               <>
                 <TextField label="Question" field={`items.${i}.question`} required value={item.question} editable={editable} onChange={(question) => update({ ...item, question })} />
                 <BadgeField field={`items.${i}.badge`} item={item} editable={editable} onChange={update} />
-                <BlocksField label="Answer" textOnly blocks={list(item.answer)} editable={editable} onChange={(answer) => update({ ...item, answer })} />
+                <BlocksField label="Answer" field={`items.${i}.answer`} textOnly blocks={list(item.answer)} editable={editable} onChange={(answer) => update({ ...item, answer })} />
               </>
             )}
           />
@@ -1563,7 +1576,7 @@ function toPM(j: JSONContent): PMNode {
 }
 
 // A small editor of its own over the same block schema as the body. It keeps
-// what it last sent, so an outside change (undo in the body) replaces its
+// the text it last sent, so an outside change (undo in the body) replaces its
 // content while its own typing does not. textOnly is for an FAQ answer, where
 // the API takes no other block.
 function BlocksField({
@@ -1582,7 +1595,7 @@ function BlocksField({
   textOnly?: boolean;
 }) {
   const id = useId();
-  const sent = useRef(JSON.stringify(blocks));
+  const sent = useRef(JSON.stringify(toEditor(blocks)));
   const insert = useBlockInsert();
   const text = useEntryText();
   const editor = useEditor({
@@ -1604,7 +1617,7 @@ function BlocksField({
     },
     onUpdate: ({ editor: e }) => {
       const next = fromEditor(toPM(e.getJSON()));
-      sent.current = JSON.stringify(next);
+      sent.current = JSON.stringify(toEditor(next));
       onChange(next);
       if (!textOnly) insert.update(e);
     },
@@ -1618,10 +1631,11 @@ function BlocksField({
   const itemKind = useEditorState({ editor, selector: ({ editor: e }) => (e ? activeItemKind(e) : null) });
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    const now = JSON.stringify(blocks);
+    const content = toEditor(blocks);
+    const now = JSON.stringify(content);
     if (now === sent.current) return;
     sent.current = now;
-    editor.commands.setContent(toEditor(blocks), { emitUpdate: false });
+    editor.commands.setContent(content, { emitUpdate: false });
   }, [editor, blocks]);
   useEffect(() => {
     if (editor && editor.isEditable !== editable) editor.setEditable(editable, false);

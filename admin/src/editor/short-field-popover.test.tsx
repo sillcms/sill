@@ -58,12 +58,21 @@ test('the button link takes a phone number without its spaces, and refuses what 
       await submit();
       expect(saved.splice(1)).toEqual([{ text: 'Read', href }]);
     }
+    // The site leaves out a new address with a backslash.
+    const link = document.querySelectorAll<HTMLInputElement>('.ed-short input')[1];
+    if (!link) throw new Error('no link field');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(link, 'https://example.com/a\\c');
+      link.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await submit();
+    expect(saved).toHaveLength(1);
     for (const [i, href] of ['/\\example.com', 'https://a\\b/', 'javascript:alert(1)//\\', 'call us'].entries()) {
       await show({ ...edit, opened: 10 + i, value: { kind: 'button', text: 'Call us', href } });
       await submit();
       expect(saved).toHaveLength(1);
     }
-    expect(document.querySelector('.ed-short')?.textContent).toContain('Use a site path like /about/, an http(s) address, mailto: or tel:, without spaces.');
+    expect(document.querySelector('.ed-short')?.textContent).toContain('Use a site path like /about/, an http(s) address, mailto: or tel:, without spaces or backslashes. Write a lone % as %25.');
   } finally {
     await act(async () => root.unmount());
     host.remove();

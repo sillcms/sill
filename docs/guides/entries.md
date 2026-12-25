@@ -61,6 +61,19 @@ In the editor, rest the pointer on a link in the text, or move the cursor into i
 
 The card also works for a link you haven't saved yet. It closes when you type, press Escape or press the card, and when you leave the link.
 
+## Correct a link that won't work
+
+Some addresses can't be used on the site, such as `https://example.com/100%` or one with a space in it. Visitors then get the text without the link. The entry still saves.
+
+The editor lists these links above the text, with the words of the link and its address. The list covers links you paste and links that were already in the entry, also in the columns and answers of a page section. When the list is out of view, a message says so, and **Show** goes there.
+
+1. Choose a link in the list. The editor selects it in the text and opens **Link** with its address.
+2. Correct the address and press **Apply**. To keep the text without a link, empty the field first.
+
+The link leaves the list when its address works. If the link is in a collapsed section, the editor goes to the section's card: expand it, then choose the link again.
+
+The editor takes some links out when the entry opens, such as one with a backslash or one that starts with `javascript:`. The list names those too, until you correct them or leave the entry.
+
 ## See what links to an entry
 
 In the editor, **Referenced by** under the entry's details counts the entries and menus that link to the entry. Open it to see them by name. It counts links in text, buttons, page sections, and reference and URL fields. A link by path or by the site's full address counts, and so does one that a single redirect sends to the entry. A link that is only in an entry's unpublished changes says so. Links from entries in the trash don't count.

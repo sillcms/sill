@@ -536,7 +536,7 @@ func optionalHref(obj map[string]any, at string) *blockProblem {
 	if !present {
 		return nil
 	}
-	if href, ok := raw.(string); !ok || !ValidLinkHref(href) {
+	if href, ok := raw.(string); !ok || !storableLinkHref(href) {
 		return &blockProblem{at + ".href", linkHrefRule}
 	}
 	return nil

@@ -27,6 +27,17 @@ describe('round trip', () => {
     });
   }
 
+  // Names every object has, which a lookup in a plain object finds.
+  for (const name of ['constructor', 'toString', '__proto__'])
+    test(`a mark or a block named ${name} comes back unchanged`, () => {
+      const span = { _type: 'span', _key: 's', text: 'Kept', marks: [name] };
+      const body = [
+        { _type: 'block', _key: 'a', style: 'normal', markDefs: [], children: [span] },
+        { _type: name, _key: 'b', text: 'Kept too' },
+      ];
+      expect(fromEditor(throughEditor(body))).toEqual(body);
+    });
+
   test('an empty body stays empty', () => {
     expect(fromEditor(throughEditor([]))).toEqual([]);
   });
