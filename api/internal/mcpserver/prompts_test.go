@@ -436,8 +436,8 @@ func TestPromptsHandleOmittedListTexts(t *testing.T) {
 	if !strings.Contains(links, "`body_omitted`") || !strings.Contains(links, "`get_entry`") {
 		t.Errorf("find_internal_links does not say to read an omitted entry with get_entry")
 	}
-	if !strings.Contains(links, "1 MiB") || !strings.Contains(links, "custom `fields`") {
-		t.Errorf("find_internal_links does not say the list includes custom fields up to 1 MiB")
+	if !strings.Contains(links, "1 MiB") || !strings.Contains(links, "`seo`") || !strings.Contains(links, "excerpts") || !strings.Contains(links, "custom `fields`") {
+		t.Errorf("find_internal_links does not say the list counts seo, excerpts and custom fields toward 1 MiB")
 	}
 	if !strings.Contains(links, "`live`") || !strings.Contains(links, "unpublished changes") {
 		t.Errorf("find_internal_links does not say which get_entry text is the live one when unpublished changes exist")

@@ -45,7 +45,7 @@ Every tool applies the same capability check and entry ownership rule as its adm
 
 | Tool | Capability | Effect |
 | --- | --- | --- |
-| `list_entries` | `entries:read` | Lists entries; optional `type`, `lang`, `status`, `limit` and `offset` filters. Entry bodies and custom fields are included up to 1 MiB in list order. The first entry whose text does not fit, and every entry after it, has no `body` or `fields` and has `body_omitted` true; `get_entry` reads it whole |
+| `list_entries` | `entries:read` | Lists entries; optional `type`, `lang`, `status`, `limit` and `offset` filters. Entry bodies, `seo` objects, excerpts and custom fields count toward 1 MiB in list order. The first entry whose text does not fit, and every entry after it, has no `body` or `fields` and has `body_omitted` true; `seo` and `excerpt` stay, and `get_entry` reads it whole |
 | `search_entries` | `entries:read` | Full-text search over titles and bodies, best match first, in any status but trash. `query` is required; optional `lang`, `mode` (only `keyword` for now) and `limit` (default 20, max 100). Each result has `id`, `title`, `lang`, `status`, a short `snippet` and `rank` |
 | `get_entry` | `entries:read` | Reads one entry |
 | `list_terms` | `terms:manage` | Lists the terms of the site's taxonomies: categories, tags and any other the site declares. Optional `taxonomy`, `lang`, `limit` and `offset` |
@@ -66,7 +66,7 @@ Every tool applies the same capability check and entry ownership rule as its adm
 | `delete_entry` | `entries:delete_own` | Deletes an entry and its public pages |
 | `delete_redirect` | `redirects:manage` | Deletes a redirect rule |
 
-Read-only tools carry the MCP `ReadOnlyHint` annotation. `delete_entry` and `delete_redirect` carry `DestructiveHint`. Tool errors use the same safe messages as the admin API; internal errors are logged on the server and returned only as `internal error`. The tool and prompt lists do not change while the server runs, so it offers no list-change subscriptions and refuses `subscriptions/listen`.
+Read-only tools carry the MCP `ReadOnlyHint` annotation. `delete_entry` and `delete_redirect` carry `DestructiveHint`. Tool errors use the same safe messages as the admin API; internal errors are logged on the server and returned only as `internal error`. The tool and prompt lists do not change while the server runs, so it offers no list-change subscriptions. A listen call of protocol version 2026-07-28 is refused with `404`; one of an older protocol version gets an empty acknowledgement that ends at once.
 
 ## Ready-made tasks
 

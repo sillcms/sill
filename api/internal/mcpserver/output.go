@@ -107,5 +107,5 @@ func describeListEntryTextLimit(schema *jsonschema.Schema) {
 	if omitted == nil {
 		panic("MCP list_entries output schema has no body_omitted")
 	}
-	omitted.Description = "True when the entry's text no longer fits within the list's 1 MiB total in list order, or comes after such an entry. Body and custom fields are left out; get_entry returns the full entry."
+	omitted.Description = "True when the entries up to this one pass the list's 1 MiB total of bodies, seo objects, excerpts and custom fields in list order. Body and custom fields are left out; seo and excerpt stay, and get_entry returns the full entry."
 }

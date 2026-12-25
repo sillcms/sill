@@ -369,15 +369,20 @@ func CollectEntries(rows pgx.Rows, err error) ([]Entry, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) { return ScanEntry(row) })
 }
 
-// collectEntriesWithTextOmission reads rows selected with EntryCols and a
-// trailing body_omitted column. Body and fields can be SQL NULL.
+// collectEntriesWithTextOmission reads rows selected with EntryCols and
+// trailing imported_html_count and body_omitted columns. Body and fields can
+// be SQL NULL.
 func collectEntriesWithTextOmission(rows pgx.Rows, err error) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
+		var count int
 		var omitted bool
-		e, err := scanEntry(row, &omitted)
+		e, err := scanEntry(row, &count, &omitted)
+		if omitted {
+			e.ImportedHTMLCount = count
+		}
 		e.BodyOmitted = omitted
 		return e, err
 	})
@@ -507,9 +512,10 @@ type ListFilter struct {
 	// After lists the entries behind this one, as EntryPage.NextCursor names it.
 	// It needs the sort -created_at and no Offset.
 	After *db.Cursor
-	// TextBytes caps the total stored size of the bodies and custom fields the
-	// ordered page returns. Zero returns them all. The first entry whose text
-	// does not fit, and every entry after it, has BodyOmitted true instead.
+	// TextBytes caps the total stored size of the bodies, seo objects,
+	// excerpts and custom fields the ordered page counts. Zero means no cap.
+	// The first entry whose text does not fit, and every entry after it, has
+	// BodyOmitted true instead of body and fields; seo and excerpt stay.
 	TextBytes int
 	// extra is how many rows ListPage reads past Limit.
 	extra int
@@ -660,7 +666,7 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 			ORDER BY `+order+` LIMIT $23 OFFSET $24
 		), measured AS (
 			SELECT entries.*,
-				sum(octet_length(body::text) + octet_length(fields::text)) OVER (
+				sum(octet_length(body::text) + octet_length(seo::text) + octet_length(excerpt) + octet_length(fields::text)) OVER (
 					ORDER BY `+order+` ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
 				) AS text_bytes
 			FROM page entries
@@ -669,6 +675,19 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 			CASE WHEN text_bytes <= $25 THEN body END AS body,
 			`+entryColsAfterBody+`,
 			CASE WHEN text_bytes <= $25 THEN fields END AS fields,
+			CASE
+				WHEN text_bytes <= $25 THEN 0
+				WHEN jsonb_typeof(body) = 'array' AND NOT EXISTS (
+					SELECT 1 FROM jsonb_array_elements(body) AS block
+					WHERE jsonb_typeof(block.value) NOT IN ('object', 'null')
+					   OR (jsonb_typeof(block.value) = 'object' AND block.value ? '_type'
+					   AND jsonb_typeof(block.value -> '_type') NOT IN ('string', 'null'))
+				) THEN (
+					SELECT count(*)::int FROM jsonb_array_elements(body) AS block
+					WHERE jsonb_typeof(block.value) = 'object' AND block.value ->> '_type' = 'importedHtml'
+				)
+				ELSE 0
+			END AS imported_html_count,
 			text_bytes > $25 AS body_omitted
 		FROM measured entries
 		ORDER BY `+order, queryArgs...))
@@ -1644,7 +1663,9 @@ func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) 
 	}
 	var covers, authors []uuid.UUID
 	for i, e := range list {
-		list[i].ImportedHTMLCount = ImportedHTMLCount(e.Body)
+		if !e.BodyOmitted {
+			list[i].ImportedHTMLCount = ImportedHTMLCount(e.Body)
+		}
 		if e.CoverMediaID != nil {
 			covers = append(covers, *e.CoverMediaID)
 		}

@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -61,12 +62,25 @@ func customFields(size int) json.RawMessage {
 	return raw
 }
 
+func seoText(size int) json.RawMessage {
+	raw, err := json.Marshal(map[string]string{"description": strings.Repeat("z", size)})
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
 func insertListTextEntry(t *testing.T, pool *pgxpool.Pool, slug string, bodySize, fieldSize int, updatedAt string) uuid.UUID {
 	t.Helper()
+	return insertListTextEntryParts(t, pool, slug, portableText(bodySize), customFields(fieldSize), json.RawMessage(`{}`), "", updatedAt)
+}
+
+func insertListTextEntryParts(t *testing.T, pool *pgxpool.Pool, slug string, body, fields, seo json.RawMessage, excerpt, updatedAt string) uuid.UUID {
+	t.Helper()
 	id := uuid.New()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, body, fields, updated_at)
-		VALUES ($1, 'post', $2, 'en', $3, 'draft', $2, $4::jsonb, $5::jsonb, $6)`,
-		id, slug, uuid.New(), portableText(bodySize), customFields(fieldSize), updatedAt); err != nil {
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, body, seo, fields, excerpt, updated_at)
+		VALUES ($1, 'post', $2, 'en', $3, 'draft', $2, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8)`,
+		id, slug, uuid.New(), body, seo, fields, excerpt, updatedAt); err != nil {
 		t.Fatalf("insert %s: %v", slug, err)
 	}
 	return id
@@ -153,6 +167,43 @@ func TestListEntriesLeavesOutAShortEntryAfterAnOversizedFirstOne(t *testing.T) {
 	}
 }
 
+func TestListEntriesCountsSEOAndExcerptInTheTextLimit(t *testing.T) {
+	server := listTextServer(t)
+	prefix := uniqueSlug("list-text-seo")
+	insertListTextEntryParts(t, server.pool, prefix+"-first", portableText(20), customFields(0), seoText(600*1024), "", "2026-01-01T00:00:03Z")
+	insertListTextEntryParts(t, server.pool, prefix+"-second", portableText(20), customFields(0), json.RawMessage(`{}`), strings.Repeat("e", 500*1024), "2026-01-01T00:00:02Z")
+	insertListTextEntryParts(t, server.pool, prefix+"-third", portableText(20), customFields(0), json.RawMessage(`{"title":"kept"}`), "kept", "2026-01-01T00:00:01Z")
+
+	token, _ := createToken(t, server.auth, auth.RoleAdministrator)
+	session := server.connect(t, token)
+	rows := listEntryRows(t, callTool(t, session, "list_entries", map[string]any{"q": prefix, "limit": 10}))
+	if len(rows) != 3 {
+		t.Fatalf("list_entries returned %d rows, want 3", len(rows))
+	}
+	for i, wantBody := range []bool{true, false, false} {
+		_, body := rows[i]["body"]
+		if body != wantBody {
+			t.Errorf("row %d body present %t, want %t", i, body, wantBody)
+		}
+		if hasTrue(rows, i, "body_omitted") == wantBody {
+			t.Errorf("row %d body_omitted = %t, want %t", i, hasTrue(rows, i, "body_omitted"), !wantBody)
+		}
+		if rows[i]["seo"] == nil || rows[i]["excerpt"] == nil {
+			t.Errorf("row %d loses seo or excerpt: seo %v excerpt %v", i, rows[i]["seo"], rows[i]["excerpt"])
+		}
+	}
+	if string(rows[1]["seo"]) != `{}` {
+		t.Errorf("row 1 seo = %s, want the empty object kept", rows[1]["seo"])
+	}
+	var excerpt string
+	if err := json.Unmarshal(rows[1]["excerpt"], &excerpt); err != nil || len(excerpt) != 500*1024 {
+		t.Errorf("row 1 excerpt length = %d, want %d", len(excerpt), 500*1024)
+	}
+	if err := json.Unmarshal(rows[2]["excerpt"], &excerpt); err != nil || excerpt != "kept" {
+		t.Errorf("row 2 excerpt = %q, want kept", excerpt)
+	}
+}
+
 func findSchemaProperty(node any, name string) map[string]any {
 	object, ok := node.(map[string]any)
 	if !ok {
@@ -220,8 +271,8 @@ func TestListEntriesOutputSchemaDescribesTheTextLimit(t *testing.T) {
 			t.Fatalf("list_entries output schema has no body_omitted: %s", raw)
 		}
 		description, _ := omitted["description"].(string)
-		if !strings.Contains(description, "1 MiB") || !strings.Contains(description, "custom fields") {
-			t.Errorf("body_omitted description = %q, want the 1 MiB text and custom field limit", description)
+		if !strings.Contains(description, "1 MiB") || !strings.Contains(description, "seo") || !strings.Contains(description, "excerpt") || !strings.Contains(description, "custom fields") {
+			t.Errorf("body_omitted description = %q, want the 1 MiB limit over seo, excerpts and custom fields", description)
 		}
 		body := findSchemaProperty(document, "body")
 		bodyDescription, _ := body["description"].(string)
@@ -265,5 +316,44 @@ func TestSubscriptionsListenIsRefusedBeforeOpeningAStream(t *testing.T) {
 	}
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		t.Errorf("subscriptions/listen opened an event stream")
+	}
+}
+
+func TestSubscriptionsListenOnAnOlderProtocolGetsAnEmptyAcknowledgement(t *testing.T) {
+	server := newMCPTestServer(t)
+	token, _ := createToken(t, server.auth, auth.RoleAdministrator)
+
+	body := `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{"notifications":{"toolsListChanged":true,"promptsListChanged":true}}}`
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("MCP-Protocol-Version", "2025-11-25")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("subscriptions/listen did not answer: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("subscriptions/listen status = %d, want 200", resp.StatusCode)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Errorf("subscriptions/listen content type = %q, want an event stream", resp.Header.Get("Content-Type"))
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("subscriptions/listen did not end at once: %v", err)
+	}
+	text := string(data)
+	if !strings.Contains(text, `"method":"notifications/subscriptions/acknowledged"`) || !strings.Contains(text, `"notifications":{}`) {
+		t.Errorf("subscriptions/listen stream = %q, want an empty acknowledgement", text)
+	}
+	if !strings.Contains(text, `"id":1`) {
+		t.Errorf("subscriptions/listen stream = %q, want its result", text)
 	}
 }
