@@ -2,8 +2,6 @@ package redirects
 
 import (
 	"context"
-	"regexp"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -53,42 +51,13 @@ func (t *Table) Once(path string) (Redirect, string, bool) {
 // than answering that the page is gone.
 func (r Redirect) SendsLocation() bool { return sendsLocation(r.Status) }
 
-// SourcesTo returns what can lead to an address through one rule: the source of
-// every exact rule whose target has one of the entry_link_key values in keys,
-// and a regular expression for the sources of each pattern.
-func SourcesTo(ctx context.Context, q Querier, keys []string) (exact, patterns []string, err error) {
-	rows, err := q.Query(ctx, `SELECT source_path, match_kind = 'pattern' FROM redirects
-		WHERE match_kind = 'pattern' OR entry_link_key(target) = ANY($1)`, keys)
+// SourcesTo returns the source of every exact rule whose target has one of the
+// entry_link_key values in keys.
+func SourcesTo(ctx context.Context, q Querier, keys []string) ([]string, error) {
+	rows, err := q.Query(ctx, `SELECT source_path FROM redirects
+		WHERE match_kind <> 'pattern' AND entry_link_key(target) = ANY($1)`, keys)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	var source string
-	var pattern bool
-	_, err = pgx.ForEachRow(rows, []any{&source, &pattern}, func() error {
-		if !pattern {
-			exact = append(exact, source)
-		} else if p, ok := parseSource(source); ok {
-			patterns = append(patterns, p.regexp())
-		}
-		return nil
-	})
-	return exact, patterns, err
-}
-
-// regexp matches every path the pattern does, with or without a trailing slash,
-// in the syntax Go and PostgreSQL share.
-func (p sourcePattern) regexp() string {
-	segments := make([]string, len(p.segments))
-	for i, seg := range p.segments {
-		if strings.HasPrefix(seg, ":") {
-			segments[i] = `[^/]+`
-		} else {
-			segments[i] = regexp.QuoteMeta(seg)
-		}
-	}
-	out := strings.TrimSuffix(strings.Join(segments, "/"), "/")
-	if p.splat {
-		return out + `(/.*)?`
-	}
-	return out + `/?`
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }

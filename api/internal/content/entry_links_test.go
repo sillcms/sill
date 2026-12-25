@@ -166,6 +166,87 @@ func TestBodyLinksOfOddBodies(t *testing.T) {
 	}
 }
 
+// A paragraph can hold as many links and pieces of text as fit in a body. The
+// time a save takes must grow with the body, not with its square.
+func TestBodyLinksOfTheLargestParagraphs(t *testing.T) {
+	f := newLinksFixture(t)
+	long := strings.Repeat("x", 300)
+	for _, tc := range []struct {
+		name                string
+		spans, marks, links int
+		mark, text          string
+		want                int
+	}{
+		{"a link per piece of text", 20000, 1, 20000, "l%d", "x", 20000},
+		{"links that share a mark", 20000, 1, 20000, "l", "x", 20000},
+		{"many links on one long text", 1, 16000, 16000, "l%d", strings.Repeat("x", 800000), 16000},
+		{"many links on the same pieces", 10, 12000, 12000, "l%d", long, 12000},
+		{"marks that are no link", 1, 200000, 1, "l%d", long, 1},
+		{"one mark repeated", 1, 400000, 1, "l", long, 1},
+		{"pieces without a mark", 80000, 0, 1, "l", "x", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mark := func(i int) string {
+				if strings.Contains(tc.mark, "%d") {
+					return fmt.Sprintf(tc.mark, i)
+				}
+				return tc.mark
+			}
+			var body strings.Builder
+			body.WriteString(`[{"_type":"block","children":[`)
+			for i := range tc.spans {
+				marks := make([]string, tc.marks)
+				for j := range marks {
+					marks[j] = `"` + mark((i*tc.marks+j)%max(tc.links, tc.marks)) + `"`
+				}
+				if i > 0 {
+					body.WriteByte(',')
+				}
+				fmt.Fprintf(&body, `{"text":%q,"marks":[%s]}`, tc.text, strings.Join(marks, ","))
+			}
+			body.WriteString(`],"markDefs":[`)
+			for i := range tc.links {
+				if i > 0 {
+					body.WriteByte(',')
+				}
+				fmt.Fprintf(&body, `{"_key":%q,"_type":"link","href":"/a"}`, mark(i))
+			}
+			body.WriteString(`]}]`)
+			if body.Len() > content.MaxBodyBytes {
+				t.Fatalf("the body has %d bytes, more than a save accepts", body.Len())
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			start := time.Now()
+			var n int
+			if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM entry_body_links($1::jsonb)`, body.String()).Scan(&n); err != nil || n != tc.want {
+				t.Fatalf("%d links after %s, %v; want %d", n, time.Since(start).Round(time.Millisecond), err, tc.want)
+			}
+			t.Logf("%d bytes took %s", body.Len(), time.Since(start).Round(time.Millisecond))
+		})
+	}
+}
+
+func TestSaveWithThousandsOfLinksInOneParagraph(t *testing.T) {
+	f := newLinksFixture(t)
+	hrefs := make([]string, 15000)
+	for i := range hrefs {
+		hrefs[i] = fmt.Sprintf("/blog/p%d/", i)
+	}
+	in := linking("many", linkText(hrefs...))
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	start := time.Now()
+	e, err := f.Create(ctx, in, f.editor)
+	if err != nil {
+		t.Fatalf("save of %d bytes after %s: %v", len(in.Body), time.Since(start).Round(time.Millisecond), err)
+	}
+	t.Logf("%d bytes took %s", len(in.Body), time.Since(start).Round(time.Millisecond))
+	if page := f.links(t, e.ID); page.Total != len(hrefs) || page.Data[1].Text != "/blog/p1/" {
+		t.Errorf("links = %d, second %+v; want %d", page.Total, page.Data[1], len(hrefs))
+	}
+}
+
 func TestLinkStates(t *testing.T) {
 	f := newLinksFixture(t)
 	published, _ := publishedEntry(t, f.Store, f.editor, "live")
@@ -333,6 +414,51 @@ func TestReferencesByAddress(t *testing.T) {
 	f.wantFrom(t, "where the redirect goes", target.ID, append(want[:6:6], source.ID)...)
 }
 
+// The editor asks for the references each time it opens an entry, so the time
+// must not depend on how many pattern redirects a site has.
+func TestReferencesWithThousandsOfPatterns(t *testing.T) {
+	f := newLinksFixture(t)
+	target, _ := publishedEntry(t, f.Store, f.editor, "target")
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO redirects (id, source_path, target, status)
+		SELECT gen_random_uuid(), s.path, '/blog/target/', 301 FROM generate_series(1, 2500) n,
+			LATERAL (VALUES ('/old-' || n || '/*'), ('/:lang/was-' || n || '/:slug')) s (path)`); err != nil {
+		t.Fatal(err)
+	}
+	f.linkingPosts(t, 100, 10, "/old-")
+	f.linkingPosts(t, 900, 10, "/other/")
+	// With the statistics of a live database, PostgreSQL picks other plans.
+	if _, err := f.pool.Exec(t.Context(), `ANALYZE entry_links; ANALYZE entries`); err != nil {
+		t.Fatal(err)
+	}
+	e, err := f.Get(t.Context(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	page, err := f.EntryReferences(ctx, e, f.reader, 50, 0)
+	if err != nil {
+		t.Fatalf("references after %s: %v", time.Since(start).Round(time.Millisecond), err)
+	}
+	t.Logf("took %s", time.Since(start).Round(time.Millisecond))
+	if page.Total != 100 {
+		t.Errorf("references = %d, want 100", page.Total)
+	}
+}
+
+// linkingPosts adds published posts with links to addresses that start with
+// prefix, each a different one.
+func (f linksFixture) linkingPosts(t *testing.T, posts, links int, prefix string) {
+	t.Helper()
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, body)
+		SELECT gen_random_uuid(), 'post', md5($3 || n), 'en', gen_random_uuid(), 'published', 'Old', (SELECT jsonb_agg(jsonb_build_object('_type', 'button', 'text', 'Go',
+			'href', $3 || n || '/a' || i || '/')) FROM generate_series(1, $2::int) i)
+		FROM generate_series(1, $1::int) n`, posts, links, prefix); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f linksFixture) at(t *testing.T, slug string) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
@@ -432,6 +558,84 @@ func TestReferencesShowOnlyWhatTheReaderMayOpen(t *testing.T) {
 	}
 	if raw := asJSON(t, links); strings.Contains(raw, theirs.String()) || strings.Contains(raw, draft.String()) {
 		t.Errorf("the answer names what the author may not open: %s", raw)
+	}
+
+	// Visitors cannot open a published entry whose language is switched off.
+	t.Cleanup(func() { testdb.RemoveLanguages(t, f.pool, "x-off") })
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, active) VALUES ('x-off', 'x-off', false) ON CONFLICT (code) DO UPDATE SET active = false`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET lang = 'x-off' WHERE id = $1`, theirs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET body = $2 WHERE id = $1`, mine, `[`+linkText("/x-off/blog/theirs/")+`]`); err != nil {
+		t.Fatal(err)
+	}
+	if links, err = f.EntryLinks(t.Context(), e, r, 50, 0); err != nil {
+		t.Fatal(err)
+	}
+	if l := links.Data[0]; !l.Restricted || l.State != "not_public" || l.Path != "" {
+		t.Errorf("link to another's entry in a switched-off language = %+v, want not_public and nothing else", l)
+	}
+}
+
+// An entry that is gone says no more to someone who could not open it than it
+// did before, and its author still sees which one it was.
+func TestLinksToDeletedEntriesOfOthers(t *testing.T) {
+	f := newLinksFixture(t)
+	person := model.Type{Key: "person", Label: "person", Singular: "person", Plural: "persons", Icon: "box", URLPattern: "/people/{slug}", ListColumns: []string{"title"}}
+	event := model.Type{Key: "event", Label: "event", Singular: "event", Plural: "events", Icon: "box", URLPattern: "/events/{slug}", ListColumns: []string{"title"}, Fields: []model.Field{
+		model.References("speakers", "person"),
+	}}
+	m, err := model.New(person, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Store = content.NewStore(f.pool, &testdb.Notifier{}).WithModel(m)
+	author := testdb.User(t, f.pool, "author")
+	people := func(slug string, by uuid.UUID) uuid.UUID {
+		in := validInput(slug, "en")
+		in.Type = "person"
+		e := f.create(t, in)
+		if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET author_id = $2 WHERE id = $1`, e.ID, by); err != nil {
+			t.Fatal(err)
+		}
+		return e.ID
+	}
+	theirs, mine := people("secret-new-chief", f.editor.ID), people("my-draft", author)
+	in := linking("talk", linkText("/people/secret-new-chief/", "/people/my-draft/"))
+	in.Type = "event"
+	in.Fields = json.RawMessage(fmt.Sprintf(`{"speakers":[%q,%q]}`, theirs, mine))
+	talk := f.create(t, in)
+	for _, id := range []uuid.UUID{theirs, mine} {
+		if err := f.Delete(t.Context(), id, f.editor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(r content.LinkReader) []content.EntryLink {
+		t.Helper()
+		page, err := f.EntryLinks(t.Context(), talk, r, 50, 0)
+		if err != nil || len(page.Data) != 4 {
+			t.Fatalf("links = %+v, %v; want 4", page, err)
+		}
+		return page.Data
+	}
+	got := read(content.LinkReader{AuthorID: &author, SiteURL: linkSiteURL})
+	if l := got[0]; l.State != "no_entry" || l.DeletedAt != nil || l.EntryID != nil || l.Path != "" || l.Restricted {
+		t.Errorf("link to the address of another's deleted draft = %+v, want no_entry and nothing else", l)
+	}
+	if l := got[2]; l.State != "deleted" || l.DeletedAt == nil || !l.Restricted || l.Path != "" || l.Type != "" || l.Lang != "" {
+		t.Errorf("reference to another's deleted draft = %+v, want deleted and its date only", l)
+	}
+	for _, l := range []content.EntryLink{got[1], got[3]} {
+		if l.State != "deleted" || l.DeletedAt == nil || l.Path != "/people/my-draft/" || l.Restricted {
+			t.Errorf("link to the author's own deleted entry = %+v, want its address", l)
+		}
+	}
+	for i, l := range read(f.reader) {
+		if l.State != "deleted" || l.DeletedAt == nil || l.Path == "" || l.Restricted {
+			t.Errorf("link %d for a reader who may open every entry = %+v, want the address", i, l)
+		}
 	}
 }
 

@@ -1,34 +1,85 @@
 package redirects
 
 import (
-	"regexp"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
-// The expression only gathers candidates, so it must match every path the
-// pattern does.
-func TestPatternExpressionMatchesWhatThePatternDoes(t *testing.T) {
-	for _, c := range []struct {
-		source, path string
-		want         bool
-	}{
-		{"/from/:slug", "/from/a", true},
-		{"/from/:slug", "/from/a/", true},
-		{"/from/:slug", "/from/a/b", false},
-		{"/from/:slug/", "/from/a", true},
-		{"/:year/x.y/:slug/", "/2020/x.y/a/", true},
-		{"/:year/x.y/:slug/", "/2020/xzy/a/", false},
-		{"/old/*", "/old/", true},
-		{"/old/*", "/old", true},
-		{"/old/*", "/old/a/b/", true},
-		{"/old/*", "/older/a/", false},
-	} {
-		p, ok := parseSource(c.source)
-		if !ok {
-			t.Fatalf("%s does not parse", c.source)
+// A lookup visits only some of the patterns, and must pick the one that wins
+// when each is tried.
+func TestLookupPicksTheWinnerOfAllPatterns(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	path := func(segments ...string) string {
+		var b strings.Builder
+		for range 1 + random.IntN(4) {
+			b.WriteString("/" + segments[random.IntN(len(segments))])
 		}
-		if got := regexp.MustCompile(`^` + p.regexp() + `$`).MatchString(c.path); got != c.want {
-			t.Errorf("%s matches %s = %v, want %v", c.source, c.path, got, c.want)
+		return b.String()
+	}
+	matched := 0
+	for range 300 {
+		var list []Redirect
+		for i := range 25 {
+			source := path("a", "b", "", ":x", ":y")
+			if random.IntN(3) == 0 {
+				source += "/*"
+			}
+			if p, ok := parseSource(source); ok && p.isPattern() && !slices.ContainsFunc(list, func(r Redirect) bool { return r.SourcePath == source }) {
+				list = append(list, Redirect{SourcePath: source, Target: fmt.Sprintf("/to-%d/", i), Status: 301})
+			}
+		}
+		table := NewTable(list)
+		for range 40 {
+			p := path("a", "b", "c", "", ":", ":x")
+			var want sourcePattern
+			for _, r := range list {
+				rule, _ := parseSource(r.SourcePath)
+				if _, ok := rule.match(p); ok && (want.source == "" || wins(rule, want)) {
+					want = rule
+				}
+			}
+			got, _, ok := table.Lookup(p)
+			if ok {
+				matched++
+			}
+			if ok != (want.source != "") || got.SourcePath != want.source {
+				t.Fatalf("%s of %+v = %q, want %q", p, list, got.SourcePath, want.source)
+			}
+		}
+	}
+	if matched < 1000 {
+		t.Errorf("only %d paths matched a pattern", matched)
+	}
+}
+
+func wins(a, b sourcePattern) bool {
+	if a.literalLen != b.literalLen {
+		return a.literalLen > b.literalLen
+	}
+	if a.splat != b.splat {
+		return b.splat
+	}
+	return a.source < b.source
+}
+
+// The patterns share no literal start, so all of them begin at one parameter.
+func TestLookupDoesNotSlowDownWithThePatterns(t *testing.T) {
+	var list []Redirect
+	for i := range 20000 {
+		list = append(list, Redirect{SourcePath: fmt.Sprintf("/:lang/old-%d/*", i), Target: "/new/", Status: 301})
+	}
+	table := NewTable(list)
+	start := time.Now()
+	for i := range 20000 {
+		if r, _, ok := table.Lookup(fmt.Sprintf("/en/old-%d/a/", i)); !ok || r.SourcePath != list[i].SourcePath {
+			t.Fatalf("path %d = %q, %v", i, r.SourcePath, ok)
+		}
+		if time.Since(start) > 5*time.Second {
+			t.Fatalf("%d lookups in %d patterns took over 5 s", i+1, len(list))
 		}
 	}
 }

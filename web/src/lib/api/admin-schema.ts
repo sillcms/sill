@@ -4488,7 +4488,7 @@ export interface components {
             /** @description The link's text, at most 300 characters */
             text?: string;
             /**
-             * @description The status of the entry the link leads to, or: deleted; not_public for an entry visitors cannot open and the caller may not either; no_entry for a site path without an entry, such as a list, a term archive, a file or nothing at all; external for another site or a mailto address
+             * @description The status of the entry the link leads to, or: deleted; not_public for an entry visitors cannot open and the caller may not either; no_entry for a site path without an entry, such as a list, a term archive, a file or nothing at all, and for the path of a deleted entry that the caller could not open; external for another site or a mailto address
              * @enum {string}
              */
             state: "published" | "scheduled" | "draft" | "private" | "trash" | "deleted" | "not_public" | "no_entry" | "external";
@@ -4504,7 +4504,7 @@ export interface components {
              * @description When the entry was deleted; absent for one deleted before Sill recorded this
              */
             deleted_at?: string;
-            /** @description true for an entry the caller may not open. What names it is left out; path is there only while it is published */
+            /** @description true for an entry the caller may not open. What names it is left out; path is there only while visitors can open it */
             restricted?: boolean;
         };
         ReferencePage: {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"maps"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -151,20 +150,22 @@ func (l linkSite) keys(paths []string) []string {
 	return out
 }
 
-// linkTarget is the entry a link leads to. DeletedAt is set for a deleted one,
-// which has no title, status or author.
+// linkTarget is the entry a link leads to. Public is set for one that visitors
+// can open, and DeletedAt for a deleted one, which has no title or status.
 type linkTarget struct {
 	ID        uuid.UUID
 	Ref       redirects.EntryRef
 	Title     string
 	Status    string
 	AuthorID  *uuid.UUID
+	Public    bool
 	DeletedAt *time.Time
 }
 
 const (
-	liveTargetCols    = `entries.id, entries.type, entries.slug, entries.lang, entries.title, entries.status, entries.author_id, ` + redirects.IsHomepage + `, NULL::timestamptz`
-	deletedTargetCols = `d.entry_id, d.type, d.slug, d.lang, '', '` + LinkDeleted + `', NULL::uuid, false, d.deleted_at`
+	liveTargetCols = `entries.id, entries.type, entries.slug, entries.lang, entries.title, entries.status, entries.author_id, ` + redirects.IsHomepage + `,
+		entries.status = 'published' AND EXISTS (SELECT 1 FROM languages WHERE code = entries.lang AND active), NULL::timestamptz`
+	deletedTargetCols = `d.entry_id, d.type, d.slug, d.lang, '', '` + LinkDeleted + `', d.author_id, false, false, d.deleted_at`
 )
 
 // collectTargets adds the rows of a query for a key and target columns to out.
@@ -174,7 +175,7 @@ func collectTargets[K comparable](out map[K]linkTarget, rows pgx.Rows, err error
 	}
 	var key K
 	var t linkTarget
-	_, err = pgx.ForEachRow(rows, []any{&key, &t.ID, &t.Ref.Type, &t.Ref.Slug, &t.Ref.Lang, &t.Title, &t.Status, &t.AuthorID, &t.Ref.Homepage, &t.DeletedAt},
+	_, err = pgx.ForEachRow(rows, []any{&key, &t.ID, &t.Ref.Type, &t.Ref.Slug, &t.Ref.Lang, &t.Title, &t.Status, &t.AuthorID, &t.Ref.Homepage, &t.Public, &t.DeletedAt},
 		func() error { out[key] = t; return nil })
 	return err
 }
@@ -384,13 +385,20 @@ func (s *Store) resolveLinks(ctx context.Context, links []EntryLink, paths []str
 		}
 		l.State, l.DeletedAt = t.Status, t.DeletedAt
 		path := redirects.EntryPathForModel(t.Ref, langs, s.model)
-		if t.DeletedAt == nil && r.AuthorID != nil && (t.AuthorID == nil || *t.AuthorID != *r.AuthorID) {
-			// Visitors can tell a published page from one that is not there.
-			l.Restricted = true
-			if t.Status != "published" {
-				l.State, path = LinkNotPublic, ""
+		if r.AuthorID != nil && (t.AuthorID == nil || *t.AuthorID != *r.AuthorID) {
+			if t.DeletedAt != nil && l.EntryID == nil {
+				// Trying an address must not tell that a draft was once there.
+				l.State, l.DeletedAt = LinkNoEntry, nil
+				continue
 			}
-			l.Path = path
+			l.Restricted = true
+			switch {
+			case t.Public:
+				// Visitors can tell a published page from one that is not there.
+				l.Path = path
+			case t.DeletedAt == nil:
+				l.State = LinkNotPublic
+			}
 			continue
 		}
 		l.EntryID, l.Title, l.Type, l.Lang, l.Path = &t.ID, t.Title, t.Ref.Type, t.Ref.Lang, path
@@ -421,14 +429,16 @@ const urlFieldsSQL = `SELECT v.entry_id, v.in_draft, entry_link_key(v.fields->>u
 
 // referencesSQL finds what links to entry $8, by the link keys in $4 and the
 // reference fields in $5 to $7. $9 says whether the reader may open menus, and
-// $10 is LinkReader.AuthorID.
+// $10 is LinkReader.AuthorID. One redirect can lead every address on the site
+// to the entry, so the keys are joined and not compared as an array.
 // Entries in the trash are left out: their links are not on the site, nor will
 // they be unless someone restores the entry.
-const referencesSQL = `WITH linking AS (
-		SELECT entry_id, in_draft FROM entry_links
-		WHERE left(key, 500) = ANY(ARRAY(SELECT left(k, 500) FROM unnest($4::text[]) k)) AND key = ANY($4)
+const referencesSQL = `WITH keys AS MATERIALIZED (
+		SELECT DISTINCT key FROM unnest($4::text[]) key
+	), linking AS (
+		SELECT l.entry_id, l.in_draft FROM keys JOIN entry_links l ON left(l.key, 500) = left(keys.key, 500) AND l.key = keys.key
 		UNION ALL
-		SELECT entry_id, in_draft FROM (` + urlFieldsSQL + `) addresses WHERE key = ANY($4)
+		SELECT entry_id, in_draft FROM (` + urlFieldsSQL + `) addresses WHERE key IN (SELECT key FROM keys)
 		UNION ALL
 		SELECT v.entry_id, v.in_draft
 		FROM unnest($5::text[], $6::text[], $7::text[]) AS f (type, key, current)
@@ -442,7 +452,7 @@ const referencesSQL = `WITH linking AS (
 		UNION ALL
 		SELECT '` + ReferenceMenu + `', m.id, m.name, m.lang, '', '', m.location, false, $9::boolean
 		FROM menus m WHERE EXISTS (SELECT 1 FROM menu_items i WHERE i.menu_id = m.id
-			AND (i.entry_id = $8 OR entry_link_key(i.url) = ANY($4)))
+			AND (i.entry_id = $8 OR entry_link_key(i.url) IN (SELECT key FROM keys)))
 	) `
 
 // EntryReferences lists the menus and then the entries that link to e, the live
@@ -502,7 +512,11 @@ func (s *Store) keysTo(ctx context.Context, e Entry, site linkSite, urls fieldLo
 	}
 	// Any entry can be its language's homepage.
 	addresses := []string{own, redirects.HomePath(e.Lang, langs)}
-	sources, patterns, err := redirects.SourcesTo(ctx, s.pool, site.keys(addresses))
+	sources, err := redirects.SourcesTo(ctx, s.pool, site.keys(addresses))
+	if err != nil {
+		return nil, err
+	}
+	rules, err := redirects.RulesFor(ctx, s.pool, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -510,19 +524,25 @@ func (s *Store) keysTo(ctx context.Context, e Entry, site linkSite, urls fieldLo
 	for _, p := range append(addresses, sources...) {
 		candidates[p] = true
 	}
-	if len(patterns) > 0 {
+	if rules.HasPatterns() {
 		rows, err := s.pool.Query(ctx, `SELECT DISTINCT key FROM (
 				SELECT key FROM entry_links
 				UNION ALL SELECT key FROM (`+urlFieldsSQL+`) addresses
 				UNION ALL SELECT entry_link_key(url) FROM menu_items WHERE kind = 'url'
-			) k WHERE key ~ ANY($4)`, urls.types, urls.keys, urls.current, site.patterns(patterns))
+			) k WHERE left(key, 2) <> '//' OR starts_with(key, $4)`, urls.types, urls.keys, urls.current, site.prefix)
 		if err != nil {
 			return nil, err
 		}
 		var key string
 		if _, err := pgx.ForEachRow(rows, []any{&key}, func() error {
-			if p, ok := site.path(key); ok {
-				candidates[p] = true
+			p, ok := site.path(key)
+			if !ok {
+				return nil
+			}
+			if _, target, ok := rules.Once(p); ok {
+				if dest, local := site.hrefPath(target); local && slices.Contains(addresses, strings.TrimSuffix(dest, "/")+"/") {
+					candidates[p] = true
+				}
 			}
 			return nil
 		}); err != nil {
@@ -542,17 +562,4 @@ func (s *Store) keysTo(ctx context.Context, e Entry, site linkSite, urls fieldLo
 		return []string{}, nil
 	}
 	return site.keys(paths), nil
-}
-
-// patterns makes expressions for site paths match the keys of links to them.
-func (l linkSite) patterns(exprs []string) []string {
-	out := make([]string, 0, len(exprs))
-	host := ""
-	if l.prefix != "" {
-		host = `(` + regexp.QuoteMeta(l.prefix) + `)?`
-	}
-	for _, e := range exprs {
-		out = append(out, `^`+host+e+`$`)
-	}
-	return out
 }

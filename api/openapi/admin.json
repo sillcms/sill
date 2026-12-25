@@ -16772,7 +16772,7 @@
           "state": {
             "type": "string",
             "enum": ["published", "scheduled", "draft", "private", "trash", "deleted", "not_public", "no_entry", "external"],
-            "description": "The status of the entry the link leads to, or: deleted; not_public for an entry visitors cannot open and the caller may not either; no_entry for a site path without an entry, such as a list, a term archive, a file or nothing at all; external for another site or a mailto address"
+            "description": "The status of the entry the link leads to, or: deleted; not_public for an entry visitors cannot open and the caller may not either; no_entry for a site path without an entry, such as a list, a term archive, a file or nothing at all, and for the path of a deleted entry that the caller could not open; external for another site or a mailto address"
           },
           "path": {"type": "string", "description": "The entry's address on the site, the last one it had when it is deleted. Absent when its type has no pages"},
           "entry_id": {"type": "string", "format": "uuid"},
@@ -16780,7 +16780,7 @@
           "type": {"type": "string"},
           "lang": {"type": "string"},
           "deleted_at": {"type": "string", "format": "date-time", "description": "When the entry was deleted; absent for one deleted before Sill recorded this"},
-          "restricted": {"type": "boolean", "description": "true for an entry the caller may not open. What names it is left out; path is there only while it is published"}
+          "restricted": {"type": "boolean", "description": "true for an entry the caller may not open. What names it is left out; path is there only while visitors can open it"}
         }
       },
       "ReferencePage": {

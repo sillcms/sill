@@ -645,12 +645,12 @@ when their role would also let them edit the entry already in that group.
 | `state` | The link leads to |
 | --- | --- |
 | `published`, `scheduled`, `draft`, `private`, `trash` | An entry with that status, named by `entry_id`, `title`, `type`, `lang` and its `path` on the site |
-| `deleted` | An entry that was deleted, on the day in `deleted_at`. Entries deleted before this version of Sill have no date, and a link by path to one reads `no_entry` |
+| `deleted` | An entry that was deleted, on the day in `deleted_at`, with the `path` it had. Entries deleted before this version of Sill have no date, and a link by path to one reads `no_entry` |
 | `not_public` | An entry that visitors can't open and the caller may not open either |
 | `no_entry` | A path of this site without an entry, such as a list, a term archive, a file or nothing at all |
 | `external` | Another site, or an address such as `mailto:`. It is listed and never fetched |
 
-A link by path, or by an address on the host of `SITE_URL`, leads to the entry at that path. When a redirect rule answers there, it leads to the entry at the redirect's target; a second redirect is not followed. An entry the caller may not open has `restricted: true` and no name, and its `path` only while it is published.
+A link by path, or by an address on the host of `SITE_URL`, leads to the entry at that path. When a redirect rule answers there, it leads to the entry at the redirect's target; a second redirect is not followed. An entry the caller may not open has `restricted: true` and no name, and its `path` only while visitors can open it: a published entry in a switched-off language reads `not_public`. For a caller who may open only their own entries, a deleted entry of someone else in a reference field has just the state and the date, and a link by path to one reads `no_entry`.
 
 `GET /entries/:id/references` lists the other direction: the menus and then the entries that link to the entry. An entry counts when its live version or its working draft has the link; `draft_only` marks one where only the draft does. Entries in the trash and the entry's links to itself don't count. `data` and `total` cover what the caller may open, and `restricted_entries` and `restricted_menus` count the rest.
 
