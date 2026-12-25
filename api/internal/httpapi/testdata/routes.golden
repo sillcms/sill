@@ -91,6 +91,7 @@ GET /api/v1/admin/integrations/analytics/status 2
 GET /api/v1/admin/integrations/email 2
 GET /api/v1/admin/integrations/email/events 2
 GET /api/v1/admin/integrations/email/previews 2
+GET /api/v1/admin/integrations/email/texts 2
 GET /api/v1/admin/integrations/email/failures 2
 GET /api/v1/admin/analytics/summary 2
 GET /api/v1/admin/analytics/top-pages 2
@@ -223,6 +224,7 @@ POST /api/v1/admin/cache/purge 3
 POST /api/v1/admin/cache/cdn/test 2
 POST /api/v1/admin/languages 3
 POST /api/v1/admin/entries/:id/translation/up-to-date 2
+POST /api/v1/admin/integrations/email/texts/:key/preview 2
 POST /api/v1/admin/integrations/email/domain/check 3
 POST /api/v1/admin/integrations/email/test 3
 POST /api/v1/admin/backups 3
@@ -301,6 +303,7 @@ PUT /api/v1/admin/cache/cdn 2
 PUT /api/v1/admin/integrations/analytics 2
 PUT /api/v1/admin/integrations/email 3
 PUT /api/v1/admin/integrations/email/events 2
+PUT /api/v1/admin/integrations/email/texts/:key 3
 PUT /api/v1/admin/webhooks/:id 2
 PUT /api/v1/admin/entries/:id 3
 PUT /api/v1/admin/entries/:id/assignees 2
@@ -331,6 +334,7 @@ DELETE /api/v1/admin/media/:id 2
 DELETE /api/v1/admin/menus/:id 2
 DELETE /api/v1/admin/globals/:id 2
 DELETE /api/v1/admin/terms/:id 2
+DELETE /api/v1/admin/integrations/email/texts/:key 3
 DELETE /api/v1/admin/backups/:id 2
 DELETE /api/v1/admin/webhooks/:id 2
 DELETE /api/v1/admin/webhooks/:id/previous-secret 2

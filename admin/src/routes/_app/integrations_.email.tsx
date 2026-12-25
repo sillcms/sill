@@ -5,6 +5,7 @@ import { can } from '../../capabilities';
 import { DRIVER_STATE, EmailSearch, type EmailSettings, emailSettingsQuery, type EmailView } from '../../email';
 import { FailuresPanel, MailsPanel } from '../../email-mails';
 import { DomainCard, SenderForm } from '../../email-sender';
+import { TextPanel } from '../../email-text';
 import { formatDateTime } from '../../format';
 import { Badge } from '../../ui/Badge';
 import { EmptyState, LoadError, Page, PageHeader } from '../../ui/Page';
@@ -21,7 +22,7 @@ const TABS: Array<{ value: EmailView; label: string }> = [
 
 function EmailPage() {
   const { data: profile } = useSuspenseQuery(sessionQuery);
-  const { view } = Route.useSearch();
+  const { view, mail } = Route.useSearch();
   const navigate = Route.useNavigate();
   const allowed = can(profile, 'settings:manage');
   const settings = useQuery({ ...emailSettingsQuery, enabled: allowed });
@@ -40,7 +41,7 @@ function EmailPage() {
             <TabPanel value="sender">
               <div className="email-panel"><SenderForm settings={settings.data} /><DomainCard settings={settings.data} /></div>
             </TabPanel>
-            <TabPanel value="mails"><MailsPanel settings={settings.data} profile={profile} /></TabPanel>
+            <TabPanel value="mails">{mail === undefined ? <MailsPanel settings={settings.data} profile={profile} /> : <TextPanel key={mail} mail={mail} />}</TabPanel>
             <TabPanel value="failures"><FailuresPanel /></TabPanel>
           </Tabs>
         </>

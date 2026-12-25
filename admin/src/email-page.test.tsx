@@ -8,7 +8,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { z } from 'zod';
 import { type Profile, sessionQuery } from './api';
-import type { EmailFailure, EmailMail, EmailSettings } from './email';
+import type { EmailFailure, EmailMail, EmailSettings, EmailText } from './email';
 import { routeTree } from './routeTree.gen';
 
 class SilentEventSource {
@@ -40,19 +40,60 @@ const mails: EmailMail[] = [
   { key: 'invite.renewal_requested', name: 'New invite requested', description: 'An answer.', always: false, enabled: false },
 ];
 
+const builtIn: EmailText[] = [
+  {
+    key: 'password_reset', name: 'Password reset', description: 'The link.', subject: 'Reset your password', text: 'Open {link}', edited: false, problem: null, updated_at: '1970-01-01T00:00:00Z',
+    placeholders: [
+      { name: 'link', description: 'The address to set a new password', sample: 'https://admin.example.test/r', required: true, text_only: true },
+      { name: 'expires', description: 'How long the link works', sample: '60 minutes', required: false, text_only: false },
+    ],
+  },
+  { key: 'token.expiring', name: 'API token expires soon', description: 'A reminder.', subject: 'Soon', text: 'Your token', edited: true, problem: 'text must contain {token}', updated_at: '2026-12-25T08:00:00Z', placeholders: [] },
+];
+const TextBody = z.object({ subject: z.string(), text: z.string(), updated_at: z.string().optional() });
+
+// The server's side of the texts: versions, the required link and the preview.
+function textsApi() {
+  let texts = builtIn;
+  let saves = 0;
+  const change = (next: Partial<EmailText>) => { texts = texts.map((t) => (t.key === 'password_reset' ? { ...t, ...next } : t)); };
+  const edit = (subject: string, text: string) => change({ subject, text, edited: true, updated_at: `2026-12-25T09:00:0${++saves}Z` });
+  const stale = () => Response.json({ detail: 'the text of this mail changed since it was read', code: 'conflict' }, { status: 409 });
+  const answer = (method: string, path: string, query: URLSearchParams, body: unknown) => {
+    const current = texts.find((t) => t.key === 'password_reset');
+    if (method === 'GET') return Response.json({ data: texts });
+    if (method === 'DELETE') {
+      if (query.get('updated_at') !== current?.updated_at) return stale();
+      const original = builtIn[0];
+      if (original) change(original);
+      return Response.json({ data: original });
+    }
+    const input = TextBody.parse(body);
+    if (!input.text.includes('{link}')) return Response.json({ detail: 'validation failed', errors: [{ field: 'text', message: 'text must contain {link}' }] }, { status: 422 });
+    if (path.endsWith('/preview')) return Response.json({ data: { key: 'password_reset', name: 'Password reset', lang: '', subject: input.subject, text: input.text.replace('{link}', 'https://admin.example.test/r') } });
+    if (input.updated_at !== current?.updated_at) return stale();
+    edit(input.subject, input.text);
+    return Response.json({ data: texts.find((t) => t.key === 'password_reset') });
+  };
+  return { answer, edit, now: () => texts.find((t) => t.key === 'password_reset') };
+}
+
 const EventsBody = z.object({ events: z.record(z.string(), z.boolean()) });
 
 type Call = { method: string; path: string; body: unknown };
-type Answers = { settings?: EmailSettings; now?: () => EmailSettings; failures?: EmailFailure[]; put?: (values: unknown) => Response | Promise<Response>; test?: () => Response; events?: (on: Record<string, boolean>) => Response | Promise<Response>; list?: () => Response; mailList?: () => Response };
+type Answers = { settings?: EmailSettings; now?: () => EmailSettings; failures?: EmailFailure[]; put?: (values: unknown) => Response | Promise<Response>; test?: () => Response; events?: (on: Record<string, boolean>) => Response | Promise<Response>; list?: () => Response; mailList?: () => Response; texts?: ReturnType<typeof textsApi> };
 
 function fakeApi(answers: Answers = {}) {
   let saved = answers.settings ?? settings;
+  const texts = answers.texts ?? textsApi();
   const calls: Call[] = [];
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = new URL(String(input), 'http://localhost').pathname.replace('/api/v1/admin', '');
+    const url = new URL(String(input), 'http://localhost');
+    const path = url.pathname.replace('/api/v1/admin', '');
     const method = init?.method ?? 'GET';
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ method, path, body });
+    if (path.startsWith('/integrations/email/texts')) return texts.answer(method, path, url.searchParams, body);
     switch (`${method} ${path}`) {
       case 'GET /integrations/email': return Response.json({ data: answers.now?.() ?? saved });
       case 'PUT /integrations/email':
@@ -114,9 +155,9 @@ async function type(name: string, value: string) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
-async function submit() {
-  const form = document.querySelector('form[aria-label="Sender"]');
-  if (!(form instanceof HTMLFormElement)) throw new Error('no sender form');
+async function submit(name = 'Sender') {
+  const form = document.querySelector(`form[aria-label="${name}"]`);
+  if (!(form instanceof HTMLFormElement)) throw new Error(`no ${name} form`);
   await act(async () => form.requestSubmit());
 }
 
@@ -392,5 +433,119 @@ test('Check now and Send me a test keep the focus while the request runs, and se
   await until(() => text().includes('Send me a test'), 'the preview');
   await press('Send me a test', 'Sending…');
   expect(api.sent('POST', '/integrations/email/test')).toHaveLength(1);
+  await page.unmount();
+});
+
+const area = () => {
+  const el = document.querySelector('textarea[name="text"]');
+  if (!(el instanceof HTMLTextAreaElement)) throw new Error(`no text: ${text()}`);
+  return el;
+};
+async function write(value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(area(), value);
+    area().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+const openText = async () => {
+  const page = await mount('/integrations/email?view=mails&mail=password_reset');
+  await until(() => document.querySelector('textarea[name="text"]') !== null, 'the text');
+  return page;
+};
+
+test('the list marks edited mails, and one whose text cannot be sent', async () => {
+  const texts = textsApi();
+  texts.edit('Ours', 'Ours {link}');
+  fakeApi({ texts });
+  const page = await mount('/integrations/email?view=mails');
+  await until(() => text().includes('Edited, not used'), 'the marks');
+  const row = (name: string) => [...document.querySelectorAll('.email-mails li')].find((li) => li.querySelector('h3')?.textContent === name)?.textContent;
+  expect(row('Password reset')).toContain('Edited');
+  expect(row('Password reset')).not.toContain('not used');
+  expect(row('API token expires soon')).toContain('Edited, not used');
+  expect(row('New invite requested')).not.toContain('Edited');
+  await page.unmount();
+});
+
+test('an edited text is previewed by the server, saved with the version that was read, and refused on its field', async () => {
+  const texts = textsApi();
+  const api = fakeApi({ texts });
+  const page = await openText();
+  await until(() => document.querySelector('.email-preview pre')?.textContent === 'Open https://admin.example.test/r', 'the preview');
+  await write('Hello');
+  await until(() => text().includes('No preview: text must contain {link}.'), 'the preview of a text without its link');
+  await submit('Text');
+  await until(() => area().getAttribute('aria-invalid') === 'true', 'the refusal');
+  expect(texts.now()?.edited).toBe(false);
+
+  area().setSelectionRange(5, 5);
+  await click(find('button', 'Insert {link}'));
+  expect(area().value).toBe('Hello{link}');
+  await write('Hello {link}');
+  await until(() => document.querySelector('.email-preview pre')?.textContent === 'Hello https://admin.example.test/r', 'the new preview');
+  await submit('Text');
+  await until(() => texts.now()?.text === 'Hello {link}', 'the save');
+  expect(api.sent('PUT', '/integrations/email/texts/password_reset').at(-1)?.body).toEqual({ subject: 'Reset your password', text: 'Hello {link}', updated_at: '1970-01-01T00:00:00Z' });
+  // The answer has a new version, so a second save is not refused.
+  await write('Bye {link}');
+  await submit('Text');
+  await until(() => texts.now()?.text === 'Bye {link}', 'the second save');
+  await page.unmount();
+});
+
+test('a placeholder goes where the cursor was, and one for the text never into the subject', async () => {
+  fakeApi();
+  const page = await openText();
+  const subject = document.querySelector('input[name="subject"]');
+  if (!(subject instanceof HTMLInputElement)) throw new Error('no subject');
+  await act(async () => { subject.focus(); subject.setSelectionRange(0, 5); });
+  await click(find('button', 'Insert {expires}'));
+  expect(subject.value).toBe('{expires} your password');
+  await act(async () => area().setSelectionRange(0, 0));
+  await act(async () => subject.focus());
+  await click(find('button', 'Insert {link}'));
+  expect([subject.value, area().value]).toEqual(['{expires} your password', '{link}Open {link}']);
+  await page.unmount();
+});
+
+test('restoring asks first, and brings the built-in text back into the form', async () => {
+  const texts = textsApi();
+  texts.edit('Ours', 'Ours {link}');
+  const api = fakeApi({ texts });
+  const page = await openText();
+  await click(find('button', 'Restore the built-in text'));
+  await until(() => text().includes('Restore the built-in text?'), 'the question');
+  expect(api.sent('DELETE', '/integrations/email/texts/password_reset')).toHaveLength(0);
+  await click(find('button', 'Restore'));
+  await until(() => area().value === 'Open {link}', 'the built-in text');
+  expect(texts.now()?.edited).toBe(false);
+  expect([...document.querySelectorAll('button')].map((b) => b.textContent)).not.toContain('Restore the built-in text');
+  await page.unmount();
+});
+
+test('a text saved by someone else is not overwritten, and leaving with edits asks', async () => {
+  const texts = textsApi();
+  fakeApi({ texts });
+  const page = await openText();
+  texts.edit('Theirs', 'Theirs {link}');
+  await write('Mine {link}');
+  await submit('Text');
+  await until(() => text().includes('This text changed since you opened it.'), 'the conflict');
+  expect([area().value, texts.now()?.text]).toEqual(['Mine {link}', 'Theirs {link}']);
+  await act(async () => { void page.router.navigate({ to: '/integrations/email', search: { view: 'mails' } }); });
+  await until(() => text().includes('Leave without saving?'), 'the question about unsaved changes');
+  await click(find('button', 'Stay'));
+  await click(find('button', 'Reload text'));
+  await until(() => area().value === 'Theirs {link}', 'the latest text');
+  await write('Both {link}');
+  await submit('Text');
+  await until(() => texts.now()?.text === 'Both {link}', 'the save after the reload');
+  await page.unmount();
+});
+
+test('a text that no longer fits says that the built-in one goes out', async () => {
+  fakeApi();
+  const page = await mount('/integrations/email?view=mails&mail=token.expiring');
+  await until(() => text().includes('This text is not used: text must contain {token}.'), 'the problem');
   await page.unmount();
 });

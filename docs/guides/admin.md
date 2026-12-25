@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers staying signed in, login history, sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, the live preview, the daily mail about agents' drafts, and how an administrator views the admin as another user.
+The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers staying signed in, login history, sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, the live preview, the daily mail about agents' drafts, how an administrator changes what a mail says, and how an administrator views the admin as another user.
 
 ## Return to the page after sign-in
 
@@ -134,6 +134,16 @@ The entry editor's Preview pane draws your unsaved edits with the active theme a
 2. Turn on **Daily list of drafts left by agents** and choose **Save preferences**.
 
 Each morning at 08:00 in the site's time zone, Sill then mails you the drafts that agents left since the last mail and that wait for a review. You get only drafts that your entries list shows you, and no mail when there are none. An administrator can turn this mail off for the whole site. [Email](email.md#daily-list-of-agents-drafts) says which drafts count.
+
+## Change what a mail says
+
+An administrator can replace the subject and text of any mail that Sill sends, such as the invitation or the password reset.
+
+1. Open **Integrations > Email** and choose the **Mails** tab. **Edited** marks the mails that have their own text.
+2. Choose **Edit text** next to a mail and write the subject and text. Names in braces, such as `{link}`, stand for what differs from mail to mail. The buttons under **Placeholders** put them in, and the ones marked **Required** can't be left out.
+3. Compare with the preview, which follows what you type, and choose **Save text**.
+
+To go back, choose **Restore the built-in text** in the same place. When you leave with unsaved changes, the admin asks first. [Email](email.md#change-what-a-mail-says) has the limits, who may change a text and what happens after an upgrade.
 
 ## View the admin as another user
 

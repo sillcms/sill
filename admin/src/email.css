@@ -114,12 +114,14 @@
 
 .email-mails li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-16);
 }
 
 .email-mail-text {
+  flex: 1 1 260px;
   min-width: 0;
 }
 
@@ -159,6 +161,77 @@
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The form and its preview: one above the other until both have room. */
+.email-text {
+  container-type: inline-size;
+}
+
+.email-text-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+  margin-bottom: var(--sp-24);
+}
+
+.email-text h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.email-text-area.ui-inp {
+  max-height: 60vh;
+  font-family: var(--font-mono);
+  field-sizing: content;
+  min-height: 12lh;
+}
+
+.email-text .email-preview pre {
+  max-height: none;
+}
+
+@container (min-width: 800px) {
+  .email-text-cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--sp-24);
+  }
+
+  .email-text-form {
+    margin-bottom: 0;
+  }
+}
+
+.email-placeholders {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  margin: var(--sp-12) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.email-placeholders li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-4) var(--sp-12);
+  color: var(--sub);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.email-placeholders li > span {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.email-placeholders .ui-btn {
+  font-family: var(--font-mono);
 }
 
 @media (max-width: 639px) {
