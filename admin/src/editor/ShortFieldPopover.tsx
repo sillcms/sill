@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { LINK_RULE, sectionHref } from '../pt/href';
+import { apiTakes, LINK_RULE, linkHref } from '../pt/href';
 import { Button } from '../ui/Button';
 import { Field, Input } from '../ui/Field';
 import { AnchoredPopover, PopoverClose, type PopoverAnchor } from '../ui/Overlay';
@@ -9,11 +9,12 @@ import type { ShortField, ShortFieldPatch } from './short-fields';
 import { useEntryText } from './entry-text';
 
 const filled = (message: string) => z.string().refine((v) => v.trim() !== '', message);
-const ButtonSchema = z.object({
+// The text of a button can change while its stored address waits to be corrected.
+const buttonSchema = (stored: string) => z.object({
   text: filled('Button text is required.'),
   href: filled('Button link is required.')
-    .refine((v) => v.trim() === '' || sectionHref(v) !== null, LINK_RULE)
-    .transform((v) => sectionHref(v) ?? v),
+    .refine((v) => v.trim() === '' || linkHref(v) !== null || (v === stored && apiTakes(v)), LINK_RULE)
+    .transform((v) => linkHref(v) ?? v),
 });
 const ImageSchema = z.object({ alt: z.string() });
 
@@ -77,7 +78,7 @@ function ButtonForm({ value, onSave }: { value: Extract<ShortField, { kind: 'but
     handleSubmit,
     setError,
     formState: { errors },
-  } = useForm({ resolver: zodResolver(ButtonSchema), defaultValues: { text: value.text, href: value.href } });
+  } = useForm({ resolver: zodResolver(buttonSchema(value.href)), defaultValues: { text: value.text, href: value.href } });
   const text = useEntryText();
   return (
     <form

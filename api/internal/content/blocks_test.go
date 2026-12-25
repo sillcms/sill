@@ -55,6 +55,8 @@ func TestBlockSchemas(t *testing.T) {
 		{"table headerRow string", `{"_type":"table","headerRow":"yes","rows":[{"cells":[]}]}`, "body[0].headerRow", "table", false},
 		{"button", `{"_type":"button","text":"Sign up","href":"/signup/"}`, "", "", true},
 		{"button absolute", `{"_type":"button","text":"Docs","href":"https://example.test/docs"}`, "", "", true},
+		{"button backslash", `{"_type":"button","text":"Old","href":"/a\\b/"}`, "", "", true},
+		{"button backslash host", `{"_type":"button","text":"Go","href":"/\\evil.example/"}`, "body[0].href", "button", false},
 		{"button empty text", `{"_type":"button","text":" ","href":"/signup/"}`, "body[0].text", "button", false},
 		{"button script href", `{"_type":"button","text":"Go","href":"javascript:alert(1)"}`, "body[0].href", "button", false},
 		{"button protocol-relative", `{"_type":"button","text":"Go","href":"//evil.example/"}`, "body[0].href", "button", false},
@@ -218,7 +220,7 @@ func TestImportedHTMLCount(t *testing.T) {
 	}
 }
 
-// The admin's tests read the same file, so that the editor and the API agree.
+// The tests of the admin and the site read the same file, so that all three agree.
 func TestValidLinkHref(t *testing.T) {
 	raw, err := os.ReadFile("testdata/link-hrefs.json")
 	if err != nil {
