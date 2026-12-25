@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,64 @@ func TestBodyHTML(t *testing.T) {
 	} {
 		if got := bodyHTML([]byte(tc.body), "https://s.example"); got != tc.want {
 			t.Errorf("%s:\n got %s\nwant %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestBodyHTMLUsesTheFirstDefinitionOfAMark(t *testing.T) {
+	body := `[{"_type":"block","markDefs":[{"_key":"k","_type":"link","href":"/a"},{"_key":"k","_type":"link","href":"/b"}],"children":[{"text":"x","marks":["k"]}]}]`
+	if got, want := bodyHTML([]byte(body), ""), `<p><a href="/a">x</a></p>`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// A body stored before a save counted every use of an address.
+func TestBodyHTMLDropsLinksASaveRefuses(t *testing.T) {
+	address := "/" + strings.Repeat("a", 10<<10-1)
+	const most = content.MaxBodyBytes / (10 << 10)
+	block := `{"_type":"block","markDefs":[{"_key":"l","_type":"link","href":"` + address + `"},{"_key":"s","_type":"link","href":"/b"}],"children":[` +
+		strings.Repeat(`{"text":"x","marks":["l"]},`, most/2) + `{"text":"end","marks":["s"]}]}`
+	got := bodyHTML([]byte("["+block+","+block+","+block+"]"), "")
+	if links, texts := strings.Count(got, address), strings.Count(got, "x"); links != most || texts != most/2*3 {
+		t.Errorf("%d long links and %d texts, want %d and %d", links, texts, most, most/2*3)
+	}
+	if short := strings.Count(got, `<a href="/b">end</a>`); short != 3 {
+		t.Errorf("%d short links, want 3", short)
+	}
+}
+
+// Each pair is two texts of the same size, so the first may take a few times as
+// long as the second, however slow the machine is.
+func TestSpansHTMLWorkIsInLineWithTheText(t *testing.T) {
+	const n = 10_000
+	defs := make([]ptMarkDef, n)
+	for i := range defs {
+		defs[i] = ptMarkDef{Key: strconv.Itoa(i), Type: "link", Href: "/a"}
+	}
+	linked := func(key int) ptBlock {
+		return ptBlock{MarkDefs: defs, Children: slices.Repeat([]ptSpan{{Text: "a", Marks: []string{strconv.Itoa(key)}}}, n)}
+	}
+	for name, pair := range map[string][2]ptBlock{
+		"definitions": {linked(n - 1), linked(0)},
+		"marks": {
+			{Children: []ptSpan{{Text: strings.Repeat("a", 20*n), Marks: slices.Repeat([]string{"em"}, n)}}},
+			{Children: slices.Repeat([]ptSpan{{Text: strings.Repeat("a", 20), Marks: []string{"em"}}}, n)},
+		},
+	} {
+		took := func(bl ptBlock) time.Duration {
+			start, left := time.Now(), content.MaxBodyBytes
+			spansHTML(&strings.Builder{}, bl, &left)
+			return time.Since(start)
+		}
+		var slow, most time.Duration
+		for range 3 {
+			most = 20 * max(took(pair[1]), 2*time.Millisecond)
+			if slow = took(pair[0]); slow <= most {
+				break
+			}
+		}
+		if slow > most {
+			t.Errorf("%s: took %v, want at most %v", name, slow, most)
 		}
 	}
 }
