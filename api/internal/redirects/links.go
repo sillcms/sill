@@ -33,15 +33,19 @@ func ReadRules(rows pgx.Rows, err error) (*Table, error) {
 }
 
 // Once returns the rule that applies to a visitor who follows a link to path,
-// and its target with parameters filled in. The site's own redirect to the
-// trailing slash does not count as a rule. It reports false when no rule
-// applies.
+// and its target with parameters filled in. The site's own redirects, to the
+// clean path and to the trailing slash, do not count as a rule. It reports false
+// when no rule applies.
 func (t *Table) Once(path string) (Redirect, string, bool) {
-	if r, target, ok := t.lookupRequest(path); ok {
-		return r, target, true
-	}
-	if slashed, ok := slashRedirect(PagePath(path)); ok {
-		return t.lookupRequest(slashed)
+	for range maxHops {
+		if r, target, ok := t.lookupRequest(path); ok {
+			return r, target, true
+		}
+		next, ok := slashRedirect(PagePath(path))
+		if !ok {
+			break
+		}
+		path = next
 	}
 	return Redirect{}, "", false
 }
