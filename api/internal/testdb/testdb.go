@@ -59,7 +59,8 @@ func OpenWithParam(t *testing.T, pool *pgxpool.Pool, name, value string) *pgxpoo
 
 func withParam(t *testing.T, databaseURL, name, value string) string {
 	t.Helper()
-	if !strings.Contains(databaseURL, "://") {
+	// The two prefixes by which pgx knows a URL from keywords.
+	if !strings.HasPrefix(databaseURL, "postgres://") && !strings.HasPrefix(databaseURL, "postgresql://") {
 		return databaseURL + " " + name + "=" + value
 	}
 	u, err := url.Parse(databaseURL)

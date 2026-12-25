@@ -41,7 +41,8 @@ func TestResetLeavesNoRowsAndRestartsIDs(t *testing.T) {
 func TestWithParamKeepsBothFormsOfAConnectionString(t *testing.T) {
 	for _, databaseURL := range []string{
 		"postgres://cms:secret@db.test:5442/cms_test?sslmode=disable",
-		"host=db.test port=5442 user=cms password=secret dbname=cms_test sslmode=disable",
+		"postgresql://cms:secret@db.test:5442/cms_test?sslmode=disable",
+		"host=db.test port=5442 user=cms password='a://b' dbname=cms_test sslmode=disable",
 	} {
 		config, err := pgx.ParseConfig(withParam(t, databaseURL, "synchronous_commit", "off"))
 		if err != nil {
