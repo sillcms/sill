@@ -3,11 +3,12 @@ import '../test-dom';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Editor } from '@tiptap/core';
-import { act } from 'react';
+import { closeHistory } from '@tiptap/pm/history';
+import { act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { PTObject } from '../pt/convert';
 import { toastManager } from '../toast';
-import { BodyEditor } from './BodyEditor';
+import { BodyEditor, type BodyEditorHandle } from './BodyEditor';
 
 // The notice about links the site leaves out, in the real body editor in happy-dom.
 
@@ -35,6 +36,7 @@ async function mount(body: PTObject[], { editable = true, selected = [] }: { edi
   document.body.append(host);
   const root = createRoot(host);
   const saved: PTObject[][] = [body];
+  const handle = createRef<BodyEditorHandle>();
   await act(async () =>
     root.render(
       <QueryClientProvider client={new QueryClient()}>
@@ -50,6 +52,7 @@ async function mount(body: PTObject[], { editable = true, selected = [] }: { edi
           onMarkSelect={noop}
           editable={editable}
           onSelect={(key) => selected.push(key)}
+          ref={handle}
         />
       </QueryClientProvider>,
     ),
@@ -62,7 +65,15 @@ async function mount(body: PTObject[], { editable = true, selected = [] }: { edi
   const dom = host.querySelector('.pt-editor');
   const editor = dom && 'editor' in dom ? dom.editor : null;
   if (!(editor instanceof Editor)) throw new Error('no editor');
-  return { host, editor, body: () => saved.at(-1) ?? [] };
+  return { host, editor, handle, body: () => saved.at(-1) ?? [] };
+}
+
+// The editor of the first text in a section.
+function innerEditor(host: HTMLElement): Editor {
+  const dom = host.querySelector('.sec-blocks-editor');
+  const editor = dom && 'editor' in dom ? dom.editor : null;
+  if (!(editor instanceof Editor)) throw new Error('no editor in the section');
+  return editor;
 }
 
 const status = (host: HTMLElement) => host.querySelector('[role="status"]')?.textContent ?? '';
@@ -165,6 +176,103 @@ test('a link in an FAQ answer or a column is corrected from the notice', async (
   await apply('/prices/');
   expect(body()[1]).toEqual({ ...columns, columns: [{ blocks: [linked('/prices/', 'the prices')] }, { blocks: [] }] });
   expect(listed(host)).toEqual([]);
+});
+
+const REMOVED = 'Removed here. Saving stores the text without it.';
+const PLANS = `the plans /plans\\old/${REMOVED}`;
+const PRICING = `the prices /pricing\\old/${REMOVED}`;
+
+for (const [name, section] of [
+  ['a column', (blocks: PTObject[]): PTObject => ({ _type: 'sectionColumns', _key: 'sec', columns: [{ blocks }, { blocks: [linked('/other\\old/', 'the rest', 'o')] }] })],
+  ['an FAQ answer', (answer: PTObject[]): PTObject => ({ _type: 'sectionFaq', _key: 'sec', items: [{ question: 'One?', answer }, { question: 'Two?', answer: [linked('/other\\old/', 'the rest', 'o')] }] })],
+] as const) {
+  test(`a link removed on load in ${name} stays in the notice while the text around it is edited`, async () => {
+    const rest = `the rest /other\\old/${REMOVED}`;
+    const { host, editor, body } = await mount([section([linked('/plans\\old/', 'the plans', 'a'), linked('/pricing\\old/', 'the prices', 'b')])]);
+    const saved = () => JSON.stringify(body());
+    const inner = () => innerEditor(host);
+    const step = async (run: () => void) => {
+      await act(async () => run());
+      await settle();
+    };
+    expect(listed(host)).toEqual([PLANS, PRICING, rest]);
+
+    await step(() => inner().commands.insertContentAt(1, 'Please '));
+    expect(listed(host)).toEqual([PLANS, PRICING, rest]);
+    expect(saved()).toContain('Please ');
+    expect(saved()).not.toMatch(/plans\\\\old|pricing\\\\old/);
+    // The other text of the section was not edited, so it is stored as it was.
+    expect(saved()).toContain('/other\\\\old/');
+
+    await open(host);
+    await apply('/plans/');
+    expect(listed(host)).toEqual([PRICING, rest]);
+    expect(saved()).toContain('"/plans/"');
+
+    await step(() => editor.commands.undo());
+    expect(listed(host)[1]).toBe(PRICING);
+    await step(() => editor.commands.redo());
+    expect(listed(host)).toEqual([PRICING, rest]);
+    await step(() => inner().commands.insertContentAt(1, 'So: '));
+    expect(listed(host)).toEqual([PRICING, rest]);
+    expect(saved()).not.toMatch(/plans\\\\old|pricing\\\\old/);
+
+    expect((await open(host)).value).toBe('/pricing\\old/');
+    await apply('/pricing/');
+    expect(listed(host)).toEqual([rest]);
+    expect(saved()).toContain('"/pricing/"');
+  });
+}
+
+test('undoing the removal of a link in an edited answer brings it back to be corrected', async () => {
+  const { host, editor, body } = await mount([{ _type: 'sectionFaq', _key: 'faq', items: [{ question: 'One?', answer: [linked('/plans\\old/', 'the plans')] }] }]);
+  await act(async () => void innerEditor(host).commands.insertContentAt(1, 'Please '));
+  await settle();
+  // A new undo step, and not one with the typing.
+  await act(async () => void editor.view.dispatch(closeHistory(editor.state.tr)));
+  await open(host);
+  await apply('');
+  expect(listed(host)).toEqual([]);
+  await act(async () => void editor.commands.undo());
+  await settle();
+  expect(listed(host)).toEqual([PLANS]);
+  await act(async () => void innerEditor(host).commands.insertContentAt(1, 'So: '));
+  await settle();
+  expect(listed(host)).toEqual([PLANS]);
+  await open(host);
+  await apply('/plans/');
+  expect(listed(host)).toEqual([]);
+  expect(JSON.stringify(body())).toContain('"/plans/"');
+});
+
+test('typing in the preview and duplicating a section keep the links removed on load in its edited texts', async () => {
+  const { host, handle } = await mount([{ _type: 'sectionFaq', _key: 'faq', items: [{ question: 'One?', answer: [linked('/plans\\old/', 'the plans')] }, { question: 'Two?', answer: [] }] }]);
+  await act(async () => void innerEditor(host).commands.insertContentAt(1, 'Please '));
+  await settle();
+  await act(async () => void handle.current?.writeText('faq', 'items.1.question', 'Second?', 'typing'));
+  await settle();
+  expect(listed(host)).toEqual([PLANS]);
+  await act(async () => void handle.current?.liveEdit({ type: 'action', action: 'duplicate', key: 'faq' }));
+  await settle();
+  expect(listed(host)).toEqual([PLANS, PLANS]);
+});
+
+test('a link removed on load is forgotten once it is corrected, also when that link is removed later', async () => {
+  const { host, editor, body } = await mount([linked('/plans\\old/', 'the plans')]);
+  await open(host);
+  await apply('/plans/');
+  expect(listed(host)).toEqual([]);
+  const link = [...host.querySelectorAll<HTMLElement>('.toolbar button')].find((b) => b.textContent === 'Link');
+  await act(async () => link?.click());
+  await settle();
+  expect(addressField().value).toBe('/plans/');
+  await apply('');
+  expect(listed(host)).toEqual([]);
+  expect(JSON.stringify(body())).not.toContain('href');
+
+  await act(async () => void (editor.commands.undo() && editor.commands.undo()));
+  await settle();
+  expect(listed(host)).toEqual([PLANS]);
 });
 
 test('a link in a collapsed section leads to its card', async () => {

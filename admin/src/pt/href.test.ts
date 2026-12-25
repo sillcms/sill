@@ -77,7 +77,7 @@ describe('stored links', () => {
   test('an unsafe stored href is dropped and its text kept', () => {
     const doc = schema.nodeFromJSON(toEditor([block('javascript:alert(1)')]));
     expect(doc.textContent).toBe('click me');
-    expect(doc.firstChild!.firstChild!.marks.map((m) => m.type.name)).toEqual([MARK.span]);
+    expect(doc.firstChild!.firstChild!.marks.map((m) => m.type.name)).toEqual([MARK.span, MARK.removedLink]);
     const out = fromEditor(doc.toJSON() as PMNode);
     expect(mustAt(out, 0).markDefs).toEqual([]);
     expect(mustAt(out, 0).children).toEqual([{ _type: 'span', _key: 's1', text: 'click me', marks: [] }]);

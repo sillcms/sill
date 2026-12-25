@@ -136,6 +136,8 @@ const PtSpan = Mark.create({
 const PtLink = Mark.create({
   name: MARK.link,
   inclusive: false,
+  // A new link takes the place of a removed one.
+  excludes: `${MARK.link} ${MARK.removedLink}`,
   addAttributes() {
     return { key: stored(), href: { default: null, rendered: false } };
   },
@@ -154,6 +156,19 @@ const PtLink = Mark.create({
   renderHTML({ mark }) {
     const href = typeof mark.attrs.href === 'string' ? safeHref(mark.attrs.href) : null;
     return ['a', { href, rel: 'noopener noreferrer', target: '_blank' }, 0];
+  },
+});
+
+// Where a stored link was whose address safeHref refuses. It looks like the
+// text around it, is listed above the body, and is never saved.
+const PtRemovedLink = Mark.create({
+  name: MARK.removedLink,
+  inclusive: false,
+  addAttributes() {
+    return { key: stored(), href: stored() };
+  },
+  renderHTML() {
+    return ['span', 0];
   },
 });
 
@@ -246,6 +261,7 @@ export function ptExtensions(sectionView: NodeViewRenderer | null = null): Exten
     PtCode,
     PtSpan,
     PtLink,
+    PtRemovedLink,
     PtGlobal,
     PtAnnotation,
     PtDecorator,
