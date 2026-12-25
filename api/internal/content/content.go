@@ -135,13 +135,16 @@ type Entry struct {
 	ReviewSubmittedBy *uuid.UUID `json:"review_submitted_by,omitempty"`
 	CanDecideReview   *bool      `json:"can_decide_review,omitempty"`
 	CanWithdrawReview *bool      `json:"can_withdraw_review,omitempty"`
-	// Tags is set only by ListPage, RevisionNote and UpdatedBy by ListPage and
-	// WithAudit.
+	// Tags is set only by ListPage, RevisionNote, UpdatedBy and
+	// ScheduleFailureReason by ListPage and WithAudit.
 	Tags []TermSummary `json:"tags,omitempty"`
 	// Categories is set by ListPage with Tags.
 	Categories   []TermSummary `json:"categories,omitempty"`
 	RevisionNote string        `json:"revision_note,omitempty"`
 	UpdatedBy    *UpdatedBy    `json:"updated_by,omitempty"`
+	// ScheduleFailureReason says why a draft could not go live at its publish time,
+	// for as long as that stands.
+	ScheduleFailureReason string `json:"schedule_failure_reason,omitempty"`
 	// The fields from CreatedBy to RevisionCount are set only by WithAudit,
 	// for the admin entry detail; public routes never carry them.
 	CreatedBy        *UpdatedBy `json:"created_by,omitempty"`

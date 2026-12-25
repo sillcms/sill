@@ -5004,6 +5004,8 @@ export interface components {
             categories?: components["schemas"]["TermSummary"][];
             /** @description Admin entry list and detail only, the note left on the latest save; absent when that save had none. */
             revision_note?: string;
+            /** @description Admin entry list and detail only, why the scheduler could not publish the entry at publish_at and made it a draft: the site serves that address itself. Absent once the entry has another address or a new publish time. */
+            schedule_failure_reason?: string;
             /** @description Admin entry list and detail only, who last changed the entry; absent for entries nobody has changed since this was recorded. */
             updated_by?: {
                 /**

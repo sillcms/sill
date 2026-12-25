@@ -1127,7 +1127,12 @@ function Cell({ column, entry, now }: { column: BuiltInColumn; entry: Entry; now
         </td>
       );
     case 'note':
-      return <td className="el-note">{entry.revision_note ?? ''}</td>;
+      return (
+        <td className="el-note">
+          {entry.revision_note}
+          {entry.schedule_failure_reason && <div>Scheduler: not published, {entry.schedule_failure_reason}</div>}
+        </td>
+      );
     case 'author':
       return (
         <td>

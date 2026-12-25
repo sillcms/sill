@@ -10,7 +10,7 @@ import (
 
 // WithAudit fills e's audit fields: who created, last changed, published and
 // scheduled it, who last saved and scheduled its working draft, its revision
-// note and how many revisions it keeps. ScheduledBy is set only while e is
+// note, why its schedule stopped and how many revisions it keeps. ScheduledBy is set only while e is
 // scheduled, DraftScheduledBy only while its draft is.
 func (s *Store) WithAudit(ctx context.Context, e Entry) (Entry, error) {
 	var ids [7]*uuid.UUID
@@ -67,5 +67,7 @@ func (s *Store) WithAudit(ctx context.Context, e Entry) (Entry, error) {
 		e.DraftScheduledBy = by(5)
 	}
 	e.RevisionCount = &count
-	return e, nil
+	one := []Entry{e}
+	err = s.scheduleFailures(ctx, one)
+	return one[0], err
 }
