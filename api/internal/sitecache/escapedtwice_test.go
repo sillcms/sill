@@ -31,16 +31,17 @@ func TestAnAddressEscapedTwiceIsNotFound(t *testing.T) {
 	}
 	for _, static := range []bool{false, true} {
 		logs.Reset()
-		origin, cache, notFound := &readingOrigin{}, NewMemoryStore(1<<20), &fakeNotFound{}
+		origin, cache, notFound, hits := &readingOrigin{}, NewMemoryStore(1<<20), &fakeNotFound{}, &HitCounter{}
 		site := httptest.NewServer(origin)
 		t.Cleanup(site.Close)
 		app, err := NewApp(Config{
-			Origin: site.URL, Cache: cache, Redirects: rules, NotFound: notFound, Timeout: time.Second, LogRequests: true, StaticDir: outputDir,
+			Origin: site.URL, Cache: cache, Redirects: rules, NotFound: notFound, Timeout: time.Second, LogRequests: true, StaticDir: outputDir, Hits: hits,
 			SiteBehavior: func(context.Context) (SiteBehavior, error) { return SiteBehavior{Static: static}, nil },
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
+		sent := 0
 		for _, path := range []string{
 			"/%2561bout/", "/abou%2574/", "/about%2509/", "/abou%25%37%34/", "/abou%25%0974/", "/%%36%31bout/", "/a%252561/", "/%252e%252e/about/",
 			"/previe%2577/" + testPreviewToken + "/", "/preview%252F" + testPreviewToken + "/", "/%255Fimage/", "/media/%2561.jpg", "/api/v1/%2561",
@@ -49,17 +50,30 @@ func TestAnAddressEscapedTwiceIsNotFound(t *testing.T) {
 				if status, header, _ := rawRequest(t, app, method, path, nil); status != http.StatusNotFound || header.Get("Location") != "" {
 					t.Errorf("static %v, %s %s = %d Location %q, want 404", static, method, path, status, header.Get("Location"))
 				}
+				sent++
 			}
 			postBeacon(t, app, `{"path":"`+path+`"}`, map[string]string{"X-Forwarded-For": path})
 		}
 		if got := origin.renders.Load(); got != 0 || len(cache.entries) != 0 || len(notFound.paths) != 0 {
 			t.Errorf("static %v: %d renders, %d copies, logged paths %q; want none", static, got, len(cache.entries), notFound.paths)
 		}
+		records := 0
 		for line := range strings.Lines(logs.String()) {
-			if !strings.Contains(line, notFoundBeaconPath) {
+			if strings.Contains(line, `"path":"`+notFoundBeaconPath+`"`) {
+				continue
+			}
+			records++
+			if !strings.Contains(line, `"path":"/[escaped twice]/"`) || !strings.Contains(line, `"status":404`) || strings.Contains(line, testPreviewToken) {
 				t.Errorf("static %v: the request log has %s", static, line)
 				break
 			}
+		}
+		counted := int64(0)
+		for _, count := range hits.counts.load()[0] {
+			counted += count
+		}
+		if records != sent || counted == 0 {
+			t.Errorf("static %v: %d records and %d counted page requests for %d requests", static, records, counted, sent)
 		}
 		if status, _, _ := rawRequest(t, app, http.MethodGet, "/%61bout/", nil); status != http.StatusUnavailableForLegalReasons {
 			t.Errorf("static %v, GET /%%61bout/ = %d, want the rule's 451", static, status)

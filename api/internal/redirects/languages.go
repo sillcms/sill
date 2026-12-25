@@ -108,11 +108,15 @@ func urlPrefix(lang Language) string {
 	return lang.URLPrefix
 }
 
+// ArchivePages returns how many pages an archive of published entries has.
+func ArchivePages(published int64) int64 {
+	return (published + ArchivePageSize - 1) / ArchivePageSize
+}
+
 // archiveMoves moves an archive's first page, its page/1/ alias and each later
-// page its published entries fill.
-func archiveMoves(from, to string, published int64, termID *uuid.UUID) []addressMove {
+// one of its pages.
+func archiveMoves(from, to string, pages int64, termID *uuid.UUID) []addressMove {
 	moves := []addressMove{{from: from, to: to, termID: termID}, {from: from + "page/1/", to: to, termID: termID}}
-	pages := (published + ArchivePageSize - 1) / ArchivePageSize
 	for page := int64(2); page <= pages; page++ {
 		suffix := fmt.Sprintf("page/%d/", page)
 		moves = append(moves, addressMove{from: from + suffix, to: to + suffix, termID: termID})
@@ -168,15 +172,11 @@ func recordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Langua
 		if moves, err = languageMoves(ctx, tx, changed, before, after, newHomes, m); err != nil {
 			return err
 		}
-		patterns, err := patternTableTx(ctx, tx)
+		rules, err := lockAddressRulesTx(ctx, tx)
 		if err != nil {
 			return err
 		}
-		rules, err := lockExactRulesTx(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if err := queueMoves(b, rules, patterns, moves); err != nil {
+		if err := queueMoves(b, rules, moves); err != nil {
 			return err
 		}
 	}
@@ -266,7 +266,7 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 		moves = append(moves, withMirror(addressMove{from: from, to: to})...)
 		for _, t := range m.Manifest().Types {
 			if list := EntryListPathForModel(t.Key, code, before, m); list != "" {
-				moves = append(moves, archiveMoves(list, EntryListPathForModel(t.Key, code, after, m), listed[[2]string{t.Key, code}], nil)...)
+				moves = append(moves, archiveMoves(list, EntryListPathForModel(t.Key, code, after, m), ArchivePages(listed[[2]string{t.Key, code}]), nil)...)
 			}
 		}
 	}
@@ -302,7 +302,7 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 	if _, err := pgx.ForEachRow(rows, []any{&id, &t.Taxonomy, &t.Slug, &t.Lang, &count}, func() error {
 		if from := TermPathForModel(t, before, m); from != "" {
 			termID := id
-			moves = append(moves, archiveMoves(from, TermPathForModel(t, after, m), count, &termID)...)
+			moves = append(moves, archiveMoves(from, TermPathForModel(t, after, m), ArchivePages(count), &termID)...)
 		}
 		return nil
 	}); err != nil {
@@ -311,7 +311,7 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 	return moves, nil
 }
 
-func queueMoves(b *pgx.Batch, rules exactRules, patterns *Table, moves []addressMove) error {
+func queueMoves(b *pgx.Batch, rules addressRules, moves []addressMove) error {
 	tos := map[string]bool{}
 	served := []uuid.UUID{}
 	for _, m := range moves {
@@ -333,7 +333,6 @@ func queueMoves(b *pgx.Batch, rules exactRules, patterns *Table, moves []address
 		if slices.ContainsFunc(rules.at(m.from), func(r exactRule) bool { return r.source != m.from }) {
 			continue
 		}
-		_, _, shadowed := patterns.Lookup(m.from)
 		id, err := db.NewID()
 		if err != nil {
 			return err
@@ -343,7 +342,7 @@ func queueMoves(b *pgx.Batch, rules exactRules, patterns *Table, moves []address
 			WHERE EXISTS (SELECT 1 FROM redirects WHERE source_path = $1) OR NOT $6::boolean
 			ON CONFLICT (source_path) DO UPDATE SET target = EXCLUDED.target, status = EXCLUDED.status, updated_at = now()
 			WHERE redirects.entry_id = EXCLUDED.entry_id OR redirects.term_id = EXCLUDED.term_id`,
-			m.from, id, m.to, m.entryID, m.termID, shadowed)
+			m.from, id, m.to, m.entryID, m.termID, rules.covers(m.from))
 	}
 	return nil
 }

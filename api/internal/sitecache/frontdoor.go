@@ -335,6 +335,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if metrics != nil {
 		app.Use(metrics.middleware())
 	}
+	app.Use(refuseEscapedTwice)
 	if cfg.Noindex {
 		// The renderer reads its own SITE_NOINDEX, which can be unset, and
 		// cached and static pages do not reach it.
@@ -638,22 +639,40 @@ func (d *frontDoor) pagePath(c fiber.Ctx, path string) (string, bool) {
 // request line has it, routed as Fiber reads it.
 type sentPath struct{ raw, routed string }
 
+// escapedTwicePath stands for any path that is escaped twice, so the request log
+// has a record of the request but nothing the path holds, such as a preview token.
+const escapedTwicePath = "/[escaped twice]/"
+
+type escapedTwice struct{}
+
 // usePagePath gives every spelling of a page's address the page's own path. It
 // runs before the routes and markPreview, so a spelling cannot reach the
-// renderer past the handler that owns its path, such as the preview handler. A
-// path that is escaped twice gets its 404 here, before the request log.
+// renderer past the handler that owns its path, such as the preview handler. It
+// leaves a path that is escaped twice to refuseEscapedTwice.
 func (d *frontDoor) usePagePath(c fiber.Ctx) error {
 	routed := c.Path()
 	page, ok := d.pagePath(c, routed)
 	if !ok {
-		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
-		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
+		c.Locals(escapedTwice{}, true)
+		c.Path(escapedTwicePath)
+		return c.Next()
 	}
 	if page != routed {
 		c.Locals(sentPath{}, sentPath{raw: string(c.Request().URI().PathOriginal()), routed: routed})
 		c.Path(page)
 	}
 	return c.Next()
+}
+
+// refuseEscapedTwice answers a path that is escaped twice with 404. It runs right
+// after the request log and the metrics, before anything reads the request.
+func refuseEscapedTwice(c fiber.Ctx) error {
+	if c.Locals(escapedTwice{}) == nil {
+		return c.Next()
+	}
+	logging.SetCacheStatus(c, "bypass")
+	c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+	return c.Status(fiber.StatusNotFound).SendString("Not found\n")
 }
 
 func pathAsSent(c fiber.Ctx) sentPath {

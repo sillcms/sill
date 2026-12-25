@@ -227,7 +227,7 @@ func listAll(ctx context.Context, q Querier) ([]Redirect, error) {
 // so two saves cannot each pass the loop check and then form a loop together.
 // Readers, the front door's reload included, are not blocked.
 func lockedRules(ctx context.Context, tx pgx.Tx) ([]Redirect, error) {
-	if _, err := tx.Exec(ctx, `LOCK TABLE redirects IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+	if err := LockTx(ctx, tx); err != nil {
 		return nil, err
 	}
 	return listAll(ctx, tx)
@@ -514,8 +514,11 @@ func EntryPathReservedForModel(e EntryRef, langs []Language, m *model.Model) boo
 // RecordEntryMoveTx records a permanent redirect when a published entry moves.
 // It only changes redirects earlier moves of the same entry created, unless
 // manageRedirects is set; a redirect anyone else owns at the new path fails the
-// move with a ValidationError. The redirect stays under the URL prefix of the
-// entry's language while that language is switched off. A redirect counts in any
+// move with a ValidationError. A pattern stays in charge of the addresses it
+// covers: one that matches the new path fails the move even with manageRedirects,
+// and one that matches the old path keeps it, so no redirect is recorded. The
+// redirect stays under the URL prefix of the entry's language while that language
+// is switched off. A redirect counts in any
 // spelling of its source, such as "/%61bout/" for "/about/". A move into another
 // language that is switched off records none and leaves those that lead to the
 // old address as they are: visitors can't open the new one.
@@ -554,12 +557,12 @@ func RecordEntryMoveForModelTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID
 			from = ""
 		}
 	}
-	rules, err := lockExactRulesTx(ctx, tx)
+	rules, err := lockAddressRulesTx(ctx, tx)
 	if err != nil {
 		return err
 	}
 	// The page now lives at `to`: a redirect away from it would loop (a -> b, then b -> a).
-	if err := freeAddressTx(ctx, tx, rules.at(to), entryID, manageRedirects); err != nil {
+	if err := freeAddressTx(ctx, tx, rules, entryID, to, manageRedirects); err != nil {
 		return err
 	}
 	if before.Lang != after.Lang {
@@ -579,9 +582,7 @@ func RecordEntryMoveForModelTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID
 	if from == "" || EntryPathReservedForModel(before, langs, m) {
 		return nil
 	}
-	// A row owned by anything else at the old path shadowed the entry, so the
-	// entry never served that path and the row is left alone.
-	_, err = redirectAddressTx(ctx, tx, rules.at(from), addressMove{from: from, to: to, entryID: &entryID})
+	_, err = redirectAddressTx(ctx, tx, rules, addressMove{from: from, to: to, entryID: &entryID})
 	return err
 }
 

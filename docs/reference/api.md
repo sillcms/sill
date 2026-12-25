@@ -730,6 +730,9 @@ of its own. A move onto an address that has a redirect answers `422` (field `slu
 `redirects:manage`; for one with it, the move removes that redirect. Both count a redirect in every
 spelling of its source, so one at `/%61bout/` holds `/about/`.
 
+A pattern keeps every address it covers. A move away from one adds no redirect there, and a move onto one
+answers `422` (field `slug`) for every caller: change the pattern first.
+
 A redirect that such a move left at a language root, or at the root's Markdown copy (`/index.md`,
 `/de.md`), is removed when the settings choose a homepage for that language and the homepage is
 published, whichever comes last. A redirect that a person made or changed stays and wins over the

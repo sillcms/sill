@@ -433,6 +433,47 @@ func TestTermChangeAfterPinIsStale(t *testing.T) {
 	}
 }
 
+// A rename or merge of a term changes redirects after it locks the term.
+func TestReleaseLocksTheTermsItAddsBeforeTheRedirects(t *testing.T) {
+	f := newReleaseFixture(t)
+	term, err := terms.NewStore(f.pool, f.notify).Create(t.Context(), terms.Input{Taxonomy: "tag", Lang: "en", Slug: "added-" + uuid.NewString()[:8], Name: "Added"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Entries go live in the order of their ids, which grow.
+	moved, tagged := f.entry(t, "moved-"+uuid.NewString()[:8], "Moved"), f.entry(t, "tagged-"+uuid.NewString()[:8], "Tagged")
+	release, err := f.store.Create(t.Context(), "Move and tag", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []content.Entry{moved, tagged} {
+		if _, err := f.content.SetStatus(t.Context(), e.ID, "published"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(t.Context(), `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, has_terms)
+			SELECT id, type, slug || CASE WHEN id = $2 THEN '-new' ELSE '' END, lang, title, id <> $2 FROM entries WHERE id = $1`, e.ID, moved.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO entry_draft_terms (entry_id, term_id) VALUES ($1, $2)`, tagged.ID, term.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []content.Entry{moved, tagged} {
+		if _, _, err := f.store.AddEntry(t.Context(), release.ID, e.ID, f.editor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testdb.LocksInOrder(t, f.pool, func() error {
+		_, err := f.store.Publish(context.WithoutCancel(t.Context()), release.ID, nil, f.editor)
+		return err
+	}, `SELECT 1 FROM terms WHERE id = $1 FOR UPDATE`, term.ID, `UPDATE redirects SET updated_at = now() WHERE term_id = $1`, term.ID)
+	var added bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM entry_terms WHERE entry_id = $1 AND term_id = $2)
+		AND EXISTS (SELECT 1 FROM redirects WHERE entry_id = $3)`, tagged.ID, term.ID, moved.ID).Scan(&added); err != nil || !added {
+		t.Errorf("the release added the term and the redirect: %v, err %v", added, err)
+	}
+}
+
 func TestDeleteRechecksTheReleaseUnderItsLock(t *testing.T) {
 	f := newReleaseFixture(t)
 	release, err := f.store.Create(t.Context(), "Delete race", f.editor)

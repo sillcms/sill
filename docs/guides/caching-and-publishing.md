@@ -62,8 +62,8 @@ every path is used as it was sent, so `/about%09/` is a page that is not found.
 
 A path that is escaped twice, so that an escaped percent sign (`%25`) stands before two hex digits, is
 not an address of the site. The front door answers `404` for `/%2561bout/` in live and static mode, also
-when a redirect you manage has that source. It writes such a request neither to the request log nor to
-the not-found log.
+when a redirect you manage has that source. The request log shows such a request as
+`/[escaped twice]/`, and the not-found log leaves it out.
 
 A path with repeated slashes, an encoded slash (`%2F`), a backslash or an encoded backslash (`%5C`)
 redirects to the same path with single slashes: `/blog//hello/` and `/blog%2Fhello/` go to

@@ -57,7 +57,7 @@ func movers(t *testing.T, s *Store) []mover {
 				return RecordEntryMoveTx(ctx, tx, entryID, page(from), page(to), manage)
 			}},
 		{"term", tag, func(ctx context.Context, tx pgx.Tx, from, to string, manage bool) error {
-			_, err := RecordTermMoveTx(ctx, tx, termID, tag(from), tag(to), manage)
+			_, err := RecordTermMoveTx(ctx, tx, termID, tag(from), tag(to), 1, manage)
 			return err
 		}},
 	}
@@ -197,6 +197,24 @@ func TestALanguageMoveFindsRulesInAnotherSpelling(t *testing.T) {
 	}
 }
 
+// untilOneWaits returns once a transaction waits for a lock that another has.
+func untilOneWaits(t *testing.T, s *Store) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := s.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no transaction waited for the other")
+		}
+	}
+}
+
 // A redirect save that is still open when the entry moves counts too.
 func TestAMoveWaitsForARedirectSave(t *testing.T) {
 	store := NewStore(testPool(t), &testdb.Notifier{})
@@ -215,20 +233,7 @@ func TestAMoveWaitsForARedirectSave(t *testing.T) {
 			go func() {
 				moved <- pgx.BeginFunc(t.Context(), store.pool, func(tx pgx.Tx) error { return m.move(t.Context(), tx, from, to, false) })
 			}()
-			// The move is waiting once PostgreSQL lists a lock it was not granted.
-			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-				var waiting bool
-				if err := store.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_locks
-					WHERE relation = 'redirects'::regclass AND NOT granted)`).Scan(&waiting); err != nil {
-					t.Fatal(err)
-				}
-				if waiting {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("the move never waited for the save")
-				}
-			}
+			untilOneWaits(t, store)
 			id, source := uuid.New(), escaped(m.path(from))
 			if _, err := save.Exec(t.Context(), `INSERT INTO redirects (id, source_path, target, status) VALUES ($1, $2, '/', 451)`, id, source); err != nil {
 				t.Fatal(err)

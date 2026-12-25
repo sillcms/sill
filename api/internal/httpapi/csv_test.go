@@ -17,7 +17,9 @@ func TestNotFoundExportHasNoFormulas(t *testing.T) {
 		"=HYPERLINK(\"https://a.example\")":     "'=HYPERLINK(\"https://a.example\")",
 		"https://a.example/;=1+1":               "https://a.example/;'=1+1",
 		"https://a.example/;\"=1+1":             "https://a.example/;'\"=1+1",
-		"\t=1+1":                                "'\t=1+1",
+		"\t=1+1":                                "\t'=1+1",
+		"/x/;\t=1+1/":                           "/x/;\t'=1+1/",
+		"/x/;\" \t\" =1+1/":                     "/x/;\" \t'\" =1+1/",
 		plain:                                   plain,
 		"https://a.example/?" + plain + "#=a;b": "https://a.example/?" + plain + "#=a;b",
 	} {

@@ -20,14 +20,12 @@ collector parses stdout; text is for reading locally (`LOG_FORMAT=text` in
 ## Request logs
 
 With `LOG_REQUESTS=true` (the default) the API listener and the public front
-door each write one record per request, skipping `/healthz` and `/readyz`. The front door also skips a
-path that is [escaped twice](caching-and-publishing.md#one-address-per-page), which it answers `404`.
-Fields:
+door each write one record per request, skipping `/healthz` and `/readyz`. Fields:
 
 | Field | Meaning |
 |---|---|
 | `method` | HTTP method |
-| `path` | Request path, never the query string |
+| `path` | Request path, never the query string. A preview link shows as `/preview/[redacted]/` in every spelling of its path, and a path that is [escaped twice](caching-and-publishing.md#one-address-per-page) as `/[escaped twice]/` |
 | `route` | The matched Fiber route pattern (such as `/api/v1/admin/entries/:id`), when Fiber knows it |
 | `status` | Response status code |
 | `duration_ms` | Handler time in milliseconds |

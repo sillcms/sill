@@ -3,6 +3,8 @@ package logging
 import (
 	"context"
 	"log/slog"
+	pathpkg "path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,12 +19,35 @@ const requestIDKey = "gocms.logging.request_id"
 type cacheStateKey struct{}
 
 // Path returns a request path fit for a log record. A preview share link's
-// token is replaced: anyone who reads the logs could otherwise open the preview.
+// token is replaced, however the path is spelled: anyone who reads the logs could
+// otherwise open the preview.
 func Path(path string) string {
-	if rest, ok := strings.CutPrefix(path, "/preview/"); ok && rest != "" {
+	if rest, ok := strings.CutPrefix(plainPath(path), "/preview/"); ok && rest != "" {
 		return "/preview/[redacted]/"
 	}
 	return path
+}
+
+// plainPath returns path in small letters without escapes, extra slashes and dot
+// segments. It decodes an escape that another one was hiding too, so it can read
+// more than the site does, which costs a log record nothing.
+func plainPath(path string) string {
+	if strings.ContainsAny(path, "%\\") {
+		plain := make([]byte, 0, len(path))
+		for i := range len(path) {
+			plain = append(plain, path[i])
+			for n := len(plain) - 3; n >= 0 && plain[n] == '%'; n = len(plain) - 3 {
+				value, err := strconv.ParseUint(string(plain[n+1:]), 16, 8)
+				if err != nil {
+					break
+				}
+				plain = append(plain[:n], byte(value))
+			}
+		}
+		// The renderer reads a backslash as a slash and drops tabs and line breaks.
+		path = strings.NewReplacer("\\", "/", "\t", "", "\n", "", "\r", "").Replace(string(plain))
+	}
+	return strings.ToLower(pathpkg.Clean(path))
 }
 
 // RequestLogger writes one structured record for each request it wraps.
