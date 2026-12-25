@@ -18,7 +18,7 @@ import (
 // requireTwoStep gives the people of role graceDays days, counted from ago.
 func requireTwoStep(t *testing.T, pool *pgxpool.Pool, store *Store, role Role, graceDays int, ago time.Duration) {
 	t.Helper()
-	if _, err := store.PutTwoFactorPolicy(t.Context(), []Role{role}, &graceDays); err != nil {
+	if _, err := store.PutTwoFactorPolicy(t.Context(), TwoFactorPolicyInput{RequiredRoles: []Role{role}, GraceDays: &graceDays}); err != nil {
 		t.Fatal(err)
 	}
 	passTwoStepTime(t, pool, ago)
@@ -29,7 +29,8 @@ func passTwoStepTime(t *testing.T, pool *pgxpool.Pool, d time.Duration) {
 	t.Helper()
 	for _, sql := range []string{
 		`UPDATE two_factor_policy SET required_since = (SELECT coalesce(jsonb_object_agg(key, (value #>> '{}')::timestamptz - make_interval(secs => $1)), '{}') FROM jsonb_each(required_since))`,
-		`UPDATE users SET role_since = role_since - make_interval(secs => $1)`,
+		`UPDATE two_factor_policy SET app_off_since = app_off_since - make_interval(secs => $1), passkey_off_since = passkey_off_since - make_interval(secs => $1)`,
+		`UPDATE users SET role_since = role_since - make_interval(secs => $1), method_off_since = method_off_since - make_interval(secs => $1)`,
 	} {
 		if _, err := pool.Exec(t.Context(), sql, d.Seconds()); err != nil {
 			t.Fatal(err)
@@ -154,7 +155,7 @@ func TestSessionsWithoutASecondStepAndTheTwoStepDeadline(t *testing.T) {
 	}
 	// More days must not open again what ended.
 	thirty := 30
-	if _, err := store.PutTwoFactorPolicy(t.Context(), []Role{RoleEditor}, &thirty); err != nil {
+	if _, err := store.PutTwoFactorPolicy(t.Context(), TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: &thirty}); err != nil {
 		t.Fatal(err)
 	}
 	if sessionOpen(t, store, before) {
@@ -164,7 +165,7 @@ func TestSessionsWithoutASecondStepAndTheTwoStepDeadline(t *testing.T) {
 
 func saveTwoStepRule(t *testing.T, store *Store, graceDays int) {
 	t.Helper()
-	if _, err := store.PutTwoFactorPolicy(t.Context(), []Role{RoleEditor}, &graceDays); err != nil {
+	if _, err := store.PutTwoFactorPolicy(t.Context(), TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: &graceDays}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -238,7 +239,7 @@ func TestFewerDaysReachASignInInFlight(t *testing.T) {
 	none := 0
 	for i, err := range testdb.Queue(t, pool, `SELECT 1 FROM session_policy WHERE id = $1 FOR UPDATE`, true,
 		func() error {
-			_, err := store.PutTwoFactorPolicy(t.Context(), []Role{RoleEditor}, &none)
+			_, err := store.PutTwoFactorPolicy(t.Context(), TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: &none})
 			return err
 		},
 		func() (err error) {
@@ -371,7 +372,7 @@ func TestSettingUpASecondStepEndsTheTwoStepReminder(t *testing.T) {
 	if deadline() == nil {
 		t.Error("starting the set-up took the deadline away")
 	}
-	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
+	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, openTestSession(t, pool, u.ID, "verified"), currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
 		t.Fatal(err)
 	}
 	if got := deadline(); got != nil {
@@ -404,7 +405,7 @@ func TestTwoStepMails(t *testing.T) {
 	remind := func(id uuid.UUID) []Mail {
 		t.Helper()
 		box := &mailbox{}
-		if err := NewTwoFactorReminderWorker(pool, box, adminURL).Work(t.Context(), &river.Job[TwoFactorReminderMailArgs]{Args: TwoFactorReminderMailArgs{UserID: id}}); err != nil {
+		if err := NewTwoFactorReminderWorker(pool, box, adminURL, store.passkeyRP()).Work(t.Context(), &river.Job[TwoFactorReminderMailArgs]{Args: TwoFactorReminderMailArgs{UserID: id}}); err != nil {
 			t.Fatal(err)
 		}
 		return box.sent

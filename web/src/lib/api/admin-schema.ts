@@ -73,7 +73,7 @@ export interface paths {
         };
         /**
          * First-run setup checklist
-         * @description Six steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has an authenticator app or a passkey), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
+         * @description Steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has a second step that counts; left out for a scoped personal token or an OAuth token), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item in the answer is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
          */
         get: operations["getSetupChecklist"];
         put?: never;
@@ -1663,7 +1663,10 @@ export interface paths {
         /** The signed-in user's profile */
         get: operations["getSession"];
         put?: never;
-        /** Sign in with email and password; sets the session cookie */
+        /**
+         * Sign in with email and password; sets the session cookie
+         * @description A cms_trusted_browser cookie that a second step set skips that step for the same person until it ends. It is read only after the password was right.
+         */
         post: operations["login"];
         /** Sign out; ends the session and clears the cookie */
         delete: operations["logout"];
@@ -4114,7 +4117,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in with a passkey; sets a verified session cookie
-         * @description A user-verified passkey satisfies the two-step verification requirement. The request body is the browser's PublicKeyCredential JSON, with keep_signed_in beside it when the person asked to stay signed in.
+         * @description A user-verified passkey satisfies the two-step verification requirement while passkeys count as a second step on the site. The request body is the browser's PublicKeyCredential JSON, with keep_signed_in and trust_browser beside it when the person asked for them, and second_step when it completes a sign-in that waits for its second step.
          */
         post: operations["finishPasskeyLogin"];
         delete?: never;
@@ -4132,7 +4135,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Complete a password sign-in with an authenticator or recovery code; rotates the pending session cookie */
+        /**
+         * Complete a password sign-in with an authenticator or recovery code; rotates the pending session cookie
+         * @description 409 when the site's rules do not count the step that the caller gave.
+         */
         post: operations["completeTwoFactorLogin"];
         delete?: never;
         options?: never;
@@ -4191,7 +4197,7 @@ export interface paths {
         get: operations["listSessions"];
         put?: never;
         post?: never;
-        /** Sign out every other session of the signed-in user */
+        /** Sign out every other session of the signed-in user and end the trust in their browsers */
         delete: operations["deleteOtherSessions"];
         options?: never;
         head?: never;
@@ -4568,7 +4574,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start passkey registration after confirming the current password */
+        /**
+         * Start passkey registration after confirming the current password
+         * @description Also open to the pending session of a sign-in whose challenge had setup_required and the method passkey, for the person's first second step.
+         */
         post: operations["beginPasskeyRegistration"];
         delete?: never;
         options?: never;
@@ -4605,7 +4614,7 @@ export interface paths {
         post?: never;
         /**
          * Delete one of the signed-in user's passkeys after confirming the current password
-         * @description Also ends the user's other sessions that a passkey signed in, and those with no recorded method.
+         * @description Also ends the trust in the user's browsers and their other sessions that a passkey signed in, and those with no recorded method.
          */
         delete: operations["deletePasskey"];
         options?: never;
@@ -4628,7 +4637,7 @@ export interface paths {
         post: operations["startTwoFactorEnrollment"];
         /**
          * Turn off two-step verification unless policy requires the user's role to keep it
-         * @description Also ends the user's other sessions that a code or a recovery code signed in, and those with no recorded method.
+         * @description Also ends the trust in the user's browsers and their other sessions that a code or a recovery code signed in, and those with no recorded method.
          */
         delete: operations["disableTwoFactor"];
         options?: never;
@@ -4645,7 +4654,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Enable the pending authenticator enrollment with a six-digit code */
+        /**
+         * Enable the pending authenticator enrollment with a six-digit code
+         * @description Answers 409 when the policy stopped counting the authenticator app since the start. Ends the user's other sign-ins that wait for a set-up.
+         */
         post: operations["completeTwoFactorEnrollment"];
         delete?: never;
         options?: never;
@@ -4665,6 +4677,50 @@ export interface paths {
         /** Replace the user's recovery codes and return the new plaintext set once */
         post: operations["regenerateRecoveryCodes"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/security/trusted-browsers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the browsers that skip the signed-in user's second step, newest first
+         * @description A user has at most 50: a new one ends the oldest. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.
+         */
+        get: operations["listTrustedBrowsers"];
+        put?: never;
+        post?: never;
+        /**
+         * Ask for the second step again on every browser of the signed-in user
+         * @description Nobody is signed out. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.
+         */
+        delete: operations["deleteTrustedBrowsers"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/security/trusted-browsers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Ask for the second step again on one browser of the signed-in user
+         * @description Nobody is signed out. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.
+         */
+        delete: operations["deleteTrustedBrowser"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4702,7 +4758,7 @@ export interface paths {
         get: operations["getTwoFactorPolicy"];
         /**
          * Replace the two-step rules
-         * @description A role that stays on the list keeps the time it was first required, so saving does not start anybody's deadline again; taking a role off and adding it again does. Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         * @description A role that stays on the list keeps the time it was first required, so saving does not start anybody's deadline again; taking a role off and adding it again does. Someone whose only second step stops counting has grace_days, from that save, to set up another one. The trust in every browser ends when a method stops counting. Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
          */
         put: operations["putTwoFactorPolicy"];
         post?: never;
@@ -7372,12 +7428,32 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
             /**
-             * @description The step that completed the sign-in. Absent for a session that started before this was recorded
+             * @description The step that completed the sign-in; trusted_browser is a password on a browser that skips the second step. Absent for a session that started before this was recorded
              * @enum {string}
              */
-            method?: "password" | "totp" | "recovery_code" | "passkey" | "oidc";
+            method?: "password" | "totp" | "recovery_code" | "passkey" | "oidc" | "trusted_browser";
             /** @description True when the person asked to stay signed in and the longer limits apply to this session now */
             keep_signed_in: boolean;
+        };
+        TrustedBrowser: {
+            /** Format: uuid */
+            id: string;
+            /** @description True for the browser that sent this request */
+            current: boolean;
+            /** @description Browser and operating system summary derived from the user agent */
+            device: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description The last sign-in that skipped the second step; null before the first
+             */
+            last_used_at: string | null;
+            /**
+             * Format: date-time
+             * @description 30 days after created_at; signing in does not move it
+             */
+            expires_at: string;
         };
         LoginHistoryEntry: {
             /** Format: uuid */
@@ -7391,10 +7467,10 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /**
-             * @description Credential step whose result this entry records
+             * @description Credential step whose result this entry records; trusted_browser is a password on a browser that skips the second step
              * @enum {string}
              */
-            method: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc";
+            method: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc" | "trusted_browser";
         };
         SignInAlert: {
             /** Format: uuid */
@@ -7499,14 +7575,25 @@ export interface components {
         TwoFactorChallenge: {
             /** @constant */
             two_factor_required: true;
-            /** @description True when policy requires the role and the user still has to enroll an authenticator */
+            /** @description True when policy requires the role and the user has to set up a second step first */
             setup_required: boolean;
+            /**
+             * @description What to verify, or to set up when setup_required is true. For totp send a code to POST /api/v1/admin/session/two-factor. For passkey sign in with POST /api/v1/admin/session/passkey/begin and finish, after registering one with the pending session when setup_required is true. A recovery code works for either.
+             * @enum {string}
+             */
+            method: "totp" | "passkey";
+            /** @description True when the next step may send trust_browser */
+            can_trust_browser: boolean;
         };
         TwoFactorStatus: {
             enabled: boolean;
             /** @description True when policy requires the user's role to use two-step verification */
             required: boolean;
             recovery_codes_remaining: number;
+            /** @description The second steps that count on this site: an authenticator app (totp), a passkey, or both */
+            allowed_methods: ("totp" | "passkey")[];
+            /** @description True when a sign-in may ask to skip the second step on this browser for 30 days */
+            allow_trusted_browsers: boolean;
             /** Format: date-time */
             updated_at?: string;
         };
@@ -7552,9 +7639,13 @@ export interface components {
         };
         TwoFactorPolicy: {
             required_roles: ("administrator" | "editor" | "author" | "contributor")[];
-            /** @description Days a person may still sign in without a second step, counted from when their role was first required or from when they got the role, whichever is later. 0 asks at the next sign-in. */
+            /** @description Days a person may still sign in without a second step, counted from when their role was first required, from when they got the role or from when a method they had set up stopped counting, whichever is latest. 0 asks at the next sign-in. */
             grace_days: number;
-            /** @description Every role with its active users, by whether they have an authenticator app or a passkey. Empty for a scoped or OAuth token. */
+            /** @description The second steps that count: an authenticator app (totp), a passkey, or both. Absent for a scoped or OAuth token. */
+            allowed_methods?: ("totp" | "passkey")[];
+            /** @description Whether people may skip the second step on a browser for 30 days. Absent for a scoped or OAuth token. */
+            allow_trusted_browsers?: boolean;
+            /** @description Every role with its active users, by whether they have a second step that counts. Empty for a scoped or OAuth token. */
             people: {
                 role: components["schemas"]["Role"];
                 with_second_step: number;
@@ -7567,6 +7658,10 @@ export interface components {
             required_roles: ("administrator" | "editor" | "author" | "contributor")[];
             /** @description Stays as it is when left out */
             grace_days?: number;
+            /** @description The second steps that count: an authenticator app (totp), a passkey, or both. Stays as it is when left out. Passkeys alone are refused while the server has none, and while administrators need a second step and no active administrator has a passkey. */
+            allowed_methods?: ("totp" | "passkey")[];
+            /** @description Lets people skip the second step on a browser for 30 days. Stays as it is when left out; false also ends the trust in every browser. */
+            allow_trusted_browsers?: boolean;
         };
         Notification: {
             /** Format: uuid */
@@ -16701,6 +16796,10 @@ export interface operations {
                 "application/json": components["schemas"]["PasskeyCredential"] & {
                     /** @description Keep the person signed in, as on POST /api/v1/admin/session. Defaults to false. */
                     keep_signed_in?: boolean;
+                    /** @description Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false. */
+                    trust_browser?: boolean;
+                    /** @description Complete the sign-in whose pending session the cookie holds. A passkey of another account then answers 401 and starts no session, and so does a request without a waiting sign-in. Defaults to false. */
+                    second_step?: boolean;
                 };
             };
         };
@@ -16713,6 +16812,17 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["User"];
+                    };
+                };
+            };
+            /** @description Passkey accepted, but the site does not count it as a second step; Set-Cookie carries a pending cms_session as on POST /api/v1/admin/session */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TwoFactorChallenge"];
                     };
                 };
             };
@@ -16741,6 +16851,8 @@ export interface operations {
                     code?: string;
                     /** @description Single-use recovery code; exactly one of code or recovery_code is required */
                     recovery_code?: string;
+                    /** @description Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false. */
+                    trust_browser?: boolean;
                 };
             };
         };
@@ -16759,6 +16871,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
@@ -17466,7 +17579,7 @@ export interface operations {
                 /** @description Only attempts that signed in, or only failed ones */
                 result?: "signed_in" | "failed";
                 /** @description Only attempts with this credential step */
-                method?: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc";
+                method?: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc" | "trusted_browser";
                 /** @description Only attempts at or after this time */
                 from?: string;
                 /** @description Only attempts before this time */
@@ -17508,7 +17621,7 @@ export interface operations {
                 /** @description Only attempts that signed in, or only failed ones */
                 result?: "signed_in" | "failed";
                 /** @description Only attempts with this credential step */
-                method?: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc";
+                method?: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc" | "trusted_browser";
                 /** @description Only attempts at or after this time */
                 from?: string;
                 /** @description Only attempts before this time */
@@ -17989,6 +18102,82 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listTrustedBrowsers: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TrustedBrowser"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteTrustedBrowsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteTrustedBrowser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

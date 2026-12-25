@@ -142,7 +142,7 @@ func queuedMail(t *testing.T, pool *pgxpool.Pool, sender *emailsettings.Store) m
 			return confirm.Work(ctx, &river.Job[auth.EmailChangeMailArgs]{JobRow: row, Args: auth.EmailChangeMailArgs{UserID: user, NoticeTo: "old@example.com", NewEmail: "sam.new@example.com"}})
 		},
 		"two_factor_reminder": func() error {
-			return auth.NewTwoFactorReminderWorker(pool, mailer, adminURL).Work(ctx, &river.Job[auth.TwoFactorReminderMailArgs]{JobRow: row, Args: auth.TwoFactorReminderMailArgs{UserID: user}})
+			return auth.NewTwoFactorReminderWorker(pool, mailer, adminURL, "").Work(ctx, &river.Job[auth.TwoFactorReminderMailArgs]{JobRow: row, Args: auth.TwoFactorReminderMailArgs{UserID: user}})
 		},
 		"two_factor_reset": func() error {
 			return auth.NewTwoFactorResetWorker(pool, mailer, adminURL).Work(ctx, &river.Job[auth.TwoFactorResetMailArgs]{JobRow: row, Args: auth.TwoFactorResetMailArgs{UserID: user}})

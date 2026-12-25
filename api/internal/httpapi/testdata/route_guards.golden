@@ -19,6 +19,8 @@ DELETE /api/v1/admin/releases/:id none=401 administrator=passed author=passed co
 DELETE /api/v1/admin/releases/:id/entries/:entryId none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/releases/:id/preview-links/:linkId none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/security/passkeys/:id none=401 administrator=403 author=403 contributor=403 editor=403
+DELETE /api/v1/admin/security/trusted-browsers none=401 administrator=passed author=passed contributor=passed editor=passed
+DELETE /api/v1/admin/security/trusted-browsers/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
 DELETE /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/session/account none=401 administrator=403 author=403 contributor=403 editor=403
@@ -127,6 +129,7 @@ GET /api/v1/admin/security/oidc-policy none=401 administrator=passed author=403 
 GET /api/v1/admin/security/passkeys none=401 administrator=403 author=403 contributor=403 editor=403
 GET /api/v1/admin/security/password-policy none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/security/session-policy none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/security/trusted-browsers none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
 GET /api/v1/admin/security/two-factor-policy none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/seo-check none=401 administrator=passed author=passed contributor=passed editor=passed

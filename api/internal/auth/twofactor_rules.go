@@ -23,14 +23,73 @@ const twoFactorReminderInterval = 24 * time.Hour
 
 // twoFactorDeadline is when user u must have a second step under
 // two_factor_policy tp, or null while their role needs none. It counts from the
-// later of two stored times: when the role began to need one and when u got it.
-const twoFactorDeadline = `(CASE WHEN u.role = ANY (tp.required_roles) THEN
-		GREATEST((tp.required_since ->> u.role)::timestamptz, u.role_since) + make_interval(secs => tp.grace_days * 86400) END)`
+// latest of the stored times: when the role began to need one, when u got it and
+// when a method that u had set up stopped counting. rp is as in hasSecondStep.
+func twoFactorDeadline(rp string) string {
+	return `(CASE WHEN u.role = ANY (tp.required_roles) THEN
+		GREATEST((tp.required_since ->> u.role)::timestamptz, u.role_since, ` + methodOffSince(rp) + `)
+		+ make_interval(secs => tp.grace_days * 86400) END)`
+}
 
-// hasSecondStep matches a user u who has set up an authenticator app or a
-// passkey. A passkey marked as cloned opens nothing, so it does not count.
-const hasSecondStep = `(EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled)
-		OR EXISTS (SELECT 1 FROM passkey_credentials k WHERE k.user_id = u.id AND NOT k.clone_warning))`
+// methodOffSince is when a method that user u had set up stopped counting under
+// two_factor_policy tp, or null. rp is as in hasSecondStep.
+func methodOffSince(rp string) string {
+	return `GREATEST(u.method_off_since,
+			CASE WHEN EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled) THEN tp.app_off_since END,
+			CASE WHEN EXISTS (SELECT 1 FROM passkey_credentials k
+				WHERE k.user_id = u.id AND k.rp_id = ` + rp + ` AND NOT k.clone_warning AND k.created_at < tp.passkey_off_since) THEN tp.passkey_off_since END)`
+}
+
+// keepDays stores what twoFactorDeadline reads from the user's methods. Whatever
+// deletes a method calls it first, with the user's row locked, so that the days
+// to set up another one stay. rp is Store.passkeyRP.
+func keepDays(ctx context.Context, tx pgx.Tx, rp string, userID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `UPDATE users u SET method_off_since = `+methodOffSince("$2")+`
+		FROM two_factor_policy tp WHERE u.id = $1 AND tp.id AND (tp.app_off_since IS NOT NULL OR tp.passkey_off_since IS NOT NULL)`, userID, rp)
+	return err
+}
+
+// The names of the methods in TwoFactorPolicy.AllowedMethods.
+const (
+	SecondStepApp     = "totp"
+	SecondStepPasskey = "passkey"
+)
+
+// appCounts tells whether an authenticator app is a second step under
+// two_factor_policy tp. rp is the query parameter that holds Store.passkeyRP. A
+// server without passkeys counts it whatever the policy says, or a policy of
+// passkeys only would leave nobody a way in.
+func appCounts(rp string) string {
+	return `(tp.app_off_since IS NULL OR ` + rp + ` = '')`
+}
+
+// hasSecondStep matches a user u with a second step that counts under
+// two_factor_policy tp: an authenticator app or a passkey. It is the one
+// definition for sign-in, deadlines, counts and lists. rp is the query parameter
+// that holds Store.passkeyRP. A passkey for another address and one marked as
+// cloned open nothing, so they do not count.
+func hasSecondStep(rp string) string {
+	return `(` + appCounts(rp) + ` AND EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled)
+		OR tp.passkey_off_since IS NULL AND EXISTS (SELECT 1 FROM passkey_credentials k
+			WHERE k.user_id = u.id AND k.rp_id = ` + rp + ` AND NOT k.clone_warning))`
+}
+
+// passkeyRP is the relying party ID that this server accepts passkeys for, empty
+// while passkeys are off.
+func (s *Store) passkeyRP() string {
+	if s.passkeys == nil {
+		return ""
+	}
+	return s.passkeys.rpID
+}
+
+// HasSecondStep reports whether the user has a second step that counts.
+func (s *Store) HasSecondStep(ctx context.Context, userID uuid.UUID) (bool, error) {
+	var has bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users u LEFT JOIN two_factor_policy tp ON tp.id
+		WHERE u.id = $1 AND `+hasSecondStep("$2")+`)`, userID, s.passkeyRP()).Scan(&has)
+	return has, err
+}
 
 // RoleSecondSteps counts a role's active people by whether they have a second
 // step.
@@ -42,11 +101,12 @@ type RoleSecondSteps struct {
 
 // secondStepCounts returns every role, also one that nobody has.
 func (s *Store) secondStepCounts(ctx context.Context) ([]RoleSecondSteps, error) {
-	rows, err := s.pool.Query(ctx, `SELECT r.role, count(u.id) FILTER (WHERE `+hasSecondStep+`), count(u.id) FILTER (WHERE NOT `+hasSecondStep+`)
+	rows, err := s.pool.Query(ctx, `SELECT r.role, count(u.id) FILTER (WHERE `+hasSecondStep("$2")+`), count(u.id) FILTER (WHERE NOT `+hasSecondStep("$2")+`)
 		FROM unnest($1::text[]) WITH ORDINALITY AS r (role, position)
 		LEFT JOIN users u ON u.role = r.role AND u.deactivated_at IS NULL
+		LEFT JOIN `+oneTwoFactorPolicy+` ON tp.id
 		GROUP BY r.role, r.position ORDER BY r.position`,
-		[]string{string(RoleAdministrator), string(RoleEditor), string(RoleAuthor), string(RoleContributor)})
+		[]string{string(RoleAdministrator), string(RoleEditor), string(RoleAuthor), string(RoleContributor)}, s.passkeyRP())
 	if err != nil {
 		return nil, fmt.Errorf("count second steps: %w", err)
 	}
@@ -84,9 +144,10 @@ func (s *Store) SendTwoFactorReminder(ctx context.Context, id uuid.UUID) error {
 		var active, has bool
 		var wait *float64
 		// The lock makes two reminders sent at once run one after the other.
-		err := tx.QueryRow(ctx, `SELECT u.deactivated_at IS NULL, `+hasSecondStep+`,
+		err := tx.QueryRow(ctx, `SELECT u.deactivated_at IS NULL, `+hasSecondStep("$3")+`,
 				extract(epoch FROM u.two_factor_reminded_at + make_interval(secs => $2) - now())::float8
-			FROM users u WHERE u.id = $1 FOR NO KEY UPDATE OF u`, id, twoFactorReminderInterval.Seconds()).Scan(&active, &has, &wait)
+			FROM users u LEFT JOIN two_factor_policy tp ON tp.id
+			WHERE u.id = $1 FOR NO KEY UPDATE OF u`, id, twoFactorReminderInterval.Seconds(), s.passkeyRP()).Scan(&active, &has, &wait)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrNotFound
@@ -123,6 +184,9 @@ func (s *Store) ResetTwoFactor(ctx context.Context, userID uuid.UUID) error {
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
+		if err := keepDays(ctx, tx, s.passkeyRP(), userID); err != nil {
+			return err
+		}
 		totp, err := tx.Exec(ctx, `DELETE FROM user_totp WHERE user_id = $1 AND enabled`, userID)
 		if err != nil {
 			return err
@@ -135,6 +199,9 @@ func (s *Store) ResetTwoFactor(ctx context.Context, userID uuid.UUID) error {
 			return ErrTwoFactorNotEnabled
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, userID); err != nil {
+			return err
+		}
+		if err := endTrust(ctx, tx, userID); err != nil {
 			return err
 		}
 		if s.emailJobs == nil {
@@ -170,32 +237,35 @@ func (TwoFactorResetMailArgs) InsertOpts() river.InsertOpts {
 
 type TwoFactorReminderWorker struct {
 	river.WorkerDefaults[TwoFactorReminderMailArgs]
-	pool     *pgxpool.Pool
-	mailer   Mailer
-	adminURL string
+	pool      *pgxpool.Pool
+	mailer    Mailer
+	adminURL  string
+	passkeyRP string
 }
 
 // NewTwoFactorReminderWorker sends reminders through mailer, with a link to
-// adminURL's account security page.
-func NewTwoFactorReminderWorker(pool *pgxpool.Pool, mailer Mailer, adminURL string) *TwoFactorReminderWorker {
-	return &TwoFactorReminderWorker{pool: pool, mailer: mailer, adminURL: strings.TrimRight(adminURL, "/")}
+// adminURL's account security page. passkeyRP is the relying party ID of the
+// server's passkeys, empty while they are off.
+func NewTwoFactorReminderWorker(pool *pgxpool.Pool, mailer Mailer, adminURL, passkeyRP string) *TwoFactorReminderWorker {
+	return &TwoFactorReminderWorker{pool: pool, mailer: mailer, adminURL: strings.TrimRight(adminURL, "/"), passkeyRP: passkeyRP}
 }
 
 func (w *TwoFactorReminderWorker) Work(ctx context.Context, job *river.Job[TwoFactorReminderMailArgs]) error {
 	var email string
 	var deadline *time.Time
+	var app bool
 	// Someone who set it up, or lost their account, since the job was queued has
 	// nothing to be reminded of.
-	err := w.pool.QueryRow(ctx, `SELECT u.email, `+twoFactorDeadline+`
+	err := w.pool.QueryRow(ctx, `SELECT u.email, `+twoFactorDeadline("$2")+`, `+appCounts("$2")+`
 		FROM users u LEFT JOIN two_factor_policy tp ON tp.id
-		WHERE u.id = $1 AND u.deactivated_at IS NULL AND NOT `+hasSecondStep, job.Args.UserID).Scan(&email, &deadline)
+		WHERE u.id = $1 AND u.deactivated_at IS NULL AND NOT `+hasSecondStep("$2"), job.Args.UserID, w.passkeyRP).Scan(&email, &deadline, &app)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return w.mailer.Send(ctx, twoFactorReminderMail(w.adminURL, email, deadline, time.Now()))
+	return w.mailer.Send(ctx, twoFactorReminderMail(w.adminURL, email, deadline, time.Now(), app))
 }
 
 type TwoFactorResetWorker struct {

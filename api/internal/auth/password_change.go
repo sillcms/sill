@@ -41,16 +41,19 @@ type rowQuerier interface {
 // passkeys, linked single sign-on identities, outstanding reset links and a
 // pending email change, whose link would move the account to another address. A
 // password change or reset runs it so someone who knew the old password keeps no
-// way back in. With the identity gone no provider manages the user's email, so
-// they may change it themselves.
+// way back in. It ends the trust of the user's browsers too. With the identity
+// gone no provider manages the user's email, so they may change it themselves.
 //
 // It locks the user's row first. Every path that issues one of these
 // credentials takes a share lock on that row (holdSignIns), so issuance and
 // revocation run one after the other: a revocation waits for an issuance in
 // flight and then deletes what it created, and an issuance that waited for a
 // revocation sees it.
-func revokeSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+func (s *Store) revokeSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+		return err
+	}
+	if err := keepDays(ctx, tx, s.passkeyRP(), userID); err != nil {
 		return err
 	}
 	for _, table := range []string{
@@ -67,6 +70,9 @@ func revokeSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 			return err
 		}
 	}
+	if err := endTrust(ctx, tx, userID); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, `UPDATE users SET email_managed_by = NULL WHERE id = $1 AND email_managed_by IS NOT NULL`, userID)
 	return err
 }
@@ -79,12 +85,13 @@ type Credential struct {
 }
 
 // holdSignIns must be the first statement of a transaction that issues a
-// credential for userID: an OAuth code or token, an API token, a passkey or an
-// email change. It takes a share lock on the user's row, which waits for a password change or
-// reset in flight (see revokeSignIns). Under READ COMMITTED the transaction's
-// later statements then see what that revocation deleted, including via. It
-// returns ErrInvalidToken when via no longer exists, so a session or token
-// revoked while its request ran cannot mint a replacement.
+// credential for userID: an OAuth code or token, an API token or an email change
+// (lockSetUp does the same for a second step). It takes a share lock on the user's
+// row, which waits for a password change or reset in flight (see revokeSignIns).
+// Under READ COMMITTED the transaction's later statements then see what that
+// revocation deleted, including via. It returns ErrInvalidToken when via no longer
+// exists, so a session or token revoked while its request ran cannot mint a
+// replacement.
 func holdSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID, via Credential) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
 		return err
@@ -172,7 +179,7 @@ func (s *Store) ChangePassword(ctx context.Context, userID, currentSessionID uui
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1 AND id <> $2`, userID, currentSessionID); err != nil {
 			return err
 		}
-		return revokeSignIns(ctx, tx, userID)
+		return s.revokeSignIns(ctx, tx, userID)
 	})
 }
 

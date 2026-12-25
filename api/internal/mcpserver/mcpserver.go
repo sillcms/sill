@@ -75,27 +75,31 @@ func NewHandler(d Deps) http.Handler {
 			Extra:      map[string]any{"user": u},
 		}, nil
 	}
-	return auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(streamable)
+	return auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(oneCall(streamable))
 }
 
 func newServer(d Deps) *mcp.Server {
-	server, _ := newMCPServer(d)
+	server, _, _ := newMCPServer(d)
 	return server
 }
 
-func newMCPServer(d Deps) (*mcp.Server, []toolMetadata) {
+func newMCPServer(d Deps) (*mcp.Server, []toolMetadata, []*mcp.Prompt) {
 	server := mcp.NewServer(&mcp.Implementation{Name: implementationName, Version: implementationVersion}, &mcp.ServerOptions{
 		Instructions: "Manage Sill content with the caller's admin API capabilities.",
 	})
 	tools := registerTools(server, d)
-	return server, tools
+	return server, tools, registerPrompts(server, tools)
 }
 
 func userFromRequest(req *mcp.CallToolRequest) (*cmsauth.User, error) {
-	if req.Extra == nil || req.Extra.TokenInfo == nil {
+	return userFromExtra(req.Extra)
+}
+
+func userFromExtra(extra *mcp.RequestExtra) (*cmsauth.User, error) {
+	if extra == nil || extra.TokenInfo == nil {
 		return nil, errors.New("internal error")
 	}
-	u, ok := req.Extra.TokenInfo.Extra["user"].(*cmsauth.User)
+	u, ok := extra.TokenInfo.Extra["user"].(*cmsauth.User)
 	if !ok || u == nil {
 		return nil, errors.New("internal error")
 	}

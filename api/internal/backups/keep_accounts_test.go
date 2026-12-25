@@ -412,12 +412,12 @@ func TestRestoreKeepsTheTwoStepDeadlines(t *testing.T) {
 	times := func(accounts ...uuid.UUID) []string {
 		t.Helper()
 		return db.texts(`SELECT 'rule ' || to_jsonb(p)::text FROM two_factor_policy p
-			UNION ALL SELECT 'role ' || to_jsonb(t)::text FROM (SELECT id, role, role_since, two_factor_reminded_at FROM users) t WHERE id = ANY($1)`, accounts)
+			UNION ALL SELECT 'role ' || to_jsonb(t)::text FROM (SELECT id, role, role_since, method_off_since, two_factor_reminded_at FROM users) t WHERE id = ANY($1)`, accounts)
 	}
 	db.exec(`UPDATE users SET role_since = now() - interval '300 days'`)
 	backupID := backUp(t, s, pool)
 	db.exec(`UPDATE two_factor_policy SET required_roles = '{editor}', grace_days = 14, required_since = '{"editor": "2026-03-01T12:00:00+00:00"}'`)
-	db.exec(`UPDATE users SET role_since = now() - interval '3 days', two_factor_reminded_at = now() - interval '1 hour' WHERE id = $1`, editor)
+	db.exec(`UPDATE users SET role_since = now() - interval '3 days', method_off_since = now() - interval '5 days', two_factor_reminded_at = now() - interval '1 hour' WHERE id = $1`, editor)
 	db.exec(`UPDATE users SET role = 'editor', role_since = now() - interval '2 days' WHERE id = $1`, promoted)
 	before := times(admin, editor)
 	restoreAs(t, s, pool, admin, backupID)
@@ -426,6 +426,33 @@ func TestRestoreKeepsTheTwoStepDeadlines(t *testing.T) {
 	}
 	if got := db.texts(`SELECT role || ' for ' || extract(day FROM now() - role_since) || ' days' FROM users WHERE id = $1`, promoted); !slices.Equal(got, []string{"author for 300 days"}) {
 		t.Errorf("an account that the restore put back a role = %v, want the role with its own time", got)
+	}
+}
+
+// The backup's own trusted browsers must not come back, and a browser trusted
+// since then asks for the second step again, like everyone who is signed out. The
+// rules for them stay those of the running site.
+func TestRestoreEndsTheTrustInEveryBrowser(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin, editor := db.user("administrator"), db.user("editor")
+	trust := func(user uuid.UUID) {
+		t.Helper()
+		db.exec(`INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at) VALUES ($1, $2, uuid_send($1), now() + interval '30 days')`, uuid.New(), user)
+	}
+	db.exec(`UPDATE two_factor_policy SET allow_trusted_browsers = true`)
+	trust(editor)
+	backupID := backUp(t, s, pool)
+	trust(admin)
+	db.exec(`UPDATE two_factor_policy SET allow_trusted_browsers = false, app_off_since = '2026-03-01T12:00:00Z'`)
+	rule := func() []string { return db.texts(`SELECT to_jsonb(p)::text FROM two_factor_policy p`) }
+	before := rule()
+	restoreAs(t, s, pool, admin, backupID)
+	if left := db.texts(`SELECT user_id::text FROM trusted_browsers`); len(left) != 0 {
+		t.Errorf("browsers of %v are trusted after the restore, want none", left)
+	}
+	if after := rule(); !slices.Equal(after, before) {
+		t.Errorf("rules after the restore = %v, want those just before it, %v", after, before)
 	}
 }
 

@@ -175,7 +175,7 @@ describe('a sent password leaves the mutation cache', () => {
     globalThis.fetch = Object.assign(
       async (_input: Parameters<typeof fetch>[0], init?: RequestInit) =>
         init?.method === 'POST'
-          ? Response.json({ data: { two_factor_required: true, setup_required: false } }, { status: 202 })
+          ? Response.json({ data: { two_factor_required: true, setup_required: false, method: 'totp', can_trust_browser: false } }, { status: 202 })
           : new Promise<Response>(() => {}),
       { preconnect: realFetch.preconnect },
     );

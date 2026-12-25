@@ -59,8 +59,13 @@ func inviteMail(adminURL, to, token, inviter string, role Role, note string, exp
 }
 
 // twoFactorReminderMail names the deadline of someone whose role needs a second
-// step; it is nil for anyone else.
-func twoFactorReminderMail(adminURL, to string, deadline *time.Time, now time.Time) Mail {
+// step; it is nil for anyone else. app tells whether an authenticator app counts
+// as one on this site.
+func twoFactorReminderMail(adminURL, to string, deadline *time.Time, now time.Time, app bool) Mail {
+	step := "Set up an authenticator app"
+	if !app {
+		step = "Add a passkey"
+	}
 	var due string
 	switch {
 	case deadline == nil:
@@ -70,7 +75,7 @@ func twoFactorReminderMail(adminURL, to string, deadline *time.Time, now time.Ti
 	default:
 		due = "Your role needs it, so your next sign-in asks you to set it up first."
 	}
-	return mailTo(to, mailtexts.TwoFactorReminder, mailtexts.Values{"deadline": due, "link": adminURL + "/account/security"})
+	return mailTo(to, mailtexts.TwoFactorReminder, mailtexts.Values{"deadline": due, "step": step, "link": adminURL + "/account/security"})
 }
 
 func twoFactorResetMail(adminURL, to string) Mail {

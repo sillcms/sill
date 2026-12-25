@@ -13,7 +13,7 @@ import (
 const LoginHistoryExportLimit = 10_000
 
 // LoginMethods are the steps a login history row can record.
-var LoginMethods = []string{"password", "totp", "recovery_code", "reauth_password", "reauth_totp", "passkey", "oidc"}
+var LoginMethods = []string{"password", "totp", "recovery_code", "reauth_password", "reauth_totp", "passkey", "oidc", "trusted_browser"}
 
 // LoginHistoryEntry is one recorded authentication attempt.
 type LoginHistoryEntry struct {

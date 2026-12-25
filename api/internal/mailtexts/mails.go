@@ -59,10 +59,11 @@ var (
 		Subject:     "Set up two-step verification",
 		Text: "An administrator asks you to set up two-step verification for your account. " +
 			"Your password alone is then no longer enough to sign in as you.\n\n{deadline}\n\n" +
-			"Set up an authenticator app on your account security page:\n\n{link}\n",
+			"{step} on your account security page:\n\n{link}\n",
 		Placeholders: []Placeholder{
 			{Name: "link", Description: "The address of the account security page", Sample: sampleAdmin + "/account/security", Required: true, Link: true},
 			{Name: "deadline", Description: "From when the person’s role needs it, in one or two sentences. Empty when it doesn’t", Sample: "Your role needs it from 15 January 2030 at 09:30 UTC. After that, signing in asks you to set it up first.", TextOnly: true},
+			{Name: "step", Description: "What to do: “Set up an authenticator app”, or “Add a passkey” where the app doesn’t count", Sample: "Set up an authenticator app", TextOnly: true},
 		},
 	})
 	TwoFactorReset = add(Mail{

@@ -252,7 +252,7 @@ func TestOIDCSignInKeepsTwoFactorAndLockout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
+	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, openTestSession(t, pool, u.ID, "verified"), currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
 		t.Fatal(err)
 	}
 	state, start := startOIDC(t, store, "/")
@@ -403,7 +403,7 @@ func TestOIDCIdentityRevokedWithPassword(t *testing.T) {
 		t.Fatalf("first sign-in: %v", err)
 	}
 	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
-		return revokeSignIns(t.Context(), tx, res.User.ID)
+		return store.revokeSignIns(t.Context(), tx, res.User.ID)
 	}); err != nil {
 		t.Fatal(err)
 	}

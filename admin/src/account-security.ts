@@ -1,12 +1,14 @@
 import { queryOptions } from '@tanstack/react-query';
 import qrcode from 'qrcode-generator';
 import type { components, paths } from '../../web/src/lib/api/admin-schema';
-import { ApiError, api, apiFile, errorText } from './api';
+import { ApiError, api, apiFile, errorText, type LoginResult, loginResult, type TwoFactorChallenge, type User } from './api';
 
 export type TwoFactorStatus = components['schemas']['TwoFactorStatus'];
 export type Passkey = components['schemas']['Passkey'];
 export type PasskeyCreationOptions = components['schemas']['PasskeyCreationOptions'];
+export type PasskeyAssertionOptions = components['schemas']['PasskeyAssertionOptions'];
 export type PasskeyCredential = components['schemas']['PasskeyCredential'];
+export type TrustedBrowser = components['schemas']['TrustedBrowser'];
 export type AdminSession = components['schemas']['AdminSession'];
 export type LoginHistoryEntry = components['schemas']['LoginHistoryEntry'];
 export type LoginHistoryPage = paths['/api/v1/admin/login-history']['get']['responses']['200']['content']['application/json'];
@@ -19,6 +21,7 @@ export const accountSecurityKeys = {
   all: ['account-security'] as const,
   twoFactor: () => [...accountSecurityKeys.all, 'two-factor'] as const,
   passkeys: () => [...accountSecurityKeys.all, 'passkeys'] as const,
+  trustedBrowsers: () => [...accountSecurityKeys.all, 'trusted-browsers'] as const,
 };
 
 export const twoFactorStatusQuery = queryOptions({
@@ -40,6 +43,19 @@ export const passkeysQuery = queryOptions({
   },
   staleTime: 30_000,
 });
+
+export const trustedBrowsersQuery = queryOptions({
+  queryKey: accountSecurityKeys.trustedBrowsers(),
+  queryFn: async ({ signal }) => (await api<{ data: TrustedBrowser[] }>('/security/trusted-browsers?limit=100', { signal })).data,
+});
+
+export function removeTrustedBrowser(id: string) {
+  return api<void>(`/security/trusted-browsers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function removeTrustedBrowsers() {
+  return api<void>('/security/trusted-browsers', { method: 'DELETE' });
+}
 
 export function verifyAuthenticatorEnrollment(code: string) {
   return api<void>('/security/two-factor/verify', {
@@ -74,6 +90,18 @@ export function finishPasskeyRegistration(name: string, credential: PasskeyCrede
     method: 'POST',
     body: JSON.stringify({ name, credential }),
   }).then((r) => r.data);
+}
+
+// A passkey signs in on its own. second_step makes the server refuse one that is
+// not of the person whose sign-in waits.
+export async function signInWithPasskey(keepSignedIn: boolean, trustBrowser: boolean): Promise<LoginResult> {
+  const { data: options } = await api<{ data: PasskeyAssertionOptions }>('/session/passkey/begin', { method: 'POST' });
+  const credential = await getPasskey(options);
+  const { data } = await api<{ data: User | TwoFactorChallenge }>('/session/passkey/finish', {
+    method: 'POST',
+    body: JSON.stringify({ ...credential, second_step: true, keep_signed_in: keepSignedIn, trust_browser: trustBrowser }),
+  });
+  return loginResult(data);
 }
 
 export function renamePasskey(id: string, name: string) {
@@ -162,6 +190,45 @@ export function creationOptionsFromJSON(options: PasskeyCreationOptions): Public
   return publicKey;
 }
 
+export function passkeysSupported(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof window !== 'undefined' &&
+    Boolean(navigator.credentials) &&
+    typeof window.PublicKeyCredential === 'function'
+  );
+}
+
+const userVerifications = ['required', 'preferred', 'discouraged'] as const;
+
+async function getPasskey({ publicKey }: PasskeyAssertionOptions): Promise<PasskeyCredential> {
+  if (!publicKey.challenge) throw new Error('The server sent incomplete passkey options.');
+  const userVerification = userVerifications.find((value) => value === publicKey.userVerification);
+  const credential = await navigator.credentials.get({
+    publicKey: {
+      challenge: base64urlToArrayBuffer(publicKey.challenge),
+      ...(publicKey.timeout !== undefined && { timeout: publicKey.timeout }),
+      ...(publicKey.rpId !== undefined && { rpId: publicKey.rpId }),
+      ...(userVerification && { userVerification }),
+    },
+  });
+  if (!(credential instanceof PublicKeyCredential) || !(credential.response instanceof AuthenticatorAssertionResponse)) {
+    throw new Error('The browser sent an unexpected passkey answer.');
+  }
+  const { authenticatorData, clientDataJSON, signature, userHandle } = credential.response;
+  return {
+    id: credential.id,
+    rawId: arrayBufferToBase64url(credential.rawId),
+    type: 'public-key',
+    response: {
+      authenticatorData: arrayBufferToBase64url(authenticatorData),
+      clientDataJSON: arrayBufferToBase64url(clientDataJSON),
+      signature: arrayBufferToBase64url(signature),
+      ...(userHandle && { userHandle: arrayBufferToBase64url(userHandle) }),
+    },
+  };
+}
+
 export async function createPasskey(options: PasskeyCreationOptions): Promise<PasskeyCredential> {
   const credential = await navigator.credentials.create({ publicKey: creationOptionsFromJSON(options) });
   if (!(credential instanceof PublicKeyCredential) || credential.type !== 'public-key') {
@@ -205,6 +272,8 @@ export function securityErrorText(err: unknown): string {
     const detail = String(err.problem.detail);
     if (err.status === 401 && detail === 'invalid password') return 'Wrong password';
     if (err.status === 401 && detail === 'invalid two-step verification code') return 'Wrong code';
+    if (err.status === 401 && detail === 'passkey verification failed') return 'That passkey did not work. Try again.';
+    if (err.status === 401 && detail === 'passkey challenge invalid, used or expired') return 'The passkey prompt took too long. Try again.';
     return errorText(err);
   }
   if (err instanceof DOMException) {
@@ -240,6 +309,7 @@ export const LOGIN_METHODS = {
   reauth_password: 'Password check',
   reauth_totp: 'Authenticator check',
   passkey: 'Passkey',
+  trusted_browser: 'Trusted browser',
   oidc: 'Single sign-on',
 } as const satisfies Record<LoginHistoryEntry['method'], string>;
 

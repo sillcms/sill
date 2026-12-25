@@ -29,7 +29,7 @@ describe('login', () => {
   });
 
   test('a 202 asks for the second step instead of treating the challenge as a user', async () => {
-    const challenge: TwoFactorChallenge = { two_factor_required: true, setup_required: false };
+    const challenge: TwoFactorChallenge = { two_factor_required: true, setup_required: false, method: 'totp', can_trust_browser: true };
     fakeFetch(202, { data: challenge });
     expect(await login('a@example.com', 'pw', false)).toEqual({ challenge });
   });
@@ -38,21 +38,21 @@ describe('login', () => {
 describe('completeTwoFactorLogin', () => {
   test('sends an authenticator code as code and a recovery code as recovery_code', async () => {
     const calls = fakeFetch(200, { data: { id: 'u1', email: 'a@example.com', name: 'A', role: 'admin' } });
-    await completeTwoFactorLogin('123456', false);
-    await completeTwoFactorLogin('abcdefghijkl', true);
+    await completeTwoFactorLogin('123456', false, true);
+    await completeTwoFactorLogin('abcdefghijkl', true, false);
     expect(calls.map((c) => [c.url, c.body])).toEqual([
-      ['/api/v1/admin/session/two-factor', { code: '123456' }],
-      ['/api/v1/admin/session/two-factor', { recovery_code: 'abcdefghijkl' }],
+      ['/api/v1/admin/session/two-factor', { code: '123456', trust_browser: true }],
+      ['/api/v1/admin/session/two-factor', { recovery_code: 'abcdefghijkl', trust_browser: false }],
     ]);
   });
 });
 
 describe('CodeSchema', () => {
   test('wants six characters for a code and twelve for a recovery code', () => {
-    expect(CodeSchema.safeParse({ code: ' 123456 ', recovery: false }).success).toBe(true);
-    expect(CodeSchema.safeParse({ code: '12345', recovery: false }).success).toBe(false);
-    expect(CodeSchema.safeParse({ code: '123456', recovery: true }).success).toBe(false);
-    expect(CodeSchema.safeParse({ code: 'abcdefghijkl', recovery: true }).success).toBe(true);
+    expect(CodeSchema.safeParse({ code: ' 123456 ', recovery: false, trustBrowser: false }).success).toBe(true);
+    expect(CodeSchema.safeParse({ code: '12345', recovery: false, trustBrowser: false }).success).toBe(false);
+    expect(CodeSchema.safeParse({ code: '123456', recovery: true, trustBrowser: false }).success).toBe(false);
+    expect(CodeSchema.safeParse({ code: 'abcdefghijkl', recovery: true, trustBrowser: false }).success).toBe(true);
   });
 });
 
@@ -74,14 +74,14 @@ describe('two-step mutations keep no secret in the mutation cache', () => {
     const client = new QueryClient();
     const observer = new MutationObserver(client, verifyMutation);
     const unsubscribe = observer.subscribe(() => {});
-    await observer.mutate({ code: 'abcdefghijkl', recovery: true });
+    await observer.mutate({ code: 'abcdefghijkl', recovery: true, trustBrowser: false });
     expect(cached(client)).toContain('abcdefghijkl');
     // What the screen does on success, before it navigates away.
     observer.reset();
     await tick();
     expect(cached(client)).not.toContain('abcdefghijkl');
 
-    await observer.mutate({ code: 'mnopqrstuvwx', recovery: true });
+    await observer.mutate({ code: 'mnopqrstuvwx', recovery: true, trustBrowser: false });
     unsubscribe();
     await tick();
     expect(client.getMutationCache().getAll()).toHaveLength(0);
@@ -110,20 +110,22 @@ describe('signInExpired', () => {
 
   test('a 401 for a missing or expired pending sign-in is expiry', async () => {
     fakeFetch(401, problem('unauthorized'));
-    expect(signInExpired(await completeTwoFactorLogin('123456', false).catch((e: unknown) => e))).toBe(true);
+    expect(signInExpired(await completeTwoFactorLogin('123456', false, false).catch((e: unknown) => e))).toBe(true);
     fakeFetch(401, problem('unauthorized'));
     expect(signInExpired(await startTwoFactorEnrollment('pw').catch((e: unknown) => e))).toBe(true);
   });
 
   test('a wrong code or password is not expiry', async () => {
     fakeFetch(401, problem('invalid two-step verification code'));
-    expect(signInExpired(await completeTwoFactorLogin('123456', false).catch((e: unknown) => e))).toBe(false);
+    expect(signInExpired(await completeTwoFactorLogin('123456', false, false).catch((e: unknown) => e))).toBe(false);
+    fakeFetch(401, problem('passkey challenge invalid, used or expired'));
+    expect(signInExpired(await completeTwoFactorLogin('123456', false, false).catch((e: unknown) => e))).toBe(false);
     fakeFetch(401, problem('invalid password'));
     expect(signInExpired(await startTwoFactorEnrollment('pw').catch((e: unknown) => e))).toBe(false);
   });
 
   test('other errors are not expiry', async () => {
     fakeFetch(429, { status: 429, detail: 'slow down', code: 'rate_limited' });
-    expect(signInExpired(await completeTwoFactorLogin('123456', false).catch((e: unknown) => e))).toBe(false);
+    expect(signInExpired(await completeTwoFactorLogin('123456', false, false).catch((e: unknown) => e))).toBe(false);
   });
 });

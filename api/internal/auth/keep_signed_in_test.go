@@ -99,7 +99,7 @@ func TestKeepSignedInLimits(t *testing.T) {
 			if got := sessionOpen(t, store, token); got != tt.open {
 				t.Errorf("session open = %v, want %v", got, tt.open)
 			}
-			if err := NewCleanupWorker(pool, 90*day).Work(t.Context(), nil); err != nil {
+			if err := NewCleanupWorker(pool, 90*day, "").Work(t.Context(), nil); err != nil {
 				t.Fatal(err)
 			}
 			hash := HashToken(token)
@@ -160,7 +160,7 @@ func TestKeepSignedInCarriesThroughTwoStep(t *testing.T) {
 	store := NewStore(pool)
 	configureTestTwoFactor(t, store)
 	u, enrollment := enrolledUser(t, pool, store, "keep@example.test", RoleEditor)
-	if _, err := store.PutTwoFactorPolicy(t.Context(), []Role{RoleEditor}, nil); err != nil {
+	if _, err := store.PutTwoFactorPolicy(t.Context(), TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}}); err != nil {
 		t.Fatal(err)
 	}
 	for i, tt := range []struct {
@@ -239,7 +239,7 @@ func TestRequiredTwoStepEndsTheKeptLimitWithoutIt(t *testing.T) {
 			t.Fatal("a kept session ended before the rule")
 		}
 	}
-	if _, err := store.PutTwoFactorPolicy(t.Context(), []Role{RoleEditor}, nil); err != nil {
+	if _, err := store.PutTwoFactorPolicy(t.Context(), TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}}); err != nil {
 		t.Fatal(err)
 	}
 	if sessionOpen(t, store, withoutToken) {
@@ -345,7 +345,7 @@ func TestEndedSessionStaysEndedWhenARuleLoosens(t *testing.T) {
 	}
 	twoStepFor := func(roles ...Role) func(*Store) error {
 		return func(s *Store) error {
-			_, err := s.PutTwoFactorPolicy(t.Context(), roles, nil)
+			_, err := s.PutTwoFactorPolicy(t.Context(), TwoFactorPolicyInput{RequiredRoles: roles})
 			return err
 		}
 	}
