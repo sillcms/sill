@@ -4,6 +4,8 @@ Connect Claude Code, Codex or another MCP client to the CMS content tools. The s
 
 The endpoint is private. Do not expose the admin API port on the public internet; the public front door does not serve `/mcp`. Use a token whose role has only the capabilities the agent needs.
 
+Send one call per request. A request with a list of calls, which only protocol version 2025-03-26 allows, gets `400`.
+
 ## Get a token
 
 Create a user with `sill user create` as shown in the [README](../../README.md), or create a token for an existing user with `POST /api/v1/admin/tokens`. The plaintext `cms_...` token is shown once.
@@ -64,7 +66,7 @@ Every tool applies the same capability check and entry ownership rule as its adm
 | `delete_entry` | `entries:delete_own` | Deletes an entry and its public pages |
 | `delete_redirect` | `redirects:manage` | Deletes a redirect rule |
 
-Read-only tools carry the MCP `ReadOnlyHint` annotation. `delete_entry` and `delete_redirect` carry `DestructiveHint`. Tool errors use the same safe messages as the admin API; internal errors are logged on the server and returned only as `internal error`. The server has nothing to announce to a client, so it offers no list-change subscriptions and refuses `subscriptions/listen`.
+Read-only tools carry the MCP `ReadOnlyHint` annotation. `delete_entry` and `delete_redirect` carry `DestructiveHint`. Tool errors use the same safe messages as the admin API; internal errors are logged on the server and returned only as `internal error`. The tool and prompt lists do not change while the server runs, so it offers no list-change subscriptions and refuses `subscriptions/listen`.
 
 ## Ready-made tasks
 

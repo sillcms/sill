@@ -73,7 +73,7 @@ func outputSchemaFor[Out any](name string) *jsonschema.Schema {
 	return schema
 }
 
-// requireEntryBody restores what a single-entry read guarantees: list_entries
+// requireEntryBody marks body required in a single-entry output. list_entries
 // is the only output whose Entry type can leave a body out.
 func requireEntryBody(schema *jsonschema.Schema) {
 	data := schema.Properties["data"]

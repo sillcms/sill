@@ -99,9 +99,9 @@ func (s *Store) StartImpersonation(ctx context.Context, admin *User, sessionID, 
 		}
 		var activeSession bool
 		err = tx.QueryRow(ctx, `SELECT true
-			FROM admin_sessions s CROSS JOIN session_policy p
-			WHERE s.id = $1 AND s.user_id = $2 AND s.second_factor_state = 'verified' AND`+s.activeSession()+`
-			FOR UPDATE OF s`, sessionID, admin.ID).Scan(&activeSession)
+			FROM admin_sessions s CROSS JOIN `+oneSessionPolicy+`
+			WHERE s.id = $1 AND s.user_id = $2 AND s.second_factor_state = 'verified' AND`+s.activeSession("$3")+`
+			FOR UPDATE OF s`, sessionID, admin.ID, s.passkeyRP()).Scan(&activeSession)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Impersonation{}, ErrInvalidToken
 		}

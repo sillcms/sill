@@ -31,7 +31,7 @@ const day = z.string().refine(isCalendarDate).optional().catch(undefined);
 const Search = z.object({
   page: z.number().int().positive().default(1).catch(1),
   result: z.enum(['signed_in', 'failed']).optional().catch(undefined),
-  method: z.enum(['password', 'totp', 'recovery_code', 'reauth_password', 'reauth_totp', 'passkey', 'oidc']).optional().catch(undefined),
+  method: z.enum(['password', 'totp', 'recovery_code', 'reauth_password', 'reauth_totp', 'passkey', 'trusted_browser', 'oidc']).optional().catch(undefined),
   from: day,
   to: day,
 });

@@ -87,7 +87,7 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 		setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
 		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
 		if result.SecondFactor != "" {
-			return c.Redirect().Status(fiber.StatusSeeOther).To(d.Auth.OIDCTwoFactorURL(result.ReturnTo))
+			return c.Redirect().Status(fiber.StatusSeeOther).To(d.Auth.OIDCTwoFactorURL(result.ReturnTo, result.SecondFactorMethod))
 		}
 		return c.Redirect().Status(fiber.StatusSeeOther).To(result.ReturnTo)
 	})

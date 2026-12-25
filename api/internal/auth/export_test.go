@@ -2,6 +2,6 @@ package auth
 
 var LockOAuthFamily = lockOAuthFamily
 
-var RevokeSignIns = revokeSignIns
+var RevokeSignIns = (&Store{}).revokeSignIns
 
 var HoldSignIns = holdSignIns

@@ -369,8 +369,8 @@ func CollectEntries(rows pgx.Rows, err error) ([]Entry, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) { return ScanEntry(row) })
 }
 
-// collectEntriesWithTextOmission reads rows selected with EntryCols, where
-// body and fields can be SQL NULL, and the trailing body_omitted column.
+// collectEntriesWithTextOmission reads rows selected with EntryCols and a
+// trailing body_omitted column. Body and fields can be SQL NULL.
 func collectEntriesWithTextOmission(rows pgx.Rows, err error) ([]Entry, error) {
 	if err != nil {
 		return nil, err

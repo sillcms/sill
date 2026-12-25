@@ -31,9 +31,9 @@ type DirectoryUser struct {
 	// TwoFactorUnreadable means no configured key opens the user's two-step
 	// verification secret, so their codes fail until it is reset.
 	TwoFactorUnreadable bool `json:"two_factor_unreadable"`
-	// HasSecondStep means they set up an authenticator app or a passkey. It is
-	// nil where the reader has no need to know that a password alone opens the
-	// account.
+	// HasSecondStep means they set up an authenticator app or a passkey that
+	// counts under the site's rules. It is nil where the reader has no need to
+	// know that a password alone opens the account.
 	HasSecondStep *bool `json:"has_second_step,omitempty"`
 }
 
@@ -82,17 +82,26 @@ func (f UserFilter) validate() (pattern string, err error) {
 	return pattern, nil
 }
 
-const directoryCols = `u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish, u.deactivated_at,
+// directoryCols and directoryWhere read directoryFrom and take Store.passkeyRP
+// as $1.
+var directoryCols = `u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish, u.deactivated_at,
 	GREATEST(
 		(SELECT max(s.last_seen_at) FROM admin_sessions s WHERE s.user_id = u.id),
 		(SELECT max(l.created_at) FROM login_history l WHERE l.user_id = u.id AND l.success)),
 	(SELECT t.secret_ciphertext FROM user_totp t WHERE t.user_id = u.id AND t.enabled),
-	` + hasSecondStep
+	` + hasSecondStep("$1")
 
-const directoryWhere = `($1 = '' OR u.name ILIKE $1 OR u.email ILIKE $1)
-	AND ($2 = '' OR u.role = $2)
-	AND ($3 = '' OR ($3 = 'active') = (u.deactivated_at IS NULL))
-	AND ($4 = '' OR NOT ` + hasSecondStep + `)`
+const directoryFrom = ` FROM users u LEFT JOIN ` + oneTwoFactorPolicy + ` ON tp.id`
+
+var directoryWhere = `($2 = '' OR u.name ILIKE $2 OR u.email ILIKE $2)
+	AND ($3 = '' OR u.role = $3)
+	AND ($4 = '' OR ($4 = 'active') = (u.deactivated_at IS NULL))
+	AND ($5 = '' OR NOT ` + hasSecondStep("$1") + `)`
+
+// directoryUser reads one user inside tx.
+func (s *Store) directoryUser(ctx context.Context, tx pgx.Tx, id uuid.UUID) (DirectoryUser, error) {
+	return s.scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+directoryFrom+` WHERE u.id = $2`, s.passkeyRP(), id))
+}
 
 func (s *Store) scanDirectoryUser(row pgx.Row) (DirectoryUser, error) {
 	var d DirectoryUser
@@ -117,12 +126,12 @@ func (s *Store) ListDirectory(ctx context.Context, f UserFilter) ([]DirectoryUse
 		return nil, 0, err
 	}
 	var total int64
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users u WHERE `+directoryWhere,
-		pattern, f.Role, f.Status, f.SecondStep).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*)`+directoryFrom+` WHERE `+directoryWhere,
+		s.passkeyRP(), pattern, f.Role, f.Status, f.SecondStep).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+directoryCols+` FROM users u WHERE `+directoryWhere+`
-		ORDER BY u.email LIMIT $5 OFFSET $6`, pattern, f.Role, f.Status, f.SecondStep, f.Limit, f.Offset)
+	rows, err := s.pool.Query(ctx, `SELECT `+directoryCols+directoryFrom+` WHERE `+directoryWhere+`
+		ORDER BY u.email LIMIT $6 OFFSET $7`, s.passkeyRP(), pattern, f.Role, f.Status, f.SecondStep, f.Limit, f.Offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -175,7 +184,7 @@ func (s *Store) UpdateUser(ctx context.Context, id uuid.UUID, in UserChange) (Di
 		if _, err := updateUserTx(ctx, tx, id, in); err != nil {
 			return DirectoryUser{}, err
 		}
-		return s.scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+		return s.directoryUser(ctx, tx, id)
 	})
 }
 
@@ -229,6 +238,9 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 	}
 	if in.Role != nil {
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, id); err != nil {
+			return User{}, err
+		}
+		if err := endTrust(ctx, tx, id); err != nil {
 			return User{}, err
 		}
 	}
@@ -319,10 +331,13 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 			WHERE id = $1`, id); err != nil {
 			return err
 		}
+		if err := endTrust(ctx, tx, id); err != nil {
+			return err
+		}
 		if err := work.stopTx(ctx, tx, was, nil); err != nil {
 			return err
 		}
-		u, err = s.scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+		u, err = s.directoryUser(ctx, tx, id)
 		return err
 	})
 	if err != nil {
@@ -396,7 +411,7 @@ func (s *Store) ReactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 			WHERE id = $1 AND deactivated_at IS NOT NULL`, id); err != nil {
 			return DirectoryUser{}, err
 		}
-		return s.scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+		return s.directoryUser(ctx, tx, id)
 	})
 }
 

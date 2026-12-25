@@ -75,12 +75,12 @@ func NewHandler(d Deps) http.Handler {
 			Extra:      map[string]any{"user": u},
 		}, nil
 	}
-	return auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(streamable)
+	return auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(oneCall(streamable))
 }
 
 // refuseSubscriptionsListen answers before the transport opens the stream the
-// protocol requires for a listen call. A valid call is of the protocol version
-// whose Mcp-Method header names the method, so no request body is read here.
+// protocol requires for a listen call. Protocol version 2026-07-28 requires
+// the Mcp-Method header on a valid call, so no request body is read here.
 func refuseSubscriptionsListen(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Mcp-Method") == "subscriptions/listen" {
@@ -99,8 +99,9 @@ func newServer(d Deps) *mcp.Server {
 func newMCPServer(d Deps) (*mcp.Server, []toolMetadata, []*mcp.Prompt) {
 	server := mcp.NewServer(&mcp.Implementation{Name: implementationName, Version: implementationVersion}, &mcp.ServerOptions{
 		Instructions: "Manage Sill content with the caller's admin API capabilities.",
-		// The capabilities are explicit so listChanged is off. Logging stays as
-		// the server already offered it; the MCP deprecation does not remove it yet.
+		// Empty tool and prompt capabilities keep their listChanged flags off,
+		// which the SDK otherwise infers as true. Logging is deprecated by MCP,
+		// but removing it would take a capability away from clients.
 		Capabilities: &mcp.ServerCapabilities{
 			Logging: &mcp.LoggingCapabilities{}, //nolint:staticcheck // see above
 			Tools:   &mcp.ToolCapabilities{},
