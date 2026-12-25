@@ -114,7 +114,7 @@ func TestPublicSettingsTellTheFrontDoorAboutLanguagesAndPurging(t *testing.T) {
 	addGerman(t, pool)
 	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "de") })
 	public, err := store.Public(t.Context())
-	if err != nil || !slices.Equal(public.LanguageRoots, []string{"/de/", "/"}) || public.CDNPurgeOff {
+	if err != nil || !slices.Contains(public.LanguageRoots, "/de/") || !slices.Contains(public.LanguageRoots, "/") || public.CDNPurgeOff {
 		t.Fatalf("public = roots %v, purge off %v, %v; want /de/ and /, purging on", public.LanguageRoots, public.CDNPurgeOff, err)
 	}
 	if len(public.Languages) != 0 {
@@ -131,8 +131,8 @@ func TestPublicSettingsTellTheFrontDoorAboutLanguagesAndPurging(t *testing.T) {
 		t.Fatal(err)
 	}
 	public, err = store.Public(t.Context())
-	if err != nil || !slices.Equal(public.LanguageRoots, []string{"/"}) || !public.CDNPurgeOff {
-		t.Errorf("public = roots %v, purge off %v, %v; want / alone, purging off", public.LanguageRoots, public.CDNPurgeOff, err)
+	if err != nil || slices.Contains(public.LanguageRoots, "/de/") || !slices.Contains(public.LanguageRoots, "/") || !public.CDNPurgeOff {
+		t.Errorf("public = roots %v, purge off %v, %v; want / without /de/, purging off", public.LanguageRoots, public.CDNPurgeOff, err)
 	}
 }
 

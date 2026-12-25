@@ -32,8 +32,8 @@ var livePages = []string{
 
 // publishedOrigin draws every page from the database as it is now, with the
 // tags web/src/lib/cache-tags.ts gives it: the entry "due" and its Markdown copy
-// at their own addresses, and lists of the active languages and the published
-// entries at all others.
+// at their own addresses, and at all others which of de and en are active and
+// which entries are published.
 func publishedOrigin(t *testing.T, pool *pgxpool.Pool, due, news uuid.UUID, down *atomic.Bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if down.Load() {
@@ -43,7 +43,7 @@ func publishedOrigin(t *testing.T, pool *pgxpool.Pool, due, news uuid.UUID, down
 		var state string
 		var published bool
 		if err := pool.QueryRow(r.Context(), `SELECT
-				(SELECT string_agg(code, ' ' ORDER BY code) FROM languages WHERE active) || ':' ||
+				(SELECT string_agg(code, ' ' ORDER BY code) FROM languages WHERE active AND code IN ('de', 'en')) || ':' ||
 					COALESCE((SELECT string_agg(slug, ' ' ORDER BY slug) FROM entries WHERE status = 'published'), ''),
 				EXISTS (SELECT 1 FROM entries WHERE id = $1 AND status = 'published')`, due).Scan(&state, &published); err != nil {
 			t.Error(err)
