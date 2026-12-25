@@ -58,13 +58,16 @@ export function countText({ entries, menus }: LinkCount): string {
 
 // Who links to an entry, without the entries in `leaving`, which go to the
 // trash with it. The API lists menus first, so a page that is cut short has
-// them all.
+// them all. Past the first page, one of `leaving` can't be told from another
+// entry, so with any of them only that page is counted and `checked` says how
+// much of the list it was.
 export function linkedFrom(page: ReferencePage, leaving: readonly string[] = []) {
   const shown = page.data.filter((r) => !leaving.includes(r.id));
   const menus = page.data.filter((r) => r.kind === 'menu').length;
-  const total = page.total - (page.data.length - shown.length);
+  const checked = leaving.length > 0 && page.total > page.data.length ? { rows: page.data.length, of: page.total } : undefined;
+  const total = checked ? shown.length : page.total - (page.data.length - shown.length);
   const hidden: LinkCount = { entries: page.restricted_entries, menus: page.restricted_menus };
-  return { shown, total, hidden, all: { entries: total - menus + hidden.entries, menus: menus + hidden.menus } };
+  return { shown, total, checked, hidden, all: { entries: total - menus + hidden.entries, menus: menus + hidden.menus } };
 }
 
 export type LinkedFrom = ReturnType<typeof linkedFrom>;

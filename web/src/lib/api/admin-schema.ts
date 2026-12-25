@@ -4593,7 +4593,7 @@ export interface components {
             block?: number;
             /** @description The address as saved; absent for a reference field */
             href?: string;
-            /** @description The link's text, at most 300 characters */
+            /** @description The link's text, at most 300 characters. One body keeps 256 KiB of link text; the links after that have none */
             text?: string;
             /**
              * @description The status of the entry the link leads to, or: deleted; not_public for an entry visitors cannot open and the caller may not either; no_entry for a site path without an entry, such as a list, a term archive, a file or nothing at all, and for the path of a deleted entry that the caller could not open; external for another site or a mailto address

@@ -10,6 +10,7 @@ import { contentModelQuery } from '../content-model';
 import { type EntryInput, entryKeys } from '../entries';
 import { profileFor } from '../test-capabilities';
 import { Route as NewEntryRoute } from '../routes/_app/entries/new';
+import { siteQuery } from '../nav';
 import { ContentLanguage } from '../shell/Shell';
 import { BUILT_IN_MODEL, EVENT_FIELDS, EVENT_MODEL, EVENT_TYPE, field } from '../test-content-model';
 import { toastManager } from '../toast';
@@ -65,6 +66,15 @@ async function mount(fields = EVENT_FIELDS, component?: () => ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
   client.setQueryData(sessionQuery.queryKey, profileFor('editor'));
+  client.setQueryData(siteQuery.queryKey, {
+    name: 'Site',
+    site_url: 'http://site.test',
+    timezone: 'UTC',
+    languages: [
+      { code: 'en', name: 'English', direction: 'ltr' },
+      { code: 'he', name: 'Hebrew', direction: 'rtl' },
+    ],
+  });
   const root = createRootRoute();
   const router = createRouter({
     routeTree: root.addChildren([
@@ -165,6 +175,23 @@ test('a new entry asks for every missing field at once, then opens in the editor
   await create();
   expect(posts).toEqual([{ type: 'event', lang: 'en', slug: 'winter-meetup', title: 'Winter meetup', body: [], seo: {}, fields: { venue: 'Barn', city: 'Haifa', level_note: 'x' } }]);
   expect(page.path()).toBe('/entries/new1');
+  await page.unmount();
+});
+
+test('the title and text fields take the direction of the chosen language, also after it changes', async () => {
+  let choose = (_lang: string) => {};
+  function Chosen() {
+    const [lang, setLang] = useState('he');
+    choose = setLang;
+    return <NewEntryForm type={EVENT_TYPE} fields={EVENT_FIELDS} lang={lang} />;
+  }
+  const page = await mount(EVENT_FIELDS, Chosen);
+  const attrs = (sel: string) => [q(sel).getAttribute('lang'), q(sel).getAttribute('dir')];
+  expect(attrs('input[name="title"]')).toEqual(['he', 'rtl']);
+  expect(attrs('#field-venue')).toEqual(['he', 'rtl']);
+  await act(async () => choose('en'));
+  expect(attrs('input[name="title"]')).toEqual(['en', 'ltr']);
+  expect(attrs('#field-venue')).toEqual(['en', 'ltr']);
   await page.unmount();
 });
 

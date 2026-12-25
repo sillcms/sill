@@ -44,10 +44,14 @@ const (
 	responseKept      = 4 << 10
 )
 
-// ManualQueue runs the test events and the deliveries someone sent again, so a
-// slow receiver of those takes no worker from the events of other endpoints. The
-// log's cleanup runs there too.
+// ManualQueue runs the deliveries someone sent again, so a slow receiver of
+// those takes no worker from the events of other endpoints. The log's cleanup
+// runs there too and goes first.
 const ManualQueue = "webhooks_manual"
+
+// TestQueue runs the test events. They are limited for each endpoint only, so
+// they have their own workers.
+const TestQueue = "webhooks_tests"
 
 // DeliverArgs carries the payload already rendered at enqueue time, so a
 // retry sends the same bytes and the entry may since have changed or gone.
@@ -65,12 +69,12 @@ type DeliverArgs struct {
 func (DeliverArgs) Kind() string { return "webhook_delivery" }
 
 // River's default retry policy backs off by attempt^4 seconds, so ten
-// attempts span roughly five hours. Someone waits for the result of a test, so
-// it gets one and goes before what is sent again.
+// attempts span roughly five hours. A test gets one, since someone waits for
+// its result.
 func (a DeliverArgs) InsertOpts() river.InsertOpts {
 	switch {
 	case a.Event == EventTest:
-		return river.InsertOpts{Queue: ManualQueue, MaxAttempts: 1}
+		return river.InsertOpts{Queue: TestQueue, MaxAttempts: 1}
 	case a.Resent:
 		return river.InsertOpts{Queue: ManualQueue, MaxAttempts: 10, Priority: 2}
 	}

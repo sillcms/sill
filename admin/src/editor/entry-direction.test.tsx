@@ -52,7 +52,7 @@ afterEach(async () => {
 });
 const wait = (ms: number) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
 
-async function mount(lang: string) {
+async function mount(lang: string, openSeo = false) {
   localStorage.clear();
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0]) => (String(input).includes('live-preview') ? Response.json({ detail: 'no preview' }, { status: 404 }) : Response.json({ data: [], total: 0 })),
@@ -72,7 +72,7 @@ async function mount(lang: string) {
     ],
   });
   const root = createRootRoute();
-  const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={{ ...entry, lang }} openSeo={false} onReload={() => {}} /> });
+  const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={{ ...entry, lang }} openSeo={openSeo} onReload={() => {}} /> });
   const router = createRouter({ routeTree: root.addChildren([page]), history: createMemoryHistory({ initialEntries: ['/'] }), origin: 'http://localhost' });
   await router.load();
   const mounted = createRoot(document.body.appendChild(document.createElement('div')));
@@ -120,6 +120,20 @@ test('addresses, the slug and the admin around the fields stay left to right', a
   expect(q('.sec-bar').getAttribute('dir')).toBe('rtl');
   expect(q('.ed').getAttribute('dir')).toBeNull();
   expect(q('.ed .toolbar').getAttribute('dir')).toBeNull();
+});
+
+test("the SEO title and description take the entry's direction, the addresses beside them do not", async () => {
+  await mount('he', true);
+  expect(attrs(q('#seo-title-input'))).toEqual(HE);
+  expect(attrs(q('#seo-description'))).toEqual(HE);
+  expect(q('#seo-canonical').closest('[dir="rtl"]')).toBeNull();
+  expect(q('#seo-og_image').closest('[dir="rtl"]')).toBeNull();
+});
+
+test("the columns of a Columns section run in the entry's direction, their labels in the admin's", async () => {
+  await mount('he');
+  expect(q('.sec-columns').getAttribute('dir')).toBe('rtl');
+  for (const column of document.querySelectorAll<HTMLElement>('.sec-columns > *')) expect(attrs(column)).toEqual(['en', 'ltr']);
 });
 
 test('a lifted section moves down with the left arrow when the entry reads right to left', async () => {
