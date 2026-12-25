@@ -21,7 +21,7 @@ func blocksOf(t testing.TB, body json.RawMessage) []mdBlock {
 	if err := json.Unmarshal(body, &stored); err != nil {
 		t.Fatal(err)
 	}
-	blocks, budget := make([]mdBlock, len(stored)), MaxBodyBytes
+	blocks, budget := make([]mdBlock, len(stored)), int64(MaxBodyBytes)
 	for i, raw := range stored {
 		blocks[i] = markdownBlock(raw, &budget)
 		if blocks[i].kind == mdRaw {
@@ -50,7 +50,7 @@ func readAsFile(markdown string) (mdBody, error) {
 
 // writeAlone writes body as the only entry of an export.
 func writeAlone(body json.RawMessage, limit int) (string, error) {
-	work := int64(mdMaxWork)
+	work := newMDWork(mdMaxWork)
 	return writeMarkdown(body, nil, limit, &work)
 }
 
@@ -433,7 +433,7 @@ func TestMarkdownStaysWithinBounds(t *testing.T) {
 			t.Logf("seed %d: %s took %v", seed, what, d)
 		}
 	}
-	refused := 0
+	refused, read := 0, 0
 	const seeds = 40
 	for seed := range uint64(seeds) {
 		rng := rand.New(rand.NewPCG(seed, 2))
@@ -448,18 +448,24 @@ func TestMarkdownStaysWithinBounds(t *testing.T) {
 			}
 			return b.String()
 		}
-		file := "[a]: /" + long + strings.Repeat("&a;", rng.IntN(20000)) + "\n[b]: /media/" + long + "\n[c]: /c '" + long + "'\n\n"
-		// Few of the large files are within the limits, so most are small.
-		for size := 1 << (10 + rng.IntN(10)); len(file) < size; {
-			file += text(1+rng.IntN(size)) + "\n\n"
+		defs := "[a]: /" + long + strings.Repeat("&a;", rng.IntN(20000)) + "\n[b]: /media/" + long + "\n[c]: /c '" + long + "'\n\n"
+		// Few of the large files are within the limits, so most are small. The
+		// size is that of the text: the definitions alone are larger than most.
+		body := ""
+		for size := 1 << (10 + rng.IntN(10)); len(body) < size; {
+			body += text(1+rng.IntN(size)) + "\n\n"
 		}
-		file = strings.ToValidUTF8(file[:min(len(file), MaxMarkdownFile)], "")
+		file := strings.ToValidUTF8((defs + body)[:min(len(defs)+len(body), MaxMarkdownFile)], "")
+		if len(file) <= len(defs) {
+			t.Errorf("seed %d: the file holds no text", seed)
+		}
 		took("reading", seed, func() {
 			body, err := readMarkdown([]byte(file), 1)
 			if err != nil {
 				refused++
 				return
 			}
+			read++
 			size := 0
 			for _, b := range body.blocks {
 				size += len(b.src) + len(b.alt)
@@ -516,7 +522,7 @@ func TestMarkdownStaysWithinBounds(t *testing.T) {
 	if refused == 0 || refused == seeds {
 		t.Errorf("%d of %d files were refused, want some of each", refused, seeds)
 	}
-	t.Logf("%d of %d files were refused", refused, seeds)
+	t.Logf("%d of %d files were refused, %d read", refused, seeds, read)
 }
 
 // linkedText is a stored text block with n pieces of text in links to one
@@ -564,7 +570,7 @@ func TestWriteMarkdownSharesWorkBetweenBlocks(t *testing.T) {
 	one := int64(mdMarkers([]byte("**a**")) * mdMarkerWork)
 	for name, more := range map[string]string{"paragraphs": "", "list items": `"listItem":"bullet","level":1,`} {
 		body := json.RawMessage("[" + strings.Join([]string{bold(more), bold(more), bold(more), p(span("b"))}, ",") + "]")
-		work := 2*one + one/2
+		work := newMDWork(2*one + one/2)
 		markdown, err := writeMarkdown(body, nil, math.MaxInt, &work)
 		if err != nil {
 			t.Fatal(err)
@@ -572,8 +578,8 @@ func TestWriteMarkdownSharesWorkBetweenBlocks(t *testing.T) {
 		if strings.Count(markdown, "**a**") != 2 || strings.Count(markdown, "<!-- sill:block") != 1 || !strings.HasSuffix(markdown, "\nb\n") {
 			t.Errorf("%s: wrote %q, want the third of four blocks as a comment", name, markdown)
 		}
-		if work != one/2 {
-			t.Errorf("%s: %d of the work is left, want %d", name, work, one/2)
+		if work.written != one/2 {
+			t.Errorf("%s: %d of the work is left, want %d", name, work.written, one/2)
 		}
 		// The next entry of the same zip gets only the rest.
 		if markdown, err = writeMarkdown(body, nil, math.MaxInt, &work); err != nil || strings.Contains(markdown, "**a**") {
@@ -704,4 +710,52 @@ func FuzzFrontMatter(f *testing.F) {
 			t.Fatalf("fields %s read back as %s from\n%s", fields, in.Fields, file)
 		}
 	})
+}
+
+// writeWithin writes body with this much work left for what is written and for
+// the tries that are not.
+func writeWithin(t *testing.T, body string, written, rejected int64) (markdown string, left mdWork) {
+	t.Helper()
+	left = mdWork{written, rejected}
+	markdown, err := writeMarkdown(json.RawMessage(body), nil, math.MaxInt, &left)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return markdown, left
+}
+
+func TestWriteMarkdownTakesOnlyTheWorkOfWhatItWrites(t *testing.T) {
+	// Bold beside a letter can only be written with tags, so the try with signs
+	// is rejected.
+	const tagged = `"children":[{"_type":"span","text":"a"},{"_type":"span","text":"(b)","marks":["strong"]}]}`
+	cost := func(markdown string) int64 { return int64(mdMarkers([]byte(markdown)) * mdMarkerWork) }
+	const item = `"listItem":"bullet","level":1,`
+	for _, tt := range []struct {
+		name, body, want string
+		cost             int64
+	}{
+		{"a paragraph written with tags", `[{"_type":"block",` + tagged + `]`, "a<strong>(b)</strong>\n", cost("a<strong>(b)</strong>")},
+		{"a list item written with tags", `[{"_type":"block",` + item + tagged + `]`, "- a<strong>(b)</strong>\n", cost("a<strong>(b)</strong>")},
+		// A list cannot start two levels deep, so the first item is a comment.
+		{"an item left out of its list", `[{"_type":"block","listItem":"bullet","level":2,"children":[{"text":"c","marks":["strong"]}]},{"_type":"block","children":[{"text":"d","marks":["em"]}]}]`,
+			"*d*\n", cost("*d*")},
+	} {
+		markdown, left := writeWithin(t, tt.body, tt.cost, mdMaxWork)
+		if !strings.HasSuffix(markdown, tt.want) || left.written != 0 || left.rejected >= mdMaxWork {
+			t.Errorf("%s: wrote %q with %d and %d left, want it to end in %q, none left to write and less for rejected tries", tt.name, markdown, left.written, left.rejected, tt.want)
+		}
+		// With no work left for rejected tries, they come out of what is written,
+		// which bounds the time an export takes.
+		if markdown, _ = writeWithin(t, tt.body, tt.cost, 0); !strings.Contains(markdown, "<!-- sill:block") || strings.HasSuffix(markdown, tt.want) {
+			t.Errorf("%s, no work for rejected tries: wrote %q, want a comment", tt.name, markdown)
+		}
+	}
+}
+
+func TestATextRefusedWhileItIsReadCountsAsARejectedTry(t *testing.T) {
+	work := newMDWork(mdMaxWork)
+	taken, ok := work.try("**a**\n\n<!-- sill:block [ -->\n", nil, 0, mdBlock{})
+	if ok || taken != 0 || work.written != mdMaxWork || work.rejected == mdMaxWork {
+		t.Errorf("try = %d, %v with %+v left, want a refusal that takes from rejected only", taken, ok, work)
+	}
 }
