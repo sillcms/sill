@@ -85,6 +85,9 @@ type LoginMetadata struct {
 	// the step that gives a second one reads it, and it is ignored while the site
 	// does not allow it.
 	TrustBrowser bool
+	// WaitingSession is the sign-in that a passkey finishes as the second step.
+	// Only CompletePasskeyLogin reads it.
+	WaitingSession uuid.UUID
 	// keepOffs is the policy's switch-off count when a single sign-on stored
 	// the choice. A later switch-off cancels it.
 	keepOffs *int64
@@ -359,6 +362,13 @@ func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, userID uuid.UU
 		return secondStep{state: "pending_enrollment", needs: SecondFactorEnrollment, method: setUp}, nil
 	}
 	return secondStep{state: "verified", by: by}, nil
+}
+
+// passkeyIsAskedFor reports whether a password sign-in of the user would wait for
+// a passkey that they have.
+func (s *Store) passkeyIsAskedFor(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (bool, error) {
+	step, err := s.secondFactorState(ctx, tx, userID, "password")
+	return step.needs == SecondFactorVerification && step.method == SecondStepPasskey, err
 }
 
 // oneSessionPolicy and oneTwoFactorPolicy are session_policy p and

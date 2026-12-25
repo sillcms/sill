@@ -277,8 +277,7 @@ func TestWhatEndsTrust(t *testing.T) {
 			_, err := s.store.CompleteTwoFactorLogin(s.Context(), waiting, currentCode(s.T, u.secret), false, LoginMetadata{})
 			return err
 		}, false},
-		{"removal from the command line", func(s trustSite, u person) error { return s.store.RemoveTwoFactor(s.Context(), u.ID) }, false},
-		{"reset by an administrator", func(s trustSite, u person) error { return s.store.ResetTwoFactor(s.Context(), u.ID) }, false},
+		{"two-step reset", func(s trustSite, u person) error { return s.store.ResetTwoFactor(s.Context(), u.ID) }, false},
 		{"removing a passkey", func(s trustSite, u person) error {
 			return s.store.DeletePasskey(s.Context(), u.ID, s.addPasskey(u.ID), u.session)
 		}, false},

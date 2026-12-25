@@ -66,7 +66,7 @@ The email argument is required. Treat the printed `reset_link` as secret materia
 
 ### `sill user reset-two-factor <email>`
 
-Removes a user's two-step verification, authenticator and recovery codes, so their password alone starts the next sign-in. It does not check whether the setup still works. Use it only for an administrator who cannot sign in and has no other administrator to reset them under **Users** in the admin, and confirm who is asking first.
+Removes a user's two-step verification: authenticator, recovery codes and passkeys. It ends their sessions, and their password alone starts the next sign-in. It does not check whether the setup still works. Use it only for an administrator who cannot sign in and has no other administrator to reset them under **Users** in the admin, and confirm who is asking first.
 
 ### `sill users list`
 

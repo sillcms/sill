@@ -91,7 +91,15 @@ It does so for everyone when an administrator turns this choice off or turns off
 
 On the **Users** page, open the menu of a person without a second step and choose **Send two-step reminder**. The email holds their date, if they have one, and a link to **Account security**. Each person can get one reminder in 24 hours. The server has to [send email](email.md).
 
+### What a new password does to passkeys
+
+A password reset or a password change removes a person's passkeys, unless their next sign-in asks for one: their role needs a second step, their days are over, and a passkey is the only second step they have. Then the passkeys stay, and the person signs in with the new password and a passkey. Until a passkey was used that way, it doesn't sign in alone. If the site stops asking for a second step before that, the person removes the passkey under **Account security** and adds it again.
+
+After a password change, look at the list under **Account security** and remove a passkey you don't know. Someone who knew the old password may have added it. If they did so before the person had a second step of their own, the next sign-in asks for a passkey that the person doesn't have, and an administrator [resets their two-step verification](#help-someone-who-lost-their-device).
+
 ### Help someone who lost their device
+
+A password reset doesn't help a person whose only second step is a passkey they lost.
 
 A person who still has a recovery code can sign in with it and set up a new device. Only setting up an authenticator app gives recovery codes, so someone with only a passkey has none. If they don't, another administrator can reset their two-step verification:
 
