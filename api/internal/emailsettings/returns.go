@@ -240,9 +240,9 @@ type CleanupWorker struct {
 }
 
 // NewCleanupWorker deletes the record of old mails, but of one that came back only
-// once Failures no longer lists it. It leaves the marks, and of each report the id
-// without the provider's words: TakeReport would take an old report that is sent
-// again for one about a newer mail.
+// once Failures no longer lists it. It leaves the marks. Of a report whose mail is
+// gone it keeps only the id, without which TakeReport would take an old report that
+// is sent again for one about a newer mail.
 func NewCleanupWorker(pool *pgxpool.Pool) *CleanupWorker { return &CleanupWorker{pool: pool} }
 
 func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) error {
@@ -250,9 +250,13 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) err
 		WHERE reason <> '' AND received_at <= now() - make_interval(secs => $1)`, returnedShown.Seconds()); err != nil {
 		return err
 	}
-	_, err := w.pool.Exec(ctx, `DELETE FROM sent_mails s WHERE s.sent_at < now() - make_interval(secs => $1)
+	if _, err := w.pool.Exec(ctx, `DELETE FROM sent_mails s WHERE s.sent_at < now() - make_interval(secs => $1)
 		AND NOT EXISTS (SELECT 1 FROM mail_reports r WHERE r.message_id = s.message_id AND r.received_at > now() - make_interval(secs => $2))`,
-		sentMailRetention.Seconds(), returnedShown.Seconds())
+		sentMailRetention.Seconds(), returnedShown.Seconds()); err != nil {
+		return err
+	}
+	_, err := w.pool.Exec(ctx, `UPDATE mail_reports SET kind = NULL, reason = '', received_at = NULL
+		WHERE message_id IS NULL AND received_at IS NOT NULL`)
 	return err
 }
 

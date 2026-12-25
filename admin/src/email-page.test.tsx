@@ -457,7 +457,7 @@ test('every marked address can be reached: page by page, or from a link to one',
   await page.unmount();
   document.body.innerHTML = '';
 
-  page = await mount('/integrations/email?view=failures&address=P7%40example.com');
+  page = await mount('/integrations/email?view=failures&address=P7%40example.com&page=2');
   await until(() => markOf('p7@example.com') !== undefined, 'the one address');
   expect(document.querySelectorAll('.email-mails li')).toHaveLength(1);
   await click(find('button', 'Take the mark off p7@example.com'));

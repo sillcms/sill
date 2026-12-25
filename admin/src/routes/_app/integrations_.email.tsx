@@ -45,7 +45,7 @@ function EmailPage() {
             <TabPanel value="mails">{mail === undefined ? <MailsPanel settings={settings.data} profile={profile} /> : <TextPanel key={mail} mail={mail} />}</TabPanel>
             <TabPanel value="failures">
               <FailuresPanel settings={settings.data} marksFirst={Boolean(address)}
-                marks={<MarksCard page={page} address={address} onPage={(next) => void navigate({ search: (prev) => ({ ...prev, page: next }) })} />} />
+                marks={<MarksCard page={address ? 1 : page} address={address} onPage={(next) => void navigate({ search: (prev) => ({ ...prev, page: next }) })} />} />
             </TabPanel>
           </Tabs>
         </>

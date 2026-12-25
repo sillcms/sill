@@ -14,13 +14,14 @@ CREATE INDEX IF NOT EXISTS sent_mails_recipient_idx ON sent_mails (lower(to_addr
 -- What a provider reported about a mail: it came back for good, or its recipient
 -- marked it as spam. id is the provider with its own id of the report. Each mail
 -- has at most one report of a kind, however often a provider sends it. The id
--- outlives the mail, so that an old report sent again is still known.
+-- outlives the mail, so that an old report sent again is still known. The cleanup
+-- then empties the rest, so kind and received_at can be NULL.
 CREATE TABLE IF NOT EXISTS mail_reports (
     id          text PRIMARY KEY,
     message_id  text REFERENCES sent_mails (message_id) ON DELETE SET NULL,
-    kind        text NOT NULL CHECK (kind IN ('returned', 'spam')),
+    kind        text CHECK (kind IN ('returned', 'spam')),
     reason      text NOT NULL,
-    received_at timestamptz NOT NULL DEFAULT now(),
+    received_at timestamptz DEFAULT now(),
     UNIQUE (message_id, kind)
 );
 

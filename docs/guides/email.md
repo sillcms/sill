@@ -322,10 +322,12 @@ Sill refuses a report that has no valid signature or was signed more than five m
 refuses every report, check the secret and the clock of the server.
 
 While a secret is set, Sill keeps the address, kind and time of every mail it sends for 30 days, without
-the subject or the text. It keeps a mail that came back at least until the mail leaves the list. Of a
-report, it keeps the provider's id for good, so that the same report sent again changes nothing. It
-ignores a report about any other mail, so other programs can use the same provider account. There is one exception: when Resend reports a mail of another program to someone whom
-Sill mailed too, Sill takes the report for its own latest mail to that person.
+the subject or the text. It keeps a mail that came back at least until the mail leaves the list. A
+report's reason is emptied a week after the report came. Once the record of the mail is gone too, Sill
+keeps only the report's id (the provider's name and its id for the report), for good, so that the same
+report sent again changes nothing. It
+ignores a report about any other mail, so other programs can use the same provider account. There is
+one exception: when Resend reports a mail of another program to someone whom Sill mailed too, Sill takes the report for its own latest mail to that person.
 
 ### Marked addresses
 
@@ -340,8 +342,9 @@ and next to the person under **Users**, with a link to the mark. A mark has no t
 - an administrator chooses **Take the mark off**. Do that once the mailbox works again. If a newer report
   has come in since you opened the page, Sill keeps the mark and shows the new reason;
 - the person confirms a new address. That also removes a mark that the new address had;
-- the person's account is deleted, unless another account has the address or is changing to it. The record
-  of the mails sent there still ends after 30 days, as above.
+- the person's account is deleted, unless another account has the address or an open request to change
+  to it. An expired request doesn't count. The record of the mails sent there still ends after 30 days,
+  as above.
 
 Mail that was held back because of a mark isn't sent afterwards. Drafts that wait are in the first daily
 list after the mark is gone. Your provider can have its own list of addresses that it doesn't send to.

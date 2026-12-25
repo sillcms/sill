@@ -295,6 +295,10 @@ func TestCleanupKeepsAReturnedMailForAWeekAndItsReportsID(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM sent_mails), (SELECT count(*) FROM mail_reports WHERE reason <> '')`).Scan(&mails, &words); err != nil || mails != 0 || words != 0 {
 		t.Errorf("after 8 days: %d mails and %d reasons are kept, %v, want none", mails, words, err)
 	}
+	var ids, more int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*), count(*) FILTER (WHERE kind IS NOT NULL OR received_at IS NOT NULL) FROM mail_reports`).Scan(&ids, &more); err != nil || ids != 1 || more != 0 {
+		t.Errorf("after 8 days: %d reports, %d of them with a kind or a time, %v, want the id alone", ids, more, err)
+	}
 	// The provider sends the old report again, and there is a newer mail by now.
 	send()
 	wantStored(t, pool, "an old report again")

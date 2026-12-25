@@ -333,6 +333,10 @@ func TestAMarkGoesAwayWithTheUser(t *testing.T) {
 			t.Fatalf("delete = %d %s", status, out)
 		}
 	}
+	// Somebody else's request that has expired keeps no mark.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO email_changes (user_id, new_email, expires_at) VALUES ($1, 'ana.new@example.com', now() - interval '1 day')`, testdb.User(t, pool, "editor")); err != nil {
+		t.Fatal(err)
+	}
 	remove(ana)
 	if got, want := marked(t, pool), []string{"other@example.com"}; !slices.Equal(got, want) {
 		t.Errorf("marks after the user was deleted = %v, want %v", got, want)
@@ -343,9 +347,9 @@ func TestAMarkGoesAwayWithTheUser(t *testing.T) {
 	mark(t, pool, "moving@example.com")
 	cem := testdb.User(t, pool, "editor")
 	for id, sql := range map[uuid.UUID]string{
-		bob: `WITH pending AS (INSERT INTO email_changes (user_id, new_email, expires_at) VALUES ($1, 'moving@example.com', now()))
+		bob: `WITH pending AS (INSERT INTO email_changes (user_id, new_email, expires_at) VALUES ($1, 'moving@example.com', now() + interval '1 day'))
 			UPDATE users SET email = 'ANA@example.com' WHERE id = $1`,
-		cem: `INSERT INTO email_changes (user_id, new_email, expires_at) VALUES ($1, 'Moving@example.com', now())`,
+		cem: `INSERT INTO email_changes (user_id, new_email, expires_at) VALUES ($1, 'Moving@example.com', now() + interval '1 day')`,
 	} {
 		if _, err := pool.Exec(t.Context(), sql, id); err != nil {
 			t.Fatal(err)
