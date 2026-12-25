@@ -193,6 +193,100 @@ func TestSignInAlertTakesInRunsForADay(t *testing.T) {
 	c.wantTold(2)
 }
 
+func TestOpenSignInAlertTakesInSlowAttempts(t *testing.T) {
+	c := newAlertCheck(t)
+	c.fail(5, 3*time.Hour)
+	c.fail(1, 2*time.Hour)
+	if got := c.open(1)[0]; got.FailedAttempts != 6 || time.Since(got.LastFailedAt) > 121*time.Minute {
+		t.Errorf("alert = %+v, want the sixth failure in it", got)
+	}
+	c.fail(4, 35*time.Minute)
+	c.wantTold(1)
+	c.check(c.record(time.Minute, true, "password"))
+	if got := c.open(1)[0]; got.FailedAttempts != 10 || got.SucceededAt == nil {
+		t.Errorf("alert = %+v, want 10 failures and the sign-in after them", got)
+	}
+	c.wantTold(2)
+	c.fail(4, 30*time.Second)
+	c.open(1)
+}
+
+func TestSignInAlertTakesInAnOlderRunCheckedLate(t *testing.T) {
+	c := newAlertCheck(t)
+	lone := c.record(5*time.Hour, false, "password")
+	before := c.record(4*time.Hour, true, "password")
+	var older []uuid.UUID
+	for range 5 {
+		older = append(older, c.record(2*time.Hour, false, "password"))
+	}
+	c.fail(5, time.Hour)
+	for _, id := range slices.Concat(older, []uuid.UUID{lone, before}) {
+		c.check(id)
+	}
+	if got := c.open(1)[0]; got.FailedAttempts != 10 || got.SucceededAt != nil {
+		t.Errorf("alert = %+v, want both runs' 10 failures and no sign-in", got)
+	}
+	c.wantTold(1)
+}
+
+// A sign-in in the middle of what became a run follows no run, also when its
+// check comes late or twice.
+func TestSignInBeforeTheRunWasCompleteIsNotInTheAlert(t *testing.T) {
+	c := newAlertCheck(t)
+	c.fail(4, 10*time.Minute)
+	early := c.record(9*time.Minute, true, "password")
+	c.check(early)
+	c.fail(1, 8*time.Minute)
+	c.check(early)
+	if got := c.open(1)[0]; got.SucceededAt != nil {
+		t.Errorf("alert = %+v, want no sign-in", got)
+	}
+	c.wantTold(1)
+}
+
+func TestSignInAlertOpensAtAStricterLockout(t *testing.T) {
+	c := newAlertCheck(t)
+	if _, err := c.pool.Exec(t.Context(), `UPDATE password_policy SET lockout_attempts = 3, lockout_minutes = 15`); err != nil {
+		t.Fatal(err)
+	}
+	c.fail(2, time.Minute)
+	c.open(0)
+	c.fail(1, time.Minute)
+	if got := c.open(1)[0].FailedAttempts; got != 3 {
+		t.Errorf("failed attempts = %d, want 3", got)
+	}
+}
+
+// The owner may be signed in elsewhere while someone else guesses, and a
+// password they type to confirm a change must not pass for that person's way in.
+func TestConfirmingAChangeIsNoSignInForTheAlert(t *testing.T) {
+	c := newAlertCheck(t)
+	c.store.SetSignInAlertJobs(testdb.Jobs(t, c.pool))
+	hash, err := hashPassword("correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.pool.Exec(t.Context(), `UPDATE users SET password_hash = $2 WHERE id = $1`, c.user, hash); err != nil {
+		t.Fatal(err)
+	}
+	c.fail(5, time.Minute)
+	if ok, err := c.store.VerifyPassword(t.Context(), c.user, "correct horse battery", LoginMetadata{}); err != nil || !ok {
+		t.Fatalf("confirm with the password = %v, %v", ok, err)
+	}
+	if queued := testdb.QueuedArgs[SignInAlertArgs](t, c.pool, SignInAlertArgs{}.Kind()); len(queued) != 0 {
+		t.Errorf("a correct password inside a session queued %d checks, want 0", len(queued))
+	}
+	c.check(c.record(30*time.Second, true, "reauth_password"))
+	c.check(c.record(30*time.Second, true, "reauth_totp"))
+	if got := c.open(1)[0]; got.SucceededAt != nil {
+		t.Errorf("alert = %+v, want no sign-in", got)
+	}
+	c.check(c.record(time.Second, true, "password"))
+	if got := c.open(1)[0]; got.SucceededAt == nil {
+		t.Errorf("alert = %+v, want the sign-in that followed", got)
+	}
+}
+
 func TestSignInAlertChecksAtOnceOrOutOfOrder(t *testing.T) {
 	c := newAlertCheck(t)
 	var ids []uuid.UUID

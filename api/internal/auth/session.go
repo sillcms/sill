@@ -348,23 +348,26 @@ func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof 
 	if err != nil {
 		return time.Time{}, err
 	}
-	if err := deleteExpiredSessions(ctx, tx, userID); err != nil {
-		return time.Time{}, err
-	}
 	id, err := db.NewID()
 	if err != nil {
 		return time.Time{}, err
 	}
+	// The share lock on the policy, taken before any session row as in
+	// PutSessionPolicy, makes a sign-in and the switch being turned off run one
+	// after the other, so no kept session slips in behind the switch.
 	var expiresAt time.Time
 	err = tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state, method, keep_signed_in)
 		SELECT $1, $2, $3,
 			CASE WHEN $6 = 'verified' THEN now() + make_interval(secs => CASE WHEN $9 AND p.allow_keep_signed_in THEN GREATEST(p.absolute_seconds, $10) ELSE p.absolute_seconds END)
 				ELSE now() + make_interval(secs => $7) END,
 			$4, $5, $6, $8, $9 AND p.allow_keep_signed_in
-		FROM session_policy p
+		FROM session_policy p FOR SHARE
 		RETURNING expires_at`, id, userID, tokenHash[:], meta.IPAddress, meta.UserAgent, state,
 		secondFactorPendingLifetime.Seconds(), method, meta.KeepSignedIn, KeepSignedInLifetime.Seconds()).Scan(&expiresAt)
-	return expiresAt, err
+	if err != nil {
+		return time.Time{}, err
+	}
+	return expiresAt, deleteExpiredSessions(ctx, tx, userID)
 }
 
 func (s *Store) recordLogin(ctx context.Context, userID *uuid.UUID, email string, success bool, method string, meta LoginMetadata) error {
@@ -747,20 +750,30 @@ func validateSessionPolicy(idleSeconds, absoluteSeconds int) error {
 }
 
 // PutSessionPolicy replaces the idle and absolute lifetimes. A nil
-// allowKeepSignedIn leaves that switch as it is.
+// allowKeepSignedIn leaves that switch as it is. While the switch is off, every
+// earlier choice to be kept is forgotten, so turning it on again reopens nothing.
 func (s *Store) PutSessionPolicy(ctx context.Context, idleSeconds, absoluteSeconds int, allowKeepSignedIn *bool) (SessionPolicy, error) {
 	if err := validateSessionPolicy(idleSeconds, absoluteSeconds); err != nil {
 		return SessionPolicy{}, err
 	}
-	var p SessionPolicy
-	err := s.pool.QueryRow(ctx, `INSERT INTO session_policy AS p (id, idle_seconds, absolute_seconds, allow_keep_signed_in)
-		VALUES (true, $1, $2, COALESCE($3, true))
-		ON CONFLICT (id) DO UPDATE SET idle_seconds = EXCLUDED.idle_seconds,
-			absolute_seconds = EXCLUDED.absolute_seconds,
-			allow_keep_signed_in = COALESCE($3, p.allow_keep_signed_in), updated_at = now()
-		RETURNING idle_seconds, absolute_seconds, allow_keep_signed_in, updated_at`, idleSeconds, absoluteSeconds, allowKeepSignedIn).
-		Scan(&p.IdleTimeoutSeconds, &p.AbsoluteLifetimeSeconds, &p.AllowKeepSignedIn, &p.UpdatedAt)
-	return p, err
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (SessionPolicy, error) {
+		var p SessionPolicy
+		err := tx.QueryRow(ctx, `INSERT INTO session_policy AS p (id, idle_seconds, absolute_seconds, allow_keep_signed_in)
+			VALUES (true, $1, $2, COALESCE($3, true))
+			ON CONFLICT (id) DO UPDATE SET idle_seconds = EXCLUDED.idle_seconds,
+				absolute_seconds = EXCLUDED.absolute_seconds,
+				allow_keep_signed_in = COALESCE($3, p.allow_keep_signed_in), updated_at = now()
+			RETURNING idle_seconds, absolute_seconds, allow_keep_signed_in, updated_at`, idleSeconds, absoluteSeconds, allowKeepSignedIn).
+			Scan(&p.IdleTimeoutSeconds, &p.AbsoluteLifetimeSeconds, &p.AllowKeepSignedIn, &p.UpdatedAt)
+		if err != nil || p.AllowKeepSignedIn {
+			return p, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE admin_sessions SET keep_signed_in = false WHERE keep_signed_in`); err != nil {
+			return SessionPolicy{}, err
+		}
+		_, err = tx.Exec(ctx, `UPDATE oidc_sign_in_states SET keep_signed_in = false WHERE keep_signed_in`)
+		return p, err
+	})
 }
 
 // CreateResetToken issues a one-time password reset token for the user and

@@ -12,7 +12,7 @@ import (
 	"gocms/api/internal/testdb"
 )
 
-func TestSignInAlertHasOneNotificationAndOneEmail(t *testing.T) {
+func TestSignInAlertTellsOfTheRunAndOfTheSignIn(t *testing.T) {
 	pool := testdb.Open(t)
 	jobs := &recordingJobs{}
 	s := NewStore(pool, "https://admin.example.test")
@@ -37,6 +37,7 @@ func TestSignInAlertHasOneNotificationAndOneEmail(t *testing.T) {
 
 	alert := auth.SignInAlert{ID: uuid.New(), FailedAttempts: 5, FirstFailedAt: time.Now(), LastFailedAt: time.Now()}
 	tell(alert)
+	tell(alert)
 	first := list()
 	if len(first.Items) != 1 || first.Items[0].Event != EventSignInAlert || first.Items[0].Link != "/account/login-history" ||
 		first.Items[0].Title != "5 failed sign-ins on your account" {
@@ -49,14 +50,15 @@ func TestSignInAlertHasOneNotificationAndOneEmail(t *testing.T) {
 	now := time.Now()
 	alert.SucceededAt = &now
 	tell(alert)
+	tell(alert)
 	second := list()
-	if len(second.Items) != 1 || second.UnreadCount != 1 || second.Items[0].ID != first.Items[0].ID {
-		t.Fatalf("after the sign-in: %+v, want the same notification, unread", second)
+	if len(second.Items) != 2 || second.UnreadCount != 1 {
+		t.Fatalf("after the sign-in: %+v, want a second notification, unread", second)
 	}
 	if !strings.HasPrefix(second.Items[0].Title, "Someone signed in to your account after 5") {
 		t.Errorf("title = %q, want the sign-in named", second.Items[0].Title)
 	}
-	if got := len(outboxIDs(jobs)); got != 1 {
-		t.Errorf("queued %d emails, want 1", got)
+	if got := len(outboxIDs(jobs)); got != 2 {
+		t.Errorf("queued %d emails, want one for the run and one for the sign-in", got)
 	}
 }

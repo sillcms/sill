@@ -120,17 +120,21 @@ func loginHistoryCSV(history []auth.LoginHistoryEntry) ([]byte, error) {
 		if e.Success {
 			result = "signed_in"
 		}
-		rows = append(rows, []string{
-			e.CreatedAt.UTC().Format(time.RFC3339), result, e.Method, e.Device, csvText(e.IPAddress), csvText(e.UserAgent),
-		})
+		row := []string{e.CreatedAt.UTC().Format(time.RFC3339), result, e.Method, e.Device, e.IPAddress, e.UserAgent}
+		for i, cell := range row {
+			row[i] = csvText(cell)
+		}
+		rows = append(rows, row)
 	}
 	err := w.WriteAll(rows)
 	return buf.Bytes(), err
 }
 
-// csvFormula finds where a cell would start with a formula. Some regions split
-// a CSV on semicolons, so the text after one can open a cell too.
-var csvFormula = regexp.MustCompile(`(^|[;\t\r\n])(\s*[=+\-@])`)
+// csvFormula finds where a cell could start with a formula. A program that
+// splits on semicolons or tabs does not see the quotes around a cell as such, so
+// each separator and line break inside one can start a cell too. It drops quotes
+// and may drop spaces that come before the formula.
+var csvFormula = regexp.MustCompile(`((?:^|[,;\t\r\n])[\s"]*)([=+\-@])`)
 
 // csvText keeps a spreadsheet from running client text as a formula. Anyone can
 // put one in the User-Agent of a failed sign-in and wait for the owner's export.

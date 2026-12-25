@@ -104,7 +104,9 @@ func TestLoginHistoryExport(t *testing.T) {
 	formula := `=HYPERLINK("http://example.test","open")`
 	// A spreadsheet set to semicolons starts a new cell after each one.
 	afterSemicolon := `Mozilla/5.0; =1+1`
-	for _, agent := range []string{afterSemicolon, formula} {
+	// It takes the quote as the start of that cell and drops it.
+	behindQuote := `Mozilla/5.0 (X;"=1+1;x)`
+	for _, agent := range []string{behindQuote, afterSemicolon, formula} {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/session", strings.NewReader(`{"email":"me@example.test","password":"nope"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set(auth.CSRFHeader, "1")
@@ -126,14 +128,17 @@ func TestLoginHistoryExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 3 || !slices.Equal(rows[0], []string{"time", "result", "method", "device", "ip_address", "user_agent"}) {
-		t.Fatalf("export rows = %q, want the header and my two failures", rows)
+	if len(rows) != 4 || !slices.Equal(rows[0], []string{"time", "result", "method", "device", "ip_address", "user_agent"}) {
+		t.Fatalf("export rows = %q, want the header and my three failures", rows)
 	}
 	if got := rows[1]; got[1] != "failed" || got[2] != "password" || got[5] != "'"+formula {
 		t.Errorf("row = %q, want the user agent kept as text", got)
 	}
-	if got := rows[2][5]; got != "Mozilla/5.0;' =1+1" {
+	if got := rows[2][5]; got != "Mozilla/5.0; '=1+1" {
 		t.Errorf("user agent = %q, want the part after the semicolon kept as text", got)
+	}
+	if got := rows[3][5]; got != `Mozilla/5.0 (X;"'=1+1;x)` {
+		t.Errorf("user agent = %q, want the part after the quote kept as text", got)
 	}
 
 	if _, err := pool.Exec(t.Context(), `INSERT INTO login_history (id, user_id, email, success, created_at)
@@ -404,6 +409,38 @@ func keepSignedInOverHTTP(t *testing.T, chosen time.Duration, prepare func(*test
 			wantIn(t, "single sign-on "+tt.query, c.Expires, tt.want)
 		}
 	})
+}
+
+// A link on another site, or in a mail, must not choose for the person who
+// follows it.
+func TestSingleSignOnLinkCannotKeepSomeoneSignedIn(t *testing.T) {
+	app, p := oidcApp(t)
+	for site, want := range map[string]time.Duration{
+		"same-origin": 90 * 24 * time.Hour,
+		"same-site":   24 * time.Hour,
+		"cross-site":  24 * time.Hour,
+		"none":        24 * time.Hour,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/session/oidc/start?keep_signed_in=true", nil)
+		req.Header.Set("Sec-Fetch-Site", site)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authURL := resp.Header.Get("Location")
+		started, err := url.Parse(authURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Issue(authURL, "code-"+site, nil)
+		resp = oidcGet(t, app, "/api/v1/admin/session/oidc/callback?code=code-"+site+"&state="+url.QueryEscape(started.Query().Get("state")),
+			&http.Cookie{Name: auth.OIDCBindingCookieName, Value: responseCookie(resp, auth.OIDCBindingCookieName).Value})
+		c := responseCookie(resp, auth.SessionCookieName)
+		if c == nil {
+			t.Fatalf("%s: callback = %d %s, want a session", site, resp.StatusCode, resp.Header.Get("Location"))
+		}
+		wantIn(t, "a sign-in started "+site, c.Expires, want)
+	}
 }
 
 func wantIn(t *testing.T, what string, got time.Time, want time.Duration) {

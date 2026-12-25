@@ -6,9 +6,9 @@ import (
 	"gocms/api/internal/testdb"
 )
 
-// TestMigration148KeepsAStricterSessionPolicy runs the migration over policies
-// stored before it, then again over the opposite choice, which must stay.
-func TestMigration148KeepsAStricterSessionPolicy(t *testing.T) {
+// TestMigration148AllowsKeepingOnTheDefaultTimesOnly runs the migration over
+// policies stored before it, then again over the opposite choice, which must stay.
+func TestMigration148AllowsKeepingOnTheDefaultTimesOnly(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	exec := func(sql string, args ...any) {
@@ -31,7 +31,9 @@ func TestMigration148KeepsAStricterSessionPolicy(t *testing.T) {
 		want           bool
 	}{
 		{"never changed", 7200, 86400, true},
-		{"longer", 14400, 172800, true},
+		{"longer", 28800, 259200, false},
+		{"longer when idle", 14400, 86400, false},
+		{"longer in all", 7200, 172800, false},
 		{"stricter when idle", 3600, 86400, false},
 		{"stricter in all", 7200, 43200, false},
 		{"stricter when idle, longer in all", 3600, 2592000, false},

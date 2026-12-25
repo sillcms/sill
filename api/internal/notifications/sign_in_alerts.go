@@ -7,13 +7,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"gocms/api/internal/adminevents"
 	"gocms/api/internal/auth"
 )
 
-// NotifySignInAlert is an auth.SignInAlertNotifier. An alert has one
-// notification: when a sign-in succeeds after its run was already reported,
-// that notification is rewritten and unread again.
+// NotifySignInAlert is an auth.SignInAlertNotifier. A sign-in that succeeds
+// after the run gets its own notification, and so its own email: whoever just
+// signed in can clear the one in the admin.
 func (s *Store) NotifySignInAlert(ctx context.Context, tx pgx.Tx, userID uuid.UUID, alert auth.SignInAlert) error {
 	n := New{
 		Event:     EventSignInAlert,
@@ -25,14 +24,8 @@ func (s *Store) NotifySignInAlert(ctx context.Context, tx pgx.Tx, userID uuid.UU
 	if alert.SucceededAt != nil {
 		n.Title = fmt.Sprintf("Someone signed in to your account after %d failed tries", alert.FailedAttempts)
 		n.Body = "If it was not you, change your password now. That signs out every other device."
+		n.DedupeKey += ":signed-in"
 	}
-	created, err := s.Notify(ctx, tx, userID, n)
-	if err != nil || created {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE notifications SET title = $3, body = $4, read_at = NULL, created_at = now()
-		WHERE user_id = $1 AND dedupe_key = $2`, userID, n.DedupeKey, n.Title, n.Body); err != nil {
-		return fmt.Errorf("update sign-in alert notification: %w", err)
-	}
-	return adminevents.Publish(ctx, tx, adminevents.Event{Type: adminevents.TypeNotification, UserID: &userID})
+	_, err := s.Notify(ctx, tx, userID, n)
+	return err
 }

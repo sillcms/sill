@@ -6,10 +6,10 @@ ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS method text NOT NULL DEFAULT
     CHECK (method IN ('', 'password', 'totp', 'recovery_code', 'passkey', 'oidc'));
 ALTER TABLE oidc_sign_in_states ADD COLUMN IF NOT EXISTS keep_signed_in boolean NOT NULL DEFAULT false;
 
--- A stored policy stricter than the default starts with the switch off, so the
--- upgrade alone lets nobody stay signed in for longer than it allows.
+-- The switch starts on only where the session times are still the defaults. An
+-- administrator who chose other times, shorter or longer, turns it on themselves.
 ALTER TABLE session_policy ADD COLUMN IF NOT EXISTS allow_keep_signed_in boolean;
-UPDATE session_policy SET allow_keep_signed_in = (idle_seconds >= 7200 AND absolute_seconds >= 86400)
+UPDATE session_policy SET allow_keep_signed_in = (idle_seconds = 7200 AND absolute_seconds = 86400)
     WHERE allow_keep_signed_in IS NULL;
 ALTER TABLE session_policy
     ALTER COLUMN allow_keep_signed_in SET DEFAULT true,

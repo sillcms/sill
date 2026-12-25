@@ -310,6 +310,120 @@ func TestTurningOffKeepSignedInEndsTheKeptLimit(t *testing.T) {
 	endsIn("a session that asked while the switch was off", late.SessionToken, 2*time.Hour)
 }
 
+func TestTurningKeepSignedInOnAgainReopensNothing(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	u := userWithTestPassword(t, pool, store, "keep@example.test", RoleEditor)
+	with, enrollment := enrolledUser(t, pool, store, "with@example.test", RoleEditor)
+	idle := signInForTest(t, store, u, kept).SessionToken
+	ageSession(t, pool, idle, 2*day, 2*day)
+	halfway := signInForTest(t, store, with, kept).SessionToken
+	turnOffAndOnAgain(t, store)
+	if sessionOpen(t, store, idle) {
+		t.Error("a kept session that ended with the switch is open again")
+	}
+	res, err := store.CompleteTwoFactorLogin(t.Context(), halfway, enrollment.RecoveryCodes[0], true, LoginMetadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAbout(t, "a sign-in that was between its steps", res.ExpiresAt, day)
+	wantAbout(t, "a sign-in that asks now", signInForTest(t, store, u, kept).ExpiresAt, 90*day)
+}
+
+func setKeepSignedIn(t *testing.T, store *Store, on bool) {
+	t.Helper()
+	if _, err := store.PutSessionPolicy(t.Context(), DefaultSessionIdleSeconds, DefaultSessionAbsoluteSeconds, &on); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func turnOffAndOnAgain(t *testing.T, store *Store) {
+	t.Helper()
+	setKeepSignedIn(t, store, false)
+	setKeepSignedIn(t, store, true)
+}
+
+// The person can be at the provider for minutes, long enough for the switch to
+// change before the callback.
+func TestSingleSignOnForgetsAChoiceTheSwitchDidNotAllow(t *testing.T) {
+	p := oidctest.New(t)
+	store, _ := oidcTestStore(t, p, OIDCPolicy{DefaultRole: RoleAuthor})
+	for _, tt := range []struct {
+		name      string
+		allowed   bool
+		meanwhile func(*testing.T, *Store)
+	}{
+		{"started while off", false, func(t *testing.T, s *Store) { setKeepSignedIn(t, s, true) }},
+		{"turned off and on again since", true, turnOffAndOnAgain},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setKeepSignedIn(t, store, tt.allowed)
+			start, err := store.StartOIDCSignIn(t.Context(), "/", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.meanwhile(t, store)
+			p.Issue(start.URL, tt.name, nil)
+			res, err := store.FinishOIDCSignIn(t.Context(), stateOf(t, start), start.Binding, tt.name, LoginMetadata{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantAbout(t, "the single sign-on session", res.ExpiresAt, day)
+		})
+	}
+}
+
+// A sign-in that read the policy just before the switch is turned off must not
+// leave a kept session behind for when it is turned on again.
+func TestKeptSignInRacingTheSwitch(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	u := userWithTestPassword(t, pool, store, "keep@example.test", RoleEditor)
+	turnOff, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = turnOff.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := turnOff.Exec(t.Context(), `UPDATE session_policy SET allow_keep_signed_in = false`); err != nil {
+		t.Fatal(err)
+	}
+	signedIn := make(chan error, 1)
+	go func() {
+		_, err := store.Login(t.Context(), u.Email, keepTestPassword, kept)
+		signedIn <- err
+	}()
+	untilLocked(t, pool, signedIn)
+	if err := turnOff.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-signedIn; err != nil {
+		t.Fatal(err)
+	}
+	var remembered int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM admin_sessions WHERE keep_signed_in`).Scan(&remembered); err != nil {
+		t.Fatal(err)
+	}
+	if remembered != 0 {
+		t.Error("the sign-in stored the choice after the switch was turned off")
+	}
+}
+
+// untilLocked waits until a query waits for a lock, or until done has a result.
+func untilLocked(t *testing.T, pool *pgxpool.Pool, done <-chan error) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); len(done) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+	}
+}
+
 func TestKeptSessionsEndLikeAnyOther(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -377,16 +491,7 @@ func TestKeptSignInRacingAPasswordChange(t *testing.T) {
 		_, err := store.Login(t.Context(), u.Email, keepTestPassword, kept)
 		signedIn <- err
 	}()
-	for deadline := time.Now().Add(5 * time.Second); len(signedIn) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		var waiting bool
-		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			break
-		}
-	}
+	untilLocked(t, pool, signedIn)
 	if err := change.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}

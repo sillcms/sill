@@ -16,17 +16,18 @@ import (
 
 const (
 	// signInAlertFailures failed sign-ins on one account within
-	// signInAlertWindow are a suspicious run.
+	// signInAlertWindow are a suspicious run. So are fewer when they reach a
+	// stricter lockout, which records none of the attempts it then refuses.
 	signInAlertFailures = 5
 	signInAlertWindow   = 15 * time.Minute
 	// signInAlertMerge is how long an alert nobody answered takes in further
-	// runs. Without it anyone who knows an email address could have its owner
-	// notified and mailed every quarter of an hour.
+	// attempts, however far apart. Without it anyone who knows an email address
+	// could have its owner notified and mailed every quarter of an hour.
 	signInAlertMerge = 24 * time.Hour
 )
 
 // SignInAlert is a run of failed sign-ins on an account that its owner has not
-// said was theirs. SucceededAt is set when a sign-in worked right after the run.
+// said was theirs. SucceededAt is set when a sign-in worked after the run.
 type SignInAlert struct {
 	ID             uuid.UUID  `json:"id"`
 	FailedAttempts int64      `json:"failed_attempts"`
@@ -35,10 +36,11 @@ type SignInAlert struct {
 	SucceededAt    *time.Time `json:"succeeded_at"`
 }
 
-// signInFailure matches a failed sign-in step in login_history h. A wrong
-// password typed to confirm a change is made from inside a session, so it is
-// no attempt to get in.
-const signInFailure = `NOT h.success AND h.method NOT IN ('reauth_password', 'reauth_totp')`
+// signInStep matches a sign-in step in login_history h. A password typed to
+// confirm a change is given from inside a session, so it is no attempt to get in.
+const signInStep = `h.method NOT IN ('reauth_password', 'reauth_totp')`
+
+const signInFailure = `NOT h.success AND ` + signInStep
 
 const signInAlertCols = `a.id, (SELECT count(*) FROM login_history h WHERE h.user_id = a.user_id AND ` + signInFailure + `
 		AND h.created_at BETWEEN a.first_failed_at AND a.last_failed_at),
@@ -127,7 +129,7 @@ func (w *SignInAlertWorker) Work(ctx context.Context, job *river.Job[SignInAlert
 		var userID *uuid.UUID
 		var success, step bool
 		var at time.Time
-		err := tx.QueryRow(ctx, `SELECT h.user_id, h.success, h.success OR `+signInFailure+`, h.created_at
+		err := tx.QueryRow(ctx, `SELECT h.user_id, h.success, `+signInStep+`, h.created_at
 			FROM login_history h WHERE h.id = $1`, job.Args.LoginID).Scan(&userID, &success, &step, &at)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && (userID == nil || !step) {
 			return nil
@@ -144,32 +146,41 @@ func (w *SignInAlertWorker) Work(ctx context.Context, job *river.Job[SignInAlert
 
 func (w *SignInAlertWorker) check(ctx context.Context, tx pgx.Tx, userID uuid.UUID, success bool, at time.Time) error {
 	// A dismissal or a sign-in that already closed an alert ends the run before it.
-	var failures int
+	var failures, needed int
 	var first, last *time.Time
-	if err := tx.QueryRow(ctx, `SELECT count(*), min(h.created_at), max(h.created_at) FROM login_history h
+	if err := tx.QueryRow(ctx, `SELECT count(*), min(h.created_at), max(h.created_at),
+			LEAST($4, (SELECT NULLIF(p.lockout_attempts, 0) FROM password_policy p WHERE p.id))
+		FROM login_history h
 		WHERE h.user_id = $1 AND `+signInFailure+`
 			AND h.created_at <= $2 AND h.created_at > $2 - make_interval(secs => $3)
 			AND h.created_at > COALESCE((SELECT max(GREATEST(a.dismissed_at, a.succeeded_at))
 				FROM sign_in_alerts a WHERE a.user_id = $1), '-infinity')`,
-		userID, at, signInAlertWindow.Seconds()).Scan(&failures, &first, &last); err != nil {
+		userID, at, signInAlertWindow.Seconds(), signInAlertFailures).Scan(&failures, &first, &last, &needed); err != nil {
 		return fmt.Errorf("count failed sign-ins: %w", err)
 	}
-	if failures < signInAlertFailures {
-		return nil
-	}
+	run := failures >= needed
 	var succeededAt *time.Time
 	if success {
 		succeededAt = &at
 	}
+	// An open alert takes in every attempt after its run, and a whole run from
+	// before it, whose jobs came late. Anything else before it is not part of it.
 	alert, err := scanSignInAlert(tx.QueryRow(ctx, `UPDATE sign_in_alerts a
-		SET last_failed_at = GREATEST(a.last_failed_at, $3), succeeded_at = $4
+		SET first_failed_at = CASE WHEN $3 THEN LEAST(a.first_failed_at, $4) ELSE a.first_failed_at END,
+			last_failed_at = GREATEST(a.last_failed_at, (SELECT max(h.created_at) FROM login_history h
+				WHERE h.user_id = $1 AND `+signInFailure+` AND h.created_at <= $2)),
+			succeeded_at = $5
 		WHERE a.id = (SELECT o.id FROM sign_in_alerts o
-			WHERE o.user_id = $1 AND o.dismissed_at IS NULL AND o.succeeded_at IS NULL
-				AND o.created_at > $2::timestamptz - make_interval(secs => $5)
-			ORDER BY o.created_at DESC LIMIT 1)
-		RETURNING `+signInAlertCols, userID, at, *last, succeededAt, signInAlertMerge.Seconds()))
+				WHERE o.user_id = $1 AND o.dismissed_at IS NULL AND o.succeeded_at IS NULL
+					AND o.created_at > $2::timestamptz - make_interval(secs => $6)
+				ORDER BY o.created_at DESC LIMIT 1)
+			AND ($3 OR $7 <= (SELECT count(*) FROM login_history h
+				WHERE h.user_id = $1 AND `+signInFailure+` AND h.created_at BETWEEN a.first_failed_at AND $2))
+		RETURNING `+signInAlertCols, userID, at, run, first, succeededAt, signInAlertMerge.Seconds(), needed))
 	switch {
 	case err == nil && !success:
+		return nil
+	case errors.Is(err, pgx.ErrNoRows) && !run:
 		return nil
 	case errors.Is(err, pgx.ErrNoRows):
 		id, err := db.NewID()

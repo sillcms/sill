@@ -368,12 +368,14 @@ func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, kee
 		return OIDCStart{}, err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM oidc_sign_in_states WHERE expires_at <= now()`); err != nil {
+		// The policy row is locked before any state row, as in PutSessionPolicy.
+		if _, err := tx.Exec(ctx, `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at, invite_id, keep_signed_in)
+			SELECT $1, $2, $3, $4, now() + make_interval(secs => $5), $6, $7 AND p.allow_keep_signed_in
+			FROM session_policy p FOR SHARE`,
+			stateHash[:], bindingHash[:], sealed, target, OIDCStateLifetime.Seconds(), inviteID, keepSignedIn); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at, invite_id, keep_signed_in)
-			VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6, $7)`,
-			stateHash[:], bindingHash[:], sealed, target, OIDCStateLifetime.Seconds(), inviteID, keepSignedIn)
+		_, err := tx.Exec(ctx, `DELETE FROM oidc_sign_in_states WHERE expires_at <= now()`)
 		return err
 	})
 	if err != nil {

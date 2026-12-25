@@ -14136,7 +14136,7 @@
             "name": "keep_signed_in",
             "in": "query",
             "required": false,
-            "description": "true keeps the person signed in, as on POST /api/v1/admin/session. Any other value, and a sign-in that accepts an invite, starts an ordinary session.",
+            "description": "true keeps the person signed in, as on POST /api/v1/admin/session. Any other value, a sign-in that accepts an invite, and a navigation whose Sec-Fetch-Site is not same-origin start an ordinary session.",
             "schema": {
               "type": "boolean",
               "default": false
@@ -15675,7 +15675,7 @@
       "get": {
         "operationId": "listSignInAlerts",
         "summary": "List the signed-in user's open sign-in alerts, newest first",
-        "description": "An alert opens after five failed sign-ins on the account within 15 minutes, and records a sign-in that succeeds right after them. Later attempts join the open alert for 24 hours instead of opening another. The alert also arrives once as a notification.",
+        "description": "An alert opens after five failed sign-ins on the account within 15 minutes, or after as many as the password policy's lockout_attempts when that is lower. Later attempts join the open alert for 24 hours instead of opening another, and a sign-in that succeeds completes it. The alert also arrives as a notification, and a sign-in that succeeds as a second one.",
         "tags": [
           "session"
         ],
@@ -23594,7 +23594,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When a sign-in succeeded right after the failures; null when none did"
+            "description": "When a sign-in succeeded after the failures; null when none did"
           }
         }
       },
@@ -24260,7 +24260,7 @@
           },
           "allow_keep_signed_in": {
             "type": "boolean",
-            "description": "Whether a sign-in may ask for keep_signed_in, which lasts 30 days without activity and 90 days at most even when the lifetimes above are shorter. While false, sessions kept before follow the lifetimes too."
+            "description": "Whether a sign-in may ask for keep_signed_in, which lasts 30 days without activity and 90 days at most even when the lifetimes above are shorter. While false, sessions kept before follow the lifetimes too, also after it is true again."
           },
           "updated_at": {
             "type": "string",
@@ -24289,7 +24289,7 @@
           },
           "allow_keep_signed_in": {
             "type": "boolean",
-            "description": "Whether a sign-in may ask for keep_signed_in. Left out, it stays as it is."
+            "description": "Whether a sign-in may ask for keep_signed_in. Left out, it stays as it is, so shorter lifetimes alone do not end a kept session."
           }
         },
         "description": "idle_timeout_seconds must not exceed absolute_lifetime_seconds"

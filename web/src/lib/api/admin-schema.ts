@@ -4215,7 +4215,7 @@ export interface paths {
         };
         /**
          * List the signed-in user's open sign-in alerts, newest first
-         * @description An alert opens after five failed sign-ins on the account within 15 minutes, and records a sign-in that succeeds right after them. Later attempts join the open alert for 24 hours instead of opening another. The alert also arrives once as a notification.
+         * @description An alert opens after five failed sign-ins on the account within 15 minutes, or after as many as the password policy's lockout_attempts when that is lower. Later attempts join the open alert for 24 hours instead of opening another, and a sign-in that succeeds completes it. The alert also arrives as a notification, and a sign-in that succeeds as a second one.
          */
         get: operations["listSignInAlerts"];
         put?: never;
@@ -6842,7 +6842,7 @@ export interface components {
             last_failed_at: string;
             /**
              * Format: date-time
-             * @description When a sign-in succeeded right after the failures; null when none did
+             * @description When a sign-in succeeded after the failures; null when none did
              */
             succeeded_at: string | null;
         };
@@ -7114,7 +7114,7 @@ export interface components {
             idle_timeout_seconds: number;
             /** @description Maximum session lifetime in seconds from sign-in */
             absolute_lifetime_seconds: number;
-            /** @description Whether a sign-in may ask for keep_signed_in, which lasts 30 days without activity and 90 days at most even when the lifetimes above are shorter. While false, sessions kept before follow the lifetimes too. */
+            /** @description Whether a sign-in may ask for keep_signed_in, which lasts 30 days without activity and 90 days at most even when the lifetimes above are shorter. While false, sessions kept before follow the lifetimes too, also after it is true again. */
             allow_keep_signed_in: boolean;
             /** Format: date-time */
             updated_at: string;
@@ -7125,7 +7125,7 @@ export interface components {
             idle_timeout_seconds: number;
             /** @description Maximum session lifetime in seconds from sign-in */
             absolute_lifetime_seconds: number;
-            /** @description Whether a sign-in may ask for keep_signed_in. Left out, it stays as it is. */
+            /** @description Whether a sign-in may ask for keep_signed_in. Left out, it stays as it is, so shorter lifetimes alone do not end a kept session. */
             allow_keep_signed_in?: boolean;
         };
         SignInOptions: {
@@ -15520,7 +15520,7 @@ export interface operations {
             query?: {
                 /** @description Where to go after signing in: a path starting with / (not //, no backslash), resolved against ADMIN_URL, or an absolute http(s) URL on ADMIN_URL's origin or OIDC_RETURN_ORIGINS. Defaults to /. */
                 redirect?: string;
-                /** @description true keeps the person signed in, as on POST /api/v1/admin/session. Any other value, and a sign-in that accepts an invite, starts an ordinary session. */
+                /** @description true keeps the person signed in, as on POST /api/v1/admin/session. Any other value, a sign-in that accepts an invite, and a navigation whose Sec-Fetch-Site is not same-origin start an ordinary session. */
                 keep_signed_in?: boolean;
             };
             header?: never;
