@@ -158,7 +158,7 @@ test("the site's own origin matches however SITE_URL writes it", () => {
 });
 
 test("Markdown links to a phone number", () => {
-  const body = [{ _type: "block", style: "normal", children: [{ _type: "span", text: "Call", marks: ["phone"] }], markDefs: [{ _key: "phone", _type: "link", href: "tel:+15550100" }] }];
+  const body: PTBlock[] = [{ _type: "block", _key: "b", style: "normal", children: [{ _type: "span", text: "Call", marks: ["phone"] }], markDefs: [{ _key: "phone", _type: "link", href: "tel:+15550100" }] }];
   expect(portableTextMarkdown(body)).toBe("[Call](tel:+15550100)\n");
 });
 
