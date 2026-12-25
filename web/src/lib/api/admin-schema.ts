@@ -2483,7 +2483,7 @@ export interface paths {
         };
         /**
          * Mail that was not delivered
-         * @description Mails whose last attempt failed, and mails that another server returned later, newest first. A mail leaves the list a week after its last attempt or its return. For a failed mail the reason is a fixed text with at most the mail server's reply code, and address is null. For a returned mail the reason is what the mail provider gave, at most 300 characters without links, and address is the recipient. Needs settings:manage (administrators).
+         * @description Mails whose last attempt failed, and mails that another server returned later, newest first. A mail leaves the list a week after its last attempt or its return. For a failed mail the reason is a fixed text with at most the mail server's reply code, and address is null. For a returned mail the reason is what the mail provider gave, at most 300 characters without links, and address is the recipient. For a token without users:manage, a returned mail has a null address and an empty reason. Needs settings:manage (administrators).
          */
         get: operations["listEmailFailures"];
         put?: never;
@@ -2503,7 +2503,7 @@ export interface paths {
         };
         /**
          * Addresses that get no notification mail
-         * @description Addresses that returned a mail for good or whose owner marked a mail as spam, as a mail provider reported it, newest first. Notifications are not sent to them; password resets, invitations and other mail about access still are. Needs settings:manage (administrators).
+         * @description Addresses that returned a mail for good or whose owner marked a mail as spam, as a mail provider reported it, newest first. Notifications are not sent to them; password resets, invitations and other mail about access still are. For a token without users:manage, address is null and reason empty, and the address filter answers 403. Needs settings:manage (administrators).
          */
         get: operations["listEmailMarks"];
         put?: never;
@@ -2526,7 +2526,7 @@ export interface paths {
         post?: never;
         /**
          * Take the mark off an address
-         * @description Notifications go to the address again. A later report marks it again. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         * @description Notifications go to the address again. A later report marks it again, with another id, so removing a mark that a newer report has replaced answers 404. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
          */
         delete: operations["removeEmailMark"];
         options?: never;
@@ -5335,14 +5335,14 @@ export interface components {
         EmailMark: {
             /** Format: uuid */
             id: string;
-            /** @description In lower case */
-            address: string;
+            /** @description In lower case; null for a token without users:manage */
+            address: string | null;
             /**
              * @description returned: a mail came back for good. spam: the owner of the address marked a mail as spam
              * @enum {string}
              */
             kind: "returned" | "spam";
-            /** @description What the provider gave as the reason, as plain text; empty when it gave none */
+            /** @description What the provider gave as the reason, as plain text; empty when it gave none, and for a token without users:manage */
             reason: string;
             /** Format: date-time */
             marked_at: string;
@@ -5370,7 +5370,7 @@ export interface components {
             retrying: boolean;
             /** @description Whether another server returned the mail after the mail server took it */
             returned: boolean;
-            /** @description Recipient of a returned mail; null for the others */
+            /** @description Recipient of a returned mail; null for the others, and for a token without users:manage */
             address: string | null;
         };
         Integration: {
@@ -13548,6 +13548,8 @@ export interface operations {
     listEmailMarks: {
         parameters: {
             query?: {
+                /** @description Only the mark of this address, in upper or lower case. Needs users:manage as well */
+                address?: string;
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];

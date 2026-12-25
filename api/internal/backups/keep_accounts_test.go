@@ -355,6 +355,7 @@ func TestRestoreKeepsReturnedMailAndMarks(t *testing.T) {
 	admin := db.user("administrator")
 	add("removed@example.com")
 	backupID := backUp(t, s, pool)
+	db.exec(`DELETE FROM mail_reports`)
 	db.exec(`DELETE FROM sent_mails`)
 	db.exec(`DELETE FROM marked_addresses`)
 	add("added@example.com")

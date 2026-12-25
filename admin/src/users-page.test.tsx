@@ -142,13 +142,14 @@ function person(id: string, name: string, unreadable: boolean, secondStep = unre
   };
 }
 
-test('People says whose address gets no notifications, and links to the marks', async () => {
+test('People says whose address gets no notifications, and links to its mark', async () => {
   const marked = await renderUsers('/users?tab=people&page=1', 0, 0, undefined, [
-    { ...person('u2', 'Bea', false), email_mark: 'returned' }, { ...person('u3', 'Cem', false), email_mark: 'spam' }, person('u4', 'Dia', false),
+    { ...person('u2', 'Bea', false), email: 'bea@example.com', email_mark: 'returned' }, { ...person('u3', 'Cem', false), email_mark: 'spam' }, person('u4', 'Dia', false),
   ]);
   expect(marked).toContain('Mail came back');
   expect(marked).toContain('Marked mail as spam');
-  expect(marked.split('href="/integrations/email?view=failures"').length).toBe(3);
+  expect(marked).toContain('href="/integrations/email?view=failures&amp;address=bea%40example.com"');
+  expect(marked.split('href="/integrations/email?view=failures').length).toBe(3);
 });
 
 test('People marks who needs a two-step reset, and gives your own row a menu only then', async () => {

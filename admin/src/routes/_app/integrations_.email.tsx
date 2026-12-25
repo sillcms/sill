@@ -4,6 +4,7 @@ import { sessionQuery } from '../../api';
 import { can } from '../../capabilities';
 import { DRIVER_STATE, EmailSearch, type EmailSettings, emailSettingsQuery, type EmailView } from '../../email';
 import { FailuresPanel, MailsPanel } from '../../email-mails';
+import { MarksCard } from '../../email-returns';
 import { DomainCard, SenderForm } from '../../email-sender';
 import { TextPanel } from '../../email-text';
 import { formatDateTime } from '../../format';
@@ -22,7 +23,7 @@ const TABS: Array<{ value: EmailView; label: string }> = [
 
 function EmailPage() {
   const { data: profile } = useSuspenseQuery(sessionQuery);
-  const { view, mail } = Route.useSearch();
+  const { view, mail, page = 1, address } = Route.useSearch();
   const navigate = Route.useNavigate();
   const allowed = can(profile, 'settings:manage');
   const settings = useQuery({ ...emailSettingsQuery, enabled: allowed });
@@ -42,7 +43,10 @@ function EmailPage() {
               <div className="email-panel"><SenderForm settings={settings.data} /><DomainCard settings={settings.data} /></div>
             </TabPanel>
             <TabPanel value="mails">{mail === undefined ? <MailsPanel settings={settings.data} profile={profile} /> : <TextPanel key={mail} mail={mail} />}</TabPanel>
-            <TabPanel value="failures"><FailuresPanel settings={settings.data} /></TabPanel>
+            <TabPanel value="failures">
+              <FailuresPanel settings={settings.data} marksFirst={Boolean(address)}
+                marks={<MarksCard page={page} address={address} onPage={(next) => void navigate({ search: (prev) => ({ ...prev, page: next }) })} />} />
+            </TabPanel>
           </Tabs>
         </>
       )}

@@ -91,6 +91,15 @@ func TestMailReportsAreTakenOnlyWithASignature(t *testing.T) {
 			t.Fatalf("%s: stored %d rows, want none", tc.name, n)
 		}
 	}
+	// Routing ignores case and a slash at the end, so the limit does too.
+	for _, path := range []string{"/API/v1/admin/integrations/email/webhooks/mailgun", "/api/v1/admin/integrations/email/WebHooks/mailgun/"} {
+		if status, out := request(t, app, http.MethodPost, path, "", `{}`); status != http.StatusUnauthorized {
+			t.Fatalf("%s = %d %s, want the webhook's 401", path, status, out)
+		}
+		if status, out := request(t, app, http.MethodPost, path, "", good+strings.Repeat(" ", 64<<10)); status != http.StatusRequestEntityTooLarge {
+			t.Errorf("more than 64 KB to %s = %d %s, want 413", path, status, out)
+		}
+	}
 	// The limit is on what was sent, so a compressed report is not unpacked.
 	var packed bytes.Buffer
 	pack := gzip.NewWriter(&packed)
@@ -195,7 +204,7 @@ func TestOnlyAdministratorsSeeAndRemoveMarks(t *testing.T) {
 		}{issue(t, store, testdb.User(t, pool, role), auth.NewToken{Name: role}), http.StatusForbidden, http.StatusForbidden}
 	}
 	for who, c := range callers {
-		if status, out := request(t, app, http.MethodGet, marks, c.token, ""); status != c.see || status != http.StatusOK && strings.Contains(string(out), "ana@") {
+		if status, out := request(t, app, http.MethodGet, marks, c.token, ""); status != c.see || strings.Contains(string(out), "ana@") {
 			t.Errorf("%s: GET = %d %s, want %d", who, status, out, c.see)
 		}
 		if status, _ := request(t, app, http.MethodDelete, marks+"/"+id.String(), c.token, ""); status != c.take {
@@ -205,7 +214,7 @@ func TestOnlyAdministratorsSeeAndRemoveMarks(t *testing.T) {
 	if got := marked(t, pool); len(got) != 1 {
 		t.Fatalf("marks after the refused calls = %v, want one", got)
 	}
-	if list := dataOf[[]emailsettings.Mark](t, get(t, app, marks)); len(list) != 1 || list[0].ID != id || list[0].Address != "ana@example.com" || list[0].Kind != "returned" || list[0].Reason != "No such user" {
+	if list := dataOf[[]emailsettings.Mark](t, get(t, app, marks)); len(list) != 1 || list[0].ID != id || list[0].Address == nil || *list[0].Address != "ana@example.com" || list[0].Kind != "returned" || list[0].Reason != "No such user" {
 		t.Errorf("marks = %+v", list)
 	}
 	for _, want := range []int{http.StatusNoContent, http.StatusNotFound} {
@@ -215,6 +224,48 @@ func TestOnlyAdministratorsSeeAndRemoveMarks(t *testing.T) {
 	}
 	if got := marked(t, pool); len(got) != 0 {
 		t.Errorf("marks after the removal = %v, want none", got)
+	}
+}
+
+// Only user managers see emails, and the provider's words can repeat one.
+func TestAddressesAreOnlyForWhoManagesUsers(t *testing.T) {
+	app, pool, store, mail := newReportApp(t)
+	if err := store.Send(t.Context(), email.Message{To: "ana@example.com", Key: "invite"}); err != nil {
+		t.Fatal(err)
+	}
+	report := strings.Replace(mailgunReport(mailgunSecret, time.Now(), "evt_1", "ana@example.com", mail.messages[0].MessageID), "No such user", "No such user ana@example.com", 1)
+	if status, out := request(t, app, http.MethodPost, emailsettings.WebhookPath+"mailgun", "", report); status != http.StatusOK {
+		t.Fatalf("report = %d %s", status, out)
+	}
+	tokens, admin := auth.NewStore(pool), testdb.User(t, pool, "administrator")
+	scope := func(scopes ...string) string {
+		return issue(t, tokens, admin, auth.NewToken{Name: "scoped", Scopes: scopes})
+	}
+	for _, path := range []string{"/marks", "/failures"} {
+		status, out := request(t, app, http.MethodGet, emailBase+path, scope("settings:manage"), "")
+		if status != http.StatusOK || strings.Contains(string(out), "ana@example.com") || !strings.Contains(string(out), `"address":null`) || !strings.Contains(string(out), `"kind"`) {
+			t.Errorf("GET %s without users:manage = %d %s, want the row without its address", path, status, out)
+		}
+		status, out = request(t, app, http.MethodGet, emailBase+path, scope("settings:manage", "users:manage"), "")
+		if status != http.StatusOK || !strings.Contains(string(out), `"address":"ana@example.com"`) || !strings.Contains(string(out), "No such user ana@example.com") {
+			t.Errorf("GET %s with users:manage = %d %s, want the address and the reason", path, status, out)
+		}
+	}
+	// Otherwise the filter would tell whether an address is marked.
+	if status, out := request(t, app, http.MethodGet, emailBase+"/marks?address=ana@example.com", scope("settings:manage"), ""); status != http.StatusForbidden {
+		t.Errorf("the filter without users:manage = %d %s, want 403", status, out)
+	}
+}
+
+func TestMarksAreFilteredByAddress(t *testing.T) {
+	app, pool, _, _ := newReportApp(t)
+	mark(t, pool, "ana@example.com")
+	mark(t, pool, "bana@example.com")
+	for address, want := range map[string]int{"": 2, "Ana@Example.com": 1, "eve@example.com": 0} {
+		list := dataOf[[]emailsettings.Mark](t, get(t, app, emailBase+"/marks?address="+address))
+		if len(list) != want {
+			t.Errorf("marks of %q = %d, want %d", address, len(list), want)
+		}
 	}
 }
 
@@ -262,6 +313,53 @@ func TestAMarkGoesAwayWithAConfirmedNewAddress(t *testing.T) {
 	}
 }
 
+func TestAMarkGoesAwayWithTheUser(t *testing.T) {
+	app, pool, _, _ := newReportApp(t)
+	ana, bob := testdb.User(t, pool, "editor"), testdb.User(t, pool, "editor")
+	for _, sql := range []string{
+		`UPDATE users SET email = 'Ana@Example.com' WHERE id = $1`,
+		`INSERT INTO email_changes (user_id, new_email, expires_at) VALUES ($1, 'ana.new@example.com', now())`,
+	} {
+		if _, err := pool.Exec(t.Context(), sql, ana); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, address := range []string{"ana@example.com", "ana.new@example.com", "other@example.com"} {
+		mark(t, pool, address)
+	}
+	remove := func(id uuid.UUID) {
+		t.Helper()
+		if status, out := request(t, app, http.MethodDelete, "/api/v1/admin/users/"+id.String(), adminToken, ""); status != http.StatusNoContent {
+			t.Fatalf("delete = %d %s", status, out)
+		}
+	}
+	remove(ana)
+	if got, want := marked(t, pool), []string{"other@example.com"}; !slices.Equal(got, want) {
+		t.Errorf("marks after the user was deleted = %v, want %v", got, want)
+	}
+
+	// Another user has the first address, and a third one is moving to the second.
+	mark(t, pool, "ana@example.com")
+	mark(t, pool, "moving@example.com")
+	cem := testdb.User(t, pool, "editor")
+	for id, sql := range map[uuid.UUID]string{
+		bob: `WITH pending AS (INSERT INTO email_changes (user_id, new_email, expires_at) VALUES ($1, 'moving@example.com', now()))
+			UPDATE users SET email = 'ANA@example.com' WHERE id = $1`,
+		cem: `INSERT INTO email_changes (user_id, new_email, expires_at) VALUES ($1, 'Moving@example.com', now())`,
+	} {
+		if _, err := pool.Exec(t.Context(), sql, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET email = 'ana@example.com' WHERE id = $1`, testdb.User(t, pool, "author")); err != nil {
+		t.Fatal(err)
+	}
+	remove(bob)
+	if got, want := marked(t, pool), []string{"ana@example.com", "moving@example.com", "other@example.com"}; !slices.Equal(got, want) {
+		t.Errorf("marks that others still need = %v, want %v", got, want)
+	}
+}
+
 // Every mail runs through the job that sends it, to an address that is marked.
 func TestAMarkStopsNotificationsButNoMailAboutAccess(t *testing.T) {
 	_, pool, store, mail := newEmailApp(t)
@@ -277,8 +375,12 @@ func TestAMarkStopsNotificationsButNoMailAboutAccess(t *testing.T) {
 		if err := job(); err != nil {
 			t.Errorf("%s: %v", key, err)
 		}
-		if sent := len(mail.messages) == 1; sent == slices.Contains(stopped, key) {
-			t.Errorf("%s: %d mails to a marked address", key, len(mail.messages))
+		want := 1
+		if slices.Contains(stopped, key) {
+			want = 0
+		}
+		if len(mail.messages) != want {
+			t.Errorf("%s: %d mails to a marked address, want %d", key, len(mail.messages), want)
 		}
 	}
 	var states []string

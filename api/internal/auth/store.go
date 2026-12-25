@@ -218,6 +218,15 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 			WHERE invited_by = $1 AND used_at IS NULL AND revoked_at IS NULL`, id); err != nil {
 			return err
 		}
+		// A mark belongs to an address, so it stays while somebody else has the
+		// address or is moving to it.
+		if _, err := tx.Exec(ctx, `DELETE FROM marked_addresses m
+			USING (SELECT email AS address FROM users WHERE id = $1 UNION SELECT new_email FROM email_changes WHERE user_id = $1) theirs
+			WHERE m.address = lower(theirs.address)
+				AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id <> $1 AND lower(u.email) = m.address)
+				AND NOT EXISTS (SELECT 1 FROM email_changes c WHERE c.user_id <> $1 AND lower(c.new_email) = m.address)`, id); err != nil {
+			return err
+		}
 		res, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
 		if err != nil {
 			return err

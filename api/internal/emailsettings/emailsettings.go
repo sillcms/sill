@@ -511,6 +511,15 @@ type Failure struct {
 	Address  *string   `json:"address"`
 }
 
+// WithoutAddress is f for a reader who may not see people's addresses. The reason
+// of a returned mail goes too, because a provider often repeats the address in it.
+func (f Failure) WithoutAddress() Failure {
+	if f.Returned {
+		f.Address, f.Reason = nil, ""
+	}
+	return f
+}
+
 // mailJobs has the kind of every job that sends mail with the key of its mail. The
 // job of a notification sends the mail of its event.
 var mailJobs = map[string]string{

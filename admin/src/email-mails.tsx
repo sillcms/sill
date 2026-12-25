@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { errorText, type Profile } from './api';
 import { EMAIL_FAILURES_SHOWN, emailFailuresQuery, emailKeys, type EmailMail, emailMailsQuery, emailPreviewsQuery, type EmailSettings, type EmailText, emailTextsQuery, saveEmailEvents, senderLine, sendTestEmail } from './email';
-import { MarksCard, WebhooksCard } from './email-returns';
+import { WebhooksCard } from './email-returns';
 import { formatDateTime } from './format';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -113,7 +113,8 @@ function PreviewDialog({ mail, settings, to, onClose }: { mail: EmailMail; setti
   );
 }
 
-export function FailuresPanel({ settings: { webhooks } }: { settings: EmailSettings }) {
+// marksFirst puts the marks above the mail, for a link that leads to one of them.
+export function FailuresPanel({ settings: { webhooks }, marks, marksFirst }: { settings: EmailSettings; marks: ReactNode; marksFirst: boolean }) {
   const client = useQueryClient();
   const failures = useQuery(emailFailuresQuery);
   // A report of a returned mail changes the marks too.
@@ -123,6 +124,7 @@ export function FailuresPanel({ settings: { webhooks } }: { settings: EmailSetti
   };
   return (
     <div className="email-panel pg-stack">
+      {marksFirst && marks}
       <div className="pg-row">
         <p className="pg-note email-grow">Mail of the last week that was not delivered, at most {EMAIL_FAILURES_SHOWN}. {!webhooks.some((w) => w.secret_set) && 'A mail that the mail server took and returned later is listed only when your mail provider reports it, see Returned mail below.'}</p>
         <Button busy={failures.isFetching} onClick={refresh}>Refresh</Button>
@@ -147,7 +149,7 @@ export function FailuresPanel({ settings: { webhooks } }: { settings: EmailSetti
           </tbody>
         </Table>
       )}
-      <MarksCard />
+      {!marksFirst && marks}
       <WebhooksCard webhooks={webhooks} />
     </div>
   );

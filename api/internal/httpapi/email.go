@@ -137,6 +137,11 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if !seesAddresses(c) {
+			for i, f := range list {
+				list[i] = f.WithoutAddress()
+			}
+		}
 		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Get("/integrations/email/marks", manage, func(c fiber.Ctx) error {
@@ -144,9 +149,18 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		list, err := d.Email.Marks(c.Context(), limit, offset)
+		address, sees := c.Query("address"), seesAddresses(c)
+		if address != "" && !sees {
+			return fiber.NewError(fiber.StatusForbidden, "filtering by address needs users:manage")
+		}
+		list, err := d.Email.Marks(c.Context(), address, limit, offset)
 		if err != nil {
 			return err
+		}
+		if !sees {
+			for i, m := range list {
+				list[i] = m.WithoutAddress()
+			}
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
@@ -188,4 +202,11 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, result)
 	})
+}
+
+// seesAddresses reports whether the caller may see people's email addresses, as in
+// the users list.
+func seesAddresses(c fiber.Ctx) bool {
+	u, _ := auth.UserFromContext(c)
+	return u.Has(auth.CapUsersManage)
 }

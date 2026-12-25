@@ -24,8 +24,7 @@ import (
 const WebhookPath = "/api/v1/admin/integrations/email/webhooks/"
 
 const (
-	// sentMailRetention is how long a report still finds the mail it is about, and
-	// so also how long a report is kept.
+	// sentMailRetention is how long a report still finds the mail it is about.
 	sentMailRetention = 30 * 24 * time.Hour
 	// returnedShown is how long Failures lists a mail that came back. The job queue
 	// keeps a mail that the mail server refused as long.
@@ -141,25 +140,34 @@ func (s *Store) TakeReport(ctx context.Context, provider string, header func(str
 	// The address has to be the recipient of the mail that is found, also when the
 	// mail is found by its id. ON CONFLICT covers both a report that came before and
 	// a second report of the same kind about one mail.
-	tag, err := s.pool.Exec(ctx, `
-		WITH mail AS (
-			SELECT s.message_id, lower(s.to_address) AS address FROM sent_mails s
-			WHERE lower(s.to_address) = lower($2) AND s.sent_at > now() - make_interval(secs => $8)
-				AND (s.message_id = $3 OR $4 AND NOT EXISTS (
-					SELECT 1 FROM mail_reports r WHERE r.message_id = s.message_id AND r.kind = $5))
-			ORDER BY s.message_id = $3 DESC, s.sent_at DESC LIMIT 1
-		), stored AS (
-			INSERT INTO mail_reports (id, message_id, kind, reason) SELECT $1, message_id, $5, $6 FROM mail
-			ON CONFLICT DO NOTHING RETURNING message_id
-		)
-		INSERT INTO marked_addresses (id, address, kind, reason)
-		SELECT $7, mail.address, $5, $6 FROM stored JOIN mail USING (message_id)
-		ON CONFLICT (address) DO UPDATE SET kind = EXCLUDED.kind, reason = EXCLUDED.reason, marked_at = now()`,
-		from.Key+":"+r.ID, r.Recipient, r.MessageID, r.ByRecipient, r.Kind, r.Reason, id, sentMailRetention.Seconds())
+	marked, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (bool, error) {
+		// Without the lock, two reports at once would both choose the latest mail.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('mail_reports:' || lower($1::text), 0))`, r.Recipient); err != nil {
+			return false, err
+		}
+		// A newer report gives the mark another id, so that RemoveMark takes off only
+		// the mark that its caller has seen.
+		tag, err := tx.Exec(ctx, `
+			WITH mail AS (
+				SELECT s.message_id, lower(s.to_address) AS address FROM sent_mails s
+				WHERE lower(s.to_address) = lower($2) AND s.sent_at > now() - make_interval(secs => $8)
+					AND (s.message_id = $3 OR $4 AND NOT EXISTS (
+						SELECT 1 FROM mail_reports r WHERE r.message_id = s.message_id AND r.kind = $5))
+				ORDER BY s.message_id = $3 DESC, s.sent_at DESC LIMIT 1
+			), stored AS (
+				INSERT INTO mail_reports (id, message_id, kind, reason) SELECT $1, message_id, $5, $6 FROM mail
+				ON CONFLICT DO NOTHING RETURNING message_id
+			)
+			INSERT INTO marked_addresses (id, address, kind, reason)
+			SELECT $7, mail.address, $5, $6 FROM stored JOIN mail USING (message_id)
+			ON CONFLICT (address) DO UPDATE SET id = EXCLUDED.id, kind = EXCLUDED.kind, reason = EXCLUDED.reason, marked_at = now()`,
+			from.Key+":"+r.ID, r.Recipient, r.MessageID, r.ByRecipient, r.Kind, r.Reason, id, sentMailRetention.Seconds())
+		return tag.RowsAffected() > 0, err
+	})
 	if err != nil {
 		return fmt.Errorf("store mail report: %w", err)
 	}
-	if tag.RowsAffected() > 0 {
+	if marked {
 		slog.InfoContext(ctx, "address marked", "event", "email.address_marked", "provider", from.Key, "kind", r.Kind)
 	}
 	return nil
@@ -167,19 +175,28 @@ func (s *Store) TakeReport(ctx context.Context, provider string, header func(str
 
 // Mark is an address that gets no notification mail, because a mail to it came
 // back for good (Kind "returned") or its owner marked one as spam ("spam").
-// Reason is what the provider gave, or empty.
+// Reason is what the provider gave, or empty. Address is nil only in WithoutAddress.
 type Mark struct {
 	ID       uuid.UUID `json:"id"`
-	Address  string    `json:"address"`
+	Address  *string   `json:"address"`
 	Kind     string    `json:"kind"`
 	Reason   string    `json:"reason"`
 	MarkedAt time.Time `json:"marked_at"`
 }
 
-// Marks lists the marked addresses, newest first.
-func (s *Store) Marks(ctx context.Context, limit, offset int) ([]Mark, error) {
+// WithoutAddress is m for a reader who may not see people's addresses. The reason
+// goes too, because a provider often repeats the address in it.
+func (m Mark) WithoutAddress() Mark {
+	m.Address, m.Reason = nil, ""
+	return m
+}
+
+// Marks lists the marked addresses, newest first, or only the mark of address when
+// it is not empty.
+func (s *Store) Marks(ctx context.Context, address string, limit, offset int) ([]Mark, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id, address, kind, reason, marked_at FROM marked_addresses
-		ORDER BY marked_at DESC, id DESC LIMIT $1 OFFSET $2`, limit, offset)
+		WHERE $1 = '' OR address = lower($1)
+		ORDER BY marked_at DESC, id DESC LIMIT $2 OFFSET $3`, address, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list marked addresses: %w", err)
 	}
@@ -222,12 +239,20 @@ type CleanupWorker struct {
 	pool *pgxpool.Pool
 }
 
-// NewCleanupWorker deletes the record of old mails with their reports. It leaves
-// the marks.
+// NewCleanupWorker deletes the record of old mails, but of one that came back only
+// once Failures no longer lists it. It leaves the marks, and of each report the id
+// without the provider's words: TakeReport would take an old report that is sent
+// again for one about a newer mail.
 func NewCleanupWorker(pool *pgxpool.Pool) *CleanupWorker { return &CleanupWorker{pool: pool} }
 
 func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) error {
-	_, err := w.pool.Exec(ctx, `DELETE FROM sent_mails WHERE sent_at < now() - make_interval(secs => $1)`, sentMailRetention.Seconds())
+	if _, err := w.pool.Exec(ctx, `UPDATE mail_reports SET reason = ''
+		WHERE reason <> '' AND received_at <= now() - make_interval(secs => $1)`, returnedShown.Seconds()); err != nil {
+		return err
+	}
+	_, err := w.pool.Exec(ctx, `DELETE FROM sent_mails s WHERE s.sent_at < now() - make_interval(secs => $1)
+		AND NOT EXISTS (SELECT 1 FROM mail_reports r WHERE r.message_id = s.message_id AND r.received_at > now() - make_interval(secs => $2))`,
+		sentMailRetention.Seconds(), returnedShown.Seconds())
 	return err
 }
 

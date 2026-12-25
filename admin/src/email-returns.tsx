@@ -1,19 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { EMAIL_MARKS_SHOWN, emailKeys, type EmailMark, emailMarksQuery, type EmailWebhook, MARK_REASON, removeEmailMark, WEBHOOK_SETUP } from './email';
+import { Link } from '@tanstack/react-router';
+import { EMAIL_MARKS_PAGE_SIZE, emailKeys, type EmailMark, emailMarksQuery, type EmailWebhook, MARK_REASON, type MarkFilters, removeEmailMark, WEBHOOK_SETUP } from './email';
 import { ValueToSet } from './email-sender';
 import { formatDateTime } from './format';
 import { showToast } from './toast';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
-import { Card, EmptyState, LoadError } from './ui/Page';
+import { Card, EmptyState, LoadError, PrevNext } from './ui/Page';
 import { userKeys } from './users';
 
-export function MarksCard() {
+// The API leaves an address out only for a caller who may not manage users.
+const addressOf = (mark: EmailMark) => mark.address ?? 'a hidden address';
+
+export function MarksCard({ page, address, onPage }: MarkFilters & { onPage: (page: number) => void }) {
   const client = useQueryClient();
-  const marks = useQuery(emailMarksQuery);
+  const marks = useQuery(emailMarksQuery({ page, address }));
+  const more = (marks.data?.length ?? 0) > EMAIL_MARKS_PAGE_SIZE;
   const remove = useMutation({
     mutationFn: (mark: EmailMark) => removeEmailMark(mark.id),
-    onSuccess: (_, mark) => showToast(`Notifications go to ${mark.address} again.`),
+    onSuccess: (_, mark) => showToast(`Notifications go to ${addressOf(mark)} again.`),
     // Also after a refusal: another administrator can have taken the mark off.
     onSettled: () => Promise.all([client.invalidateQueries({ queryKey: emailKeys.marks() }), client.invalidateQueries({ queryKey: userKeys.lists() })]),
     meta: { errorMessage: 'Could not take the mark off.' },
@@ -21,30 +26,31 @@ export function MarksCard() {
   return (
     <Card
       title="Marked addresses"
-      description="Mail to these addresses came back for good, or the person marked one as spam. Sill sends them no notifications. Password resets, invitations and other mail about access still go out. A mark also goes away when the person confirms a new address."
+      description="Mail to these addresses came back for good, or the person marked one as spam. Sill sends them no notifications. Password resets, invitations and other mail about access still go out. A mark also goes away when the person confirms a new address or their account is deleted."
     >
       {marks.isPending ? (
         <p role="status" className="pg-note">Loading the marked addresses…</p>
       ) : marks.isError ? (
         <LoadError what="the marked addresses" onRetry={() => void marks.refetch()} />
       ) : marks.data.length === 0 ? (
-        <EmptyState title="No marked address" />
+        <EmptyState title={address ? `${address} is not marked` : page > 1 ? 'No marked address on this page' : 'No marked address'} />
       ) : (
-        <>
-          <ul className="email-mails">
-            {marks.data.map((m) => (
-              <li key={m.id}>
-                <div className="email-mail-text">
-                  <h3 className="email-long"><bdi>{m.address}</bdi></h3>
-                  <p className="email-long">{MARK_REASON[m.kind]} on <time dateTime={m.marked_at}>{formatDateTime(m.marked_at)}</time>{m.reason && <>: {m.reason}</>}</p>
-                </div>
-                <Button size="sm" busy={remove.isPending} aria-label={`Take the mark off ${m.address}`} onClick={() => remove.mutate(m)}>Take the mark off</Button>
-              </li>
-            ))}
-          </ul>
-          {marks.data.length === EMAIL_MARKS_SHOWN && <p className="pg-note">These are the {EMAIL_MARKS_SHOWN} newest.</p>}
-        </>
+        <ul className="email-mails">
+          {marks.data.slice(0, EMAIL_MARKS_PAGE_SIZE).map((m) => (
+            <li key={m.id}>
+              <div className="email-mail-text">
+                <h3 className="email-long"><bdi>{addressOf(m)}</bdi></h3>
+                <p className="email-long">{MARK_REASON[m.kind]} on <time dateTime={m.marked_at}>{formatDateTime(m.marked_at)}</time>{m.reason && <>: {m.reason}</>}</p>
+              </div>
+              <Button size="sm" busy={remove.isPending} aria-label={`Take the mark off ${addressOf(m)}`} onClick={() => remove.mutate(m)}>Take the mark off</Button>
+            </li>
+          ))}
+        </ul>
       )}
+      {(page > 1 || more) && (
+        <PrevNext label={`Page ${page}`} busy={marks.isPlaceholderData} prevDisabled={page === 1} nextDisabled={!more} onPrev={() => onPage(page - 1)} onNext={() => onPage(page + 1)} />
+      )}
+      {address && <p className="pg-note"><Link to="/integrations/email" search={{ view: 'failures' }}>Show all marked addresses</Link></p>}
     </Card>
   );
 }

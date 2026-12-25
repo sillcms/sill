@@ -123,8 +123,8 @@ func TestAReturnedMailIsListedAndItsAddressMarked(t *testing.T) {
 		t.Errorf("not delivered = %+v, want the returned password reset", list)
 	}
 
-	marks, err := s.Marks(t.Context(), 50, 0)
-	if err != nil || len(marks) != 1 || marks[0].Address != "ana@example.com" {
+	marks, err := s.Marks(t.Context(), "", 50, 0)
+	if err != nil || len(marks) != 1 || marks[0].Address == nil || *marks[0].Address != "ana@example.com" {
 		t.Fatalf("marks = %+v, %v", marks, err)
 	}
 	if err := s.RemoveMark(t.Context(), marks[0].ID); err != nil {
@@ -168,6 +168,136 @@ func TestAReportWithoutSillsMessageIDIsAboutTheLatestMail(t *testing.T) {
 	wantStored(t, pool, "a third report", second, invite, reset, mark)
 	send("msg_4", "theirs-3@resend.example")
 	wantStored(t, pool, "a report too many", second, invite, reset, mark)
+}
+
+// Two reports that arrive at once are about two mails, not both about the latest.
+func TestTwoReportsAtOnceAreAboutTwoMails(t *testing.T) {
+	pool := testdb.Open(t)
+	s := NewStore(pool, reportConfig(), &recordingMailer{})
+	for _, key := range []string{"invite", "password_reset"} {
+		if err := s.Send(t.Context(), email.Message{To: "ana@example.com", Key: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An uncommitted row with its id stops the first report after it chose its mail.
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `INSERT INTO mail_reports (id, message_id, kind, reason) SELECT 'resend:msg_1', message_id, 'spam', '' FROM sent_mails LIMIT 1`); err != nil {
+		t.Fatal(err)
+	}
+	report := func(id string) chan error {
+		done := make(chan error, 1)
+		go func() { done <- fromResend(t, s, id, email.ReportReturned, "ana@example.com", "") }()
+		return done
+	}
+	// waiting returns once n queries wait for a lock, or done has the end of a report.
+	waiting := func(n int, done chan error) {
+		t.Helper()
+		for range 500 {
+			var got int
+			if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got >= n || len(done) > 0 {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("no %d reports are waiting", n)
+	}
+	first := report("msg_1")
+	waiting(1, first)
+	second := report("msg_2")
+	waiting(2, second)
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, done := range []chan error{first, second} {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	wantStored(t, pool, "two reports at once", "report returned invite ana@example.com "+noSuchUser,
+		"report returned password_reset ana@example.com "+noSuchUser, "mark returned ana@example.com "+noSuchUser)
+}
+
+// The administrator takes off the mark they saw, and not one that came after it.
+func TestANewerReportGivesTheMarkAnotherID(t *testing.T) {
+	pool := testdb.Open(t)
+	s := NewStore(pool, reportConfig(), &recordingMailer{})
+	for range 2 {
+		if err := s.Send(t.Context(), email.Message{To: "ana@example.com", Key: "token.expiring"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := fromResend(t, s, "msg_1", email.ReportReturned, "ana@example.com", ""); err != nil {
+		t.Fatal(err)
+	}
+	var seen uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM marked_addresses`).Scan(&seen); err != nil {
+		t.Fatal(err)
+	}
+	if err := fromResend(t, s, "msg_2", email.ReportSpam, "ana@example.com", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveMark(t.Context(), seen); !errors.Is(err, ErrNotMarked) {
+		t.Errorf("removing the mark as it was before the complaint = %v, want ErrNotMarked", err)
+	}
+	wantStored(t, pool, "a complaint after a return", "report returned token.expiring ana@example.com "+noSuchUser,
+		"report spam token.expiring ana@example.com ", "mark spam ana@example.com ")
+}
+
+func TestCleanupKeepsAReturnedMailForAWeekAndItsReportsID(t *testing.T) {
+	pool := testdb.Open(t)
+	s := NewStore(pool, reportConfig(), &recordingMailer{})
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clean := func() {
+		t.Helper()
+		if err := NewCleanupWorker(pool).Work(t.Context(), &river.Job[CleanupArgs]{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send := func() {
+		t.Helper()
+		if err := s.Send(t.Context(), email.Message{To: "ana@example.com", Key: "invite"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := fromResend(t, s, "msg_1", email.ReportReturned, "ana@example.com", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed := func() int {
+		t.Helper()
+		list, err := s.Failures(t.Context(), 50, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+	send()
+	exec(`UPDATE sent_mails SET sent_at = now() - interval '35 days'`)
+	exec(`UPDATE mail_reports SET received_at = now() - interval '6 days'`)
+	if clean(); listed() != 1 {
+		t.Errorf("%d mails are listed 6 days after the return, want 1", listed())
+	}
+	exec(`UPDATE mail_reports SET received_at = now() - interval '8 days'`)
+	exec(`DELETE FROM marked_addresses`)
+	clean()
+	var mails, words int
+	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM sent_mails), (SELECT count(*) FROM mail_reports WHERE reason <> '')`).Scan(&mails, &words); err != nil || mails != 0 || words != 0 {
+		t.Errorf("after 8 days: %d mails and %d reasons are kept, %v, want none", mails, words, err)
+	}
+	// The provider sends the old report again, and there is a newer mail by now.
+	send()
+	wantStored(t, pool, "an old report again")
 }
 
 func TestAComplaintMarksTheAddressButIsNoReturnedMail(t *testing.T) {

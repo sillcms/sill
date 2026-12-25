@@ -70,7 +70,7 @@ func admitBody(d Deps) fiber.Handler {
 			return c.Next()
 		}
 		limit := MaxRequestBody
-		if strings.HasPrefix(c.Path(), emailsettings.WebhookPath) {
+		if strings.HasPrefix(strings.ToLower(c.Path()), emailsettings.WebhookPath) { // routing ignores case
 			limit = maxMailReport
 		}
 		if err := bufferBody(c.Request(), limit); err != nil {

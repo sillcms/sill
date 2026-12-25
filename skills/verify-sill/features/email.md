@@ -18,7 +18,7 @@ Administrators set who the site's mail comes from, check the sender domain's DNS
 
 ## How to get to it (user POV)
 
-- Sidebar `Integrations`, then the email card, or `/integrations/email`. The `Mails` tab is `/integrations/email?view=mails`, and the editor of one mail adds `&mail=<key>`, such as `&mail=invite`. The `Not delivered` tab is `/integrations/email?view=failures`.
+- Sidebar `Integrations`, then the email card, or `/integrations/email`. The `Mails` tab is `/integrations/email?view=mails`, and the editor of one mail adds `&mail=<key>`, such as `&mail=invite`. The `Not delivered` tab is `/integrations/email?view=failures`; `&address=<address>` puts the mark of one address on top, which is where the link in the users list leads.
 
 ## Driving it with verify-sill
 

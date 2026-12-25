@@ -339,7 +339,7 @@ function UsersPage() {
                         {user.deactivated_at ? <Badge tone="err">Deactivated</Badge> : <Badge tone="ok">Active</Badge>}
                         {user.two_factor_unreadable && <span className="pg-sub">Two-step codes stopped working</span>}
                         {user.email_mark && (
-                          <span className="pg-sub">{MARK_REASON[user.email_mark]}, <Link to="/integrations/email" search={{ view: 'failures' }}>no notifications sent</Link></span>
+                          <span className="pg-sub">{MARK_REASON[user.email_mark]}, <Link to="/integrations/email" search={{ view: 'failures', address: user.email }}>no notifications sent</Link></span>
                         )}
                       </td>
                       <td data-label="Last active" className="pg-mut">

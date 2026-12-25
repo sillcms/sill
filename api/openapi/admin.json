@@ -9163,7 +9163,7 @@
       "get": {
         "operationId": "listEmailFailures",
         "summary": "Mail that was not delivered",
-        "description": "Mails whose last attempt failed, and mails that another server returned later, newest first. A mail leaves the list a week after its last attempt or its return. For a failed mail the reason is a fixed text with at most the mail server's reply code, and address is null. For a returned mail the reason is what the mail provider gave, at most 300 characters without links, and address is the recipient. Needs settings:manage (administrators).",
+        "description": "Mails whose last attempt failed, and mails that another server returned later, newest first. A mail leaves the list a week after its last attempt or its return. For a failed mail the reason is a fixed text with at most the mail server's reply code, and address is null. For a returned mail the reason is what the mail provider gave, at most 300 characters without links, and address is the recipient. For a token without users:manage, a returned mail has a null address and an empty reason. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
@@ -9216,11 +9216,19 @@
       "get": {
         "operationId": "listEmailMarks",
         "summary": "Addresses that get no notification mail",
-        "description": "Addresses that returned a mail for good or whose owner marked a mail as spam, as a mail provider reported it, newest first. Notifications are not sent to them; password resets, invitations and other mail about access still are. Needs settings:manage (administrators).",
+        "description": "Addresses that returned a mail for good or whose owner marked a mail as spam, as a mail provider reported it, newest first. Notifications are not sent to them; password resets, invitations and other mail about access still are. For a token without users:manage, address is null and reason empty, and the address filter answers 403. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
         "parameters": [
+          {
+            "name": "address",
+            "in": "query",
+            "description": "Only the mark of this address, in upper or lower case. Needs users:manage as well",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "$ref": "#/components/parameters/Limit"
           },
@@ -9269,7 +9277,7 @@
       "delete": {
         "operationId": "removeEmailMark",
         "summary": "Take the mark off an address",
-        "description": "Notifications go to the address again. A later report marks it again. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).",
+        "description": "Notifications go to the address again. A later report marks it again, with another id, so removing a mark that a newer report has replaced answers 404. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
@@ -19280,8 +19288,11 @@
             "format": "uuid"
           },
           "address": {
-            "type": "string",
-            "description": "In lower case"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "In lower case; null for a token without users:manage"
           },
           "kind": {
             "type": "string",
@@ -19293,7 +19304,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "What the provider gave as the reason, as plain text; empty when it gave none",
+            "description": "What the provider gave as the reason, as plain text; empty when it gave none, and for a token without users:manage",
             "maxLength": 300
           },
           "marked_at": {
@@ -19371,7 +19382,7 @@
               "string",
               "null"
             ],
-            "description": "Recipient of a returned mail; null for the others"
+            "description": "Recipient of a returned mail; null for the others, and for a token without users:manage"
           }
         }
       },

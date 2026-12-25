@@ -118,7 +118,11 @@ function fakeApi(answers: Answers = {}) {
       case 'GET /integrations/email/previews':
         return Response.json({ data: [{ key: 'password_reset', name: 'Password reset', lang: 'en', subject: 'Reset your password', text: '<b>Open</b> this link' }] });
       case 'GET /integrations/email/failures': return answers.list?.() ?? Response.json({ data: answers.failures ?? [] });
-      case 'GET /integrations/email/marks': return Response.json({ data: marks });
+      case 'GET /integrations/email/marks': {
+        const [address, offset, limit] = ['address', 'offset', 'limit'].map((name) => url.searchParams.get(name));
+        const found = address ? marks.filter((m) => m.address === address.toLowerCase()) : marks;
+        return Response.json({ data: found.slice(Number(offset), Number(offset) + Number(limit)) });
+      }
       case 'POST /integrations/email/test': return answers.test?.() ?? Response.json({ data: { sent: true, to: 'me@example.com', reason: '' } });
       case 'POST /integrations/email/domain/check': {
         const domain_check = { domain: 'env.example', selector: '', checked_at: '2026-12-24T10:00:00Z', records: [
@@ -433,6 +437,34 @@ test('marked addresses say why, and a mark can be taken off', async () => {
   expect(api.sent('DELETE', '/integrations/email/marks/m1')).toHaveLength(1);
   await click(find('button', 'Take the mark off cem@example.com'));
   await until(() => text().includes('No marked address'), 'the empty state');
+  await page.unmount();
+});
+
+test('every marked address can be reached: page by page, or from a link to one', async () => {
+  const many: EmailMark[] = Array.from({ length: 21 }, (_, i) => ({ id: `m${i}`, address: `p${i}@example.com`, kind: 'returned', reason: '', marked_at: '2026-12-24T10:00:00Z' }));
+  const api = fakeApi({ marks: many });
+  let page = await mount('/integrations/email?view=failures');
+  await until(() => markOf('p19@example.com') !== undefined, 'the first page');
+  expect(markOf('p20@example.com')).toBeUndefined();
+  await click(find('button', 'Next'));
+  await until(() => markOf('p20@example.com') !== undefined, 'the second page');
+  expect(markOf('p19@example.com')).toBeUndefined();
+  await click(find('button', 'Take the mark off p20@example.com'));
+  await until(() => text().includes('No marked address on this page'), 'the emptied page');
+  await click(find('button', 'Previous'));
+  await until(() => markOf('p0@example.com') !== undefined, 'the first page again');
+  await until(() => document.querySelector('nav[aria-label="Pagination"]') === null, 'a list of one page');
+  await page.unmount();
+  document.body.innerHTML = '';
+
+  page = await mount('/integrations/email?view=failures&address=P7%40example.com');
+  await until(() => markOf('p7@example.com') !== undefined, 'the one address');
+  expect(document.querySelectorAll('.email-mails li')).toHaveLength(1);
+  await click(find('button', 'Take the mark off p7@example.com'));
+  await until(() => text().includes('P7@example.com is not marked'), 'the end of the mark');
+  await click(find('a', 'Show all marked addresses'));
+  await until(() => markOf('p8@example.com') !== undefined, 'the whole list');
+  expect(api.sent('DELETE', '/integrations/email/marks/m7')).toHaveLength(1);
   await page.unmount();
 });
 
