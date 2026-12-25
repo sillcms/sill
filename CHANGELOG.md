@@ -30,7 +30,8 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Warning before you are signed out:** five minutes before an idle session ends, every open admin tab shows a countdown with **Stay signed in**. When a session has ended, a sign-in dialog opens over the page, and unsaved text is still there after the same user signs in.
 - **Publishing history for editors:** editors can read the history, live state and single runs. A run shows only the names they may open elsewhere.
 - **Release preview links in the admin:** a release's **Preview links…** lists its links with status, expiry and opens, and turns one off. `GET /api/v1/admin/releases` filters by `status`.
-- **Reset two-step verification:** an administrator can reset a user's setup that no configured key opens any more (`DELETE /api/v1/admin/users/{id}/two-factor`). It is refused while the setup still works.
+- **Two-step rules per role:** on **Security**, an administrator chooses which roles need a second step and gives people 0 to 90 days to set it up. A person sees a banner with their date, and when it has passed, sign-in asks them to set up an authenticator app first. The rules show how many people of each role still have no second step, and **Users** can filter by it. See [the admin guide](docs/guides/admin.md).
+- **Two-step reminder and reset:** an administrator can email a person a reminder, once in 24 hours, and can reset someone's two-step verification after entering their own password. A reset removes the authenticator app, the recovery codes and the passkeys, signs the person out everywhere and sends them an email.
 - **Keep me signed in:** a checkbox on the sign-in page keeps a session for up to 30 days without activity and 90 days in all. It is off by default, and an administrator can turn the choice off on **Security**.
 - **Login history and sign-in alerts:** the login history filters by result, method and dates and exports to CSV, and Sessions shows how each one was signed in. Five failed sign-ins within 15 minutes open an alert. When a sign-in works after them, the account always gets an email, whatever its email preferences.
 - **Smaller API additions:** `PATCH /api/v1/admin/me/preferences` changes only the fields sent; the entry list sorted by newest and the media list in its default order also page by `cursor`; `GET /api/v1/admin/entries/links` returns the titles of up to 50 entries; `X-CMS-User` names the user a write was typed for, and the API answers `409` (`user_changed`) when somebody else is signed in.
@@ -59,9 +60,10 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Trash retention:** trashed entries are deleted after 30 days, with a countdown in the admin.
 - **MCP:** a `search_entries` tool over the entry full-text index.
 - **Guides:** server requirements for each service and deployment size.
-- **Email settings:** Settings → Email sets the sender's name, address and reply-to, checks the domain's SPF, DKIM and DMARC records, shows a preview of every mail Sill sends and sends a test to yourself. The mails about an expiring API token and a requested invite can be switched off for the whole site, and mail that was not delivered is listed. The mail server itself stays in the environment. See [Email](docs/guides/email.md).
+- **Email settings:** **Integrations → Email** sets the sender's name, address and reply-to, checks the domain's SPF, DKIM and DMARC records, shows a preview of every mail Sill sends and sends a test to yourself. The mails about an expiring API token and a requested invite can be switched off for the whole site, and mail that was not delivered is listed. The mail server itself stays in the environment. See [Email](docs/guides/email.md).
 - **Cache lifetimes:** Settings → Cache sets how long each kind of page stays cached, from an entry page (one hour by default) to the search page (one minute). A CDN gets the longer times only while Sill purges it by tag. See [Cache lifetimes](docs/guides/caching-and-publishing.md#cache-lifetimes).
 - **See where a link leads:** rest the pointer or the cursor on a link in the entry editor, and a card shows the title, status and address of the entry behind it, or says that there is none. `GET /api/v1/admin/entries/link-target` answers the same for one address.
+- **Phone and mail links:** a `tel:` link works in a text, a global, and the button, cards and logos of a section, which also take `mailto:`. The editor takes the spaces out of a phone number. A phone link that was saved with spaces needs its address entered again.
 
 ### Changed
 
@@ -118,6 +120,12 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - The links list of an entry keeps at most 256 KiB of link text for one body. After the upgrade a background job reads the links of all entries again, and until it is done the lists answer `complete: false`. A references list that takes too long answers `503` with `Retry-After`.
 - Cached pages from an older renderer build are rendered again after a deploy, and `PAGE_CACHE_TTL` is empty by default. See the [upgrade notes](docs/api/upgrading.md#check-before-you-upgrade).
 - Webhook test events have their own queue, so they no longer hold up resends.
+- When the mail server refuses the saved sender, Sill sends that mail once more from `MAIL_FROM`, and **Integrations → Email** says "Sender refused" until a mail with the saved address goes through. Undeliverable mail comes back to the saved address with its text and links, so use a mailbox that only administrators read.
+- The API does not start when `MAIL_FROM` is not a valid sender.
+- Mail errors in the log and the admin hold the step and the reply code, such as `smtp rcpt: 550 5.1.1`, and no longer the mail server's words, which can repeat the recipient or a link.
+- `PUT /api/v1/admin/integrations/email` answers `409` when the sender was saved by somebody else since the form was opened. A restore from the admin keeps the running site's email settings.
+- The values that globals fill in stop at 2 MiB for one entry body, link addresses included; a global past that shows nothing.
+- An image's `blurhash` must have the form the media library makes. A save with another value is a `422` that names the image, and the public API leaves such a value out.
 
 ### Removed
 
@@ -160,6 +168,12 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - The links and references lists read an address the way the site does, escapes and `..` included.
 - Merging or deleting terms no longer runs into a deadlock with entries that are saved at the same time.
 - When the storage answers a media replace with an error but finishes the write later, the old file is put back again.
+- An admin button keeps the keyboard focus while its request runs, and holding Enter or Space no longer presses it again.
+- A mail that the server accepted is no longer sent again because of a slow database or an unusual success code.
+- A webhook delivery that arrived is always shown as **Delivered**, and a failure that reports late no longer replaces its status code.
+- The live preview shows the globals in a section that was just changed.
+- A link with a path of more than 2,048 characters is listed without a target in the links and references lists.
+- With `PAGE_CACHE=off`, a page that was purged while it rendered is not kept by a CDN.
 
 ### Security
 
