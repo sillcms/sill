@@ -574,6 +574,80 @@ func TestDigestReadsTheClockAfterItsLocks(t *testing.T) {
 	}
 }
 
+// Quiet hours that begin while the claim waits for the person's locks count:
+// the clock has to be read after the wait, not before it.
+func TestDigestReadsTheClockAfterWaitingForThePersonsLocks(t *testing.T) {
+	s := newDigestSite(t)
+	editor := s.person(auth.RoleEditor, false)
+	s.prefer(editor, `{"events":{"drafts.digest":true},"quiet_hours":{"start":"08:03","end":"09:00","time_zone":"UTC"}}`)
+	s.draft(s.writer, "Waiting", "Claude", s.now.Add(-time.Hour))
+	jobs := s.queue()
+	if len(jobs) != 1 {
+		t.Fatalf("queued %d mails, want 1", len(jobs))
+	}
+
+	hold, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold.Rollback(context.Background()) }()
+	if _, err := hold.Exec(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, editor.ID); err != nil {
+		t.Fatalf("lock the account: %v", err)
+	}
+
+	quietBegan := make(chan struct{})
+	w := NewDigestMailWorker(s.pool, content.NewStore(s.pool, deploy.NotifierFunc(deploy.RecordTagsTx)), s.mailer, "https://admin.example.test")
+	beforeQuiet := s.now
+	inQuiet := beforeQuiet.Add(2 * time.Minute)
+	w.now = func(context.Context, pgx.Tx) (time.Time, error) {
+		select {
+		case <-quietBegan:
+			return inQuiet, nil
+		default:
+			return beforeQuiet, nil
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- w.Work(t.Context(), &river.Job[DigestMailArgs]{JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 10}, Args: jobs[0]})
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("the claim finished without waiting for the account lock: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the claim never waited for the account lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(quietBegan)
+	if err := hold.Rollback(t.Context()); err != nil {
+		t.Fatalf("release the account lock: %v", err)
+	}
+
+	select {
+	case err := <-done:
+		var snooze *rivertype.JobSnoozeError
+		if !errors.As(err, &snooze) || len(s.mailer.sent) != 0 {
+			t.Errorf("the mail did not wait for quiet hours that began during its lock wait: %v, %d sent", err, len(s.mailer.sent))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the claim did not finish after the account lock was released")
+	}
+}
+
 func TestDigestWaitsForTheEndOfQuietHours(t *testing.T) {
 	s := newDigestSite(t)
 	editor := s.person(auth.RoleEditor, false)
