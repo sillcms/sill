@@ -64,7 +64,7 @@ function AccountPage() {
   });
 
   return <AccountSecurityPage profile={profile} className="account-page" title="Your profile" sub="Your identity and preferences on this site." actions={
-    <Button variant="primary" type="submit" form="account-profile" busy={isSubmitting} disabled={!isDirty || photo.isPending}>
+    <Button variant="primary" type="submit" form="account-profile" busy={isSubmitting || photo.isPending} disabled={!isDirty}>
       {isSubmitting ? 'Saving…' : 'Save profile'}
     </Button>
   }>

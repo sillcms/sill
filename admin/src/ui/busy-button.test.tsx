@@ -140,3 +140,61 @@ test('a busy menu trigger keeps the focus and opens nothing', async () => {
   expect(document.querySelector('[role="menu"]')).toBeNull();
   expect(spoken()).toBe('Busy: Actions');
 });
+
+test('the focus is left alone after a click on empty page, but not after the browser drops it', async () => {
+  const render = await mount();
+  const screen = (busy: boolean, off: boolean) => (
+    <>
+      <h1>Settings</h1>
+      <Button busy={busy} disabled={off}>Save</Button>
+    </>
+  );
+  // A click on nothing focusable: a blur with no related target.
+  await render(screen(false, false));
+  button('Save').focus();
+  await render(screen(true, false));
+  await act(async () => button('Save').blur());
+  await render(screen(false, true));
+  expect(document.activeElement).toBe(document.body);
+
+  // A browser also blurs a button that was disabled under it, after the fact.
+  await render(screen(false, false));
+  button('Save').focus();
+  await render(screen(true, false));
+  const save = button('Save');
+  await act(async () => {
+    save.disabled = true;
+    save.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  });
+  save.disabled = false;
+  await render(screen(false, true));
+  expect(document.activeElement?.textContent).toBe('Settings');
+});
+
+// As a browser does it: a button's keydown that nothing cancels presses it.
+function keyDown(el: HTMLButtonElement, key: string, repeat: boolean) {
+  return act(async () => {
+    if (el.dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true }))) el.click();
+  });
+}
+
+test('a held Enter or Space starts nothing, on a button or a submit button', async () => {
+  const render = await mount();
+  let presses = 0;
+  let submits = 0;
+  let keys = 0;
+  await render(
+    <form onSubmit={(event) => { event.preventDefault(); submits++; }}>
+      <Button onClick={() => presses++} onKeyDown={() => keys++}>Run</Button>
+      <Button type="submit">Save</Button>
+    </form>,
+  );
+  for (const key of ['Enter', ' ']) {
+    await keyDown(button('Run'), key, true);
+    await keyDown(button('Save'), key, true);
+  }
+  expect([presses, submits, keys]).toEqual([0, 0, 0]);
+  await keyDown(button('Run'), 'Enter', false);
+  await keyDown(button('Save'), 'Enter', false);
+  expect([presses, submits, keys]).toEqual([1, 1, 1]);
+});

@@ -77,7 +77,7 @@ export function ReleaseNameDialog({
       footer={
         <>
           <DialogClose>
-            <Button disabled={isSubmitting}>Cancel</Button>
+            <Button busy={isSubmitting}>Cancel</Button>
           </DialogClose>
           <Button type="submit" form={formId} variant="primary" busy={isSubmitting}>
             {submitLabel}

@@ -85,7 +85,7 @@ export function AddToReleaseDialog({
         description={`Add “${title || 'Untitled'}” to a release, and it goes live together with the other entries in it.`}
         footer={
           <DialogClose>
-            <Button disabled={add.isPending}>Cancel</Button>
+            <Button busy={add.isPending}>Cancel</Button>
           </DialogClose>
         }
       >
@@ -109,17 +109,17 @@ export function AddToReleaseDialog({
             </li>
           ))}
           <li>
-            <button
+            <Pressable
               type="button"
               className="rl-pick-btn rl-pick-new"
-              disabled={add.isPending}
+              busy={add.isPending}
               onClick={() => {
                 onOpenChange(false);
                 setNaming(true);
               }}
             >
               New release…
-            </button>
+            </Pressable>
           </li>
         </ul>
       </Dialog>

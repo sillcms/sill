@@ -244,7 +244,7 @@ function Terms({ title }: { title: string }) {
           >
             Delete…
           </Button>
-          <Button size="sm" variant="ghost" disabled={translate.isPending} onClick={() => setSelected([])}>
+          <Button size="sm" variant="ghost" busy={translate.isPending} onClick={() => setSelected([])}>
             Clear
           </Button>
         </div>

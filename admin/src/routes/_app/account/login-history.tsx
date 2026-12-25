@@ -127,7 +127,8 @@ function LoginHistoryPage() {
             onPrev={() => goTo(page - 1)}
             onNext={() => goTo(page + 1)}
             prevDisabled={page === 1}
-            nextDisabled={history.isPlaceholderData || page * LOGIN_HISTORY_PAGE_SIZE >= totals.total}
+            busy={history.isPlaceholderData}
+            nextDisabled={page * LOGIN_HISTORY_PAGE_SIZE >= totals.total}
           />
         </>
       )}

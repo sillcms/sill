@@ -11,7 +11,7 @@ type PressableProps = ComponentProps<'button'> & {
 
 // The one <button> behind every kit button. A screen passes `busy` for a running
 // request and `disabled` for anything else (nothing to save, no right).
-export function Pressable({ busy = false, disabled, onClick, onFocus, onBlur, ref, ...props }: PressableProps) {
+export function Pressable({ busy = false, disabled, onClick, onFocus, onBlur, onKeyDown, ref, ...props }: PressableProps) {
   const own = useRef<HTMLButtonElement | null>(null);
   // Set while this button holds the focus through its own request.
   const holding = useRef(false);
@@ -79,13 +79,22 @@ export function Pressable({ busy = false, disabled, onClick, onFocus, onBlur, re
         if (busy) event.preventDefault();
         else onClick?.(event);
       }}
+      // A held key presses once, even on a button that gets the focus while it is down.
+      onKeyDown={(event) => {
+        if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+        else onKeyDown?.(event);
+      }}
       // A menu or a dialog hands the focus back while the request is still running.
       onFocus={(event) => {
         if (busy) hold(event.currentTarget);
         onFocus?.(event);
       }}
       onBlur={(event) => {
-        if (event.relatedTarget) holding.current = false;
+        // No related target: a click on empty page, or the browser dropping a
+        // button that is gone or disabled. Leaving the window keeps it active.
+        const el = event.currentTarget;
+        const left = el.isConnected && !el.matches(':disabled') && document.activeElement !== el;
+        if (event.relatedTarget || left) holding.current = false;
         onBlur?.(event);
       }}
     />

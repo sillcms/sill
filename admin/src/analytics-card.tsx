@@ -203,7 +203,7 @@ function AnalyticsForm({ connection }: { connection: AnalyticsConnection }) {
         footer={
           <>
             <DialogClose>
-              <Button disabled={disconnect.isPending}>Cancel</Button>
+              <Button busy={disconnect.isPending}>Cancel</Button>
             </DialogClose>
             <Button variant="danger" busy={disconnect.isPending} onClick={() => disconnect.mutate()}>
               {disconnect.isPending ? 'Disconnecting…' : 'Disconnect'}

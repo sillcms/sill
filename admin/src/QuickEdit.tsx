@@ -18,7 +18,7 @@ import { changeEntryTerms, createTerm, entryTermsKey, entryTermsQuery, everyTerm
 import { translationKeys } from './translations';
 import { peopleQuery, type Person } from './users';
 import { Avatar } from './ui/Avatar';
-import { Button, IconButton } from './ui/Button';
+import { Button, IconButton, Pressable } from './ui/Button';
 import { Combobox } from './ui/Combobox';
 import { Field, FormAlert, Input, Textarea } from './ui/Field';
 import { Dialog, DialogClose, Popover } from './ui/Overlay';
@@ -85,7 +85,7 @@ export function QuickEditDrawer({
               Open editor
             </Button>
             <DialogClose>
-              <IconButton label="Close quick edit" disabled={saving}>
+              <IconButton label="Close quick edit" busy={saving}>
                 <X size={16} aria-hidden />
               </IconButton>
             </DialogClose>
@@ -94,7 +94,7 @@ export function QuickEditDrawer({
         footer={
           <>
             <span className="qe-note">Nothing goes live from here.</span>
-            <Button type="button" onClick={requestClose} disabled={detail.isPending || saving}>
+            <Button type="button" onClick={requestClose} busy={saving} disabled={detail.isPending}>
               Cancel
             </Button>
             <Button variant="primary" type="submit" form="quick-edit" busy={saving} disabled={!detail.data || !canQuickEdit(entry, profile)}>
@@ -381,17 +381,18 @@ function AuthorField({
         label="Choose an author"
         open={open}
         onOpenChange={(next) => {
+          if (next && disabled) return;
           setOpen(next);
           if (!next) setQ('');
         }}
         trigger={
-          <button type="button" className="ui-inp ui-selb qe-author" disabled={disabled}>
+          <Pressable type="button" className="ui-inp ui-selb qe-author" busy={disabled} data-disabled={disabled || undefined}>
             <span className="el-person">
               {chosen && <Avatar name={chosen.name} {...(chosen.avatar_url && { src: chosen.avatar_url })} />}
               {chosen?.name ?? 'No author'}
             </span>
             <ChevronDown size={14} className="ui-icon" aria-hidden />
-          </button>
+          </Pressable>
         }
       >
         <div className="el-tag-pop">

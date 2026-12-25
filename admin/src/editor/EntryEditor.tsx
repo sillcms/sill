@@ -1257,7 +1257,7 @@ export function EntryEditor({
         description="The published version will stay live. Your changes will stay saved as a draft, without a publication time."
         footer={
           <>
-            <Button onClick={() => setCancellingSchedule(false)} disabled={publish.isPending}>Keep schedule</Button>
+            <Button onClick={() => setCancellingSchedule(false)} busy={publish.isPending}>Keep schedule</Button>
             <Button onClick={() => publish.mutate('cancel-schedule')} busy={publish.isPending} disabled={conflict}>
               {publish.isPending ? 'Cancelling…' : 'Cancel schedule'}
             </Button>
@@ -1284,7 +1284,7 @@ export function EntryEditor({
         description="The published version will stay live. Your saved draft and any unsaved edits will be discarded. This cannot be undone."
         footer={
           <>
-            <Button onClick={() => setDiscarding(false)} disabled={discard.isPending}>Keep editing</Button>
+            <Button onClick={() => setDiscarding(false)} busy={discard.isPending}>Keep editing</Button>
             <Button variant="danger" onClick={() => discard.mutate()} busy={discard.isPending} disabled={conflict}>
               {discard.isPending ? 'Discarding…' : 'Discard draft changes'}
             </Button>

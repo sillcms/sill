@@ -340,7 +340,7 @@ function ReleasePage() {
         footer={
           <>
             <DialogClose>
-              <Button disabled={publish.isPending}>Cancel</Button>
+              <Button busy={publish.isPending}>Cancel</Button>
             </DialogClose>
             <Button variant="primary" busy={publish.isPending} onClick={() => confirming && publish.mutate(confirming)}>
               {confirming?.rest ? 'Publish the rest' : `Publish ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`}
@@ -376,7 +376,7 @@ function ReleasePage() {
         footer={
           <>
             <DialogClose>
-              <Button disabled={destroy.isPending}>Cancel</Button>
+              <Button busy={destroy.isPending}>Cancel</Button>
             </DialogClose>
             <Button variant="danger" busy={destroy.isPending} onClick={() => destroy.mutate()}>
               Delete release
@@ -433,7 +433,7 @@ function ScheduleReleaseDialog({ release, onDone, onClose }: { release: Release;
       footer={
         <>
           <DialogClose>
-            <Button disabled={schedule.isPending}>Cancel</Button>
+            <Button busy={schedule.isPending}>Cancel</Button>
           </DialogClose>
           <Button
             variant="primary"

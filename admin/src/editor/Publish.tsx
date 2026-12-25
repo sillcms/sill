@@ -124,7 +124,7 @@ export function ScheduleDialog({
       footer={
         <>
           <DialogClose>
-            <Button disabled={busy}>Cancel</Button>
+            <Button busy={busy}>Cancel</Button>
           </DialogClose>
           <Button
             variant="primary"

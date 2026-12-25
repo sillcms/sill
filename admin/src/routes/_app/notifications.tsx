@@ -52,7 +52,7 @@ function NotificationsPage() {
           {item.read_at === null && <Button size="sm" busy={mark.isPending} onClick={() => mark.mutate([item.id])} aria-label={`Mark ${item.title} as read`}>Mark read</Button>}
         </li>)}
       </ul>}
-      <PrevNext label={`Page ${search.page}`} onPrev={() => void navigate({ search: { ...search, page: search.page - 1 } })} onNext={() => void navigate({ search: { ...search, page: search.page + 1 } })} prevDisabled={search.page === 1 || inbox.isFetching} nextDisabled={inbox.isFetching || (inbox.data?.items.length ?? 0) <= NOTIFICATION_PAGE_SIZE} />
+      <PrevNext label={`Page ${search.page}`} onPrev={() => void navigate({ search: { ...search, page: search.page - 1 } })} onNext={() => void navigate({ search: { ...search, page: search.page + 1 } })} busy={inbox.isFetching} prevDisabled={search.page === 1} nextDisabled={(inbox.data?.items.length ?? 0) <= NOTIFICATION_PAGE_SIZE} />
     </>}
     </TabPanel>
     </Tabs>

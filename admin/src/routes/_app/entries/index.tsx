@@ -503,7 +503,7 @@ function EntriesPage() {
           <Button size="sm" busy={bulkBusy || exportSelected.isPending} onClick={() => exportSelected.mutate(selected)}>
             {exportSelected.isPending ? 'Exporting…' : 'Export selected'}
           </Button>
-          <Button size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])}>
+          <Button size="sm" variant="ghost" busy={bulkBusy} onClick={() => setSelected([])}>
             Clear
           </Button>
         </div>

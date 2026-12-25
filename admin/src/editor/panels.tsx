@@ -441,7 +441,7 @@ export function RevisionsPanel({
         description="Restoring this revision will replace your unsaved edits. Keep editing to return without changing your work."
         footer={
           <>
-            <Button onClick={() => setRestoring(null)} disabled={restore.isPending}>Keep editing</Button>
+            <Button onClick={() => setRestoring(null)} busy={restore.isPending}>Keep editing</Button>
             <Button variant="primary" onClick={() => { if (restoring) restore.mutate(restoring); }} busy={restore.isPending}>
               {restore.isPending ? 'Restoring…' : 'Restore revision'}
             </Button>
