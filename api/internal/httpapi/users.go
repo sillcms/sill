@@ -23,16 +23,23 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		f := auth.UserFilter{Q: c.Query("q"), Role: c.Query("role"), Status: c.Query("status"), SecondStep: c.Query("second_step"), Limit: limit, Offset: offset}
-		if u, _ := auth.UserFromContext(c); !u.Has(auth.CapUsersManage) {
+		u, _ := auth.UserFromContext(c)
+		if !u.Has(auth.CapUsersManage) {
 			people, total, err := d.Auth.SearchPeople(c.Context(), f)
 			if err != nil {
 				return err
 			}
 			return c.JSON(fiber.Map{"data": people, "total": total})
 		}
+		if u.Scopes != nil && f.SecondStep != "" {
+			return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot filter by second_step")
+		}
 		users, total, err := d.Auth.ListDirectory(c.Context(), f)
 		if err != nil {
 			return err
+		}
+		for i := range users {
+			hideSecondStep(c, &users[i])
 		}
 		return c.JSON(fiber.Map{"data": users, "total": total})
 	})
@@ -111,6 +118,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		hideSecondStep(c, &u)
 		return sendData(c, fiber.StatusOK, u)
 	})
 	adm.Post("/users/:id/reactivate", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
@@ -242,6 +250,13 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+}
+
+// hideSecondStep leaves has_second_step out of an answer to a scoped token.
+func hideSecondStep(c fiber.Ctx, user *auth.DirectoryUser) {
+	if u, _ := auth.UserFromContext(c); u.Scopes != nil {
+		user.HasSecondStep = nil
+	}
 }
 
 type createdToken struct {

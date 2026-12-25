@@ -532,7 +532,7 @@ func (s *Store) PutTwoFactorPolicy(ctx context.Context, roles []Role, graceDays 
 	var policy TwoFactorPolicy
 	var stored []string
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := endExpiredSessions(ctx, tx); err != nil {
+		if err := s.endExpiredSessions(ctx, tx); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `INSERT INTO two_factor_policy AS p (id, required_roles, grace_days, required_since)

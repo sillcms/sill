@@ -54,7 +54,7 @@ The days count from the later of two times:
 
 Other changes to these rules don't start the days again. Taking a role off the list and saving, then adding it again, does. More or fewer days move the date for everyone who is still waiting.
 
-When a person's days are over, sign-in asks them to set up an authenticator app before they get in. A session they opened without a second step during those days ends then too. One they opened before the role was required keeps the times on the **Security** page and loses the longer ones of **Keep me signed in**. API tokens and connected apps keep working.
+When a person's days are over, sign-in asks them to set up an authenticator app before they get in. A session they opened without a second step during those days ends then too, also when you shorten the days while it is open. One they opened before the role was required keeps the times on the **Security** page and loses the longer ones of **Keep me signed in**. API tokens and connected apps keep working.
 
 ### Remind someone
 
@@ -66,7 +66,7 @@ A person who still has a recovery code can sign in with it and set up a new devi
 
 1. Make sure the request really comes from that person. After the reset, their password alone opens the account, unless their role needs a second step and their days are over.
 2. On the **Users** page, open their menu and choose **Reset two-step verification…**
-3. Enter your own password and choose **Reset**.
+3. Enter your own password and choose **Reset**. An administrator who only signs in with single sign-on has no password and can't do this; another administrator with a password can, or `sill user reset-two-factor <email>` on the server.
 
 This removes their authenticator app, their recovery codes and all their passkeys, and signs them out everywhere. Their password, API tokens and connected apps stay. They get an email about it if the server sends email. The server's log records who did it, as `auth.two_factor_reset`.
 

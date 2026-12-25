@@ -6553,8 +6553,8 @@ export interface components {
              * @description Latest admin session activity or successful sign-in
              */
             last_active_at: string | null;
-            /** @description Whether the user has set up an authenticator app or a passkey */
-            has_second_step: boolean;
+            /** @description Whether the user has set up an authenticator app or a passkey. Left out for a scoped or OAuth token */
+            has_second_step?: boolean;
             /** @description No configured server key opens the user's two-step verification secret, so their codes fail until an administrator resets it */
             two_factor_unreadable: boolean;
         };
@@ -14606,7 +14606,7 @@ export interface operations {
                 role?: components["schemas"]["Role"];
                 /** @description Directory only; omit for both */
                 status?: "active" | "deactivated";
-                /** @description Directory only: just the users without an authenticator app or passkey */
+                /** @description Directory only: just the users without an authenticator app or passkey. A scoped or OAuth token with users:manage gets 403 */
                 second_step?: "missing";
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];

@@ -31,8 +31,10 @@ type DirectoryUser struct {
 	// TwoFactorUnreadable means no configured key opens the user's two-step
 	// verification secret, so their codes fail until it is reset.
 	TwoFactorUnreadable bool `json:"two_factor_unreadable"`
-	// HasSecondStep means they set up an authenticator app or a passkey.
-	HasSecondStep bool `json:"has_second_step"`
+	// HasSecondStep means they set up an authenticator app or a passkey. It is
+	// nil where the reader has no need to know that a password alone opens the
+	// account.
+	HasSecondStep *bool `json:"has_second_step,omitempty"`
 }
 
 // Person is the part of a user that anyone signed in to the admin may see,

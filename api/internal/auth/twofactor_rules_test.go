@@ -162,6 +162,154 @@ func TestSessionsWithoutASecondStepAndTheTwoStepDeadline(t *testing.T) {
 	}
 }
 
+func saveTwoStepRule(t *testing.T, store *Store, graceDays int) {
+	t.Helper()
+	if _, err := store.PutTwoFactorPolicy(t.Context(), []Role{RoleEditor}, &graceDays); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Site times of 300 days leave only the deadline to end these sessions.
+func TestFewerDaysEndSessionsWithoutASecondStep(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	u := userWithTestPassword(t, pool, store, "without@example.test", RoleEditor)
+	with, enrollment := enrolledUser(t, pool, store, "with@example.test", RoleEditor)
+	if _, err := store.PutSessionPolicy(t.Context(), int((200 * day).Seconds()), int((300 * day).Seconds()), nil); err != nil {
+		t.Fatal(err)
+	}
+	before := signInForTest(t, store, u, LoginMetadata{}).SessionToken
+	ageSession(t, pool, before, 11*day, 0)
+	requireTwoStep(t, pool, store, RoleEditor, 90, 10*day)
+	inTime := map[string]string{
+		"a usual session": signInForTest(t, store, u, LoginMetadata{}).SessionToken,
+		"a kept session":  signInForTest(t, store, u, kept).SessionToken,
+	}
+	withStep, err := store.CompleteTwoFactorLogin(t.Context(), signInForTest(t, store, with, LoginMetadata{}).SessionToken, enrollment.RecoveryCodes[0], true, LoginMetadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	saveTwoStepRule(t, store, 20)
+	for name, token := range inTime {
+		_, sess, err := store.ResolveSession(t.Context(), token)
+		if err != nil {
+			t.Fatalf("%s with ten days left: %v", name, err)
+		}
+		ends, err := store.SessionEndsAt(t.Context(), sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantAbout(t, name+" after a cut to 20 days", ends, 10*day)
+	}
+
+	saveTwoStepRule(t, store, 5)
+	check := func(when string) {
+		t.Helper()
+		for name, token := range inTime {
+			if sessionOpen(t, store, token) {
+				t.Errorf("%s without a second step is open %s", name, when)
+			}
+		}
+		if !sessionOpen(t, store, before) {
+			t.Errorf("a session from before the rule ended %s", when)
+		}
+		if !sessionOpen(t, store, withStep.SessionToken) {
+			t.Errorf("a session with a second step ended %s", when)
+		}
+	}
+	check("after the days were cut to 5")
+	if list, err := store.ListSessions(t.Context(), u.ID, uuid.Nil, 50, 0); err != nil || len(list) != 1 {
+		t.Errorf("listed sessions = %+v, %v; want only the one from before the rule", list, err)
+	}
+	saveTwoStepRule(t, store, 90)
+	check("after the days were raised again")
+}
+
+// The sign-in reads 90 days and then waits for the save that cuts them.
+func TestFewerDaysReachASignInInFlight(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	u := userWithTestPassword(t, pool, store, "flight@example.test", RoleEditor)
+	requireTwoStep(t, pool, store, RoleEditor, 90, 10*day)
+	var res LoginResult
+	none := 0
+	for i, err := range testdb.Queue(t, pool, `SELECT 1 FROM session_policy WHERE id = $1 FOR UPDATE`, true,
+		func() error {
+			_, err := store.PutTwoFactorPolicy(t.Context(), []Role{RoleEditor}, &none)
+			return err
+		},
+		func() (err error) {
+			res, err = store.Login(t.Context(), u.Email, keepTestPassword, LoginMetadata{})
+			return err
+		}) {
+		if err != nil {
+			t.Fatalf("operation %d: %v", i+1, err)
+		}
+	}
+	if res.SecondFactor != "" {
+		t.Fatalf("the sign-in asks for %q, so it did not read the rule before the cut", res.SecondFactor)
+	}
+	if sessionOpen(t, store, res.SessionToken) {
+		t.Error("a sign-in that read the old days is open past the deadline in force")
+	}
+}
+
+// The rule is first saved while the sign-in waits, so it is younger than the
+// sign-in's transaction, which still reads it.
+func TestFewerDaysReachASignInThatStartedBeforeTheRule(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	u := userWithTestPassword(t, pool, store, "early@example.test", RoleEditor)
+	var res LoginResult
+	testdb.LocksInOrder(t, pool, func() (err error) {
+		res, err = store.Login(t.Context(), u.Email, keepTestPassword, kept)
+		return err
+	}, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, u.ID,
+		`INSERT INTO two_factor_policy AS p (id, required_roles, grace_days, required_since)
+			VALUES (true, '{editor}', $1, jsonb_build_object('editor', clock_timestamp()))
+			ON CONFLICT (id) DO UPDATE SET required_roles = EXCLUDED.required_roles, grace_days = EXCLUDED.grace_days, required_since = EXCLUDED.required_since`, 14)
+	wantAbout(t, "a kept session under the new rule", res.ExpiresAt, 14*day)
+	if !sessionOpen(t, store, res.SessionToken) {
+		t.Fatal("the session ended while the days run")
+	}
+	saveTwoStepRule(t, store, 0)
+	if sessionOpen(t, store, res.SessionToken) {
+		t.Error("a session that got the rule's deadline outlived the cut")
+	}
+}
+
+func TestSignInSeesARoleChangeItWaitedFor(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	u := userWithTestPassword(t, pool, store, "promoted@example.test", RoleAuthor)
+	requireTwoStep(t, pool, store, RoleAdministrator, 0, 0)
+	var res LoginResult
+	for i, err := range testdb.Queue(t, pool, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, u.ID,
+		func() error {
+			_, err := store.UpdateUserRole(t.Context(), u.ID, RoleAdministrator)
+			return err
+		},
+		func() (err error) {
+			res, err = store.Login(t.Context(), u.Email, keepTestPassword, LoginMetadata{})
+			return err
+		}) {
+		if err != nil {
+			t.Fatalf("operation %d: %v", i+1, err)
+		}
+	}
+	if res.SecondFactor != SecondFactorEnrollment {
+		t.Errorf("the sign-in of a new administrator asks for %q, want %q", res.SecondFactor, SecondFactorEnrollment)
+	}
+	if sessionOpen(t, store, res.SessionToken) {
+		t.Error("the session is open before its second step")
+	}
+}
+
 // A server without the key for authenticator secrets asks nobody for a second
 // step, so a rule left in its database must not shorten or end a session.
 func TestTwoStepRuleOfAServerWithTwoStepSignInOff(t *testing.T) {
@@ -173,6 +321,10 @@ func TestTwoStepRuleOfAServerWithTwoStepSignInOff(t *testing.T) {
 	p, err := store.Profile(t.Context(), u.ID)
 	if err != nil || p.TwoFactorDeadline != nil {
 		t.Errorf("deadline = %v, %v; want none", p.TwoFactorDeadline, err)
+	}
+	passTwoStepTime(t, pool, 15*day)
+	if !sessionOpen(t, store, signInForTest(t, store, u, LoginMetadata{}).SessionToken) {
+		t.Error("the deadline ended a session while two-step sign-in is off")
 	}
 }
 

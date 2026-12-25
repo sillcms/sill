@@ -348,6 +348,30 @@ func TestWhoIsMissingASecondStep(t *testing.T) {
 	}
 }
 
+// A token limited to users:manage lists and deactivates people, but must not
+// learn which accounts a password alone opens.
+func TestScopedTokensDoNotLearnWhoHasASecondStep(t *testing.T) {
+	app, pool, _ := twoStepApp(t)
+	person := testdb.User(t, pool, "author")
+	limited := scopedToken(t, pool, testdb.User(t, pool, "administrator"), auth.CapUsersManage)
+	const field = `"has_second_step"`
+	for _, tt := range []struct {
+		name, method, path, token string
+		status                    int
+		want, wantNot             string
+	}{
+		{"the list with a limited token", http.MethodGet, "/api/v1/admin/users", limited, http.StatusOK, person.String(), field},
+		{"the filter with a limited token", http.MethodGet, "/api/v1/admin/users?second_step=missing", limited, http.StatusForbidden, "scoped tokens cannot filter by second_step", person.String()},
+		{"a deactivation with a limited token", http.MethodPost, "/api/v1/admin/users/" + person.String() + "/deactivate", limited, http.StatusOK, person.String(), field},
+		{"the list with a full token", http.MethodGet, "/api/v1/admin/users", adminToken, http.StatusOK, field + ":false", "scoped"},
+	} {
+		status, body := request(t, app, tt.method, tt.path, tt.token, "")
+		if status != tt.status || !strings.Contains(string(body), tt.want) || strings.Contains(string(body), tt.wantNot) {
+			t.Errorf("%s = %d %s, want %d with %s and without %s", tt.name, status, body, tt.status, tt.want, tt.wantNot)
+		}
+	}
+}
+
 func queuedKinds(t *testing.T, pool *pgxpool.Pool, kind string) int {
 	t.Helper()
 	return len(testdb.QueuedArgs[json.RawMessage](t, pool, kind))

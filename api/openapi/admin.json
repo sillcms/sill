@@ -11672,7 +11672,7 @@
                 "missing"
               ]
             },
-            "description": "Directory only: just the users without an authenticator app or passkey"
+            "description": "Directory only: just the users without an authenticator app or passkey. A scoped or OAuth token with users:manage gets 403"
           },
           {
             "$ref": "#/components/parameters/Limit"
@@ -22669,7 +22669,7 @@
               },
               "has_second_step": {
                 "type": "boolean",
-                "description": "Whether the user has set up an authenticator app or a passkey"
+                "description": "Whether the user has set up an authenticator app or a passkey. Left out for a scoped or OAuth token"
               },
               "two_factor_unreadable": {
                 "type": "boolean",
@@ -22680,7 +22680,6 @@
               "can_publish",
               "deactivated_at",
               "last_active_at",
-              "has_second_step",
               "two_factor_unreadable"
             ]
           }
