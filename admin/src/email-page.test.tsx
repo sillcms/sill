@@ -32,7 +32,7 @@ function profile(role: Profile['role']): Profile {
 }
 
 const settings: EmailSettings = {
-  driver: 'smtp', default_name: 'Sill', default_address: 'noreply@env.example', sender_name: '', sender_address: '', reply_to: '', dkim_selector: '', domain_check: null, sender_refusal: null,
+  driver: 'smtp', default_name: 'Sill', default_address: 'noreply@env.example', sender_name: '', sender_address: '', reply_to: '', dkim_selector: '', domain_check: null, sender_refusal: null, updated_at: '1970-01-01T00:00:00Z',
 };
 const mails: EmailMail[] = [
   { key: 'password_reset', name: 'Password reset', description: 'The link.', always: true, enabled: true },
@@ -164,10 +164,47 @@ test('saving the sender sends every field, and a refusal lands on its field', as
   await submit();
   await until(() => text().includes('reply_to must be one email address'), 'the server error');
   expect(document.querySelector('input[name="reply_to"]')?.getAttribute('aria-invalid')).toBe('true');
-  expect(api.sent('PUT', '/integrations/email')[0]?.body).toEqual({ sender_name: '', sender_address: 'news@example.com', reply_to: '', dkim_selector: '' });
+  expect(api.sent('PUT', '/integrations/email')[0]?.body).toEqual({ sender_name: '', sender_address: 'news@example.com', reply_to: '', dkim_selector: '', updated_at: '1970-01-01T00:00:00Z' });
 
   await act(async () => { void page.router.navigate({ to: '/integrations/email', search: { view: 'mails' } }); });
   await until(() => text().includes('Leave without saving?'), 'the question about unsaved changes');
+  await page.unmount();
+});
+
+test('a save from an older tab is refused, keeps what was typed, and can be made after a reload', async () => {
+  const SavedSender = z.object({ sender_name: z.string(), reply_to: z.string(), updated_at: z.string() });
+  let stored = settings;
+  let saves = 0;
+  const api = fakeApi({
+    now: () => stored,
+    put: (values) => {
+      const sent = SavedSender.parse(values);
+      if (sent.updated_at !== stored.updated_at) return Response.json({ detail: 'email settings changed since they were read', code: 'conflict' }, { status: 409 });
+      stored = { ...stored, ...sent, updated_at: `2026-12-25T10:00:0${++saves}Z` };
+      return Response.json({ data: stored });
+    },
+  });
+  const page = await mount('/integrations/email');
+  const value = (name: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"]`)?.value;
+  await until(() => value('reply_to') !== undefined, 'the form');
+  stored = { ...stored, sender_name: 'News', updated_at: '2026-12-25T09:00:00Z' };
+  await type('reply_to', 'desk@example.com');
+  await submit();
+  await until(() => text().includes('These settings changed since you opened them.'), 'the conflict');
+  expect(document.querySelector('form [role="alert"]')?.textContent).toContain('Your edits are still here');
+  expect([value('sender_name'), value('reply_to'), stored.sender_name]).toEqual(['', 'desk@example.com', 'News']);
+
+  await click(find('button', 'Reload settings'));
+  await until(() => value('sender_name') === 'News', 'the latest values');
+  expect(text()).not.toContain('These settings changed since you opened them.');
+  // Each save answers a new version, so the next one is not refused.
+  for (const reply of ['desk@example.com', 'help@example.com']) {
+    await type('reply_to', reply);
+    await submit();
+    await until(() => stored.reply_to === reply && find('button', 'Save sender').hasAttribute('disabled'), `the save of ${reply}`);
+  }
+  expect(stored.sender_name).toBe('News');
+  expect(api.sent('PUT', '/integrations/email')).toHaveLength(3);
   await page.unmount();
 });
 

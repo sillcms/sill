@@ -43,6 +43,10 @@ know. Sill then [uses `MAIL_FROM`](#when-the-mail-server-refuses-the-sender).
 
 The change applies to the next mail that goes out, including mail that is already queued.
 
+If someone else saved the sender after you opened the page, or you did in another tab, Sill refuses
+your save, so that it doesn't undo theirs. What you typed stays in the form. **Reload settings** puts
+the saved values in its place.
+
 ### Use an administrator's mailbox
 
 Mail that can't be delivered comes back to the sender address, because Sill gives the mail server the

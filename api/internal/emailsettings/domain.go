@@ -82,7 +82,7 @@ func (s *Store) CheckDomain(ctx context.Context) (DomainCheck, error) {
 	wg.Wait()
 	check.CheckedAt = time.Now().UTC()
 	if _, err := s.pool.Exec(ctx, `
-		INSERT INTO email_settings (id, domain_check) VALUES (true, $1)
+		INSERT INTO email_settings (id, domain_check, updated_at) VALUES (true, $1, 'epoch')
 		ON CONFLICT (id) DO UPDATE SET domain_check = EXCLUDED.domain_check`, check); err != nil {
 		return DomainCheck{}, fmt.Errorf("save domain check: %w", err)
 	}

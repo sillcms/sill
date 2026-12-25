@@ -1,13 +1,15 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
+import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { errorText } from './api';
 import {
-  checkEmailDomain, type EmailDomainCheck, type EmailDomainRecord, emailKeys, type EmailSettings, RECORD_STATUS, saveSender, SenderSchema, senderValues, type SenderValues,
+  checkEmailDomain, type EmailDomainCheck, type EmailDomainRecord, emailKeys, type EmailSettings, emailSettingsQuery, RECORD_STATUS, saveSender, SenderSchema, senderValues, type SenderValues,
 } from './email';
 import { applyServerErrors } from './form-errors';
 import { formatDateTime } from './format';
+import { settingsChanged } from './settings';
 import { showToast } from './toast';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -23,19 +25,41 @@ export function SenderForm({ settings }: { settings: EmailSettings }) {
     resolver: zodResolver(SenderSchema),
     defaultValues: senderValues(settings),
   });
+  const [readUpdatedAt, setReadUpdatedAt] = useState(settings.updated_at);
+  const [conflict, setConflict] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const save = useMutation({
-    mutationFn: saveSender,
+    mutationFn: (values: SenderValues) => saveSender({ ...values, updated_at: readUpdatedAt }),
     meta: { errorToast: false },
     onSuccess: (saved, sent) => {
       client.setQueryData(emailKeys.settings(), saved);
+      setReadUpdatedAt(saved.updated_at);
+      setConflict(false);
       const typed = getValues();
       reset(senderValues(saved));
       // What was typed while the save ran is not saved yet.
       for (const name of senderFields) if (typed[name].trim() !== sent[name]) setValue(name, typed[name], { shouldDirty: true });
       showToast('Sender saved.');
     },
-    onError: (error) => applyServerErrors(error, setError, senderFields),
+    onError: (error) => {
+      const changed = settingsChanged(error);
+      setConflict(changed);
+      if (!changed) applyServerErrors(error, setError, senderFields);
+    },
   });
+  async function reloadSettings() {
+    setReloading(true);
+    try {
+      const fresh = await client.query({ ...emailSettingsQuery, staleTime: 0 });
+      setReadUpdatedAt(fresh.updated_at);
+      setConflict(false);
+      reset(senderValues(fresh));
+    } catch (error) {
+      setError('root.server', { message: errorText(error) });
+    } finally {
+      setReloading(false);
+    }
+  }
   const unsaved = isDirty || save.isPending;
   // The other tabs replace this form, so a change of ?view= asks too.
   const blocker = useBlocker({ shouldBlockFn: () => unsaved, enableBeforeUnload: () => unsaved, withResolver: true });
@@ -44,6 +68,12 @@ export function SenderForm({ settings }: { settings: EmailSettings }) {
     <Card title="Sender" description="Who mail from this site comes from. Your mail server must be allowed to send for the address.">
       <form className="email-form" aria-label="Sender" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
         <FormAlert errors={errors} />
+        {conflict && (
+          <div className="pg-alert" role="alert">
+            <p>These settings changed since you opened them. Your edits are still here; reload the settings to see the latest values.</p>
+            <div className="pg-row"><Button size="sm" disabled={reloading} onClick={() => void reloadSettings()}>{reloading ? 'Reloading…' : 'Reload settings'}</Button></div>
+          </div>
+        )}
         <Field label="Name" description={fallback(settings.default_name)} error={errors.sender_name?.message}>
           <Input autoComplete="off" maxLength={100} placeholder={settings.default_name} {...register('sender_name')} />
         </Field>
