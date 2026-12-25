@@ -38,17 +38,19 @@ func TestWithDatabaseKeepsTheRestOfAConnectionString(t *testing.T) {
 		"postgresql://cms:secret@db.test:5442?dbname=cms_test&sslmode=disable",
 		"host=db.test port=5442 user=cms password='a://b' dbname=cms_test sslmode=disable",
 	} {
-		own, err := withDatabase(databaseURL, "cms_test_p_db")
-		if err != nil {
-			t.Fatal(err)
-		}
-		config, err := pgx.ParseConfig(own)
-		if err != nil {
-			t.Errorf("%s: %v", databaseURL, err)
-			continue
-		}
-		if config.Host != "db.test" || config.Port != 5442 || config.User != "cms" || config.Database != "cms_test_p_db" {
-			t.Errorf("%s: read as %s@%s:%d/%s", databaseURL, config.User, config.Host, config.Port, config.Database)
+		for _, name := range []string{"cms_test_p_db", `it's a \ test_p_db`} {
+			own, err := withDatabase(databaseURL, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			config, err := pgx.ParseConfig(own)
+			if err != nil {
+				t.Errorf("%s: %v", databaseURL, err)
+				continue
+			}
+			if config.Host != "db.test" || config.Port != 5442 || config.User != "cms" || config.Database != name {
+				t.Errorf("%s: read as %s@%s:%d/%s", databaseURL, config.User, config.Host, config.Port, config.Database)
+			}
 		}
 	}
 }

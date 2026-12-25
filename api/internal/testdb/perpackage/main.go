@@ -151,7 +151,7 @@ func isURL(databaseURL string) bool {
 // withDatabase is databaseURL with name as its database.
 func withDatabase(databaseURL, name string) (string, error) {
 	if !isURL(databaseURL) {
-		return databaseURL + " dbname=" + name, nil
+		return databaseURL + " dbname='" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(name) + "'", nil
 	}
 	u, err := url.Parse(databaseURL)
 	if err != nil {
