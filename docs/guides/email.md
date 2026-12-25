@@ -2,7 +2,8 @@
 
 Sill sends mail to the people who work on a site: password resets, invitations and notifications. The
 server's environment says how mail is delivered. **Integrations > Email** in the admin sets who it
-comes from and which notifications send mail, and shows whether it arrives at your mail server.
+comes from, what each mail says and which notifications send mail, and shows whether it arrives at your
+mail server.
 
 ## Turn email on
 
@@ -20,9 +21,11 @@ email is on.
 Reading and changing the email settings needs the `settings:manage` capability, which only
 administrators have. An API token needs the `settings:manage` scope as well.
 
-A token with chosen scopes can't save the sender, not even with `settings:manage`: mail that can't be
-delivered, password reset links included, can come back to that address. Use the admin or a token
-without scopes. Such a token can still change the switches and check the domain.
+A token with chosen scopes can't save the sender or the text of a mail, not even with
+`settings:manage`. Mail that can't be delivered, password reset links included, can come back to the
+sender address, and people act on what a password reset or a sign-in alert tells them. Use the admin or
+a token without scopes. A token with chosen scopes can still change the switches, check the domain and
+read the texts. An administrator who is viewing the admin as someone else can't change any of it.
 
 ## Set the sender
 
@@ -135,6 +138,77 @@ Mail that people need to sign in, or that is about the safety of their account, 
 - Two-step reminder, which an administrator [sends to one person](admin.md#remind-someone)
 - Two-step verification reset, to the person whose second step [an administrator removed](admin.md#help-someone-who-lost-their-device)
 
+## Change what a mail says
+
+Every mail has a built-in subject and text, in English. To write your own, for example with the name of
+your site or in another language:
+
+1. On the **Mails** tab, choose **Edit text** next to the mail.
+2. Change the subject and the text. **Preview** beside them shows the mail with made-up names and links
+   while you type.
+3. Choose **Save text**.
+
+The list of mails then shows **Edited** next to it. The preview in the list, the test and the real mail
+all use your text. Each mail has one text for everyone, whatever their language. Mail is plain text, so
+there is no bold or HTML, but most mail programs turn a web address into a link. The notification in the
+admin keeps the built-in words, and so does the mark `[Test]` before the subject of a test.
+
+### Placeholders
+
+A name in braces, such as `{link}` or `{inviter}`, stands for something that differs from mail to mail.
+The editor lists the placeholders of the mail with what each one is. Choose one to put it where you last
+typed. Sill refuses a text and says what is wrong when:
+
+- it lacks a required placeholder:
+
+  | Mail | Required in the text |
+  | --- | --- |
+  | Password reset, Invitation, Confirm a new address, Two-step reminder, Two-step verification reset, Failed sign-ins, Sign-in after failed tries | `{link}` |
+  | Address about to change | `{new_email}` |
+  | API token expires soon | `{token}` |
+  | New invite requested | `{invitee}` |
+  | Drafts left by agents | `{drafts}` and `{preferences_link}` |
+
+- it has a placeholder that the mail doesn't have, or a brace that belongs to none. Braces are only for
+  placeholders;
+- the subject has a link, a list or another placeholder that is only for the text;
+- a link, or a placeholder with links in it, has something right before or after it. It needs a space
+  or a line break on both sides, because a mail program takes a full stop or a quotation mark for a part
+  of the address;
+- the subject has more than 150 characters or a line break, or the text more than 5000 characters.
+
+Sill puts in each value once and as it is: a name or a title that looks like a placeholder appears as
+someone typed it. In a value that is one line, such as a name, a line break becomes a space. A subject
+that gets longer than 250 characters with the values in it is cut off with `…`. When a placeholder is
+alone on its line but for spaces or tabs and has nothing to show, such as `{note}` in an invitation without
+a note, the line and the empty line after it are left out.
+
+A text can't turn a mail off or change who gets it. The [switches](#choose-which-notifications-send-mail)
+do that, for the mails that have one.
+
+### When Sill reads the text
+
+Sill reads the text of every mail at the moment it sends it. A change therefore also counts for mail
+that is queued, that waits for the end of someone's quiet hours or that is tried again. The one
+exception is a notification that was already waiting when you upgraded from a version without editable
+texts: it goes out as it was written.
+
+### Restore the built-in text
+
+Choose **Restore the built-in text** in the editor and confirm. Your text is deleted. The mail follows
+the built-in text again, with the changes that later versions of Sill make to it. While a mail is
+edited, it doesn't get those changes.
+
+If someone else saved or restored the text after you opened it, Sill refuses your save or restore. What
+you typed stays in the form. **Reload text** puts the saved text in its place.
+
+### A text that no longer fits
+
+A later version of Sill can remove a placeholder that your text uses, or require one that it lacks. The
+mail still goes out, with the built-in text. The list shows **Edited, not used** next to it, the editor
+says what is wrong, and the server's log has a warning with the event `email.text_not_usable`, once for
+each saved text until the server restarts. Correct your text or restore the built-in one.
+
 ## Daily list of agents' drafts
 
 Someone who wants to hear of the drafts that agents leave turns on **Daily list of drafts left by
@@ -177,7 +251,7 @@ It doesn't send that one again, and lists its drafts in the next day's mail.
 ## Preview a mail and send a test
 
 **Preview** shows the subject and text of a mail, made by the same code that sends it, with made-up
-names and links. Mail is plain text and in English, like the admin.
+names and links. [Your own text](#change-what-a-mail-says) is used where you saved one.
 
 **Send me a test** sends that mail to the address of your own account, with `[Test]` before the
 subject. It can't go to another address. You can send 5 tests in 10 minutes. When the mail server

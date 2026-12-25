@@ -3,11 +3,13 @@ package notifications
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/email"
+	"gocms/api/internal/mailtexts"
 )
 
 const (
@@ -18,25 +20,29 @@ const (
 // digestMessage lists drafts, out of total, with links under adminURL.
 func digestMessage(drafts []content.AgentDraft, total int, adminURL string) email.Message {
 	adminURL = strings.TrimRight(adminURL, "/")
-	subject, intro := "1 draft from an agent waits for review", "An agent left a draft that waits for review."
+	summary, intro := "1 draft from an agent waits for review", "An agent left a draft that waits for review."
 	if total != 1 {
-		subject = fmt.Sprintf("%d drafts from agents wait for review", total)
+		summary = fmt.Sprintf("%d drafts from agents wait for review", total)
 		intro = fmt.Sprintf("Agents left %d drafts that wait for review.", total)
 	}
-	var b strings.Builder
-	b.WriteString(intro)
+	list := make([]string, 0, len(drafts)+1)
 	for _, d := range drafts {
 		title := plainLine(d.Title, maxDigestTitle)
 		if title == "" {
 			title = "Untitled"
 		}
-		fmt.Fprintf(&b, "\n\n%s\n%s, left by %s\n%s/entries/%s", title, plainLine(d.Type, maxDigestAgent), plainLine(d.Agent, maxDigestAgent), adminURL, d.ID)
+		list = append(list, fmt.Sprintf("%s\n%s, left by %s\n%s/entries/%s", title, plainLine(d.Type, maxDigestAgent), plainLine(d.Agent, maxDigestAgent), adminURL, d.ID))
 	}
 	if more := total - len(drafts); more > 0 {
-		fmt.Fprintf(&b, "\n\nAnd %d more. All drafts:\n%s/entries?status=draft", more, adminURL)
+		list = append(list, fmt.Sprintf("And %d more. All drafts:\n%s/entries?status=draft", more, adminURL))
 	}
-	fmt.Fprintf(&b, "\n\nYou get this mail because you turned it on. To stop it, change your email preferences:\n%s/notifications?view=preferences", adminURL)
-	return email.Message{Subject: subject, Text: b.String()}
+	m := mailtexts.DraftsDigest
+	values := mailtexts.Values{
+		"count": strconv.Itoa(total), "summary": summary, "intro": intro, "drafts": strings.Join(list, "\n\n"),
+		"preferences_link": adminURL + "/notifications?view=preferences",
+	}
+	subject, text := m.BuiltIn(values)
+	return email.Message{Subject: subject, Text: text, Key: m.Key, Values: values}
 }
 
 // ipv4 is an address without a name, which some mail programs link too.

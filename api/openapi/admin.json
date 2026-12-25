@@ -8872,7 +8872,7 @@
       "get": {
         "operationId": "listEmailPreviews",
         "summary": "Mail previews",
-        "description": "Each mail with made-up data, written by the code that sends it. Every mail is plain text and in English, the language of the admin. Needs settings:manage (administrators).",
+        "description": "Each mail with made-up data and the text it is sent with now, edited or built-in, written by the code that sends it. Every mail is plain text, and the built-in texts are in English, the language of the admin. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
@@ -8903,6 +8903,255 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/texts": {
+      "get": {
+        "operationId": "listEmailTexts",
+        "summary": "Mail texts",
+        "description": "The subject and text of every mail as they are stored, with the placeholders that the mail has. A mail without an edited text has the built-in one. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EmailText"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/texts/{key}": {
+      "put": {
+        "operationId": "putEmailText",
+        "summary": "Edit a mail's text",
+        "description": "Replaces the subject and text of one mail. Mail that is queued already goes out with the new text too. An unknown placeholder, a missing required one, a brace outside a placeholder, a link or a placeholder with links in it without a space or line break on both sides, a subject of several lines and a subject or text that is too long answer 422. Send the updated_at from the last read to refuse the save with 409 when the text was saved or restored since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "Key of the mail, such as password_reset",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailTextInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EmailText"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "restoreEmailText",
+        "summary": "Restore a mail's built-in text",
+        "description": "Removes the edited text of one mail and answers with the built-in one, which the mail has again. Restoring a mail that was never edited changes nothing. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "Key of the mail, such as password_reset",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "updated_at",
+            "in": "query",
+            "description": "updated_at from the last read; the restore fails with 409 if the text was saved or restored since. Without it, that is not checked",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EmailText"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/texts/{key}/preview": {
+      "post": {
+        "operationId": "previewEmailText",
+        "summary": "Preview an unsaved mail text",
+        "description": "Fills in a subject and text with made-up values, as the mail would be sent, and saves nothing. It refuses the same texts as the save. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "Key of the mail, such as password_reset",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailTextInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EmailPreview"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -18696,13 +18945,126 @@
           },
           "lang": {
             "type": "string",
-            "description": "Language code of the mail"
+            "description": "Language code of the built-in text; empty for an edited text, which can be in any language"
           },
           "subject": {
             "type": "string"
           },
           "text": {
             "type": "string"
+          }
+        }
+      },
+      "EmailText": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "description",
+          "subject",
+          "text",
+          "edited",
+          "problem",
+          "placeholders",
+          "updated_at"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string",
+            "description": "With placeholders, such as {link}"
+          },
+          "text": {
+            "type": "string",
+            "description": "With placeholders, such as {link}"
+          },
+          "edited": {
+            "type": "boolean",
+            "description": "Whether an administrator edited it; false for the built-in text"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the edited text can't be sent, after an update of Sill that changed the placeholders. The mail then goes out with the built-in text. Null when there is no problem"
+          },
+          "placeholders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailPlaceholder"
+            }
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the text was last edited; 1970-01-01T00:00:00Z for the built-in one"
+          }
+        }
+      },
+      "EmailPlaceholder": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "sample",
+          "required",
+          "text_only"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name without the braces"
+          },
+          "description": {
+            "type": "string"
+          },
+          "sample": {
+            "type": "string",
+            "description": "The made-up value in previews and tests"
+          },
+          "required": {
+            "type": "boolean",
+            "description": "Whether the text must have it"
+          },
+          "text_only": {
+            "type": "boolean",
+            "description": "Whether the subject can't have it"
+          }
+        }
+      },
+      "EmailTextInput": {
+        "type": "object",
+        "required": [
+          "subject",
+          "text"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "One line with the placeholders of the mail",
+            "maxLength": 150
+          },
+          "text": {
+            "type": "string",
+            "description": "Plain text with the placeholders of the mail",
+            "maxLength": 5000
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "updated_at from the text this save was made against; the save fails with 409 if the text was saved or restored since. Missing or null skips the check. A preview ignores it"
           }
         }
       },

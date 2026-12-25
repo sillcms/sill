@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
@@ -11,9 +11,12 @@ export type EmailMail = components['schemas']['EmailMail'];
 export type EmailPreview = components['schemas']['EmailPreview'];
 export type EmailFailure = components['schemas']['EmailFailure'];
 export type EmailTestResult = components['schemas']['EmailTestResult'];
+export type EmailText = components['schemas']['EmailText'];
 
 export const EmailSearch = z.object({
   view: z.enum(['sender', 'mails', 'failures']).default('sender').catch('sender'),
+  // Key of the mail whose text is open, on the mails tab.
+  mail: z.string().optional().catch(undefined),
 });
 export type EmailView = z.infer<typeof EmailSearch>['view'];
 
@@ -31,6 +34,19 @@ export type SenderValues = z.infer<typeof SenderSchema>;
 export function senderValues({ sender_name, sender_address, reply_to, dkim_selector }: EmailSettings): SenderValues {
   return { sender_name, sender_address, reply_to, dkim_selector };
 }
+
+export const MAX_SUBJECT = 150;
+export const MAX_TEXT = 5000;
+
+export function codePointCount(value: string): number {
+  return [...value].length;
+}
+
+export const TextSchema = z.object({
+  subject: z.string().trim().min(1, 'Enter a subject.').max(MAX_SUBJECT, `Use at most ${MAX_SUBJECT} characters.`),
+  text: z.string().trim().min(1, 'Enter a text.').max(MAX_TEXT, `Use at most ${MAX_TEXT} characters.`),
+});
+export type TextValues = z.infer<typeof TextSchema>;
 
 // The sender as people see it in their inbox, or '' when there is no address.
 export function senderLine(s: EmailSettings): string {
@@ -59,6 +75,8 @@ export const emailKeys = {
   settings: () => [...emailKeys.all, 'settings'] as const,
   mails: () => [...emailKeys.all, 'mails'] as const,
   previews: () => [...emailKeys.all, 'previews'] as const,
+  texts: () => [...emailKeys.all, 'texts'] as const,
+  textPreview: (key: string, values: TextValues) => [...emailKeys.all, 'text-preview', key, values] as const,
   failures: () => [...emailKeys.all, 'failures'] as const,
 };
 
@@ -74,6 +92,17 @@ export const emailPreviewsQuery = queryOptions({
   queryKey: emailKeys.previews(),
   queryFn: async ({ signal }) => (await api<{ data: EmailPreview[] }>('/integrations/email/previews', { signal })).data,
 });
+export const emailTextsQuery = queryOptions({
+  queryKey: emailKeys.texts(),
+  queryFn: async ({ signal }) => (await api<{ data: EmailText[] }>('/integrations/email/texts', { signal })).data,
+});
+// The server fills in a text that is not saved yet, so that the preview is what goes out.
+export const emailTextPreviewQuery = (key: string, values: TextValues) => queryOptions({
+  queryKey: emailKeys.textPreview(key, values),
+  queryFn: async ({ signal }) => (await api<{ data: EmailPreview }>(`${textPath(key)}/preview`, { method: 'POST', body: JSON.stringify(values), signal })).data,
+  placeholderData: keepPreviousData,
+  retry: false,
+});
 export const emailFailuresQuery = queryOptions({
   queryKey: emailKeys.failures(),
   queryFn: async ({ signal }) => (await api<{ data: EmailFailure[] }>(`/integrations/email/failures?limit=${EMAIL_FAILURES_SHOWN}`, { signal })).data,
@@ -81,6 +110,16 @@ export const emailFailuresQuery = queryOptions({
 
 export function saveSender(input: SenderValues & Pick<EmailSettings, 'updated_at'>) {
   return api<{ data: EmailSettings }>('/integrations/email', { method: 'PUT', body: JSON.stringify(input) }).then((r) => r.data);
+}
+
+const textPath = (key: string) => `/integrations/email/texts/${encodeURIComponent(key)}`;
+
+export function saveEmailText(key: string, input: TextValues & Pick<EmailText, 'updated_at'>) {
+  return api<{ data: EmailText }>(textPath(key), { method: 'PUT', body: JSON.stringify(input) }).then((r) => r.data);
+}
+
+export function restoreEmailText(key: string, updated_at: string) {
+  return api<{ data: EmailText }>(`${textPath(key)}?${new URLSearchParams({ updated_at })}`, { method: 'DELETE' }).then((r) => r.data);
 }
 
 export function saveEmailEvents(events: Record<string, boolean>) {

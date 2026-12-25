@@ -230,11 +230,13 @@ func (s *Store) ConfirmEmailChange(ctx context.Context, token string) (User, err
 	})
 }
 
-// Mail is one plain-text message.
+// Mail is one plain-text message. The fields are those of email.Message.
 type Mail struct {
 	To      string
 	Subject string
 	Text    string
+	Key     string
+	Values  map[string]string
 }
 
 // Mailer delivers mail. Send returns an error when River should retry.

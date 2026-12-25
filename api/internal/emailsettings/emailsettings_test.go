@@ -18,6 +18,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/email"
+	"gocms/api/internal/mailtexts"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/testdb"
 )
@@ -216,7 +217,7 @@ func TestPutEvents(t *testing.T) {
 			t.Errorf("%s: always = %v", m.Key, m.Always)
 		}
 	}
-	for _, bad := range []map[string]bool{{"password_reset": false}, {notifications.EventSignInAlert: false}, {keySignedIn: false}, {"entry.published": false}} {
+	for _, bad := range []map[string]bool{{"password_reset": false}, {notifications.EventSignInAlert: false}, {mailtexts.SignedInAfterFailures.Key: false}, {"entry.published": false}} {
 		var ve ValidationError
 		if _, err := s.PutEvents(t.Context(), bad); !errors.As(err, &ve) || ve.Field != "events" {
 			t.Errorf("PutEvents(%v) = %v, want a ValidationError", bad, err)
@@ -251,7 +252,10 @@ func TestPutEvents(t *testing.T) {
 func TestPreviewsAreTheMailsThatAreSent(t *testing.T) {
 	pool := testdb.Open(t)
 	s := NewStore(pool, testConfig, nil)
-	previews := s.Previews()
+	previews, err := s.Previews(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	mails, err := s.Mails(t.Context())
 	if err != nil || len(previews) != len(mails) {
 		t.Fatalf("%d previews for %d mails, %v", len(previews), len(mails), err)
@@ -263,7 +267,7 @@ func TestPreviewsAreTheMailsThatAreSent(t *testing.T) {
 		}
 		byKey[p.Key] = p
 	}
-	if got := byKey[keyPasswordReset].Text; !strings.Contains(got, "https://admin.example.test/reset-password#token=example") {
+	if got := byKey[mailtexts.PasswordReset.Key].Text; !strings.Contains(got, "https://admin.example.test/reset-password#token=example") {
 		t.Errorf("password reset preview lacks the link:\n%s", got)
 	}
 
