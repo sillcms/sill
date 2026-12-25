@@ -517,32 +517,31 @@ const urlFieldsSQL = `SELECT v.entry_id, v.in_draft, entry_link_key(v.fields->>u
 	FROM unnest($1::text[], $2::text[], $3::text[]) AS u (type, key, current)
 	JOIN ` + versionsSQL + ` ON v.type = u.type AND (u.key = u.current OR NOT v.fields ? u.current)`
 
-// referencesSQL finds what links to entry $8, by the link keys in $4 and the
-// reference fields in $5 to $7. $9 says whether the reader may open menus, and
-// $10 is LinkReader.AuthorID. One redirect can lead every address on the site
-// to the entry, so the keys are joined and not compared as an array.
+// referencesSQL finds what links to entry $7: the entries in $1, by address in
+// their working draft where $2 is true, the menus in $3 and the reference fields
+// in $4 to $6. $8 says whether the reader may open menus, and $9 is
+// LinkReader.AuthorID. With OFFSET 0, PostgreSQL finds what links once and looks
+// each entry up. With old statistics, it can expect a plain join to be of few
+// rows and find what links again for every entry of the site.
 // Entries in the trash are left out: their links are not on the site, nor will
 // they be unless someone restores the entry.
-const referencesSQL = `WITH keys AS MATERIALIZED (
-		SELECT DISTINCT md5(key) AS hash, key FROM unnest($4::text[]) key
-	), linking AS (
-		SELECT l.entry_id, l.in_draft FROM keys JOIN entry_links l ON md5(l.key) = keys.hash AND l.key = keys.key
-		UNION ALL
-		SELECT entry_id, in_draft FROM (` + urlFieldsSQL + `) addresses WHERE (md5(key), key) IN (SELECT hash, key FROM keys)
-		UNION ALL
-		SELECT v.entry_id, v.in_draft
-		FROM unnest($5::text[], $6::text[], $7::text[]) AS f (type, key, current)
-		JOIN ` + versionsSQL + ` ON v.type = f.type AND (f.key = f.current OR NOT v.fields ? f.current)
-			AND (v.fields @> jsonb_build_object(f.key, $8::uuid) OR v.fields @> jsonb_build_object(f.key, jsonb_build_array($8::uuid)))
+const referencesSQL = `WITH linking AS (
+		SELECT entry_id, bool_and(in_draft) AS draft_only FROM (
+			SELECT entry_id, in_draft FROM unnest($1::uuid[], $2::boolean[]) AS a (entry_id, in_draft)
+			UNION ALL
+			SELECT v.entry_id, v.in_draft
+			FROM unnest($4::text[], $5::text[], $6::text[]) AS f (type, key, current)
+			JOIN ` + versionsSQL + ` ON v.type = f.type AND (f.key = f.current OR NOT v.fields ? f.current)
+				AND (v.fields @> jsonb_build_object(f.key, $7::uuid) OR v.fields @> jsonb_build_object(f.key, jsonb_build_array($7::uuid)))
+		) l GROUP BY entry_id
 	), found AS (
 		SELECT '` + ReferenceEntry + `' AS kind, e.id, e.title, e.lang, e.type, e.status, '' AS location,
-			bool_and(l.in_draft) AS draft_only, $10::uuid IS NULL OR e.author_id IS NOT DISTINCT FROM $10 AS visible
-		FROM linking l JOIN entries e ON e.id = l.entry_id
-		WHERE e.id <> $8 AND e.status <> 'trash' GROUP BY e.id
+			l.draft_only, $9::uuid IS NULL OR e.author_id IS NOT DISTINCT FROM $9 AS visible
+		FROM linking l CROSS JOIN LATERAL (SELECT * FROM entries WHERE id = l.entry_id OFFSET 0) e
+		WHERE e.id <> $7 AND e.status <> 'trash'
 		UNION ALL
-		SELECT '` + ReferenceMenu + `', m.id, m.name, m.lang, '', '', m.location, false, $9::boolean
-		FROM menus m WHERE EXISTS (SELECT 1 FROM menu_items i WHERE i.menu_id = m.id
-			AND (i.entry_id = $8 OR (md5(entry_link_key(i.url)), entry_link_key(i.url)) IN (SELECT hash, key FROM keys)))
+		SELECT '` + ReferenceMenu + `', m.id, m.name, m.lang, '', '', m.location, false, $8::boolean
+		FROM menus m WHERE m.id = ANY($3) OR EXISTS (SELECT 1 FROM menu_items i WHERE i.menu_id = m.id AND i.entry_id = $7)
 	) `
 
 // EntryReferences lists the menus and then the entries that link to e, the live
@@ -567,11 +566,11 @@ func (s *Store) EntryReferences(ctx context.Context, e Entry, r LinkReader, limi
 			}
 		}
 	}
-	keys, err := s.keysTo(read, e, newLinkSite(r.SiteURL), urls)
+	by, err := s.linkedFrom(read, e, newLinkSite(r.SiteURL), urls)
 	if err != nil {
 		return page, err
 	}
-	args := []any{urls.types, urls.keys, urls.current, keys, refs.types, refs.keys, refs.current, e.ID, r.Menus, r.AuthorID}
+	args := []any{by.entries, by.inDraft, by.menus, refs.types, refs.keys, refs.current, e.ID, r.Menus, r.AuthorID}
 	if err := read(func(rows pgx.Rows, err error) error {
 		if err != nil {
 			return err
@@ -591,89 +590,130 @@ func (s *Store) EntryReferences(ctx context.Context, e Entry, r LinkReader, limi
 		list, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Reference])
 		return err
 	}, referencesSQL+`SELECT kind, id, title, lang, type, status, location, draft_only
-		FROM found WHERE visible ORDER BY kind DESC, title, id LIMIT $11 OFFSET $12`, append(args, limit, offset)...); err != nil {
+		FROM found WHERE visible ORDER BY kind DESC, title, id LIMIT $10 OFFSET $11`, append(args, limit, offset)...); err != nil {
 		return page, err
 	}
 	page.Data = append(page.Data, list...)
 	return page, nil
 }
 
-// keysTo returns the key of every link that leads to e. It picks the ones that
-// can, by e's address and the redirects, and follows each, so a link counts
-// here exactly when EntryLinks shows that it leads to e.
-func (s *Store) keysTo(read linkRead, e Entry, site linkSite, urls fieldLookup) ([]string, error) {
+// linkSource is an entry's live version, its working draft or a menu.
+type linkSource struct {
+	id            uuid.UUID
+	menu, inDraft bool
+}
+
+// linkSources lists what holds a link. inDraft[i] says whether entries[i] is an
+// entry's working draft.
+type linkSources struct {
+	entries, menus []uuid.UUID
+	inDraft        []bool
+}
+
+// linkWay is what decides which entry a link leads to: the page it names, and the
+// redirect rule for it with the target it is sent to. page is empty where the rule
+// applies whether or not there is such a page.
+type linkWay struct{ page, rule, target string }
+
+// linkedFrom returns what links to e by address. It picks the links that can
+// lead to e, by e's address and the redirects, and follows one of each linkWay,
+// so a link counts here exactly when EntryLinks shows that it leads to e. A site
+// can have very many long addresses, so each is read once, and only one of each
+// linkWay is kept.
+func (s *Store) linkedFrom(read linkRead, e Entry, site linkSite, urls fieldLookup) (linkSources, error) {
+	var out linkSources
 	var langs []redirects.Language
 	if err := read(func(rows pgx.Rows, err error) error {
 		langs, err = redirects.ReadLanguages(rows, err)
 		return err
 	}, redirects.AllLanguagesSQL); err != nil {
-		return nil, err
+		return out, err
 	}
-	keys := []string{}
 	own := redirects.EntryPathForModel(redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}, langs, s.model)
 	if own == "" {
-		return keys, nil
+		return out, nil
 	}
 	// Any entry can be its language's homepage.
 	home := redirects.HomePath(e.Lang, langs)
-	leadsHere := func(path string) bool {
-		path = strings.TrimSuffix(linkPath(path), "/") + "/"
-		return path == own || path == home
+	isHere := func(page string) bool {
+		page = strings.TrimSuffix(page, "/") + "/"
+		return page == own || page == home
 	}
 	var rules *redirects.Table
 	if err := read(func(rows pgx.Rows, err error) error {
 		rules, err = redirects.ReadRules(rows, err)
 		return err
 	}, redirects.RulesSQL); err != nil {
-		return nil, err
+		return out, err
 	}
-	// The keys that can lead to e, by their path on this site. The query reads
-	// them in the order of the index on md5(key), so they arrive while it runs, and
-	// leaves out a key that follows itself. Two keys with one md5 can alternate, and
-	// then come more than once, which adds no reference. It also leaves out a path
-	// over maxLinkPath, with "<>" because PostgreSQL expects that to keep nearly
-	// every row. It expects "<=" to drop most, and then sorts instead of using the
-	// index.
-	candidates := map[string][]string{}
+	type links struct {
+		path string
+		from map[linkSource]bool
+	}
+	ways := map[linkWay]links{}
 	var key string
+	var from linkSource
 	collect := func() error {
 		path, ok := site.path(key)
 		if !ok {
 			return nil
 		}
-		can := leadsHere(path)
-		if _, target, ok := rules.Once(path); ok && !can {
-			dest, local := site.hrefPath(target)
-			can = local && leadsHere(dest)
+		way := linkWay{page: linkPath(path)}
+		can := isHere(way.page)
+		if rule, target, ok := rules.Once(path); ok {
+			if !can {
+				dest, local := site.hrefPath(target)
+				can = local && isHere(linkPath(dest))
+			}
+			way.rule, way.target = rule.SourcePath, target
+			if !rule.OnlyWhenMissing {
+				way.page = ""
+			}
 		}
-		if can {
-			candidates[path] = append(candidates[path], key)
+		if !can {
+			return nil
 		}
+		if _, ok := ways[way]; !ok {
+			ways[way] = links{path, map[linkSource]bool{}}
+		}
+		ways[way].from[from] = true
 		return nil
 	}
 	if err := read(func(rows pgx.Rows, err error) error {
 		if err != nil {
 			return err
 		}
-		_, err = pgx.ForEachRow(rows, []any{&key}, collect)
+		_, err = pgx.ForEachRow(rows, []any{&key, &from.id, &from.menu, &from.inDraft}, collect)
 		return err
-	}, `SELECT key FROM (SELECT key, lag(key) OVER (ORDER BY md5(key)) AS previous FROM (
-			SELECT key FROM entry_links
-			UNION ALL SELECT key FROM (`+urlFieldsSQL+`) addresses
-			UNION ALL SELECT entry_link_key(url) FROM menu_items WHERE kind = 'url'
+	}, `SELECT key, id, menu, in_draft FROM (
+			SELECT key, entry_id AS id, false AS menu, in_draft FROM entry_links
+			UNION ALL SELECT key, entry_id, false, in_draft FROM (`+urlFieldsSQL+`) addresses
+			UNION ALL SELECT entry_link_key(url), menu_id, true, false FROM menu_items WHERE kind = 'url'
 		) k WHERE (left(key, 2) <> '//' OR starts_with(key, $4))
-			AND least(length(key) - CASE WHEN left(key, 2) = '//' THEN length($4) ELSE 0 END, $5) <> $5
-		) ordered WHERE key IS DISTINCT FROM previous`, urls.types, urls.keys, urls.current, site.prefix, maxLinkPath+1); err != nil {
-		return nil, err
+			AND length(key) - CASE WHEN left(key, 2) = '//' THEN length($4) ELSE 0 END <= $5`,
+		urls.types, urls.keys, urls.current, site.prefix, maxLinkPath); err != nil {
+		return out, err
 	}
-	targets, err := s.targetsAt(read, site, rules, slices.Collect(maps.Keys(candidates)), langs)
+	var paths []string
+	for _, l := range ways {
+		paths = append(paths, l.path)
+	}
+	targets, err := s.targetsAt(read, site, rules, paths, langs)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	for path, t := range targets {
-		if t.ID == e.ID && t.DeletedAt == nil {
-			keys = append(keys, candidates[path]...)
+	all := map[linkSource]bool{}
+	for _, l := range ways {
+		if t, ok := targets[l.path]; ok && t.ID == e.ID && t.DeletedAt == nil {
+			maps.Copy(all, l.from)
 		}
 	}
-	return keys, nil
+	for l := range all {
+		if l.menu {
+			out.menus = append(out.menus, l.id)
+		} else {
+			out.entries, out.inDraft = append(out.entries, l.id), append(out.inDraft, l.inDraft)
+		}
+	}
+	return out, nil
 }

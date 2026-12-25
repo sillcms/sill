@@ -38,10 +38,11 @@ func ReadRules(rows pgx.Rows, err error) (*Table, error) {
 // when no rule applies.
 func (t *Table) Once(path string) (Redirect, string, bool) {
 	for range maxHops {
-		if r, target, ok := t.lookupRequest(path); ok {
+		paths := lookupPaths(path)
+		if r, target, ok := t.lookupAny(paths); ok {
 			return r, target, true
 		}
-		next, ok := slashRedirect(PagePath(path))
+		next, ok := slashRedirect(paths[1])
 		if !ok {
 			break
 		}

@@ -342,21 +342,24 @@ func (t *Table) Lookup(path string) (Redirect, string, bool) {
 // lookupPaths returns the two paths the front door looks up the rules with for
 // a request to path: the path as Fiber reads it, then its page.
 func lookupPaths(path string) [2]string {
-	return [2]string{resolveDotSegments(encodePath(path)), PagePath(path)}
+	read := resolveDotSegments(encodePath(path))
+	return [2]string{read, pageOf(read)}
 }
 
 // lookupRequest is Lookup for a visitor's request to path.
 func (t *Table) lookupRequest(path string) (Redirect, string, bool) {
-	paths := lookupPaths(path)
+	return t.lookupAny(lookupPaths(path))
+}
+
+func (t *Table) lookupAny(paths [2]string) (Redirect, string, bool) {
 	if EscapedTwice(paths[1]) {
 		return Redirect{}, "", false
 	}
-	for _, p := range paths {
-		if r, target, ok := t.Lookup(p); ok {
-			return r, target, true
-		}
+	r, target, ok := t.Lookup(paths[0])
+	if !ok && paths[1] != paths[0] {
+		r, target, ok = t.Lookup(paths[1])
 	}
-	return Redirect{}, "", false
+	return r, target, ok
 }
 
 // Hop is one redirect followed from Path. Slash marks the site's own
@@ -383,8 +386,10 @@ type Hop struct {
 // An escaped reserved character keeps its escape, so "/what%3F/" and "/a%2Cb/"
 // are pages of their own. Extra slashes stay, for CleanPath, and so does a "%"
 // that starts no escape. A path EscapedTwice reports has no page at all.
-func PagePath(path string) string {
-	page := resolveDotSegments(encodePath(path))
+func PagePath(path string) string { return pageOf(resolveDotSegments(encodePath(path))) }
+
+// pageOf is PagePath for a path as Fiber reads it.
+func pageOf(page string) string {
 	if !strings.Contains(page, "%0") {
 		return page
 	}

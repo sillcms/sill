@@ -12,6 +12,10 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/text"
 )
 
 // blocksOf is a stored body as readMarkdown gives it back.
@@ -395,6 +399,64 @@ func TestReadMarkdownOrdinaryLongFiles(t *testing.T) {
 	}
 }
 
+// goldmark matches a pattern against the whole line to see whether it starts an
+// HTML block, and allocates the match.
+func TestATextThatStartsWithATagIsReadLikeAnyOther(t *testing.T) {
+	outline := func(start string) float64 {
+		source := []byte(start + strings.Repeat("a ", 1000))
+		return testing.AllocsPerRun(100, func() { mdOutline.Parse(text.NewReader(source)) })
+	}
+	want := outline("a ")
+	for _, start := range []string{"<u>", "</u>", "<strong>", "<em><strong>", "<code>", "<br>", "<br />", "<B> ", "   <i>"} {
+		if got := outline(start); got != want {
+			t.Errorf("reading a text that starts with %q allocates %v times, want %v as without it", start, got, want)
+		}
+	}
+}
+
+func TestLinesWithTagsStartTheBlocksOfGoldmark(t *testing.T) {
+	blocks := mdBlockParsers()
+	for i, p := range blocks {
+		if own, ok := p.Value.(mdHTMLParser); ok {
+			blocks[i].Value = own.BlockParser
+		}
+	}
+	goldmark := parser.NewParser(parser.WithBlockParsers(blocks...))
+	shape := func(p parser.Parser, source string) string {
+		var b strings.Builder
+		_ = ast.Walk(p.Parse(text.NewReader([]byte(source))), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+			if entering && n.Type() == ast.TypeBlock {
+				fmt.Fprintf(&b, "%s %q\n", n.Kind(), n.Lines().Value([]byte(source)))
+			}
+			return ast.WalkContinue, nil
+		})
+		return b.String()
+	}
+	lines, html := 0, 0
+	for _, before := range []string{"", "a\n", "a\n\n", "- ", "> ", "1. a\n\n   ", "<div>\n"} {
+		for _, start := range []string{"<", " <", "   <", "    <", "\t<", "</", "</ ", "< "} {
+			for _, name := range []string{"u", "b", "BR", "strong", "em", "i", "code", "br", "ul", "p", "span", "strongs", "s", "script", "pre", "!--", "?", "\u017ftrong"} {
+				for _, end := range []string{">", " >", "/>", " />", " a>", " a=\"b\">", "\t>", "", "->"} {
+					for _, rest := range []string{"", " ", "  ", "\t", "a", " a", "  <b>", "\ta", "<", "\r", "\r a", "\u05e9", "\xff", "\na", "\n\na", "</u>\n<u>a"} {
+						source := before + start + name + end + rest
+						want := shape(goldmark, source)
+						if got := shape(mdOutline, source); got != want {
+							t.Fatalf("%q reads as\n%swant\n%s", source, got, want)
+						}
+						lines++
+						if strings.Contains(want, "HTMLBlock") {
+							html++
+						}
+					}
+				}
+			}
+		}
+	}
+	if html < lines/10 || html > lines*9/10 {
+		t.Errorf("%d of %d texts have an HTML block, want many of each", html, lines)
+	}
+}
+
 // A small stack stands in for a large file: without a limit on the nesting, a
 // file of 1 MB already overflows it.
 func TestReadMarkdownNesting(t *testing.T) {
@@ -757,5 +819,19 @@ func TestATextRefusedWhileItIsReadCountsAsARejectedTry(t *testing.T) {
 	taken, ok := work.try("**a**\n\n<!-- sill:block [ -->\n", nil, 0, mdBlock{})
 	if ok || taken != 0 || work.written != mdMaxWork || work.rejected == mdMaxWork {
 		t.Errorf("try = %d, %v with %+v left, want a refusal that takes from rejected only", taken, ok, work)
+	}
+}
+
+func BenchmarkWriteMarkdown(b *testing.B) {
+	link := linkedText("/"+strings.Repeat("a", MaxBodyBytes/20-100), 20, "")
+	for name, start := range map[string]string{"text": `{"_type":"span","text":"a"}`, "tag": `{"_type":"span","text":"a","marks":["underline"]}`} {
+		b.Run(name, func(b *testing.B) {
+			body := json.RawMessage("[" + strings.Replace(link, `"children":[`, `"children":[`+start+",", 1) + "]")
+			for b.Loop() {
+				if _, err := writeAlone(body, math.MaxInt); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
