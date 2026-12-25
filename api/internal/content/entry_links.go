@@ -133,23 +133,6 @@ func (l linkSite) hrefPath(href string) (string, bool) {
 	return "", false
 }
 
-// keys returns every key a link to one of paths can have.
-func (l linkSite) keys(paths []string) []string {
-	var out []string
-	for _, p := range paths {
-		out = append(out, p)
-		if short := strings.TrimSuffix(p, "/"); short != "" {
-			out = append(out, short)
-		}
-	}
-	if l.prefix != "" {
-		for _, p := range out[:len(out):len(out)] {
-			out = append(out, l.prefix+p)
-		}
-	}
-	return out
-}
-
 // linkTarget is the entry a link leads to. Public is set for one that visitors
 // can open, and DeletedAt for a deleted one, which has no title or status.
 type linkTarget struct {
@@ -224,15 +207,11 @@ func (s *Store) entriesAt(ctx context.Context, paths []string, langs []redirects
 
 // targetsAt returns the entry a link to each site path leads to, by its own
 // address or through one redirect. A path that leads to none is missing.
-func (s *Store) targetsAt(ctx context.Context, site linkSite, paths []string, langs []redirects.Language) (map[string]linkTarget, error) {
+func (s *Store) targetsAt(ctx context.Context, site linkSite, rules *redirects.Table, paths []string, langs []redirects.Language) (map[string]linkTarget, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
 	out, err := s.entriesAt(ctx, paths, langs)
-	if err != nil {
-		return nil, err
-	}
-	rules, err := redirects.RulesFor(ctx, s.pool, paths)
 	if err != nil {
 		return nil, err
 	}
@@ -362,7 +341,11 @@ func (s *Store) resolveLinks(ctx context.Context, links []EntryLink, paths []str
 	if err != nil {
 		return err
 	}
-	byPath, err := s.targetsAt(ctx, site, slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return p == "" }), langs)
+	rules, err := redirects.Rules(ctx, s.pool)
+	if err != nil {
+		return err
+	}
+	byPath, err := s.targetsAt(ctx, site, rules, slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return p == "" }), langs)
 	if err != nil {
 		return err
 	}
@@ -498,68 +481,65 @@ func (s *Store) EntryReferences(ctx context.Context, e Entry, r LinkReader, limi
 	return page, nil
 }
 
-// keysTo returns the key of every link that leads to e. It gathers the keys
-// that can, from e's address and the redirects, and follows each one, so a link
-// counts here exactly when EntryLinks shows that it leads to e.
+// keysTo returns the key of every link that leads to e. It picks the ones that
+// can, by e's address and the redirects, and follows each, so a link counts
+// here exactly when EntryLinks shows that it leads to e.
 func (s *Store) keysTo(ctx context.Context, e Entry, site linkSite, urls fieldLookup) ([]string, error) {
 	langs, err := redirects.AllLanguages(ctx, s.pool)
 	if err != nil {
 		return nil, err
 	}
+	keys := []string{}
 	own := redirects.EntryPathForModel(redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}, langs, s.model)
 	if own == "" {
-		return []string{}, nil
+		return keys, nil
 	}
 	// Any entry can be its language's homepage.
-	addresses := []string{own, redirects.HomePath(e.Lang, langs)}
-	sources, err := redirects.SourcesTo(ctx, s.pool, site.keys(addresses))
+	home := redirects.HomePath(e.Lang, langs)
+	leadsHere := func(path string) bool {
+		path = strings.TrimSuffix(path, "/") + "/"
+		return path == own || path == home
+	}
+	rules, err := redirects.Rules(ctx, s.pool)
 	if err != nil {
 		return nil, err
 	}
-	rules, err := redirects.RulesFor(ctx, s.pool, nil)
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT key FROM (
+			SELECT key FROM entry_links
+			UNION ALL SELECT key FROM (`+urlFieldsSQL+`) addresses
+			UNION ALL SELECT entry_link_key(url) FROM menu_items WHERE kind = 'url'
+		) k WHERE left(key, 2) <> '//' OR starts_with(key, $4)`, urls.types, urls.keys, urls.current, site.prefix)
 	if err != nil {
 		return nil, err
 	}
-	candidates := map[string]bool{}
-	for _, p := range append(addresses, sources...) {
-		candidates[p] = true
-	}
-	if rules.HasPatterns() {
-		rows, err := s.pool.Query(ctx, `SELECT DISTINCT key FROM (
-				SELECT key FROM entry_links
-				UNION ALL SELECT key FROM (`+urlFieldsSQL+`) addresses
-				UNION ALL SELECT entry_link_key(url) FROM menu_items WHERE kind = 'url'
-			) k WHERE left(key, 2) <> '//' OR starts_with(key, $4)`, urls.types, urls.keys, urls.current, site.prefix)
-		if err != nil {
-			return nil, err
-		}
-		var key string
-		if _, err := pgx.ForEachRow(rows, []any{&key}, func() error {
-			p, ok := site.path(key)
-			if !ok {
-				return nil
-			}
-			if _, target, ok := rules.Once(p); ok {
-				if dest, local := site.hrefPath(target); local && slices.Contains(addresses, strings.TrimSuffix(dest, "/")+"/") {
-					candidates[p] = true
-				}
-			}
+	// The keys that can lead to e, by their path on this site.
+	candidates := map[string][]string{}
+	var key string
+	if _, err := pgx.ForEachRow(rows, []any{&key}, func() error {
+		path, ok := site.path(key)
+		if !ok {
 			return nil
-		}); err != nil {
-			return nil, err
 		}
+		can := leadsHere(path)
+		if _, target, ok := rules.Once(path); ok && !can {
+			dest, local := site.hrefPath(target)
+			can = local && leadsHere(dest)
+		}
+		if can {
+			candidates[path] = append(candidates[path], key)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	paths := slices.Collect(maps.Keys(candidates))
-	targets, err := s.targetsAt(ctx, site, paths, langs)
+	targets, err := s.targetsAt(ctx, site, rules, slices.Collect(maps.Keys(candidates)), langs)
 	if err != nil {
 		return nil, err
 	}
-	paths = slices.DeleteFunc(paths, func(p string) bool {
-		t, ok := targets[p]
-		return !ok || t.ID != e.ID || t.DeletedAt != nil
-	})
-	if len(paths) == 0 {
-		return []string{}, nil
+	for path, t := range targets {
+		if t.ID == e.ID && t.DeletedAt == nil {
+			keys = append(keys, candidates[path]...)
+		}
 	}
-	return site.keys(paths), nil
+	return keys, nil
 }

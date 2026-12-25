@@ -55,9 +55,9 @@ func (d *frontDoor) handleNotFoundBeacon(c fiber.Ctx) error {
 	if strings.ContainsAny(body.Path, "?#") {
 		return publicAPIProblem(c, fiber.StatusBadRequest, "bad_request", "path must not contain a query or fragment")
 	}
-	if d.beaconPathMissing(c, body.Path) {
+	if path := d.pagePath(c, body.Path); d.beaconPathMissing(c, path) {
 		recordStaticNotFound(d.notFound, redirects.NotFoundHit{
-			Path:     body.Path,
+			Path:     path,
 			Referrer: body.Referrer,
 			Bot:      redirects.LooksLikeBot(c.Get(fiber.HeaderUserAgent)),
 		})

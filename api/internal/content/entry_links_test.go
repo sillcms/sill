@@ -359,7 +359,7 @@ func TestReferencesByAddress(t *testing.T) {
 	target, in := publishedEntry(t, f.Store, f.editor, "target")
 	other, _ := publishedEntry(t, f.Store, f.editor, "other")
 	var want []uuid.UUID
-	for i, href := range []string{"/blog/target/", "/blog/target", "/blog//target/", "/blog/target/?x=1#y", "https://site.test/blog/target/", "http://Site.test/blog/target", "/exact/", "/exact", "/from/target", "/old/2020/target/"} {
+	for i, href := range []string{"/blog/target/", "/blog/target", "/blog//target/", "/blog/target/?x=1#y", "https://site.test/blog/target/", "http://Site.test/blog/target", "/exact/", "/exact", "/from/target", "/old/2020/target/", "/%d7%a9%d7%9c%d7%95%d7%9d/"} {
 		want = append(want, f.create(t, linking(fmt.Sprintf("yes-%d", i), linkText(href))).ID)
 	}
 	for i, href := range []string{"/blog/target-2/", "/blog/targets/", "https://site.test.evil/blog/target/", "https://other.test/blog/target/", "/twice/", "/old/2020/other/", "/gone/", "/away/"} {
@@ -370,6 +370,7 @@ func TestReferencesByAddress(t *testing.T) {
 	for _, r := range []redirects.Input{
 		{SourcePath: "/exact/", Target: "/blog/target/?ref=1", Status: 301},
 		{SourcePath: "/twice/", Target: "/exact/", Status: 301},
+		{SourcePath: "/שלום/", Target: "/blog/target/?ref=2", Status: 301},
 		{SourcePath: "/from/:slug", Target: "/blog/:slug/", Status: 302},
 		{SourcePath: "/old/:year/*", Target: "https://site.test/blog/:splat", Status: 301},
 		{SourcePath: "/gone/", Target: "/blog/target/", Status: 410},
@@ -381,8 +382,10 @@ func TestReferencesByAddress(t *testing.T) {
 	}
 	f.wantFrom(t, "target", target.ID, want...)
 	f.wantFrom(t, "other", other.ID, f.at(t, "no-5"))
-	if got := f.links(t, f.at(t, "yes-6")).Data[0]; got.State != "published" || got.EntryID == nil || *got.EntryID != target.ID || got.Path != "/blog/target/" {
-		t.Errorf("link through a redirect = %+v, want the target", got)
+	for _, slug := range []string{"yes-6", "yes-10"} {
+		if got := f.links(t, f.at(t, slug)).Data[0]; got.State != "published" || got.EntryID == nil || *got.EntryID != target.ID || got.Path != "/blog/target/" {
+			t.Errorf("link through a redirect = %+v, want the target", got)
+		}
 	}
 	for _, slug := range []string{"no-4", "no-6"} {
 		if got := f.links(t, f.at(t, slug)).Data[0]; got.State != "no_entry" {

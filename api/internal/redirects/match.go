@@ -1,6 +1,11 @@
 package redirects
 
-import "strings"
+import (
+	"net/url"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
 
 // Match kinds a redirect source can have. A pattern source has a final /*
 // (captured as :splat) or :name segments; anything else matches one path.
@@ -25,8 +30,10 @@ type sourcePattern struct {
 // parseSource splits a source path into literal and :name segments. It reports
 // false for syntax the front door cannot match: a * anywhere but a final /*,
 // a parameter name that is not a letter or _ followed by letters, digits or _,
-// the reserved name splat, and a name used twice.
+// the reserved name splat, and a name used twice. The pattern holds the source
+// as encodePath writes it, so a path passed to match has to be written that way.
 func parseSource(source string) (sourcePattern, bool) {
+	source, _ = encodePath(source)
 	p := sourcePattern{source: source, literalLen: len(source)}
 	segments := strings.Split(source, "/")
 	if segments[len(segments)-1] == "*" {
@@ -204,20 +211,25 @@ type tableRule struct {
 	redirect Redirect
 }
 
-// before reports whether p wins over o for a path both match.
-func (p sourcePattern) before(o sourcePattern) bool {
-	if p.literalLen != o.literalLen {
-		return p.literalLen > o.literalLen
+// before reports whether r wins over o for a path both match. Of two sources
+// that spell one path, the one written as browsers send it wins.
+func (r *tableRule) before(o *tableRule) bool {
+	a, b := r.pattern, o.pattern
+	if a.literalLen != b.literalLen {
+		return a.literalLen > b.literalLen
 	}
-	if p.splat != o.splat {
-		return o.splat
+	if a.splat != b.splat {
+		return b.splat
 	}
-	return p.source < o.source
+	if a.source != b.source {
+		return a.source < b.source
+	}
+	return r.redirect.SourcePath == a.source && o.redirect.SourcePath != b.source
 }
 
 // first returns the one of two rules that wins. Either can be nil.
 func first(a, b *tableRule) *tableRule {
-	if a == nil || b != nil && b.pattern.before(a.pattern) {
+	if a == nil || b != nil && b.before(a) {
 		return b
 	}
 	return a
@@ -283,14 +295,18 @@ func NewTable(list []Redirect) *Table {
 			}
 			t.patterns.add(&tableRule{pattern: p, redirect: r})
 		default:
-			t.exact[r.SourcePath] = r
+			// Two stored sources can spell one path, such as one in Hebrew letters and
+			// one with their escapes. An editor's rule wins over an import's, then the
+			// source written as browsers send it.
+			old, taken := t.exact[p.source]
+			if !taken || old.OnlyWhenMissing && !r.OnlyWhenMissing ||
+				old.OnlyWhenMissing == r.OnlyWhenMissing && r.SourcePath == p.source {
+				t.exact[p.source] = r
+			}
 		}
 	}
 	return t
 }
-
-// HasPatterns reports whether the table has a pattern rule.
-func (t *Table) HasPatterns() bool { return t.patterns != nil }
 
 // Lookup returns the rule that wins for path and its target with parameters
 // filled in. It reports false when no rule matches, when the winning pattern's
@@ -299,7 +315,11 @@ func (t *Table) HasPatterns() bool { return t.patterns != nil }
 //
 // An exact rule marked OnlyWhenMissing is an import's fallback, so an editor
 // pattern that matches path wins over it, whichever was created first.
+//
+// A source and path match when they differ only in how characters are encoded,
+// so a source in Hebrew letters matches the escapes a browser sends.
 func (t *Table) Lookup(path string) (Redirect, string, bool) {
+	path, _ = encodePath(path)
 	r, ok := t.exact[path]
 	target := r.Target
 	if t.patterns != nil && (!ok || r.OnlyWhenMissing) {
@@ -318,6 +338,23 @@ func (t *Table) Lookup(path string) (Redirect, string, bool) {
 	return r, target, true
 }
 
+// lookupPaths returns the two paths the front door looks up the rules with for
+// a request to path: the path as Fiber reads it, then its page.
+func lookupPaths(path string) [2]string {
+	sent, _ := encodePath(path)
+	return [2]string{resolveDotSegments(sent), PagePath(path)}
+}
+
+// lookupRequest is Lookup for a visitor's request to path.
+func (t *Table) lookupRequest(path string) (Redirect, string, bool) {
+	for _, p := range lookupPaths(path) {
+		if r, target, ok := t.Lookup(p); ok {
+			return r, target, true
+		}
+	}
+	return Redirect{}, "", false
+}
+
 // Hop is one redirect followed from Path. Slash marks the site's own
 // redirect, to the clean path or to add a trailing slash; its Rule is empty.
 type Hop struct {
@@ -325,6 +362,128 @@ type Hop struct {
 	Rule   Redirect `json:"rule"`
 	Target string   `json:"target"`
 	Slash  bool     `json:"slash,omitempty"`
+}
+
+// PagePath returns the one spelling of path, which is still percent-encoded and
+// starts with a slash, that the front door files a page under. Paths share it
+// only when the renderer reads them as the same address: an escaped letter,
+// digit, "-", ".", "_" or "~" stands for itself, other escapes have capital
+// digits, a byte that a URL path cannot hold is escaped, "." and ".." segments
+// are resolved, and escaped tabs and line breaks are left out.
+//
+// Fiber resolves dot segments before the front door sees a path, so PagePath
+// does that first too: a path has the same page as it was sent and as Fiber
+// reads it. Leaving out a tab can uncover another dot segment, which is resolved
+// as well.
+//
+// An escaped reserved character keeps its escape, so "/what%3F/" and "/a%2Cb/"
+// are pages of their own. Extra slashes stay, for CleanPath. A path with a
+// malformed escape keeps every escape as it is.
+func PagePath(path string) string {
+	page, ok := encodePath(path)
+	page = resolveDotSegments(page)
+	if !ok || !strings.Contains(page, "%0") {
+		return page
+	}
+	// The renderer decodes no part of a path that is not UTF-8.
+	if text, err := url.PathUnescape(page); err != nil || !utf8.ValidString(text) {
+		return page
+	}
+	return resolveDotSegments(escapedBreaks.Replace(page))
+}
+
+// escapedBreaks removes what a browser-style URL parser, the renderer's
+// included, drops from a path. Every "%" of a well-formed path starts an escape,
+// so no replacement can join two others.
+var escapedBreaks = strings.NewReplacer("%09", "", "%0A", "", "%0D", "")
+
+// resolveDotSegments resolves "." and ".." segments as Fiber does, which leaves
+// one slash, not two, of "//.".
+func resolveDotSegments(path string) string {
+	if !strings.Contains(path, "/.") {
+		return path
+	}
+	segments := strings.Split(path[1:], "/")
+	kept := segments[:0]
+	for i, seg := range segments {
+		switch seg {
+		case ".":
+		case "..":
+			kept = kept[:max(len(kept)-1, 0)]
+		default:
+			kept = append(kept, seg)
+			continue
+		}
+		if i == len(segments)-1 && (len(kept) == 0 || kept[len(kept)-1] != "") {
+			kept = append(kept, "")
+		}
+	}
+	return "/" + strings.Join(kept, "/")
+}
+
+// encodePath writes each character of path one way, as PagePath describes,
+// without changing which characters it has. "?" and "#" stay, because in a
+// redirect source they end the path. A path with a malformed escape, a space or
+// a control character has no such form: it returns path and false.
+func encodePath(path string) (string, bool) {
+	odd := false
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		if c <= ' ' || c == 0x7f {
+			return path, false
+		}
+		if c != '%' {
+			odd = odd || !inPath(c)
+			continue
+		}
+		value, ok := escapeAt(path, i)
+		if !ok {
+			return path, false
+		}
+		odd = odd || unreserved(value) || path[i+1] >= 'a' || path[i+2] >= 'a'
+		i += 2
+	}
+	if !odd {
+		return path, true
+	}
+	const digits = "0123456789ABCDEF"
+	var b strings.Builder
+	b.Grow(len(path))
+	for i := 0; i < len(path); i++ {
+		c, escaped := path[i], path[i] == '%'
+		if escaped {
+			c, _ = escapeAt(path, i)
+			i += 2
+		}
+		if unreserved(c) || !escaped && inPath(c) {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(digits[c>>4])
+			b.WriteByte(digits[c&15])
+		}
+	}
+	return b.String(), true
+}
+
+// escapeAt returns the byte that the escape at path[i], a "%", stands for.
+func escapeAt(path string, i int) (byte, bool) {
+	if i+2 >= len(path) {
+		return 0, false
+	}
+	value, err := strconv.ParseUint(path[i+1:i+3], 16, 8)
+	return byte(value), err == nil
+}
+
+// unreserved reports the characters that mean the same escaped or not (RFC 3986
+// section 2.3).
+func unreserved(c byte) bool {
+	return isLetter(c) || c >= '0' && c <= '9' || strings.IndexByte("-._~", c) >= 0
+}
+
+// inPath reports the printable characters a URL path holds without an escape.
+func inPath(c byte) bool {
+	return c < 0x7f && strings.IndexByte("\"<>\\^`{|}", c) < 0
 }
 
 // CleanPath writes every run of slashes in path, which is still percent-encoded,
@@ -400,19 +559,25 @@ func (t *Table) Follow(path string) ([]Hop, bool) {
 // a path hasPage reports.
 func (t *Table) follow(path string, hasPage func(path string) bool) ([]Hop, bool) {
 	hops := []Hop{}
-	seen := map[string]bool{path: true}
+	seen := map[string]bool{}
+	visit := func(path string) (again bool) {
+		sent := lookupPaths(path)[0]
+		again = seen[sent]
+		seen[sent] = true
+		return again
+	}
+	visit(path)
 	for len(hops) < maxHops {
-		r, target, ok := t.Lookup(path)
+		r, target, ok := t.lookupRequest(path)
 		if !ok || r.OnlyWhenMissing && hasPage(path) {
-			next, slash := slashRedirect(path)
+			next, slash := slashRedirect(PagePath(path))
 			if !slash {
 				return hops, false
 			}
 			hops = append(hops, Hop{Path: path, Target: next, Slash: true})
-			if seen[next] {
+			if visit(next) {
 				return hops, true
 			}
-			seen[next] = true
 			path = next
 			continue
 		}
@@ -421,10 +586,9 @@ func (t *Table) follow(path string, hasPage func(path string) bool) ([]Hop, bool
 		if !local || !sendsLocation(r.Status) {
 			return hops, false
 		}
-		if seen[next] {
+		if visit(next) {
 			return hops, true
 		}
-		seen[next] = true
 		path = next
 	}
 	return hops, true

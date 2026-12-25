@@ -51,7 +51,7 @@ func TestCachePurgeAPI(t *testing.T) {
 
 	multibyteBoundary := "/" + strings.Repeat("é", 2047)
 	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/cache/purge", editorTok,
-		map[string]any{"paths": []string{"/about", "/blog/hello/", multibyteBoundary}})
+		map[string]any{"paths": []string{"/about", "/blog/hello/", "/x/../blog//%63ontact%09/", "/x/%09./../b/", "/%FF/../team%09/", multibyteBoundary}})
 	if status != fiber.StatusAccepted {
 		t.Fatalf("editor purge = %d %s, want 202", status, raw)
 	}
@@ -63,7 +63,7 @@ func TestCachePurgeAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read pending tags: %v", err)
 	}
-	for _, want := range []string{"path:/about", "path:/blog/hello"} {
+	for _, want := range []string{"path:/about", "path:/blog/hello", "path:/blog/contact", "path:/x/b", "path:/team"} {
 		if !slices.Contains(pending, want) {
 			t.Errorf("pending tags %v lack %s", pending, want)
 		}

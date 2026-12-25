@@ -87,7 +87,7 @@ func (s *Store) Test(ctx context.Context, in TestInput) (TestResult, error) {
 
 func test(ctx context.Context, q pgx.Tx, t *Table, path string) (TestResult, error) {
 	res := TestResult{Path: path}
-	if rule, target, ok := t.Lookup(path); ok {
+	if rule, target, ok := t.lookupRequest(path); ok {
 		res.Rule, res.Target = &rule, target
 	}
 	var lookupErr error
@@ -179,11 +179,11 @@ func samplePath(source string) string {
 	return strings.Join(segments, "/")
 }
 
-// withRule returns list with r in place of the rule with r's ID or source path.
+// withRule returns list with r in place of the rules with r's ID or source.
 func withRule(list []Redirect, r Redirect) []Redirect {
 	out := make([]Redirect, 0, len(list)+1)
 	for _, existing := range list {
-		if r.ID != uuid.Nil && existing.ID == r.ID || existing.SourcePath == r.SourcePath {
+		if r.ID != uuid.Nil && existing.ID == r.ID || sameSource(existing.SourcePath, r.SourcePath) {
 			continue
 		}
 		out = append(out, existing)
@@ -197,7 +197,7 @@ func entryAtPath(ctx context.Context, q pgx.Tx, path string) (*TargetEntry, erro
 	if err != nil {
 		return nil, err
 	}
-	ref, ok := EntryRefAtPath(path, langs)
+	ref, ok := EntryRefAtPath(PagePath(path), langs)
 	if !ok {
 		return nil, nil
 	}

@@ -722,6 +722,13 @@ ordinary exact source wins over patterns; among patterns the one with the longes
 first parameter or `*` wins, then one without `*`, and any matching pattern wins over an exact rule
 marked `only_when_missing`. Each redirect reports `match_kind` (`exact` or `pattern`) and `params`.
 
+A source matches however its characters are encoded, so a source written `/שלום/` applies to the
+`/%D7%A9%D7%9C%D7%95%D7%9D/` that a browser asks for. The two are one source: once a redirect has it,
+create and update answer `409` for the other spelling too, and import reports the row as `exists`. When
+the table already holds both, both stay listed, and an update of either answers `409` until the other
+is deleted. An editor's redirect then wins over one marked `only_when_missing`, and otherwise the
+source with the escapes wins.
+
 A redirect also reports `entry_id` when an entry's URL change created it, `created_by` and
 `created_by_name` for the user who added it (null when no user did, as for an entry move), and
 `hits_30d`, the times the front door served it in the last 30 days. Hits are counted in memory and
@@ -756,7 +763,8 @@ Create, update, import and bulk create refuse a `301`, `302` or `307` that would
 in a loop through it (`422`, field `target`): the check follows chains from every rule's source and
 target, so a pattern reaching an exact rule counts, and it includes the site's own redirects that add
 a trailing slash, so `/old/` to `/old` is a loop, and that remove
-[extra slashes](../guides/caching-and-publishing.md#one-address-per-page). Redirect writes run one at a time. Create and update
+[extra slashes](../guides/caching-and-publishing.md#one-address-per-page). A target counts in every
+spelling of its address, so `/old/` to `/old%09/` is a loop as well. Redirect writes run one at a time. Create and update
 also return a `check` beside `data`: the
 [test](#api) result for the source, or for a pattern a sample path with each parameter set to its
 name.

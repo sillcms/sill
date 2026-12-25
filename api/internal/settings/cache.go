@@ -15,6 +15,7 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/logging"
+	"gocms/api/internal/redirects"
 )
 
 const cacheClearCooldown = time.Minute
@@ -159,7 +160,7 @@ func (s *Store) PurgePaths(ctx context.Context, actor uuid.UUID, paths []string)
 				Field: "paths",
 			}
 		}
-		tags = append(tags, deploy.PathTag(p))
+		tags = append(tags, deploy.PathTag(redirects.CleanPath(redirects.PagePath(p))))
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := deploy.RecordAddressPurgeTx(ctx, tx, actor, addressPurgeSummary(paths)); err != nil {
