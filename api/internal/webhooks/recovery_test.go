@@ -1,0 +1,228 @@
+package webhooks
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
+	"gocms/api/internal/content"
+	"gocms/api/internal/db"
+	"gocms/api/internal/testdb"
+)
+
+func TestAnEntryEventWithoutAJobEnds(t *testing.T) {
+	for _, tc := range []struct{ name, job, want string }{
+		{"cut off in the last attempt", `state = 'discarded', attempt = 10, finalized_at = now()`, StatusFailed},
+		{"running", `state = 'running', attempt = 10, attempted_at = now() - interval '3 days'`, StatusPending},
+		{"waiting for a retry", `state = 'retryable', attempt = 9, scheduled_at = now() + interval '1 hour'`, StatusPending},
+		{"not run for days", `created_at = now() - interval '3 days'`, StatusPending},
+		{"scheduled", `state = 'scheduled', scheduled_at = now() + interval '1 hour'`, StatusPending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := testdb.Open(t)
+			store := testStore(t, pool, true)
+			recv := newReceiver(t, http.StatusOK)
+			createEndpoint(t, store, recv.srv.URL, content.EventPublished)
+			event(t, pool, content.EventPublished, content.Entry{Slug: "hello", Lang: "en"})
+			if _, err := pool.Exec(t.Context(), `UPDATE river_job SET `+tc.job); err != nil {
+				t.Fatal(err)
+			}
+			if err := cleanUp(t.Context(), pool, LogRetention, LogPerEndpoint); err != nil {
+				t.Fatal(err)
+			}
+			got := logged(t, store, Filter{})[0]
+			if got.Status != tc.want || (got.Error != "") != (tc.want == StatusFailed) {
+				t.Fatalf("delivery = %s with error %q, want %s", got.Status, got.Error, tc.want)
+			}
+			if tc.want != StatusFailed {
+				return
+			}
+			if _, err := store.Retry(t.Context(), got.ID); err != nil {
+				t.Fatalf("sending it again = %v", err)
+			}
+			work(t, testWorker(t, pool, recv), takeJobs(t, pool))
+			if got := logged(t, store, Filter{})[0]; got.Status != StatusDelivered || recv.hits.Load() != 1 {
+				t.Errorf("delivery = %s after %d requests, want it delivered once", got.Status, recv.hits.Load())
+			}
+		})
+	}
+}
+
+// waitForALock returns once another session waits for a lock, or an error when
+// the call that should wait has returned or five seconds have passed.
+func waitForALock(ctx context.Context, pool *pgxpool.Pool, returned chan error) error {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && len(returned) == 0; time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil || waiting {
+			return err
+		}
+	}
+	return errors.New("the call did not wait for the lock")
+}
+
+// The delivery is dropped and sent again, here in one step, while the cleanup is
+// about to end it.
+func TestCleanUpLeavesADeliveryThatIsQueuedAgainMeanwhile(t *testing.T) {
+	pool := testdb.Open(t)
+	store := testStore(t, pool, true)
+	recv := newReceiver(t, http.StatusOK)
+	createEndpoint(t, store, recv.srv.URL, content.EventPublished)
+	event(t, pool, content.EventPublished, content.Entry{Slug: "hello", Lang: "en"})
+	jobs := takeJobs(t, pool)
+	cleaned := make(chan error, 1)
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), `UPDATE webhook_deliveries SET status = 'pending'`); err != nil {
+			return err
+		}
+		if err := insertJobs(t.Context(), tx, insertOnlyClient(t, pool), []DeliverArgs{jobs[0].Args}); err != nil {
+			return err
+		}
+		go func() { cleaned <- cleanUp(context.WithoutCancel(t.Context()), pool, LogRetention, LogPerEndpoint) }()
+		return waitForALock(t.Context(), pool, cleaned)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-cleaned; err != nil {
+		t.Fatal(err)
+	}
+	if got := logged(t, store, Filter{})[0]; got.Status != StatusPending {
+		t.Errorf("delivery = %s with error %q, want it still pending", got.Status, got.Error)
+	}
+}
+
+func TestAResendHeldBackForDaysKeepsItsMark(t *testing.T) {
+	pool := testdb.Open(t)
+	store := testStore(t, pool, true)
+	recv := newReceiver(t, http.StatusOK)
+	e := createEndpoint(t, store, recv.srv.URL, content.EventPublished)
+	ctx := t.Context()
+	failed := failedDeliveries(t, pool, e.ID, 9001, 21)
+	for _, id := range failed[:20] {
+		if _, err := store.Retry(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Twice off and on: the mark outlasts more than one wait.
+	for range 2 {
+		if _, err := store.Disable(ctx, e.ID); err != nil {
+			t.Fatal(err)
+		}
+		// River deletes finished jobs after a day.
+		work(t, testWorker(t, pool, recv), takeJobs(t, pool))
+		if _, err := store.Enable(ctx, e.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.Retry(ctx, failed[20]); !errors.Is(err, db.ErrConflict) || !strings.Contains(err.Error(), "20 deliveries") {
+		t.Errorf("one more resend = %v, want a conflict that names the limit", err)
+	}
+	var manual, all int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE queue = $1), count(*) FROM river_job`, ManualQueue).Scan(&manual, &all); err != nil {
+		t.Fatal(err)
+	}
+	if manual != 20 || all != 20 {
+		t.Errorf("%d of %d jobs are on the queue of resends, want 20 of 20", manual, all)
+	}
+}
+
+func TestTheMigrationMarksResendsThatExist(t *testing.T) {
+	pool := testdb.Open(t)
+	store := testStore(t, pool, true)
+	recv := newReceiver(t, http.StatusOK)
+	e := createEndpoint(t, store, recv.srv.URL, content.EventPublished)
+	ctx := t.Context()
+	event(t, pool, content.EventPublished, content.Entry{Slug: "hello", Lang: "en"})
+	queued := failedDeliveries(t, pool, e.ID, 9001, 2)
+	for _, id := range queued {
+		if _, err := store.Retry(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The second is held back, so its job is over.
+	if _, err := pool.Exec(ctx, `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE args @> '{"delivery_id": 9002}'`); err != nil {
+		t.Fatal(err)
+	}
+	// As the release before left the rows.
+	if _, err := pool.Exec(ctx, `ALTER TABLE webhook_deliveries DROP COLUMN IF EXISTS resent`); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.ReadFile("../db/migrations/00150_webhook_delivery_resent.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, _, _ := strings.Cut(string(file), "-- +goose Down")
+	for range 2 {
+		if _, err := pool.Exec(ctx, up); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var marked []int64
+	if err := pool.QueryRow(ctx, `SELECT array_agg(id ORDER BY id) FROM webhook_deliveries WHERE resent`).Scan(&marked); err != nil {
+		t.Fatal(err)
+	}
+	if len(marked) != 2 || marked[0] != 9001 || marked[1] != 9002 {
+		t.Errorf("marked = %v, want %v", marked, queued)
+	}
+}
+
+func TestTestsOfManySlowEndpointsDelayNeitherResendsNorTheCleanup(t *testing.T) {
+	pool := testdb.Open(t)
+	store := testStore(t, pool, true)
+	reached, release := make(chan struct{}, 100), make(chan struct{})
+	slow := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reached <- struct{}{}
+		<-release
+	}))
+	t.Cleanup(slow.Close)
+	t.Cleanup(sync.OnceFunc(func() { close(release) }))
+	for range 4 {
+		stuck := createEndpoint(t, store, slow.URL, content.EventDeleted)
+		if _, err := store.Test(t.Context(), stuck.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recv := newReceiver(t, http.StatusOK)
+	e := createEndpoint(t, store, recv.srv.URL, content.EventPublished)
+	startJobs(t, pool, &Worker{pool: pool, http: slow.Client(), secrets: testSecrets(t)}, 2)
+	for range 2 {
+		select {
+		case <-reached:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the slow receiver got no test")
+		}
+	}
+	failed := failedDeliveries(t, pool, e.ID, 9001, 1)
+	// Both test servers use the certificate that slow.Client trusts.
+	if _, err := store.Retry(t.Context(), failed[0]); err != nil {
+		t.Fatal(err)
+	}
+	cleanup, err := river.NewClient(riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cleanup.Insert(t.Context(), CleanupArgs{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var resent, cleaned bool
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && (!resent || !cleaned); time.Sleep(20 * time.Millisecond) {
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE id = 9001 AND status = 'delivered'),
+			EXISTS (SELECT 1 FROM river_job WHERE kind = 'cleanup_webhook_deliveries' AND state = 'completed')`).Scan(&resent, &cleaned); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !resent || !cleaned {
+		t.Errorf("while tests wait on slow receivers: resend delivered %v, cleanup done %v; want both", resent, cleaned)
+	}
+}

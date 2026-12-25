@@ -819,6 +819,9 @@ func TestCleanUpLimitsTheLogByAgeAndCount(t *testing.T) {
 		FROM generate_series(1, 8) n`, busy.ID, quiet.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO river_job (kind, args, max_attempts) VALUES ('webhook_delivery', '{"delivery_id": 4}', 10)`); err != nil {
+		t.Fatal(err)
+	}
 	if err := cleanUp(t.Context(), pool, LogRetention, 2); err != nil {
 		t.Fatal(err)
 	}
