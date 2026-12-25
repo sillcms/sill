@@ -111,26 +111,68 @@ saved sender's domain.
 
 ## Choose which notifications send mail
 
-The **Mails** tab lists every mail Sill can send. Two have a switch:
+The **Mails** tab lists every mail Sill can send. Three have a switch:
 
 | Mail | API key |
 | --- | --- |
 | API token expires soon | `token.expiring` |
 | New invite requested | `invite.renewal_requested` |
+| Drafts left by agents | `drafts.digest` |
 
 A switch counts for the whole site. When it is off, the notification still appears in the admin, and
 mail that is queued but not sent yet is dropped. When it is on, a person's own notification preferences
-still count.
+still count. The list of agents' drafts goes only to people who turned it on, and has no notification in
+the admin.
 
 Mail that people need to sign in, or that is about the safety of their account, is always sent:
 
 - Password reset
 - Invitation
 - Confirm a new address, and the notice to the old address
-- Failed sign-ins, unless the person turned their own email off
+- Failed sign-ins, unless the person turned their own email off. It waits for the end of their quiet
+  hours. A token with chosen scopes can't change either choice
 - Sign-in after failed tries, whatever the person's own choices are
 - Two-step reminder, which an administrator [sends to one person](admin.md#remind-someone)
 - Two-step verification reset, to the person whose second step [an administrator removed](admin.md#help-someone-who-lost-their-device)
+
+## Daily list of agents' drafts
+
+Someone who wants to hear of the drafts that agents leave turns on **Daily list of drafts left by
+agents** under **Notifications > Email preferences**. It is off until they do. Nobody else can turn it
+on for them: not an administrator who is viewing the admin as them, and not a token with chosen scopes,
+which can't turn all their email back on either. After a restore from the admin, it is off for everyone
+who had it off just before.
+
+The mail goes out at 08:00 in the time zone of the site's settings, or within the next five minutes.
+After a server was down at that hour, it goes out once when the server is back. In someone's quiet
+hours it waits until those end. When they turn it on before the server has prepared that day's mails,
+which is a few minutes after 08:00 or when the server is back, the first mail comes that day.
+Otherwise it comes the next day.
+
+It lists the title, content type and agent of each draft, with a link to it in the admin:
+
+- A draft counts as left by an agent while its last change came through an API token or a connected
+  app. Once a person has saved it in the admin, it is out of the list. The **Agent drafts** numbers on
+  the home page count the same way.
+- The first mail has every such draft that waits. Later ones have those left or changed since the last
+  mail.
+- A draft saved less than a minute before the mail comes in the next one. When a backup or another long
+  database transaction is running at that moment, so do all drafts saved since it began.
+- People see the drafts that their entries list shows them. Authors and contributors get only their
+  own.
+- An approved draft is left out. So is one with changes requested, until the agent changes it again.
+- The mail lists at most 50 drafts, the newest first, and says how many more there are.
+- When there is no draft to list, no mail goes out.
+
+Changes that an agent saves to an entry that is already live are not in the list, because Sill doesn't
+record who left those.
+
+Sill looks at a person's role, account and choice right before it sends the mail. It puts a space inside
+a web or mail address in a title or in the name of an agent (`example. com`), so that the only links in
+the mail are its own.
+
+If the mail server takes the mail but its answer gets lost, Sill can't know whether the mail arrived.
+It doesn't send that one again, and lists its drafts in the next day's mail.
 
 ## Preview a mail and send a test
 

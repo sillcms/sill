@@ -372,6 +372,7 @@ func (s *Store) catalog(now time.Time) []catalogEntry {
 		{keySignedIn, "Sign-in after failed tries", "Tells someone that a sign-in worked after several failed ones, also when they turned their own email off.", events.SignedInAfterFailures},
 		{notifications.EventTokenExpiring, "API token expires soon", "Reminds the owner of an API token a week before it expires.", events.TokenExpiring},
 		{notifications.EventInviteRenewal, "New invite requested", "Tells whoever sent an invite that it expired and that the invitee asked for a new one.", events.InviteRenewal},
+		{notifications.EventDraftsDigest, "Drafts left by agents", "Lists the drafts that agents left for review, every day at 08:00 in the site’s time zone. It goes only to people who turned it on for themselves.", events.DraftsDigest},
 	}
 }
 
@@ -504,6 +505,7 @@ func (s *Store) Failures(ctx context.Context, limit, offset int) ([]Failure, err
 		auth.TwoFactorReminderMailArgs{}.Kind(): keyTwoFactorReminder,
 		auth.TwoFactorResetMailArgs{}.Kind():    keyTwoFactorReset,
 		notifications.MailArgs{}.Kind():         "notification",
+		notifications.DigestMailArgs{}.Kind():   notifications.EventDraftsDigest,
 	}
 	jobKinds := make([]string, 0, len(kinds))
 	for k := range kinds {

@@ -93,7 +93,7 @@ const maxLinkIDs = 50
 const maxLinkAddress = 2048
 
 func linkReader(u *auth.User, d Deps) content.LinkReader {
-	return content.LinkReader{AuthorID: ownEntriesOnly(u), Menus: u.Has(auth.CapMenusManage), SiteURL: d.SiteURL}
+	return content.LinkReader{AuthorID: auth.OwnEntriesOnly(u), Menus: u.Has(auth.CapMenusManage), SiteURL: d.SiteURL}
 }
 
 func registerEntryRoutes(adm fiber.Router, d Deps) {
@@ -190,9 +190,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 				*at.dst = &t
 			}
 		}
-		if !u.Has(auth.CapEntriesEditAny) {
-			f.AuthorID = &u.ID
-		}
+		f.AuthorID = auth.OwnEntriesOnly(u)
 		f.FileNames = u.Has(auth.CapMediaUpload)
 		page, err := d.Store.ListPage(c.Context(), f)
 		if err != nil {
@@ -213,7 +211,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			}
 		}
 		u, _ := auth.UserFromContext(c)
-		links, err := d.Store.LinkedEntries(c.Context(), ids, ownEntriesOnly(u))
+		links, err := d.Store.LinkedEntries(c.Context(), ids, auth.OwnEntriesOnly(u))
 		if err != nil {
 			return err
 		}

@@ -332,6 +332,73 @@ func TestRestoreKeepsTheEmailSettings(t *testing.T) {
 	}
 }
 
+// The daily mail about agents' drafts must not go out a second time because the
+// backup is from before it.
+func TestRestoreKeepsWhichDailyMailsWentOut(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin, removed := db.user("administrator"), db.user("editor")
+	db.exec(`INSERT INTO email_settings (digest_day) VALUES ('2026-12-09')`)
+	db.exec(`INSERT INTO draft_digests (user_id, day, status) SELECT id, '2026-12-09', 'queued' FROM users`)
+	backupID := backUp(t, s, pool)
+	db.exec(`UPDATE email_settings SET digest_day = '2026-12-10', events_off = '{drafts.digest}'`)
+	db.exec(`UPDATE draft_digests SET day = '2026-12-10', status = 'sent', covered_until = '2026-12-10T08:00:00Z'`)
+	db.exec(`DELETE FROM users WHERE id = $1`, removed)
+	digests := func() []string {
+		t.Helper()
+		return db.texts(`SELECT to_jsonb(d)::text FROM draft_digests d UNION ALL SELECT digest_day::text || events_off::text FROM email_settings`)
+	}
+	before := digests()
+	restoreAs(t, s, pool, admin, backupID)
+	if after := digests(); !slices.Equal(after, before) {
+		t.Errorf("daily mails after the restore = %v, want the ones from just before it, %v", after, before)
+	}
+}
+
+// Only the person turns the daily mail about agents' drafts on, so a backup from
+// when they had it must not.
+func TestRestoreTurnsTheDailyMailOnForNobody(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin := db.user("administrator")
+	const on, off, noEmail = `true, '{"drafts.digest":true}'`, `true, '{}'`, `false, '{"drafts.digest":true}'`
+	people := []struct{ name, backup, running, want string }{
+		{"on in both", on, on, "gets it"},
+		{"turned off since", on, off, "email on, list off"},
+		{"turned all email off since", on, noEmail, "email on, list off"},
+		{"never saved a choice", on, "", "email on, list off"},
+		{"all email off in both", noEmail, noEmail, "email off, list on"},
+		{"turned on since", off, on, "email on, list off"},
+	}
+	ids := make([]uuid.UUID, len(people))
+	save := func(id uuid.UUID, choice string) {
+		t.Helper()
+		db.exec(`DELETE FROM notification_preferences WHERE user_id = $1`, id)
+		if choice != "" {
+			db.exec(`INSERT INTO notification_preferences (user_id, quiet_start, quiet_end, email_enabled, email_events)
+				VALUES ($1, 60, 120, `+choice+`)`, id)
+		}
+	}
+	for i, p := range people {
+		ids[i] = db.user("editor")
+		save(ids[i], p.backup)
+	}
+	backupID := backUp(t, s, pool)
+	for i, p := range people {
+		save(ids[i], p.running)
+	}
+	db.exec(`UPDATE notification_preferences SET quiet_start = NULL, quiet_end = NULL`)
+	restoreAs(t, s, pool, admin, backupID)
+	for i, p := range people {
+		got := db.texts(`SELECT CASE WHEN email_enabled AND email_events ? 'drafts.digest' THEN 'gets it'
+			ELSE 'email ' || CASE WHEN email_enabled THEN 'on' ELSE 'off' END || ', list ' || CASE WHEN email_events ? 'drafts.digest' THEN 'on' ELSE 'off' END END
+			FROM notification_preferences WHERE user_id = $1 AND quiet_start = 60`, ids[i])
+		if !slices.Equal(got, []string{p.want}) {
+			t.Errorf("%s: %q after the restore, want %q and the backup's quiet hours", p.name, got, p.want)
+		}
+	}
+}
+
 // The time to set up two-step sign-in is part of the site's rules, so a restore
 // must not start it again or bring an older one back.
 func TestRestoreKeepsTheTwoStepDeadlines(t *testing.T) {

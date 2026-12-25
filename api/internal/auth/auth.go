@@ -214,6 +214,16 @@ func CanAccessEntry(u *User, authorID *uuid.UUID) bool {
 	return u.Has(CapEntriesEditAny) || ownsEntry(u, authorID)
 }
 
+// OwnEntriesOnly is the author filter of the admin entry list, for everything
+// that shows entries out of it: callers who may not edit other people's entries
+// see only their own.
+func OwnEntriesOnly(u *User) *uuid.UUID {
+	if u.Has(CapEntriesEditAny) {
+		return nil
+	}
+	return &u.ID
+}
+
 // CanEditEntry reports whether the user may change an entry's fields.
 // Contributors are limited to their own drafts, as in WordPress.
 func CanEditEntry(u *User, authorID *uuid.UUID, status string) bool {
