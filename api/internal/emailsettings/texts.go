@@ -159,7 +159,7 @@ func (s *Store) PreviewText(key string, in TextInput) (Preview, error) {
 
 // PutText saves the text of the mail called key. It returns ErrNoText for an
 // unknown key, a mailtexts.ValidationError for a text that cannot be sent, and
-// ErrStaleText when the text was saved or restored after in.UpdatedAt.
+// ErrStaleText when the text read at in.UpdatedAt is no longer the one in use.
 func (s *Store) PutText(ctx context.Context, key string, in TextInput) (Text, error) {
 	mail, in, err := checked(key, in)
 	if err != nil {
@@ -189,7 +189,8 @@ func (s *Store) PutText(ctx context.Context, key string, in TextInput) (Text, er
 
 // RestoreText removes the edited text of the mail called key, which then goes out
 // with the built-in one again. It returns ErrNoText for an unknown key, and
-// ErrStaleText when the text was saved or restored after readAt, which can be nil.
+// ErrStaleText when the text read at readAt, which can be nil, is no longer the
+// one in use.
 func (s *Store) RestoreText(ctx context.Context, key string, readAt *time.Time) (Text, error) {
 	mail := mailtexts.Find(key)
 	if mail == nil {

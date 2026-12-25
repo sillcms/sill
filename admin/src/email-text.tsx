@@ -56,30 +56,33 @@ function TextEditor({ text }: { text: EmailText }) {
     setReadUpdatedAt(saved.updated_at);
     setConflict(false);
   }
+  // Puts current in the form. A field typed in since before stays, and counts as
+  // not saved.
+  function fill(current: EmailText, before: TextValues) {
+    store(current);
+    const typed = getValues();
+    reset(valuesOf(current));
+    for (const name of fields) if (typed[name] !== before[name]) setValue(name, typed[name], { shouldDirty: true });
+  }
   function refused(error: unknown) {
     const changed = settingsChanged(error);
     setConflict(changed);
     if (!changed) applyServerErrors(error, setError, fields);
   }
   const save = useMutation({
-    mutationFn: (values: TextValues) => saveEmailText(text.key, { ...values, updated_at: readUpdatedAt }),
+    mutationFn: ({ values }: { values: TextValues; before: TextValues }) => saveEmailText(text.key, { ...values, updated_at: readUpdatedAt }),
     meta: { errorToast: false },
-    onSuccess: (saved, sent) => {
-      store(saved);
-      const typed = getValues();
-      reset(valuesOf(saved));
-      // What was typed while the save ran is not saved yet.
-      for (const name of fields) if (typed[name].trim() !== sent[name]) setValue(name, typed[name], { shouldDirty: true });
+    onSuccess: (saved, { before }) => {
+      fill(saved, before);
       showToast('Text saved.');
     },
     onError: refused,
   });
   const restore = useMutation({
-    mutationFn: () => restoreEmailText(text.key, readUpdatedAt),
+    mutationFn: (_before: TextValues) => restoreEmailText(text.key, readUpdatedAt),
     meta: { errorToast: false },
-    onSuccess: (saved) => {
-      store(saved);
-      reset(valuesOf(saved));
+    onSuccess: (saved, before) => {
+      fill(saved, before);
       showToast('The built-in text is back.');
     },
     onError: refused,
@@ -90,13 +93,7 @@ function TextEditor({ text }: { text: EmailText }) {
     setReloading(true);
     try {
       const fresh = (await client.query({ ...emailTextsQuery, staleTime: 0 })).find((t) => t.key === text.key);
-      if (fresh) {
-        store(fresh);
-        const typed = getValues();
-        reset(valuesOf(fresh));
-        // A keystroke that followed the click is newer than the text the click asked for.
-        for (const name of fields) if (typed[name] !== before[name]) setValue(name, typed[name], { shouldDirty: true });
-      }
+      if (fresh) fill(fresh, before);
     } catch (error) {
       setError('root.server', { message: errorText(error) });
     } finally {
@@ -122,7 +119,7 @@ function TextEditor({ text }: { text: EmailText }) {
     <Card title={<>{text.name} <TextState text={text} /></>} description={text.description}>
       <div className="email-text">
         <div className="email-text-cols">
-          <form ref={form} className="email-text-form" aria-label="Text" noValidate onFocus={noteField} onSubmit={handleSubmit((values) => save.mutate(values))}>
+          <form ref={form} className="email-text-form" aria-label="Text" noValidate onFocus={noteField} onSubmit={handleSubmit((values) => save.mutate({ values, before: getValues() }))}>
             <FormAlert errors={errors} />
             {text.problem && (
               <p className="pg-alert" role="alert">This text is not used: {text.problem}. The mail goes out with the built-in text until you correct yours or restore the built-in one.</p>
@@ -166,7 +163,7 @@ function TextEditor({ text }: { text: EmailText }) {
         role="alertdialog"
         title="Restore the built-in text?"
         description="Your text for this mail is deleted and can’t be brought back. The mail then follows the built-in text again, also when a later version of Sill improves it."
-        footer={<><Button onClick={() => setRestoring(false)}>Keep your text</Button><Button variant="danger" busy={restore.isPending} onClick={() => restore.mutate()}>{restore.isPending ? 'Restoring…' : 'Restore'}</Button></>}
+        footer={<><Button onClick={() => setRestoring(false)}>Keep your text</Button><Button variant="danger" busy={restore.isPending} onClick={() => restore.mutate(getValues())}>{restore.isPending ? 'Restoring…' : 'Restore'}</Button></>}
       />
       <Dialog
         open={blocker.status === 'blocked'}

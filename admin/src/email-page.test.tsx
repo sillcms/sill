@@ -568,34 +568,79 @@ test('a text saved by someone else is not overwritten, and leaving with edits as
   await page.unmount();
 });
 
+// holdNext makes the next request of this method for the texts wait. sent tells
+// whether it arrived, and answer lets it go on.
+function holdNext(method: string) {
+  const fetch = globalThis.fetch;
+  let go: (() => void) | undefined;
+  let armed = true;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = new URL(String(input), 'http://localhost');
+    if (armed && (init?.method ?? 'GET') === method && /\/integrations\/email\/texts(\/[^/]+)?$/.test(pathname)) {
+      armed = false;
+      await new Promise<void>((resolve) => { go = resolve; });
+    }
+    return fetch(input, init);
+  }, { preconnect: realFetch.preconnect });
+  return { sent: () => go !== undefined, answer: () => act(async () => go?.()) };
+}
+
+function subjectInput() {
+  const input = document.querySelector('input[name="subject"]');
+  if (!(input instanceof HTMLInputElement)) throw new Error('no subject');
+  return input;
+}
+
 test('what is typed while the latest text is being loaded stays, and is not saved yet', async () => {
   const texts = textsApi();
   fakeApi({ texts });
-  const answer = globalThis.fetch;
-  const held: (() => void)[] = [];
-  let reads = 0;
-  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input), 'http://localhost');
-    if ((init?.method ?? 'GET') === 'GET' && url.pathname.endsWith('/integrations/email/texts') && ++reads === 2) {
-      await new Promise<void>((resolve) => held.push(resolve));
-      return answer(input, init);
-    }
-    return answer(input, init);
-  }, { preconnect: realFetch.preconnect });
   const page = await openText();
   texts.edit('Theirs', 'Theirs {link}');
   await write('Mine {link}');
   await submit('Text');
   await until(() => text().includes('This text changed since you opened it.'), 'the conflict');
+  const reload = holdNext('GET');
   await click(find('button', 'Reload text'));
-  await until(() => held.length === 1, 'the reload');
+  await until(reload.sent, 'the reload');
   await type('subject', 'Mine too');
   await write('Mine again {link}');
-  await act(async () => held.pop()?.());
+  await reload.answer();
   await until(() => !text().includes('This text changed since you opened it.'), 'the end of the reload');
-  const subject = document.querySelector('input[name="subject"]');
-  if (!(subject instanceof HTMLInputElement)) throw new Error('no subject');
-  expect([subject.value, area().value]).toEqual(['Mine too', 'Mine again {link}']);
+  expect([subjectInput().value, area().value]).toEqual(['Mine too', 'Mine again {link}']);
+  expect(find('button', 'Save text').hasAttribute('disabled')).toBe(false);
+  await page.unmount();
+});
+
+test('a new line typed while the text is being saved stays, and is not saved yet', async () => {
+  const texts = textsApi();
+  fakeApi({ texts });
+  const page = await openText();
+  await write('Open {link}');
+  const save = holdNext('PUT');
+  await submit('Text');
+  await until(save.sent, 'the save');
+  await write('Open {link}\n');
+  await save.answer();
+  await until(() => texts.now()?.text === 'Open {link}' && !text().includes('Saving…'), 'the end of the save');
+  expect(area().value).toBe('Open {link}\n');
+  expect(find('button', 'Save text').hasAttribute('disabled')).toBe(false);
+  await page.unmount();
+});
+
+test('what is typed while the built-in text comes back stays, and is not saved yet', async () => {
+  const texts = textsApi();
+  texts.edit('Ours', 'Ours {link}');
+  fakeApi({ texts });
+  const page = await openText();
+  const restore = holdNext('DELETE');
+  await click(find('button', 'Restore the built-in text'));
+  await click(find('button', 'Restore'));
+  await until(restore.sent, 'the restore');
+  await click(find('button', 'Keep your text'));
+  await write('Mine {link}');
+  await restore.answer();
+  await until(() => texts.now()?.edited === false && find('button', 'Save text') !== null && subjectInput().value !== 'Ours', 'the end of the restore');
+  expect(area().value).toBe('Mine {link}');
   expect(find('button', 'Save text').hasAttribute('disabled')).toBe(false);
   await page.unmount();
 });

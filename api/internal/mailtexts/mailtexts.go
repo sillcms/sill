@@ -97,7 +97,7 @@ var (
 	bracesRe = regexp.MustCompile(`\{[^{}\r\n]*\}|[{}]`)
 	// ownLineRe finds a placeholder alone on its line but for spaces and tabs,
 	// with the empty line after it.
-	ownLineRe = regexp.MustCompile(`(?m)^[ \t]*\{[^{}\r\n]*\}[ \t]*\n\n?`)
+	ownLineRe = regexp.MustCompile(`(?m)^[ \t]*\{[^{}\r\n]*\}[ \t]*(?:\n\n?|\z)`)
 )
 
 func nameOf(braces string) string { return strings.Trim(braces, "{}") }

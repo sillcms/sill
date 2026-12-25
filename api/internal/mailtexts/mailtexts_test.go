@@ -94,6 +94,9 @@ func TestFillReplacesEachPlaceholderOnce(t *testing.T) {
 	if _, text = Invite.Fill("Hi", "One\n\n  \t{note}  \n\nTwo", values); text != "One\n\nTwo" {
 		t.Errorf("without a note on a whitespace-only line: %q", text)
 	}
+	if _, text = Invite.Fill("Hi", "One\n  {note}", values); text != "One\n" {
+		t.Errorf("without a note on the last line: %q", text)
+	}
 	values["inviter"] = strings.Repeat("信", 400)
 	if subject, _ = Invite.Fill("{inviter}", "Hi", values); len([]rune(subject)) != maxFilledSubject || !strings.HasSuffix(subject, "…") {
 		t.Errorf("a long value makes a subject of %d characters", len([]rune(subject)))
