@@ -135,7 +135,7 @@ func TestBodyLinksOfEveryBlock(t *testing.T) {
 	e := f.create(t, linking("links",
 		`{"_type":"block","children":[{"_type":"span","text":"read "},{"_type":"span","text":"the ","marks":["a"]},{"_type":"span","text":"guide","marks":["strong","a"]}],
 			"markDefs":[{"_key":"a","_type":"link","href":"/guide/"},{"_key":"unused","_type":"link","href":"/unused/"}]}`,
-		linkText("javascript:alert(1)", "#top", "mailto:me@site.test"),
+		linkText("javascript:alert(1)", "#top", "mailto:me@site.test", "tel:", "tel:+15550100"),
 		`{"_type":"button","text":"Buy","href":"/buy/"}`,
 		`{"_type":"sectionHero","heading":"H","buttons":[{"text":"Hero","href":"/hero/"}]}`,
 		`{"_type":"sectionColumns","columns":[{"blocks":[`+linkText("/left/")+`]},{"blocks":[{"_type":"button","text":"Right","href":"/right/"}]}]}`,
@@ -149,7 +149,7 @@ func TestBodyLinksOfEveryBlock(t *testing.T) {
 	for _, l := range f.links(t, e.ID).Data {
 		got = append(got, fmt.Sprintf("%d %s %s", *l.Block, l.Href, l.Text))
 	}
-	want := []string{"0 /guide/ the guide", "1 mailto:me@site.test mailto:me@site.test", "2 /buy/ Buy", "3 /hero/ Hero", "4 /left/ /left/", "4 /right/ Right",
+	want := []string{"0 /guide/ the guide", "1 mailto:me@site.test mailto:me@site.test", "1 tel:+15550100 tel:+15550100", "2 /buy/ Buy", "3 /hero/ Hero", "4 /left/ /left/", "4 /right/ Right",
 		"5 /one/ One", "5 /two/ More", "5 /all/ All", "6 /go/ Go", "7 /answer/ /answer/", "7 /ask/ Ask", "8 https://partner.test/a Logo"}
 	if !slices.Equal(got, want) {
 		t.Errorf("links = %q\nwant %q", got, want)
@@ -349,7 +349,7 @@ func TestLinkToReadsAsTheSavedLink(t *testing.T) {
 func TestLinkToOddAddresses(t *testing.T) {
 	f := newLinksFixture(t)
 	for href, want := range map[string]string{
-		"": "external", "#top": "external", "blog/live/": "external", "//": "external", "//other.test/blog/live/": "external", "javascript:alert(1)": "external", "http://[": "external",
+		"": "external", "#top": "external", "blog/live/": "external", "//": "external", "//other.test/blog/live/": "external", "javascript:alert(1)": "external", "http://[": "external", "tel:+15550100": "external",
 		"/%00/": "no_entry", "/blog/%00/": "no_entry", "/blog/%ff/": "no_entry", "/../../etc/passwd": "no_entry", "/" + strings.Repeat("a", 2000): "no_entry",
 	} {
 		if got, err := f.LinkTo(t.Context(), href, f.reader); err != nil || got.State != want {

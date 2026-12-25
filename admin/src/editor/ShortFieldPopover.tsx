@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { LINK_RULE, safeHref } from '../pt/href';
 import { Button } from '../ui/Button';
 import { Field, Input } from '../ui/Field';
 import { AnchoredPopover, PopoverClose, type PopoverAnchor } from '../ui/Overlay';
@@ -8,7 +9,12 @@ import type { ShortField, ShortFieldPatch } from './short-fields';
 import { useEntryText } from './entry-text';
 
 const filled = (message: string) => z.string().refine((v) => v.trim() !== '', message);
-const ButtonSchema = z.object({ text: filled('Button text is required.'), href: filled('Button link is required.') });
+const ButtonSchema = z.object({
+  text: filled('Button text is required.'),
+  href: filled('Button link is required.')
+    .refine((v) => v.trim() === '' || safeHref(v) !== null, LINK_RULE)
+    .transform((v) => safeHref(v) ?? v),
+});
 const ImageSchema = z.object({ alt: z.string() });
 
 // One field clicked on the page, with where it sits in the admin's window.

@@ -490,6 +490,43 @@ test('a cards section edits its intro, buttons, link labels and badges', async (
   expect(host.textContent).toContain('Badge must be at most 30 characters.');
 });
 
+const labelled = (host: HTMLElement, label: string) => {
+  const found = [...host.querySelectorAll('label')].find((l) => l.textContent === label);
+  const input = found && host.ownerDocument.getElementById(found.htmlFor);
+  if (!(input instanceof HTMLInputElement)) throw new Error(`no input ${label}`);
+  return input;
+};
+
+test('the link of a button, card and logo takes a phone number and leaves out its spaces', async () => {
+  const cta = await mountCard(section('sectionCta', 'c'));
+  await type(labelled(cta.host, 'Button link'), 'tel:+1 555 0100');
+  expect(cta.sent.at(-1)).toMatchObject({ button: { href: 'tel:+15550100' } });
+  expect(cta.host.textContent).not.toContain('Use a site path');
+
+  const cards = await mountCard(section('sectionCards', 'd', { cards: [{ title: 'A', text: '' }, { title: 'B', text: '' }] }));
+  await type(labelled(cards.host, 'Link'), 'tel:+1 555 0101');
+  expect(cards.sent.at(-1)).toMatchObject({ cards: [{ title: 'A', href: 'tel:+15550101' }, { title: 'B' }] });
+
+  const logos = await mountCard(section('sectionLogos', 'l', { logos: [{ src: '/media/a.png', alt: 'A', width: 1, height: 1 }] }));
+  await type(labelled(logos.host, 'Link'), 'tel:+1 555 0102');
+  expect(logos.sent.at(-1)).toMatchObject({ logos: [{ src: '/media/a.png', href: 'tel:+15550102' }] });
+});
+
+test('a section says which addresses a link can have', async () => {
+  const { host } = await mountCard(section('sectionCta', 'c'));
+  const rule = 'Use a site path like /about/, an http(s) address, mailto: or tel:.';
+  for (const refused of ['about', 'javascript:alert(1)', '//evil.example/', ' /about/']) {
+    await type(labelled(host, 'Button link'), refused);
+    expect(host.textContent).toContain(rule);
+  }
+  for (const fine of ['/about/', 'https://example.com/', 'mailto:ann@example.com', 'tel:+15550100']) {
+    await type(labelled(host, 'Button link'), fine);
+    expect(host.textContent).not.toContain(rule);
+  }
+  await type(labelled(host, 'Button link'), '');
+  expect(host.textContent).toContain('Button link is required.');
+});
+
 test('an FAQ section edits its intro, buttons and badges', async () => {
   const { host, sent } = await mountCard(section('sectionFaq', 'f'));
   expect(host.querySelector('[data-field="intro"]')).not.toBeNull();

@@ -112,6 +112,8 @@ func TestInputValidation(t *testing.T) {
 		{"backslash target", Input{SourcePath: "/old/", Target: "/\\evil.com", Status: 301}, false},
 		{"bare target", Input{SourcePath: "/old/", Target: "new", Status: 301}, false},
 		{"ftp target", Input{SourcePath: "/old/", Target: "ftp://example.com/new", Status: 301}, false},
+		{"phone target", Input{SourcePath: "/old/", Target: "tel:+15550100", Status: 301}, false},
+		{"mail target", Input{SourcePath: "/old/", Target: "mailto:ann@example.com", Status: 301}, false},
 		{"schemeless URL target", Input{SourcePath: "/old/", Target: "//example.com/new", Status: 301}, false},
 		{"hostless URL target", Input{SourcePath: "/old/", Target: "https://", Status: 301}, false},
 		{"target with space", Input{SourcePath: "/old/", Target: "/new path/", Status: 301}, false},

@@ -11,7 +11,6 @@ import (
 	"golang.org/x/net/html/atom"
 
 	"gocms/api/internal/content"
-	"gocms/api/internal/redirects"
 )
 
 // HTMLBlockType is the _type of a block kept as HTML, content's imported HTML
@@ -613,7 +612,7 @@ func (c *converter) button(markup string) ([]ptBlock, bool) {
 			}
 			text := strings.TrimSpace(collapse(textContent(e)))
 			href := strings.TrimSpace(attr(e, "href"))
-			if text != "" && redirects.ValidTarget(href) {
+			if text != "" && content.ValidLinkHref(href) {
 				out = append(out, ptBlock{"_type": "button", "_key": c.key(), "text": text, "href": href})
 				ok = true
 			}

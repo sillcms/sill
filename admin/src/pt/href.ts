@@ -1,3 +1,11 @@
+// What the editor says about an address safeHref refuses.
+export const LINK_RULE = 'Use a site path like /about/, an http(s) address, mailto: or tel:.';
+
+// The site refuses an address with a space, and people type phone numbers with them.
+export function phoneWithoutSpaces(href: string): string {
+  return /^\s*tel:/i.test(href) ? href.replace(/\s/g, '') : href;
+}
+
 // The link addresses the editor keeps: http(s), mailto:, tel: and site paths.
 // Anything else (javascript:, data:, vbscript:, protocol-relative //host) is
 // refused. Control characters and backslashes are refused anywhere, because
@@ -5,9 +13,7 @@
 export function safeHref(href: string): string | null {
   const value = href.trim();
   if (/[\\\x00-\x1f\x7f]/.test(value)) return null;
-  // The site refuses an address with a space, and people type phone numbers with them.
-  if (/^tel:/i.test(value)) return value.replace(/\s/g, '');
-  return /^(https?:\/\/|mailto:|\/(?!\/))/i.test(value) ? value : null;
+  return /^(https?:\/\/|mailto:|tel:|\/(?!\/))/i.test(value) ? phoneWithoutSpaces(value) : null;
 }
 
 type Def = { _key?: unknown; _type?: unknown; href?: unknown };

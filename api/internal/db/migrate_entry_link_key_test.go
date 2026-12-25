@@ -24,10 +24,8 @@ func TestMigration152RekeysLinks(t *testing.T) {
 	ctx := t.Context()
 	t.Cleanup(func() {
 		// Without this, Migrate leaves the functions of 149 in place, or those of
-		// 152 that 154 replaces.
-		if _, err := pool.Exec(context.Background(), `DELETE FROM goose_db_version WHERE version_id IN (152, 154)`); err != nil {
-			t.Errorf("forget migrations 152 and 154: %v", err)
-		}
+		// 152 that 154 and 157 replace.
+		forget(t, pool, 152, 154, 157)
 		if err := db.Migrate(context.Background(), pool); err != nil {
 			t.Errorf("restore migrations: %v", err)
 		}
@@ -51,9 +49,7 @@ func TestMigration152RekeysLinks(t *testing.T) {
 		t.Fatalf("key before the migration = %q", got)
 	}
 	for _, run := range []string{"first run", "rerun"} {
-		if _, err := pool.Exec(ctx, `DELETE FROM goose_db_version WHERE version_id = 152`); err != nil {
-			t.Fatal(err)
-		}
+		forget(t, pool, 152)
 		if err := db.Migrate(ctx, pool); err != nil {
 			t.Fatalf("%s: %v", run, err)
 		}
@@ -85,7 +81,7 @@ func beforeMigration154(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := testdb.Open(t)
 	t.Cleanup(func() {
-		forget154(t, pool)
+		forget(t, pool, 154, 157)
 		if err := db.Migrate(context.Background(), pool); err != nil {
 			t.Errorf("restore migrations: %v", err)
 		}
@@ -96,10 +92,11 @@ func beforeMigration154(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-func forget154(t *testing.T, pool *pgxpool.Pool) {
+// forget makes the next Migrate run these migrations again.
+func forget(t *testing.T, pool *pgxpool.Pool, versions ...int64) {
 	t.Helper()
-	if _, err := pool.Exec(context.Background(), `DELETE FROM goose_db_version WHERE version_id = 154`); err != nil {
-		t.Errorf("forget migration 154: %v", err)
+	if _, err := pool.Exec(context.Background(), `DELETE FROM goose_db_version WHERE version_id = ANY($1)`, versions); err != nil {
+		t.Errorf("forget migrations %v: %v", versions, err)
 	}
 }
 
@@ -149,7 +146,7 @@ func TestMigration154RekeysOnlyOddLinks(t *testing.T) {
 	}
 	before := read("before", 0)
 	for _, run := range []string{"first run", "rerun"} {
-		forget154(t, pool)
+		forget(t, pool, 154)
 		if err := db.Migrate(t.Context(), pool); err != nil {
 			t.Fatalf("%s: %v", run, err)
 		}

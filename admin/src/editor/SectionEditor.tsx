@@ -21,6 +21,7 @@ import { createPortal } from 'react-dom';
 import { activeBlockType, activeItemKind, itemKindChoices, applyItemKind } from '../pt/blocks';
 import { fromEditor, NODE, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
+import { LINK_RULE, phoneWithoutSpaces, safeHref } from '../pt/href';
 import { closeToast, showToast } from '../toast';
 import { Badge } from '../ui/Badge';
 import { Button, IconButton } from '../ui/Button';
@@ -978,6 +979,7 @@ function TextField({
   description,
   field,
   code,
+  problem,
 }: {
   label: string;
   value: unknown;
@@ -992,13 +994,15 @@ function TextField({
   field?: string;
   // An address or a command: left to right in every language.
   code?: boolean;
+  // What else is wrong with the value, shown when it is not missing or too long.
+  problem?: string | undefined;
 }) {
   const entryText = useEntryText();
   const direction = code ? ({ dir: 'ltr' } as const) : entryText;
   const text = str(value);
   const counted = maxCountsTrimmed ? trimSpace(text) : text;
   const tooLong = max !== undefined && editable && [...counted].length > max;
-  const error = required && editable && text.trim() === '' ? `${label} is required.` : tooLong ? `${label} must be at most ${max} characters.` : undefined;
+  const error = required && editable && text.trim() === '' ? `${label} is required.` : tooLong ? `${label} must be at most ${max} characters.` : problem;
   return (
     <Field label={label} description={description} error={error}>
       {long ? (
@@ -1007,6 +1011,27 @@ function TextField({
         <Input {...direction} value={text} readOnly={!editable} data-field={field} onChange={(e) => onChange(e.target.value)} />
       )}
     </Field>
+  );
+}
+
+// Where a button, card or logo leads: any address a link in a text can have.
+function AddressField({
+  label,
+  value,
+  onChange,
+  editable,
+  required = false,
+}: {
+  label: string;
+  value: unknown;
+  onChange: (v: string) => void;
+  editable: boolean;
+  required?: boolean;
+}) {
+  const href = str(value);
+  const refused = editable && href !== '' && safeHref(href) !== href;
+  return (
+    <TextField code label={label} required={required} value={href} editable={editable} problem={refused ? LINK_RULE : undefined} onChange={(v) => onChange(phoneWithoutSpaces(v))} />
   );
 }
 
@@ -1087,7 +1112,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
                 <TextField label="Title" field={`cards.${i}.title`} required value={c.title} editable={editable} onChange={(title) => update({ ...c, title })} />
                 <TextField label="Text" field={`cards.${i}.text`} long value={c.text} editable={editable} onChange={(t) => update({ ...c, text: t })} />
                 <ImageField label="Image" field={`cards.${i}.image`} value={c.image} editable={editable} onChange={(image) => update(withOptional(c, 'image', image))} />
-                <TextField code label="Link" value={c.href} editable={editable} onChange={(href) => update(withOptional(c, 'href', href || undefined))} />
+                <AddressField label="Link" value={c.href} editable={editable} onChange={(href) => update(withOptional(c, 'href', href || undefined))} />
                 <TextField
                   label="Link label"
                   field={`cards.${i}.linkLabel`}
@@ -1172,7 +1197,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
             render={(logo, update, i) => (
               <>
                 <ImageField label="Logo" field={`logos.${i}`} required value={logo} editable={editable} onChange={(img) => img && update({ ...img, ...(logo.href !== undefined && { href: logo.href }) })} />
-                <TextField code label="Link" value={logo.href} editable={editable} onChange={(href) => update(withOptional(logo, 'href', href || undefined))} />
+                <AddressField label="Link" value={logo.href} editable={editable} onChange={(href) => update(withOptional(logo, 'href', href || undefined))} />
               </>
             )}
             pick
@@ -1383,7 +1408,7 @@ function ButtonFields({ field, value, editable, onChange }: { field: string; val
   return (
     <div className="sec-pair">
       <TextField label="Button text" field={`${field}.text`} required value={value.text} editable={editable} onChange={(t) => onChange({ ...value, text: t })} />
-      <TextField code label="Button link" required value={value.href} editable={editable} onChange={(href) => onChange({ ...value, href })} />
+      <AddressField label="Button link" required value={value.href} editable={editable} onChange={(href) => onChange({ ...value, href })} />
     </div>
   );
 }

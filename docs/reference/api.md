@@ -461,7 +461,7 @@ here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
 | `gallery` | `images`: non-empty array of image objects with the image block's fields; `caption`? string |
 | `divider` | No other fields |
 | `table` | `rows`: non-empty array of `{"_key"?:string,"cells":[string]}`; `headerRow`? boolean |
-| `button` | Button link: `text` non-blank string; `href` site path or absolute http(s) URL |
+| `button` | Button link: `text` non-blank string; `href` a site path, an absolute http(s) URL, or a `mailto:` or `tel:` address. An address has no spaces, a phone number included: `tel:+15550100` |
 | `code`, `codeBlock` | `code`? string, read instead of the span `children` when present; `language`? string |
 | `importedHtml` | A block an importer could not convert: `html`? string of at most 256 KiB, the original markup; `blockName` and `attrs`, the source block's name and attributes, are not checked. Review-only: public entry responses (and so the site, feeds and preview links) omit it. Admin entry reads carry `imported_html_count`, and the admin entry list takes `imported_html=true` or `false` |
 
@@ -470,7 +470,9 @@ that matches any version is accepted, so a body saved under an older shape can s
 
 Public entry responses serve only link targets the site can follow: a site path, an absolute http(s) URL, or a
 `mailto:` or `tel:` address. A `markDefs` entry with any other `href` (such as `javascript:` or `data:`) is left out, along with
-its key in the spans' `marks`, so the text stays without the link; a `button` with such an `href` is left out.
+its key in the spans' `marks`, so the text stays without the link; a `button` with such an `href` is left out. An
+image's `src`, a redirect's target, a menu item's address and the SEO fields `canonical` and `og_image` can't be a
+`mailto:` or `tel:` address.
 
 An invalid block is a `422` validation problem. Its `errors` entry has `field` `body`, `path` locating the value (for
 example `body[2].images[0].src`) and `block_type`, the block's `_type`, omitted when the block has none.
@@ -508,11 +510,11 @@ In the shapes below, an image object has the image block's fields without `_type
 |---|---|
 | `sectionHero` | `heading` non-blank string; `subheading`? string; `image`? image object; `buttons`? array of at most 2 buttons; `alignment`? one of `left`, `center`, `right` |
 | `sectionColumns` | `columns`: array of 2 or 3 `{"blocks":[...]}`, each an array of at most 200 of the blocks in the table above. A column cannot hold a section: a section there is a `422` at `body[i].columns[j].blocks[k]._type` |
-| `sectionCards` | `heading`? string; `intro`? string; `cards`: array of 2 to 6 `{"title":string,"text"?:string,"image"?:image object,"href"?:string,"linkLabel"?:string,"badge"?:string}`, `title` non-blank, `href` a site path or absolute http(s) URL, `linkLabel` (the words of the link) at most 80 characters and `badge` at most 30, both after trimming; `buttons`? array of at most 2 buttons |
+| `sectionCards` | `heading`? string; `intro`? string; `cards`: array of 2 to 6 `{"title":string,"text"?:string,"image"?:image object,"href"?:string,"linkLabel"?:string,"badge"?:string}`, `title` non-blank, `href` an address like a button's, `linkLabel` (the words of the link) at most 80 characters and `badge` at most 30, both after trimming; `buttons`? array of at most 2 buttons |
 | `sectionCta` | `heading` non-blank string; `text`? string; `button` a button; `style`? one of `default`, `accent` |
 | `sectionFaq` | `heading`? string; `intro`? string; `items`: array of 1 to 100 `{"question":string,"badge"?:string,"answer":[...]}`, `question` non-blank, `badge` at most 30 characters after trimming, `answer` an array of 1 to 20 `block` text blocks; `buttons`? array of at most 2 buttons |
 | `sectionQuote` | `quote` non-blank string; `name`? and `role`? strings; `photo`? image object |
-| `sectionLogos` | `heading`? string; `logos`: array of 1 to 100 image objects, each with an optional `href`, a site path or absolute http(s) URL |
+| `sectionLogos` | `heading`? string; `logos`: array of 1 to 100 image objects, each with an optional `href`, an address like a button's |
 | `sectionInstall` | `heading`? string; `intro`? string; `commands`: array of 1 to 5 `{"label"?:string,"command":string}`, `command` non-blank, one line (no line break) and at most 300 characters. A command over that is a `422` at `body[i].commands[j].command` |
 | `sectionComparison` | `heading` non-blank string; `intro`? string; `columns`: array of 2 to 6 `{"heading":string,"highlighted"?:boolean}`, `heading` non-blank, at most one `highlighted` true; `rows`? array of at most 40 `{"label":string,"note"?:string,"cells":[...]}`, `label` non-blank, `cells` one per column, each `{"value":"yes"\|"no"\|"partial"}` or `{"value":"text","text":string}` with `text` non-blank and at most 120 characters. Another `value` is a `422` at `body[i].rows[j].cells[k].value` |
 
@@ -674,7 +676,7 @@ when their role would also let them edit the entry already in that group.
 | `deleted` | An entry that was deleted, on the day in `deleted_at`, with the `path` it had. Entries deleted before this version of Sill have no date, and a link by path to one reads `no_entry` |
 | `not_public` | An entry that visitors can't open and the caller may not open either |
 | `no_entry` | A path of this site without an entry, such as a list, a term archive, a file or nothing at all |
-| `external` | Another site, or an address such as `mailto:`. It is listed and never fetched |
+| `external` | Another site, or a `mailto:` or `tel:` address. It is listed and never fetched |
 
 A link by path, or by an address on the host of `SITE_URL`, leads to the entry at that path, in any spelling the site reads as the same address, such as `/blog/%68ello/` for `/blog/hello/`. When a redirect rule answers there, it leads to the entry at the redirect's target; a second redirect is not followed. An entry the caller may not open has `restricted: true` and no name, and its `path` only while visitors can open it: a published entry in a switched-off language reads `not_public`. For a caller who may open only their own entries, a deleted entry of someone else in a reference field has just the state and the date, and a link by path to one reads `no_entry`.
 
