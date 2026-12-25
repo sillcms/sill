@@ -29,8 +29,8 @@ export const SECTION_TYPES = new Set(['sectionHero', 'sectionColumns', 'sectionC
 export const MARK = { span: 'ptSpan', link: 'ptLink', annotation: 'ptAnnotation', decorator: 'ptDecorator' } as const;
 
 // Portable Text decorator name to the editor mark that shows it.
-const DECORATORS: Record<string, string> = { strong: 'bold', em: 'italic', code: 'code', underline: 'underline' };
-const DECORATOR_OF: Record<string, string> = Object.fromEntries(Object.entries(DECORATORS).map(([k, v]) => [v, k]));
+const DECORATORS = new Map([['strong', 'bold'], ['em', 'italic'], ['code', 'code'], ['underline', 'underline']]);
+const DECORATOR_OF = new Map([...DECORATORS].map(([k, v]) => [v, k]));
 
 let keySource = () => Math.random().toString(36).slice(2, 10);
 // Tests pin generated keys.
@@ -123,7 +123,8 @@ const textBlock: Converter = {
       ];
       for (const name of (span.marks as string[] | undefined) ?? []) {
         const def = defs.find((d) => d._key === name);
-        if (DECORATORS[name] && !def) marks.push({ type: DECORATORS[name] });
+        const decorator = DECORATORS.get(name);
+        if (decorator && !def) marks.push({ type: decorator });
         else if (def?._type === 'link' && typeof def.href === 'string' && safeHref(def.href) === null) {
           // An unsafe address is dropped: the text stays, and the definition
           // goes on the next save as a link the editor removed.
@@ -178,7 +179,7 @@ const textBlock: Converter = {
       const names: string[] = [];
       for (const m of marks) {
         if (m.type === MARK.span) continue;
-        const decorator = DECORATOR_OF[m.type];
+        const decorator = DECORATOR_OF.get(m.type);
         if (decorator) names.push(decorator);
         else if (m.type === MARK.link) {
           let key = (m.attrs?.key as string | null) ?? null;
@@ -305,7 +306,7 @@ const image: Converter = {
 
 // ---- the registry of converters ------------------------------------------------
 
-export const converters: Record<string, Converter> = { block: textBlock, image };
+export const converters = new Map<string, Converter>([['block', textBlock], ['image', image]]);
 const byNode: Record<string, Converter> = { [NODE.text]: textBlock, [NODE.image]: image };
 
 export function blockToEditor(block: unknown): PMNode {
@@ -313,7 +314,7 @@ export function blockToEditor(block: unknown): PMNode {
     // A section's _key is its identity in the editor, so one loaded without a
     // key gets one now. Nothing is saved until the next real edit.
     if (SECTION_TYPES.has(block._type)) return { type: NODE.section, attrs: { block: typeof block._key === 'string' ? block : { ...block, _key: keySource() } } };
-    const node = converters[block._type]?.toEditor(block as PTObject);
+    const node = converters.get(block._type)?.toEditor(block as PTObject);
     if (node) return node;
   }
   return { type: NODE.raw, attrs: { block } };
