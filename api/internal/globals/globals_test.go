@@ -1,6 +1,7 @@
 package globals_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -93,13 +94,17 @@ func TestValidation(t *testing.T) {
 		{"unknown language", globals.Input{Key: uniqueKey("a"), Label: "A", Type: globals.TypeText,
 			Values: map[string]json.RawMessage{"xx": raw("x")}}, "values"},
 		{"text value not a string", globals.Input{Key: uniqueKey("a"), Label: "A", Type: globals.TypeText,
-			Values: map[string]json.RawMessage{"en": raw(5)}}, "values"},
+			Values: map[string]json.RawMessage{"en": raw(5)}}, "values.en"},
 		{"script link", globals.Input{Key: uniqueKey("a"), Label: "A", Type: globals.TypeLink,
-			Values: map[string]json.RawMessage{"en": raw(globals.Link{Label: "x", Href: "javascript:alert(1)"})}}, "values"},
+			Values: map[string]json.RawMessage{"en": raw(globals.Link{Label: "x", Href: "javascript:alert(1)"})}}, "values.en"},
 		{"protocol-relative link in a list", globals.Input{Key: uniqueKey("a"), Label: "A", Type: globals.TypeLinks,
-			Values: map[string]json.RawMessage{"en": raw([]globals.Link{{Label: "x", Href: "//evil.example"}})}}, "values"},
+			Values: map[string]json.RawMessage{"en": raw([]globals.Link{{Label: "x", Href: "//evil.example"}})}}, "values.en"},
 		{"image outside media", globals.Input{Key: uniqueKey("a"), Label: "A", Type: globals.TypeImage,
-			Values: map[string]json.RawMessage{"en": raw(globals.Image{Src: "https://evil.example/x.png"})}}, "values"},
+			Values: map[string]json.RawMessage{"en": raw(globals.Image{Src: "https://evil.example/x.png"})}}, "values.en"},
+		{"link address over the limit", globals.Input{Key: uniqueKey("a"), Label: "A", Type: globals.TypeLink,
+			Values: map[string]json.RawMessage{"en": raw(globals.Link{Label: "x", Href: address(2049)})}}, "values.en"},
+		{"link address over the limit in a list", globals.Input{Key: uniqueKey("a"), Label: "A", Type: globals.TypeLinks,
+			Values: map[string]json.RawMessage{"en": raw([]globals.Link{{Label: "x", Href: "/x"}, {Label: "y", Href: address(2049)}})}}, "values.en"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -107,6 +112,48 @@ func TestValidation(t *testing.T) {
 			var ve globals.ValidationError
 			if !errors.As(err, &ve) || ve.Field != tt.field {
 				t.Fatalf("err = %v, want a validation error on %s", err, tt.field)
+			}
+		})
+	}
+}
+
+// address is a site path of n characters, more than n bytes.
+func address(n int) string { return "/" + strings.Repeat("é", n-1) }
+
+func TestLinkAddressLimitLeavesStoredAddressesAlone(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	store := globals.NewStore(pool, &testdb.Notifier{})
+	for _, typ := range []string{globals.TypeLink, globals.TypeLinks} {
+		t.Run(typ, func(t *testing.T) {
+			value := func(href string) json.RawMessage {
+				link := globals.Link{Label: "Book", Href: href}
+				if typ == globals.TypeLinks {
+					return raw([]globals.Link{link})
+				}
+				return raw(link)
+			}
+			g, err := store.Create(ctx, globals.Input{Key: uniqueKey("booking"), Label: "Booking", Type: typ,
+				Values: map[string]json.RawMessage{"en": value(address(2048))}})
+			if err != nil {
+				t.Fatalf("create with 2,048 characters: %v", err)
+			}
+			t.Cleanup(func() { _ = store.Delete(context.Background(), g.ID) })
+
+			long := value(address(3000))
+			if _, err := pool.Exec(ctx, `UPDATE globals SET "values" = jsonb_build_object('en', $2::jsonb) WHERE id = $1`, g.ID, long); err != nil {
+				t.Fatalf("store a longer address: %v", err)
+			}
+			saved, err := store.Update(ctx, g.ID, globals.Input{Label: "Book a visit", Type: typ, Values: map[string]json.RawMessage{"en": long}})
+			if err != nil || saved.Label != "Book a visit" {
+				t.Fatalf("save with the stored address = %q, %v, want the new label", saved.Label, err)
+			}
+			if values, _, err := store.Public(ctx, "en"); err != nil || !strings.Contains(string(values[g.Key]), address(3000)) {
+				t.Fatalf("public value lost the stored address: %v", err)
+			}
+			_, err = store.Update(ctx, g.ID, globals.Input{Label: "Booking", Type: typ, Values: map[string]json.RawMessage{"en": value(address(2999))}})
+			if ve, ok := errors.AsType[globals.ValidationError](err); !ok || ve.Field != "values.en" {
+				t.Fatalf("another long address: err = %v, want a validation error on values.en", err)
 			}
 		})
 	}

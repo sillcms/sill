@@ -230,10 +230,9 @@ const GlobalFormSchema = z.object({
   label: z.string().trim().min(1, 'Enter a label.').max(100, 'Labels are at most 100 characters.'),
   type: z.enum(['text', 'long_text', 'link', 'image', 'links']),
   public: z.boolean(),
-  texts: z.record(z.string(), z.string()),
+  values: z.record(z.string(), z.string()),
 });
 type GlobalFormValues = z.infer<typeof GlobalFormSchema>;
-// A values error names no single language, so it goes to the form's alert.
 const globalFields = ['key', 'label', 'type', 'public'] as const;
 
 const VALUE_HELP: Record<GlobalFormValues['type'], string> = {
@@ -269,7 +268,7 @@ function GlobalForm({
       label: global?.label ?? '',
       type: global?.type ?? 'text',
       public: global?.public ?? true,
-      texts: Object.fromEntries(languages.map((language) => [language.code, global ? valueToText(global.type, global.values[language.code]) : ''])),
+      values: Object.fromEntries(languages.map((language) => [language.code, global ? valueToText(global.type, global.values[language.code]) : ''])),
     },
   });
   const type = watch('type');
@@ -283,7 +282,7 @@ function GlobalForm({
         // Languages not on the form (inactive ones) keep their stored value.
         values: {
           ...(global?.values ?? {}),
-          ...Object.fromEntries(Object.entries(values.texts).map(([code, text]) => [code, textToValue(values.type, text)])),
+          ...Object.fromEntries(Object.entries(values.values).map(([code, text]) => [code, textToValue(values.type, text)])),
         },
       };
       if (!global) input.key = values.key;
@@ -300,7 +299,7 @@ function GlobalForm({
         setError('key', { type: 'server', message: err.message }, { shouldFocus: true });
         return;
       }
-      applyServerErrors(err, setError, globalFields);
+      applyServerErrors(err, setError, [...globalFields, ...languages.map((language) => `values.${language.code}` as const)]);
     },
   });
   const unsaved = isDirty || save.isPending;
@@ -387,11 +386,12 @@ function GlobalForm({
             key={language.code}
             label={`Value in ${language.name}${language.is_default ? ' (default)' : ''}`}
             description={language.is_default ? VALUE_HELP[type] || undefined : `Leave empty to show the default language's value. ${VALUE_HELP[type]}`.trim()}
+            error={errors.values?.[language.code]?.message}
           >
             {multiline ? (
-              <Textarea dir={language.direction} rows={type === 'links' ? 4 : 3} {...register(`texts.${language.code}`)} />
+              <Textarea dir={language.direction} rows={type === 'links' ? 4 : 3} {...register(`values.${language.code}`)} />
             ) : (
-              <Input dir={language.direction} autoComplete="off" {...register(`texts.${language.code}`)} />
+              <Input dir={language.direction} autoComplete="off" {...register(`values.${language.code}`)} />
             )}
           </Field>
         ))}

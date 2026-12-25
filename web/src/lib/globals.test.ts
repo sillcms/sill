@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Entry, PTBlock } from "./cms";
 import { globalLinks, globalsLoader, globalText, resolveGlobals, usesGlobals, withGlobals, type GlobalsLocals } from "./globals";
-import { entryMarkdown } from "./markdown";
+import { entryMarkdown, portableTextMarkdown } from "./markdown";
 import { toHTML } from "./portabletext";
 
 const callUs = (key: string): PTBlock => ({
@@ -42,10 +42,26 @@ describe("resolveGlobals", () => {
     expect(toHTML(resolveGlobals([callUs("logo")], { logo: { src: "/media/logo.png", alt: "Logo" } }))).toBe("<p>Call  today.</p>");
   });
 
-  test("two inserts of one link global get separate link definitions", () => {
+  test("every insert of a link global gets a name of its own, new in each render and never on the page", () => {
     const block: PTBlock = { ...callUs("booking"), children: [{ _type: "global", _key: "a", key: "booking" }, { _type: "global", _key: "b", key: "booking" }] };
-    const [resolved] = resolveGlobals([block], { booking: { label: "Book", href: "https://example.com/book" } });
-    expect(resolved?.markDefs?.map((def) => def._key)).toEqual(["a-link", "b-link"]);
+    const render = () => resolveGlobals([block, block], { booking: { label: "Book", href: "https://example.com/book" } });
+    const [first, second] = [render(), render()];
+    const names = [first, second].flatMap((body) => body.flatMap((filled) => filled.markDefs?.map((def) => def._key) ?? []));
+    expect(new Set(names).size).toBe(8);
+    expect(toHTML(first)).toBe(toHTML(second));
+    const copy = portableTextMarkdown(first, "https://example.test/");
+    expect(copy).toBe(portableTextMarkdown(second, "https://example.test/"));
+    for (const name of names) expect(toHTML(first) + toHTML(second) + copy).not.toContain(name);
+  });
+
+  test("a link global leads to its own address, whatever the other links of the text are called", () => {
+    const block: PTBlock = {
+      ...callUs("booking"),
+      markDefs: [{ _type: "link", _key: "g1-link", href: "/about/" }],
+      children: [{ _type: "span", text: "About", marks: ["g1-link"] }, { _type: "global", _key: "g1", key: "booking" }, { _type: "global", _key: "g2", key: "map" }],
+    };
+    const html = toHTML(resolveGlobals([block], { booking: { label: "Book", href: "/book/" }, map: { label: "Map", href: "/map/" } }));
+    expect(html).toBe('<p><a href="/about/">About</a><a href="/book/">Book</a><a href="/map/">Map</a></p>');
   });
 
   test("a body stored with more globals than a save accepts shows the first 1,000 of them", () => {
