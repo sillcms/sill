@@ -100,7 +100,7 @@ export function TrashDialog({ open, entries, onCancel, onConfirm }: { open: bool
       footer={
         <>
           <Button onClick={onCancel}>Cancel</Button>
-          <Button variant="danger" disabled={checking} onClick={onConfirm}>
+          <Button variant="danger" busy={checking} onClick={onConfirm}>
             Move to trash
           </Button>
         </>

@@ -116,7 +116,7 @@ function TranslationOverview({ summary }: { summary: LanguageProgress[] }) {
     return (
       <div className="tl-cell-missing">
         {badge}
-        {sourceId && <Button size="sm" disabled={create.isPending || overview.isPlaceholderData}
+        {sourceId && <Button size="sm" busy={create.isPending || overview.isPlaceholderData}
           aria-label={`Translate into ${translation.name}`}
           onClick={() => create.mutate({ id: sourceId, lang: translation.lang, group: group.translation_group })}>
           <Plus size={14} aria-hidden />Translate
@@ -187,8 +187,8 @@ function TranslationOverview({ summary }: { summary: LanguageProgress[] }) {
         </div>
       )}
       <div className="tl-legend" aria-label="Translation states"><Badge tone="ok">Up to date</Badge><Badge tone="info">Draft / in progress</Badge><Badge tone="vio">Needs review</Badge><Badge tone="warn">Source changed</Badge><Badge>Missing</Badge></div>
-      <PrevNext label={`Page ${search.page}`} prevDisabled={search.page === 1 || overview.isPlaceholderData}
-        nextDisabled={overview.isPlaceholderData || overview.isError || !overview.data || rows.length < TRANSLATION_PAGE_SIZE}
+      <PrevNext label={`Page ${search.page}`} busy={overview.isPlaceholderData} prevDisabled={search.page === 1}
+        nextDisabled={overview.isError || !overview.data || rows.length < TRANSLATION_PAGE_SIZE}
         onPrev={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page - 1 }) })}
         onNext={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page + 1 }) })} />
     </>

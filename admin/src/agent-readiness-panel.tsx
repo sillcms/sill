@@ -60,7 +60,7 @@ export function ReadinessPanel() {
           </p>
         </div>
         <div className="ag-score-run">
-          <Button variant="primary" onClick={() => run.mutate()} disabled={run.isPending}>
+          <Button variant="primary" onClick={() => run.mutate()} busy={run.isPending}>
             {run.isPending ? 'Running…' : data ? 'Run again' : 'Run'}
           </Button>
           {run.isError && (

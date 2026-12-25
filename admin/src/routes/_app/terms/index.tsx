@@ -222,7 +222,7 @@ function Terms({ title }: { title: string }) {
             trigger={
               <Button
                 size="sm"
-                disabled={translate.isPending || targets.length === 0}
+                busy={translate.isPending} disabled={targets.length === 0}
                 {...(targets.length === 0 && { title: 'No other language to translate into' })}
               >
                 <Languages size={14} className="ui-icon" aria-hidden />
@@ -239,12 +239,12 @@ function Terms({ title }: { title: string }) {
           <Button
             size="sm"
             variant="danger"
-            disabled={translate.isPending}
+            busy={translate.isPending}
             onClick={() => setOpen({ kind: 'bulk-delete', ids: selected })}
           >
             Delete…
           </Button>
-          <Button size="sm" variant="ghost" disabled={translate.isPending} onClick={() => setSelected([])}>
+          <Button size="sm" variant="ghost" busy={translate.isPending} onClick={() => setSelected([])}>
             Clear
           </Button>
         </div>
@@ -315,7 +315,7 @@ function Terms({ title }: { title: string }) {
                         <IconButton
                           label={`Move ${term.name} up`}
                           data-move={`${term.id}:up`}
-                          disabled={move.isPending || !reorderTerms(rows, term.id, 'up')}
+                          busy={move.isPending} disabled={!reorderTerms(rows, term.id, 'up')}
                           onClick={() => move.mutate({ id: term.id, direction: 'up', lang: moveLang })}
                         >
                           <ArrowUp size={16} aria-hidden />
@@ -323,7 +323,7 @@ function Terms({ title }: { title: string }) {
                         <IconButton
                           label={`Move ${term.name} down`}
                           data-move={`${term.id}:down`}
-                          disabled={move.isPending || !reorderTerms(rows, term.id, 'down')}
+                          busy={move.isPending} disabled={!reorderTerms(rows, term.id, 'down')}
                           onClick={() => move.mutate({ id: term.id, direction: 'down', lang: moveLang })}
                         >
                           <ArrowDown size={16} aria-hidden />
@@ -432,7 +432,7 @@ function FormFooter({ form, label, busy }: { form: string; label: string; busy: 
       <DialogClose>
         <Button>Cancel</Button>
       </DialogClose>
-      <Button type="submit" form={form} variant="primary" disabled={busy}>
+      <Button type="submit" form={form} variant="primary" busy={busy}>
         {label}
       </Button>
     </>
@@ -693,7 +693,7 @@ function DeleteConfirm({ term, taxonomy, onDone }: { term: AdminTerm; taxonomy: 
           <DialogClose>
             <Button>Cancel</Button>
           </DialogClose>
-          <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+          <Button variant="danger" busy={remove.isPending} onClick={() => remove.mutate()}>
             Delete
           </Button>
         </>
@@ -736,7 +736,7 @@ function BulkDeleteConfirm({
           <DialogClose>
             <Button>Cancel</Button>
           </DialogClose>
-          <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+          <Button variant="danger" busy={remove.isPending} onClick={() => remove.mutate()}>
             Delete {what}
           </Button>
         </>

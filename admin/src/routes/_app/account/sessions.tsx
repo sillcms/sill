@@ -103,7 +103,7 @@ function SessionsPage() {
         footer={
           <>
             <Button onClick={() => setConfirm(undefined)}>Cancel</Button>
-            <Button variant="danger" disabled={remove.isPending} onClick={() => confirm && remove.mutate(confirm)}>
+            <Button variant="danger" busy={remove.isPending} onClick={() => confirm && remove.mutate(confirm)}>
               {remove.isPending ? 'Signing out…' : 'Sign out'}
             </Button>
           </>

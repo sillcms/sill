@@ -184,7 +184,7 @@ function LoginPage() {
           </p>
         </div>
         <KeepSignedIn checked={keepSignedIn} onCheckedChange={(checked) => setValue('keepSignedIn', checked)} />
-        <Button type="submit" variant="primary" size="lg" className="auth-submit" disabled={signIn.isPending}>
+        <Button type="submit" variant="primary" size="lg" className="auth-submit" busy={signIn.isPending}>
           {signIn.isPending ? 'Signing in…' : 'Sign in'}
         </Button>
         {provider.data?.enabled && (
@@ -286,7 +286,7 @@ function TwoStep({
               variant="primary"
               size="lg"
               className="auth-submit"
-              disabled={enrollment.isPending}
+              busy={enrollment.isPending}
               onClick={() =>
                 enrollment.mutate(password, {
                   onSuccess: (data) => {
@@ -340,7 +340,7 @@ function TwoStep({
               />
               {fieldError && <AuthError id="code-field-error">{fieldError}</AuthError>}
             </div>
-            <Button type="submit" variant="primary" size="lg" className="auth-submit" disabled={verify.isPending}>
+            <Button type="submit" variant="primary" size="lg" className="auth-submit" busy={verify.isPending}>
               {verify.isPending ? 'Checking…' : 'Verify'}
             </Button>
           </>

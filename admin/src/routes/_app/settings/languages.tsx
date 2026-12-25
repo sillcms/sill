@@ -217,7 +217,7 @@ function LanguagesPage() {
             </DialogClose>
             <Button
               variant="primary"
-              disabled={makeDefault.isPending}
+              busy={makeDefault.isPending}
               onClick={() => defaultMove && makeDefault.mutate(defaultMove.language.code)}
             >
               {makeDefault.isPending ? 'Changing…' : 'Make default'}
@@ -332,7 +332,7 @@ function LanguageForm({
         ) : (
           <>
             <Button onClick={requestClose}>Cancel</Button>
-            <Button type="submit" form={formId} variant="primary" disabled={save.isPending}>
+            <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
               {save.isPending ? 'Saving…' : language ? 'Save' : 'Add language'}
             </Button>
           </>

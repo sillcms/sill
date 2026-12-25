@@ -164,7 +164,7 @@ export function DeleteGlobal({ global, onDone, onDeleted }: { global: Global; on
   });
   const uses = usage.data ?? [];
   // The warning must show before a delete: a lookup that failed or is still
-  // refreshing a cached list leaves the delete button off.
+  // refreshing a cached list leaves the delete button inert.
   const checked = usage.isSuccess && !usage.isFetching;
   return (
     <Dialog
@@ -179,7 +179,7 @@ export function DeleteGlobal({ global, onDone, onDeleted }: { global: Global; on
           <DialogClose>
             <Button>Cancel</Button>
           </DialogClose>
-          <Button variant="danger" disabled={remove.isPending || !checked} onClick={() => remove.mutate()}>
+          <Button variant="danger" busy={remove.isPending || usage.isFetching} disabled={!usage.isSuccess} onClick={() => remove.mutate()}>
             {remove.isPending ? 'Deleting…' : 'Delete global'}
           </Button>
         </>
@@ -329,7 +329,7 @@ function GlobalForm({
         ) : (
           <>
             <Button onClick={requestClose}>Cancel</Button>
-            <Button type="submit" form={formId} variant="primary" disabled={save.isPending}>
+            <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
               {save.isPending ? 'Saving…' : global ? 'Save' : 'Add global'}
             </Button>
           </>

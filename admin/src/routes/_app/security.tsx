@@ -172,7 +172,7 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
             : 'No provider is configured. Set OIDC_ISSUER_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET on the server to turn it on; these rules apply once it is.'
         }
         footer={
-          <Button type="submit" variant="primary" disabled={save.isPending || !isDirty}>
+          <Button type="submit" variant="primary" busy={save.isPending} disabled={!isDirty}>
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         }
@@ -275,8 +275,8 @@ function TwoFactorPolicyCard({ required, unavailable }: { required: Role[] | nul
       }
       footer={
         <>
-          <Button disabled={!dirty || save.isPending} onClick={() => setRoles(initial)}>Discard</Button>
-          <Button variant="primary" disabled={!dirty || unavailable || save.isPending} onClick={() => save.mutate()}>
+          <Button busy={save.isPending} disabled={!dirty} onClick={() => setRoles(initial)}>Discard</Button>
+          <Button variant="primary" busy={save.isPending} disabled={!dirty || unavailable} onClick={() => save.mutate()}>
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         </>
@@ -351,8 +351,8 @@ function PasswordPolicyCard({ policy }: { policy: PasswordPolicy }) {
       description="Rules for new passwords. Applies to people who sign in with a password; single sign-on users follow the provider's rules."
       footer={
         <>
-          <Button disabled={!dirty || save.isPending} onClick={() => { setForm(initial); setFormError(''); }}>Discard</Button>
-          <Button variant="primary" disabled={!dirty || save.isPending} onClick={submit}>
+          <Button busy={save.isPending} disabled={!dirty} onClick={() => { setForm(initial); setFormError(''); }}>Discard</Button>
+          <Button variant="primary" busy={save.isPending} disabled={!dirty} onClick={submit}>
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         </>

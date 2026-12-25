@@ -177,7 +177,7 @@ function AnalyticsForm({ connection }: { connection: AnalyticsConnection }) {
         )}
       />
       <div className="pg-row">
-        <Button type="submit" variant="primary" disabled={save.isPending || (connected && !isDirty)}>
+        <Button type="submit" variant="primary" busy={save.isPending} disabled={connected && !isDirty}>
           {save.isPending ? 'Saving…' : connected ? 'Save changes' : 'Connect'}
         </Button>
         {connected && (
@@ -203,9 +203,9 @@ function AnalyticsForm({ connection }: { connection: AnalyticsConnection }) {
         footer={
           <>
             <DialogClose>
-              <Button disabled={disconnect.isPending}>Cancel</Button>
+              <Button busy={disconnect.isPending}>Cancel</Button>
             </DialogClose>
-            <Button variant="danger" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
+            <Button variant="danger" busy={disconnect.isPending} onClick={() => disconnect.mutate()}>
               {disconnect.isPending ? 'Disconnecting…' : 'Disconnect'}
             </Button>
           </>

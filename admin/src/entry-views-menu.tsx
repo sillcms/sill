@@ -153,7 +153,7 @@ export function EntryViewsMenu({
               <DialogClose>
                 <Button variant="ghost">Cancel</Button>
               </DialogClose>
-              <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(active.id)}>
+              <Button variant="danger" busy={remove.isPending} onClick={() => remove.mutate(active.id)}>
                 Delete view
               </Button>
             </>
@@ -201,7 +201,7 @@ function NameDialog({
           <DialogClose>
             <Button variant="ghost">Cancel</Button>
           </DialogClose>
-          <Button type="submit" variant="primary" disabled={busy || !trimmed}>
+          <Button type="submit" variant="primary" busy={busy} disabled={!trimmed}>
             {rename ? 'Rename' : 'Save view'}
           </Button>
         </div>

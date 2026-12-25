@@ -63,7 +63,7 @@ export function PreviewLinkList({
               </small>
             </div>
             {revoke && (link.status === 'active' || link.status === 'suspended') && (
-              <Button size="sm" disabled={turnOff.isPending} onClick={() => setRevoking(link)}>Turn off…</Button>
+              <Button size="sm" busy={turnOff.isPending} onClick={() => setRevoking(link)}>Turn off…</Button>
             )}
           </div>
         );
@@ -78,7 +78,7 @@ export function PreviewLinkList({
         footer={
           <>
             <Button onClick={() => setRevoking(null)}>Keep it on</Button>
-            <Button variant="danger" disabled={turnOff.isPending} onClick={() => revoking && turnOff.mutate(revoking)}>
+            <Button variant="danger" busy={turnOff.isPending} onClick={() => revoking && turnOff.mutate(revoking)}>
               Turn off
             </Button>
           </>

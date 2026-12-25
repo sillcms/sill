@@ -212,10 +212,10 @@ function ExpiryWarning({ remainingMs }: { remainingMs: number }) {
       }
       footer={
         <>
-          <Button onClick={() => signOut.mutate()} disabled={signOut.isPending}>
+          <Button onClick={() => signOut.mutate()} busy={signOut.isPending}>
             Sign out now
           </Button>
-          <Button variant="primary" onClick={() => stay.mutate()} disabled={stay.isPending} autoFocus>
+          <Button variant="primary" onClick={() => stay.mutate()} busy={stay.isPending} autoFocus>
             {fixed ? 'Keep working' : 'Stay signed in'}
           </Button>
         </>
@@ -293,7 +293,7 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
             <Link to="/login" target="_blank" className="ui-btn ui-btn-primary">
               Open the sign-in page in a new tab
             </Link>
-            <Button type="button" onClick={startCheckAgain} disabled={checkAgain.isPending}>
+            <Button type="button" onClick={startCheckAgain} busy={checkAgain.isPending}>
               Check sign-in again
             </Button>
           </div>
@@ -334,10 +334,10 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
             <Link to="/login" target="_blank" className="ui-btn ui-btn-ghost">
               Use the sign-in page in a new tab
             </Link>
-            <Button type="button" onClick={startCheckAgain} disabled={checkAgain.isPending}>
+            <Button type="button" onClick={startCheckAgain} busy={checkAgain.isPending}>
               Check sign-in again
             </Button>
-            <Button type="submit" variant="primary" disabled={signIn.isPending}>
+            <Button type="submit" variant="primary" busy={signIn.isPending}>
               {signIn.isPending ? 'Signing in…' : 'Sign in'}
             </Button>
           </div>

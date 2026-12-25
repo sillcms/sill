@@ -77,9 +77,9 @@ export function ReleaseNameDialog({
       footer={
         <>
           <DialogClose>
-            <Button disabled={isSubmitting}>Cancel</Button>
+            <Button busy={isSubmitting}>Cancel</Button>
           </DialogClose>
-          <Button type="submit" form={formId} variant="primary" disabled={isSubmitting} aria-busy={isSubmitting}>
+          <Button type="submit" form={formId} variant="primary" busy={isSubmitting}>
             {submitLabel}
           </Button>
         </>
@@ -133,7 +133,7 @@ export function ReleasePreviewLinksDialog({ release, onClose }: { release: Relea
         revokeEffect="Anyone using it sees an error instead of the release."
       />
       {pages.hasNextPage && (
-        <Button size="sm" disabled={pages.isFetchingNextPage} onClick={() => void pages.fetchNextPage()}>
+        <Button size="sm" busy={pages.isFetchingNextPage} onClick={() => void pages.fetchNextPage()}>
           Show more
         </Button>
       )}

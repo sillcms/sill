@@ -208,7 +208,7 @@ function DetailsBody({
         <Textarea rows={2} {...register('caption')} />
       </Field>
       <div className="ml-save">
-        <Button type="submit" size="sm" variant="primary" disabled={!isDirty || save.isPending}>
+        <Button type="submit" size="sm" variant="primary" busy={save.isPending} disabled={!isDirty}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Button>
         {isDirty && (
@@ -247,7 +247,7 @@ function DetailsBody({
           <Download size={14} className="ui-icon" aria-hidden />
           Download
         </a>
-        <Button size="sm" disabled={replace.isPending} onClick={() => fileInput.current?.click()}>
+        <Button size="sm" busy={replace.isPending} onClick={() => fileInput.current?.click()}>
           <RefreshCw size={14} className="ui-icon" aria-hidden />
           {replace.isPending ? 'Replacing…' : 'Replace file'}
         </Button>
@@ -413,7 +413,7 @@ function DeleteFile({ item, usage, onDeleted }: { item: MediaDetail; usage: Medi
           <DialogClose>
             <Button size="sm">Cancel</Button>
           </DialogClose>
-          <Button size="sm" variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+          <Button size="sm" variant="danger" busy={remove.isPending} onClick={() => remove.mutate()}>
             Delete file
           </Button>
         </>
