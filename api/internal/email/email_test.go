@@ -142,3 +142,51 @@ func TestSMTPSendIgnoresQuitFailureAfterAcceptance(t *testing.T) {
 		t.Errorf("session lacks QUIT:\n%s", session)
 	}
 }
+
+func TestFormatReplyTo(t *testing.T) {
+	m := Message{To: "ana@example.test", ReplyTo: "help@example.test", Subject: "Hi"}
+	raw, err := Format("noreply@example.test", m, time.Now())
+	if err != nil {
+		t.Fatalf("Format: %v", err)
+	}
+	if !strings.Contains(string(raw), "\r\nReply-To: help@example.test\r\n") {
+		t.Errorf("message lacks the Reply-To header:\n%s", raw)
+	}
+	m.ReplyTo = "help@example.test\r\nBcc: eve@example.test"
+	if _, err := Format("noreply@example.test", m, time.Now()); err == nil {
+		t.Error("Format took a reply address with a line break, want an error")
+	}
+}
+
+func TestSMTPSendsFromTheMessagesSender(t *testing.T) {
+	addr, got := fakeSMTP(t, false)
+	s := &SMTP{Addr: addr, From: "Server <server@example.test>"}
+	if err := s.Send(t.Context(), Message{To: "ana@example.test", From: `"News" <news@example.test>`, Subject: "Hi", Text: "x"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	session := strings.Join(<-got, "\n")
+	if !strings.Contains(session, "MAIL FROM:<news@example.test>") || !strings.Contains(session, `From: "News" <news@example.test>`) {
+		t.Errorf("session does not use the message's sender:\n%s", session)
+	}
+	if strings.Contains(session, "server@example.test") {
+		t.Errorf("session still names the default sender:\n%s", session)
+	}
+}
+
+func TestReasonKeepsAddressesOut(t *testing.T) {
+	for _, tc := range []struct{ err, want string }{
+		{"smtp rcpt: 550 5.1.1 <ana@example.test>: Recipient address rejected", "The mail server refused the recipient (550)"},
+		{"smtp mail from: 553 5.7.1 <news@example.test>: Sender address rejected", "The mail server refused the sender address (553)"},
+		{"smtp auth: 535 5.7.8 Error: authentication failed for user hunter2", "The mail server refused the sign-in (535)"},
+		{"smtp dial: dial tcp: lookup mail.internal.example on 10.0.0.2:53: no such host", "Could not connect to the mail server"},
+		{"smtp server does not offer STARTTLS", "The mail server does not offer an encrypted connection"},
+		{"smtp data end: 554 5.7.1 spam", "The mail server refused the message (554)"},
+		{"smtp rcpt: 5501 odd", "The mail server refused the recipient"},
+		{"load outbox email: ERROR: relation ana@example.test", "Sill could not prepare the message"},
+		{"", "Sill could not prepare the message"},
+	} {
+		if got := Reason(tc.err); got != tc.want {
+			t.Errorf("Reason(%q) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}

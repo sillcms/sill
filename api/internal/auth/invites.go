@@ -603,28 +603,11 @@ func (w *InviteWorker) send(ctx context.Context, args InviteMailArgs) error {
 	if err != nil {
 		return err
 	}
-	who := inviter
-	if who == "" {
-		who = "An administrator"
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s invited you to join the site's admin as %s %s.\n\n", who, article(role), role)
-	if note != "" {
-		fmt.Fprintf(&b, "%s\n\n", note)
-	}
-	fmt.Fprintf(&b, "Set your name and password here:\n\n%s\n\n", InviteLink(w.adminURL, token))
-	fmt.Fprintf(&b, "The link works once and expires on %s.\n", expiresAt.UTC().Format("2 January 2006 at 15:04 UTC"))
-	if err := w.mailer.Send(ctx, Mail{To: email, Subject: "You are invited to join the admin", Text: b.String()}); err != nil {
+	m := inviteMail(w.adminURL, email, token, inviter, Role(role), note, expiresAt)
+	if err := w.mailer.Send(ctx, m); err != nil {
 		return err
 	}
 	_, err = w.pool.Exec(ctx, `UPDATE user_invites SET email_status = 'sent', last_sent_at = now()
 		WHERE id = $1 AND token_hash = $2`, id, hash[:])
 	return err
-}
-
-func article(role string) string {
-	if role == string(RoleAdministrator) || role == string(RoleEditor) || role == string(RoleAuthor) {
-		return "an"
-	}
-	return "a"
 }

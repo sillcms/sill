@@ -14,6 +14,11 @@ import (
 // after the run gets its own notification, and so its own email: whoever just
 // signed in can clear the one in the admin.
 func (s *Store) NotifySignInAlert(ctx context.Context, tx pgx.Tx, userID uuid.UUID, alert auth.SignInAlert) error {
+	_, err := s.Notify(ctx, tx, userID, signInAlert(alert))
+	return err
+}
+
+func signInAlert(alert auth.SignInAlert) New {
 	n := New{
 		Event:     EventSignInAlert,
 		Title:     fmt.Sprintf("%d failed sign-ins on your account", alert.FailedAttempts),
@@ -28,6 +33,5 @@ func (s *Store) NotifySignInAlert(ctx context.Context, tx pgx.Tx, userID uuid.UU
 		// Whoever signed in can change the preferences too.
 		n.ignorePreferences = true
 	}
-	_, err := s.Notify(ctx, tx, userID, n)
-	return err
+	return n
 }

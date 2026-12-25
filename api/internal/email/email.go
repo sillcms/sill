@@ -22,9 +22,12 @@ import (
 	"gocms/api/internal/logging"
 )
 
-// Message is one plain-text email to one recipient.
+// Message is one plain-text email to one recipient. An empty From leaves the
+// sender to the driver; an empty ReplyTo sends no such header.
 type Message struct {
 	To      string
+	From    string
+	ReplyTo string
 	Subject string
 	Text    string
 }
@@ -57,11 +60,15 @@ func isLoopback(host string) bool {
 }
 
 func (s *SMTP) Send(ctx context.Context, m Message) error {
-	from, err := netmail.ParseAddress(s.From)
+	sender := s.From
+	if m.From != "" {
+		sender = m.From
+	}
+	from, err := netmail.ParseAddress(sender)
 	if err != nil {
 		return fmt.Errorf("parse sender: %w", err)
 	}
-	raw, err := Format(s.From, m, time.Now())
+	raw, err := Format(sender, m, time.Now())
 	if err != nil {
 		return err
 	}
@@ -141,9 +148,9 @@ func (Log) Send(ctx context.Context, m Message) error {
 	return nil
 }
 
-// Format renders m as an RFC 5322 message with CRLF line endings. It rejects
-// a recipient that is not a single bare address and a subject with a line
-// break, either of which could add headers.
+// Format renders m as an RFC 5322 message from the given sender, with CRLF line
+// endings. It rejects a recipient or reply address that is not a single bare
+// address, and a subject or sender with a line break: each could add headers.
 func Format(from string, m Message, now time.Time) ([]byte, error) {
 	to, err := netmail.ParseAddress(m.To)
 	if err != nil || to.Address != m.To {
@@ -156,6 +163,11 @@ func Format(from string, m Message, now time.Time) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse sender: %w", err)
 	}
+	if m.ReplyTo != "" {
+		if a, err := netmail.ParseAddress(m.ReplyTo); err != nil || a.Address != m.ReplyTo {
+			return nil, errors.New("reply address must be a single email address")
+		}
+	}
 	id := make([]byte, 16)
 	_, _ = rand.Read(id) // crypto/rand.Read never returns an error
 	domain := sender.Address[strings.LastIndexByte(sender.Address, '@')+1:]
@@ -163,6 +175,9 @@ func Format(from string, m Message, now time.Time) ([]byte, error) {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "From: %s\r\n", sender.String())
 	fmt.Fprintf(&b, "To: %s\r\n", m.To)
+	if m.ReplyTo != "" {
+		fmt.Fprintf(&b, "Reply-To: %s\r\n", m.ReplyTo)
+	}
 	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", m.Subject))
 	fmt.Fprintf(&b, "Date: %s\r\n", now.Format(time.RFC1123Z))
 	fmt.Fprintf(&b, "Message-ID: <%s@%s>\r\n", hex.EncodeToString(id), domain)
