@@ -1,0 +1,558 @@
+package content
+
+import (
+	"context"
+	"maps"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/model"
+	"gocms/api/internal/redirects"
+)
+
+// States of a link beside the status of the entry it leads to.
+const (
+	LinkDeleted = "deleted"
+	// LinkNotPublic stands for the status of an entry visitors cannot open and
+	// the reader may not open either.
+	LinkNotPublic = "not_public"
+	// LinkNoEntry is a site path without an entry: a list, a term archive, a
+	// file or nothing at all.
+	LinkNoEntry  = "no_entry"
+	LinkExternal = "external"
+)
+
+// LinkReader is who reads an entry's links. AuthorID, when set, limits the
+// titles shown to that user's entries, and Menus is set for a reader who may
+// open menus. A link to SiteURL counts as a link to the path on this site.
+type LinkReader struct {
+	AuthorID *uuid.UUID
+	Menus    bool
+	SiteURL  string
+}
+
+// EntryLink is one link of an entry. Field is "body" or the custom field that
+// holds the link, and Block the index in the body of the block it is in. State
+// is the status of the entry the link leads to, or one of the Link constants.
+// Path is that entry's address, its last one when it is deleted.
+type EntryLink struct {
+	Field     string     `json:"field"`
+	Block     *int       `json:"block,omitempty"`
+	Href      string     `json:"href,omitempty"`
+	Text      string     `json:"text,omitempty"`
+	State     string     `json:"state"`
+	Path      string     `json:"path,omitempty"`
+	EntryID   *uuid.UUID `json:"entry_id,omitempty"`
+	Title     string     `json:"title,omitempty"`
+	Type      string     `json:"type,omitempty"`
+	Lang      string     `json:"lang,omitempty"`
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+	// Restricted is set, and what names the entry left out, for one the reader
+	// may not open.
+	Restricted bool `json:"restricted,omitempty"`
+}
+
+// EntryLinkPage is one page of an entry's links. Complete is false until every
+// entry saved before the index existed is in it.
+type EntryLinkPage struct {
+	Data     []EntryLink `json:"data"`
+	Total    int         `json:"total"`
+	Complete bool        `json:"complete"`
+}
+
+// Kinds of a Reference.
+const (
+	ReferenceEntry = "entry"
+	ReferenceMenu  = "menu"
+)
+
+// Reference is an entry or a menu that links to an entry. DraftOnly is set for
+// an entry whose link is only in its unpublished changes.
+type Reference struct {
+	Kind      string    `json:"kind"`
+	ID        uuid.UUID `json:"id"`
+	Title     string    `json:"title"`
+	Lang      string    `json:"lang"`
+	Type      string    `json:"type,omitempty"`
+	Status    string    `json:"status,omitempty"`
+	Location  string    `json:"location,omitempty"`
+	DraftOnly bool      `json:"draft_only,omitempty"`
+}
+
+// ReferencePage is one page of what links to an entry. Total counts what the
+// reader may open, and RestrictedEntries and RestrictedMenus the rest.
+type ReferencePage struct {
+	Data              []Reference `json:"data"`
+	Total             int         `json:"total"`
+	RestrictedEntries int         `json:"restricted_entries"`
+	RestrictedMenus   int         `json:"restricted_menus"`
+	Complete          bool        `json:"complete"`
+}
+
+// linkSite turns link keys, the entry_link_key values, into paths on this site.
+type linkSite struct{ prefix string }
+
+func newLinkSite(siteURL string) linkSite {
+	u, err := url.Parse(siteURL)
+	if err != nil || u.Host == "" {
+		return linkSite{}
+	}
+	return linkSite{prefix: "//" + strings.ToLower(u.Host) + strings.TrimRight(u.EscapedPath(), "/")}
+}
+
+// path returns the site path key leads to, or "" and false for another host.
+func (l linkSite) path(key string) (string, bool) {
+	if !strings.HasPrefix(key, "//") {
+		return key, key != ""
+	}
+	rest, ok := strings.CutPrefix(key, l.prefix)
+	if !ok || l.prefix == "" || !strings.HasPrefix(rest, "/") {
+		return "", false
+	}
+	return rest, true
+}
+
+// hrefPath is path for an address the database has not made a key of.
+func (l linkSite) hrefPath(href string) (string, bool) {
+	u, err := url.Parse(href)
+	if err != nil {
+		return "", false
+	}
+	path := redirects.CleanPath("/" + u.EscapedPath())
+	switch {
+	case u.Host != "":
+		return l.path("//" + strings.ToLower(u.Host) + path)
+	case strings.HasPrefix(href, "/"):
+		return path, true
+	}
+	return "", false
+}
+
+// keys returns every key a link to one of paths can have.
+func (l linkSite) keys(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		out = append(out, p)
+		if short := strings.TrimSuffix(p, "/"); short != "" {
+			out = append(out, short)
+		}
+	}
+	if l.prefix != "" {
+		for _, p := range out[:len(out):len(out)] {
+			out = append(out, l.prefix+p)
+		}
+	}
+	return out
+}
+
+// linkTarget is the entry a link leads to. DeletedAt is set for a deleted one,
+// which has no title, status or author.
+type linkTarget struct {
+	ID        uuid.UUID
+	Ref       redirects.EntryRef
+	Title     string
+	Status    string
+	AuthorID  *uuid.UUID
+	DeletedAt *time.Time
+}
+
+const (
+	liveTargetCols    = `entries.id, entries.type, entries.slug, entries.lang, entries.title, entries.status, entries.author_id, ` + redirects.IsHomepage + `, NULL::timestamptz`
+	deletedTargetCols = `d.entry_id, d.type, d.slug, d.lang, '', '` + LinkDeleted + `', NULL::uuid, false, d.deleted_at`
+)
+
+// collectTargets adds the rows of a query for a key and target columns to out.
+func collectTargets[K comparable](out map[K]linkTarget, rows pgx.Rows, err error) error {
+	if err != nil {
+		return err
+	}
+	var key K
+	var t linkTarget
+	_, err = pgx.ForEachRow(rows, []any{&key, &t.ID, &t.Ref.Type, &t.Ref.Slug, &t.Ref.Lang, &t.Title, &t.Status, &t.AuthorID, &t.Ref.Homepage, &t.DeletedAt},
+		func() error { out[key] = t; return nil })
+	return err
+}
+
+// targetsByID returns the entries with these ids, live or deleted.
+func (s *Store) targetsByID(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]linkTarget, error) {
+	out := map[uuid.UUID]linkTarget{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT d.entry_id, `+deletedTargetCols+` FROM deleted_entries d
+		WHERE d.entry_id = ANY($1) AND NOT EXISTS (SELECT 1 FROM entries WHERE id = d.entry_id)
+		UNION ALL SELECT entries.id, `+liveTargetCols+` FROM entries WHERE entries.id = ANY($1)`, ids)
+	return out, collectTargets(out, rows, err)
+}
+
+// entriesAt returns the entry whose own address is each site path, or else the
+// one last deleted there. The root of a language belongs to the published entry
+// its settings choose as homepage.
+func (s *Store) entriesAt(ctx context.Context, paths []string, langs []redirects.Language) (map[string]linkTarget, error) {
+	var at, types, codes, slugs []string
+	for _, p := range paths {
+		if ref, ok := redirects.EntryRefAtPathForModel(p, langs, s.model); ok {
+			at, types, codes, slugs = append(at, p), append(types, ref.Type), append(codes, ref.Lang), append(slugs, ref.Slug)
+		}
+	}
+	out := map[string]linkTarget{}
+	if len(at) == 0 {
+		return out, nil
+	}
+	const addresses = `unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS r (path, type, lang, slug)`
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (r.path) r.path, `+deletedTargetCols+` FROM `+addresses+`
+		JOIN deleted_entries d ON d.type = r.type AND d.lang = r.lang AND d.slug = r.slug
+		ORDER BY r.path, d.deleted_at DESC`, at, types, codes, slugs)
+	if err := collectTargets(out, rows, err); err != nil {
+		return nil, err
+	}
+	rows, err = s.pool.Query(ctx, `SELECT r.path, `+liveTargetCols+` FROM `+addresses+`
+		JOIN entries ON entries.id = COALESCE(
+			(SELECT h.id FROM site_language_settings s JOIN languages l ON l.code = s.lang AND l.active
+				JOIN entries h ON h.id = s.home_entry_id AND h.status = 'published'
+				WHERE r.type = 'page' AND r.slug = 'home' AND s.lang = r.lang),
+			(SELECT o.id FROM entries o WHERE o.type = r.type AND o.lang = r.lang AND o.slug = r.slug))`, at, types, codes, slugs)
+	return out, collectTargets(out, rows, err)
+}
+
+// targetsAt returns the entry a link to each site path leads to, by its own
+// address or through one redirect. A path that leads to none is missing.
+func (s *Store) targetsAt(ctx context.Context, site linkSite, paths []string, langs []redirects.Language) (map[string]linkTarget, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	out, err := s.entriesAt(ctx, paths, langs)
+	if err != nil {
+		return nil, err
+	}
+	rules, err := redirects.RulesFor(ctx, s.pool, paths)
+	if err != nil {
+		return nil, err
+	}
+	moved := map[string]string{}
+	for _, p := range paths {
+		rule, target, ok := rules.Once(p)
+		if !ok || rule.OnlyWhenMissing && out[p].Status == "published" {
+			continue
+		}
+		dest, local := site.hrefPath(target)
+		switch {
+		case !rule.SendsLocation():
+			// The rule says the page is gone; only a deletion date adds to that.
+			if out[p].DeletedAt == nil {
+				delete(out, p)
+			}
+		case local:
+			moved[p] = dest
+		default:
+			delete(out, p)
+		}
+	}
+	if len(moved) == 0 {
+		return out, nil
+	}
+	there, err := s.entriesAt(ctx, slices.Collect(maps.Values(moved)), langs)
+	if err != nil {
+		return nil, err
+	}
+	for from, to := range moved {
+		if t, ok := there[to]; ok {
+			out[from] = t
+		} else {
+			delete(out, from)
+		}
+	}
+	return out, nil
+}
+
+// EntryLinks lists the links of e, as GetForEdit returned it: those in its body
+// in reading order, then those in its reference and URL fields. For a published
+// entry with a working draft they are the draft's.
+func (s *Store) EntryLinks(ctx context.Context, e Entry, r LinkReader, limit, offset int) (EntryLinkPage, error) {
+	page := EntryLinkPage{Data: []EntryLink{}}
+	var err error
+	if page.Complete, err = s.linksIndexed(ctx); err != nil {
+		return page, err
+	}
+	var inBody int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM entry_links WHERE entry_id = $1 AND in_draft = $2`, e.ID, e.HasDraft).Scan(&inBody); err != nil {
+		return page, err
+	}
+	site := newLinkSite(r.SiteURL)
+	rows, err := s.pool.Query(ctx, `SELECT block, href, key, link_text FROM entry_links
+		WHERE entry_id = $1 AND in_draft = $2 ORDER BY position LIMIT $3 OFFSET $4`, e.ID, e.HasDraft, limit, offset)
+	if err != nil {
+		return page, err
+	}
+	// The site path of each link, where it has one.
+	var paths []string
+	var block int
+	var href, text string
+	var key *string
+	if _, err := pgx.ForEachRow(rows, []any{&block, &href, &key, &text}, func() error {
+		path := ""
+		if key != nil {
+			path, _ = site.path(*key)
+		}
+		at := block
+		page.Data, paths = append(page.Data, EntryLink{Field: "body", Block: &at, Href: href, Text: text}), append(paths, path)
+		return nil
+	}); err != nil {
+		return page, err
+	}
+	inFields := s.fieldLinks(e)
+	page.Total = inBody + len(inFields)
+	from := min(max(offset-inBody, 0), len(inFields))
+	for _, l := range inFields[from:min(from+limit-len(page.Data), len(inFields))] {
+		path := ""
+		if l.Href != "" {
+			path, _ = site.hrefPath(l.Href)
+		}
+		page.Data, paths = append(page.Data, l), append(paths, path)
+	}
+	return page, s.resolveLinks(ctx, page.Data, paths, site, r)
+}
+
+// fieldLinks lists the links in e's custom fields in the order its type
+// declares them: the entries in reference fields and the addresses in URL
+// fields.
+func (s *Store) fieldLinks(e Entry) []EntryLink {
+	t, _ := s.model.Type(e.Type)
+	values, err := model.ParseValues(e.fields)
+	if err != nil {
+		return nil
+	}
+	var out []EntryLink
+	for _, f := range t.Fields {
+		switch f.Kind {
+		case model.KindReference:
+			for _, id := range f.IDs(values) {
+				out = append(out, EntryLink{Field: f.Key, EntryID: &id})
+			}
+		case model.KindURL:
+			if href := f.URL(values); href != "" {
+				out = append(out, EntryLink{Field: f.Key, Href: href})
+			}
+		}
+	}
+	return out
+}
+
+// resolveLinks fills in where links lead. paths holds the site path of each,
+// empty for a link to another site or to an entry by id.
+func (s *Store) resolveLinks(ctx context.Context, links []EntryLink, paths []string, site linkSite, r LinkReader) error {
+	langs, err := redirects.AllLanguages(ctx, s.pool)
+	if err != nil {
+		return err
+	}
+	var ids []uuid.UUID
+	for _, l := range links {
+		if l.EntryID != nil {
+			ids = append(ids, *l.EntryID)
+		}
+	}
+	byID, err := s.targetsByID(ctx, ids)
+	if err != nil {
+		return err
+	}
+	byPath, err := s.targetsAt(ctx, site, slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return p == "" }), langs)
+	if err != nil {
+		return err
+	}
+	for i := range links {
+		l := &links[i]
+		var t linkTarget
+		var found bool
+		switch {
+		case l.EntryID != nil:
+			t, found = byID[*l.EntryID]
+			l.State = LinkDeleted
+		case paths[i] != "":
+			t, found = byPath[paths[i]]
+			l.State = LinkNoEntry
+		default:
+			l.State = LinkExternal
+		}
+		if !found {
+			continue
+		}
+		l.State, l.DeletedAt = t.Status, t.DeletedAt
+		path := redirects.EntryPathForModel(t.Ref, langs, s.model)
+		if t.DeletedAt == nil && r.AuthorID != nil && (t.AuthorID == nil || *t.AuthorID != *r.AuthorID) {
+			// Visitors can tell a published page from one that is not there.
+			l.Restricted = true
+			if t.Status != "published" {
+				l.State, path = LinkNotPublic, ""
+			}
+			l.Path = path
+			continue
+		}
+		l.EntryID, l.Title, l.Type, l.Lang, l.Path = &t.ID, t.Title, t.Ref.Type, t.Ref.Lang, path
+	}
+	return nil
+}
+
+// fieldLookup names custom fields to look for a link in: keys[i] of types[i] is
+// a field's own key, current[i], or an older one, which counts while the field
+// holds nothing under its own.
+type fieldLookup struct{ types, keys, current []string }
+
+func (l *fieldLookup) add(typ string, f model.FieldDef) {
+	for _, key := range append([]string{f.Key}, f.Was...) {
+		l.types, l.keys, l.current = append(l.types, typ), append(l.keys, key), append(l.current, f.Key)
+	}
+}
+
+// versionsSQL has a row for each entry and for each working draft.
+const versionsSQL = `(SELECT id AS entry_id, false AS in_draft, type, fields FROM entries
+	UNION ALL SELECT entry_id, true, type, fields FROM entry_drafts) v`
+
+// urlFieldsSQL has the key of the address in each URL field, for the types,
+// keys and current keys in the parameters it names.
+const urlFieldsSQL = `SELECT v.entry_id, v.in_draft, entry_link_key(v.fields->>u.key) AS key
+	FROM unnest($1::text[], $2::text[], $3::text[]) AS u (type, key, current)
+	JOIN ` + versionsSQL + ` ON v.type = u.type AND (u.key = u.current OR NOT v.fields ? u.current)`
+
+// referencesSQL finds what links to entry $8, by the link keys in $4 and the
+// reference fields in $5 to $7. $9 says whether the reader may open menus, and
+// $10 is LinkReader.AuthorID.
+// Entries in the trash are left out: their links are not on the site, nor will
+// they be unless someone restores the entry.
+const referencesSQL = `WITH linking AS (
+		SELECT entry_id, in_draft FROM entry_links
+		WHERE left(key, 500) = ANY(ARRAY(SELECT left(k, 500) FROM unnest($4::text[]) k)) AND key = ANY($4)
+		UNION ALL
+		SELECT entry_id, in_draft FROM (` + urlFieldsSQL + `) addresses WHERE key = ANY($4)
+		UNION ALL
+		SELECT v.entry_id, v.in_draft
+		FROM unnest($5::text[], $6::text[], $7::text[]) AS f (type, key, current)
+		JOIN ` + versionsSQL + ` ON v.type = f.type AND (f.key = f.current OR NOT v.fields ? f.current)
+			AND (v.fields @> jsonb_build_object(f.key, $8::uuid) OR v.fields @> jsonb_build_object(f.key, jsonb_build_array($8::uuid)))
+	), found AS (
+		SELECT '` + ReferenceEntry + `' AS kind, e.id, e.title, e.lang, e.type, e.status, '' AS location,
+			bool_and(l.in_draft) AS draft_only, $10::uuid IS NULL OR e.author_id IS NOT DISTINCT FROM $10 AS visible
+		FROM linking l JOIN entries e ON e.id = l.entry_id
+		WHERE e.id <> $8 AND e.status <> 'trash' GROUP BY e.id
+		UNION ALL
+		SELECT '` + ReferenceMenu + `', m.id, m.name, m.lang, '', '', m.location, false, $9::boolean
+		FROM menus m WHERE EXISTS (SELECT 1 FROM menu_items i WHERE i.menu_id = m.id
+			AND (i.entry_id = $8 OR entry_link_key(i.url) = ANY($4)))
+	) `
+
+// EntryReferences lists the menus and then the entries that link to e, the live
+// entry: by its address, through one redirect or with a reference field. The
+// entry's links to itself do not count.
+func (s *Store) EntryReferences(ctx context.Context, e Entry, r LinkReader, limit, offset int) (ReferencePage, error) {
+	page := ReferencePage{Data: []Reference{}}
+	var err error
+	if page.Complete, err = s.linksIndexed(ctx); err != nil {
+		return page, err
+	}
+	var urls, refs fieldLookup
+	for _, t := range s.model.Manifest().Types {
+		for _, f := range t.Fields {
+			switch f.Kind {
+			case model.KindURL:
+				urls.add(t.Key, f)
+			case model.KindReference:
+				refs.add(t.Key, f)
+			}
+		}
+	}
+	keys, err := s.keysTo(ctx, e, newLinkSite(r.SiteURL), urls)
+	if err != nil {
+		return page, err
+	}
+	args := []any{urls.types, urls.keys, urls.current, keys, refs.types, refs.keys, refs.current, e.ID, r.Menus, r.AuthorID}
+	if err := s.pool.QueryRow(ctx, referencesSQL+`SELECT count(*) FILTER (WHERE visible),
+			count(*) FILTER (WHERE NOT visible AND kind = '`+ReferenceEntry+`'), count(*) FILTER (WHERE NOT visible AND kind = '`+ReferenceMenu+`')
+		FROM found`, args...).Scan(&page.Total, &page.RestrictedEntries, &page.RestrictedMenus); err != nil {
+		return page, err
+	}
+	rows, err := s.pool.Query(ctx, referencesSQL+`SELECT kind, id, title, lang, type, status, location, draft_only
+		FROM found WHERE visible ORDER BY kind DESC, title, id LIMIT $11 OFFSET $12`, append(args, limit, offset)...)
+	if err != nil {
+		return page, err
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Reference])
+	if err != nil {
+		return page, err
+	}
+	page.Data = append(page.Data, list...)
+	return page, nil
+}
+
+// keysTo returns the key of every link that leads to e. It gathers the keys
+// that can, from e's address and the redirects, and follows each one, so a link
+// counts here exactly when EntryLinks shows that it leads to e.
+func (s *Store) keysTo(ctx context.Context, e Entry, site linkSite, urls fieldLookup) ([]string, error) {
+	langs, err := redirects.AllLanguages(ctx, s.pool)
+	if err != nil {
+		return nil, err
+	}
+	own := redirects.EntryPathForModel(redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}, langs, s.model)
+	if own == "" {
+		return []string{}, nil
+	}
+	// Any entry can be its language's homepage.
+	addresses := []string{own, redirects.HomePath(e.Lang, langs)}
+	sources, patterns, err := redirects.SourcesTo(ctx, s.pool, site.keys(addresses))
+	if err != nil {
+		return nil, err
+	}
+	candidates := map[string]bool{}
+	for _, p := range append(addresses, sources...) {
+		candidates[p] = true
+	}
+	if len(patterns) > 0 {
+		rows, err := s.pool.Query(ctx, `SELECT DISTINCT key FROM (
+				SELECT key FROM entry_links
+				UNION ALL SELECT key FROM (`+urlFieldsSQL+`) addresses
+				UNION ALL SELECT entry_link_key(url) FROM menu_items WHERE kind = 'url'
+			) k WHERE key ~ ANY($4)`, urls.types, urls.keys, urls.current, site.patterns(patterns))
+		if err != nil {
+			return nil, err
+		}
+		var key string
+		if _, err := pgx.ForEachRow(rows, []any{&key}, func() error {
+			if p, ok := site.path(key); ok {
+				candidates[p] = true
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	paths := slices.Collect(maps.Keys(candidates))
+	targets, err := s.targetsAt(ctx, site, paths, langs)
+	if err != nil {
+		return nil, err
+	}
+	paths = slices.DeleteFunc(paths, func(p string) bool {
+		t, ok := targets[p]
+		return !ok || t.ID != e.ID || t.DeletedAt != nil
+	})
+	if len(paths) == 0 {
+		return []string{}, nil
+	}
+	return site.keys(paths), nil
+}
+
+// patterns makes expressions for site paths match the keys of links to them.
+func (l linkSite) patterns(exprs []string) []string {
+	out := make([]string, 0, len(exprs))
+	host := ""
+	if l.prefix != "" {
+		host = `(` + regexp.QuoteMeta(l.prefix) + `)?`
+	}
+	for _, e := range exprs {
+		out = append(out, `^`+host+e+`$`)
+	}
+	return out
+}

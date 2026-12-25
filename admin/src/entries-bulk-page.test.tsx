@@ -137,6 +137,7 @@ async function until(check: () => boolean, what: string) {
   if (!check()) throw new Error(`timed out waiting for ${what}: ${document.body.textContent}`);
 }
 
+const dialogButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((b) => b.textContent === label);
 const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
 const rowBox = (title: string) =>
   [...document.querySelectorAll<HTMLElement>('tbody label')].find((l) => l.textContent?.trim() === `Select ${title}`);
@@ -207,6 +208,9 @@ test('an entry that left the list and came back is not selected again', async ()
     await until(() => rowBox('Winter menu') !== undefined, 'the entry back in the list');
     expect(bar()).toContain('1 selected');
     await click(button('Move to trash'));
+    await until(() => dialogButton('Move to trash')?.disabled === false, 'the question');
+    expect(server.sent).toEqual([]);
+    await click(dialogButton('Move to trash'));
     await until(() => server.sent.length === 1, 'the bulk action');
     expect(server.sent).toEqual([['e2']]);
   } finally {
@@ -310,6 +314,38 @@ test('the row menu offers the trash and its undo only where the API allows a sta
       await page.unmount();
       document.body.innerHTML = '';
     }
+  }
+});
+
+test('the row menu moves an entry to the trash only after the question is answered', async () => {
+  backend('editor', [entry('e1', 'Winter menu', 'u1')]);
+  const answer = globalThis.fetch;
+  const writes: string[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === 'POST') writes.push(`${new URL(String(input), 'http://localhost').pathname} ${String(init.body)}`);
+      return answer(input, init);
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const page = await mount();
+  const trash = async () => {
+    await menuOf('Winter menu');
+    await click([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) => m.textContent?.trim() === 'Move to trash'));
+    await until(() => dialogButton('Move to trash')?.disabled === false, 'the question');
+  };
+  try {
+    await until(() => rowBox('Winter menu') !== undefined, 'the list');
+    await trash();
+    await click(dialogButton('Cancel'));
+    await until(() => dialogButton('Move to trash') === undefined, 'the dialog to close');
+    expect(writes).toEqual([]);
+    await trash();
+    await click(dialogButton('Move to trash'));
+    await until(() => writes.length > 0, 'the status change');
+    expect(writes).toEqual(['/api/v1/admin/entries/e1/status {"status":"trash"}']);
+  } finally {
+    await page.unmount();
   }
 });
 
