@@ -213,25 +213,55 @@ func TestMigrateWithinAConnectionLimit(t *testing.T) {
 	}
 }
 
-// migrationLog collects the files of db.migration_applied events until the test ends.
-func migrationLog(t *testing.T) (files func() []string) {
+type logLine struct{ Event, File string }
+
+// logLines collects what is logged until the test ends.
+func logLines(t *testing.T) (lines func() []logLine) {
 	t.Helper()
 	var out bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	return func() []string {
-		var applied []string
+	return func() []logLine {
+		var all []logLine
 		for dec := json.NewDecoder(&out); dec.More(); {
-			var line struct{ Event, File string }
+			var line logLine
 			if err := dec.Decode(&line); err != nil {
 				t.Fatal(err)
 			}
+			all = append(all, line)
+		}
+		return all
+	}
+}
+
+// migrationLog collects the files of db.migration_applied events until the test ends.
+func migrationLog(t *testing.T) (files func() []string) {
+	t.Helper()
+	lines := logLines(t)
+	return func() []string {
+		var applied []string
+		for _, line := range lines() {
 			if line.Event == "db.migration_applied" {
 				applied = append(applied, line.File)
 			}
 		}
 		return applied
+	}
+}
+
+// migrationEvents collects the db.migration events until the test ends.
+func migrationEvents(t *testing.T) (events func() []string) {
+	t.Helper()
+	lines := logLines(t)
+	return func() []string {
+		var names []string
+		for _, line := range lines() {
+			if strings.HasPrefix(line.Event, "db.migration") {
+				names = append(names, line.Event)
+			}
+		}
+		return names
 	}
 }
 

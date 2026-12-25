@@ -2,9 +2,11 @@ package db_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
 	"gocms/api/internal/testdb"
@@ -65,19 +67,50 @@ func TestMigration157ListsPhoneLinks(t *testing.T) {
 	}
 }
 
-// An old server may save two entries in one transaction during an upgrade. It
-// locks them by id; these two are stored the other way round.
-func TestMigration157LocksEntriesByID(t *testing.T) {
-	pool := testdb.Open(t)
-	low, high := uuid.MustParse("00000000-0000-4000-8000-000000000001"), uuid.MustParse("ffffffff-0000-4000-8000-000000000001")
+const lockEntry = `SELECT 1 FROM entries WHERE id = $1 FOR NO KEY UPDATE`
+
+// twoPhonePages stores two pages that migration 157 locks and marks it unapplied.
+func twoPhonePages(t *testing.T, pool *pgxpool.Pool) (low, high uuid.UUID) {
+	t.Helper()
+	low, high = uuid.MustParse("00000000-0000-4000-8000-000000000001"), uuid.MustParse("ffffffff-0000-4000-8000-000000000001")
 	for _, id := range []uuid.UUID{high, low} {
 		if _, err := pool.Exec(t.Context(), insertLinkingPage, id, []string{"tel:+15550100"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	forget(t, pool, 157)
-	const lock = `SELECT 1 FROM entries WHERE id = $1 FOR NO KEY UPDATE`
-	testdb.LocksInOrder(t, pool, func() error { return db.Migrate(t.Context(), pool) }, lock, low, lock, high)
+	return low, high
+}
+
+// migratesWithoutDeadlock is testdb.LocksInOrder for the migrations. Migrate
+// tries again after a deadlock, so only its log shows one.
+func migratesWithoutDeadlock(t *testing.T, pool *pgxpool.Pool, first string, firstID any, second string, secondID any) {
+	t.Helper()
+	events := migrationEvents(t)
+	testdb.LocksInOrder(t, pool, func() error { return db.Migrate(t.Context(), pool) }, first, firstID, second, secondID)
+	if slices.Contains(events(), "db.migration_deadlock") {
+		t.Error("the migration and the other transaction deadlocked")
+	}
+}
+
+// The other transaction locks the entries against the order of the migration,
+// which waits first, so PostgreSQL ends the migration and not the save.
+func TestMigrateTriesAgainAfterADeadlock(t *testing.T) {
+	pool := testdb.Open(t)
+	low, high := twoPhonePages(t, pool)
+	events := migrationEvents(t)
+	testdb.LocksInOrder(t, pool, func() error { return db.Migrate(t.Context(), pool) }, lockEntry, high, lockEntry, low)
+	if got, want := events(), []string{"db.migration_deadlock", "db.migration_applied"}; !slices.Equal(got, want) {
+		t.Errorf("logged events = %v, want %v", got, want)
+	}
+}
+
+// An old server may save two entries in one transaction during an upgrade. It
+// locks them by id; these two are stored the other way round.
+func TestMigration157LocksEntriesByID(t *testing.T) {
+	pool := testdb.Open(t)
+	low, high := twoPhonePages(t, pool)
+	migratesWithoutDeadlock(t, pool, lockEntry, low, lockEntry, high)
 }
 
 // A save locks the entry and then its draft, also when only the draft has a
@@ -97,6 +130,6 @@ func TestMigration157LocksTheEntryOfADraftFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	forget(t, pool, 157)
-	testdb.LocksInOrder(t, pool, func() error { return db.Migrate(t.Context(), pool) },
+	migratesWithoutDeadlock(t, pool,
 		`SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, id, `SELECT 1 FROM entry_drafts WHERE entry_id = $1 FOR UPDATE`, id)
 }
