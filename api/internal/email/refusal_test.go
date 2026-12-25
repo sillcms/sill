@@ -67,6 +67,7 @@ func TestSendTellsARefusedSenderFromOtherRefusals(t *testing.T) {
 		{"bad form", "MAIL", "501 5.1.7 Bad sender address syntax", to, true, "smtp mail from: 501 5.1.7"},
 		{"domain does not exist, for now", "RCPT", "450 4.1.8 <news@example.com>: Sender address rejected: Domain not found", to, true, "smtp mail from: 450 4.1.8"},
 		{"Postfix waits for RCPT TO", "RCPT", "553 5.7.1 <news@example.com>: Sender address rejected: not owned by user hunter2", to, true, "smtp mail from: 553 5.7.1"},
+		{"Postfix names the account, which gets the mail too", "RCPT", "553 5.7.1 <news@example.com>: Sender address rejected: not owned by user ana@example.com", to, true, "smtp mail from: 553 5.7.1"},
 		{"address after the message", ".", "554 Message rejected: Email address is not verified: news@example.com", to, true, "smtp mail from: 554"},
 		{"words after the message", ".", "550 The from address does not match a verified identity", to, true, "smtp mail from: 550"},
 		{"domain after the message", ".", "550 The example.com domain is not verified.", to, true, "smtp mail from: 550"},
@@ -89,7 +90,7 @@ func TestSendTellsARefusedSenderFromOtherRefusals(t *testing.T) {
 		{"DMARC after the message", ".", "550 5.7.509 Access denied, sending domain [example.com] does not pass DMARC verification and has a DMARC policy of reject.", to, true, "smtp mail from: 550 5.7.509"},
 		{"address not authorized", "RCPT", "550 <news@example.com> is not authorized here", to, true, "smtp mail from: 550"},
 
-		{"accepted with another code", ".", "251 5.1.8 queued", to, false, "smtp data end: 251 5.1.8"},
+		{"accepted with another code", "MAIL", "251 5.1.8 ok", to, false, "smtp mail: 251 5.1.8"},
 		{"unknown recipient that names the sender", "RCPT", "550 5.1.1 User unknown (sender news@example.com)", to, false, "smtp rcpt: 550 5.1.1"},
 		{"the same without a status code", "RCPT", "550 No such user (sender news@example.com)", to, false, "smtp rcpt: 550"},
 		{"recipient's full mailbox", "RCPT", "552 5.2.2 Over quota, sender news@example.com", to, false, "smtp rcpt: 552 5.2.2"},
@@ -136,6 +137,15 @@ func TestSendTellsARefusedSenderFromOtherRefusals(t *testing.T) {
 				t.Errorf("error = %q, want %q", err, tc.err)
 			}
 		})
+	}
+}
+
+func TestAnySuccessAfterTheMessageIsAnAcceptedMail(t *testing.T) {
+	for _, answer := range []string{"251 2.0.0 Forwarded", "200 OK"} {
+		s := &SMTP{Addr: answeringSMTP(t, ".", answer), From: "news@example.com"}
+		if err := s.Send(t.Context(), Message{To: "ana@example.com", Subject: "Hi", Text: "x"}); err != nil {
+			t.Errorf("%s: %v, want an accepted mail", answer, err)
+		}
 	}
 }
 
