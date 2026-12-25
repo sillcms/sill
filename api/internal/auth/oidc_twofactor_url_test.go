@@ -4,7 +4,7 @@ import "testing"
 
 func TestOIDCTwoFactorURLCarriesAnAdminReturnPath(t *testing.T) {
 	s := NewStore(nil)
-	if got := s.OIDCTwoFactorURL("https://admin.example.test/media"); got != "" {
+	if got := s.OIDCTwoFactorURL("https://admin.example.test/media", SecondStepApp); got != "" {
 		t.Fatalf("with single sign-on off = %q, want empty", got)
 	}
 	if err := s.ConfigureOIDC(OIDCConfig{
@@ -21,8 +21,12 @@ func TestOIDCTwoFactorURLCarriesAnAdminReturnPath(t *testing.T) {
 		{"https://admin.example.test.evil/x", "https://admin.example.test/login?sso=two_factor"},
 		{"https://admin.example.test//evil.example", "https://admin.example.test/login?sso=two_factor"},
 	} {
-		if got := s.OIDCTwoFactorURL(tc.returnTo); got != tc.want {
+		if got := s.OIDCTwoFactorURL(tc.returnTo, SecondStepApp); got != tc.want {
 			t.Errorf("OIDCTwoFactorURL(%q) = %q, want %q", tc.returnTo, got, tc.want)
 		}
+	}
+	const passkey = "https://admin.example.test/login?redirect=%2Fmedia&sso=two_factor_passkey"
+	if got := s.OIDCTwoFactorURL("https://admin.example.test/media", SecondStepPasskey); got != passkey {
+		t.Errorf("OIDCTwoFactorURL for a passkey = %q, want %q", got, passkey)
 	}
 }

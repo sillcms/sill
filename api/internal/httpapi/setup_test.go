@@ -137,6 +137,39 @@ func TestSetupChecklist(t *testing.T) {
 	}
 }
 
+// A limited token does not learn from the checklist whether its owner has a second
+// step, not from complete either.
+func TestSetupChecklistOfALimitedToken(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{}) })
+	onlyEnglish(t, pool)
+	owner := testdb.User(t, pool, "administrator")
+	limited := scopedToken(t, pool, owner, auth.CapEntriesRead, auth.CapSettingsManage)
+	do := func(method, path, token string) (int, []byte) { return request(t, app, method, path, token, "") }
+	for _, sql := range []string{
+		`INSERT INTO site_settings (id, site_url) VALUES (true, 'https://example.test')`,
+		`INSERT INTO integrations (provider, status) VALUES ('analytics', 'connected')`,
+		`INSERT INTO entries (id, translation_group, type, slug, lang, title, status, published_at) VALUES (gen_random_uuid(), gen_random_uuid(), 'post', 'hello', 'en', 'Hello', 'published', now())`,
+	} {
+		if _, err := pool.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"site_address", "languages", "invite", "analytics", "first_post"}
+	status, body := do(http.MethodPost, "/api/v1/admin/setup/dismiss", limited)
+	if status != http.StatusOK || strings.Contains(string(body), "two_step") {
+		t.Errorf("dismiss = %d %s, want 200 without two_step", status, body)
+	}
+	for _, secondStep := range []bool{false, true} {
+		if secondStep {
+			addTestAuthenticator(t, pool, owner, true)
+		}
+		got := setupChecklist(t, do, limited)
+		if !slices.Equal(doneKeys(got), want) || len(got.Items) != len(want) || !got.Complete {
+			t.Errorf("with a second step %t = %+v, want %v, all done and complete", secondStep, got, want)
+		}
+	}
+}
+
 func TestSetupLanguagesDoneOnceDismissed(t *testing.T) {
 	app, pool := newApp(t, func(d *httpapi.Deps) { d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{}) })
 	onlyEnglish(t, pool)

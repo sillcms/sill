@@ -28,15 +28,21 @@ type CleanupWorker struct {
 	river.WorkerDefaults[CleanupArgs]
 	pool      *pgxpool.Pool
 	retention time.Duration
+	passkeyRP string
 }
 
-func NewCleanupWorker(pool *pgxpool.Pool, retention time.Duration) *CleanupWorker {
-	return &CleanupWorker{pool: pool, retention: retention}
+// NewCleanupWorker deletes ended sessions and what is older than retention.
+// passkeyRP is as in NewTwoFactorReminderWorker.
+func NewCleanupWorker(pool *pgxpool.Pool, retention time.Duration, passkeyRP string) *CleanupWorker {
+	return &CleanupWorker{pool: pool, retention: retention, passkeyRP: passkeyRP}
 }
 
 func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) error {
 	return pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p WHERE `+expiredSessionWhere); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING `+oneSessionPolicy+` WHERE `+expiredSessionWhere("$1"), w.passkeyRP); err != nil {
+			return err
+		}
+		if err := deleteTrustedBrowsers(ctx, tx, `expires_at <= now()`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM login_history WHERE created_at < now() - make_interval(secs => $1)`, w.retention.Seconds()); err != nil {

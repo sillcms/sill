@@ -222,7 +222,7 @@
       "get": {
         "operationId": "getSetupChecklist",
         "summary": "First-run setup checklist",
-        "description": "Six steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has an authenticator app or a passkey), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item is done; dismissed is true once an administrator hid the checklist. Requires entries:read.",
+        "description": "Steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has a second step that counts; left out for a scoped personal token or an OAuth token), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item in the answer is done; dismissed is true once an administrator hid the checklist. Requires entries:read.",
         "tags": [
           "meta"
         ],
@@ -6057,6 +6057,7 @@
       "post": {
         "operationId": "login",
         "summary": "Sign in with email and password; sets the session cookie",
+        "description": "A cms_trusted_browser cookie that a second step set skips that step for the same person until it ends. It is read only after the password was right.",
         "tags": [
           "session"
         ],
@@ -14904,7 +14905,7 @@
       "post": {
         "operationId": "finishPasskeyLogin",
         "summary": "Sign in with a passkey; sets a verified session cookie",
-        "description": "A user-verified passkey satisfies the two-step verification requirement. The request body is the browser's PublicKeyCredential JSON, with keep_signed_in beside it when the person asked to stay signed in.",
+        "description": "A user-verified passkey satisfies the two-step verification requirement while passkeys count as a second step on the site. The request body is the browser's PublicKeyCredential JSON, with keep_signed_in and trust_browser beside it when the person asked for them, and second_step when it completes a sign-in that waits for its second step.",
         "tags": [
           "session"
         ],
@@ -14935,7 +14936,9 @@
                       "keep_signed_in": {
                         "type": "boolean",
                         "description": "Keep the person signed in, as on POST /api/v1/admin/session. Defaults to false."
-                      }
+                      },
+                      "trust_browser": {"type": "boolean", "description": "Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false."},
+                      "second_step": {"type": "boolean", "description": "Complete the sign-in whose pending session the cookie holds. A passkey of another account then answers 401 and starts no session, and so does a request without a waiting sign-in. Defaults to false."}
                     }
                   }
                 ]
@@ -14962,6 +14965,14 @@
               }
             }
           },
+          "202": {
+            "description": "Passkey accepted, but the site does not count it as a second step; Set-Cookie carries a pending cms_session as on POST /api/v1/admin/session",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["data"],
+              "properties": {"data": {"$ref": "#/components/schemas/TwoFactorChallenge"}}
+            }}}
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -14987,6 +14998,7 @@
       "post": {
         "operationId": "completeTwoFactorLogin",
         "summary": "Complete a password sign-in with an authenticator or recovery code; rotates the pending session cookie",
+        "description": "409 when the site's rules do not count the step that the caller gave.",
         "tags": ["session"],
         "security": [],
         "parameters": [
@@ -15000,7 +15012,8 @@
                 "type": "object",
                 "properties": {
                   "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Six-digit authenticator code; exactly one of code or recovery_code is required"},
-                  "recovery_code": {"type": "string", "minLength": 12, "maxLength": 12, "description": "Single-use recovery code; exactly one of code or recovery_code is required"}
+                  "recovery_code": {"type": "string", "minLength": 12, "maxLength": 12, "description": "Single-use recovery code; exactly one of code or recovery_code is required"},
+                  "trust_browser": {"type": "boolean", "description": "Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false."}
                 }
               }
             }
@@ -15018,6 +15031,7 @@
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"},
           "422": {"$ref": "#/components/responses/ValidationError"},
           "429": {"$ref": "#/components/responses/TooManyRequests"},
           "500": {"$ref": "#/components/responses/InternalError"}
@@ -15163,7 +15177,7 @@
       },
       "delete": {
         "operationId": "deleteOtherSessions",
-        "summary": "Sign out every other session of the signed-in user",
+        "summary": "Sign out every other session of the signed-in user and end the trust in their browsers",
         "tags": [
           "session"
         ],
@@ -16142,7 +16156,8 @@
                 "reauth_password",
                 "reauth_totp",
                 "passkey",
-                "oidc"
+                "oidc",
+                "trusted_browser"
               ]
             }
           },
@@ -16263,7 +16278,8 @@
                 "reauth_password",
                 "reauth_totp",
                 "passkey",
-                "oidc"
+                "oidc",
+                "trusted_browser"
               ]
             }
           },
@@ -16554,6 +16570,7 @@
       "post": {
         "operationId": "beginPasskeyRegistration",
         "summary": "Start passkey registration after confirming the current password",
+        "description": "Also open to the pending session of a sign-in whose challenge had setup_required and the method passkey, for the person's first second step.",
         "tags": [
           "security"
         ],
@@ -16818,7 +16835,7 @@
       "delete": {
         "operationId": "deletePasskey",
         "summary": "Delete one of the signed-in user's passkeys after confirming the current password",
-        "description": "Also ends the user's other sessions that a passkey signed in, and those with no recorded method.",
+        "description": "Also ends the trust in the user's browsers and their other sessions that a passkey signed in, and those with no recorded method.",
         "tags": [
           "security"
         ],
@@ -16925,7 +16942,7 @@
       "delete": {
         "operationId": "disableTwoFactor",
         "summary": "Turn off two-step verification unless policy requires the user's role to keep it",
-        "description": "Also ends the user's other sessions that a code or a recovery code signed in, and those with no recorded method.",
+        "description": "Also ends the trust in the user's browsers and their other sessions that a code or a recovery code signed in, and those with no recorded method.",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; exactly one of password or code is required"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; exactly one of password or code is required"}}}}}},
@@ -16944,6 +16961,7 @@
       "post": {
         "operationId": "completeTwoFactorEnrollment",
         "summary": "Enable the pending authenticator enrollment with a six-digit code",
+        "description": "Answers 409 when the policy stopped counting the authenticator app since the start. Ends the user's other sign-ins that wait for a set-up.",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["code"], "properties": {"code": {"type": "string", "minLength": 6, "maxLength": 6}}}}}},
@@ -16973,6 +16991,63 @@
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
           "422": {"$ref": "#/components/responses/ValidationError"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/security/trusted-browsers": {
+      "get": {
+        "operationId": "listTrustedBrowsers",
+        "summary": "List the browsers that skip the signed-in user's second step, newest first",
+        "description": "A user has at most 50: a new one ends the oldest. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.",
+        "tags": ["security"],
+        "parameters": [
+          {"$ref": "#/components/parameters/Limit"},
+          {"$ref": "#/components/parameters/Offset"}
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["data"],
+              "properties": {"data": {"type": "array", "items": {"$ref": "#/components/schemas/TrustedBrowser"}}}
+            }}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "delete": {
+        "operationId": "deleteTrustedBrowsers",
+        "summary": "Ask for the second step again on every browser of the signed-in user",
+        "description": "Nobody is signed out. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.",
+        "tags": ["security"],
+        "responses": {
+          "204": {"description": "Done"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/security/trusted-browsers/{id}": {
+      "delete": {
+        "operationId": "deleteTrustedBrowser",
+        "summary": "Ask for the second step again on one browser of the signed-in user",
+        "description": "Nobody is signed out. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.",
+        "tags": ["security"],
+        "parameters": [
+          {"$ref": "#/components/parameters/Id"}
+        ],
+        "responses": {
+          "204": {"description": "Done"},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
@@ -17083,7 +17158,7 @@
       "put": {
         "operationId": "putTwoFactorPolicy",
         "summary": "Replace the two-step rules",
-        "description": "A role that stays on the list keeps the time it was first required, so saving does not start anybody's deadline again; taking a role off and adding it again does. Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.",
+        "description": "A role that stays on the list keeps the time it was first required, so saving does not start anybody's deadline again; taking a role off and adding it again does. Someone whose only second step stops counting has grace_days, from that save, to set up another one. The trust in every browser ends when a method stops counting. Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.",
         "tags": ["security"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TwoFactorPolicyInput"}}}},
         "responses": {
@@ -24742,14 +24817,27 @@
               "totp",
               "recovery_code",
               "passkey",
-              "oidc"
+              "oidc",
+              "trusted_browser"
             ],
-            "description": "The step that completed the sign-in. Absent for a session that started before this was recorded"
+            "description": "The step that completed the sign-in; trusted_browser is a password on a browser that skips the second step. Absent for a session that started before this was recorded"
           },
           "keep_signed_in": {
             "type": "boolean",
             "description": "True when the person asked to stay signed in and the longer limits apply to this session now"
           }
+        }
+      },
+      "TrustedBrowser": {
+        "type": "object",
+        "required": ["id", "current", "device", "created_at", "last_used_at", "expires_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "current": {"type": "boolean", "description": "True for the browser that sent this request"},
+          "device": {"type": "string", "description": "Browser and operating system summary derived from the user agent"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "last_used_at": {"type": ["string", "null"], "format": "date-time", "description": "The last sign-in that skipped the second step; null before the first"},
+          "expires_at": {"type": "string", "format": "date-time", "description": "30 days after created_at; signing in does not move it"}
         }
       },
       "LoginHistoryEntry": {
@@ -24789,8 +24877,8 @@
           },
           "method": {
             "type": "string",
-            "enum": ["password", "totp", "recovery_code", "reauth_password", "reauth_totp", "passkey", "oidc"],
-            "description": "Credential step whose result this entry records"
+            "enum": ["password", "totp", "recovery_code", "reauth_password", "reauth_totp", "passkey", "oidc", "trusted_browser"],
+            "description": "Credential step whose result this entry records; trusted_browser is a password on a browser that skips the second step"
           }
         }
       },
@@ -25016,19 +25104,23 @@
       },
       "TwoFactorChallenge": {
         "type": "object",
-        "required": ["two_factor_required", "setup_required"],
+        "required": ["two_factor_required", "setup_required", "method", "can_trust_browser"],
         "properties": {
           "two_factor_required": {"type": "boolean", "const": true},
-          "setup_required": {"type": "boolean", "description": "True when policy requires the role and the user still has to enroll an authenticator"}
+          "setup_required": {"type": "boolean", "description": "True when policy requires the role and the user has to set up a second step first"},
+          "method": {"type": "string", "enum": ["totp", "passkey"], "description": "What to verify, or to set up when setup_required is true. For totp send a code to POST /api/v1/admin/session/two-factor. For passkey sign in with POST /api/v1/admin/session/passkey/begin and finish, after registering one with the pending session when setup_required is true. A recovery code works for either."},
+          "can_trust_browser": {"type": "boolean", "description": "True when the next step may send trust_browser"}
         }
       },
       "TwoFactorStatus": {
         "type": "object",
-        "required": ["enabled", "required", "recovery_codes_remaining"],
+        "required": ["enabled", "required", "recovery_codes_remaining", "allowed_methods", "allow_trusted_browsers"],
         "properties": {
           "enabled": {"type": "boolean"},
           "required": {"type": "boolean", "description": "True when policy requires the user's role to use two-step verification"},
           "recovery_codes_remaining": {"type": "integer", "minimum": 0},
+          "allowed_methods": {"type": "array", "items": {"type": "string", "enum": ["totp", "passkey"]}, "description": "The second steps that count on this site: an authenticator app (totp), a passkey, or both"},
+          "allow_trusted_browsers": {"type": "boolean", "description": "True when a sign-in may ask to skip the second step on this browser for 30 days"},
           "updated_at": {"type": "string", "format": "date-time"}
         }
       },
@@ -25147,11 +25239,17 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 90,
-            "description": "Days a person may still sign in without a second step, counted from when their role was first required or from when they got the role, whichever is later. 0 asks at the next sign-in."
+            "description": "Days a person may still sign in without a second step, counted from when their role was first required, from when they got the role or from when a method they had set up stopped counting, whichever is latest. 0 asks at the next sign-in."
           },
+          "allowed_methods": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["totp", "passkey"]},
+            "description": "The second steps that count: an authenticator app (totp), a passkey, or both. Absent for a scoped or OAuth token."
+          },
+          "allow_trusted_browsers": {"type": "boolean", "description": "Whether people may skip the second step on a browser for 30 days. Absent for a scoped or OAuth token."},
           "people": {
             "type": "array",
-            "description": "Every role with its active users, by whether they have an authenticator app or a passkey. Empty for a scoped or OAuth token.",
+            "description": "Every role with its active users, by whether they have a second step that counts. Empty for a scoped or OAuth token.",
             "items": {
               "type": "object",
               "required": [
@@ -25185,7 +25283,14 @@
             "minimum": 0,
             "maximum": 90,
             "description": "Stays as it is when left out"
-          }
+          },
+          "allowed_methods": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "enum": ["totp", "passkey"]},
+            "description": "The second steps that count: an authenticator app (totp), a passkey, or both. Stays as it is when left out. Passkeys alone are refused while the server has none, and while administrators need a second step and no active administrator has a passkey."
+          },
+          "allow_trusted_browsers": {"type": "boolean", "description": "Lets people skip the second step on a browser for 30 days. Stays as it is when left out; false also ends the trust in every browser."}
         }
       },
       "Notification": {

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -21,6 +22,12 @@ func ChangeDuring(t *testing.T, pool *pgxpool.Pool, op func() error, sql string,
 func Queue(t *testing.T, pool *pgxpool.Pool, lock string, id any, ops ...func() error) []error {
 	t.Helper()
 	return overlap(t, pool, ops, lock, []any{id}, "", nil)
+}
+
+// QueueBehindTable is Queue behind a transaction that lets nobody write to table.
+func QueueBehindTable(t *testing.T, pool *pgxpool.Pool, table string, ops ...func() error) []error {
+	t.Helper()
+	return overlap(t, pool, ops, `LOCK TABLE `+pgx.Identifier{table}.Sanitize()+` IN SHARE MODE`, nil, "", nil)
 }
 
 // LocksInOrder runs op while another transaction holds the row first locks,

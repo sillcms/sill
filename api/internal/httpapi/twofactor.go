@@ -77,7 +77,7 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		if err := allowReauthentication(c, d, u.ID); err != nil {
 			return err
 		}
-		if err := d.Auth.CompleteTwoFactorEnrollment(c.Context(), u.ID, in.Code); errors.Is(err, auth.ErrInvalidTwoFactorCode) {
+		if err := d.Auth.CompleteTwoFactorEnrollment(c.Context(), u.ID, sess.ID, in.Code); errors.Is(err, auth.ErrInvalidTwoFactorCode) {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid two-step verification code")
 		} else if err != nil {
 			return err
@@ -184,6 +184,7 @@ func twoFactorUser(c fiber.Ctx, d Deps) (*auth.User, *auth.Session, error) {
 	}
 	u, sess, err := d.Auth.ResolveSession(c.Context(), cookie)
 	if err == nil {
+		sendRenewedSession(c, d, sess)
 		if !typedBy(c, u, sess) {
 			return nil, nil, errUserChanged
 		}

@@ -281,17 +281,20 @@ func (o *oidcSignIn) returnURL(target string) (string, bool) {
 	return u.String(), true
 }
 
-// OIDCTwoFactorURL returns the sign-in page that asks for the two-step code
-// after a provider sign-in. When returnTo is a page in the admin it rides
+// OIDCTwoFactorURL returns the sign-in page that asks for the second step after a
+// provider sign-in: a code, or a passkey when that is the method. When returnTo is a page in the admin it rides
 // along as ?redirect=, so the code step returns the editor there; a target on
 // another allowed origin is dropped, because the admin only navigates within
 // itself. It is "" when single sign-on is off.
-func (s *Store) OIDCTwoFactorURL(returnTo string) string {
+func (s *Store) OIDCTwoFactorURL(returnTo, method string) string {
 	login := s.OIDCLoginURL()
 	if login == "" {
 		return ""
 	}
 	q := url.Values{"sso": {"two_factor"}}
+	if method == SecondStepPasskey {
+		q.Set("sso", "two_factor_passkey")
+	}
 	if path, ok := strings.CutPrefix(returnTo, s.oidc.cfg.AdminURL); ok && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && path != "/" {
 		q.Set("redirect", path)
 	}
@@ -580,15 +583,10 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 		return LoginResult{}, err
 	}
 	tokenHash := HashToken(plaintext)
-	type outcome struct {
-		user         User
-		expiresAt    time.Time
-		secondFactor string
-	}
 	// Finding, linking or creating the account shares the session's
 	// transaction, so a refusal below leaves no account, identity or
 	// email_managed_by change behind.
-	out, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (outcome, error) {
+	res, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (LoginResult, error) {
 		var userID uuid.UUID
 		var err error
 		if inviteID != nil {
@@ -597,51 +595,51 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 			userID, err = oidcUser(ctx, tx, o.cfg.Name, id, policy)
 		}
 		if err != nil {
-			return outcome{}, err
+			return LoginResult{}, err
 		}
 		u, err := scanUser(tx.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, userID))
 		if err != nil {
-			return outcome{}, err
+			return LoginResult{}, err
 		}
 		// Password failures are recorded under the account's email, which
 		// differs from the provider's once the provider email changes.
 		if u.Email != email {
 			locked, err := lockedOut(ctx, tx, u.Email, meta.ClientKey)
 			if err != nil {
-				return outcome{}, err
+				return LoginResult{}, err
 			}
 			if locked {
-				return outcome{}, ErrAccountLocked
+				return LoginResult{}, ErrAccountLocked
 			}
 		}
-		state, secondFactor, secondStepBy, err := s.secondFactorState(ctx, tx, u.ID)
+		step, err := s.secondFactorState(ctx, tx, u.ID, "oidc")
 		if err != nil {
-			return outcome{}, err
+			return LoginResult{}, err
 		}
-		meta.secondStepBy = secondStepBy
+		meta.secondStepBy = step.by
 		// Setting up two-step verification asks for the account password,
 		// which a provider-only account does not have.
-		if secondFactor == SecondFactorEnrollment {
-			return outcome{}, &OIDCRefusal{Reason: OIDCRefusedTwoFactorSetup}
+		if step.needs == SecondFactorEnrollment {
+			return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedTwoFactorSetup}
 		}
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{}, tokenHash, "oidc", meta, state)
+		expiresAt, err := s.insertLoginSession(ctx, tx, u.ID, signInProof{}, tokenHash, "oidc", meta, step.state)
 		if errors.Is(err, ErrInvalidCredentials) {
-			return outcome{}, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
+			return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
 		}
 		if err != nil {
-			return outcome{}, err
+			return LoginResult{}, err
 		}
-		if state == "verified" {
+		if step.state == "verified" {
 			if err := s.recordLoginTx(ctx, tx, &u.ID, u.Email, true, "oidc", meta); err != nil {
-				return outcome{}, err
+				return LoginResult{}, err
 			}
 		}
-		return outcome{user: u, expiresAt: expiresAt, secondFactor: secondFactor}, nil
+		return step.result(plaintext, u, expiresAt), nil
 	})
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return LoginResult{SessionToken: plaintext, User: out.user, ExpiresAt: out.expiresAt, SecondFactor: out.secondFactor}, nil
+	return res, nil
 }
 
 // oidcUser finds the account a provider identity signs in to, and refuses a

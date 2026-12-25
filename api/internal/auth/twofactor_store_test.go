@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,20 +21,44 @@ func configureTestTwoFactor(t *testing.T, store *Store) {
 	}
 }
 
+// testPasswordHash is made once: a hash takes longer than the rest of most tests.
+var testPasswordHash = sync.OnceValues(func() (string, error) { return hashPassword(keepTestPassword) })
+
 func userWithTestPassword(t *testing.T, pool *pgxpool.Pool, store *Store, email string, role Role) User {
 	t.Helper()
 	u, err := store.CreateUser(t.Context(), email, "Person", role)
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	token, _, err := store.CreateResetToken(t.Context(), email)
+	setTestPassword(t, pool, u.ID)
+	return u
+}
+
+func setTestPassword(t *testing.T, pool *pgxpool.Pool, user uuid.UUID) {
+	t.Helper()
+	hash, err := testPasswordHash()
 	if err != nil {
-		t.Fatalf("reset token: %v", err)
+		t.Fatalf("hash password: %v", err)
 	}
-	if err := store.ResetPassword(t.Context(), token, "correct horse battery"); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET password_hash = $2, password_changed_at = now() WHERE id = $1`, user, hash); err != nil {
 		t.Fatalf("set password: %v", err)
 	}
-	return u
+}
+
+// openTestSession inserts a session in state, whose token is testToken of its id.
+func openTestSession(t *testing.T, pool *pgxpool.Pool, user uuid.UUID, state string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	hash := HashToken(testToken(id))
+	if _, err := pool.Exec(t.Context(), `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, second_factor_state, method)
+		VALUES ($1, $2, $3, now() + interval '1 hour', $4, 'password')`, id, user, hash[:], state); err != nil {
+		t.Fatalf("open session: %v", err)
+	}
+	return id
+}
+
+func testToken(id uuid.UUID) string {
+	return strings.Repeat(strings.ReplaceAll(id.String(), "-", ""), 2)
 }
 
 func enrollmentSecret(t *testing.T, enrollment TwoFactorEnrollment) string {
@@ -95,10 +120,10 @@ func TestTwoFactorEnrollmentAndLoginVerification(t *testing.T) {
 	if strings.Contains(storedCodes, enrollment.RecoveryCodes[0]) {
 		t.Fatal("database stores a plaintext recovery code")
 	}
-	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, "000000"); !errors.Is(err, ErrInvalidTwoFactorCode) {
+	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, openTestSession(t, pool, u.ID, "verified"), "000000"); !errors.Is(err, ErrInvalidTwoFactorCode) {
 		t.Fatalf("wrong enrollment code err = %v, want ErrInvalidTwoFactorCode", err)
 	}
-	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, currentCode(t, secret)); err != nil {
+	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, openTestSession(t, pool, u.ID, "verified"), currentCode(t, secret)); err != nil {
 		t.Fatalf("complete enrollment: %v", err)
 	}
 	status, err := store.TwoFactorStatus(ctx, u.ID)
@@ -164,7 +189,7 @@ func TestTOTPCodeCannotBeReplayed(t *testing.T) {
 		t.Fatalf("start enrollment: %v", err)
 	}
 	secret := enrollmentSecret(t, enrollment)
-	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, currentCode(t, secret)); err != nil {
+	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, openTestSession(t, pool, u.ID, "verified"), currentCode(t, secret)); err != nil {
 		t.Fatalf("complete enrollment: %v", err)
 	}
 
@@ -209,7 +234,7 @@ func TestTOTPCodeUsedForEnrollmentCannotBeReplayedAtSignIn(t *testing.T) {
 	}
 	secret := enrollmentSecret(t, enrollment)
 	code := currentCode(t, secret)
-	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, code); err != nil {
+	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, openTestSession(t, pool, u.ID, "verified"), code); err != nil {
 		t.Fatalf("complete enrollment: %v", err)
 	}
 
@@ -232,7 +257,7 @@ func TestRecoveryCodeCompletesLoginOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start enrollment: %v", err)
 	}
-	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
+	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, openTestSession(t, pool, u.ID, "verified"), currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
 		t.Fatalf("complete enrollment: %v", err)
 	}
 
@@ -281,14 +306,14 @@ func TestTwoFactorPolicyRequiresEnrollmentAndBlocksDisable(t *testing.T) {
 	store := NewStore(pool)
 	configureTestTwoFactor(t, store)
 	ctx := t.Context()
-	policy, err := store.PutTwoFactorPolicy(ctx, []Role{RoleEditor, RoleEditor, RoleAuthor}, nil)
+	policy, err := store.PutTwoFactorPolicy(ctx, TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor, RoleEditor, RoleAuthor}})
 	if err != nil {
 		t.Fatalf("put policy: %v", err)
 	}
 	if len(policy.RequiredRoles) != 2 {
 		t.Fatalf("required roles = %+v, want duplicates removed", policy.RequiredRoles)
 	}
-	if _, err := store.PutTwoFactorPolicy(ctx, []Role{"owner"}, nil); err == nil {
+	if _, err := store.PutTwoFactorPolicy(ctx, TwoFactorPolicyInput{RequiredRoles: []Role{"owner"}}); err == nil {
 		t.Fatal("invalid role accepted")
 	}
 
@@ -324,7 +349,7 @@ func TestTwoFactorPolicyRequiresEnrollmentAndBlocksDisable(t *testing.T) {
 	if err := store.DisableTwoFactor(ctx, u.ID, uuid.Nil); err == nil {
 		t.Fatal("required two-factor enrollment could be disabled")
 	}
-	if _, err := store.PutTwoFactorPolicy(ctx, nil, nil); err != nil {
+	if _, err := store.PutTwoFactorPolicy(ctx, TwoFactorPolicyInput{}); err != nil {
 		t.Fatalf("clear policy: %v", err)
 	}
 	if err := store.DisableTwoFactor(ctx, u.ID, uuid.Nil); err != nil {
@@ -343,7 +368,7 @@ func TestLegacySealedTOTPSecretFailsUntilResealed(t *testing.T) {
 		t.Fatalf("start enrollment: %v", err)
 	}
 	secret := enrollmentSecret(t, enrollment)
-	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, currentCode(t, secret)); err != nil {
+	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, openTestSession(t, pool, u.ID, "verified"), currentCode(t, secret)); err != nil {
 		t.Fatalf("complete enrollment: %v", err)
 	}
 	other := userWithTestPassword(t, pool, store, "other-key@example.test", RoleEditor)
@@ -405,7 +430,7 @@ func enrolledUser(t *testing.T, pool *pgxpool.Pool, store *Store, email string, 
 	if err != nil {
 		t.Fatalf("start enrollment: %v", err)
 	}
-	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
+	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, openTestSession(t, pool, u.ID, "verified"), currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
 		t.Fatalf("complete enrollment: %v", err)
 	}
 	return u, enrollment
@@ -423,7 +448,7 @@ func TestUnreadableTwoFactorResetThenEnrollAndSignIn(t *testing.T) {
 	store := NewStore(pool)
 	configureTestTwoFactor(t, store)
 	ctx := t.Context()
-	if _, err := store.PutTwoFactorPolicy(ctx, []Role{RoleEditor}, nil); err != nil {
+	if _, err := store.PutTwoFactorPolicy(ctx, TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}}); err != nil {
 		t.Fatalf("put policy: %v", err)
 	}
 	u, enrollment := enrolledUser(t, pool, store, "unreadable@example.test", RoleEditor)

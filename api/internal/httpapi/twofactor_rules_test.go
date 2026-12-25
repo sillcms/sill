@@ -35,6 +35,10 @@ func twoStepApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool
 		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
 			t.Fatal(err)
 		}
+		// addTestPasskey adds passkeys for this address.
+		if err := d.Auth.ConfigurePasskeys("localhost", []string{testPasskeyOrigin}); err != nil {
+			t.Fatal(err)
+		}
 	})...)
 	return app, pool, store
 }

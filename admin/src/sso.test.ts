@@ -16,6 +16,7 @@ describe('sso', () => {
     expect(ssoMessage('<script>')).toBe(ssoMessage('failed'));
     expect(ssoMessage(undefined)).toBe('');
     expect(ssoMessage('two_factor')).toBe('');
+    expect(ssoMessage('two_factor_passkey')).toBe('');
     expect(ssoMessage('__proto__')).toBe(ssoMessage('failed'));
     expect(ssoMessage('constructor')).toBe(ssoMessage('failed'));
     expect(ssoMessage('toString')).toBe(ssoMessage('failed'));
