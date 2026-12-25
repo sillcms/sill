@@ -172,7 +172,11 @@ func recordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Langua
 		if err != nil {
 			return err
 		}
-		if err := queueMoves(b, patterns, moves); err != nil {
+		rules, err := lockExactRulesTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := queueMoves(b, rules, patterns, moves); err != nil {
 			return err
 		}
 	}
@@ -307,16 +311,18 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 	return moves, nil
 }
 
-func queueMoves(b *pgx.Batch, patterns *Table, moves []addressMove) error {
+func queueMoves(b *pgx.Batch, rules exactRules, patterns *Table, moves []addressMove) error {
 	tos := map[string]bool{}
-	served := []string{}
+	served := []uuid.UUID{}
 	for _, m := range moves {
 		if !tos[m.to] {
 			tos[m.to] = true
-			served = append(served, m.to)
+			for _, r := range rules.at(m.to) {
+				served = append(served, r.id)
+			}
 		}
 	}
-	b.Queue(`DELETE FROM redirects WHERE source_path = ANY($1)`, served)
+	b.Queue(`DELETE FROM redirects WHERE id = ANY($1)`, served)
 	for _, m := range moves {
 		if m.from == m.to || tos[m.from] {
 			continue
@@ -324,6 +330,9 @@ func queueMoves(b *pgx.Batch, patterns *Table, moves []addressMove) error {
 		b.Queue(`UPDATE redirects SET target = $2, updated_at = now() WHERE target = $1 AND source_path <> $2`, m.from, m.to)
 		// As in RecordTermMoveTx, a row owned by something else at the old
 		// address, or a pattern covering it, already decided what it serves.
+		if slices.ContainsFunc(rules.at(m.from), func(r exactRule) bool { return r.source != m.from }) {
+			continue
+		}
 		_, _, shadowed := patterns.Lookup(m.from)
 		id, err := db.NewID()
 		if err != nil {

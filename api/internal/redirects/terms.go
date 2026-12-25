@@ -2,7 +2,6 @@ package redirects
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/google/uuid"
@@ -81,14 +80,18 @@ func RecordTermMoveTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, to
 	if from == to {
 		return false, nil
 	}
+	rules, err := lockExactRulesTx(ctx, tx)
+	if err != nil {
+		return false, err
+	}
 	patterns, err := patternTableTx(ctx, tx)
 	if err != nil {
 		return false, err
 	}
-	if err := freeTermAddressTx(ctx, tx, patterns, termID, to, manageRedirects); err != nil {
+	if err := freeTermAddressTx(ctx, tx, rules, patterns, termID, to, manageRedirects); err != nil {
 		return false, err
 	}
-	return redirectTermAddressTx(ctx, tx, patterns, termID, from, to, manageRedirects)
+	return redirectTermAddressTx(ctx, tx, rules, patterns, termID, from, to, manageRedirects)
 }
 
 // RecordTermArrivalTx frees the archive address `to` for termID, which comes
@@ -97,6 +100,10 @@ func RecordTermMoveTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, to
 // each later page termID's earlier moves left a redirect at, and removes those
 // redirects.
 func RecordTermArrivalTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, to string, manageRedirects bool) error {
+	rules, err := lockExactRulesTx(ctx, tx)
+	if err != nil {
+		return err
+	}
 	patterns, err := patternTableTx(ctx, tx)
 	if err != nil {
 		return err
@@ -111,7 +118,7 @@ func RecordTermArrivalTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, to st
 		return err
 	}
 	for _, address := range append([]string{to}, pages...) {
-		if err := freeTermAddressTx(ctx, tx, patterns, termID, address, manageRedirects); err != nil {
+		if err := freeTermAddressTx(ctx, tx, rules, patterns, termID, address, manageRedirects); err != nil {
 			return err
 		}
 	}
@@ -121,25 +128,13 @@ func RecordTermArrivalTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, to st
 // freeTermAddressTx removes the redirect at `to`, which would hide the archive
 // termID is about to have there, or returns a ValidationError when the caller
 // may not remove it.
-func freeTermAddressTx(ctx context.Context, tx pgx.Tx, patterns *Table, termID uuid.UUID, to string, manageRedirects bool) error {
+func freeTermAddressTx(ctx context.Context, tx pgx.Tx, rules exactRules, patterns *Table, termID uuid.UUID, to string, manageRedirects bool) error {
 	// The front door serves a matching pattern before the archive, so the move
 	// would leave the archive unreachable.
 	if _, _, shadowed := patterns.Lookup(to); shadowed {
 		return ValidationError{Msg: "a redirect pattern covers this address; change the pattern first", Field: "slug"}
 	}
-	var owner *uuid.UUID
-	err := tx.QueryRow(ctx, `SELECT term_id FROM redirects WHERE source_path = $1 FOR UPDATE`, to).Scan(&owner)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !manageRedirects && (owner == nil || *owner != termID) {
-		return ValidationError{Msg: "a managed redirect uses this address; ask an editor to remove it first", Field: "slug"}
-	}
-	_, err = tx.Exec(ctx, `DELETE FROM redirects WHERE source_path = $1`, to)
-	return err
+	return freeAddressTx(ctx, tx, rules.at(to), termID, manageRedirects)
 }
 
 // RecordTermDeleteTx records a permanent redirect from the archive address of
@@ -271,7 +266,7 @@ func RecordTermDeleteTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, 
 
 // redirectTermAddressTx points redirects aimed at from to `to` instead and
 // records one from `from`, owned by termID.
-func redirectTermAddressTx(ctx context.Context, tx pgx.Tx, patterns *Table, termID uuid.UUID, from, to string, manageRedirects bool) (bool, error) {
+func redirectTermAddressTx(ctx context.Context, tx pgx.Tx, rules exactRules, patterns *Table, termID uuid.UUID, from, to string, manageRedirects bool) (bool, error) {
 	if _, err := tx.Exec(ctx, `UPDATE redirects SET target = $2, updated_at = now()
 		WHERE target = $1 AND ($4 OR term_id = $3)`, from, to, termID, manageRedirects); err != nil {
 		return false, err
@@ -279,21 +274,11 @@ func redirectTermAddressTx(ctx context.Context, tx pgx.Tx, patterns *Table, term
 	// A row owned by anything else at the old address, or a pattern matching it
 	// with no exact row there, shadowed the archive: the term never served that
 	// address, so the rule stays in charge. A new exact row would override the pattern.
-	_, _, shadowed := patterns.Lookup(from)
-	id, err := db.NewID()
-	if err != nil {
-		return false, err
+	held := rules.at(from)
+	if _, _, shadowed := patterns.Lookup(from); shadowed && len(held) == 0 {
+		return false, nil
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status, term_id)
-		SELECT $2::uuid, $1, $3, 301, $4::uuid
-		WHERE EXISTS (SELECT 1 FROM redirects WHERE source_path = $1) OR NOT $5::boolean
-		ON CONFLICT (source_path) DO UPDATE SET target = EXCLUDED.target, status = EXCLUDED.status, updated_at = now()
-		WHERE redirects.term_id = EXCLUDED.term_id`,
-		from, id, to, termID, shadowed)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
+	return redirectAddressTx(ctx, tx, held, addressMove{from: from, to: to, termID: &termID})
 }
 
 // patternTableTx loads the pattern redirects into the table the front door

@@ -374,8 +374,8 @@ func (s *Store) CreateExactTx(ctx context.Context, tx pgx.Tx, in Input) (Redirec
 // sameSource reports whether two sources differ at most in how their characters
 // are encoded, so that they match the same paths.
 func sameSource(a, b string) bool {
-	a, _ = encodePath(a)
-	b, _ = encodePath(b)
+	a = encodePath(a)
+	b = encodePath(b)
 	return a == b
 }
 
@@ -386,7 +386,7 @@ func sourceTaken(list []Redirect, id uuid.UUID, source string) bool {
 }
 
 func patternCovers(list []Redirect, path string) bool {
-	path, _ = encodePath(path)
+	path = encodePath(path)
 	for _, r := range list {
 		p, ok := parseSource(r.SourcePath)
 		if !ok || !p.isPattern() {
@@ -515,7 +515,8 @@ func EntryPathReservedForModel(e EntryRef, langs []Language, m *model.Model) boo
 // It only changes redirects earlier moves of the same entry created, unless
 // manageRedirects is set; a redirect anyone else owns at the new path fails the
 // move with a ValidationError. The redirect stays under the URL prefix of the
-// entry's language while that language is switched off. A move into another
+// entry's language while that language is switched off. A redirect counts in any
+// spelling of its source, such as "/%61bout/" for "/about/". A move into another
 // language that is switched off records none and leaves those that lead to the
 // old address as they are: visitors can't open the new one.
 func RecordEntryMoveTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, before, after EntryRef, manageRedirects bool) error {
@@ -553,19 +554,13 @@ func RecordEntryMoveForModelTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID
 			from = ""
 		}
 	}
-	var owner *uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT entry_id FROM redirects WHERE source_path = $1 FOR UPDATE`, to).Scan(&owner)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
+	rules, err := lockExactRulesTx(ctx, tx)
+	if err != nil {
 		return err
-	case !manageRedirects && (owner == nil || *owner != entryID):
-		return ValidationError{Msg: "a managed redirect uses this address; ask an editor to remove it first", Field: "slug"}
-	default:
-		// The page now lives at `to`: a redirect away from it would loop (a -> b, then b -> a).
-		if _, err := tx.Exec(ctx, `DELETE FROM redirects WHERE source_path = $1`, to); err != nil {
-			return err
-		}
+	}
+	// The page now lives at `to`: a redirect away from it would loop (a -> b, then b -> a).
+	if err := freeAddressTx(ctx, tx, rules.at(to), entryID, manageRedirects); err != nil {
+		return err
 	}
 	if before.Lang != after.Lang {
 		active, err := ActiveLanguages(ctx, tx)
@@ -586,15 +581,7 @@ func RecordEntryMoveForModelTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID
 	}
 	// A row owned by anything else at the old path shadowed the entry, so the
 	// entry never served that path and the row is left alone.
-	id, err := db.NewID()
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status, entry_id)
-		VALUES ($1, $2, $3, 301, $4)
-		ON CONFLICT (source_path) DO UPDATE SET target = EXCLUDED.target, status = EXCLUDED.status, updated_at = now()
-		WHERE redirects.entry_id = EXCLUDED.entry_id`,
-		id, from, to, entryID)
+	_, err = redirectAddressTx(ctx, tx, rules.at(from), addressMove{from: from, to: to, entryID: &entryID})
 	return err
 }
 
@@ -665,6 +652,9 @@ func (in Input) validate() error {
 	if !ok || strings.HasSuffix(in.SourcePath, "!") {
 		return ValidationError{Msg: "source_path must be a site path; a pattern uses :name segments and may end in /*", Field: "source_path"}
 	}
+	if EscapedTwice(PagePath(in.SourcePath)) {
+		return ValidationError{Msg: "source_path must not be escaped twice, as /%2561bout/ is; the site has no page there", Field: "source_path"}
+	}
 	if !validInputTarget(p, in.Target) {
 		return ValidationError{Msg: "target must be a site path or an absolute http(s) URL", Field: "target"}
 	}
@@ -700,7 +690,7 @@ func targetMatchedBySource(p sourcePattern, target string) bool {
 // only the path.
 func TargetMatchesPath(target, path string) bool {
 	targetPath, local := localTargetPath(target)
-	path, _ = encodePath(path)
+	path = encodePath(path)
 	paths := lookupPaths(targetPath)
 	return local && slices.Contains(paths[:], path)
 }

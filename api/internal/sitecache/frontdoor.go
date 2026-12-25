@@ -621,14 +621,17 @@ func (d *frontDoor) staticOff(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNotFound)
 }
 
-// pagePath returns the path the door answers a request for path at. A static
-// build answers the path as it was sent.
-func (d *frontDoor) pagePath(c fiber.Ctx, path string) string {
+// pagePath returns the path the door answers a request for path at, and false
+// when no page can have it. A static build answers the path as it was sent.
+func (d *frontDoor) pagePath(c fiber.Ctx, path string) (string, bool) {
 	page := redirects.PagePath(path)
-	if page == path || d.servesStatic(c) {
-		return path
+	if redirects.EscapedTwice(page) {
+		return "", false
 	}
-	return page
+	if page == path || d.servesStatic(c) {
+		return path, true
+	}
+	return page, true
 }
 
 // sentPath is a request's path before usePagePath changes it: raw as the
@@ -637,10 +640,16 @@ type sentPath struct{ raw, routed string }
 
 // usePagePath gives every spelling of a page's address the page's own path. It
 // runs before the routes and markPreview, so a spelling cannot reach the
-// renderer past the handler that owns its path, such as the preview handler.
+// renderer past the handler that owns its path, such as the preview handler. A
+// path that is escaped twice gets its 404 here, before the request log.
 func (d *frontDoor) usePagePath(c fiber.Ctx) error {
 	routed := c.Path()
-	if page := d.pagePath(c, routed); page != routed {
+	page, ok := d.pagePath(c, routed)
+	if !ok {
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
+	}
+	if page != routed {
 		c.Locals(sentPath{}, sentPath{raw: string(c.Request().URI().PathOriginal()), routed: routed})
 		c.Path(page)
 	}
