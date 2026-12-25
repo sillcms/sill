@@ -321,3 +321,22 @@ func TestWebhooksScopeAloneStillManagesEndpoints(t *testing.T) {
 		t.Errorf("moved with nothing queued = %+v", moved.Data)
 	}
 }
+
+func TestWebhookTestsThatWaitAreLimitedAndHoldNoAddress(t *testing.T) {
+	app, pool := newApp(t)
+	manager := webhookTokens(t, pool)("administrator", "webhooks:manage")
+	created, _ := webhookRequest(t, app, http.MethodPost, "", manager, `{"url":"https://hooks.example.test/in","events":["entry.published"]}`, http.StatusCreated)
+	path := "/" + created.Data.ID
+	for range 5 {
+		if status, raw := request(t, app, http.MethodPost, "/api/v1/admin/webhooks"+path+"/test", manager, ""); status != http.StatusAccepted {
+			t.Fatalf("test = %d %s, want 202", status, raw)
+		}
+	}
+	if _, raw := webhookRequest(t, app, http.MethodPost, path+"/test", manager, "", http.StatusConflict); !strings.Contains(raw, "5 test events are already waiting") || !strings.Contains(raw, `"code":"conflict"`) {
+		t.Errorf("sixth test = %s, want a conflict with the reason", raw)
+	}
+	moved, _ := webhookRequest(t, app, http.MethodPut, path, manager, `{"url":"https://elsewhere.example.test/in","events":["entry.published"]}`, http.StatusOK)
+	if moved.Data.URL != "https://elsewhere.example.test/in" {
+		t.Errorf("moved with only tests waiting = %+v", moved.Data)
+	}
+}
