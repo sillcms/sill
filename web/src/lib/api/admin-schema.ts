@@ -2348,7 +2348,7 @@ export interface paths {
         };
         /**
          * Email settings
-         * @description The sender, the DKIM selector, how the server sends mail and the last domain check. The mail server's host, user and password are operator configuration and never appear here. Needs settings:manage (administrators).
+         * @description The sender, the DKIM selector, how the server sends mail, the last domain check and whether the mail server refuses the sender. The mail server's host, user and password are operator configuration and never appear here. Needs settings:manage (administrators).
          */
         get: operations["getEmailSettings"];
         /**
@@ -2458,7 +2458,7 @@ export interface paths {
         put?: never;
         /**
          * Send yourself a test mail
-         * @description Sends one of the previews to the caller's own address and waits for the mail server's answer. Five tests per user in ten minutes. 503 when the server sends no mail. Needs settings:manage (administrators).
+         * @description Sends one of the previews to the caller's own address, only ever from the saved sender, and waits for the mail server's answer. Five tests per user in ten minutes. 503 when the server sends no mail. Needs settings:manage (administrators).
          */
         post: operations["sendTestEmail"];
         delete?: never;
@@ -5009,6 +5009,17 @@ export interface components {
             default_address: string;
             /** @description The last check of the current domain and selector; null before one */
             domain_check: components["schemas"]["EmailDomainCheck"] | null;
+            /** @description The mail server's last refusal of sender_address. Null when it has taken a mail from that address since, when another address was saved, and when the server sends no mail */
+            sender_refusal: components["schemas"]["EmailSenderRefusal"] | null;
+        };
+        EmailSenderRefusal: {
+            /**
+             * Format: date-time
+             * @description When a mail was last refused because of its sender. Sill sent that mail again with MAIL_FROM
+             */
+            refused_at: string;
+            /** @description SMTP reply code of the refusal, such as 553 */
+            code: number;
         };
         EmailDomainCheck: {
             domain: string;

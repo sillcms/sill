@@ -2,13 +2,15 @@
 // mail: the sender, which notifications send mail, and the last check of the
 // sender's domain. How mail is delivered (host, user, password) is server
 // configuration and never reaches this package. A Store is also the mailer of
-// every mail worker: it puts the saved sender on a message and passes it on.
+// every mail worker: it puts the saved sender on a message and passes it on, and
+// when the mail server refuses that sender it sends the mail with MAIL_FROM.
 package emailsettings
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	netmail "net/mail"
 	"regexp"
@@ -44,7 +46,7 @@ type Mailer interface {
 type Config struct {
 	// Driver is MAIL_DRIVER: smtp, log, or empty when the server sends no mail.
 	Driver string
-	// From is MAIL_FROM, the sender while none is saved.
+	// From is MAIL_FROM, the sender while none is saved or the saved one is refused.
 	From     string
 	AdminURL string
 }
@@ -80,13 +82,30 @@ type Settings struct {
 
 // Overview is the settings with what they rest on. Driver is nil when the
 // server sends no mail. DomainCheck is nil until the current domain and
-// selector have been checked.
+// selector have been checked. SenderRefusal is nil unless the mail server's last
+// answer about the saved address was a refusal.
 type Overview struct {
 	Settings
-	Driver         *string      `json:"driver"`
-	DefaultName    string       `json:"default_name"`
-	DefaultAddress string       `json:"default_address"`
-	DomainCheck    *DomainCheck `json:"domain_check"`
+	Driver         *string        `json:"driver"`
+	DefaultName    string         `json:"default_name"`
+	DefaultAddress string         `json:"default_address"`
+	DomainCheck    *DomainCheck   `json:"domain_check"`
+	SenderRefusal  *SenderRefusal `json:"sender_refusal"`
+}
+
+// SenderRefusal is when the mail server last refused the saved sender address
+// for a mail, and its SMTP reply code. Sill sent that mail again with MAIL_FROM.
+type SenderRefusal struct {
+	RefusedAt time.Time `json:"refused_at"`
+	Code      int       `json:"code"`
+}
+
+// row is what the database holds, but for the switches.
+type row struct {
+	Settings
+	check       *DomainCheck
+	refusedAt   *time.Time
+	refusedCode *int
 }
 
 const (
@@ -148,34 +167,46 @@ func (s *Store) sender(in Settings) netmail.Address {
 	return from
 }
 
-func (s *Store) load(ctx context.Context) (Settings, *DomainCheck, error) {
-	var in Settings
-	var check *DomainCheck
-	err := s.pool.QueryRow(ctx, `SELECT sender_name, sender_address, reply_to, dkim_selector, domain_check FROM email_settings`).
-		Scan(&in.SenderName, &in.SenderAddress, &in.ReplyTo, &in.DKIMSelector, &check)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return Settings{}, nil, fmt.Errorf("load email settings: %w", err)
-	}
-	return in, check, nil
+// ownAddress reports whether in names another address than MAIL_FROM.
+func (s *Store) ownAddress(in Settings) bool {
+	return in.SenderAddress != "" && !strings.EqualFold(in.SenderAddress, s.fallback.Address)
 }
 
-func (s *Store) overview(in Settings, check *DomainCheck) Overview {
-	o := Overview{Settings: in, DefaultName: s.fallback.Name, DefaultAddress: s.fallback.Address}
+const rowColumns = `sender_name, sender_address, reply_to, dkim_selector, domain_check, sender_refused_at, sender_refused_code`
+
+func (r *row) scan(from pgx.Row) error {
+	return from.Scan(&r.SenderName, &r.SenderAddress, &r.ReplyTo, &r.DKIMSelector, &r.check, &r.refusedAt, &r.refusedCode)
+}
+
+func (s *Store) load(ctx context.Context) (row, error) {
+	var r row
+	err := r.scan(s.pool.QueryRow(ctx, `SELECT `+rowColumns+` FROM email_settings`))
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return row{}, fmt.Errorf("load email settings: %w", err)
+	}
+	return r, nil
+}
+
+func (s *Store) overview(r row) Overview {
+	o := Overview{Settings: r.Settings, DefaultName: s.fallback.Name, DefaultAddress: s.fallback.Address}
 	if s.cfg.Driver != "" {
 		o.Driver = &s.cfg.Driver
 	}
-	if check != nil && check.Domain == s.domain(in) && check.Selector == in.DKIMSelector {
-		o.DomainCheck = check
+	if r.check != nil && r.check.Domain == s.domain(r.Settings) && r.check.Selector == r.DKIMSelector {
+		o.DomainCheck = r.check
+	}
+	if r.refusedAt != nil && r.refusedCode != nil && o.Driver != nil && s.ownAddress(r.Settings) {
+		o.SenderRefusal = &SenderRefusal{RefusedAt: *r.refusedAt, Code: *r.refusedCode}
 	}
 	return o
 }
 
 func (s *Store) Get(ctx context.Context) (Overview, error) {
-	in, check, err := s.load(ctx)
+	r, err := s.load(ctx)
 	if err != nil {
 		return Overview{}, err
 	}
-	return s.overview(in, check), nil
+	return s.overview(r), nil
 }
 
 // Put replaces the settings. It returns a ValidationError for a value that
@@ -185,8 +216,7 @@ func (s *Store) Put(ctx context.Context, in Settings) (Overview, error) {
 		return Overview{}, err
 	}
 	in.SenderName = strings.TrimSpace(in.SenderName)
-	// SMTP allows 998 bytes on a line, and the From header is not folded.
-	if from := s.sender(in); len("From: "+from.String()) > 998 {
+	if !email.FromLineFits(s.sender(in)) {
 		if in.SenderName != "" {
 			return Overview{}, ValidationError{Msg: "sender_name is too long once encoded for mail; use a shorter name", Field: "sender_name"}
 		}
@@ -194,29 +224,61 @@ func (s *Store) Put(ctx context.Context, in Settings) (Overview, error) {
 			return Overview{}, ValidationError{Msg: "sender_address is too long beside the name in MAIL_FROM; use a shorter address or save a sender_name", Field: "sender_address"}
 		}
 	}
-	var check *DomainCheck
-	if err := s.pool.QueryRow(ctx, `
+	var saved row
+	if err := saved.scan(s.pool.QueryRow(ctx, `
 		INSERT INTO email_settings (id, sender_name, sender_address, reply_to, dkim_selector)
 		VALUES (true, $1, $2, $3, $4)
 		ON CONFLICT (id) DO UPDATE SET sender_name = EXCLUDED.sender_name, sender_address = EXCLUDED.sender_address,
-			reply_to = EXCLUDED.reply_to, dkim_selector = EXCLUDED.dkim_selector, updated_at = now()
-		RETURNING domain_check`, in.SenderName, in.SenderAddress, in.ReplyTo, in.DKIMSelector).Scan(&check); err != nil {
+			reply_to = EXCLUDED.reply_to, dkim_selector = EXCLUDED.dkim_selector, updated_at = now(),
+			sender_refused_at = CASE WHEN email_settings.sender_address = EXCLUDED.sender_address THEN email_settings.sender_refused_at END,
+			sender_refused_code = CASE WHEN email_settings.sender_address = EXCLUDED.sender_address THEN email_settings.sender_refused_code END
+		RETURNING `+rowColumns, in.SenderName, in.SenderAddress, in.ReplyTo, in.DKIMSelector)); err != nil {
 		return Overview{}, fmt.Errorf("save email settings: %w", err)
 	}
-	return s.overview(in, check), nil
+	return s.overview(saved), nil
 }
 
-// Send delivers m from the saved sender. It returns
-// auth.ErrEmailDeliveryUnavailable when the server sends no mail.
+// Send delivers m from the saved sender, and once more from MAIL_FROM when the
+// mail server refuses that sender. It returns auth.ErrEmailDeliveryUnavailable
+// when the server sends no mail.
 func (s *Store) Send(ctx context.Context, m email.Message) error {
 	if s.mailer == nil {
 		return auth.ErrEmailDeliveryUnavailable
 	}
-	in, _, err := s.load(ctx)
+	r, err := s.load(ctx)
 	if err != nil {
 		return err
 	}
-	return s.mailer.Send(ctx, s.address(in, m))
+	m = s.address(r.Settings, m)
+	err = s.mailer.Send(ctx, m)
+	if err == nil {
+		s.senderAccepted(ctx, r)
+		return nil
+	}
+	refusal, ok := errors.AsType[*email.Refusal](err)
+	if !ok || !refusal.Sender || !s.ownAddress(r.Settings) {
+		return err
+	}
+	// The mail matters more than the note about it, so a note that cannot be
+	// saved is only logged, here and in senderAccepted.
+	if _, err := s.pool.Exec(ctx, `UPDATE email_settings SET sender_refused_at = now(), sender_refused_code = $2
+		WHERE sender_address = $1`, r.SenderAddress, refusal.Code); err != nil {
+		slog.WarnContext(ctx, "sender refusal not saved", "event", "email.sender_refusal_not_saved", "err", err)
+	}
+	m.From = s.fallback.String()
+	return s.mailer.Send(ctx, m)
+}
+
+// senderAccepted ends the refusal in r after the mail server took a mail from its
+// sender. A refusal that came after r was read stays.
+func (s *Store) senderAccepted(ctx context.Context, r row) {
+	if r.refusedAt == nil {
+		return
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE email_settings SET sender_refused_at = NULL, sender_refused_code = NULL
+		WHERE sender_address = $1 AND sender_refused_at <= $2`, r.SenderAddress, *r.refusedAt); err != nil {
+		slog.WarnContext(ctx, "sender refusal not cleared", "event", "email.sender_refusal_not_cleared", "err", err)
+	}
 }
 
 func (s *Store) address(in Settings, m email.Message) email.Message {
@@ -350,8 +412,8 @@ type TestResult struct {
 	Reason string `json:"reason"`
 }
 
-// SendTest sends the preview of the mail called key to one address. A mail
-// server that refuses it is a result, not an error.
+// SendTest sends the preview of the mail called key to one address, only ever
+// from the saved sender. A mail server that refuses it is a result, not an error.
 func (s *Store) SendTest(ctx context.Context, key, to string) (TestResult, error) {
 	if s.mailer == nil {
 		return TestResult{}, auth.ErrEmailDeliveryUnavailable
@@ -361,17 +423,18 @@ func (s *Store) SendTest(ctx context.Context, key, to string) (TestResult, error
 	if i < 0 {
 		return TestResult{}, ValidationError{Msg: "key must name one of the mails in the previews", Field: "key"}
 	}
-	in, _, err := s.load(ctx)
+	r, err := s.load(ctx)
 	if err != nil {
 		return TestResult{}, err
 	}
-	m := s.address(in, all[i].sample)
+	m := s.address(r.Settings, all[i].sample)
 	m.To, m.Subject = to, "[Test] "+m.Subject
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
 	if err := s.mailer.Send(ctx, m); err != nil {
 		return TestResult{To: to, Reason: email.Reason(err.Error())}, nil
 	}
+	s.senderAccepted(ctx, r)
 	return TestResult{Sent: true, To: to}, nil
 }
 

@@ -64,11 +64,11 @@ func (s *Store) domain(in Settings) string {
 // stores the result. It asks DNS for TXT records only; a CNAME on the way is
 // followed by the DNS server that answers.
 func (s *Store) CheckDomain(ctx context.Context) (DomainCheck, error) {
-	in, _, err := s.load(ctx)
+	in, err := s.load(ctx)
 	if err != nil {
 		return DomainCheck{}, err
 	}
-	domain := s.domain(in)
+	domain := s.domain(in.Settings)
 	if !domainRe.MatchString(domain) {
 		return DomainCheck{}, ValidationError{Msg: "save a sender address on a public domain first", Field: "sender_address"}
 	}

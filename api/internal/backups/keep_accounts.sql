@@ -1,7 +1,8 @@
 -- A restore from the admin changes nobody's way to sign in and gives nobody more
 -- access than they had just before it. This part runs before pg_restore and
--- copies every table that signing in reads, the approval rule and the webhooks
--- with their delivery log.
+-- copies every table that signing in reads, the approval rule, the webhooks with
+-- their delivery log and the email settings, whose sender gets the mail that
+-- could not be delivered.
 -- The sill command writes past the fence. With the tables locked by now, a change
 -- it makes from here on waits and then goes into the restored tables.
 -- pg_temp.keep_accounts() puts the copies in the restored tables and compares
@@ -12,7 +13,7 @@ DECLARE
 	name text;
 BEGIN
 	FOREACH name IN ARRAY ARRAY['users', 'user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities',
-		'two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'site_settings'] LOOP
+		'two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings', 'site_settings'] LOOP
 		EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I', name || '_before', name);
 	END LOOP;
 END $$;
@@ -93,7 +94,7 @@ BEGIN
 		EXECUTE format('DELETE FROM %I', name);
 		EXECUTE format('INSERT INTO %I SELECT b.* FROM pg_temp.%I b JOIN users u ON u.id = b.user_id', name, name || '_before');
 	END LOOP;
-	FOREACH name IN ARRAY ARRAY['two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries'] LOOP
+	FOREACH name IN ARRAY ARRAY['two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings'] LOOP
 		EXECUTE format('DELETE FROM %I', name);
 		EXECUTE format('INSERT INTO %I SELECT * FROM pg_temp.%I', name, name || '_before');
 	END LOOP;

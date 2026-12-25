@@ -21,7 +21,7 @@ Accounts come from the backup, but a restore changes nobody's way to sign in and
 - An account signs in as it did just before the restore: with the same email address, password, two-step sign-in, unused recovery codes, passkeys and single sign-on links. A password that was changed after the backup stays changed.
 - An account that was deactivated or deleted after the backup is deactivated after the restore. A deleted one also comes back without a password or any other way to sign in, and with a random id in front of its email address if another account has that address now.
 - An account keeps the lower of its two roles, and a publishing right that was withdrawn stays withdrawn.
-- The rules on the Security page (passwords, two-step sign-in, single sign-on and session length) stay as they were just before the restore. So do the setting that entries need an approved review and the list of webhooks with its delivery log. If that setting is off now but was on in the backup, an entry the backup holds as scheduled goes live at its time without a review.
+- The rules on the Security page (passwords, two-step sign-in, single sign-on and session length) stay as they were just before the restore. So do the setting that entries need an approved review, the list of webhooks with its delivery log, and the [email settings](email.md): the sender, the reply-to address and which notifications send mail. If the review setting is off now but was on in the backup, an entry the backup holds as scheduled goes live at its time without a review.
 
 All other settings and the content come from the backup, and with it who each entry belongs to: an author whose entry was given to somebody else since has it back.
 
@@ -137,6 +137,8 @@ The script cannot know what changed after the dump was taken, so it prints this 
 - **Passkeys, single sign-on links and two-step methods that were removed or replaced:** they work again. An administrator can turn off someone's two-step sign-in and send them a password reset; setting a new password removes all their passkeys and single sign-on links.
 - **Passwords that were changed:** the old ones work again. Send a password reset once email is on.
 - **Settings that limit access:** the rules on the Security page, the setting that entries need an approved review, and the list of webhooks are the ones in the dump. Set them again, and remove webhooks that you had removed. If the API now runs with another `SESSION_ENCRYPTION_KEY`, [change the signing secret](webhooks.md#change-the-signing-secret) of every webhook.
+
+The script doesn't print one more thing to check before you turn email on: the sender, the reply-to address and the switches under **Integrations > Email** are the ones in the dump too. Mail that can't be delivered comes back to the sender address, with the links in it, so make sure that it is still [a mailbox that only administrators read](email.md#use-an-administrators-mailbox).
 
 ## Move content with an export bundle
 

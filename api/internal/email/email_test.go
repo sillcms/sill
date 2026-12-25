@@ -177,6 +177,7 @@ func TestReasonKeepsAddressesOut(t *testing.T) {
 	for _, tc := range []struct{ err, want string }{
 		{"smtp rcpt: 550 5.1.1 <ana@example.test>: Recipient address rejected", "The mail server refused the recipient (550)"},
 		{"smtp mail from: 553 5.7.1 <news@example.test>: Sender address rejected", "The mail server refused the sender address (553)"},
+		{"smtp mail: 530 5.7.0", "The mail server refused the message (530)"},
 		{"smtp auth: 535 5.7.8 Error: authentication failed for user hunter2", "The mail server refused the sign-in (535)"},
 		{"smtp dial: dial tcp: lookup mail.internal.example on 10.0.0.2:53: no such host", "Could not connect to the mail server"},
 		{"smtp server does not offer STARTTLS", "The mail server does not offer an encrypted connection"},
