@@ -39,6 +39,13 @@ func TestAMoveLeavesAPatternInCharge(t *testing.T) {
 // A pattern save that is still open when a language moves counts too.
 func TestALanguageMoveWaitsForAPatternSave(t *testing.T) {
 	store := NewStore(testPool(t), &testdb.Notifier{})
+	slug, id := "covered-"+token(), uuid.New()
+	// Registered first, so it runs once the open move no longer holds the lock.
+	t.Cleanup(func() {
+		if _, err := store.pool.Exec(context.WithoutCancel(t.Context()), `DELETE FROM redirects WHERE id = $1`, id); err != nil {
+			t.Error(err)
+		}
+	})
 	begin := func() pgx.Tx {
 		tx, err := store.pool.Begin(t.Context())
 		if err != nil {
@@ -51,7 +58,6 @@ func TestALanguageMoveWaitsForAPatternSave(t *testing.T) {
 	if _, err := move.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
-	slug, id := "covered-"+token(), uuid.New()
 	if _, err := move.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, title, status, published_at)
 		VALUES ($1, 'page', $2, 'de', $1, 'Covered', 'published', now())`, uuid.New(), slug); err != nil {
 		t.Fatal(err)
@@ -71,9 +77,6 @@ func TestALanguageMoveWaitsForAPatternSave(t *testing.T) {
 	if err := save.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = store.pool.Exec(context.WithoutCancel(t.Context()), `DELETE FROM redirects WHERE id = $1`, id)
-	})
 	if err := <-moved; err != nil {
 		t.Fatal(err)
 	}

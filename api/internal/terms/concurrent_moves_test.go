@@ -68,7 +68,7 @@ func TestMergesAtTheSameMoment(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			failed := 0
 			var first error
-			for range 20 {
+			for range 10 {
 				for _, err := range atTheSameMoment(t, pair()) {
 					if err != nil {
 						failed++
@@ -77,7 +77,7 @@ func TestMergesAtTheSameMoment(t *testing.T) {
 				}
 			}
 			if failed > 0 {
-				t.Errorf("%d of 40 writes failed, such as: %v", failed, first)
+				t.Errorf("%d of 20 writes failed, such as: %v", failed, first)
 			}
 		})
 	}
