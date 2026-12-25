@@ -22,6 +22,9 @@ type Mailer interface {
 // MailArgs sends one queued email_outbox row.
 type MailArgs struct {
 	OutboxID uuid.UUID `json:"outbox_id"`
+	// IgnorePreferences sends the email also when the user has turned email off,
+	// and during their quiet hours.
+	IgnorePreferences bool `json:"ignore_preferences,omitempty"`
 }
 
 func (MailArgs) Kind() string { return "notification_mail" }
@@ -43,7 +46,8 @@ func NewMailWorker(pool *pgxpool.Pool, mailer Mailer) *MailWorker {
 
 // Work sends the email unless it was already sent or the user has since
 // turned email off. During the user's quiet hours it snoozes the job until
-// they end, which River does not count as an attempt.
+// they end, which River does not count as an attempt. IgnorePreferences
+// overrides both.
 func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	var (
 		status, to, subject, body string
@@ -66,10 +70,10 @@ func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	if status != "queued" {
 		return nil
 	}
-	if !enabled {
+	if !enabled && !job.Args.IgnorePreferences {
 		return w.finish(ctx, job.Args.OutboxID, "cancelled", "")
 	}
-	if start != nil && end != nil {
+	if start != nil && end != nil && !job.Args.IgnorePreferences {
 		loc, err := time.LoadLocation(tz)
 		if err != nil {
 			loc = time.UTC

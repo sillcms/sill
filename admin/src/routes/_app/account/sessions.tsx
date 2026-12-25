@@ -21,6 +21,22 @@ function browserLine(device: string) {
   return device.includes(' on ');
 }
 
+const SIGNED_IN_WITH = {
+  password: 'a password',
+  totp: 'an authenticator code',
+  recovery_code: 'a recovery code',
+  passkey: 'a passkey',
+  oidc: 'single sign-on',
+} as const satisfies Record<NonNullable<AdminSession['method']>, string>;
+
+function sessionDetails(session: AdminSession): string {
+  return [
+    !browserLine(session.device) && (session.user_agent || 'Not a browser'),
+    session.method ? `Signed in with ${SIGNED_IN_WITH[session.method]}` : browserLine(session.device) && 'Browser session',
+    session.keep_signed_in && 'Kept signed in',
+  ].filter(Boolean).join(' · ');
+}
+
 function SessionsPage() {
   const { data: profile } = useSuspenseQuery(sessionQuery);
   const queryClient = useQueryClient();
@@ -57,7 +73,7 @@ function SessionsPage() {
                   {/phone|mobile|iphone|android|ios/i.test(session.device) ? <Smartphone size={18} aria-hidden /> : browserLine(session.device) ? <Monitor size={18} aria-hidden /> : <Terminal size={18} aria-hidden />}
                   <div>
                     <strong title={session.user_agent || undefined}>{session.device}</strong>
-                    <small>{browserLine(session.device) ? 'Browser session' : session.user_agent || 'Not a browser'}</small>
+                    <small>{sessionDetails(session)}</small>
                   </div>
                 </div>
                 <span className="security-meta">{session.ip_address || 'Not recorded'}</span>

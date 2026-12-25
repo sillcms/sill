@@ -271,7 +271,7 @@ func TestMarkdownExportsAreLimitedPerUser(t *testing.T) {
 	}
 }
 
-func TestMarkdownZipExportIsOneAtATimePerUser(t *testing.T) {
+func TestMarkdownWorkIsOneAtATimePerUser(t *testing.T) {
 	app, pool := newApp(t)
 	author, other := opsUser(t, pool, "author"), opsUser(t, pool, "author")
 	id := opsEntry(t, app, author, "one", nil)
@@ -335,6 +335,20 @@ func TestMarkdownZipExportIsOneAtATimePerUser(t *testing.T) {
 		}
 	}
 
+	// An import of the same user has a place of its own, so it starts.
+	upload := func(token string) (int, string, error) {
+		req := importRequest(t, "file", "---\ntitle: a\n---\nb\n")
+		req.URL.Scheme, req.URL.Host, req.RequestURI = "http", ln.Addr().String(), ""
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, err := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(raw), err
+	}
+
 	// The first download is cancelled while its zip is being built.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancelled := make(chan struct{})
@@ -349,18 +363,50 @@ func TestMarkdownZipExportIsOneAtATimePerUser(t *testing.T) {
 		t.Errorf("a second export = %d %.200s %v, want 409", status, raw, err)
 	}
 
+	single, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+ln.Addr().String()+"/api/v1/admin/entries/"+id.String()+"/export", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	single.Header.Set("Authorization", "Bearer "+author.token)
+	resp, err := http.DefaultClient.Do(single)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("a download of one entry while a zip is built = %d, want 409", resp.StatusCode)
+	}
+
+	imported := make(chan int, 1)
+	go func() {
+		status, _, _ := upload(author.token)
+		imported <- status
+	}()
+	waiting(2) // the import waits for the same lock
+	status, raw, err = upload(author.token)
+	if err != nil || status != http.StatusConflict || !strings.Contains(raw, "another import of yours is still running") {
+		t.Errorf("a second import = %d %.200s %v, want 409", status, raw, err)
+	}
+
 	others := make(chan int, 1)
 	go func() {
 		status, _, _ := export(t.Context(), other.token)
 		others <- status
 	}()
-	waiting(2) // another user's export starts
+	waiting(3) // another user's export starts
 
 	cancel()
 	<-cancelled
 	release()
 	if status := <-others; status != http.StatusOK {
 		t.Errorf("another user = %d, want 200", status)
+	}
+	if status := <-imported; status != http.StatusCreated {
+		t.Errorf("the first import = %d, want 201", status)
+	}
+	// The next file of the same user imports once the first is done.
+	if status, raw, err := upload(author.token); err != nil || status != http.StatusCreated {
+		t.Errorf("the next import = %d %.200s %v, want 201", status, raw, err)
 	}
 	// The cancelled export frees its place when its work ends.
 	for start := time.Now(); ; time.Sleep(10 * time.Millisecond) {

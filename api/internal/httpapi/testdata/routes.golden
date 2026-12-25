@@ -23,6 +23,7 @@ GET /api/public/v1/globals/:lang 1
 GET /api/public/v1/openapi.json 1
 GET /api/public/v1 1
 GET /api/v1/admin/password-reset/requirements 1
+GET /api/v1/admin/session/options 1
 GET /api/v1/admin/security/two-factor 1
 GET /api/v1/admin/security/passkeys 1
 GET /api/v1/admin/session/oidc 1
@@ -34,6 +35,8 @@ GET /api/v1/admin 3
 GET /api/v1/admin/session 1
 GET /api/v1/admin/sessions 2
 GET /api/v1/admin/login-history 2
+GET /api/v1/admin/login-history/export 2
+GET /api/v1/admin/login-history/alerts 2
 GET /api/v1/admin/security/session-policy 2
 GET /api/v1/admin/security/two-factor-policy 2
 GET /api/v1/admin/security/password-policy 1
@@ -112,7 +115,7 @@ GET /api/v1/admin/entries/:id/translations 2
 GET /api/v1/admin/entries/:id/releases 2
 GET /api/v1/admin/entries/:id/links 2
 GET /api/v1/admin/entries/:id/references 2
-GET /api/v1/admin/entries/:id/export 3
+GET /api/v1/admin/entries/:id/export 4
 GET /api/v1/admin/releases 2
 GET /api/v1/admin/releases/:id 2
 GET /api/v1/admin/releases/:id/entries/:entryId/compare 2
@@ -180,6 +183,7 @@ POST /api/v1/admin/session/passkey/finish 1
 POST /api/v1/admin/security/passkeys/register/begin 1
 POST /api/v1/admin/security/passkeys/register/finish 1
 POST /api/v1/admin 3
+POST /api/v1/admin/login-history/alerts/:id/dismiss 1
 POST /api/v1/admin/password-check 2
 POST /api/v1/admin/users/:id/impersonate 2
 POST /api/v1/admin/session/email-change 1
@@ -230,8 +234,8 @@ POST /api/v1/admin/webhooks/:id/rotate-secret 3
 POST /api/v1/admin/webhooks/:id/test 2
 POST /api/v1/admin/entries 4
 POST /api/v1/admin/entries/bulk 2
-POST /api/v1/admin/entries/export 3
-POST /api/v1/admin/entries/import 4
+POST /api/v1/admin/entries/export 4
+POST /api/v1/admin/entries/import 5
 POST /api/v1/admin/entries/:id/duplicate 3
 POST /api/v1/admin/entries/:id/status 2
 POST /api/v1/admin/releases 3

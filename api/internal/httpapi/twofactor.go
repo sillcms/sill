@@ -25,11 +25,11 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		return sendData(c, fiber.StatusOK, status)
 	})
 	app.Post(base, func(c fiber.Ctx) error {
-		u, cookieAuth, err := twoFactorUser(c, d)
+		u, sess, err := twoFactorUser(c, d)
 		if err != nil {
 			return err
 		}
-		if cookieAuth && c.Get(auth.CSRFHeader) == "" {
+		if sess != nil && c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
 		type enrollmentInput struct {
@@ -60,11 +60,11 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		return sendData(c, fiber.StatusOK, enrollment)
 	})
 	app.Post(base+"/verify", func(c fiber.Ctx) error {
-		u, cookieAuth, err := twoFactorUser(c, d)
+		u, sess, err := twoFactorUser(c, d)
 		if err != nil {
 			return err
 		}
-		if cookieAuth && c.Get(auth.CSRFHeader) == "" {
+		if sess != nil && c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
 		type verificationInput struct {
@@ -86,11 +86,11 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	app.Post(base+"/recovery-codes", func(c fiber.Ctx) error {
-		u, cookieAuth, err := twoFactorUser(c, d)
+		u, sess, err := twoFactorUser(c, d)
 		if err != nil {
 			return err
 		}
-		if cookieAuth && c.Get(auth.CSRFHeader) == "" {
+		if sess != nil && c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
 		if err := requireTwoFactorProof(c, d, u.ID); err != nil {
@@ -103,17 +103,17 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		return sendData(c, fiber.StatusOK, fiber.Map{"recovery_codes": codes})
 	})
 	app.Delete(base, func(c fiber.Ctx) error {
-		u, cookieAuth, err := twoFactorUser(c, d)
+		u, sess, err := twoFactorUser(c, d)
 		if err != nil {
 			return err
 		}
-		if cookieAuth && c.Get(auth.CSRFHeader) == "" {
+		if sess != nil && c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
 		if err := requireTwoFactorProof(c, d, u.ID); err != nil {
 			return err
 		}
-		if err := d.Auth.DisableTwoFactor(c.Context(), u.ID); err != nil {
+		if err := d.Auth.DisableTwoFactor(c.Context(), u.ID, sess.ID); err != nil {
 			return err
 		}
 		return c.SendStatus(fiber.StatusNoContent)
@@ -174,36 +174,36 @@ func requireTwoFactorProof(c fiber.Ctx, d Deps, userID uuid.UUID) error {
 
 // twoFactorUser authenticates a browser session cookie, including a
 // pending-enrollment session so a role-required user can finish setup.
-func twoFactorUser(c fiber.Ctx, d Deps) (*auth.User, bool, error) {
+func twoFactorUser(c fiber.Ctx, d Deps) (*auth.User, *auth.Session, error) {
 	if c.Get(fiber.HeaderAuthorization) != "" {
-		return nil, false, fiber.NewError(fiber.StatusForbidden, "a browser session cookie is required")
+		return nil, nil, fiber.NewError(fiber.StatusForbidden, "a browser session cookie is required")
 	}
 	cookie := c.Cookies(auth.SessionCookieName)
 	if cookie == "" {
-		return nil, false, fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+		return nil, nil, fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 	}
 	u, sess, err := d.Auth.ResolveSession(c.Context(), cookie)
 	if err == nil {
 		if !typedBy(c, u, sess) {
-			return nil, false, errUserChanged
+			return nil, nil, errUserChanged
 		}
 		if sess.Impersonation != nil && !auth.SafeMethod(c.Method()) {
-			return nil, false, errViewingAs
+			return nil, nil, errViewingAs
 		}
-		return u, true, nil
+		return u, sess, nil
 	}
 	if !errors.Is(err, auth.ErrInvalidToken) {
-		return nil, false, err
+		return nil, nil, err
 	}
 	u, sess, err = d.Auth.ResolvePendingSecondFactor(c.Context(), cookie)
 	if err == nil && sess.SecondFactorState == "pending_enrollment" {
 		if !typedBy(c, u, sess) {
-			return nil, false, errUserChanged
+			return nil, nil, errUserChanged
 		}
-		return u, true, nil
+		return u, sess, nil
 	}
 	if err != nil && !errors.Is(err, auth.ErrInvalidToken) {
-		return nil, false, err
+		return nil, nil, err
 	}
-	return nil, false, fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+	return nil, nil, fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 }
