@@ -693,6 +693,10 @@ ordinary exact source wins over patterns; among patterns the one with the longes
 first parameter or `*` wins, then one without `*`, and any matching pattern wins over an exact rule
 marked `only_when_missing`. Each redirect reports `match_kind` (`exact` or `pattern`) and `params`.
 
+A source matches however its characters are encoded, so a source written `/שלום/` applies to the
+`/%D7%A9%D7%9C%D7%95%D7%9D/` that a browser asks for. When both are saved as exact sources, the one
+with the escapes wins.
+
 A redirect also reports `entry_id` when an entry's URL change created it, `created_by` and
 `created_by_name` for the user who added it (null when no user did, as for an entry move), and
 `hits_30d`, the times the front door served it in the last 30 days. Hits are counted in memory and

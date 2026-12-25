@@ -374,6 +374,7 @@ func (s *Store) CreateExactTx(ctx context.Context, tx pgx.Tx, in Input) (Redirec
 }
 
 func patternCovers(list []Redirect, path string) bool {
+	path, _ = encodePath(path)
 	for _, r := range list {
 		p, ok := parseSource(r.SourcePath)
 		if !ok || !p.isPattern() {
@@ -670,14 +671,18 @@ func targetMatchedBySource(p sourcePattern, target string) bool {
 	if !local {
 		return false
 	}
+	targetPath, _ = encodePath(targetPath)
 	_, matched := p.match(targetPath)
 	return matched
 }
 
 // TargetMatchesPath reports whether target is the same site path as path,
-// ignoring a query or fragment because the front door matches only the path.
+// ignoring how characters are encoded, and a query or fragment because the front
+// door matches only the path.
 func TargetMatchesPath(target, path string) bool {
 	targetPath, local := localTargetPath(target)
+	targetPath, _ = encodePath(targetPath)
+	path, _ = encodePath(path)
 	return local && targetPath == path
 }
 
