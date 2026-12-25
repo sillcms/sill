@@ -298,7 +298,7 @@ PUT /api/v1/admin/entries/:id/terms 2
 PUT /api/v1/admin/settings 2
 PUT /api/v1/admin/cache/cdn 2
 PUT /api/v1/admin/integrations/analytics 2
-PUT /api/v1/admin/integrations/email 2
+PUT /api/v1/admin/integrations/email 3
 PUT /api/v1/admin/integrations/email/events 2
 PUT /api/v1/admin/webhooks/:id 2
 PUT /api/v1/admin/entries/:id 3
