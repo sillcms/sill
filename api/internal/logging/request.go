@@ -3,6 +3,7 @@ package logging
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,21 +28,23 @@ func Path(path string) string {
 	return path
 }
 
-// entersPreview reports whether path names something below /preview/ on its way,
-// also when later dot segments leave it again.
+// entersPreview reports whether anything follows a first segment "preview" in
+// path. In a path with a ".." segment it may follow any "preview" segment: the
+// site counts empty segments when it resolves "..", and redirects to a path with
+// its slashes joined, so what a ".." takes back cannot be told from the path
+// alone.
 func entersPreview(path string) bool {
-	depth, inPreview := 0, false
-	for segment := range strings.SplitSeq(path, "/") {
+	segments := strings.Split(path, "/")
+	dotDot := slices.Contains(segments, "..")
+	first, preview := true, false
+	for _, segment := range segments {
 		switch {
-		case segment == "" || segment == ".":
-		case segment == "..":
-			depth = max(depth-1, 0)
-		case depth == 0:
-			depth, inPreview = 1, segment == "preview"
-		case inPreview:
+		case segment == "" || segment == "." || segment == "..":
+		case preview:
 			return true
 		default:
-			depth++
+			preview = segment == "preview" && (first || dotDot)
+			first = false
 		}
 	}
 	return false

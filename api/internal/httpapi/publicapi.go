@@ -67,6 +67,9 @@ const publicSearchMaxWords = 12
 // out of time, in seconds.
 const publicRetryAfter = "5"
 
+// listTooSlow is the detail of the 503 for a list whose read ran out of time.
+const listTooSlow = "the list took too long, try again later"
+
 type publicSearchHit struct {
 	content.SearchHit
 	URL string `json:"url"`
@@ -80,7 +83,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		err := c.Next()
 		if errors.Is(err, db.ErrTimeout) {
 			c.Set(fiber.HeaderRetryAfter, publicRetryAfter)
-			return fiber.NewError(fiber.StatusServiceUnavailable, "the list took too long, try again later")
+			return fiber.NewError(fiber.StatusServiceUnavailable, listTooSlow)
 		}
 		return err
 	})

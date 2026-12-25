@@ -674,7 +674,7 @@ A link by path, or by an address on the host of `SITE_URL`, leads to the entry a
 
 `GET /entries/link-target?href=<address>` answers for one address that need not be saved, such as one just typed in the editor. `data` has what `/links` says of a link in the body with that address, `state` included, without `field`, `block` and `text`. The same rules decide what the caller sees, and another site is never fetched.
 
-`GET /entries/:id/references` lists the other direction: the menus and then the entries that link to the entry. An entry counts when its live version or its working draft has the link; `draft_only` marks one where only the draft does. Entries in the trash and the entry's links to itself don't count. `data` and `total` cover what the caller may open, and `restricted_entries` and `restricted_menus` count the rest.
+`GET /entries/:id/references` lists the other direction: the menus and then the entries that link to the entry. An entry counts when its live version or its working draft has the link; `draft_only` marks one where only the draft does. Entries in the trash and the entry's links to itself don't count. `data` and `total` cover what the caller may open, and `restricted_entries` and `restricted_menus` count the rest. A read that takes too long answers `503` with `Retry-After`.
 
 Both answer with `complete`. It is `false` after the upgrade that adds the index, until a background job has gone through the entries saved before it: links can be missing from the lists until then. Both page with `limit` and `offset`.
 

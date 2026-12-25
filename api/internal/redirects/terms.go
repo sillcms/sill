@@ -58,7 +58,15 @@ func DeletedTermTarget(t TermRef, langs []Language, m *model.Model) string {
 // entry in an inactive language still has its own prefix and never lived at the
 // default language's address.
 func AllLanguages(ctx context.Context, q Querier) ([]Language, error) {
-	rows, err := q.Query(ctx, `SELECT code, url_prefix, is_default FROM languages`)
+	return ReadLanguages(q.Query(ctx, AllLanguagesSQL))
+}
+
+// AllLanguagesSQL is the query AllLanguages runs, and ReadLanguages reads its
+// rows, for a caller that runs it under a time limit.
+const AllLanguagesSQL = `SELECT code, url_prefix, is_default FROM languages`
+
+// ReadLanguages returns the languages in rows.
+func ReadLanguages(rows pgx.Rows, err error) ([]Language, error) {
 	if err != nil {
 		return nil, err
 	}

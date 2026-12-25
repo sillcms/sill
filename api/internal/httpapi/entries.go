@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/db"
 )
 
 type translationProgressResponse struct {
@@ -339,6 +341,10 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
 		page, err := d.Store.EntryReferences(c.Context(), e, linkReader(u, d), limit, offset)
+		if errors.Is(err, db.ErrTimeout) {
+			c.Set(fiber.HeaderRetryAfter, publicRetryAfter)
+			return fiber.NewError(fiber.StatusServiceUnavailable, listTooSlow)
+		}
 		if err != nil {
 			return err
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
@@ -118,14 +119,17 @@ func (l linkSite) path(key string) (string, bool) {
 }
 
 // linkPath reads a site path in the front door's order: "." and ".." segments
-// first, then runs of slashes.
+// first, then runs of slashes. The front door redirects to the path with its
+// slashes joined, where a browser resolves a ".." that was part of a segment
+// with an escaped slash, as in "%2F..".
 func linkPath(path string) string {
-	return redirects.CleanPath(redirects.PagePath(path))
+	return redirects.PagePath(redirects.CleanPath(redirects.PagePath(path)))
 }
 
 // hrefPath is path for an address the database has not made a key of.
 func (l linkSite) hrefPath(href string) (string, bool) {
-	u, err := url.Parse(href)
+	// A browser reads a backslash as a slash.
+	u, err := url.Parse(strings.ReplaceAll(href, `\`, "/"))
 	if err != nil {
 		return "", false
 	}
@@ -181,11 +185,38 @@ func (s *Store) targetsByID(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID
 	return out, collectTargets(out, rows, err)
 }
 
+// linkRead runs one query and hands its rows to read.
+type linkRead func(read func(pgx.Rows, error) error, sql string, args ...any) error
+
+// reads runs each query on its own, with no limit but ctx's.
+func (s *Store) reads(ctx context.Context) linkRead {
+	return func(read func(pgx.Rows, error) error, sql string, args ...any) error {
+		return read(s.pool.Query(ctx, sql, args...))
+	}
+}
+
+// readsWithin is reads for queries that have limit between them: each gets
+// what is left of it, and one past that is db.ErrTimeout.
+func (s *Store) readsWithin(ctx context.Context, limit time.Duration) linkRead {
+	deadline := time.Now().Add(limit)
+	return func(read func(pgx.Rows, error) error, sql string, args ...any) error {
+		left := time.Until(deadline)
+		// PostgreSQL counts whole milliseconds and reads a timeout of 0 as none.
+		if left < time.Millisecond {
+			return db.ErrTimeout
+		}
+		_, err := db.ReadWithin(ctx, s.pool, left, func(rows pgx.Rows, err error) (struct{}, error) {
+			return struct{}{}, read(rows, err)
+		}, sql, args...)
+		return err
+	}
+}
+
 // entriesAt returns the entry whose own address is each site path, in any
 // spelling the front door reads as that address, or else the one last deleted
 // there. The root of a language belongs to the published entry
 // its settings choose as homepage.
-func (s *Store) entriesAt(ctx context.Context, paths []string, langs []redirects.Language) (map[string]linkTarget, error) {
+func (s *Store) entriesAt(read linkRead, paths []string, langs []redirects.Language) (map[string]linkTarget, error) {
 	// Many links, in many spellings, can lead to one address, so each address is
 	// looked up once.
 	spellings := map[string][]string{}
@@ -204,19 +235,18 @@ func (s *Store) entriesAt(ctx context.Context, paths []string, langs []redirects
 		return out, nil
 	}
 	const addresses = `unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS r (path, type, lang, slug)`
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (r.path) r.path, `+deletedTargetCols+` FROM `+addresses+`
+	collect := func(rows pgx.Rows, err error) error { return collectTargets(out, rows, err) }
+	if err := read(collect, `SELECT DISTINCT ON (r.path) r.path, `+deletedTargetCols+` FROM `+addresses+`
 		JOIN deleted_entries d ON d.type = r.type AND d.lang = r.lang AND d.slug = r.slug
-		ORDER BY r.path, d.deleted_at DESC`, at, types, codes, slugs)
-	if err := collectTargets(out, rows, err); err != nil {
+		ORDER BY r.path, d.deleted_at DESC`, at, types, codes, slugs); err != nil {
 		return nil, err
 	}
-	rows, err = s.pool.Query(ctx, `SELECT r.path, `+liveTargetCols+` FROM `+addresses+`
+	if err := read(collect, `SELECT r.path, `+liveTargetCols+` FROM `+addresses+`
 		JOIN entries ON entries.id = COALESCE(
 			(SELECT h.id FROM site_language_settings s JOIN languages l ON l.code = s.lang AND l.active
 				JOIN entries h ON h.id = s.home_entry_id AND h.status = 'published'
 				WHERE r.type = 'page' AND r.slug = 'home' AND s.lang = r.lang),
-			(SELECT o.id FROM entries o WHERE o.type = r.type AND o.lang = r.lang AND o.slug = r.slug))`, at, types, codes, slugs)
-	if err := collectTargets(out, rows, err); err != nil {
+			(SELECT o.id FROM entries o WHERE o.type = r.type AND o.lang = r.lang AND o.slug = r.slug))`, at, types, codes, slugs); err != nil {
 		return nil, err
 	}
 	bySpelling := map[string]linkTarget{}
@@ -230,11 +260,11 @@ func (s *Store) entriesAt(ctx context.Context, paths []string, langs []redirects
 
 // targetsAt returns the entry a link to each site path leads to, by its own
 // address or through one redirect. A path that leads to none is missing.
-func (s *Store) targetsAt(ctx context.Context, site linkSite, rules *redirects.Table, paths []string, langs []redirects.Language) (map[string]linkTarget, error) {
+func (s *Store) targetsAt(read linkRead, site linkSite, rules *redirects.Table, paths []string, langs []redirects.Language) (map[string]linkTarget, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	out, err := s.entriesAt(ctx, paths, langs)
+	out, err := s.entriesAt(read, paths, langs)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +290,7 @@ func (s *Store) targetsAt(ctx context.Context, site linkSite, rules *redirects.T
 	if len(moved) == 0 {
 		return out, nil
 	}
-	there, err := s.entriesAt(ctx, slices.Collect(maps.Values(moved)), langs)
+	there, err := s.entriesAt(read, slices.Collect(maps.Values(moved)), langs)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +310,7 @@ func (s *Store) targetsAt(ctx context.Context, site linkSite, rules *redirects.T
 func (s *Store) EntryLinks(ctx context.Context, e Entry, r LinkReader, limit, offset int) (EntryLinkPage, error) {
 	page := EntryLinkPage{Data: []EntryLink{}}
 	var err error
-	if page.Complete, err = s.linksIndexed(ctx); err != nil {
+	if page.Complete, err = linksIndexed(s.reads(ctx)); err != nil {
 		return page, err
 	}
 	var inBody int
@@ -383,7 +413,7 @@ func (s *Store) resolveLinks(ctx context.Context, links []EntryLink, paths []str
 	if err != nil {
 		return err
 	}
-	byPath, err := s.targetsAt(ctx, site, rules, slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return p == "" }), langs)
+	byPath, err := s.targetsAt(s.reads(ctx), site, rules, slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return p == "" }), langs)
 	if err != nil {
 		return err
 	}
@@ -455,11 +485,11 @@ const urlFieldsSQL = `SELECT v.entry_id, v.in_draft, entry_link_key(v.fields->>u
 // Entries in the trash are left out: their links are not on the site, nor will
 // they be unless someone restores the entry.
 const referencesSQL = `WITH keys AS MATERIALIZED (
-		SELECT DISTINCT key FROM unnest($4::text[]) key
+		SELECT DISTINCT ON (md5(key)) md5(key) AS hash, key FROM unnest($4::text[]) key
 	), linking AS (
-		SELECT l.entry_id, l.in_draft FROM keys JOIN entry_links l ON left(l.key, 500) = left(keys.key, 500) AND l.key = keys.key
+		SELECT l.entry_id, l.in_draft FROM keys JOIN entry_links l ON md5(l.key) = keys.hash AND l.key = keys.key
 		UNION ALL
-		SELECT entry_id, in_draft FROM (` + urlFieldsSQL + `) addresses WHERE key IN (SELECT key FROM keys)
+		SELECT entry_id, in_draft FROM (` + urlFieldsSQL + `) addresses WHERE (md5(key), key) IN (SELECT hash, key FROM keys)
 		UNION ALL
 		SELECT v.entry_id, v.in_draft
 		FROM unnest($5::text[], $6::text[], $7::text[]) AS f (type, key, current)
@@ -473,16 +503,18 @@ const referencesSQL = `WITH keys AS MATERIALIZED (
 		UNION ALL
 		SELECT '` + ReferenceMenu + `', m.id, m.name, m.lang, '', '', m.location, false, $9::boolean
 		FROM menus m WHERE EXISTS (SELECT 1 FROM menu_items i WHERE i.menu_id = m.id
-			AND (i.entry_id = $8 OR entry_link_key(i.url) IN (SELECT key FROM keys)))
+			AND (i.entry_id = $8 OR (md5(entry_link_key(i.url)), entry_link_key(i.url)) IN (SELECT hash, key FROM keys)))
 	) `
 
 // EntryReferences lists the menus and then the entries that link to e, the live
 // entry: by its address, through one redirect or with a reference field. The
-// entry's links to itself do not count.
+// entry's links to itself do not count. All the reads share one ListTimeout,
+// and running past it is db.ErrTimeout.
 func (s *Store) EntryReferences(ctx context.Context, e Entry, r LinkReader, limit, offset int) (ReferencePage, error) {
 	page := ReferencePage{Data: []Reference{}}
 	var err error
-	if page.Complete, err = s.linksIndexed(ctx); err != nil {
+	read := s.readsWithin(ctx, ListTimeout)
+	if page.Complete, err = linksIndexed(read); err != nil {
 		return page, err
 	}
 	var urls, refs fieldLookup
@@ -496,23 +528,31 @@ func (s *Store) EntryReferences(ctx context.Context, e Entry, r LinkReader, limi
 			}
 		}
 	}
-	keys, err := s.keysTo(ctx, e, newLinkSite(r.SiteURL), urls)
+	keys, err := s.keysTo(read, e, newLinkSite(r.SiteURL), urls)
 	if err != nil {
 		return page, err
 	}
 	args := []any{urls.types, urls.keys, urls.current, keys, refs.types, refs.keys, refs.current, e.ID, r.Menus, r.AuthorID}
-	if err := s.pool.QueryRow(ctx, referencesSQL+`SELECT count(*) FILTER (WHERE visible),
+	if err := read(func(rows pgx.Rows, err error) error {
+		if err != nil {
+			return err
+		}
+		_, err = pgx.ForEachRow(rows, []any{&page.Total, &page.RestrictedEntries, &page.RestrictedMenus}, func() error { return nil })
+		return err
+	}, referencesSQL+`SELECT count(*) FILTER (WHERE visible),
 			count(*) FILTER (WHERE NOT visible AND kind = '`+ReferenceEntry+`'), count(*) FILTER (WHERE NOT visible AND kind = '`+ReferenceMenu+`')
-		FROM found`, args...).Scan(&page.Total, &page.RestrictedEntries, &page.RestrictedMenus); err != nil {
+		FROM found`, args...); err != nil {
 		return page, err
 	}
-	rows, err := s.pool.Query(ctx, referencesSQL+`SELECT kind, id, title, lang, type, status, location, draft_only
-		FROM found WHERE visible ORDER BY kind DESC, title, id LIMIT $11 OFFSET $12`, append(args, limit, offset)...)
-	if err != nil {
-		return page, err
-	}
-	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Reference])
-	if err != nil {
+	var list []Reference
+	if err := read(func(rows pgx.Rows, err error) error {
+		if err != nil {
+			return err
+		}
+		list, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Reference])
+		return err
+	}, referencesSQL+`SELECT kind, id, title, lang, type, status, location, draft_only
+		FROM found WHERE visible ORDER BY kind DESC, title, id LIMIT $11 OFFSET $12`, append(args, limit, offset)...); err != nil {
 		return page, err
 	}
 	page.Data = append(page.Data, list...)
@@ -522,9 +562,12 @@ func (s *Store) EntryReferences(ctx context.Context, e Entry, r LinkReader, limi
 // keysTo returns the key of every link that leads to e. It picks the ones that
 // can, by e's address and the redirects, and follows each, so a link counts
 // here exactly when EntryLinks shows that it leads to e.
-func (s *Store) keysTo(ctx context.Context, e Entry, site linkSite, urls fieldLookup) ([]string, error) {
-	langs, err := redirects.AllLanguages(ctx, s.pool)
-	if err != nil {
+func (s *Store) keysTo(read linkRead, e Entry, site linkSite, urls fieldLookup) ([]string, error) {
+	var langs []redirects.Language
+	if err := read(func(rows pgx.Rows, err error) error {
+		langs, err = redirects.ReadLanguages(rows, err)
+		return err
+	}, redirects.AllLanguagesSQL); err != nil {
 		return nil, err
 	}
 	keys := []string{}
@@ -538,22 +581,17 @@ func (s *Store) keysTo(ctx context.Context, e Entry, site linkSite, urls fieldLo
 		path = strings.TrimSuffix(linkPath(path), "/") + "/"
 		return path == own || path == home
 	}
-	rules, err := redirects.Rules(ctx, s.pool)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT key FROM (
-			SELECT key FROM entry_links
-			UNION ALL SELECT key FROM (`+urlFieldsSQL+`) addresses
-			UNION ALL SELECT entry_link_key(url) FROM menu_items WHERE kind = 'url'
-		) k WHERE left(key, 2) <> '//' OR starts_with(key, $4)`, urls.types, urls.keys, urls.current, site.prefix)
-	if err != nil {
+	var rules *redirects.Table
+	if err := read(func(rows pgx.Rows, err error) error {
+		rules, err = redirects.ReadRules(rows, err)
+		return err
+	}, redirects.RulesSQL); err != nil {
 		return nil, err
 	}
 	// The keys that can lead to e, by their path on this site.
 	candidates := map[string][]string{}
 	var key string
-	if _, err := pgx.ForEachRow(rows, []any{&key}, func() error {
+	collect := func() error {
 		path, ok := site.path(key)
 		if !ok {
 			return nil
@@ -567,10 +605,21 @@ func (s *Store) keysTo(ctx context.Context, e Entry, site linkSite, urls fieldLo
 			candidates[path] = append(candidates[path], key)
 		}
 		return nil
-	}); err != nil {
+	}
+	if err := read(func(rows pgx.Rows, err error) error {
+		if err != nil {
+			return err
+		}
+		_, err = pgx.ForEachRow(rows, []any{&key}, collect)
+		return err
+	}, `SELECT DISTINCT ON (md5(key)) key FROM (
+			SELECT key FROM entry_links
+			UNION ALL SELECT key FROM (`+urlFieldsSQL+`) addresses
+			UNION ALL SELECT entry_link_key(url) FROM menu_items WHERE kind = 'url'
+		) k WHERE left(key, 2) <> '//' OR starts_with(key, $4)`, urls.types, urls.keys, urls.current, site.prefix); err != nil {
 		return nil, err
 	}
-	targets, err := s.targetsAt(ctx, site, rules, slices.Collect(maps.Keys(candidates)), langs)
+	targets, err := s.targetsAt(read, site, rules, slices.Collect(maps.Keys(candidates)), langs)
 	if err != nil {
 		return nil, err
 	}
