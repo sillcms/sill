@@ -300,8 +300,8 @@ func CanDeleteEntry(u *User, authorID *uuid.UUID, status string) bool {
 }
 
 // CanSetAuthor reports whether the user may change an entry's author from one to
-// the other: they may edit every entry, and hold already each right that the
-// change would give them.
+// the other: they may edit every entry, and the change gives them no right to
+// publish or delete it that they did not have.
 func CanSetAuthor(u *User, from, to *uuid.UUID) bool {
 	// Every role that may delete its own entries may delete its own drafts, and
 	// an entry can become a draft later.

@@ -33,7 +33,7 @@ import { Menu, MenuItem } from './ui/Menu';
 import { Dialog } from './ui/Overlay';
 import { LoadError, SkeletonRows } from './ui/Page';
 import { Table } from './ui/Table';
-import { userKeys } from './users';
+import { inviteKeys, userKeys } from './users';
 
 // What the form opens with: an existing role to edit, or the values of a new
 // one and the role that they were copied from.
@@ -171,6 +171,7 @@ function RoleForm({
     onSuccess: (role) => {
       void queryClient.invalidateQueries({ queryKey: roleKeys.all });
       void queryClient.invalidateQueries({ queryKey: userKeys.lists() });
+      void queryClient.invalidateQueries({ queryKey: inviteKeys.lists() });
       showToast(opened ? `Saved the role ${role.label}.` : `Created the role ${role.label}.`);
       onDone();
     },
@@ -259,7 +260,7 @@ function RoleForm({
         )}
         <p className="pg-note">
           Choosing a permission also chooses what it needs. Without publishing, people edit their own entries only while they
-          are drafts. Users, settings, webhooks, deploys, backups, exports and imports stay with administrators.
+          are drafts. Users, settings, webhooks, deploy management, backups, exports and imports stay with administrators.
         </p>
         {stopsPublishing && (
           <p className="pg-note" role="status">
@@ -274,7 +275,7 @@ function RoleForm({
 function DeleteRole({ role, onDone }: { role: RoleDetails; onDone: () => void }) {
   const queryClient = useQueryClient();
   const remove = useMutation({
-    mutationFn: () => deleteRole(role.key),
+    mutationFn: () => deleteRole(role.key, role.updated_at),
     onSuccess: () => showToast(`Deleted the role ${role.label}.`),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: roleKeys.all });

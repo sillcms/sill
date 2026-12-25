@@ -254,7 +254,9 @@ function EntriesPage() {
   const canReassign = session.data ? can(session.data, 'entries:edit_any') : false;
   // In a mixed selection the API refuses the other entries one by one.
   const canSetStatus = pickedRows.some((e) => session.data !== undefined && canPublish(e, session.data));
-  const mayBeAuthor = (id: string) => pickedRows.some((e) => session.data !== undefined && canSetAuthor(e, id, session.data));
+  // Only a person who would take over at least one of the entries.
+  const mayBeAuthor = (person: Person) =>
+    pickedRows.some((e) => e.author_id !== person.id && session.data !== undefined && canSetAuthor(e, person, session.data));
   useEffect(() => {
     if (!list.data || list.isPlaceholderData) return;
     const clamped = clampPage(search.page, list.data.total, perPage);
@@ -731,13 +733,13 @@ function BulkChangeAuthor({
   onPick,
 }: {
   disabled: boolean;
-  mayPick: (id: string) => boolean;
+  mayPick: (person: Person) => boolean;
   onPick: (person: Person) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const people = useQuery({ ...peopleQuery(q.trim()), enabled: open });
-  const options = (people.data ?? []).filter((p) => mayPick(p.id));
+  const options = (people.data ?? []).filter(mayPick);
 
   return (
     <Popover

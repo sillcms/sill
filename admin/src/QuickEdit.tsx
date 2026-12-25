@@ -330,7 +330,7 @@ function QuickEditForm({
       <AuthorField
         entry={entry}
         editable={canReassign}
-        mayPick={(id) => profile !== undefined && canSetAuthor(entry, id, profile)}
+        mayPick={(person) => profile !== undefined && canSetAuthor(entry, person, profile)}
         value={watch('author_id')}
         disabled={save.isPending}
         error={errors.author_id?.message}
@@ -351,7 +351,7 @@ function AuthorField({
 }: {
   entry: Entry;
   editable: boolean;
-  mayPick: (id: string) => boolean;
+  mayPick: (person: Person) => boolean;
   value: string | undefined;
   disabled: boolean;
   error: string | undefined;
@@ -376,7 +376,7 @@ function AuthorField({
     );
   }
 
-  const options = (people.data ?? []).filter((p) => mayPick(p.id));
+  const options = (people.data ?? []).filter(mayPick);
   const rows = chosen && !options.some((p) => p.id === chosen.id) ? [{ id: chosen.id, name: chosen.name }, ...options] : options;
   return (
     <Field label="Author" description="A different author takes effect immediately." error={error}>

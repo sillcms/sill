@@ -23,8 +23,9 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 // DirectoryUser is a user as administrators see them in the user directory.
 type DirectoryUser struct {
 	User
-	CanPublish    bool       `json:"can_publish"`
-	DeactivatedAt *time.Time `json:"deactivated_at"`
+	CanPublish     bool       `json:"can_publish"`
+	CanEditEntries bool       `json:"can_edit_entries"`
+	DeactivatedAt  *time.Time `json:"deactivated_at"`
 	// LastActiveAt is the later of the newest session activity and the newest
 	// successful sign-in, so signing out does not erase it.
 	LastActiveAt *time.Time `json:"last_active_at"`
@@ -44,7 +45,8 @@ type Person struct {
 	Name string    `json:"name"`
 	Role Role      `json:"role"`
 	// RoleName is what the site calls the role.
-	RoleName string `json:"role_name"`
+	RoleName       string `json:"role_name"`
+	CanEditEntries bool   `json:"can_edit_entries"`
 }
 
 // UserFilter narrows a user listing. Status is "active", "deactivated" or ""
@@ -118,6 +120,7 @@ func (s *Store) scanDirectoryUser(row pgx.Row) (DirectoryUser, error) {
 		return DirectoryUser{}, ErrNotFound
 	}
 	d.CanPublish = d.Has(CapEntriesPublishOwn)
+	d.CanEditEntries = d.Has(CapEntriesEditOwn)
 	d.TwoFactorUnreadable = sealed != nil && s.totpCipher != nil && !s.totpCipher.opens(*sealed)
 	return d, err
 }
@@ -160,16 +163,16 @@ func (s *Store) SearchPeople(ctx context.Context, f UserFilter) ([]Person, int64
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users u WHERE `+where, pattern, f.Role).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT u.id, u.name, u.role, r.label FROM users u JOIN roles r ON r.key = u.role WHERE `+where+`
+	rows, err := s.pool.Query(ctx, `SELECT u.id, u.name, `+RoleColumn("u.role")+`, r.label FROM users u JOIN roles r ON r.key = u.role WHERE `+where+`
 		ORDER BY u.name, u.id LIMIT $3 OFFSET $4`, pattern, f.Role, f.Limit, f.Offset)
 	if err != nil {
 		return nil, 0, err
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Person, error) {
 		var p Person
-		var role string
-		err := row.Scan(&p.ID, &p.Name, &role, &p.RoleName)
-		p.Role = Role(role)
+		var u User
+		err := row.Scan(&p.ID, &p.Name, u.ScanRole(), &p.RoleName)
+		p.Role, p.CanEditEntries = u.Role, u.Has(CapEntriesEditOwn)
 		return p, err
 	})
 	if err != nil {
@@ -325,11 +328,11 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 		if err != nil {
 			return err
 		}
+		if err := endAppGrantsTx(ctx, tx, []uuid.UUID{id}); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `WITH sessions AS (DELETE FROM admin_sessions WHERE user_id = $1),
 			api AS (DELETE FROM api_tokens WHERE user_id = $1),
-			access AS (DELETE FROM oauth_access_tokens WHERE user_id = $1),
-			refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id = $1),
-			codes AS (DELETE FROM oauth_authorization_codes WHERE user_id = $1),
 			resets AS (DELETE FROM password_reset_tokens WHERE user_id = $1),
 			email AS (DELETE FROM email_changes WHERE user_id = $1),
 			invites AS (UPDATE user_invites SET revoked_at = now()
@@ -400,11 +403,18 @@ func endAccess(ctx context.Context, conn *pgxpool.Conn, id uuid.UUID) (bool, err
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND role <> 'administrator')`, id).Scan(&accessEnded); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `WITH leaving AS (SELECT id FROM users WHERE id = $1 AND role <> 'administrator'),
-			api AS (DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM leaving)),
-			access AS (DELETE FROM oauth_access_tokens WHERE user_id IN (SELECT id FROM leaving)),
-			refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id IN (SELECT id FROM leaving))
-			DELETE FROM admin_sessions WHERE user_id IN (SELECT id FROM leaving)`, id)
+		if !accessEnded {
+			return nil
+		}
+		// One statement each: the order of the deletes in one statement is
+		// not set, and another order than everyone else's can deadlock.
+		if err := endAppGrantsTx(ctx, tx, []uuid.UUID{id}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM api_tokens WHERE user_id = $1`, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, id)
 		return err
 	})
 	return err == nil && accessEnded, err

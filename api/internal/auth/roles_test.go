@@ -483,7 +483,7 @@ func TestRoleLifecycle(t *testing.T) {
 	}
 	if author, err := store.CreateRole(ctx, admin, RoleInput{Label: "Writer"}, RoleAuthor); err != nil || author.Description == "" {
 		t.Errorf("copy of the author = %+v, %v; want its description", author, err)
-	} else if err := store.DeleteRole(ctx, author.Key); err != nil {
+	} else if err := store.DeleteRole(ctx, author.Key, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.CreateRole(ctx, admin, RoleInput{Label: "x"}, "nobody"); err == nil {
@@ -507,7 +507,7 @@ func TestRoleLifecycle(t *testing.T) {
 		if _, err := store.UpdateRole(ctx, admin, key, RoleInput{Label: "Mine", Capabilities: []Capability{}}); !errors.Is(err, ErrRoleBuiltIn) {
 			t.Errorf("change %s = %v, want ErrRoleBuiltIn", key, err)
 		}
-		if err := store.DeleteRole(ctx, key); !errors.Is(err, ErrRoleBuiltIn) {
+		if err := store.DeleteRole(ctx, key, nil); !errors.Is(err, ErrRoleBuiltIn) {
 			t.Errorf("delete %s = %v, want ErrRoleBuiltIn", key, err)
 		}
 	}
@@ -575,7 +575,7 @@ func TestDeleteRole(t *testing.T) {
 	d := newTestRole(t, store, "Desk", CapEntriesEditOwn)
 	refused := func(why string) {
 		t.Helper()
-		if err := store.DeleteRole(ctx, d.Key); !errors.Is(err, ErrRoleInUse) || !errors.Is(err, db.ErrConflict) {
+		if err := store.DeleteRole(ctx, d.Key, nil); !errors.Is(err, ErrRoleInUse) || !errors.Is(err, db.ErrConflict) {
 			t.Errorf("delete a role %s = %v, want ErrRoleInUse", why, err)
 		}
 		if _, err := store.GetRole(ctx, d.Key); err != nil {
@@ -611,10 +611,10 @@ func TestDeleteRole(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := store.DeleteRole(ctx, d.Key); err != nil {
+	if err := store.DeleteRole(ctx, d.Key, nil); err != nil {
 		t.Fatalf("delete a role that nobody has: %v", err)
 	}
-	if err := store.DeleteRole(ctx, d.Key); !errors.Is(err, ErrRoleNotFound) {
+	if err := store.DeleteRole(ctx, d.Key, nil); !errors.Is(err, ErrRoleNotFound) {
 		t.Errorf("delete it again = %v, want ErrRoleNotFound", err)
 	}
 	var required []string
@@ -669,7 +669,7 @@ func TestARoleIsNotDeletedWhileSomebodyGetsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	deleted := make(chan error, 1)
-	go func() { deleted <- store.DeleteRole(ctx, d.Key) }()
+	go func() { deleted <- store.DeleteRole(ctx, d.Key, nil) }()
 	waitForRoleLock(t, pool, deleted)
 	if err := giving.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -697,6 +697,43 @@ func TestARoleIsNotDeletedWhileSomebodyGetsIt(t *testing.T) {
 	}
 	if err := <-given; !errors.As(err, new(ValidationError)) {
 		t.Errorf("give a role while it is deleted = %v, want a ValidationError", err)
+	}
+}
+
+// A role save deletes a person's app grants in the order of RevokeAllTokens. A
+// deactivation that takes them in another order can deadlock with it.
+func TestDeactivationTakesAppGrantsInTheOrderOfARoleSave(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	store := NewStore(pool)
+	person := testdb.User(t, pool, "author")
+	if _, err := pool.Exec(ctx, `WITH c AS (INSERT INTO oauth_clients (client_id, name, redirect_uris)
+			VALUES ('order', 'Order', '{http://localhost/cb}') ON CONFLICT (client_id) DO UPDATE SET name = 'Order' RETURNING client_id),
+		a AS (INSERT INTO oauth_access_tokens (token_hash, client_id, user_id, scopes, family_id, expires_at)
+			SELECT sha256('order-a'), client_id, $1, '{}', gen_random_uuid(), now() + interval '1 hour' FROM c)
+		INSERT INTO oauth_refresh_tokens (token_hash, client_id, user_id, scopes, family_id, expires_at)
+			SELECT sha256('order-r'), client_id, $1, '{}', gen_random_uuid(), now() + interval '1 hour' FROM c`, person); err != nil {
+		t.Fatal(err)
+	}
+	saving, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = saving.Rollback(ctx) }()
+	if _, err := saving.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1`, person); err != nil {
+		t.Fatal(err)
+	}
+	left := make(chan error, 1)
+	go func() { _, err := store.DeactivateUser(ctx, person); left <- err }()
+	waitForRoleLock(t, pool, left)
+	if _, err := saving.Exec(ctx, `DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, person); err != nil {
+		t.Errorf("delete the refresh tokens = %v", err)
+	}
+	if err := saving.Commit(ctx); err != nil {
+		t.Errorf("commit = %v", err)
+	}
+	if err := <-left; err != nil {
+		t.Errorf("deactivate = %v", err)
 	}
 }
 

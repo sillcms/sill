@@ -134,6 +134,7 @@ function person(id: string, name: string, unreadable: boolean, secondStep = unre
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
     can_publish: true,
+    can_edit_entries: true,
     deactivated_at: null,
     last_active_at: null,
     has_second_step: secondStep,

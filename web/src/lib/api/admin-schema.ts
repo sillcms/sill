@@ -3216,7 +3216,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a custom role that nobody has
-         * @description 409 for a built-in role, and while a person, an invitation that was neither used nor revoked, or the single sign-on default uses the role. The role also leaves the list of those that need two-step verification.
+         * @description 409 for a built-in role, while a person, an invitation that was neither used nor revoked, or the single sign-on default uses the role, and for an updated_at that is not the current one. The role also leaves the list of those that need two-step verification.
          */
         delete: operations["deleteRole"];
         options?: never;
@@ -6813,6 +6813,8 @@ export interface components {
             copy_of?: components["schemas"]["Role"];
         };
         DirectoryUser: components["schemas"]["User"] & {
+            /** @description Whether the user's role may edit entries, which an author needs */
+            can_edit_entries: boolean;
             /** @description Whether the user can publish now: their role allows it and publishing was not withdrawn */
             can_publish: boolean;
             /** Format: date-time */
@@ -6834,6 +6836,8 @@ export interface components {
             role: components["schemas"]["Role"];
             /** @description What the site calls the role */
             role_name: string;
+            /** @description Whether the user's role may edit entries, which an author needs */
+            can_edit_entries: boolean;
         };
         User: {
             /** Format: uuid */
@@ -15170,7 +15174,10 @@ export interface operations {
     };
     deleteRole: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The updated_at of the role as it was read. When it is set and the role changed since, the answer is 409 */
+                updated_at?: string;
+            };
             header?: never;
             path: {
                 key: components["schemas"]["Role"];
@@ -15186,6 +15193,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

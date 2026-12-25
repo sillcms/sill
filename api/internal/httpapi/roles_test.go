@@ -5,10 +5,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -194,6 +196,54 @@ func TestRoleRoutes(t *testing.T) {
 	}
 	if _, raw := admin(http.MethodGet, rolesPath, ""); json.Unmarshal(raw, &assignable) != nil || len(assignable.Assignable) != len(auth.CustomRoleCapabilities()) {
 		t.Errorf("assignable permissions = %s", raw)
+	}
+}
+
+// The author pickers offer only people the lists say may edit entries.
+func TestUserListsSayWhoMayEditEntries(t *testing.T) {
+	app, pool := newApp(t)
+	store := auth.NewStore(pool)
+	admin := func(method, path, body string) (int, []byte) { return request(t, app, method, path, adminToken, body) }
+	role := saveRole(t, admin, `{"label":"Reader","capabilities":[]}`)
+	reader := testdb.User(t, pool, string(role.Key))
+	author := testdb.User(t, pool, "author")
+	// The directory for a user manager, and the people for everyone else.
+	for name, token := range map[string]string{"directory": adminToken, "people": tokenForUser(t, store, author, nil)} {
+		status, raw := request(t, app, http.MethodGet, "/api/v1/admin/users", token, "")
+		if status != http.StatusOK {
+			t.Fatalf("%s = %d %s", name, status, raw)
+		}
+		may := map[uuid.UUID]any{}
+		for _, u := range decodeData[[]map[string]any](t, raw) {
+			may[uuid.MustParse(u["id"].(string))] = u["can_edit_entries"]
+		}
+		if may[reader] != false || may[author] != true {
+			t.Errorf("%s: can_edit_entries = %v for the reader and %v for the author, want false and true", name, may[reader], may[author])
+		}
+	}
+}
+
+// A key is free again once its role is deleted, so a delete names the version
+// that was seen.
+func TestDeletingARoleThatWasReplaced(t *testing.T) {
+	app, _ := newApp(t)
+	admin := func(method, path, body string) (int, []byte) { return request(t, app, method, path, adminToken, body) }
+	seen := saveRole(t, admin, `{"label":"Desk","capabilities":[]}`)
+	if status, raw := admin(http.MethodDelete, rolesPath+"/desk", ""); status != http.StatusNoContent {
+		t.Fatalf("delete it = %d %s", status, raw)
+	}
+	replacement := saveRole(t, admin, `{"label":"Desk","capabilities":["menus:manage"]}`)
+	of := func(r auth.RoleDetails) string {
+		return rolesPath + "/desk?updated_at=" + url.QueryEscape(r.UpdatedAt.Format(time.RFC3339Nano))
+	}
+	if status, raw := admin(http.MethodDelete, of(seen), ""); status != http.StatusConflict || !strings.Contains(string(raw), "changed since") {
+		t.Errorf("delete with the version of the old role = %d %s, want 409", status, raw)
+	}
+	if status, raw := admin(http.MethodDelete, rolesPath+"/desk?updated_at=yesterday", ""); status != http.StatusBadRequest {
+		t.Errorf("delete with a version that is no time = %d %s, want 400", status, raw)
+	}
+	if status, raw := admin(http.MethodDelete, of(replacement), ""); status != http.StatusNoContent {
+		t.Errorf("delete with the version that was seen = %d %s, want 204", status, raw)
 	}
 }
 

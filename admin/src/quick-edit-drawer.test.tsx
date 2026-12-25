@@ -125,7 +125,7 @@ test('an author found by search stays shown after the picker closes', async () =
     async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost');
       if (url.pathname.endsWith('/users')) {
-        const found = url.searchParams.get('q') ? [{ id: 'u9', name: 'Grace Hopper' }] : [{ id: 'u2', name: 'Ada' }];
+        const found = url.searchParams.get('q') ? [{ id: 'u9', name: 'Grace Hopper', can_edit_entries: true }] : [{ id: 'u2', name: 'Ada', can_edit_entries: true }];
         return Response.json({ data: found });
       }
       if (url.pathname.endsWith('/entries/e1')) return Response.json({ data: entry });
@@ -159,7 +159,11 @@ test('an author found by search stays shown after the picker closes', async () =
 test('the authors to choose from leave out a user whom the API would refuse', async () => {
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL) =>
-      Response.json({ data: String(input).includes('/users') ? [{ id: 'u1', name: 'Me' }, { id: 'u3', name: 'Ada' }] : [] }),
+      Response.json({
+        data: String(input).includes('/users')
+          ? [{ id: 'u1', name: 'Me', can_edit_entries: true }, { id: 'u4', name: 'Reader', can_edit_entries: false }, { id: 'u3', name: 'Ada', can_edit_entries: true }]
+          : [],
+      }),
     { preconnect: realFetch.preconnect },
   );
   const { mounted } = await renderDrawer(

@@ -266,7 +266,7 @@ test('Change author offers nobody from an earlier search while the next one is o
       const url = new URL(String(input), 'http://localhost');
       if (!url.pathname.endsWith('/users')) return server(input, init);
       if (url.searchParams.get('q') === 'zed') await found.promise;
-      return Response.json({ data: [url.searchParams.get('q') === 'zed' ? { id: 'u9', name: 'Zed' } : { id: 'u2', name: 'Ada' }] });
+      return Response.json({ data: [url.searchParams.get('q') === 'zed' ? { id: 'u9', name: 'Zed', can_edit_entries: true } : { id: 'u2', name: 'Ada', can_edit_entries: true }] });
     },
     { preconnect: realFetch.preconnect },
   );
@@ -291,7 +291,7 @@ test('Change author offers nobody from an earlier search while the next one is o
   }
 });
 
-test('Change author offers the user only where the API lets them become the author', async () => {
+test('Change author offers only people who can take over a selected entry', async () => {
   backend('editor', [...mine, theirs]);
   const server = globalThis.fetch;
   const capabilities = ['entries:read', 'entries:edit_own', 'entries:edit_any', 'entries:publish_own'];
@@ -299,7 +299,9 @@ test('Change author offers the user only where the API lets them become the auth
     async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const { pathname } = new URL(String(input), 'http://localhost');
       if (pathname.endsWith('/session')) return Response.json({ data: { ...profile('editor'), capabilities } });
-      if (pathname.endsWith('/users')) return Response.json({ data: [{ id: 'u1', name: 'Me' }, { id: 'u2', name: 'Ada' }] });
+      if (pathname.endsWith('/users')) return Response.json({
+        data: [{ id: 'u1', name: 'Me', can_edit_entries: true }, { id: 'u3', name: 'Ada', can_edit_entries: true }, { id: 'u4', name: 'Reader', can_edit_entries: false }],
+      });
       return server(input, init);
     },
     { preconnect: realFetch.preconnect },
@@ -312,9 +314,11 @@ test('Change author offers the user only where the API lets them become the auth
     await click(button('Change author…'));
     await until(() => people().length > 0, 'the people');
     expect(people()).toEqual(['Ada']);
+    // The user's own entry is theirs already, and the colleague's one stays out of their reach.
     await click(rowBox('Winter menu'));
     if (people().length === 0) await click(button('Change author…'));
-    await until(() => people().length === 2, 'the user among the people');
+    await until(() => people().length > 0, 'the people');
+    expect(people()).toEqual(['Ada']);
   } finally {
     await page.unmount();
   }

@@ -12112,7 +12112,7 @@
       "delete": {
         "operationId": "deleteRole",
         "summary": "Delete a custom role that nobody has",
-        "description": "409 for a built-in role, and while a person, an invitation that was neither used nor revoked, or the single sign-on default uses the role. The role also leaves the list of those that need two-step verification.",
+        "description": "409 for a built-in role, while a person, an invitation that was neither used nor revoked, or the single sign-on default uses the role, and for an updated_at that is not the current one. The role also leaves the list of those that need two-step verification.",
         "tags": [
           "users"
         ],
@@ -12124,11 +12124,23 @@
             "schema": {
               "$ref": "#/components/schemas/Role"
             }
+          },
+          {
+            "name": "updated_at",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "The updated_at of the role as it was read. When it is set and the role changed since, the answer is 409"
           }
         ],
         "responses": {
           "204": {
             "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -23500,6 +23512,10 @@
           {
             "type": "object",
             "properties": {
+              "can_edit_entries": {
+                "type": "boolean",
+                "description": "Whether the user's role may edit entries, which an author needs"
+              },
               "can_publish": {
                 "type": "boolean",
                 "description": "Whether the user can publish now: their role allows it and publishing was not withdrawn"
@@ -23529,6 +23545,7 @@
               }
             },
             "required": [
+              "can_edit_entries",
               "can_publish",
               "deactivated_at",
               "last_active_at",
@@ -23553,13 +23570,18 @@
           "role_name": {
             "type": "string",
             "description": "What the site calls the role"
+          },
+          "can_edit_entries": {
+            "type": "boolean",
+            "description": "Whether the user's role may edit entries, which an author needs"
           }
         },
         "required": [
           "id",
           "name",
           "role",
-          "role_name"
+          "role_name",
+          "can_edit_entries"
         ]
       },
       "User": {

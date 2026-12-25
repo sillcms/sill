@@ -28,8 +28,10 @@ export function updateRole(key: Role, input: RoleInput) {
   return api<{ data: RoleDetails }>(`/roles/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify(input) }).then((r) => r.data);
 }
 
-export function deleteRole(key: Role) {
-  return api<void>(`/roles/${encodeURIComponent(key)}`, { method: 'DELETE' });
+// updatedAt is that of the role that was seen: its key is free for a new role
+// once it is deleted.
+export function deleteRole(key: Role, updatedAt: string) {
+  return api<void>(`/roles/${encodeURIComponent(key)}?${new URLSearchParams({ updated_at: updatedAt })}`, { method: 'DELETE' });
 }
 
 type Roles = readonly RoleDetails[] | undefined;

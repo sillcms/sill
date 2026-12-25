@@ -482,8 +482,9 @@ func (s *Store) UpdateRole(ctx context.Context, by *User, key Role, in RoleInput
 
 // DeleteRole removes a custom role that nobody has. It is a conflict for a
 // built-in role (ErrRoleBuiltIn) and while a person, an open invitation or
-// single sign-on uses the role (ErrRoleInUse).
-func (s *Store) DeleteRole(ctx context.Context, key Role) error {
+// single sign-on uses the role (ErrRoleInUse). When updatedAt is set, it is
+// ErrRoleStale if the role changed since.
+func (s *Store) DeleteRole(ctx context.Context, key Role, updatedAt *time.Time) error {
 	if key.BuiltIn() {
 		return ErrRoleBuiltIn
 	}
@@ -500,6 +501,9 @@ func (s *Store) DeleteRole(ctx context.Context, key Role) error {
 		d, err := roleDetails(ctx, tx, key)
 		if err != nil {
 			return err
+		}
+		if updatedAt != nil && !updatedAt.Equal(d.UpdatedAt) {
+			return ErrRoleStale
 		}
 		if d.People+d.OpenInvites > 0 {
 			return roleInUseError{fmt.Sprintf("people or invitations still have this role (people: %d, open invitations: %d); give them another one first", d.People, d.OpenInvites)}

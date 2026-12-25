@@ -5,7 +5,7 @@ import type { Role } from './roles';
 
 export type UserRow = components['schemas']['User'];
 export type DirectoryUser = components['schemas']['DirectoryUser'];
-export type Person = Pick<components['schemas']['Person'], 'id' | 'name'> & Partial<Pick<components['schemas']['Person'], 'role_name'>>;
+export type Person = Pick<components['schemas']['Person'], 'id' | 'name'> & Partial<Pick<components['schemas']['Person'], 'role_name' | 'can_edit_entries'>>;
 export type Token = components['schemas']['Token'];
 export type CreatedToken = components['schemas']['CreatedToken'];
 export type OwnedToken = components['schemas']['OwnedToken'];

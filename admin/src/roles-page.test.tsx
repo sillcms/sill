@@ -10,7 +10,7 @@ import { createQueryClient } from './query-client';
 import type { RoleDetails } from './roles';
 import { Route as UsersRoute } from './routes/_app/users';
 import { profileFor, roleFixture, roleList } from './test-capabilities';
-import type { DirectoryUser } from './users';
+import { type DirectoryUser, invitesQuery } from './users';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -29,6 +29,7 @@ function person(name: string, role: string): DirectoryUser {
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
     can_publish: false,
+    can_edit_entries: true,
     deactivated_at: null,
     last_active_at: null,
     has_second_step: false,
@@ -81,6 +82,7 @@ async function mountUsers(search: string, server: { roles: RoleDetails[]; people
   });
   await act(async () => router.load());
   return {
+    client,
     host,
     writes,
     close: async () => {
@@ -232,7 +234,22 @@ test('a role in use says who has it instead of offering to delete it', async () 
     await press('Delete…');
     await press('Delete role');
     await until(() => dialog() === null, 'the confirmation to close');
-    expect(page.writes).toEqual([{ method: 'DELETE', url: '/roles/idle', body: undefined }]);
+    expect(page.writes).toEqual([{ method: 'DELETE', url: '/roles/idle?updated_at=2026-12-01T00%3A00%3A00Z', body: undefined }]);
+  } finally {
+    await page.close();
+  }
+});
+
+test('saving a role reads the invitations again', async () => {
+  const page = await mountUsers('tab=roles', { roles: [reviewer()] }, () => Response.json({ data: reviewer() }));
+  page.client.setQueryData(invitesQuery(1).queryKey, { data: [], total: 0, counts: { people: 0, invites: 0 } });
+  try {
+    await press('Actions for Reviewer');
+    await press('Edit…');
+    await until(() => dialog() !== null, 'the form');
+    await press('Save role');
+    await until(() => dialog() === null, 'the form to close');
+    expect(page.client.getQueryState(invitesQuery(1).queryKey)?.isInvalidated).toBe(true);
   } finally {
     await page.close();
   }

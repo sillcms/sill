@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"time"
+
 	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/auth"
@@ -74,7 +76,15 @@ func registerRoleRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.Auth.DeleteRole(c.Context(), key); err != nil {
+		var updatedAt *time.Time
+		if raw := c.Query("updated_at"); raw != "" {
+			t, err := time.Parse(time.RFC3339Nano, raw)
+			if err != nil {
+				return fiber.NewError(fiber.StatusBadRequest, "updated_at must be an RFC 3339 time")
+			}
+			updatedAt = &t
+		}
+		if err := d.Auth.DeleteRole(c.Context(), key, updatedAt); err != nil {
 			return err
 		}
 		return c.SendStatus(fiber.StatusNoContent)
