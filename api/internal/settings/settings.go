@@ -34,6 +34,7 @@ import (
 	"gocms/api/internal/logging"
 	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/themes"
 )
 
 // ValidationError is safe to show to API callers.
@@ -96,6 +97,7 @@ type Settings struct {
 	// has the one in CacheLifetimeDefaultSeconds.
 	CacheLifetimeSeconds        cachelifetime.Seconds `json:"cache_lifetime_seconds"`
 	CacheLifetimeDefaultSeconds cachelifetime.Seconds `json:"cache_lifetime_default_seconds"`
+	Theme                       ThemeSettings         `json:"theme"`
 	UpdatedAt                   *time.Time            `json:"updated_at,omitempty"`
 	// HomeRedirects, set by Put only, names the redirects a person manages that
 	// hide a chosen homepage.
@@ -166,7 +168,8 @@ type LanguageSettings struct {
 // client that doesn't send them can't reset them. A nil WritingBrief keeps the
 // stored brief for the same reason, and so does a nil CacheLifetimeSeconds; one
 // that is sent replaces all lifetimes, and a kind that is missing or nil in it
-// goes back to its default.
+// goes back to its default. A nil Theme keeps the stored choice and options; one
+// that is sent replaces the choice and the options of the themes it names.
 type Input struct {
 	RefuseApprovalOff      error                       `json:"-"`
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
@@ -185,6 +188,7 @@ type Input struct {
 	Languages              map[string]LanguageSettings `json:"languages"`
 	AgentSettings          *AgentSettings              `json:"agent_settings"`
 	CacheLifetimeSeconds   map[cachelifetime.Kind]*int `json:"cache_lifetime_seconds"`
+	Theme                  *ThemeSettings              `json:"theme"`
 	UpdatedAt              *time.Time                  `json:"updated_at"`
 }
 
@@ -218,6 +222,9 @@ type Public struct {
 	// AgentSettingsUnreadable tells the renderer that settings are stored but
 	// do not decode, so it must not take AgentSettings as unset.
 	AgentSettingsUnreadable bool `json:"agent_settings_unreadable,omitempty"`
+	// Theme is nil while no theme is chosen: the renderer then follows its own
+	// SITE_THEME.
+	Theme *PublicTheme `json:"theme,omitempty"`
 	// AIPolicyDefault is what a policy switch follows while AgentSettings
 	// leaves it unset. The renderer reads its own SITE_AI_* variables.
 	AIPolicyDefault AIPolicyDefault `json:"-"`
@@ -360,6 +367,11 @@ func (in *Input) normalize() error {
 			delete(in.CacheLifetimeSeconds, kind)
 		}
 	}
+	if in.Theme != nil {
+		if err := in.Theme.normalize(); err != nil {
+			return err
+		}
+	}
 	if in.AgentSettings != nil {
 		return in.AgentSettings.normalize()
 	}
@@ -461,10 +473,11 @@ type Store struct {
 	pool   *pgxpool.Pool
 	notify deploy.PublicChangeNotifier
 	model  *model.Model
-	// agentSettingsWarned and cacheLifetimesWarned keep a corrupted out-of-band
-	// value from logging on every read.
+	// agentSettingsWarned, cacheLifetimesWarned and themeMissingWarned keep a
+	// value the server cannot use from logging on every read.
 	agentSettingsWarned  sync.Once
 	cacheLifetimesWarned sync.Once
+	themeMissingWarned   sync.Once
 	// DefaultRenderMode applies while render_mode has never been saved; empty
 	// means RenderLive.
 	DefaultRenderMode string
@@ -523,6 +536,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 	out := Settings{Languages: map[string]LanguageSettings{}}
 	var google, bing *string
 	var rawAgents, rawLifetimes []byte
+	var themeOptions map[string]map[string]string
 	err := q.QueryRow(ctx, `SELECT
 			COALESCE((SELECT code FROM languages WHERE is_default), ''),
 			s.google_site_verification, s.bing_site_verification, COALESCE(s.timezone, $1),
@@ -537,7 +551,8 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			COALESCE(s.site_url, ''), COALESCE(s.maintenance_mode, false), COALESCE(s.robots_txt, ''),
 			COALESCE(s.scheduled_publishing, true), COALESCE(s.require_approval, false), COALESCE(s.writing_brief, ''), s.render_mode,
 			COALESCE(s.post_language_fallback, $2), COALESCE(s.page_language_fallback, $2),
-			COALESCE(s.agent_settings, '{}'), COALESCE(s.cache_lifetime_seconds, '{}'), s.updated_at
+			COALESCE(s.agent_settings, '{}'), COALESCE(s.cache_lifetime_seconds, '{}'), s.updated_at,
+			s.theme, `+storedThemeOptions+`
 		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone, FallbackHide).
 		Scan(&out.DefaultLanguage, &google, &bing, &out.Timezone,
 			&out.SEOTemplates.Title, &out.SEOTemplates.Description,
@@ -549,9 +564,16 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			&out.SEOTemplates.Post.Noindex, &out.SEOTemplates.Page.Noindex,
 			&out.DefaultShareImageID,
 			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.RequireApproval, &out.WritingBrief, &out.RenderMode,
-			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &rawAgents, &rawLifetimes, &out.UpdatedAt)
+			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &rawAgents, &rawLifetimes, &out.UpdatedAt,
+			&out.Theme.Key, &themeOptions)
 	if err != nil {
 		return out, err
+	}
+	out.Theme.Options = map[string]map[string]string{}
+	for _, key := range themeKeys() {
+		if values := declaredOptions(key, themeOptions[key]); len(values) > 0 {
+			out.Theme.Options[key] = values
+		}
 	}
 	// Failing here would also block the save that replaces the value.
 	if out.AgentSettings, err = decodeAgentSettings(rawAgents); err != nil {
@@ -685,6 +707,11 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents, in.WritingBrief, lifetimes); err != nil {
 			return Settings{}, mapErr(err, "home_entry_id")
 		}
+		if in.Theme != nil {
+			if err := putTheme(ctx, tx, *in.Theme); err != nil {
+				return Settings{}, err
+			}
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
 			return Settings{}, err
 		}
@@ -811,7 +838,8 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	out := Public{Languages: map[string]PublicLanguage{}}
 	var google, bing *string
 	var shareKey, renderMode *string
-	var analyticsProvider, analyticsSiteID *string
+	var analyticsProvider, analyticsSiteID, theme *string
+	var themeOptions map[string]any
 	var rawAgents, rawLifetimes []byte
 	t := &out.SEOTemplates
 	err := s.pool.QueryRow(ctx, `SELECT s.google_site_verification, s.bing_site_verification,
@@ -821,15 +849,16 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 			s.seo_category_noindex, s.seo_tag_noindex, s.seo_post_noindex, s.seo_page_noindex, m.storage_key,
 			s.site_url, s.maintenance_mode, s.robots_txt, s.render_mode,
 			s.post_language_fallback, s.page_language_fallback,
-			s.analytics_provider, s.analytics_site_id, s.agent_settings, s.cache_lifetime_seconds, NOT s.cdn_purge_enabled
+			s.analytics_provider, s.analytics_site_id, s.agent_settings, s.cache_lifetime_seconds, NOT s.cdn_purge_enabled,
+			s.theme, `+publicThemeOptions+`
 		FROM site_settings s
-		LEFT JOIN media m ON m.id = s.seo_share_image_id AND m.status = 'live'`).Scan(&google, &bing,
+		LEFT JOIN media m ON m.id = s.seo_share_image_id AND m.status = 'live'`, themeKeys(), themes.Fallback).Scan(&google, &bing,
 		&t.Title, &t.Description, &t.Category.Title, &t.Category.Description, &t.Tag.Title, &t.Tag.Description,
 		&t.Post.Title, &t.Post.Description, &t.Page.Title, &t.Page.Description,
 		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey,
 		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &renderMode,
 		&out.LanguageFallback.Post, &out.LanguageFallback.Page,
-		&analyticsProvider, &analyticsSiteID, &rawAgents, &rawLifetimes, &out.CDNPurgeOff)
+		&analyticsProvider, &analyticsSiteID, &rawAgents, &rawLifetimes, &out.CDNPurgeOff, &theme, &themeOptions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		out.LanguageFallback = LanguageFallback{Post: FallbackHide, Page: FallbackHide}
 		out.AgentSettings = &AgentSettings{AICrawlers: map[string]string{}}
@@ -852,6 +881,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 			})
 		}
 	}
+	out.Theme = s.publicTheme(ctx, theme, themeOptions)
 	out.RenderMode = s.renderMode(renderMode)
 	out.AIPolicyDefault = s.AIPolicyDefault
 	out.GoogleSiteVerification = deref(google)

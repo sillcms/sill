@@ -30,7 +30,7 @@ func TestDecodeInputRejectsUnknownKeys(t *testing.T) {
 	for _, body := range []string{
 		`{"site_name": "Top level is per language"}`,
 		`{"languages": {"en": {"site_name": "x", "logo": "/x.png"}}}`,
-		`{"google_site_verification": "", "theme": "dark"}`,
+		`{"google_site_verification": "", "logo": "/x.png"}`,
 	} {
 		_, err := DecodeInput(strings.NewReader(body))
 		var v ValidationError

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -91,6 +92,39 @@ func TestPreviewSectionIsRenderedEveryTimeAndNeverShared(t *testing.T) {
 	}
 	if _, ok, _ := cache.Get(t.Context(), path+"/"); ok {
 		t.Fatal("section stored in the page cache")
+	}
+}
+
+func TestThemePreviewPagesAreNeverShared(t *testing.T) {
+	var paths []string
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.EscapedPath())
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, s-maxage=60")
+		w.Header().Set("X-Cache-Tags", "site")
+		_, _ = w.Write([]byte("<h1>Page</h1>"))
+	}), cache, nil)
+
+	base := "/preview/lp_0123456789abcdef/site/"
+	asked := []string{base, base, base + "blog/hello/", base + "%D7%A9%D7%9C%D7%95%D7%9D"}
+	for _, path := range asked {
+		status, header, body := request(t, app, http.MethodGet, path, nil)
+		if status != http.StatusOK || string(body) != "<h1>Page</h1>" {
+			t.Fatalf("GET %s = %d %q", path, status, body)
+		}
+		if header.Get("Cache-Control") != "private, no-store" || header.Get("X-Robots-Tag") != "noindex, nofollow" || header.Get("Referrer-Policy") != "no-referrer" || header.Get("X-Cache-Tags") != "" {
+			t.Errorf("GET %s headers = %v, want a page that is not stored or indexed", path, header)
+		}
+	}
+	want := []string{base, base, base + "blog/hello/", base + "%D7%A9%D7%9C%D7%95%D7%9D/"}
+	if !slices.Equal(paths, want) {
+		t.Fatalf("renderer asked for %q, want %q", paths, want)
+	}
+	for _, path := range want {
+		if _, ok, _ := cache.Get(t.Context(), path); ok {
+			t.Errorf("%s is stored in the page cache", path)
+		}
 	}
 }
 

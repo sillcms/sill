@@ -19,7 +19,7 @@ func TestSectionStylesComeFromTheRenderer(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"theme":"site","styles":{` +
+		_, _ = w.Write([]byte(`{"theme":"site","server_theme":"starter","styles":{` +
 			`"sectionCards":[{"key":"diagram","label":"Diagram","description":"Cards joined by arrows."},{"key":"Bad Key","label":"x"},{"key":"tiles","label":" "}],` +
 			`"blockquote":[{"key":"wide","label":"Wide"}]}}`))
 	}))
@@ -30,7 +30,7 @@ func TestSectionStylesComeFromTheRenderer(t *testing.T) {
 	full := tokenForUser(t, store, author, nil)
 
 	status, raw := request(t, app, http.MethodGet, "/api/v1/admin/section-styles", full, "")
-	want := `{"data":{"theme":"site","styles":{"sectionCards":[{"key":"diagram","label":"Diagram","description":"Cards joined by arrows."}]}}}`
+	want := `{"data":{"theme":"site","server_theme":"starter","styles":{"sectionCards":[{"key":"diagram","label":"Diagram","description":"Cards joined by arrows."}]}}}`
 	if status != http.StatusOK || !sameJSON(t, raw, want) {
 		t.Fatalf("section styles: %d %s, want %s", status, raw, want)
 	}

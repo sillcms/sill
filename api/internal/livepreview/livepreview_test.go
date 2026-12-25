@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/settings"
 )
 
 type clock struct{ t time.Time }
@@ -272,5 +273,38 @@ func TestUserByteBudgetSpansSessionsAndSparesOtherUsers(t *testing.T) {
 	}
 	if _, err := s.Open(theirs); err != nil {
 		t.Fatalf("another user's draft was evicted: %v", err)
+	}
+}
+
+func TestThemeDraftHasItsOwnTokenPerSession(t *testing.T) {
+	s, _ := newTestStore()
+	sess, user := uuid.New(), uuid.New()
+	entryToken, _, err := s.Put(sess, user, uuid.New(), in("a post"), 10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theme := func(key string) settings.PublicTheme { return settings.PublicTheme{Key: key} }
+	token, _, err := s.PutTheme(sess, user, theme("business"), 10, 2)
+	if err != nil || token == entryToken || !IsToken(token) {
+		t.Fatalf("theme token = %q, %v; want a live preview token of its own", token, err)
+	}
+	if again, _, err := s.PutTheme(sess, user, theme("starter"), 10, 3); err != nil || again != token {
+		t.Fatalf("second theme = %q, %v; want the held token %q", again, err, token)
+	}
+	if late, _, err := s.PutTheme(sess, user, theme("business"), 10, 2); err != nil || late != token {
+		t.Fatalf("late theme = %q, %v; want the held token", late, err)
+	}
+	if d, err := s.Open(token); err != nil || d.Theme == nil || d.Theme.Key != "starter" {
+		t.Fatalf("theme draft = %+v, %v; want the newest theme", d, err)
+	}
+	if d, err := s.Open(entryToken); err != nil || d.Theme != nil || d.Input.Title != "a post" {
+		t.Fatalf("entry draft = %+v, %v; want the entry untouched", d, err)
+	}
+	if other, _, err := s.PutTheme(uuid.New(), user, theme("business"), 10, 1); err != nil || other == token {
+		t.Fatalf("theme of another session = %q, %v; want a token of its own", other, err)
+	}
+	s.ForgetSession(user, sess)
+	if _, err := s.Open(token); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("theme draft after its session ended = %v, want ErrNotFound", err)
 	}
 }

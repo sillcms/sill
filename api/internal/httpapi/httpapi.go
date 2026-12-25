@@ -224,6 +224,7 @@ func New(d Deps) *fiber.App {
 	registerGlobalRoutes(adm, d)
 	registerTermRoutes(adm, d)
 	registerSettingsRoutes(adm, d)
+	registerThemeRoutes(adm, d)
 	registerAgentRoutes(adm, d)
 	registerSignedBotRoutes(adm, d)
 	registerAgentReadinessRoutes(adm, d)

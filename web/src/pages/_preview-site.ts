@@ -1,0 +1,39 @@
+// The site's own pages in a theme an administrator is trying out, at
+// /preview/TOKEN/site/PATH. The page itself is drawn by the route visitors get.
+// Served only in server mode and only for the token of a theme preview.
+import type { APIRoute } from "astro";
+import { previewTheme, previewWithTheme } from "../lib/cms";
+import { previewedPath, previewHref, previewLinks } from "../lib/theme-preview";
+
+const messages = {
+  "expired": [410, "This preview has expired. Open it again from the admin."],
+  "signed-out": [401, "Your session has ended. Sign in to the admin again to see this preview."],
+  "forbidden": [403, "Your account may no longer change the theme."],
+  "not-found": [404, "This preview has ended. Open it again from the admin."],
+} as const;
+
+export const GET: APIRoute = async (context) => {
+  const headers = new Headers({
+    "Cache-Control": "private, no-store",
+    "X-Robots-Tag": "noindex, nofollow",
+    "Referrer-Policy": "no-referrer",
+  });
+  const token = context.params.token ?? "";
+  const path = previewedPath(context.params.path ?? "");
+  const preview = await previewTheme(token);
+  if (preview.state !== "ok" || !path) {
+    const [status, message] = messages[preview.state === "ok" ? "not-found" : preview.state];
+    headers.set("Content-Type", "text/plain; charset=utf-8");
+    return new Response(`${message}\n`, { status, headers });
+  }
+  previewWithTheme(preview.theme);
+  const page = await context.rewrite(`${path}${context.url.search}`);
+  const base = `/preview/${token}/site/`;
+  for (const [name, value] of page.headers) {
+    if (!headers.has(name) && name !== "content-length") headers.set(name, value);
+  }
+  const location = page.headers.get("Location");
+  if (location) headers.set("Location", previewHref(location, base));
+  const html = page.headers.get("Content-Type")?.includes("text/html");
+  return new Response(html ? previewLinks(await page.text(), base) : page.body, { status: page.status, headers });
+};

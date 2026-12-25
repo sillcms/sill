@@ -3141,7 +3141,7 @@
             "name": "unused",
             "in": "query",
             "required": false,
-            "description": "true lists only files that no entry or saved draft uses as its cover, in its body or as its share image.",
+            "description": "true lists only files that no entry or saved draft uses as its cover, in its body or as its share image, and that no theme option names.",
             "schema": {
               "type": "boolean"
             }
@@ -3185,7 +3185,7 @@
                             "properties": {
                               "use_count": {
                                 "type": "integer",
-                                "description": "Entries whose live row or saved draft uses the file, each counted once."
+                                "description": "Entries whose live row or saved draft uses the file, each counted once, plus the theme options that name it."
                               }
                             }
                           }
@@ -3905,11 +3905,11 @@
     "/api/v1/admin/media/{id}/usage": {
       "get": {
         "operationId": "getMediaUsage",
-        "summary": "List the entries that use a file",
+        "summary": "List where a file is used",
         "tags": [
           "media"
         ],
-        "description": "Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file.",
+        "description": "Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file. themes lists the theme options that name the file, such as a logo.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -3924,7 +3924,8 @@
                   "type": "object",
                   "required": [
                     "data",
-                    "hidden"
+                    "hidden",
+                    "themes"
                   ],
                   "properties": {
                     "data": {
@@ -3937,6 +3938,27 @@
                       "type": "integer",
                       "minimum": 0,
                       "description": "Entries that use the file but the caller may not open."
+                    },
+                    "themes": {
+                      "type": "array",
+                      "description": "Theme options that name the file, whether or not the theme is the chosen one.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "theme",
+                          "option"
+                        ],
+                        "properties": {
+                          "theme": {
+                            "type": "string",
+                            "description": "The theme's name"
+                          },
+                          "option": {
+                            "type": "string",
+                            "description": "The option's label"
+                          }
+                        }
+                      }
                     }
                   }
                 }
@@ -7611,6 +7633,125 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/themes": {
+      "get": {
+        "operationId": "listThemes",
+        "summary": "List the themes in the site's code",
+        "description": "Themes are code: this lists the ones this version of the site has, with the options an administrator can set for each. The choice and the option values are theme in the site settings.",
+        "tags": [
+          "settings"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Theme"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/themes/preview": {
+      "put": {
+        "operationId": "putThemePreview",
+        "summary": "Preview the site in a theme without saving it",
+        "description": "Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after the last send, and the address opens only while the session that sent it is signed in and its user may change the settings. One session keeps one token. Send X-Live-Preview-Revision with a number that grows with each send, so that a late request does not replace a newer theme. The address has no page while the site is served as a static build.",
+        "tags": [
+          "settings"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "key"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "description": "Key of a theme from GET /themes"
+                  },
+                  "options": {
+                    "$ref": "#/components/schemas/ThemeOptionValues"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LivePreview"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "The server holds as many previews as it can; try again shortly",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -16172,6 +16313,10 @@
                           "type": "string",
                           "description": "The active theme's key."
                         },
+                        "server_theme": {
+                          "type": "string",
+                          "description": "The key of the theme that the renderer's SITE_THEME gives while none is chosen in the settings; absent when the renderer does not say."
+                        },
                         "styles": {
                           "type": "object",
                           "description": "Styles by section _type; a type with none is left out.",
@@ -24652,7 +24797,8 @@
           "cache_lifetime_default_seconds",
           "render_mode",
           "effective_render_mode",
-          "language_fallback"
+          "language_fallback",
+          "theme"
         ],
         "properties": {
           "agent_settings": {
@@ -24754,6 +24900,9 @@
           },
           "seo_templates": {
             "$ref": "#/components/schemas/SeoTemplates"
+          },
+          "theme": {
+            "$ref": "#/components/schemas/ThemeSettings"
           }
         }
       },
@@ -24947,6 +25096,122 @@
           },
           "seo_templates": {
             "$ref": "#/components/schemas/SeoTemplates"
+          },
+          "theme": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The theme to use; null or left out leaves the choice to the server's SITE_THEME variable"
+              },
+              "options": {
+                "type": "object",
+                "description": "Replaces the options of the themes it names and keeps those of the others",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ThemeOptionValues"
+                }
+              }
+            },
+            "description": "Leave it out to keep the stored theme and options. The options of a theme apply while it is the chosen one."
+          }
+        }
+      },
+      "Theme": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "description",
+          "options"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]+$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "description": "What an administrator can set for the theme; empty for a theme without options",
+            "items": {
+              "$ref": "#/components/schemas/ThemeOption"
+            }
+          }
+        }
+      },
+      "ThemeOption": {
+        "type": "object",
+        "required": [
+          "key",
+          "type",
+          "label",
+          "description"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]+$"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "color",
+              "image",
+              "text"
+            ],
+            "description": "color is a hex colour such as #0057b8, dark enough to read on the theme's background; image is the id of an image in the media library; text is plain text whose line breaks are kept"
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "default": {
+            "type": "string",
+            "description": "The theme's own colour, which an empty value keeps; absent for the other types"
+          },
+          "max_length": {
+            "type": "integer",
+            "description": "The most characters a text holds; absent for the other types"
+          }
+        }
+      },
+      "ThemeOptionValues": {
+        "type": "object",
+        "description": "Values by option key. An empty value or a missing option is the theme's own look.",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "ThemeSettings": {
+        "type": "object",
+        "required": [
+          "key",
+          "options"
+        ],
+        "properties": {
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The chosen theme; null while the server's SITE_THEME variable decides. A key that GET /themes does not list is a theme that left the code: the site then uses the starter theme."
+          },
+          "options": {
+            "type": "object",
+            "description": "Option values by theme key. A theme keeps its own while another is chosen.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ThemeOptionValues"
+            }
           }
         }
       },

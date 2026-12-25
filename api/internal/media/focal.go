@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/themes"
 )
 
 // FocalPoint is the point of an image kept in view when it is cropped, from 0
@@ -82,11 +84,19 @@ type Use struct {
 // recently changed entries, not every one.
 const maxUses = 50
 
-// Usage is where a file is shown: the entries the caller may open, and a
-// count of the other entries that use it, which the caller may not see.
+// ThemeUse is a theme option that names the file, by the names the admin shows.
+type ThemeUse struct {
+	Theme  string `json:"theme"`
+	Option string `json:"option"`
+}
+
+// Usage is where a file is shown: the entries the caller may open, a count of
+// the other entries that use it, which the caller may not see, and the themes
+// that show it on every page while they are the site's theme.
 type Usage struct {
-	Uses   []Use `json:"data"`
-	Hidden int   `json:"hidden"`
+	Uses   []Use      `json:"data"`
+	Hidden int        `json:"hidden"`
+	Themes []ThemeUse `json:"themes"`
 }
 
 // Usage lists the entries that show the file as their cover, in their
@@ -104,6 +114,10 @@ func (s *Store) Usage(ctx context.Context, id uuid.UUID, user *auth.User) (Usage
 	}
 	if !live {
 		return Usage{}, ErrNotFound
+	}
+	themeUses, err := s.themeUses(ctx, id)
+	if err != nil {
+		return Usage{}, err
 	}
 	// A caller without entries:read, such as a token scoped to media only,
 	// sees every use as hidden: the entry API would not show it these entries.
@@ -131,7 +145,7 @@ func (s *Store) Usage(ctx context.Context, id uuid.UUID, user *auth.User) (Usage
 		return Usage{}, err
 	}
 	defer rows.Close()
-	out := Usage{Uses: []Use{}}
+	out := Usage{Uses: []Use{}, Themes: themeUses}
 	for rows.Next() {
 		var u Use
 		var visible bool
@@ -143,4 +157,25 @@ func (s *Store) Usage(ctx context.Context, id uuid.UUID, user *auth.User) (Usage
 		}
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) themeUses(ctx context.Context, id uuid.UUID) ([]ThemeUse, error) {
+	rows, err := s.pool.Query(ctx, `SELECT theme, option FROM theme_options WHERE media_id = $1 ORDER BY theme, option`, id)
+	if err != nil {
+		return nil, err
+	}
+	uses, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ThemeUse])
+	if err != nil {
+		return nil, err
+	}
+	for i, use := range uses {
+		// A theme that left the code keeps its options, and only its key is known.
+		if theme, ok := themes.Find(use.Theme); ok {
+			uses[i].Theme = theme.Name
+			if option, ok := theme.Option(use.Option); ok {
+				uses[i].Option = option.Label
+			}
+		}
+	}
+	return uses, nil
 }

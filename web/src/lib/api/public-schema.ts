@@ -465,6 +465,23 @@ export interface components {
             language_fallback?: components["schemas"]["LanguageFallback"];
             /** @description Public analytics script settings; null when disconnected. No credentials or connection state are exposed */
             analytics: components["schemas"]["PublicAnalytics"] | null;
+            theme?: components["schemas"]["PublicTheme"];
+        };
+        /** @description The theme chosen in the admin and its options; absent while none is chosen, when the renderer follows its own SITE_THEME */
+        PublicTheme: {
+            key: string;
+            /** @description Values by option key: a string, or an object for an image */
+            options: {
+                [key: string]: string | components["schemas"]["PublicThemeImage"];
+            };
+        };
+        PublicThemeImage: {
+            /** @description Site path of the file */
+            url: string;
+            width?: number;
+            height?: number;
+            /** @description First 8 hex characters of the file's sha256, so that a replaced file gets new addresses */
+            version: string;
         };
         TermTranslation: {
             /** Format: uuid */

@@ -324,6 +324,24 @@ export type PreviewResult =
 // A live preview token answers 401 once the editor's session has ended and
 // 403 once the editor may no longer edit the entry.
 export async function previewEntry(token: string, fetcher: typeof fetch = fetch): Promise<PreviewResult> {
+  const opened = await openPreview(token, fetcher);
+  if ("state" in opened) return opened;
+  const { data, entries } = opened;
+  if (!data) return { state: "not-found" };
+  const result = { state: "ok", entry: data, translations: data.translations ?? [], terms: data.terms ?? [] } as const;
+  return entries ? { ...result, releaseEntries: entries } : result;
+}
+
+type RefusedPreview = Exclude<PreviewResult, { state: "ok" }>;
+
+/** Resolves the token of a theme an administrator is trying out. A token of any other preview is not found. */
+export async function previewTheme(token: string, fetcher: typeof fetch = fetch): Promise<{ state: "ok"; theme: SiteTheme } | RefusedPreview> {
+  const opened = await openPreview(token, fetcher);
+  if ("state" in opened) return opened;
+  return opened.theme ? { state: "ok", theme: opened.theme } : { state: "not-found" };
+}
+
+async function openPreview(token: string, fetcher: typeof fetch): Promise<{ data?: Entry; entries?: Entry[]; theme?: SiteTheme } | RefusedPreview> {
   const res = await fetcher(`${publicAPIBase}/preview`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -334,9 +352,7 @@ export async function previewEntry(token: string, fetcher: typeof fetch = fetch)
   if (res.status === 403) return { state: "forbidden" };
   if (res.status === 404) return { state: "not-found" };
   if (!res.ok) throw new Error(`CMS /preview: ${res.status}`);
-  const { data, entries }: { data: Entry; entries?: Entry[] } = await res.json();
-  const result = { state: "ok", entry: data, translations: data.translations ?? [], terms: data.terms ?? [] } as const;
-  return entries ? { ...result, releaseEntries: entries } : result;
+  return await res.json();
 }
 
 export type HomeRef = { type: string; slug: string };
@@ -353,7 +369,12 @@ export type TermSeoTemplates = {
 };
 export type LanguageFallback = Record<string, "hide" | "default">;
 export type AnalyticsSettings = { provider: string; site_id: string };
+/** An image chosen for a theme option; url is its site path. */
+export type ThemeImage = { url: string; width?: number; height?: number; version?: string };
+/** The theme chosen in the admin with its option values, or no value while SITE_THEME decides. */
+export type SiteTheme = { key: string; options: Record<string, string | ThemeImage> };
 export type SiteSettings = {
+  theme?: SiteTheme;
   analytics?: AnalyticsSettings | null;
   google_site_verification?: string;
   bing_site_verification?: string;
@@ -371,10 +392,12 @@ type SettingsRead = { read: number; settings: Promise<SiteSettings> };
 
 // A static build renders every page from one snapshot, so it asks once.
 let buildSettings: SettingsRead | undefined;
+let loadedBuildSettings: SiteSettings | undefined;
 // In server mode one request reads the settings once: the middleware needs the
 // AI policy for Content-Signal and must not add a second read to the page's.
 // signal aborts when the front door stops waiting, which ends the request's reads.
-const requestSettings = new AsyncLocalStorage<{ signal: AbortSignal | undefined; settings?: SettingsRead; aiPolicy?: Promise<SiteAIPolicy> }>();
+// theme is what a theme preview draws the site with; a rewritten request keeps it.
+const requestSettings = new AsyncLocalStorage<{ signal: AbortSignal | undefined; theme?: SiteTheme | undefined; settings?: SettingsRead; loaded?: SiteSettings; aiPolicy?: Promise<SiteAIPolicy> }>();
 
 function startSettingsRead(): SettingsRead {
   const read = ++readsStarted;
@@ -418,11 +441,31 @@ function currentSettingsRead(): SettingsRead {
 }
 
 export function withRequestSettings<T>(fn: () => T, signal?: AbortSignal): T {
-  return requestSettings.run({ signal }, fn);
+  return requestSettings.run({ signal, theme: requestSettings.getStore()?.theme }, fn);
 }
 
-export function siteSettings(): Promise<SiteSettings> {
-  return currentSettingsRead().settings;
+/**
+ * Draws the rest of this request with theme instead of the site's own. The
+ * page then holds a preview's address, so it leaves analytics out.
+ */
+export function previewWithTheme(theme: SiteTheme): void {
+  const scope = requestSettings.getStore();
+  if (!scope) throw new Error("a theme preview needs a request");
+  scope.theme = theme;
+}
+
+export async function siteSettings(): Promise<SiteSettings> {
+  const read = await currentSettingsRead().settings;
+  const scope = requestSettings.getStore();
+  const settings = scope?.theme ? { ...read, theme: scope.theme, analytics: null } : read;
+  if (isStaticOutput) loadedBuildSettings = settings;
+  else if (scope) scope.loaded = settings;
+  return settings;
+}
+
+/** The settings the page already read, for a component that is not handed them. It never reads them itself. */
+export function loadedSettings(): SiteSettings | undefined {
+  return isStaticOutput ? loadedBuildSettings : requestSettings.getStore()?.loaded;
 }
 
 /** The policy to publish; stored is false when the settings read failed and the policy is the last stored one or the environment's. */

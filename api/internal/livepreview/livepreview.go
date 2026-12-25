@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/settings"
 )
 
 // TokenPrefix starts every live preview token, so the renderer's preview route
@@ -52,8 +53,10 @@ var (
 	ErrFull = errors.New("live preview store is full")
 )
 
-// Draft is one editor's unsaved copy of an entry.
+// Draft is one editor's unsaved copy of an entry, or the theme an administrator
+// is trying out: then Theme is set, and EntryID and Input are empty.
 type Draft struct {
+	Theme     *settings.PublicTheme
 	EntryID   uuid.UUID
 	SessionID uuid.UUID
 	UserID    uuid.UUID
@@ -67,6 +70,7 @@ type Draft struct {
 	token   string
 }
 
+// key names a session's draft; entry is uuid.Nil for its theme.
 type key struct {
 	session uuid.UUID
 	entry   uuid.UUID
@@ -99,6 +103,17 @@ func IsToken(token string) bool {
 // earlier request cannot put older text over a newer draft, and the held
 // draft's token is returned.
 func (s *Store) Put(sessionID, userID, entryID uuid.UUID, in content.Input, size int, revision int64) (string, time.Time, error) {
+	return s.put(Draft{SessionID: sessionID, UserID: userID, EntryID: entryID, Input: in, size: size, Revision: revision})
+}
+
+// PutTheme saves the theme the session is trying out and returns its token. A
+// session has one, kept and replaced as Put does for an entry.
+func (s *Store) PutTheme(sessionID, userID uuid.UUID, theme settings.PublicTheme, size int, revision int64) (string, time.Time, error) {
+	return s.put(Draft{SessionID: sessionID, UserID: userID, Theme: &theme, size: size, Revision: revision})
+}
+
+func (s *Store) put(next Draft) (string, time.Time, error) {
+	sessionID, userID, size, revision := next.SessionID, next.UserID, next.size, next.Revision
 	if size > MaxDraftBytes {
 		return "", time.Time{}, ErrTooLarge
 	}
@@ -106,14 +121,14 @@ func (s *Store) Put(sessionID, userID, entryID uuid.UUID, in content.Input, size
 	defer s.mu.Unlock()
 	now := s.now()
 	s.sweep(now)
-	k := key{session: sessionID, entry: entryID}
+	k := key{session: sessionID, entry: next.EntryID}
 	if token, ok := s.tokens[k]; ok {
 		held := s.drafts[token]
 		if revision < held.Revision {
 			return token, held.ExpiresAt, nil
 		}
 		s.bytes += size - held.size
-		held.Input, held.size, held.Revision = in, size, revision
+		held.Input, held.Theme, held.size, held.Revision = next.Input, next.Theme, size, revision
 		held.ExpiresAt, held.updated = now.Add(TTL), now
 		if !s.makeRoom(sessionID, userID, token, false, 0) {
 			s.drop(token)
@@ -129,10 +144,8 @@ func (s *Store) Put(sessionID, userID, entryID uuid.UUID, in content.Input, size
 		return "", time.Time{}, err
 	}
 	token := TokenPrefix + hex.EncodeToString(random[:])
-	d := &Draft{
-		EntryID: entryID, SessionID: sessionID, UserID: userID, Input: in,
-		ExpiresAt: now.Add(TTL), Revision: revision, size: size, updated: now, token: token,
-	}
+	d := &next
+	d.ExpiresAt, d.updated, d.token = now.Add(TTL), now, token
 	s.drafts[token] = d
 	s.tokens[k] = token
 	s.bytes += size

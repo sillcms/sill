@@ -106,6 +106,7 @@ test('the AI usage rows name the site value next to Follow the site', () => {
     google_site_verification: '',
     bing_site_verification: '',
     timezone: 'UTC',
+    theme: { key: null, options: {} },
     site_url: 'https://example.org',
     maintenance_mode: false,
     robots_txt: '',

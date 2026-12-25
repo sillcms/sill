@@ -94,7 +94,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `MEDIA_S3_SECRET_ACCESS_KEY` | required for `s3` | S3 secret access key; never exposed to the browser or static build |
 | `MEDIA_S3_PATH_STYLE` | `false` | Use path-style bucket addressing, commonly needed for MinIO |
 | `MEDIA_PUBLIC_URL` | empty | Optional public CDN/custom-domain origin. When set, `/media/` requests redirect there and the Astro build allows resized images from its host |
-| `SITE_THEME` | `starter` | Theme key read by the Astro renderer: `starter` or `business`; unknown values use `starter` |
+| `SITE_THEME` | `starter` | The theme while an administrator has not chosen one in Settings → Theme: `starter`, `business` or `twentytwentyfive`; unknown values use `starter`. See [Themes](../guides/themes.md) |
 | `SITE_AI_SEARCH` | `yes` | Allow (`yes`) or block (`no`) AI search and answer crawlers; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `SITE_AI_INPUT` | `yes` | Allow (`yes`) or block (`no`) user-triggered AI agents; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `SITE_AI_TRAIN` | `no` | Allow (`yes`) or reserve (`no`) use for model training; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |

@@ -458,6 +458,19 @@
     margin-block: var(--space-2) 0;
   }
 
+  .business-footer-hours {
+    margin-block-start: var(--space-4);
+  }
+
+  .business-footer-hours h2 {
+    margin: 0;
+    font-size: 0.95rem;
+  }
+
+  .business-footer-hours p {
+    white-space: pre-line;
+  }
+
   .business-footer-nav ul {
     gap: var(--space-1) var(--space-3);
   }

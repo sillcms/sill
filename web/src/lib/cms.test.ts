@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { ApiError } from "./api/client";
-import { aiPolicyCacheHeaders, entries, entriesPage, previewEntry, publishedEntry, searchEntries, siteKeyHeader, resetLastStoredAIPolicy, siteAIPolicy, siteSettings, termArchive, terms, withRequestSettings, type Entry, type SearchHit, type Term } from "./cms";
+import { aiPolicyCacheHeaders, entries, entriesPage, previewEntry, previewTheme, previewWithTheme, loadedSettings, publishedEntry, searchEntries, siteKeyHeader, resetLastStoredAIPolicy, siteAIPolicy, siteSettings, termArchive, terms, withRequestSettings, type Entry, type SearchHit, type Term } from "./cms";
 import { mustAt } from "../test-utils";
 import { resolveAIPolicy } from "./aipolicy";
 
@@ -276,6 +276,39 @@ describe("keyset-backed site reads", () => {
       expect(result?.translations).toEqual([{ lang: "de", slug: "hallo", url: "https://example.test/de/blog/hallo/" }]);
       expect(result?.terms).toEqual([{ id: "term-1", taxonomy: "tag", slug: "news", name: "News" }]);
     });
+  });
+});
+
+describe("previewTheme", () => {
+  const theme = { key: "business", options: { accent: "#0057b8" } };
+
+  test("returns the theme of a theme preview and of no other preview", async () => {
+    expect(await previewTheme("lp_theme", recorder(200, { theme }).fetch)).toEqual({ state: "ok", theme });
+    expect(await previewTheme("lp_entry", recorder(200, { data: entry(1) }).fetch)).toEqual({ state: "not-found" });
+    expect(await previewEntry("lp_theme", recorder(200, { theme }).fetch)).toEqual({ state: "not-found" });
+    expect(await previewTheme("lp_theme", recorder(401, { status: 401 }).fetch)).toEqual({ state: "signed-out" });
+  });
+
+  test("draws one request with the theme and without analytics, and leaves the next request alone", async () => {
+    const saved = { languages: {}, theme: { key: "starter", options: {} }, analytics: { provider: "plausible", site_id: "a.example" } };
+    const original = globalThis.fetch;
+    globalThis.fetch = recorder(200, { data: saved }).fetch;
+    try {
+      const previewed = await withRequestSettings(() => {
+        previewWithTheme(theme);
+        // Astro runs the middleware again for the page the preview rewrites to.
+        return withRequestSettings(async () => {
+          expect(loadedSettings()).toBeUndefined();
+          const settings = await siteSettings();
+          expect(loadedSettings()).toEqual(settings);
+          return settings;
+        });
+      });
+      expect(previewed).toEqual({ languages: {}, theme, analytics: null });
+      expect(await withRequestSettings(() => siteSettings())).toEqual(saved);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });
 

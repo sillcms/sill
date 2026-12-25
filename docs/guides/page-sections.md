@@ -176,8 +176,8 @@ A key is 1 to 40 lowercase letters, digits or `-`. Sill's own themes declare non
 
 In the editor, a section's settings show a **Style** dropdown with **Default** and the active theme's styles for that
 type, each with its description. The choice is stored as `settings.style`. The admin reads the list from
-`GET /api/v1/admin/section-styles`; the API gets it from the renderer's `/section-styles.json`, since only the site
-code knows its theme.
+`GET /api/v1/admin/section-styles`; the API gets it from the renderer's `/section-styles.json`, since the
+looks are declared in the site's code. After a save in Settings → Theme the list is that of the new theme.
 
 `Section.astro` looks the section's style up in the active theme's `sectionStyles` for the section's type:
 

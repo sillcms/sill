@@ -76,6 +76,7 @@ GET /api/v1/admin/terms 2
 GET /api/v1/admin/terms/:id 2
 GET /api/v1/admin/entries/:id/terms 2
 GET /api/v1/admin/settings 2
+GET /api/v1/admin/themes 2
 GET /api/v1/admin/agents/reachability 2
 GET /api/v1/admin/agents/preview 3
 GET /api/v1/admin/signed-bots 2
@@ -300,6 +301,7 @@ PUT /api/v1/admin/globals/:id 2
 PUT /api/v1/admin/terms/:id 2
 PUT /api/v1/admin/entries/:id/terms 2
 PUT /api/v1/admin/settings 2
+PUT /api/v1/admin/themes/preview 2
 PUT /api/v1/admin/cache/cdn 2
 PUT /api/v1/admin/integrations/analytics 2
 PUT /api/v1/admin/integrations/email 3

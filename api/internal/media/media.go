@@ -487,6 +487,11 @@ func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		if err := checkScheduledUseTx(ctx, tx, id, user); err != nil {
 			return err
 		}
+		// The delete takes the theme's row with it, so this comes first.
+		themeTags, err := themeTagsTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		// The key comes from the deleted row itself: a signed-upload completion can
 		// move it to its final key until the row lock is ours.
 		var key, version, name string
@@ -501,7 +506,7 @@ func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		if !canManage(user, owner) {
 			return ErrForbidden
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, version),
+		if err := s.notify.PublicContentChangedTx(ctx, tx, append(fileTags(id, key, version), themeTags...),
 			mediaChange(ctx, user, "Deleted file '"+name+"'")); err != nil {
 			return err
 		}
@@ -510,6 +515,17 @@ func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		_, err = s.jobs.InsertTx(ctx, tx, PurgeDeletedArgs{ID: id, Key: key, Version: version}, nil)
 		return err
 	})
+}
+
+// themeTagsTx returns the tag of every page when a theme shows the file, such
+// as a logo: each page has it, and none carries the file's own tag for it.
+func themeTagsTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) ([]string, error) {
+	var used bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM theme_options WHERE media_id = $1)`, id).Scan(&used)
+	if err != nil || !used {
+		return nil, err
+	}
+	return []string{"site"}, nil
 }
 
 // checkManageTx is ErrForbidden unless user may manage the file. It takes no lock.

@@ -6,6 +6,7 @@ import { settingDestination, settingSection } from './settings-sections';
 test('search and server field errors target the section that owns the setting', () => {
   expect(settingDestination('timezone')).toBe('/settings');
   expect(settingDestination('default_language')).toBe('/settings/languages');
+  expect(settingDestination('theme')).toBe('/settings/theme');
   expect(settingDestination('robots_txt')).toBe('/settings/seo');
   expect(settingDestination('seo_templates.post.title')).toBe('/settings/seo');
   expect(settingDestination('require_approval')).toBe('/settings/editorial');
@@ -20,7 +21,7 @@ test('search and server field errors target the section that owns the setting', 
 
 test('a section-only form retains other sections and inactive language values in the replacement payload', async () => {
   const defaults = settingsFormValues({
-    default_language: 'en', site_url: 'https://example.org', timezone: 'Europe/Berlin',
+    default_language: 'en', site_url: 'https://example.org', timezone: 'Europe/Berlin', theme: { key: null, options: {} },
     maintenance_mode: false, scheduled_publishing: false, require_approval: true, writing_brief: 'Say we.',
     cache_lifetime_seconds: { entries: 7200, feeds: 0 }, cache_lifetime_default_seconds: { entries: 3600 },
     render_mode: null, effective_render_mode: 'live', robots_txt: 'User-agent: *\nDisallow: /private',

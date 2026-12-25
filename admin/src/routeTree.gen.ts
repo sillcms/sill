@@ -49,6 +49,7 @@ import { Route as AppSettingsGlobalsRouteImport } from './routes/_app/settings/g
 import { Route as AppSettingsLanguagesRouteImport } from './routes/_app/settings/languages'
 import { Route as AppSettingsPublishingRouteImport } from './routes/_app/settings/publishing'
 import { Route as AppSettingsSeoRouteImport } from './routes/_app/settings/seo'
+import { Route as AppSettingsThemeRouteImport } from './routes/_app/settings/theme'
 import { Route as AppTermsIndexRouteImport } from './routes/_app/terms/index'
 import { Route as AppTranslationsIndexRouteImport } from './routes/_app/translations/index'
 import { Route as AppTranslationsIdRouteImport } from './routes/_app/translations/$id'
@@ -253,6 +254,11 @@ const AppSettingsSeoRoute = AppSettingsSeoRouteImport.update({
   path: '/settings/seo',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsThemeRoute = AppSettingsThemeRouteImport.update({
+  id: '/settings/theme',
+  path: '/settings/theme',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppTermsIndexRoute = AppTermsIndexRouteImport.update({
   id: '/terms/',
   path: '/terms/',
@@ -309,6 +315,7 @@ export interface FileRoutesByFullPath {
   '/settings/languages': typeof AppSettingsLanguagesRoute
   '/settings/publishing': typeof AppSettingsPublishingRoute
   '/settings/seo': typeof AppSettingsSeoRoute
+  '/settings/theme': typeof AppSettingsThemeRoute
   '/translations/$id': typeof AppTranslationsIdRoute
   '/account/': typeof AppAccountIndexRoute
   '/entries/': typeof AppEntriesIndexRoute
@@ -354,6 +361,7 @@ export interface FileRoutesByTo {
   '/settings/languages': typeof AppSettingsLanguagesRoute
   '/settings/publishing': typeof AppSettingsPublishingRoute
   '/settings/seo': typeof AppSettingsSeoRoute
+  '/settings/theme': typeof AppSettingsThemeRoute
   '/translations/$id': typeof AppTranslationsIdRoute
   '/account': typeof AppAccountIndexRoute
   '/entries': typeof AppEntriesIndexRoute
@@ -401,6 +409,7 @@ export interface FileRoutesById {
   '/_app/settings/languages': typeof AppSettingsLanguagesRoute
   '/_app/settings/publishing': typeof AppSettingsPublishingRoute
   '/_app/settings/seo': typeof AppSettingsSeoRoute
+  '/_app/settings/theme': typeof AppSettingsThemeRoute
   '/_app/translations/$id': typeof AppTranslationsIdRoute
   '/_app/account/': typeof AppAccountIndexRoute
   '/_app/entries/': typeof AppEntriesIndexRoute
@@ -448,6 +457,7 @@ export interface FileRouteTypes {
     | '/settings/languages'
     | '/settings/publishing'
     | '/settings/seo'
+    | '/settings/theme'
     | '/translations/$id'
     | '/account/'
     | '/entries/'
@@ -493,6 +503,7 @@ export interface FileRouteTypes {
     | '/settings/languages'
     | '/settings/publishing'
     | '/settings/seo'
+    | '/settings/theme'
     | '/translations/$id'
     | '/account'
     | '/entries'
@@ -539,6 +550,7 @@ export interface FileRouteTypes {
     | '/_app/settings/languages'
     | '/_app/settings/publishing'
     | '/_app/settings/seo'
+    | '/_app/settings/theme'
     | '/_app/translations/$id'
     | '/_app/account/'
     | '/_app/entries/'
@@ -840,6 +852,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsSeoRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings/theme': {
+      id: '/_app/settings/theme'
+      path: '/settings/theme'
+      fullPath: '/settings/theme'
+      preLoaderRoute: typeof AppSettingsThemeRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/terms/': {
       id: '/_app/terms/'
       path: '/terms'
@@ -902,6 +921,7 @@ interface AppRouteChildren {
   AppSettingsLanguagesRoute: typeof AppSettingsLanguagesRoute
   AppSettingsPublishingRoute: typeof AppSettingsPublishingRoute
   AppSettingsSeoRoute: typeof AppSettingsSeoRoute
+  AppSettingsThemeRoute: typeof AppSettingsThemeRoute
   AppTranslationsIdRoute: typeof AppTranslationsIdRoute
   AppAccountIndexRoute: typeof AppAccountIndexRoute
   AppEntriesIndexRoute: typeof AppEntriesIndexRoute
@@ -944,6 +964,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSettingsLanguagesRoute: AppSettingsLanguagesRoute,
   AppSettingsPublishingRoute: AppSettingsPublishingRoute,
   AppSettingsSeoRoute: AppSettingsSeoRoute,
+  AppSettingsThemeRoute: AppSettingsThemeRoute,
   AppTranslationsIdRoute: AppTranslationsIdRoute,
   AppAccountIndexRoute: AppAccountIndexRoute,
   AppEntriesIndexRoute: AppEntriesIndexRoute,

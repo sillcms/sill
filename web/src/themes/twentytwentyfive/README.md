@@ -1,7 +1,7 @@
 # Twenty Twenty-Five theme
 
-A port of WordPress's Twenty Twenty-Five 1.3, default style only. Select it with
-`SITE_THEME=twentytwentyfive`. `NOTICE.md` credits the design reference and lists the bundled
+A port of WordPress's Twenty Twenty-Five 1.3, default style only. Select it in
+Settings → Theme or with `SITE_THEME=twentytwentyfive`. It has no options. `NOTICE.md` credits the design reference and lists the bundled
 fonts and image.
 
 ## Templates

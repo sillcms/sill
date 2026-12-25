@@ -59,6 +59,7 @@ Each feature file has YAML frontmatter with `id`, `sources` (globs of the files 
 - [Redirects](redirects.md): redirects, the front door, the 404 log.
 - [Email settings](email.md): sender, domain check, test mail.
 - [Cache lifetimes](cache-settings.md): Settings → Cache.
+- [Theme](theme.md): Settings → Theme, options, preview.
 
 ## Not mapped yet
 
