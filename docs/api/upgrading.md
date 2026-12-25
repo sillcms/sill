@@ -9,7 +9,7 @@ Sill has no tagged release yet, so these notes are for anyone who runs an earlie
 | manage users with a scoped or OAuth token | Use a token without scopes, or a signed-in administrator. A scoped token gets `403` when it creates, invites or reactivates a user, changes a role or publishing permission, or changes the sign-in, session, two-step or password policies. It can still list, deactivate and delete users and revoke invites. |
 | start WordPress imports with a scoped token | The import no longer creates author accounts. It lists the authors in `account_follow_up`; an import that an administrator starts creates them. |
 | retry create requests with `Idempotency-Key` | A key used before the upgrade answers `422` for the rest of its 24 hours. Check whether the first request created the item before you send it with a new key. |
-| send large requests | A route that takes no file accepts 3 MiB. An entry body can have 2 MiB of JSON, and as much again in the addresses of its links, counted once for every piece of text in a link. The `seo` object can have 64 KiB. A larger stored entry stays published, but can't be saved until it is smaller. |
+| send large requests | A route that takes no file accepts 3 MiB. An entry body can have 2 MiB of JSON, and as much again in the addresses of its links, counted once for every piece of text in a link. Its texts can insert 1,000 globals. The `seo` object can have 64 KiB. A larger stored entry stays published, but can't be saved until it is smaller. |
 | scheduled entries with `sill entries import` | Schedule them again in the admin. An entry without a recorded scheduler goes back to draft when it is due. |
 | sign in with OpenID Connect | The issuer needs `https`, unless it runs on the same machine. The token and key addresses of a provider on another host can't be on the server itself. |
 | have a query or a fragment in `SITE_URL` | Remove it, or the API does not start. |
@@ -20,7 +20,11 @@ Sill has no tagged release yet, so these notes are for anyone who runs an earlie
 | have managed redirects with non-Latin letters or percent codes in the source | Open **Redirects** after the upgrade. A rule that never matched because of its spelling now applies, and two rules that turn out to lead to each other send visitors in a loop until you change one. The redirect test shows it. |
 | changed the session times | **Allow people to stay signed in** starts off, so your times still hold for everyone. Turn it on under **Security** if you want it. Where the times are still the default it starts on. |
 | set the session times with a script | Send `allow_keep_signed_in` too. Without it the choice stays as it is, and shorter times alone don't end sessions that people chose to keep. |
+| publish a static export behind a strict `Content-Security-Policy` | Allow `script-src 'self' 'wasm-unsafe-eval'` and `connect-src 'self'`, or the search page can't search. [Hosting](../guides/hosting.md) explains both. |
 | run your own theme | Don't read the query on any page except the search page: it is empty there now. Don't send a `POST` to a site address. |
+| have `PAGE_CACHE_TTL` in the API's environment, as every copy of the older `.env.example` does | Nothing, if you want to keep that one lifetime for every page. Remove the line to get the new [lifetime of each kind of page](../guides/caching-and-publishing.md#cache-lifetimes), such as one hour for entries. |
+| save the site settings with a script that sends back what it read | Remove `cache_lifetime_default_seconds` before you send them, as you do with the other read-only fields. `PUT /api/v1/admin/settings` answers `422` to it. |
+| have a CDN that Sill purges by tag, and no `PAGE_CACHE_TTL` | The CDN keeps entry pages for one hour instead of one minute. Purges remove what a publish changes, but not what a new theme or renderer changes: after you deploy one, use **Clear cached pages** in **Publishing**. |
 | run several API servers | Each opens up to 20 database connections. Set `pool_max_conns` in `DATABASE_URL` when that is more than the database allows. |
 
 ## Removed `/api/v1/public` and `PUBLIC_TOKEN`

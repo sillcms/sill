@@ -18,8 +18,8 @@ there. For each request for a page the front door:
 6. stores only `200 text/html` and `200 text/markdown` responses, plus `200` responses in plain text,
    JSON, RSS or XML that opt in with `X-Cache-Tags`, such as `llms.txt`, the feeds and the
    [sitemaps](#sitemaps). It reads the comma-separated tags from that header and strips the header before answering,
-7. answers with an `ETag`, `Cache-Control: public, s-maxage=<PAGE_CACHE_TTL>, stale-while-revalidate=600, stale-if-error=<seconds>`,
-   and `304` for a matching `If-None-Match`. `stale-if-error` is one week (`604800`) for entries
+7. answers with an `ETag`, a `Cache-Control` with the [lifetime of that kind of page](#cache-lifetimes),
+   and `304` for a matching `If-None-Match`. The header also has `stale-if-error`: one week (`604800`) for entries
    and their markdown mirrors, and one day (`86400`) for every other page, so a CDN
    in front keeps serving its copy while Sill is down. A CDN can serve a withdrawn page for that
    long if its purge failed or was capped, so in URL mode set `CDN_PURGE_ALL_URL`.
@@ -102,7 +102,7 @@ them. Every instance still applies each purge to the shared store, after reloadi
 so a page another instance rendered with the old settings in the meantime is purged too.
 
 The Redis driver keeps each entry, fresh or purged, until the later of 24 hours and the entry's own
-expiry (a year for a resized image, `PAGE_CACHE_TTL` for a page), so a page can still be served when
+expiry (a year for a resized image, its [lifetime](#cache-lifetimes) for a page), so a page can still be served when
 the renderer fails. A purge marks an entry stale without removing its bytes; they stay until that
 time or until Redis evicts them. The driver relies on the server's own memory limit for size: set
 `maxmemory` and an eviction policy of `volatile-lru`. Every page key has an expiry. The purge state (a counter, the
@@ -118,8 +118,19 @@ instance skips Redis for a second, so a down server does not add a timeout to ev
 starts even when Redis is down.
 
 Every public write bumps the purge generations of its tags in PostgreSQL in the write's own
-transaction, and those rows are the durable copy of the invalidation. Redis holds only the reconciled
-copy. When the purge listener starts, reconnects its PostgreSQL LISTEN connection or sees a Redis
+transaction, and those rows are the durable copy of the invalidation. With both drivers the purge
+listener compares them with the broadcasts it heard, once a minute and each time it connects, and applies
+every purge it missed. A broadcast that is lost, for example because the connection died without an
+error, therefore leaves an old page in Sill's own cache for about a minute at most, however long its
+lifetime is. In that minute the API server can hand a CDN the old page again. If the CDN was purged before
+that, it keeps the page until its [lifetime](#what-a-cdn-keeps) runs out, or until you use **Clear cached
+pages** in **Publishing**.
+
+An API server that can't reach PostgreSQL can't find a purge it missed. With `PAGE_CACHE=memory` it keeps
+serving its copies until their lifetime runs out or it connects again. With Redis it serves no copy as
+fresh from the moment it notices the lost connection.
+
+Redis holds only the reconciled copy. When the purge listener starts, reconnects its PostgreSQL LISTEN connection or sees a Redis
 call fail, it closes that instance's shared-cache hits, reads the durable generations and applies
 them to Redis before opening the hits again. A purge therefore cannot be lost when PostgreSQL did
 not retain its NOTIFY, when the process restarted while a retry was pending, or when Redis was down:
@@ -144,11 +155,10 @@ carries the same date.
 ### Hit rate
 
 The **Metrics** card on Home shows which share of page requests the page cache answered in the last 7
-days, next to the 7 days before. `GET /api/v1/admin/cache/stats` returns the same numbers for any
-period up to 14 days, such as `?hours=24`, and with `integrations:read` (editors and administrators)
-also how many hits and misses there were.
-Without it there are no numbers, not even the rate, and Home says that it is available to people who
-can see integrations.
+days, next to the 7 days before. With `integrations:read` (editors and administrators),
+`GET /api/v1/admin/cache/stats` returns the same rate for any period up to 14 days, such as
+`?hours=24`, and how many hits and misses there were. Without it there are no numbers, not even the
+rate, and Home says that it is available to people who can see integrations.
 
 A hit is a page served from the cache, and a miss is one the renderer had to make first. These count
 as neither:
@@ -239,7 +249,8 @@ front door caches both. The index carries `site`; a language sitemap also carrie
 `lang:<lang>` tags of every active language, because it links translations, and `term:<id>` of every term
 with an archive. Publishing, unpublishing, moving or editing an entry therefore refreshes it, and so
 does switching a language on or off. Publishing an entry again without changing anything visitors see moves
-only its `lastmod`; the cached sitemap shows the new date once its copy expires (`PAGE_CACHE_TTL`).
+only its `lastmod`; the cached sitemap shows the new date once its copy expires (one hour by
+[default](#cache-lifetimes)).
 
 ## Tag publishing and publishers
 
@@ -298,11 +309,11 @@ can run a past publish again. Each caller sees only the names they may open else
 
 ### Manual cache clear
 
-An administrator (`settings:manage`) can clear every cached public page from **Settings > Cache** in
+An administrator (`settings:manage`) can clear every cached public page from **Publishing** in
 the admin, or with `POST /api/v1/admin/cache/clear`. Clearing records the `site` tag and queues the
 debounced publish job in one transaction, so every configured publisher runs and the run is logged in
 `deploys`. The action is rate-limited to once a minute across all API instances (`429` with
-`Retry-After`), and **Settings > Cache** (`GET /api/v1/admin/cache`) shows when the cache was last
+`Retry-After`), and **Publishing** (`GET /api/v1/admin/cache`) shows when the cache was last
 cleared and by whom.
 
 An editor can clear single addresses instead, with `POST /api/v1/admin/cache/purge` and
@@ -327,8 +338,9 @@ separately. A token scoped to `deploys:manage` can still publish: that scope inc
 ### Purging a CDN
 
 Pages already carry `Cache-Control: public, s-maxage=...`, so a CDN placed in front of the front
-door caches them for `PAGE_CACHE_TTL`. Add the `cdn` driver (`PUBLISHERS=cache,cdn`) to purge the
-CDN on publish instead of waiting for that lifetime to run out. It works in two halves:
+door caches them. Without a purge it shows an old page until its copy runs out, so Sill tells such a CDN
+to keep every page for [one minute only](#what-a-cdn-keeps). Add the `cdn` driver (`PUBLISHERS=cache,cdn`) to purge the
+CDN on publish; it then gets the full lifetimes. It works in two halves:
 
 - The front door puts the purge tags of every response a CDN may cache in the `CDN_TAG_HEADER`
   response header (default `Cache-Tag`), so the CDN stores each response under its tags.
@@ -347,7 +359,7 @@ CDN on publish instead of waiting for that lifetime to run out. It works in two 
 | Pages, feeds and other rendered files, with or without a query string | the page's own tags, such as `entry:<id>`, `list:<type>:<lang>` and `site` |
 | Resized images (`/_image/`) and media files (`/media/...`) | `media:<id>` |
 | Public API (`/api/public/...`) | `public-api`, which every publish purges |
-| Redirects served by the front door | `redirects` |
+| Redirects served by the front door | `redirects` and `site` |
 | `robots.txt` from the site settings | `site` |
 | Static mode files | `site` and the file's address tags; every publish purges `site` while the site is in static mode |
 
@@ -421,7 +433,8 @@ a query or at [another spelling](#one-address-per-page) is therefore sent with
 copy again.
 
 Public API, redirect and `every-publish` tags have no URL form. Public API and redirect
-responses stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs out. So does the old address
+responses stay cached until their `s-maxage` runs out, which in this mode is
+[one minute at most](#what-a-cdn-keeps) unless `PAGE_CACHE_TTL` is longer. So does the old address
 of a deleted entry, and a deleted term's archive and the entry pages that showed it, because the
 URLs are worked out after the term is gone; a term's old archive address after a slug change is not
 purged either.
@@ -473,9 +486,75 @@ endpoints list, filter, export and ignore these paths for editorial review; see 
 A static export served by another host reports its 404s through a beacon instead; see
 [Static mode on other hosts](hosting.md#static-mode-on-other-hosts).
 
-## Cache lifetime and redirects in memory
+## Cache lifetimes
 
-`PAGE_CACHE_TTL` is a Go duration (default `60s`, minimum `1s`) for how long a cached page stays fresh. The same value is sent as `s-maxage`; `stale-while-revalidate` stays at 600 seconds and `stale-if-error` at one day or one week (see above), and the front door's own stale copies are not limited by it.
+A stored copy is served without asking the renderer until a publish purges it or its lifetime runs out.
+Each kind of response has its own lifetime. An administrator (`settings:manage`) changes them in
+**Settings > Cache**, or with `cache_lifetime_seconds` in
+[`PUT /api/v1/admin/settings`](../reference/api.md), from `0` to `86400` seconds.
+
+| Kind | What it covers | Default lifetime | `stale-while-revalidate` |
+|---|---|---|---|
+| `home` | the home page of each language | 5 minutes | 10 minutes |
+| `entries` | entry pages and their markdown mirrors | 1 hour | 10 minutes |
+| `archives` | lists of entries, term archives and their numbered pages | 10 minutes | 10 minutes |
+| `search` | the search page and the public API's search | 1 minute | none; browsers and CDNs get `no-store` |
+| `feeds` | RSS feeds | 5 minutes | 10 minutes |
+| `sitemaps` | sitemaps, `llms.txt`, `llms-full.txt`, `sitemap.md` and `AGENTS.md` | 1 hour | 10 minutes |
+| `public_api` | the public API, search left out | 1 minute | 5 minutes |
+| `robots` | `robots.txt` | 5 minutes | 10 minutes |
+| `redirects` | managed redirects (`301`, `302`, `307`) and the redirects the renderer makes | 5 minutes | none |
+
+- The lifetime is how long the front door serves its own copy, and the `s-maxage` it sends. A browser
+  keeps a public API answer for one minute at most (`max-age`), because no purge reaches a browser.
+- `0` renders the page for every request and sends `Cache-Control: public, max-age=0, must-revalidate`.
+  The last copy is still kept for a renderer failure.
+- A lifetime below the default shortens `stale-while-revalidate` in proportion; a longer one leaves it
+  as it is. It is never over 10 minutes, because some browsers follow it for their own copy.
+- When a purge reaches a copy that is still being rendered, the visitor who asked for it gets it with
+  `Cache-Control: no-store` and without CDN tags, and the next request renders the page again.
+- A stored lifetime that is not a whole number, which only a change made directly in the database can
+  leave, counts as not set. The API logs `settings.cache_lifetimes_invalid`, and the next save in
+  **Settings > Cache** replaces it.
+- A page without the `site` tag, such as one a custom theme adds without `X-Cache-Tags`, has no setting.
+  It stays at one minute, because no publish purges it.
+- Resized images, `/_astro/` files and media keep their own lifetimes. Private answers, previews, errors
+  and answers that set a cookie are not cached.
+- Saving a lifetime purges `site`, so the new value applies to every page and on every API instance.
+- In static mode the built files keep `Cache-Control: public, max-age=60`. Only the lifetimes of the
+  public API and its search, of managed redirects and of a `robots.txt` stored in the settings (or the
+  one `SITE_NOINDEX` makes) apply.
+
+A page also links to stylesheets and scripts that only the renderer build it came from has. The renderer
+therefore sends `X-Sill-Build`, a hash of its source files and `SITE_*` variables, and the front door
+removes the header before it answers. From the first answer with a new value, copies of another build are
+rendered again, whatever their lifetime. A CDN does not learn of a new build: after you deploy a changed theme or
+renderer, use **Clear cached pages** in **Publishing**.
+
+### `PAGE_CACHE_TTL`
+
+`PAGE_CACHE_TTL` (a Go duration, minimum `1s`) is empty by default. When it is set, it takes the place of
+the default lifetime of every page kind: `home`, `entries`, `archives`, `feeds`, `sitemaps`, `robots` and
+the pages without a setting, all with a `stale-while-revalidate` of 10 minutes. It does not change `search`,
+`public_api` and `redirects`. A lifetime saved in **Settings > Cache** wins over it, for its kind only.
+
+### What a CDN keeps
+
+A CDN gets the lifetimes above only while Sill purges it by tag: the `cdn` driver is in `PUBLISHERS`,
+`CDN_PURGE_MODE` is not `urls`, and purging is not turned off in **Publishing**. In every other case Sill
+cannot remove an old page there, so the `s-maxage` is one minute at most, with a `stale-while-revalidate` of 10
+minutes at most. Purging by URL counts as such a case, because it [can't list every address](#purging-by-url).
+A longer `PAGE_CACHE_TTL` raises the limit to its own value.
+
+Turning CDN purging off shortens only the answers sent after that, on every API server at once. A copy the
+CDN has already keeps its old lifetime, so use **Clear cached pages** first and wait until that publish has
+finished: one that starts after the switch skips the CDN.
+
+A publish tries a CDN purge up to five times. If every try fails, the CDN keeps an old page for the
+`s-maxage` above and up to 10 minutes more while it fetches the new one: an hour or more for an entry page.
+The history in **Publishing** shows that publish as failed, and you can retry it there.
+
+## Redirects in memory
 
 With `PAGE_CACHE=memory` the front door also keeps the redirect table in memory. It loads the table at startup, reloads it when a purge carrying `site` or `redirects` arrives, and reloads it every minute as a backstop, so a redirect change takes effect after the publish debounce (`DEPLOY_DEBOUNCE`) or within a minute. With `PAGE_CACHE=off` every request checks the database.
 

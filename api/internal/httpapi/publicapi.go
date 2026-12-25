@@ -688,14 +688,17 @@ func absolutePublicURL(site *url.URL, value string) string {
 // are dropped, keeping a link's text; and image srcs are made absolute. The
 // same applies to the blocks inside a section's columns and FAQ answers and
 // to its images, buttons, cards and logos (a card or logo stays without its
-// link); other section fields are returned as stored. A body it
-// cannot read is served empty rather than as stored.
+// link); other section fields are returned as stored. A link that takes the
+// addresses in the body over what a save accepts is dropped as well, see
+// content.DropLinksOver. A body it cannot read is served empty rather than as
+// stored.
 func publicBody(body json.RawMessage, site *url.URL) json.RawMessage {
 	var blocks []map[string]any
 	if err := json.Unmarshal(body, &blocks); err != nil {
 		return json.RawMessage(`[]`)
 	}
-	blocks, changed := publicBlocks(blocks, site)
+	linksLeft := content.MaxBodyBytes
+	blocks, changed := publicBlocks(blocks, site, &linksLeft)
 	if !changed {
 		return body
 	}
@@ -707,8 +710,9 @@ func publicBody(body json.RawMessage, site *url.URL) json.RawMessage {
 }
 
 // publicBlocks applies publicBody's rules to blocks and reports whether it
-// changed anything.
-func publicBlocks(blocks []map[string]any, site *url.URL) ([]map[string]any, bool) {
+// changed anything. linksLeft is the room for the addresses of links in the
+// rest of the body.
+func publicBlocks(blocks []map[string]any, site *url.URL, linksLeft *int) ([]map[string]any, bool) {
 	changed := false
 	kept := blocks[:0]
 	for _, block := range blocks {
@@ -726,7 +730,7 @@ func publicBlocks(blocks []map[string]any, site *url.URL) ([]map[string]any, boo
 			}
 		}
 		if content.IsSection(t) {
-			if publicSection(block, site) {
+			if publicSection(block, site, linksLeft) {
 				changed = true
 			}
 		}
@@ -737,6 +741,9 @@ func publicBlocks(blocks []map[string]any, site *url.URL) ([]map[string]any, boo
 			}
 		}
 		if dropUnsafeMarkDefs(block) {
+			changed = true
+		}
+		if content.DropLinksOver(block, linksLeft) {
 			changed = true
 		}
 		if t == "image" {
@@ -755,7 +762,7 @@ func publicBlocks(blocks []map[string]any, site *url.URL) ([]map[string]any, boo
 // publicSection cleans the blocks a section holds, a column's blocks and an
 // FAQ answer's text blocks, drops its link targets that a button block may not
 // have, and makes its image srcs absolute like an image block's.
-func publicSection(section map[string]any, site *url.URL) bool {
+func publicSection(section map[string]any, site *url.URL, linksLeft *int) bool {
 	changed := dropUnsafeButtons(section)
 	images := []any{section["image"], section["photo"]}
 	cards, _ := section["cards"].([]any)
@@ -796,7 +803,7 @@ func publicSection(section map[string]any, site *url.URL) bool {
 			}
 			blocks = append(blocks, block)
 		}
-		kept, blockChanged := publicBlocks(blocks, site)
+		kept, blockChanged := publicBlocks(blocks, site, linksLeft)
 		out := make([]any, len(kept))
 		for i, block := range kept {
 			out[i] = block

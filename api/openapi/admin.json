@@ -1889,6 +1889,53 @@
         }
       }
     },
+    "/api/v1/admin/entries/link-target": {
+      "get": {
+        "operationId": "getLinkTarget",
+        "summary": "Read where a link to an address leads",
+        "tags": [
+          "entries"
+        ],
+        "description": "For an address that is not saved in an entry yet, such as one just typed in the editor. The answer is what listEntryLinks says of a saved link, without field, block and text: an address of this site leads to the entry at that path, or to the one that one redirect leads to. Other addresses are never fetched. Needs entries:read. An empty href, one over 2048 bytes, and one with invalid UTF-8 or a NUL character are a 422.",
+        "parameters": [
+          {
+            "name": "href",
+            "in": "query",
+            "required": true,
+            "schema": {"type": "string", "minLength": 1, "maxLength": 2048},
+            "description": "The address as it would be saved: a site path or a full URL"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {"$ref": "#/components/schemas/EntryLink"}
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/entries/bulk": {
       "post": {
         "operationId": "bulkEntries",
@@ -17084,7 +17131,7 @@
         "type": "object",
         "required": ["data", "total", "complete"],
         "properties": {
-          "data": {"type": "array", "items": {"$ref": "#/components/schemas/EntryLink"}},
+          "data": {"type": "array", "items": {"allOf": [{"$ref": "#/components/schemas/EntryLink"}, {"type": "object", "required": ["field"], "properties": {"field": {"type": "string"}}}]}},
           "total": {"type": "integer"},
           "complete": {"$ref": "#/components/schemas/LinkIndexComplete"}
         }
@@ -17095,9 +17142,9 @@
       },
       "EntryLink": {
         "type": "object",
-        "required": ["field", "state"],
+        "required": ["state"],
         "properties": {
-          "field": {"type": "string", "description": "body, or the key of the custom field that holds the link"},
+          "field": {"type": "string", "description": "body, or the key of the custom field that holds the link. Absent for an address that was looked up by itself"},
           "block": {"type": "integer", "minimum": 0, "description": "For a link in the body, the index in body of the top-level block that holds it"},
           "href": {"type": "string", "description": "The address as saved; absent for a reference field"},
           "text": {"type": "string", "description": "The link's text, at most 300 characters. One body keeps 256 KiB of link text; the links after that have none"},
@@ -19573,7 +19620,7 @@
           },
           "body": {
             "$ref": "#/components/schemas/Body",
-            "description": "The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. A body stored before these limits still loads"
+            "description": "The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. The addresses of its links may take up 2 MiB, counted for every piece of text in a link, and its texts may insert 1,000 globals. A body stored before these limits still loads"
           },
           "seo": {
             "$ref": "#/components/schemas/Seo"
@@ -23326,6 +23373,8 @@
           "scheduled_publishing",
           "require_approval",
           "writing_brief",
+          "cache_lifetime_seconds",
+          "cache_lifetime_default_seconds",
           "render_mode",
           "effective_render_mode",
           "language_fallback"
@@ -23376,6 +23425,14 @@
           "writing_brief": {
             "type": "string",
             "description": "Notes on voice and context the entry editor shows to people who can edit entries; empty shows nothing. No public route has it"
+          },
+          "cache_lifetime_seconds": {
+            "$ref": "#/components/schemas/CacheLifetimes",
+            "description": "The saved lifetimes. A kind it leaves out has the one in cache_lifetime_default_seconds"
+          },
+          "cache_lifetime_default_seconds": {
+            "$ref": "#/components/schemas/CacheLifetimes",
+            "description": "Read-only. The lifetime of every kind while none is saved for it: PAGE_CACHE_TTL for pages when the server sets it, which can be over the 86400 a save allows, else Sill's own"
           },
           "render_mode": {
             "type": [
@@ -23490,6 +23547,85 @@
             "maxLength": 2000,
             "description": "Plain text; line breaks are kept. Missing keeps the current value, and an empty string clears it"
           },
+          "cache_lifetime_seconds": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Seconds a cached copy stays fresh, per kind of page; 0 renders the page for every request. Missing keeps the saved lifetimes. An object replaces them all: a kind that is missing or null in it goes back to its default",
+            "properties": {
+              "home": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 86400
+              },
+              "entries": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 86400
+              },
+              "archives": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 86400
+              },
+              "search": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 86400
+              },
+              "feeds": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 86400
+              },
+              "sitemaps": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 86400
+              },
+              "public_api": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 86400
+              },
+              "robots": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 86400
+              },
+              "redirects": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 86400
+              }
+            }
+          },
           "render_mode": {
             "type": [
               "string",
@@ -23536,6 +23672,58 @@
           },
           "seo_templates": {
             "$ref": "#/components/schemas/SeoTemplates"
+          }
+        }
+      },
+      "CacheLifetimes": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Seconds a cached copy stays fresh, per kind of page",
+        "properties": {
+          "home": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The home page of each language"
+          },
+          "entries": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Entry pages and their Markdown copies"
+          },
+          "archives": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Lists of entries, category and tag pages, and their numbered pages"
+          },
+          "search": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Results of the search page and of the public API's search"
+          },
+          "feeds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "RSS feeds"
+          },
+          "sitemaps": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Sitemaps, llms.txt, llms-full.txt, sitemap.md and AGENTS.md"
+          },
+          "public_api": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Answers of the public API, search left out"
+          },
+          "robots": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "robots.txt"
+          },
+          "redirects": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Redirects"
           }
         }
       },

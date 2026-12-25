@@ -22,10 +22,15 @@ type Entry struct {
 	ETag      string
 	StoredAt  time.Time
 	ExpiresAt time.Time
-	Purged    bool
+	// Purged is also set on an answer that a purge overtook while it rendered:
+	// it goes to the visitor who waited for it, and no cache may keep it.
+	Purged bool
 	// Generation is the store's purge generation when the render started; a
 	// tag purged after it makes the entry stale on arrival.
 	Generation uint64
+	// Build is the renderer build the page came from, which alone serves the
+	// scripts and styles it links to; empty for an image and an API answer.
+	Build string
 }
 
 func (e Entry) clone() Entry {

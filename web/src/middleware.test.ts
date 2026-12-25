@@ -11,6 +11,13 @@ import { astroDevServerReady } from "../test/astro-dev-server";
 mock.module("astro:middleware", () => ({ defineMiddleware: <T>(fn: T) => fn }));
 const { withSiteHeaders } = await import("./middleware");
 
+test("every response names the renderer build, so the front door can drop pages of an older one", async () => {
+  for (const contentType of ["text/html; charset=utf-8", "text/markdown; charset=utf-8", "application/rss+xml"]) {
+    const response = await withSiteHeaders({}, async () => new Response("body", { headers: { "content-type": contentType } }));
+    expect(response.headers.get("X-Sill-Build")).toMatch(/^[0-9a-f]{16}$/);
+  }
+});
+
 const env = { SITE_AI_SEARCH: "yes", SITE_AI_INPUT: "yes", SITE_AI_TRAIN: "yes" };
 const siteSignal = "search=yes, ai-input=yes, ai-train=yes";
 

@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { modelWithEvent, textField } from "../../test/content-model";
+import { expectSimilarWork } from "../test-utils";
 import type { Entry, PTBlock } from "./cms";
 import { entryMarkdown, htmlPathForMirror, markdownMirrorPath, portableTextMarkdown } from "./markdown";
 
@@ -272,4 +273,41 @@ test("an editor's focus keyword stays out of the Markdown copy even when an entr
   const markdown = entryMarkdown(carrying, "https://example.test/events/launch/", "https://example.test/", typeDef);
   expect(markdown).toContain("Vitus");
   expect(markdown).not.toMatch(/zanzibar|focus_keyword/);
+});
+
+describe("the work for a text is in line with its length", () => {
+  const size = 20_000;
+  const code = (text: string): PTBlock => ({ _type: "code", code: text });
+  const cases: [string, (text: string) => PTBlock, string][] = [
+    ["spaces inside a text", textBlock, `a${" ".repeat(size)}a`],
+    ["line separators inside a text", textBlock, `a${"\u2028".repeat(size)}a`],
+    ["empty lines inside code", code, `a${"\n".repeat(size)}a`],
+  ];
+  test.each(cases)("%s", (_name, block, awkward) => {
+    expectSimilarWork((text) => portableTextMarkdown([block(text)]), awkward, "word ".repeat(size / 5));
+  });
+});
+
+test("escapes a block marker behind any kind of space or line end", () => {
+  for (const space of ["\u00a0", "\u3000", "\u2028", "\u2029", "\u2028\u2028\u00a0"]) {
+    expect(portableTextMarkdown([textBlock(`a\n${space}# b`)])).toBe(`a\\\n${space}\\# b\n`);
+    expect(portableTextMarkdown([textBlock(`a\n${space}12. b`)])).toBe(`a\\\n${space}12\\. b\n`);
+  }
+});
+
+test("drops only the empty lines at the end of code", () => {
+  expect(portableTextMarkdown([{ _type: "code", code: "\n\na\n\nb \n\n" }])).toBe("```\n\n\na\n\nb \n```\n");
+  expect(portableTextMarkdown([{ _type: "code", code: "\n\n" }])).toBe("```\n\n```\n");
+});
+
+test("nests lists as deep as the page does, whatever the stored level", () => {
+  const blocks = Array.from({ length: 12 }, (_, index) => textBlock(`item ${index + 1}`, { listItem: "bullet", level: index + 1 }));
+  const lines = portableTextMarkdown(blocks).trimEnd().split("\n");
+  expect(lines.at(7)).toBe(`${" ".repeat(14)}- item 8`);
+  expect(lines.at(11)).toBe(`${" ".repeat(14)}- item 12`);
+});
+
+test("writes a nested list item with very many lines", () => {
+  const item = textBlock("a\n".repeat(1_000_000), { listItem: "bullet", level: 2 });
+  expect(portableTextMarkdown([textBlock("first", { listItem: "bullet" }), item])).toStartWith("- first\n  - a\\\n    a\\\n");
 });

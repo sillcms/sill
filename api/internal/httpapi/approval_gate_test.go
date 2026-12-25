@@ -806,6 +806,7 @@ func TestRequireApprovalOffNeedsSession(t *testing.T) {
 		delete(data, "default_language")
 		delete(data, "effective_render_mode")
 		delete(data, "ai_policy_default")
+		delete(data, "cache_lifetime_default_seconds")
 		return data
 	}
 	data := readBack(t)

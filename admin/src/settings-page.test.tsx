@@ -6,11 +6,12 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Router
 import { renderToStaticMarkup } from 'react-dom/server';
 import { type Profile, sessionQuery } from './api';
 import { siteQuery } from './nav';
-import { type SiteSettings, settingsQuery } from './settings';
+import { cacheKinds, type SiteSettings, settingsQuery } from './settings';
 import { Route as SettingsRoute, settingsLoader } from './routes/_app/settings/index';
 import { Route as SeoRoute } from './routes/_app/settings/seo';
 import { Route as EditorialRoute } from './routes/_app/settings/editorial';
 import { Route as PublishingRoute } from './routes/_app/settings/publishing';
+import { Route as CacheRoute } from './routes/_app/settings/cache';
 import type { SettingsSection } from './settings-sections';
 
 function profile(role: Profile['role']): Profile {
@@ -48,6 +49,8 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
     scheduled_publishing: true,
     require_approval: false,
     writing_brief: '',
+    cache_lifetime_seconds: {},
+    cache_lifetime_default_seconds: {},
     render_mode: null,
     effective_render_mode: 'live',
     language_fallback: { post: 'hide', page: 'hide' },
@@ -61,10 +64,10 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
   };
 }
 
-async function renderPage(role: Profile['role'], section: SettingsSection = 'general'): Promise<string> {
+async function renderPage(role: Profile['role'], section: SettingsSection = 'general', stored: Partial<SiteSettings> = {}): Promise<string> {
   const client = new QueryClient();
   client.setQueryData(sessionQuery.queryKey, profile(role));
-  client.setQueryData(settingsQuery.queryKey, settings());
+  client.setQueryData(settingsQuery.queryKey, settings(stored));
   client.setQueryData(siteQuery.queryKey, {
     name: 'Example site',
     site_url: 'https://example.org',
@@ -74,7 +77,7 @@ async function renderPage(role: Profile['role'], section: SettingsSection = 'gen
       { code: 'ar', name: 'العربية', direction: 'rtl' },
     ],
   });
-  const routes = { general: SettingsRoute, seo: SeoRoute, editorial: EditorialRoute, publishing: PublishingRoute };
+  const routes = { general: SettingsRoute, seo: SeoRoute, editorial: EditorialRoute, publishing: PublishingRoute, cache: CacheRoute };
   const component = routes[section].options.component;
   if (!component) throw new Error('the settings route has no component');
   const root = createRootRoute();
@@ -131,6 +134,22 @@ test('editorial and publishing have their own working controls', async () => {
   expect(publishing).toContain('Currently effective: live');
   expect(publishing).toContain('Post language fallback');
   expect(publishing).not.toContain('Maintenance mode');
+});
+
+test('the cache section shows each lifetime with its default, and what a static site uses of it', async () => {
+  const stored: Partial<SiteSettings> = { cache_lifetime_seconds: { entries: 7200 }, cache_lifetime_default_seconds: { entries: 3600, feeds: 300 } };
+  const html = await renderPage('administrator', 'cache', stored);
+  expect(html).toContain('<h1>Cache</h1>');
+  for (const { kind, label } of cacheKinds) {
+    expect(html).toContain(`name="cache_lifetime_seconds.${kind}"`);
+    expect(html).toContain(label);
+  }
+  expect(html).toContain('Now 2 hours. Default: 1 hour.');
+  expect(html).toContain('placeholder="Default: 300"');
+  expect(html).not.toContain('name="robots_txt"');
+  expect(html).not.toContain('served from a static build');
+  expect(await renderPage('administrator', 'cache', { ...stored, effective_render_mode: 'static' })).toContain('served from a static build');
+  expect(await renderPage('editor', 'cache', stored)).not.toContain('cache_lifetime_seconds');
 });
 
 test('the mobile settings navigation has its own landmark label', async () => {

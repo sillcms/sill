@@ -18,7 +18,7 @@ import (
 )
 
 // NotifyChannel carries cache purge broadcasts to every front-door instance.
-const NotifyChannel = "sitecache_purge"
+const NotifyChannel = deploy.PurgeChannel
 
 const maxNotifyPayloadBytes = 7000 // PostgreSQL's hard limit is 8000 bytes.
 
@@ -134,9 +134,16 @@ type NotifyListener struct {
 	// durable generations. It is nil on the memory driver path.
 	PurgeGate *PurgeGate
 	OnError   func(error)
+	// CheckInterval is how often the listener looks for purges it did not hear;
+	// zero means a minute.
+	CheckInterval time.Duration
 
 	listened           bool
 	reconciledFailures uint64
+	// checked is the newest durable generation the last check read, and heard
+	// the generation of each tag broadcast since then.
+	checked uint64
+	heard   map[string]uint64
 }
 
 func (l *NotifyListener) Run(ctx context.Context) error {
@@ -181,10 +188,8 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 	// Notifications sent while the connection was down are lost, so settings
 	// reload after every reconnect. The first connect needs none: the cache
 	// was loaded at startup.
-	if l.listened && l.Settings != nil {
-		if err := reloadWithRetry(ctx, l.Settings); err != nil && !errors.Is(err, context.Canceled) && l.OnError != nil {
-			l.OnError(err)
-		}
+	if l.listened {
+		l.reloadSettings(ctx)
 	}
 	l.listened = true
 	if durable {
@@ -192,6 +197,11 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 			return err
 		}
 	}
+	interval := l.CheckInterval
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	nextCheck := time.Now()
 	for {
 		if durable && l.redisRecoveryNeeded() {
 			if err := l.reconcileDurableWithRetry(ctx, applier); err != nil {
@@ -199,27 +209,41 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 			}
 			continue
 		}
-		notification, err := waitForPurgeNotification(ctx, conn.Conn(), durable)
-		if err != nil {
-			if durable && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		var message purgeMessage
+		if wait := time.Until(nextCheck); wait <= 0 {
+			if message, err = l.missedPurges(ctx); err != nil {
+				return err
+			}
+			nextCheck = time.Now().Add(interval)
+			if len(message.Tags) == 0 {
 				continue
 			}
-			return err
-		}
-		var message purgeMessage
-		if err := json.Unmarshal([]byte(notification.Payload), &message); err != nil {
-			continue // a malformed payload is not a reason to stop invalidating content
+		} else {
+			if durable {
+				wait = min(wait, redisReconcilePoll)
+			}
+			notification, err := waitForPurgeNotification(ctx, conn.Conn(), wait)
+			if err != nil {
+				if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+					continue
+				}
+				return err
+			}
+			if notification.Payload == deploy.SettingsChanged {
+				l.reloadSettings(ctx)
+				continue
+			}
+			if err := json.Unmarshal([]byte(notification.Payload), &message); err != nil {
+				continue // a malformed payload is not a reason to stop invalidating content
+			}
+			l.noteHeard(message)
 		}
 		if durable && message.Generation > 0 {
 			l.requirePurged(message.Tags, message.Generation)
 		}
 		// Settings reload before the purge: a page rendered between the two
 		// would otherwise be cached with the old settings.
-		if l.Settings != nil {
-			if err := reloadWithRetry(ctx, l.Settings); err != nil && !errors.Is(err, context.Canceled) && l.OnError != nil {
-				l.OnError(err)
-			}
-		}
+		l.reloadSettings(ctx)
 		if durable && message.Generation > 0 {
 			err = l.purgeDurableWithRetry(ctx, applier, message.Tags, message.Generation)
 		} else {
@@ -234,6 +258,56 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+func (l *NotifyListener) reloadSettings(ctx context.Context) {
+	if l.Settings == nil {
+		return
+	}
+	if err := reloadWithRetry(ctx, l.Settings); err != nil && !errors.Is(err, context.Canceled) && l.OnError != nil {
+		l.OnError(err)
+	}
+}
+
+func (l *NotifyListener) noteHeard(message purgeMessage) {
+	if l.heard == nil {
+		l.heard = map[string]uint64{}
+	}
+	for _, tag := range message.Tags {
+		l.heard[tag] = max(l.heard[tag], message.Generation)
+	}
+}
+
+// missedPurges returns the purges PostgreSQL has recorded since the last check
+// that no broadcast delivered. A connection can die without an error, and a
+// broadcast sent meanwhile is lost; pages stay fresh for hours, so this check
+// is what bounds how long an old one can show. A purge still waiting for its
+// publish counts as missed too: its change is committed, and dropping the pages
+// twice only renders them once more.
+func (l *NotifyListener) missedPurges(ctx context.Context) (purgeMessage, error) {
+	generations, err := deploy.ReadPurgeGenerations(ctx, l.Pool)
+	if err != nil {
+		return purgeMessage{}, err
+	}
+	var missed purgeMessage
+	oldest := uint64(purgeGateBlocked)
+	for _, g := range generations {
+		missed.Generation = max(missed.Generation, g.Generation)
+		oldest = min(oldest, g.Generation)
+		if g.Generation > l.checked && l.heard[g.Tag] < g.Generation {
+			missed.Tags = append(missed.Tags, g.Tag)
+		}
+	}
+	if len(generations) >= deploy.PurgeGenerationsKept && oldest > l.checked {
+		// Rows newer than the last check may have been pruned.
+		missed.Tags = append(missed.Tags, "site")
+	}
+	if slices.ContainsFunc(missed.Tags, purgesPublicAPI) {
+		missed.Tags = append(missed.Tags, publicAPITag)
+	}
+	l.checked = missed.Generation
+	clear(l.heard)
+	return missed, nil
 }
 
 type purgeGenerationApplier interface {
@@ -408,6 +482,7 @@ func (l *NotifyListener) reconcileDurable(ctx context.Context, applier purgeGene
 		return err
 	}
 	l.reconciledFailures = failures
+	l.checked = newest
 	return nil
 }
 
@@ -427,11 +502,8 @@ func (l *NotifyListener) trustIfRedisStable(failures, generation uint64) error {
 // listener (usually by a front-door read) waits for the next reconciliation.
 const redisReconcilePoll = time.Second
 
-func waitForPurgeNotification(ctx context.Context, conn *pgx.Conn, poll bool) (*pgconn.Notification, error) {
-	if !poll {
-		return conn.WaitForNotification(ctx)
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, redisReconcilePoll)
+func waitForPurgeNotification(ctx context.Context, conn *pgx.Conn, wait time.Duration) (*pgconn.Notification, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	return conn.WaitForNotification(waitCtx)
 }

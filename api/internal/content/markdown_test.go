@@ -49,9 +49,15 @@ func readAsFile(markdown string) (mdBody, error) {
 	return readMarkdown([]byte(in.text), in.textLine)
 }
 
+// writeAlone writes body as the only entry of an export.
+func writeAlone(body json.RawMessage, limit int) (string, error) {
+	work := int64(mdMaxWork)
+	return writeMarkdown(body, nil, limit, &work)
+}
+
 func checkMarkdownRoundTrip(t testing.TB, body json.RawMessage) string {
 	t.Helper()
-	markdown, err := writeMarkdown(body, nil, math.MaxInt)
+	markdown, err := writeAlone(body, math.MaxInt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +522,7 @@ func TestMarkdownStaysWithinBounds(t *testing.T) {
 			t.Fatal(err)
 		}
 		took("writing", seed, func() {
-			markdown, err := writeMarkdown(raw, nil, math.MaxInt)
+			markdown, err := writeAlone(raw, math.MaxInt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -545,7 +551,7 @@ func TestWriteMarkdownCountsEveryUseOfAnAddress(t *testing.T) {
 	for name, more := range map[string]string{"paragraphs": "", "list items": `"listItem":"bullet","level":1,`} {
 		// The third block is over what the first two leave, and the last one is not.
 		body := "[" + strings.Join([]string{linkedText(address, half, more), linkedText(address, half-2, more), linkedText(address, half, more), linkedText("/b", 1, more)}, ",") + "]"
-		markdown, err := writeMarkdown(json.RawMessage(body), nil, math.MaxInt)
+		markdown, err := writeAlone(json.RawMessage(body), math.MaxInt)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -561,11 +567,48 @@ func TestWriteMarkdownCountsEveryUseOfAnAddress(t *testing.T) {
 func TestWriteMarkdownStopsAtItsLimit(t *testing.T) {
 	body := json.RawMessage("[" + p(span("one")) + "," + p(span("two")) + "]")
 	const want = "one\n\ntwo\n"
-	if got, err := writeMarkdown(body, nil, len(want)); err != nil || got != want {
+	if got, err := writeAlone(body, len(want)); err != nil || got != want {
 		t.Errorf("at the limit: %q %v", got, err)
 	}
-	if _, err := writeMarkdown(body, nil, len(want)-1); !errors.Is(err, ErrMarkdownZipTooLarge) {
+	if _, err := writeAlone(body, len(want)-1); !errors.Is(err, ErrMarkdownZipTooLarge) {
 		t.Errorf("over the limit: error %v, want %v", err, ErrMarkdownZipTooLarge)
+	}
+}
+
+func TestWriteMarkdownSharesWorkBetweenBlocks(t *testing.T) {
+	bold := func(more string) string {
+		return `{"_type":"block",` + more + `"children":[{"_type":"span","text":"a","marks":["strong"]}]}`
+	}
+	// One of them costs as much as its markers cost in a short paragraph.
+	one := int64(mdMarkers([]byte("**a**")) * mdMarkerWork)
+	for name, more := range map[string]string{"paragraphs": "", "list items": `"listItem":"bullet","level":1,`} {
+		body := json.RawMessage("[" + strings.Join([]string{bold(more), bold(more), bold(more), p(span("b"))}, ",") + "]")
+		work := 2*one + one/2
+		markdown, err := writeMarkdown(body, nil, math.MaxInt, &work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(markdown, "**a**") != 2 || strings.Count(markdown, "<!-- sill:block") != 1 || !strings.HasSuffix(markdown, "\nb\n") {
+			t.Errorf("%s: wrote %q, want the third of four blocks as a comment", name, markdown)
+		}
+		if work != one/2 {
+			t.Errorf("%s: %d of the work is left, want %d", name, work, one/2)
+		}
+		// The next entry of the same zip gets only the rest.
+		if markdown, err = writeMarkdown(body, nil, math.MaxInt, &work); err != nil || strings.Contains(markdown, "**a**") {
+			t.Errorf("%s: the next entry is %q %v, want its bold texts as comments", name, markdown, err)
+		}
+	}
+}
+
+// An import has one limit on the formatting of a whole file.
+func TestAnImportReadsWhatAnExportWrote(t *testing.T) {
+	// 400 pieces of bold text, each on two lines.
+	children := strings.TrimSuffix(strings.Repeat(`{"text":"a\nb","marks":["strong"]},{"text":" "},`, 400), ",")
+	block := `{"_type":"block","children":[` + children + `]}`
+	markdown := checkMarkdownRoundTrip(t, json.RawMessage("["+strings.TrimSuffix(strings.Repeat(block+",", 10), ",")+"]"))
+	if kept := strings.Count(markdown, "<!-- sill:block"); kept == 0 || kept == 10 {
+		t.Errorf("%d of 10 blocks are comments, want the ones after the limit", kept)
 	}
 }
 

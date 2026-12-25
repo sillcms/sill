@@ -264,10 +264,11 @@ func TestAReplaceThatFailsLateLeavesTheRowAndTheFileInStep(t *testing.T) {
 		flaky    func(*flakyDriver)
 		refuse   string
 		replaced bool // the new file is expected, not the old one
+		keeps    bool // the write can still end, so the cleanup job settles it
 	}{
 		{name: "the answer to the write is lost", flaky: func(d *flakyDriver) { d.after = true }, replaced: true},
-		{name: "the write fails", flaky: func(d *flakyDriver) { d.before = true }},
-		{name: "the write fails and so does every later one", flaky: func(d *flakyDriver) { d.before, d.failEveryWrite = true, true }},
+		{name: "the write fails", flaky: func(d *flakyDriver) { d.before = true }, keeps: true},
+		{name: "the write fails and so does every later one", flaky: func(d *flakyDriver) { d.before, d.failEveryWrite = true, true }, keeps: true},
 		{name: "the update is refused", flaky: func(*flakyDriver) {}, refuse: updateRefused},
 		{name: "the commit is refused", flaky: func(*flakyDriver) {}, refuse: commitRefused},
 		{name: "the answer is lost and the update is refused", flaky: func(d *flakyDriver) { d.after = true }, refuse: updateRefused},
@@ -299,7 +300,11 @@ func TestAReplaceThatFailsLateLeavesTheRowAndTheFileInStep(t *testing.T) {
 				if tc.replaced != (row.SHA256 != item.SHA256) || tc.replaced && got.SHA256 != row.SHA256 {
 					t.Errorf("row sha256 %.8s, before %.8s, returned %.8s; want replaced = %v", row.SHA256, item.SHA256, got.SHA256, tc.replaced)
 				}
-				if files := storedFiles(t, f.root); !slices.Equal(files, []string{item.StorageKey}) {
+				files := storedFiles(t, f.root)
+				if tc.keeps {
+					files = slices.DeleteFunc(files, func(key string) bool { return strings.HasPrefix(key, replaceKeyPrefix) })
+				}
+				if !slices.Equal(files, []string{item.StorageKey}) {
 					t.Errorf("stored files = %v, want only %s", files, item.StorageKey)
 				}
 				calls, want := f.notify.Calls(), fileTags(item.ID, item.StorageKey, item.SHA256[:8])
@@ -308,6 +313,12 @@ func TestAReplaceThatFailsLateLeavesTheRowAndTheFileInStep(t *testing.T) {
 				}
 				if !purged(t, f.pool, item) {
 					t.Error("no purge of the file is committed")
+				}
+				if tc.keeps {
+					if n := len(storedFiles(t, f.root)); n != 2 {
+						t.Errorf("%d stored files, want the file and its kept copy", n)
+					}
+					expectSettled(t, f, item, item.SHA256)
 				}
 			})
 		}

@@ -48,6 +48,16 @@ describe("resolveGlobals", () => {
     expect(resolved?.markDefs?.map((def) => def._key)).toEqual(["a-link", "b-link"]);
   });
 
+  test("a body stored with more globals than a save accepts shows the first 1,000 of them", () => {
+    const inserted = Array.from({ length: 600 }, () => ({ _type: "global" as const, key: "phone" }));
+    const block: PTBlock = { _type: "block", children: [...inserted, { _type: "span", text: "end", marks: [] }] };
+    const columns: PTBlock = { _type: "sectionColumns", columns: [{ blocks: [block] }] };
+    const [first, section] = resolveGlobals([block, columns], { phone: "x" });
+    expect(toHTML(first ? [first] : [])).toBe(`<p>${"x".repeat(600)}end</p>`);
+    expect(JSON.stringify(section).match(/"text":"x"/g)).toHaveLength(400);
+    expect(JSON.stringify(section)).toContain('"text":"end"');
+  });
+
   test("a body without globals is not marked as using them", () => {
     expect(usesGlobals([{ _type: "block", markDefs: [{ _type: "link", _key: "l", href: "/x" }], children: [] }])).toBe(false);
   });

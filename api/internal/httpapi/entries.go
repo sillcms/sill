@@ -87,6 +87,9 @@ func assignableEntryID(c fiber.Ctx, d Deps) (uuid.UUID, error) {
 // bytes for a request line and headers.
 const maxLinkIDs = 50
 
+// maxLinkAddress bounds the address GET /entries/link-target looks up, in bytes.
+const maxLinkAddress = 2048
+
 func linkReader(u *auth.User, d Deps) content.LinkReader {
 	return content.LinkReader{AuthorID: ownEntriesOnly(u), Menus: u.Has(auth.CapMenusManage), SiteURL: d.SiteURL}
 }
@@ -213,6 +216,21 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, links)
+	})
+	adm.Get("/entries/link-target", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		href := c.Query("href")
+		if href == "" || len(href) > maxLinkAddress {
+			return content.ValidationError{Msg: fmt.Sprintf("href must be an address of at most %d bytes", maxLinkAddress), Field: "href"}
+		}
+		if !utf8.ValidString(href) || strings.ContainsRune(href, 0) {
+			return content.ValidationError{Msg: "href must be UTF-8 text without NUL characters", Field: "href"}
+		}
+		u, _ := auth.UserFromContext(c)
+		link, err := d.Store.LinkTo(c.Context(), href, linkReader(u, d))
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, link)
 	})
 	adm.Get("/entries/:id", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

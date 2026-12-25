@@ -45,6 +45,42 @@ const seoTypeSchema = z.object({
 });
 
 export const WRITING_BRIEF_MAX = 2000;
+export const CACHE_LIFETIME_MAX = 86400;
+
+export type CacheKind = keyof components['schemas']['CacheLifetimes'];
+
+export const cacheKinds: readonly { kind: CacheKind; label: string; help: string }[] = [
+  { kind: 'home', label: 'Home pages', help: 'The first page of each language.' },
+  { kind: 'entries', label: 'Entry pages', help: 'Posts, pages and other entries, with their Markdown copies.' },
+  { kind: 'archives', label: 'Lists', help: 'Lists of entries, category and tag pages, and their numbered pages.' },
+  { kind: 'search', label: 'Search results', help: 'Browsers and CDNs never keep the search page.' },
+  { kind: 'feeds', label: 'Feeds', help: 'RSS feeds.' },
+  { kind: 'sitemaps', label: 'Sitemaps and agent files', help: 'Sitemaps, llms.txt and AGENTS.md.' },
+  { kind: 'public_api', label: 'Public API', help: 'Browsers keep an answer for 1 minute at most.' },
+  { kind: 'robots', label: 'robots.txt', help: 'What crawlers may read.' },
+  { kind: 'redirects', label: 'Redirects', help: 'How long a CDN in front keeps one.' },
+];
+
+// A lifetime as an administrator types it; empty stands for the default.
+const lifetimeSchema = z
+  .string()
+  .trim()
+  .refine((v) => v === '' || (/^\d+$/.test(v) && Number(v) <= CACHE_LIFETIME_MAX), `Use a whole number from 0 to ${CACHE_LIFETIME_MAX}.`);
+
+export function lifetimeText(seconds: number): string {
+  const [size, unit] = seconds > 0 && seconds % 3600 === 0 ? [3600, 'hour'] : seconds > 0 && seconds % 60 === 0 ? [60, 'minute'] : [1, 'second'];
+  const count = seconds / size;
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+// The help under a lifetime: what it covers, and the typed seconds in words.
+export function lifetimeHelp(help: string, typed: string, defaultSeconds: number | undefined): string {
+  const fallback = defaultSeconds === undefined ? '' : ` Default: ${lifetimeText(defaultSeconds)}.`;
+  const parsed = lifetimeSchema.safeParse(typed);
+  if (!parsed.success || parsed.data === '') return help + fallback;
+  const seconds = Number(parsed.data);
+  return `${help} ${seconds === 0 ? 'Rendered for every request.' : `Now ${lifetimeText(seconds)}.`}${fallback}`;
+}
 
 export const SettingsFormSchema = z.object({
   site_url: z.string().trim().max(2048, 'Use at most 2048 characters.'),
@@ -63,6 +99,17 @@ export const SettingsFormSchema = z.object({
   maintenance_mode: z.boolean(),
   require_approval: z.boolean(),
   writing_brief: z.string().refine((v) => [...v.trim()].length <= WRITING_BRIEF_MAX, `Use at most ${WRITING_BRIEF_MAX} characters.`),
+  cache_lifetime_seconds: z.object({
+    home: lifetimeSchema,
+    entries: lifetimeSchema,
+    archives: lifetimeSchema,
+    search: lifetimeSchema,
+    feeds: lifetimeSchema,
+    sitemaps: lifetimeSchema,
+    public_api: lifetimeSchema,
+    robots: lifetimeSchema,
+    redirects: lifetimeSchema,
+  }),
   render_mode: z.enum(['follow', 'live', 'static']),
   language_fallback: z.object({
     post: z.enum(['hide', 'default']),
@@ -92,6 +139,20 @@ function seoTypeValues(t: SeoTypeTemplates | undefined): SettingsFormValues['seo
   return { title: t?.title ?? '', description: t?.description ?? '', noindex: t?.noindex ?? false };
 }
 
+function mapKinds<T>(value: (kind: CacheKind) => T): Record<CacheKind, T> {
+  return {
+    home: value('home'),
+    entries: value('entries'),
+    archives: value('archives'),
+    search: value('search'),
+    feeds: value('feeds'),
+    sitemaps: value('sitemaps'),
+    public_api: value('public_api'),
+    robots: value('robots'),
+    redirects: value('redirects'),
+  };
+}
+
 // The form edits every active language and keeps values stored for a language
 // that is no longer active, since the API replaces the whole map.
 export function settingsFormValues(settings: SiteSettings, activeLanguages: readonly string[]): SettingsFormValues {
@@ -117,6 +178,7 @@ export function settingsFormValues(settings: SiteSettings, activeLanguages: read
     maintenance_mode: settings.maintenance_mode,
     require_approval: settings.require_approval,
     writing_brief: settings.writing_brief,
+    cache_lifetime_seconds: mapKinds((kind) => settings.cache_lifetime_seconds[kind]?.toString() ?? ''),
     render_mode: settings.render_mode ?? 'follow',
     language_fallback: { post: settings.language_fallback.post, page: settings.language_fallback.page },
     languages,
@@ -159,7 +221,11 @@ const settingsServerKeys = [
 
 // The API names a home-page validation error languages.<code>.home_entry_id.
 export function settingsServerFields(codes: readonly string[]): Path<SettingsFormValues>[] {
-  return [...settingsServerKeys, ...codes.map((code): Path<SettingsFormValues> => `languages.${code}.home_entry_id`)];
+  return [
+    ...settingsServerKeys,
+    ...cacheKinds.map(({ kind }): Path<SettingsFormValues> => `cache_lifetime_seconds.${kind}`),
+    ...codes.map((code): Path<SettingsFormValues> => `languages.${code}.home_entry_id`),
+  ];
 }
 
 export function settingsInput(values: SettingsFormValues, updatedAt: string | undefined): SiteSettingsInput {
@@ -184,6 +250,10 @@ export function settingsInput(values: SettingsFormValues, updatedAt: string | un
     scheduled_publishing: values.scheduled_publishing,
     require_approval: values.require_approval,
     writing_brief: values.writing_brief,
+    cache_lifetime_seconds: mapKinds((kind) => {
+      const typed = values.cache_lifetime_seconds[kind].trim();
+      return typed === '' ? null : Number(typed);
+    }),
     render_mode: values.render_mode === 'follow' ? null : values.render_mode,
     language_fallback: values.language_fallback,
     languages,

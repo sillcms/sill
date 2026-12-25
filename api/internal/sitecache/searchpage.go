@@ -49,7 +49,7 @@ func (d *frontDoor) handleSearchPage(c fiber.Ctx, method string) error {
 	head := method == http.MethodHead
 	cacheKey := c.Path() + "?" + string(c.Request().URI().QueryString())
 	cached, cachedOK, cacheErr := d.cache.Get(requestContext(c), cacheKey)
-	if cacheErr == nil && cachedOK && fresh(cached, d.now()) {
+	if cacheErr == nil && cachedOK && d.fresh(cached) {
 		logging.SetCacheStatus(c, "hit")
 		return d.writeEntry(c, cached, head)
 	}
@@ -82,9 +82,8 @@ func (d *frontDoor) handleSearchPage(c fiber.Ctx, method string) error {
 	// one directive the front door overrides here, never a cookie or private.
 	if resp.status == http.StatusOK && isCacheableRepresentation(resp.header) && searchPageShareable(resp.header) {
 		entry := d.entryFromResponse(resp)
-		entry.ExpiresAt = entry.StoredAt.Add(publicAPICacheTTL)
 		entry.Tags = append(entry.Tags, publicAPITag)
-		d.store(c, cacheKey, entry)
+		entry = d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, head)
 	}
 	return writeOriginResponse(c, resp, head)

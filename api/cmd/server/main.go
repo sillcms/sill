@@ -232,6 +232,7 @@ func main() {
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
 	settingsStore.AIPolicyDefault = sitesettings.AIPolicyDefault{Search: cfg.SiteAISearch, AIInput: cfg.SiteAIInput, AITrain: cfg.SiteAITrain}
 	settingsStore.CDNTest = cdnConnectionTest(cfg)
+	settingsStore.PageTTL = cfg.PageCacheTTL
 	backupStore := backups.NewStore(pool, jobs, backupDriver, backups.Config{
 		Dir: cfg.BackupDir, Interval: cfg.BackupInterval, Retention: cfg.BackupRetention,
 		Media: mediaDriver, Maintenance: settingsStore,
@@ -356,7 +357,7 @@ func main() {
 		RedirectHits:   redirectHits,
 		BotSeen:        signedBots,
 		NotFound:       redirectStore,
-		CacheTTL:       cfg.PageCacheTTL,
+		PageTTL:        cfg.PageCacheTTL,
 		CDNTagHeader:   cdnTagHeader(cfg),
 		CDNPurgesByURL: slices.Contains(cfg.Publishers, "cdn") && cfg.CDNPurgeMode == "urls",
 		Media:          mediaDriver,
@@ -376,6 +377,7 @@ func main() {
 				MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt,
 				Static:          p.RenderMode == sitesettings.RenderStatic,
 				SearchForAgents: p.AgentSettings != nil && p.AgentSettings.Surfaces.SearchForAgents != nil && *p.AgentSettings.Surfaces.SearchForAgents,
+				CacheLifetimes:  p.CacheLifetimes, LanguageRoots: p.LanguageRoots, CDNPurgeOff: p.CDNPurgeOff,
 			}, err
 		},
 	}

@@ -103,8 +103,8 @@ func TestPublicAPICacheCORSHeadersAndCredentialStripping(t *testing.T) {
 	if status != http.StatusNotModified || len(body) != 0 {
 		t.Fatalf("conditional response = %d body %q, want 304 empty", status, body)
 	}
-	if got := header.Get("Cache-Control"); got != publicAPICacheControl {
-		t.Fatalf("Cache-Control = %q, want %q", got, publicAPICacheControl)
+	if got, want := header.Get("Cache-Control"), "public, max-age=60, stale-while-revalidate=300"; got != want {
+		t.Fatalf("Cache-Control = %q, want %q", got, want)
 	}
 	if hits.Load() != 2 {
 		t.Fatalf("conditional upstream hits = %d, want 2", hits.Load())

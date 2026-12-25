@@ -577,7 +577,7 @@ func TestRedisPurgeDuringOutageIsNotFreshAfterRecovery(t *testing.T) {
 		_, _ = fmt.Fprintf(w, "render %d", renders)
 	}))
 	t.Cleanup(origin.Close)
-	app, err := NewApp(Config{Origin: origin.URL, Cache: cache, PurgeGate: cache.PurgeGate(), Timeout: time.Second, CacheTTL: time.Minute})
+	app, err := NewApp(Config{Origin: origin.URL, Cache: cache, PurgeGate: cache.PurgeGate(), Timeout: time.Second, PageTTL: time.Minute})
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}

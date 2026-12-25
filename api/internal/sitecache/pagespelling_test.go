@@ -414,13 +414,13 @@ func TestCDNPurgedByAddressRevalidatesOtherSpellings(t *testing.T) {
 			t.Fatal(err)
 		}
 		for page, others := range spellings {
-			shared := cacheControlValue(defaultCacheTTL, pageStaleIfError)
+			shared := unpurgedControl(pageStaleIfError)
 			if _, header, _ := rawRequest(t, app, http.MethodGet, page, nil); header.Get("Cache-Control") != shared {
 				t.Errorf("purged by address %v, GET %s: Cache-Control %q, want %q", byURL, page, header.Get("Cache-Control"), shared)
 			}
 			want := shared
 			if byURL {
-				want = unlistedPageCacheControl
+				want = revalidateCacheControl
 			}
 			for _, spelling := range others {
 				if _, header, _ := rawRequest(t, app, http.MethodGet, spelling, nil); header.Get("Cache-Control") != want {

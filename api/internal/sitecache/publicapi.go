@@ -12,21 +12,20 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"gocms/api/internal/cachelifetime"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/publicapi"
 )
 
 const (
-	publicAPIPrefix       = publicapi.Prefix
-	publicAPISearchPath   = publicapi.Prefix + "/search"
-	publicAPICacheControl = "public, max-age=60, stale-while-revalidate=300"
+	publicAPIPrefix     = publicapi.Prefix
+	publicAPISearchPath = publicapi.Prefix + "/search"
 	// Search results are kept only in the front door's own cache, which the
 	// publish purge empties; a browser or CDN copy would outlive a publish.
 	publicAPISearchCacheControl = "no-store"
 	// publicAPISearchRate is the per-client budget, per minute, for searches the
 	// front door cannot answer from its cache. Each one is a full-text query.
 	publicAPISearchRate    = 30
-	publicAPICacheTTL      = time.Minute
 	publicAPITag           = "public-api"
 	publicAPICORSMethods   = "GET, HEAD, OPTIONS"
 	publicAPIDiscoveryLink = `<` + publicapi.Prefix + `/openapi.json>; rel="service-desc"`
@@ -181,7 +180,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 		cacheKey += "?" + query
 	}
 	cached, cachedOK, cacheErr := d.cache.Get(requestContext(c), cacheKey)
-	if cacheErr == nil && cachedOK && fresh(cached, d.now()) {
+	if cacheErr == nil && cachedOK && d.fresh(cached) {
 		logging.SetCacheStatus(c, "hit")
 		return d.writePublicAPIEntry(c, cached, method == http.MethodHead)
 	}
@@ -221,9 +220,8 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 	if resp.status == http.StatusOK && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		http.Header(entry.Header).Del(fiber.HeaderXRequestID)
-		entry.ExpiresAt = entry.StoredAt.Add(publicAPICacheTTL)
 		entry.Tags = []string{publicAPITag}
-		d.store(c, cacheKey, entry)
+		entry = d.store(c, cacheKey, entry)
 		return d.writePublicAPIEntry(c, entry, method == http.MethodHead)
 	}
 	return writePublicAPIOriginResponse(c, resp, method == http.MethodHead)
@@ -262,7 +260,10 @@ func (d *frontDoor) writePublicAPIEntry(c fiber.Ctx, entry Entry, head bool) err
 	header := cloneHeader(entry.Header)
 	header.Del(fiber.HeaderXRequestID)
 	copyHeaders(c, header)
-	c.Set(fiber.HeaderCacheControl, publicAPICacheControl)
+	d.setCacheControl(c, cachelifetime.PublicAPI, 0)
+	if entry.Purged {
+		d.keepOutOfCaches(c)
+	}
 	c.Set(fiber.HeaderETag, entry.ETag)
 	setPublicAPIHeaders(c)
 	if matchesETag(c.Get(fiber.HeaderIfNoneMatch), entry.ETag) {
