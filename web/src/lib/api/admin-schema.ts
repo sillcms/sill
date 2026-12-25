@@ -2319,6 +2319,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/integrations/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Email settings
+         * @description The sender, the DKIM selector, how the server sends mail and the last domain check. The mail server's host, user and password are operator configuration and never appear here. Needs settings:manage (administrators).
+         */
+        get: operations["getEmailSettings"];
+        /**
+         * Save the email sender
+         * @description Replaces the sender name, sender address, reply address and DKIM selector; a field left out is emptied. An empty sender name or address uses the one in MAIL_FROM. Line breaks are refused. Needs settings:manage (administrators).
+         */
+        put: operations["putEmailSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mails and their switches
+         * @description Every kind of mail Sill sends. Mail about the safety of an account has always set and no switch. Needs settings:manage (administrators).
+         */
+        get: operations["listEmailMails"];
+        /**
+         * Turn notification mail on or off
+         * @description Replaces the site-wide switches. An event left out is switched on. A person's own notification preferences still count. Naming an unknown event, or a mail that is always sent, answers 422. Needs settings:manage (administrators).
+         */
+        put: operations["putEmailEvents"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mail previews
+         * @description Each mail with made-up data, written by the code that sends it. Every mail is plain text and in English, the language of the admin. Needs settings:manage (administrators).
+         */
+        get: operations["listEmailPreviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/failures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mail that was not delivered
+         * @description Mails whose last attempt failed, newest first, from the job queue, which keeps them for a week. The reason is a fixed text with at most the mail server's reply code; no address appears. A mail that a server took and returned later is not listed. Needs settings:manage (administrators).
+         */
+        get: operations["listEmailFailures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/domain/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the sender's domain
+         * @description Looks up the SPF, DKIM and DMARC records of the domain mail is sent from and stores the result. The domain comes only from the saved sender address, or MAIL_FROM while none is saved; with neither it answers 422. Ten checks per user in ten minutes. Needs settings:manage (administrators).
+         */
+        post: operations["checkEmailDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send yourself a test mail
+         * @description Sends one of the previews to the caller's own address and waits for the mail server's answer. Five tests per user in ten minutes. 503 when the server sends no mail. Needs settings:manage (administrators).
+         */
+        post: operations["sendTestEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/analytics/summary": {
         parameters: {
             query?: never;
@@ -4828,6 +4956,105 @@ export interface components {
              * @description End of the newest day with a visit that the hourly sync saw; null until a sync saw one
              */
             last_visit_at: string | null;
+        };
+        EmailSettingsInput: {
+            /** @description Name in the From header; empty uses the one in MAIL_FROM */
+            sender_name?: string;
+            /** @description Address mail is sent from; empty uses the one in MAIL_FROM */
+            sender_address?: string;
+            /** @description Address replies go to; empty sends no Reply-To header */
+            reply_to?: string;
+            /** @description Name of the DKIM key, such as s1; empty leaves DKIM unchecked */
+            dkim_selector?: string;
+        };
+        EmailSettings: {
+            /** @description Name in the From header; empty uses the one in MAIL_FROM */
+            sender_name: string;
+            /** @description Address mail is sent from; empty uses the one in MAIL_FROM */
+            sender_address: string;
+            /** @description Address replies go to; empty sends no Reply-To header */
+            reply_to: string;
+            /** @description Name of the DKIM key, such as s1; empty leaves DKIM unchecked */
+            dkim_selector: string;
+            /**
+             * @description How the server sends mail: smtp, or log, which writes it to the server's log in development. Null when it sends none
+             * @enum {string|null}
+             */
+            driver: "smtp" | "log" | null;
+            /** @description Sender name in MAIL_FROM */
+            default_name: string;
+            /** @description Sender address in MAIL_FROM; empty when it is not set */
+            default_address: string;
+            /** @description The last check of the current domain and selector; null before one */
+            domain_check: components["schemas"]["EmailDomainCheck"] | null;
+        };
+        EmailDomainCheck: {
+            domain: string;
+            selector: string;
+            /** Format: date-time */
+            checked_at: string;
+            records: components["schemas"]["EmailDomainRecord"][];
+        };
+        EmailDomainRecord: {
+            /** @enum {string} */
+            type: "SPF" | "DKIM" | "DMARC";
+            /** @description DNS name that was looked up; empty for DKIM without a selector */
+            name: string;
+            /**
+             * @description unknown when DNS gave no answer or there is no selector
+             * @enum {string}
+             */
+            status: "found" | "missing" | "wrong" | "unknown";
+            /** @description What the status means and what to do */
+            message: string;
+            /** @description What DNS answered, at most three records of 500 characters, with unprintable characters replaced */
+            found: string[];
+            /** @description Value to set; empty when nothing needs to change */
+            value: string;
+        };
+        EmailMail: {
+            key: string;
+            name: string;
+            description: string;
+            /** @description Mail about the safety of an account, which has no switch */
+            always: boolean;
+            enabled: boolean;
+        };
+        EmailEventsInput: {
+            /** @description Switch per event key: token.expiring and invite.renewal_requested */
+            events: {
+                [key: string]: boolean;
+            };
+        };
+        EmailPreview: {
+            key: string;
+            name: string;
+            /** @description Language code of the mail */
+            lang: string;
+            subject: string;
+            text: string;
+        };
+        EmailTestInput: {
+            /** @description Key of the preview to send */
+            key: string;
+        };
+        EmailTestResult: {
+            /** @description Whether the mail server took the mail */
+            sent: boolean;
+            /** @description The caller's own address */
+            to: string;
+            /** @description Why it was not sent; empty when it was */
+            reason: string;
+        };
+        EmailFailure: {
+            /** @description Key of the mail, or notification when the event is no longer known */
+            kind: string;
+            name: string;
+            reason: string;
+            /** Format: date-time */
+            failed_at: string;
+            /** @description Whether Sill tries again by itself */
+            retrying: boolean;
         };
         Integration: {
             provider: string;
@@ -12562,6 +12789,241 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    getEmailSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailSettings"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putEmailSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailSettings"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEmailMails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailMail"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putEmailEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailEventsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailMail"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEmailPreviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailPreview"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEmailFailures: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailFailure"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    checkEmailDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailDomainCheck"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    sendTestEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailTestInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailTestResult"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was sent */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     getAnalyticsSummary: {

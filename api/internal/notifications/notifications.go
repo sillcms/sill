@@ -22,6 +22,7 @@ import (
 
 	"gocms/api/internal/adminevents"
 	"gocms/api/internal/db"
+	"gocms/api/internal/email"
 )
 
 // EventTokenExpiring tells a user that one of their API tokens expires
@@ -37,6 +38,10 @@ const EventSignInAlert = "sign_in.suspicious"
 
 // Events lists every event a user can turn email off for.
 var Events = []string{EventTokenExpiring}
+
+// SiteEvents lists every event the site can turn email off for. EventSignInAlert
+// is not one: it is about the safety of an account.
+var SiteEvents = []string{EventTokenExpiring, EventInviteRenewal}
 
 // maxMarkIDs caps how many notifications one PATCH can name.
 const maxMarkIDs = 100
@@ -97,8 +102,8 @@ func (s *Store) SetEmailJobs(jobs jobInserter) {
 	s.jobs = jobs
 }
 
-// Notify records n for userID inside tx and, when email is on and the user
-// has not turned it off for n.Event, queues the email in the same
+// Notify records n for userID inside tx and, when email is on and neither the
+// user nor the site has turned it off for n.Event, queues the email in the same
 // transaction. It reports whether a notification was created.
 func (s *Store) Notify(ctx context.Context, tx pgx.Tx, userID uuid.UUID, n New) (bool, error) {
 	var dedupe *string
@@ -144,13 +149,19 @@ func (s *Store) Notify(ctx context.Context, tx pgx.Tx, userID uuid.UUID, n New) 
 	return true, s.queueEmail(ctx, tx, id, userID, n)
 }
 
-// queueEmail queues the email for notification id when the user wants
-// email for n.Event, or n ignores that choice.
-func (s *Store) queueEmail(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID, n New) error {
+// message writes the email for n, with its link under adminURL.
+func (n New) message(adminURL string) email.Message {
 	text := n.Body
 	if n.Link != "" {
-		text += "\n\n" + s.adminURL + n.Link
+		text += "\n\n" + adminURL + n.Link
 	}
+	return email.Message{Subject: n.Title, Text: text}
+}
+
+// queueEmail queues the email for notification id when the site sends mail for
+// n.Event and the user wants it, or n ignores that choice.
+func (s *Store) queueEmail(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID, n New) error {
+	m := n.message(s.adminURL)
 	outboxID, err := db.NewID()
 	if err != nil {
 		return err
@@ -162,9 +173,10 @@ func (s *Store) queueEmail(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID,
 		LEFT JOIN notification_preferences p ON p.user_id = u.id
 		WHERE u.id = $5 AND u.deactivated_at IS NULL
 			AND ($7 OR COALESCE(p.email_enabled, true)
-				AND COALESCE((p.email_events ->> $6)::boolean, true))
+				AND COALESCE((p.email_events ->> $6)::boolean, true)
+				AND NOT EXISTS (SELECT 1 FROM email_settings WHERE $6 = ANY(events_off)))
 		ON CONFLICT (notification_id) DO NOTHING`,
-		outboxID, id, n.Title, text, userID, n.Event, n.ignorePreferences)
+		outboxID, id, m.Subject, m.Text, userID, n.Event, n.ignorePreferences)
 	if err != nil {
 		return fmt.Errorf("queue notification email: %w", err)
 	}

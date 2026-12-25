@@ -8617,6 +8617,404 @@
         }
       }
     },
+    "/api/v1/admin/integrations/email": {
+      "get": {
+        "operationId": "getEmailSettings",
+        "summary": "Email settings",
+        "description": "The sender, the DKIM selector, how the server sends mail and the last domain check. The mail server's host, user and password are operator configuration and never appear here. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EmailSettings"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putEmailSettings",
+        "summary": "Save the email sender",
+        "description": "Replaces the sender name, sender address, reply address and DKIM selector; a field left out is emptied. An empty sender name or address uses the one in MAIL_FROM. Line breaks are refused. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailSettingsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EmailSettings"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/events": {
+      "get": {
+        "operationId": "listEmailMails",
+        "summary": "Mails and their switches",
+        "description": "Every kind of mail Sill sends. Mail about the safety of an account has always set and no switch. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EmailMail"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putEmailEvents",
+        "summary": "Turn notification mail on or off",
+        "description": "Replaces the site-wide switches. An event left out is switched on. A person's own notification preferences still count. Naming an unknown event, or a mail that is always sent, answers 422. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailEventsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EmailMail"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/previews": {
+      "get": {
+        "operationId": "listEmailPreviews",
+        "summary": "Mail previews",
+        "description": "Each mail with made-up data, written by the code that sends it. Every mail is plain text and in English, the language of the admin. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EmailPreview"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/failures": {
+      "get": {
+        "operationId": "listEmailFailures",
+        "summary": "Mail that was not delivered",
+        "description": "Mails whose last attempt failed, newest first, from the job queue, which keeps them for a week. The reason is a fixed text with at most the mail server's reply code; no address appears. A mail that a server took and returned later is not listed. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EmailFailure"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/domain/check": {
+      "post": {
+        "operationId": "checkEmailDomain",
+        "summary": "Check the sender's domain",
+        "description": "Looks up the SPF, DKIM and DMARC records of the domain mail is sent from and stores the result. The domain comes only from the saved sender address, or MAIL_FROM while none is saved; with neither it answers 422. Ten checks per user in ten minutes. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EmailDomainCheck"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/test": {
+      "post": {
+        "operationId": "sendTestEmail",
+        "summary": "Send yourself a test mail",
+        "description": "Sends one of the previews to the caller's own address and waits for the mail server's answer. Five tests per user in ten minutes. 503 when the server sends no mail. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailTestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EmailTestResult"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "Email delivery is not configured; nothing was sent",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/analytics/summary": {
       "get": {
         "operationId": "getAnalyticsSummary",
@@ -17816,6 +18214,309 @@
             ],
             "format": "date-time",
             "description": "End of the newest day with a visit that the hourly sync saw; null until a sync saw one"
+          }
+        }
+      },
+      "EmailSettingsInput": {
+        "type": "object",
+        "properties": {
+          "sender_name": {
+            "type": "string",
+            "description": "Name in the From header; empty uses the one in MAIL_FROM",
+            "maxLength": 100
+          },
+          "sender_address": {
+            "type": "string",
+            "description": "Address mail is sent from; empty uses the one in MAIL_FROM",
+            "maxLength": 254
+          },
+          "reply_to": {
+            "type": "string",
+            "description": "Address replies go to; empty sends no Reply-To header",
+            "maxLength": 254
+          },
+          "dkim_selector": {
+            "type": "string",
+            "description": "Name of the DKIM key, such as s1; empty leaves DKIM unchecked",
+            "maxLength": 100
+          }
+        }
+      },
+      "EmailSettings": {
+        "type": "object",
+        "required": [
+          "sender_name",
+          "sender_address",
+          "reply_to",
+          "dkim_selector",
+          "driver",
+          "default_name",
+          "default_address",
+          "domain_check"
+        ],
+        "properties": {
+          "sender_name": {
+            "type": "string",
+            "description": "Name in the From header; empty uses the one in MAIL_FROM",
+            "maxLength": 100
+          },
+          "sender_address": {
+            "type": "string",
+            "description": "Address mail is sent from; empty uses the one in MAIL_FROM",
+            "maxLength": 254
+          },
+          "reply_to": {
+            "type": "string",
+            "description": "Address replies go to; empty sends no Reply-To header",
+            "maxLength": 254
+          },
+          "dkim_selector": {
+            "type": "string",
+            "description": "Name of the DKIM key, such as s1; empty leaves DKIM unchecked",
+            "maxLength": 100
+          },
+          "driver": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "smtp",
+              "log",
+              null
+            ],
+            "description": "How the server sends mail: smtp, or log, which writes it to the server's log in development. Null when it sends none"
+          },
+          "default_name": {
+            "type": "string",
+            "description": "Sender name in MAIL_FROM"
+          },
+          "default_address": {
+            "type": "string",
+            "description": "Sender address in MAIL_FROM; empty when it is not set"
+          },
+          "domain_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailDomainCheck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last check of the current domain and selector; null before one"
+          }
+        }
+      },
+      "EmailDomainCheck": {
+        "type": "object",
+        "required": [
+          "domain",
+          "selector",
+          "checked_at",
+          "records"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "selector": {
+            "type": "string"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailDomainRecord"
+            }
+          }
+        }
+      },
+      "EmailDomainRecord": {
+        "type": "object",
+        "required": [
+          "type",
+          "name",
+          "status",
+          "message",
+          "found",
+          "value"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "SPF",
+              "DKIM",
+              "DMARC"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "DNS name that was looked up; empty for DKIM without a selector"
+          },
+          "status": {
+            "type": "string",
+            "description": "unknown when DNS gave no answer or there is no selector",
+            "enum": [
+              "found",
+              "missing",
+              "wrong",
+              "unknown"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "What the status means and what to do"
+          },
+          "found": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What DNS answered, at most three records of 500 characters, with unprintable characters replaced"
+          },
+          "value": {
+            "type": "string",
+            "description": "Value to set; empty when nothing needs to change"
+          }
+        }
+      },
+      "EmailMail": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "description",
+          "always",
+          "enabled"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "always": {
+            "type": "boolean",
+            "description": "Mail about the safety of an account, which has no switch"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "EmailEventsInput": {
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Switch per event key: token.expiring and invite.renewal_requested"
+          }
+        }
+      },
+      "EmailPreview": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "lang",
+          "subject",
+          "text"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string",
+            "description": "Language code of the mail"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "EmailTestInput": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Key of the preview to send"
+          }
+        }
+      },
+      "EmailTestResult": {
+        "type": "object",
+        "required": [
+          "sent",
+          "to",
+          "reason"
+        ],
+        "properties": {
+          "sent": {
+            "type": "boolean",
+            "description": "Whether the mail server took the mail"
+          },
+          "to": {
+            "type": "string",
+            "description": "The caller's own address"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it was not sent; empty when it was"
+          }
+        }
+      },
+      "EmailFailure": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "reason",
+          "failed_at",
+          "retrying"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Key of the mail, or notification when the event is no longer known"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "failed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "retrying": {
+            "type": "boolean",
+            "description": "Whether Sill tries again by itself"
           }
         }
       },

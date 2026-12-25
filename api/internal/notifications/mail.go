@@ -22,8 +22,8 @@ type Mailer interface {
 // MailArgs sends one queued email_outbox row.
 type MailArgs struct {
 	OutboxID uuid.UUID `json:"outbox_id"`
-	// IgnorePreferences sends the email also when the user has turned email off,
-	// and during their quiet hours.
+	// IgnorePreferences sends the email also when the user or the site has turned
+	// it off, and during the user's quiet hours.
 	IgnorePreferences bool `json:"ignore_preferences,omitempty"`
 }
 
@@ -44,10 +44,10 @@ func NewMailWorker(pool *pgxpool.Pool, mailer Mailer) *MailWorker {
 	return &MailWorker{pool: pool, mailer: mailer, now: time.Now}
 }
 
-// Work sends the email unless it was already sent or the user has since
-// turned email off. During the user's quiet hours it snoozes the job until
-// they end, which River does not count as an attempt. IgnorePreferences
-// overrides both.
+// Work sends the email unless it was already sent, or the user has since turned
+// email off, or the site has for this event. During the user's quiet hours it
+// snoozes the job until they end, which River does not count as an attempt.
+// IgnorePreferences overrides all three.
 func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	var (
 		status, to, subject, body string
@@ -57,7 +57,10 @@ func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	)
 	err := w.pool.QueryRow(ctx, `
 		SELECT o.status, o.to_address, o.subject, o.body,
-			COALESCE(p.email_enabled, true), p.quiet_start, p.quiet_end, COALESCE(p.time_zone, 'UTC')
+			COALESCE(p.email_enabled, true) AND NOT EXISTS (
+				SELECT 1 FROM email_settings e JOIN notifications n ON n.event = ANY(e.events_off)
+				WHERE n.id = o.notification_id),
+			p.quiet_start, p.quiet_end, COALESCE(p.time_zone, 'UTC')
 		FROM email_outbox o
 		LEFT JOIN notification_preferences p ON p.user_id = o.user_id
 		WHERE o.id = $1`, job.Args.OutboxID).Scan(&status, &to, &subject, &body, &enabled, &start, &end, &tz)

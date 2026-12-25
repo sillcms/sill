@@ -35,6 +35,7 @@ import { Route as AppAccountSignInRouteImport } from './routes/_app/account/sign
 import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index'
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
 import { Route as AppEntriesNewRouteImport } from './routes/_app/entries/new'
+import { Route as AppIntegrationsEmailRouteImport } from './routes/_app/integrations_.email'
 import { Route as AppIntegrationsWebhooksRouteImport } from './routes/_app/integrations_.webhooks'
 import { Route as AppMenusIndexRouteImport } from './routes/_app/menus/index'
 import { Route as AppMenusIdRouteImport } from './routes/_app/menus/$id'
@@ -181,6 +182,11 @@ const AppEntriesNewRoute = AppEntriesNewRouteImport.update({
   path: '/entries/new',
   getParentRoute: () => AppRoute,
 } as any)
+const AppIntegrationsEmailRoute = AppIntegrationsEmailRouteImport.update({
+  id: '/integrations_/email',
+  path: '/integrations/email',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppIntegrationsWebhooksRoute = AppIntegrationsWebhooksRouteImport.update({
   id: '/integrations_/webhooks',
   path: '/integrations/webhooks',
@@ -286,6 +292,7 @@ export interface FileRoutesByFullPath {
   '/account/sign-in': typeof AppAccountSignInRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/entries/new': typeof AppEntriesNewRoute
+  '/integrations/email': typeof AppIntegrationsEmailRoute
   '/integrations/webhooks': typeof AppIntegrationsWebhooksRoute
   '/menus/$id': typeof AppMenusIdRoute
   '/releases/$id': typeof AppReleasesIdRoute
@@ -329,6 +336,7 @@ export interface FileRoutesByTo {
   '/account/sign-in': typeof AppAccountSignInRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/entries/new': typeof AppEntriesNewRoute
+  '/integrations/email': typeof AppIntegrationsEmailRoute
   '/integrations/webhooks': typeof AppIntegrationsWebhooksRoute
   '/menus/$id': typeof AppMenusIdRoute
   '/releases/$id': typeof AppReleasesIdRoute
@@ -374,6 +382,7 @@ export interface FileRoutesById {
   '/_app/account/sign-in': typeof AppAccountSignInRoute
   '/_app/entries/$id': typeof AppEntriesIdRoute
   '/_app/entries/new': typeof AppEntriesNewRoute
+  '/_app/integrations_/email': typeof AppIntegrationsEmailRoute
   '/_app/integrations_/webhooks': typeof AppIntegrationsWebhooksRoute
   '/_app/menus/$id': typeof AppMenusIdRoute
   '/_app/releases/$id': typeof AppReleasesIdRoute
@@ -419,6 +428,7 @@ export interface FileRouteTypes {
     | '/account/sign-in'
     | '/entries/$id'
     | '/entries/new'
+    | '/integrations/email'
     | '/integrations/webhooks'
     | '/menus/$id'
     | '/releases/$id'
@@ -462,6 +472,7 @@ export interface FileRouteTypes {
     | '/account/sign-in'
     | '/entries/$id'
     | '/entries/new'
+    | '/integrations/email'
     | '/integrations/webhooks'
     | '/menus/$id'
     | '/releases/$id'
@@ -506,6 +517,7 @@ export interface FileRouteTypes {
     | '/_app/account/sign-in'
     | '/_app/entries/$id'
     | '/_app/entries/new'
+    | '/_app/integrations_/email'
     | '/_app/integrations_/webhooks'
     | '/_app/menus/$id'
     | '/_app/releases/$id'
@@ -718,6 +730,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppEntriesNewRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/integrations_/email': {
+      id: '/_app/integrations_/email'
+      path: '/integrations/email'
+      fullPath: '/integrations/email'
+      preLoaderRoute: typeof AppIntegrationsEmailRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/integrations_/webhooks': {
       id: '/_app/integrations_/webhooks'
       path: '/integrations/webhooks'
@@ -853,6 +872,7 @@ interface AppRouteChildren {
   AppAccountSignInRoute: typeof AppAccountSignInRoute
   AppEntriesIdRoute: typeof AppEntriesIdRoute
   AppEntriesNewRoute: typeof AppEntriesNewRoute
+  AppIntegrationsEmailRoute: typeof AppIntegrationsEmailRoute
   AppIntegrationsWebhooksRoute: typeof AppIntegrationsWebhooksRoute
   AppMenusIdRoute: typeof AppMenusIdRoute
   AppReleasesIdRoute: typeof AppReleasesIdRoute
@@ -893,6 +913,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountSignInRoute: AppAccountSignInRoute,
   AppEntriesIdRoute: AppEntriesIdRoute,
   AppEntriesNewRoute: AppEntriesNewRoute,
+  AppIntegrationsEmailRoute: AppIntegrationsEmailRoute,
   AppIntegrationsWebhooksRoute: AppIntegrationsWebhooksRoute,
   AppMenusIdRoute: AppMenusIdRoute,
   AppReleasesIdRoute: AppReleasesIdRoute,

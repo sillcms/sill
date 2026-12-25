@@ -1,0 +1,128 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { errorText, type Profile } from './api';
+import { EMAIL_FAILURES_SHOWN, emailFailuresQuery, emailKeys, type EmailMail, emailMailsQuery, emailPreviewsQuery, type EmailSettings, saveEmailEvents, senderLine, sendTestEmail } from './email';
+import { formatDateTime } from './format';
+import { Badge } from './ui/Badge';
+import { Button } from './ui/Button';
+import { Switch } from './ui/Choice';
+import { Dialog } from './ui/Overlay';
+import { Card, EmptyState, LoadError, SkeletonRows } from './ui/Page';
+import { Table } from './ui/Table';
+
+export function MailsPanel({ settings, profile }: { settings: EmailSettings; profile: Profile }) {
+  const client = useQueryClient();
+  const mails = useQuery(emailMailsQuery);
+  const [preview, setPreview] = useState<EmailMail | null>(null);
+  const setMails = (change: (list: EmailMail[]) => EmailMail[]) => client.setQueryData(emailMailsQuery.queryKey, (list) => list && change(list));
+  const toggle = useMutation({
+    // One save at a time: each sends every switch, as the earlier ones left them.
+    scope: { id: 'email-events' },
+    mutationFn: (_: { key: string; on: boolean }) => {
+      const list = client.getQueryData(emailMailsQuery.queryKey) ?? [];
+      return saveEmailEvents(Object.fromEntries(list.filter((m) => !m.always).map((m) => [m.key, m.enabled])));
+    },
+    onMutate: async ({ key, on }) => {
+      await client.cancelQueries({ queryKey: emailKeys.mails() });
+      setMails((list) => list.map((m) => (m.key === key ? { ...m, enabled: on } : m)));
+    },
+    onError: () => client.invalidateQueries({ queryKey: emailKeys.mails() }),
+    meta: { errorMessage: 'Could not save this switch.' },
+  });
+  if (mails.isPending) return <p role="status" className="pg-note">Loading the mails…</p>;
+  if (mails.isError) return <LoadError what="the mails" onRetry={() => void mails.refetch()} />;
+  const rows = (always: boolean) => (
+    <ul className="email-mails">
+      {mails.data.filter((m) => m.always === always).map((m) => (
+        <li key={m.key}>
+          <div className="email-mail-text"><h3>{m.name}</h3><p>{m.description}</p></div>
+          <div className="email-mail-actions">
+            {!always && <Switch checked={m.enabled} onCheckedChange={(on) => toggle.mutate({ key: m.key, on })}><span className="ui-sr">Send mail: {m.name}</span></Switch>}
+            <Button size="sm" aria-label={`Preview ${m.name}`} onClick={() => setPreview(m)}>Preview</Button>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <div className="email-panel">
+      <Card title="Notifications" description="These switches are for the whole site. People can also turn mail off for themselves in their notification settings.">{rows(false)}</Card>
+      <Card title="Always sent" description="Mail people need to sign in, or about the safety of their account, has no switch.">{rows(true)}</Card>
+      {preview && <PreviewDialog key={preview.key} mail={preview} settings={settings} to={profile.email} onClose={() => setPreview(null)} />}
+    </div>
+  );
+}
+
+const languageName = (code: string) => new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
+
+function PreviewDialog({ mail, settings, to, onClose }: { mail: EmailMail; settings: EmailSettings; to: string; onClose: () => void }) {
+  const previews = useQuery(emailPreviewsQuery);
+  const test = useMutation({ mutationFn: () => sendTestEmail(mail.key), meta: { errorToast: false } });
+  const shown = previews.data?.filter((p) => p.key === mail.key) ?? [];
+  const off = settings.driver === null;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      size="lg"
+      title={mail.name}
+      description="The mail as Sill sends it, with made-up names and links."
+      footer={
+        <>
+          {!off && <Button disabled={test.isPending || !previews.isSuccess} onClick={() => test.mutate()}>{test.isPending ? 'Sending…' : 'Send me a test'}</Button>}
+          <Button variant="primary" onClick={onClose}>Close</Button>
+        </>
+      }
+    >
+      <div className="email-preview">
+        {previews.isPending ? <p role="status">Loading the preview…</p> : previews.isError ? <LoadError what="the preview" onRetry={() => void previews.refetch()} /> : shown.map((p) => (
+          <article key={p.lang} aria-label={`${mail.name}, ${languageName(p.lang)}`}>
+            <dl className="pg-dl">
+              <div className="pg-dl-row"><dt>From</dt><dd><bdi>{senderLine(settings) || 'No sender yet'}</bdi></dd></div>
+              <div className="pg-dl-row"><dt>Subject</dt><dd lang={p.lang}>{p.subject}</dd></div>
+              <div className="pg-dl-row"><dt>Language</dt><dd>{languageName(p.lang)}</dd></div>
+            </dl>
+            <pre lang={p.lang} dir="auto" tabIndex={0} aria-label="Text of the mail">{p.text}</pre>
+          </article>
+        ))}
+        <div role="status" className="pg-note">
+          {off ? 'Email is off, so no test can be sent.' : test.data?.sent ? (settings.driver === 'log' ? 'The test is in the server’s log.' : <>The mail server took the test for <bdi>{test.data.to}</bdi>.</>) : !test.data && !test.isError && <>A test goes to your own address, <bdi>{to}</bdi>.</>}
+        </div>
+        {test.isError && <p role="alert" className="pg-alert">{errorText(test.error)}</p>}
+        {test.data?.sent === false && <p role="alert" className="pg-alert">The test was not sent. {test.data.reason}.</p>}
+      </div>
+    </Dialog>
+  );
+}
+
+export function FailuresPanel() {
+  const failures = useQuery(emailFailuresQuery);
+  return (
+    <div className="email-panel pg-stack">
+      <div className="pg-row">
+        <p className="pg-note email-grow">Mail the mail server did not take in the last week, at most {EMAIL_FAILURES_SHOWN}. A mail it took and returned later is not listed here: that answer goes to the sender address.</p>
+        <Button disabled={failures.isFetching} onClick={() => void failures.refetch()}>Refresh</Button>
+      </div>
+      {failures.isError ? (
+        <LoadError what="the failed mail" onRetry={() => void failures.refetch()} />
+      ) : failures.data?.length === 0 ? (
+        <EmptyState title="No failed mail"><p>Sill lists a mail here when its last try failed.</p></EmptyState>
+      ) : (
+        <Table label="Failed mail">
+          <thead><tr>{['Mail', 'Reason', 'Last try', 'State'].map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
+          <tbody>
+            {failures.isPending && <SkeletonRows cols={4} />}
+            {failures.data?.map((f, i) => (
+              <tr key={`${f.failed_at}-${i}`}>
+                <td>{f.name}</td>
+                <td data-label="Reason">{f.reason}</td>
+                <td className="pg-mut" data-label="Last try">{formatDateTime(f.failed_at)}</td>
+                <td>{f.retrying ? <Badge tone="info">Trying again</Badge> : <Badge tone="err">Given up</Badge>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </div>
+  );
+}

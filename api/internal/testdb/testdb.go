@@ -101,7 +101,7 @@ BEGIN
 			'published_content_model', 'media', 'media_folders', 'menus', 'menu_items',
 			'site_settings', 'webhook_endpoints', 'webhook_deliveries', 'idempotency_keys',
 			'session_policy', 'password_policy', 'two_factor_policy', 'user_preferences',
-			'email_changes', 'integrations', 'analytics_daily', 'analytics_top_pages',
+			'email_changes', 'email_settings', 'integrations', 'analytics_daily', 'analytics_top_pages',
 			'analytics_sync', 'backups', 'restore_drills', 'oidc_policy', 'oidc_sign_in_states',
 			'cache_clear_state', 'cache_hit_hours', 'trash_restore_marker', 'deleted_entries',
 			'entry_link_index', 'media_field_keys', 'wordpress_import_runs',

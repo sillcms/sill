@@ -1,0 +1,225 @@
+/// <reference types="bun" />
+import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
+import './test-dom';
+import { afterEach, expect, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { type Profile, sessionQuery } from './api';
+import type { EmailFailure, EmailMail, EmailSettings } from './email';
+import { routeTree } from './routeTree.gen';
+
+class SilentEventSource {
+  addEventListener() {}
+  close() {}
+}
+Object.assign(globalThis, { EventSource: SilentEventSource });
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  document.body.innerHTML = '';
+});
+
+function profile(role: Profile['role']): Profile {
+  return {
+    id: 'u1', email: 'me@example.com', name: 'Admin', role, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    display_name: '', time_zone: '', theme: 'system', avatar_media_id: null, avatar_url: null, email_managed_by: null,
+    password_change_due: false, password_age_days: null, can_publish: true, capabilities: capabilitiesFor(role), edits_own_published: editsOwnPublished(role),
+  };
+}
+
+const settings: EmailSettings = {
+  driver: 'smtp', default_name: 'Sill', default_address: 'noreply@env.example', sender_name: '', sender_address: '', reply_to: '', dkim_selector: '', domain_check: null,
+};
+const mails: EmailMail[] = [
+  { key: 'password_reset', name: 'Password reset', description: 'The link.', always: true, enabled: true },
+  { key: 'token.expiring', name: 'API token expires soon', description: 'A reminder.', always: false, enabled: true },
+  { key: 'invite.renewal_requested', name: 'New invite requested', description: 'An answer.', always: false, enabled: false },
+];
+
+type Call = { method: string; path: string; body: unknown };
+type Answers = { settings?: EmailSettings; failures?: EmailFailure[]; put?: () => Response; test?: () => Response; events?: () => Response };
+
+function fakeApi(answers: Answers = {}) {
+  let saved = answers.settings ?? settings;
+  const calls: Call[] = [];
+  const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input), 'http://localhost').pathname.replace('/api/v1/admin', '');
+    const method = init?.method ?? 'GET';
+    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    calls.push({ method, path, body });
+    switch (`${method} ${path}`) {
+      case 'GET /integrations/email': return Response.json({ data: saved });
+      case 'PUT /integrations/email':
+        if (answers.put) return answers.put();
+        saved = { ...saved, ...(typeof body === 'object' ? body : {}) };
+        return Response.json({ data: saved });
+      case 'GET /integrations/email/events': return Response.json({ data: mails });
+      case 'PUT /integrations/email/events': return answers.events?.() ?? Response.json({ data: mails });
+      case 'GET /integrations/email/previews':
+        return Response.json({ data: [{ key: 'password_reset', name: 'Password reset', lang: 'en', subject: 'Reset your password', text: '<b>Open</b> this link' }] });
+      case 'GET /integrations/email/failures': return Response.json({ data: answers.failures ?? [] });
+      case 'POST /integrations/email/test': return answers.test?.() ?? Response.json({ data: { sent: true, to: 'me@example.com', reason: '' } });
+      case 'POST /integrations/email/domain/check': {
+        const domain_check = { domain: 'env.example', selector: '', checked_at: '2026-12-24T10:00:00Z', records: [
+          { type: 'SPF' as const, name: 'env.example', status: 'missing' as const, message: 'Add a TXT record.', found: [], value: 'v=spf1 ~all' },
+          { type: 'DMARC' as const, name: '_dmarc.env.example', status: 'found' as const, message: 'The domain has a policy.', found: ['<img src=x>v=DMARC1; p=none'], value: '' },
+        ] };
+        saved = { ...saved, domain_check };
+        return Response.json({ data: domain_check });
+      }
+      case 'GET /integrations': return Response.json({ data: { items: [], counts: { total: 0, connected: 0, attention: 0, not_connected: 0 }, webhooks: { endpoints: 0, off: 0 } } });
+      default: return Response.json({ detail: 'not found' }, { status: 404 });
+    }
+  };
+  globalThis.fetch = Object.assign(fetch, { preconnect: realFetch.preconnect });
+  return { calls, sent: (method: string, path: string) => calls.filter((c) => c.method === method && c.path === path) };
+}
+
+async function mount(path: string, role: Profile['role'] = 'administrator') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(sessionQuery.queryKey, profile(role));
+  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [path] }), context: { queryClient: client }, origin: 'http://localhost' });
+  await router.load();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const mounted = createRoot(host);
+  await act(async () => {
+    mounted.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+  });
+  return { router, unmount: () => act(async () => mounted.unmount()) };
+}
+
+async function until(check: () => boolean, what: string) {
+  for (let i = 0; i < 100 && !check(); i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  if (!check()) throw new Error(`timed out waiting for ${what}: ${document.body.textContent}`);
+}
+const text = () => document.body.textContent ?? '';
+function find(selector: string, name: string): HTMLElement {
+  const found = [...document.querySelectorAll<HTMLElement>(selector)].find((el) => (el.getAttribute('aria-label') ?? el.textContent) === name);
+  if (!found) throw new Error(`no ${selector} called ${name}: ${text()}`);
+  return found;
+}
+const click = (el: HTMLElement) => act(async () => el.click());
+async function type(name: string, value: string) {
+  const input = document.querySelector(`input[name="${name}"]`);
+  if (!(input instanceof HTMLInputElement)) throw new Error(`no ${name} input`);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+async function submit() {
+  const form = document.querySelector('form[aria-label="Sender"]');
+  if (!(form instanceof HTMLFormElement)) throw new Error('no sender form');
+  await act(async () => form.requestSubmit());
+}
+
+test('an editor sees neither the email card nor the screen, and asks for neither', async () => {
+  const api = fakeApi();
+  for (const path of ['/integrations', '/integrations/email']) {
+    const page = await mount(path, 'editor');
+    await until(() => text().includes(path === '/integrations' ? 'Outgoing webhooks' : 'Your role cannot view the email settings'), path);
+    expect(text()).not.toContain('Mail from this site');
+    await page.unmount();
+  }
+  expect(api.calls.filter((c) => c.path.startsWith('/integrations/email'))).toEqual([]);
+});
+
+test('the integrations page says how mail is sent and from whom', async () => {
+  fakeApi();
+  const page = await mount('/integrations');
+  await until(() => text().includes('Sill <noreply@env.example>'), 'the email card');
+  await page.unmount();
+});
+
+test('with email off the screen says what stops working, and offers no test', async () => {
+  fakeApi({ settings: { ...settings, driver: null, default_name: '', default_address: '' } });
+  const page = await mount('/integrations/email');
+  await until(() => text().includes('MAIL_DRIVER=smtp'), 'the email off state');
+  expect(text()).toContain('No sender address yet');
+  await click(find('[role="tab"]', 'Mails'));
+  await until(() => text().includes('Always sent'), 'the mails');
+  await click(find('button', 'Preview Password reset'));
+  await until(() => text().includes('Email is off, so no test can be sent.'), 'the preview');
+  expect([...document.querySelectorAll('button')].map((b) => b.textContent)).not.toContain('Send me a test');
+  await page.unmount();
+});
+
+test('saving the sender sends every field, and a refusal lands on its field', async () => {
+  const problem = () => Response.json({ detail: 'validation failed', errors: [{ field: 'reply_to', message: 'reply_to must be one email address' }] }, { status: 422 });
+  const api = fakeApi({ put: problem });
+  const page = await mount('/integrations/email');
+  await until(() => document.querySelector('input[name="sender_name"]') !== null, 'the form');
+  await type('sender_address', 'not an address');
+  await submit();
+  await until(() => text().includes('Enter one address, such as'), 'the format error');
+  expect(api.sent('PUT', '/integrations/email')).toEqual([]);
+  await type('sender_address', ' news@example.com ');
+  await submit();
+  await until(() => text().includes('reply_to must be one email address'), 'the server error');
+  expect(document.querySelector('input[name="reply_to"]')?.getAttribute('aria-invalid')).toBe('true');
+  expect(api.sent('PUT', '/integrations/email')[0]?.body).toEqual({ sender_name: '', sender_address: 'news@example.com', reply_to: '', dkim_selector: '' });
+
+  await act(async () => { void page.router.navigate({ to: '/integrations/email', search: { view: 'mails' } }); });
+  await until(() => text().includes('Leave without saving?'), 'the question about unsaved changes');
+  await page.unmount();
+});
+
+test('the domain check shows what is missing with the value to set, and DNS answers as text', async () => {
+  fakeApi();
+  const page = await mount('/integrations/email');
+  await until(() => text().includes('Not checked yet'), 'the unchecked state');
+  await click(find('button', 'Check now'));
+  await until(() => text().includes('1 of 2 records found.'), 'the result');
+  expect(text()).toContain('v=spf1 ~all');
+  expect(text()).toContain('<img src=x>v=DMARC1; p=none');
+  expect(document.querySelector('.email-records img')).toBeNull();
+  expect(find('button', 'Copy the SPF value')).toBeDefined();
+  await page.unmount();
+});
+
+test('a switch sends every switch, and a failed save puts it back', async () => {
+  const api = fakeApi({ events: () => Response.json({ detail: 'no' }, { status: 500 }) });
+  const page = await mount('/integrations/email?view=mails');
+  await until(() => document.querySelectorAll('[role="switch"]').length === 2, 'the switches');
+  const first = () => document.querySelector('[role="switch"]')?.getAttribute('aria-checked');
+  expect(first()).toBe('true');
+  await click(find('label', 'Send mail: API token expires soon'));
+  await until(() => api.sent('PUT', '/integrations/email/events').length === 1, 'the save');
+  expect(api.sent('PUT', '/integrations/email/events')[0]?.body).toEqual({ events: { 'token.expiring': false, 'invite.renewal_requested': false } });
+  await until(() => first() === 'true', 'the switch to go back');
+  await page.unmount();
+});
+
+test('a preview shows the mail as text and a refused test says why', async () => {
+  const api = fakeApi({ test: () => Response.json({ data: { sent: false, to: 'me@example.com', reason: 'The mail server refused the sender address (553)' } }) });
+  const page = await mount('/integrations/email?view=mails');
+  await until(() => text().includes('Password reset'), 'the mails');
+  await click(find('button', 'Preview Password reset'));
+  await until(() => text().includes('<b>Open</b> this link'), 'the preview');
+  expect(text()).toContain('me@example.com');
+  await click(find('button', 'Send me a test'));
+  await until(() => text().includes('The mail server refused the sender address (553).'), 'the reason');
+  expect(api.sent('POST', '/integrations/email/test')[0]?.body).toEqual({ key: 'password_reset' });
+  await page.unmount();
+});
+
+test('failed mail is listed with its reason, and an empty list says so', async () => {
+  fakeApi({ failures: [
+    { kind: 'invite', name: 'Invitation', reason: 'The mail server refused the recipient (550)', failed_at: '2026-12-24T10:00:00Z', retrying: false },
+    { kind: 'token.expiring', name: 'API token expires soon', reason: 'Could not connect to the mail server', failed_at: '2026-12-24T09:00:00Z', retrying: true },
+  ] });
+  let page = await mount('/integrations/email?view=failures');
+  await until(() => text().includes('The mail server refused the recipient (550)'), 'the failures');
+  expect(text()).toContain('Given up');
+  expect(text()).toContain('Trying again');
+  await page.unmount();
+  document.body.innerHTML = '';
+  fakeApi();
+  page = await mount('/integrations/email?view=failures');
+  await until(() => text().includes('No failed mail'), 'the empty state');
+  await page.unmount();
+});
