@@ -29,7 +29,9 @@ API and search never hold a global's value. A link global shows its label as a l
 global is deleted, or is hidden, the page shows nothing in its place.
 
 One entry can insert up to 1,000 globals; a save with more is refused. An entry saved before this
-limit still shows its first 1,000.
+limit still shows its first 1,000. The values filled into one entry can take up 2 MiB together, link
+addresses included. The first global whose value does not fit shows nothing, and neither do the ones
+after it.
 
 Before a delete, Settings, Globals lists the pages whose text or working draft inserts the global.
 Delete stays off until that list has loaded.

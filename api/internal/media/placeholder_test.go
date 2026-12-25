@@ -10,6 +10,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"testing"
+
+	"gocms/api/internal/content"
 )
 
 func encodePNG(t *testing.T, img image.Image) []byte {
@@ -39,6 +41,17 @@ func TestPlaceholderSolidColour(t *testing.T) {
 	want := "LATI:j|cfQ|c|co1fQo1fQfQfQfQ"
 	if hash != want || dominant != "#ff0000" {
 		t.Fatalf("placeholder = %q %q, want %q #ff0000", hash, dominant, want)
+	}
+}
+
+// The public API serves only a blurhash that content.ValidBlurhash accepts.
+func TestPlaceholderIsOneTheContentPackageAccepts(t *testing.T) {
+	noisy := filled(40, 30, func(x, y int) color.NRGBA { return color.NRGBA{uint8(x * 97), uint8(y * 61), uint8(x * y), 255} })
+	white := filled(1, 1, func(int, int) color.NRGBA { return color.NRGBA{255, 255, 255, 255} })
+	for name, img := range map[string]*image.NRGBA{"noisy": noisy, "one white pixel": white} {
+		if hash, _ := placeholder(encodePNG(t, img), "image/png"); !content.ValidBlurhash(hash) {
+			t.Errorf("%s: ValidBlurhash(%q) = false, want true", name, hash)
+		}
 	}
 }
 

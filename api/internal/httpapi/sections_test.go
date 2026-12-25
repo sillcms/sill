@@ -74,6 +74,29 @@ func TestPublicBodyDropsLinksASaveRefuses(t *testing.T) {
 	}
 }
 
+func TestPublicBodyKeepsOnlyLibraryPlaceholders(t *testing.T) {
+	site, _ := url.Parse("https://example.test/")
+	image := func(blurhash string) string {
+		return `"src":"https://example.test/media/a.png","alt":"a","dominant_color":"#ff0000"` + blurhash
+	}
+	body := func(blurhash string) string {
+		img := image(blurhash)
+		return `[{"_type":"image",` + img + `},{"_type":"gallery","images":[{` + img + `}]},` +
+			`{"_type":"sectionHero","heading":"H","image":{` + img + `}},{"_type":"sectionQuote","quote":"Q","photo":{` + img + `}},` +
+			`{"_type":"sectionCards","cards":[{"title":"A","image":{` + img + `}}]},{"_type":"sectionLogos","logos":[{` + img + `}]},` +
+			`{"_type":"sectionColumns","columns":[{"blocks":[{"_type":"image",` + img + `}]}]}]`
+	}
+	fromLibrary := body(`,"blurhash":"LATI:j|cfQ|c|co1fQo1fQfQfQfQ"`)
+	if got := publicBody(json.RawMessage(fromLibrary), site); string(got) != fromLibrary {
+		t.Errorf("a body with the library's placeholders was changed: %s", got)
+	}
+	for _, other := range []string{`"KATI:j|cfQ|c|co1fQo1fQ"`, `"LATI:j"`, `""`, `28`, `null`, `["L"]`} {
+		if got := publicBody(json.RawMessage(body(`,"blurhash":`+other)), site); !sameJSON(t, got, []byte(body(""))) {
+			t.Errorf("blurhash %s: publicBody = %s, want the images without it", other, got)
+		}
+	}
+}
+
 func TestPublicBodyDropsHiddenUnknownSection(t *testing.T) {
 	site, _ := url.Parse("https://example.test/")
 	body := `[{"_type":"sectionFuture","heading":"Secret","settings":{"hidden":true}},` +

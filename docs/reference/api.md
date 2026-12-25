@@ -95,7 +95,7 @@ Send uploads unencoded: one with a `Content-Encoding` header, even an empty one,
 
 An upload is authorized before its body is read, so a caller who may not upload gets the 401 or 403 at once. When most of a refused body is still unsent, the server closes the connection after its answer. A request must arrive within 60 seconds; an allowed upload gets longer, enough for a full-size file at 32 KiB a second.
 
-An entry or term that was stored over a limit before the limit existed still loads, and a published entry stays published. Before saving it again, reduce any field that exceeds its limit. When a stored body has more link addresses than the limit, the public API, the site and the export for WordPress keep the links up to the limit and the text of the others. When it inserts more than 1,000 globals, the site shows the first 1,000 and nothing in place of the others.
+An entry or term that was stored over a limit before the limit existed still loads, and a published entry stays published. Before saving it again, reduce any field that exceeds its limit. When a stored body has more link addresses than the limit, the public API, the site and the export for WordPress keep the links up to the limit and the text of the others. When it inserts more than 1,000 globals, the site shows the first 1,000 and nothing in place of the others. The same happens once the values it fills in for one body take up 2 MiB together, link addresses included.
 
 ## Rate limits
 
