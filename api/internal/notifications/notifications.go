@@ -70,6 +70,9 @@ type New struct {
 	Body      string
 	Link      string
 	DedupeKey string
+	// keepEmailOnSince, when set, sends the email despite preferences the user
+	// saved after that time.
+	keepEmailOnSince time.Time
 }
 
 type jobInserter interface {
@@ -148,6 +151,10 @@ func (s *Store) queueEmail(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID,
 	if n.Link != "" {
 		text += "\n\n" + s.adminURL + n.Link
 	}
+	var keptOn *time.Time
+	if !n.keepEmailOnSince.IsZero() {
+		keptOn = &n.keepEmailOnSince
+	}
 	outboxID, err := db.NewID()
 	if err != nil {
 		return err
@@ -158,17 +165,17 @@ func (s *Store) queueEmail(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID,
 		FROM users u
 		LEFT JOIN notification_preferences p ON p.user_id = u.id
 		WHERE u.id = $5 AND u.deactivated_at IS NULL
-			AND COALESCE(p.email_enabled, true)
-			AND COALESCE((p.email_events ->> $6)::boolean, true)
+			AND (p.updated_at > $7 OR COALESCE(p.email_enabled, true)
+				AND COALESCE((p.email_events ->> $6)::boolean, true))
 		ON CONFLICT (notification_id) DO NOTHING`,
-		outboxID, id, n.Title, text, userID, n.Event)
+		outboxID, id, n.Title, text, userID, n.Event, keptOn)
 	if err != nil {
 		return fmt.Errorf("queue notification email: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	if _, err := s.jobs.InsertTx(ctx, tx, MailArgs{OutboxID: outboxID}, nil); err != nil {
+	if _, err := s.jobs.InsertTx(ctx, tx, MailArgs{OutboxID: outboxID, EvenIfOff: keptOn != nil}, nil); err != nil {
 		return fmt.Errorf("enqueue notification email: %w", err)
 	}
 	return nil

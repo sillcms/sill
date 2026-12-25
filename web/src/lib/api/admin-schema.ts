@@ -3054,7 +3054,7 @@ export interface paths {
         post?: never;
         /**
          * Reset a user's two-step verification that no server key opens
-         * @description Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. A scoped token answers 403. A caller resetting their own enrollment needs a browser session (an API token answers 403) and must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.
+         * @description Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. The user's sessions signed in with a code or a recovery code, or with no recorded method, end, except the caller's. A scoped token answers 403. A caller resetting their own enrollment needs a browser session (an API token answers 403) and must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.
          */
         delete: operations["resetUserTwoFactor"];
         options?: never;
@@ -3998,7 +3998,7 @@ export interface paths {
         get: operations["getMyNotificationPreferences"];
         /**
          * Replace the signed-in user's notification preferences
-         * @description Replaces every preference: an omitted field gets its default, and an event left out of events stays on. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false.
+         * @description Replaces every preference: an omitted field gets its default, and an event left out of events stays on. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false, except the email about a sign-in that followed failed tries, turned off after that sign-in.
          */
         put: operations["putMyNotificationPreferences"];
         post?: never;
@@ -4215,7 +4215,7 @@ export interface paths {
         };
         /**
          * List the signed-in user's open sign-in alerts, newest first
-         * @description An alert opens after five failed sign-ins on the account within 15 minutes, or after as many as the password policy's lockout_attempts when that is lower. Later attempts join the open alert for 24 hours instead of opening another, and a sign-in that succeeds completes it. The alert also arrives as a notification, and a sign-in that succeeds as a second one.
+         * @description An alert opens after five failed sign-ins on the account within 15 minutes, or after as many as the password policy's lockout_attempts when that is lower. Later attempts join the open alert for 24 hours instead of opening another, and a sign-in that succeeds completes it. The alert also arrives as a notification, and a sign-in that succeeds as a second one, also when the alert was dismissed after that sign-in.
          */
         get: operations["listSignInAlerts"];
         put?: never;
@@ -4328,7 +4328,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete one of the signed-in user's passkeys after confirming the current password */
+        /**
+         * Delete one of the signed-in user's passkeys after confirming the current password
+         * @description Also ends the user's other sessions that a passkey signed in, and those with no recorded method.
+         */
         delete: operations["deletePasskey"];
         options?: never;
         head?: never;
@@ -4348,7 +4351,10 @@ export interface paths {
         put?: never;
         /** Start authenticator enrollment and return its URI and recovery codes once */
         post: operations["startTwoFactorEnrollment"];
-        /** Turn off two-step verification unless policy requires the user's role to keep it */
+        /**
+         * Turn off two-step verification unless policy requires the user's role to keep it
+         * @description Also ends the user's other sessions that a code or a recovery code signed in, and those with no recorded method.
+         */
         delete: operations["disableTwoFactor"];
         options?: never;
         head?: never;

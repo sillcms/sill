@@ -33,15 +33,17 @@ An administrator can turn this off with **Allow people to stay signed in** on th
 
 A kept session ends early like any other: at a password change or reset, when the account is deactivated, with **Sign out all other sessions** on the **Sessions** page, or with **Sign out** next to it in the list. Viewing the admin as another user still ends after 30 minutes.
 
+Removing a passkey or an authenticator ends the other sessions signed in that way, kept or not. The session you remove it from stays open. Sill does not record which passkey signed a session in, so removing one passkey ends the sessions of all of them.
+
 Sill does not ask the single sign-on provider again while a session is open. When someone leaves, deactivate their account in Sill as well as at the provider, or a session they kept can stay open for up to 90 days.
 
 ## Check who tried to sign in
 
 **Login history** in the account menu lists every sign-in attempt on your account, with the time, the result, the method, the device and the IP address. Filter it by result, method and dates; the totals above the list count everything the filter matches. **Download CSV** saves the same attempts, the newest 10,000 at most, with times in UTC. The server keeps the history for [`SESSION_RETENTION`](../reference/configuration.md), 90 days by default. It does not look up a location for an address.
 
-Five failed sign-ins on your account within 15 minutes open an alert at the top of the page. When **Pause sign-in after failed tries** on the **Security** page is set to fewer than five, that many are enough. Later attempts join the same alert for 24 hours, however far apart they are, and the alert says when one of them succeeded. You get a notification for the alert and a second one when a sign-in succeeds. Each also goes out by email when the server sends email and you have not turned it off.
+Five failed sign-ins on your account within 15 minutes open an alert at the top of the page. When **Pause sign-in after failed tries** on the **Security** page is set to fewer than five, that many are enough. Later attempts join the same alert for 24 hours, however far apart they are, and the alert says when one of them succeeded. You get a notification for the alert and a second one when a sign-in succeeds. Each also goes out by email when the server sends email and you have not turned it off. Turning email off after a sign-in does not stop the message about that sign-in.
 
-- If the attempts were yours, choose **It was me**. The alert closes, and five new failures open a new one.
+- If the attempts were yours, choose **It was me**. The alert closes, and five new failures open a new one. A sign-in that succeeded before you chose it is still reported.
 - If they were not, change your password. That signs out every other session.
 
 ## Let a Google Workspace domain sign in

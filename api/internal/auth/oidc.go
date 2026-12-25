@@ -369,8 +369,9 @@ func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, kee
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The policy row is locked before any state row, as in PutSessionPolicy.
-		if _, err := tx.Exec(ctx, `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at, invite_id, keep_signed_in)
-			SELECT $1, $2, $3, $4, now() + make_interval(secs => $5), $6, $7 AND p.allow_keep_signed_in
+		if _, err := tx.Exec(ctx, `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at, invite_id, keep_signed_in_offs)
+			SELECT $1, $2, $3, $4, now() + make_interval(secs => $5), $6,
+				CASE WHEN $7 AND p.allow_keep_signed_in THEN p.keep_signed_in_offs END
 			FROM session_policy p FOR SHARE`,
 			stateHash[:], bindingHash[:], sealed, target, OIDCStateLifetime.Seconds(), inviteID, keepSignedIn); err != nil {
 			return err
@@ -437,14 +438,15 @@ func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code strin
 	var inviteID *uuid.UUID
 	err := s.pool.QueryRow(ctx, `DELETE FROM oidc_sign_in_states
 		WHERE state_hash = $1 AND binding_hash = $2
-		RETURNING sealed, redirect_to, expires_at > now(), invite_id, keep_signed_in`, stateHash[:], bindingHash[:]).
-		Scan(&sealed, &returnTo, &live, &inviteID, &meta.KeepSignedIn)
+		RETURNING sealed, redirect_to, expires_at > now(), invite_id, keep_signed_in_offs`, stateHash[:], bindingHash[:]).
+		Scan(&sealed, &returnTo, &live, &inviteID, &meta.keepOffs)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !live {
 		return OIDCResult{}, ErrOIDCState
 	}
 	if err != nil {
 		return OIDCResult{}, fmt.Errorf("spend oidc state: %w", err)
 	}
+	meta.KeepSignedIn = meta.keepOffs != nil
 	opened, err := o.sealer.Open(sealed, stateHash)
 	if err != nil {
 		return OIDCResult{}, ErrOIDCState

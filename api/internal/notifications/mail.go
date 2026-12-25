@@ -22,6 +22,9 @@ type Mailer interface {
 // MailArgs sends one queued email_outbox row.
 type MailArgs struct {
 	OutboxID uuid.UUID `json:"outbox_id"`
+	// EvenIfOff sends the email also when the user has turned email off since
+	// it was queued.
+	EvenIfOff bool `json:"even_if_off,omitempty"`
 }
 
 func (MailArgs) Kind() string { return "notification_mail" }
@@ -42,7 +45,7 @@ func NewMailWorker(pool *pgxpool.Pool, mailer Mailer) *MailWorker {
 }
 
 // Work sends the email unless it was already sent or the user has since
-// turned email off. During the user's quiet hours it snoozes the job until
+// turned email off, which EvenIfOff overrides. During the user's quiet hours it snoozes the job until
 // they end, which River does not count as an attempt.
 func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	var (
@@ -66,7 +69,7 @@ func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	if status != "queued" {
 		return nil
 	}
-	if !enabled {
+	if !enabled && !job.Args.EvenIfOff {
 		return w.finish(ctx, job.Args.OutboxID, "cancelled", "")
 	}
 	if start != nil && end != nil {

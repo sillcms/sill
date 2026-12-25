@@ -134,7 +134,7 @@ func loginHistoryCSV(history []auth.LoginHistoryEntry) ([]byte, error) {
 // splits on semicolons or tabs does not see the quotes around a cell as such, so
 // each separator and line break inside one can start a cell too. It drops quotes
 // and may drop spaces that come before the formula.
-var csvFormula = regexp.MustCompile(`((?:^|[,;\t\r\n])[\s"]*)([=+\-@])`)
+var csvFormula = regexp.MustCompile(`((?:^|[,;\t\r\n])[\s\p{Z}"]*)([=+\-@＝＋－＠])`)
 
 // csvText keeps a spreadsheet from running client text as a formula. Anyone can
 // put one in the User-Agent of a failed sign-in and wait for the owner's export.

@@ -358,3 +358,61 @@ func TestSignInChecksAreQueuedForUnknownEmailsToo(t *testing.T) {
 		t.Errorf("notified %d times, want 1", notified)
 	}
 }
+
+// The queue can be behind by more than the window a run is counted in.
+func TestSignInCheckedBeforeItsLateFailures(t *testing.T) {
+	c := newAlertCheck(t)
+	var failed []uuid.UUID
+	for range 5 {
+		failed = append(failed, c.record(45*time.Minute, false, "password"))
+	}
+	in := c.record(15*time.Minute, true, "password")
+	// Each job runs twice, and the sign-in's both times before any failure's.
+	c.check(in)
+	c.check(in)
+	for range 2 {
+		for _, id := range failed {
+			c.check(id)
+		}
+	}
+	if got := c.open(1)[0]; got.SucceededAt == nil || got.FailedAttempts != 5 {
+		t.Errorf("alert = %+v, want 5 failures and the sign-in", got)
+	}
+	c.wantTold(2)
+	if c.told[1].SucceededAt == nil {
+		t.Errorf("told %+v, want the sign-in named", c.told[1])
+	}
+}
+
+// A sign-in a day after the failures is no part of their run, in any order.
+func TestLateFailuresDoNotTakeInASignInADayLater(t *testing.T) {
+	c := newAlertCheck(t)
+	c.record(2*time.Minute, true, "password")
+	c.fail(5, 25*time.Hour)
+	if got := c.open(1)[0]; got.SucceededAt != nil {
+		t.Errorf("alert = %+v, want no sign-in", got)
+	}
+}
+
+func TestDismissalAfterASignInDoesNotHideIt(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		ago  time.Duration
+	}{{"right after the failures", 9 * time.Minute}, {"long after the failures", time.Hour}} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newAlertCheck(t)
+			c.fail(5, tt.ago+time.Minute)
+			in := c.record(time.Minute, true, "password")
+			if err := c.store.DismissSignInAlert(t.Context(), c.user, c.open(1)[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			c.check(in)
+			c.check(in)
+			c.wantTold(2)
+			if c.told[1].SucceededAt == nil {
+				t.Errorf("told %+v, want the sign-in named", c.told[1])
+			}
+			c.open(0)
+		})
+	}
+}

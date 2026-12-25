@@ -25,6 +25,8 @@ func (s *Store) NotifySignInAlert(ctx context.Context, tx pgx.Tx, userID uuid.UU
 		n.Title = fmt.Sprintf("Someone signed in to your account after %d failed tries", alert.FailedAttempts)
 		n.Body = "If it was not you, change your password now. That signs out every other device."
 		n.DedupeKey += ":signed-in"
+		// Whoever signed in can turn email off before this goes out.
+		n.keepEmailOnSince = *alert.SucceededAt
 	}
 	_, err := s.Notify(ctx, tx, userID, n)
 	return err

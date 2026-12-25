@@ -123,7 +123,9 @@ func NewSignInAlertWorker(pool *pgxpool.Pool, notify SignInAlertNotifier) *SignI
 }
 
 // Work reads the state as of the recorded sign-in rather than of now, so a job
-// that runs late, twice or out of order raises nothing new.
+// that runs late, twice or out of order raises nothing new. Jobs out of order
+// are made up for: the check of a failure looks for a sign-in after it, and a
+// dismissal made after a sign-in does not hide that sign-in.
 func (w *SignInAlertWorker) Work(ctx context.Context, job *river.Job[SignInAlertArgs]) error {
 	return pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		var userID *uuid.UUID
@@ -145,7 +147,8 @@ func (w *SignInAlertWorker) Work(ctx context.Context, job *river.Job[SignInAlert
 }
 
 func (w *SignInAlertWorker) check(ctx context.Context, tx pgx.Tx, userID uuid.UUID, success bool, at time.Time) error {
-	// A dismissal or a sign-in that already closed an alert ends the run before it.
+	// A dismissal or a sign-in that already closed an alert ends the run before
+	// it. A dismissal made after the sign-in being checked does not count.
 	var failures, needed int
 	var first, last *time.Time
 	if err := tx.QueryRow(ctx, `SELECT count(*), min(h.created_at), max(h.created_at),
@@ -153,9 +156,10 @@ func (w *SignInAlertWorker) check(ctx context.Context, tx pgx.Tx, userID uuid.UU
 		FROM login_history h
 		WHERE h.user_id = $1 AND `+signInFailure+`
 			AND h.created_at <= $2 AND h.created_at > $2 - make_interval(secs => $3)
-			AND h.created_at > COALESCE((SELECT max(GREATEST(a.dismissed_at, a.succeeded_at))
+			AND h.created_at > COALESCE((SELECT max(GREATEST(
+					CASE WHEN NOT ($5 AND a.dismissed_at > $2) THEN a.dismissed_at END, a.succeeded_at))
 				FROM sign_in_alerts a WHERE a.user_id = $1), '-infinity')`,
-		userID, at, signInAlertWindow.Seconds(), signInAlertFailures).Scan(&failures, &first, &last, &needed); err != nil {
+		userID, at, signInAlertWindow.Seconds(), signInAlertFailures, success).Scan(&failures, &first, &last, &needed); err != nil {
 		return fmt.Errorf("count failed sign-ins: %w", err)
 	}
 	run := failures >= needed
@@ -171,15 +175,16 @@ func (w *SignInAlertWorker) check(ctx context.Context, tx pgx.Tx, userID uuid.UU
 				WHERE h.user_id = $1 AND `+signInFailure+` AND h.created_at <= $2)),
 			succeeded_at = $5
 		WHERE a.id = (SELECT o.id FROM sign_in_alerts o
-				WHERE o.user_id = $1 AND o.dismissed_at IS NULL AND o.succeeded_at IS NULL
+				WHERE o.user_id = $1 AND o.succeeded_at IS NULL
+					AND (o.dismissed_at IS NULL OR $8 AND o.dismissed_at > $2)
 					AND o.created_at > $2::timestamptz - make_interval(secs => $6)
 				ORDER BY o.created_at DESC LIMIT 1)
 			AND ($3 OR $7 <= (SELECT count(*) FROM login_history h
 				WHERE h.user_id = $1 AND `+signInFailure+` AND h.created_at BETWEEN a.first_failed_at AND $2))
-		RETURNING `+signInAlertCols, userID, at, run, first, succeededAt, signInAlertMerge.Seconds(), needed))
+		RETURNING `+signInAlertCols, userID, at, run, first, succeededAt, signInAlertMerge.Seconds(), needed, success))
 	switch {
 	case err == nil && !success:
-		return nil
+		return w.checkLaterSignIn(ctx, tx, userID, at)
 	case errors.Is(err, pgx.ErrNoRows) && !run:
 		return nil
 	case errors.Is(err, pgx.ErrNoRows):
@@ -195,5 +200,25 @@ func (w *SignInAlertWorker) check(ctx context.Context, tx pgx.Tx, userID uuid.UU
 	case err != nil:
 		return fmt.Errorf("update sign-in alert: %w", err)
 	}
-	return w.notify(ctx, tx, userID, alert)
+	if err := w.notify(ctx, tx, userID, alert); err != nil || success {
+		return err
+	}
+	return w.checkLaterSignIn(ctx, tx, userID, at)
+}
+
+// checkLaterSignIn checks the first sign-in after the failure at failedAt
+// again, once that failure is in an alert: the sign-in's own check may have run
+// before there was one to add it to.
+func (w *SignInAlertWorker) checkLaterSignIn(ctx context.Context, tx pgx.Tx, userID uuid.UUID, failedAt time.Time) error {
+	var at *time.Time
+	if err := tx.QueryRow(ctx, `SELECT min(h.created_at) FROM login_history h
+		WHERE h.user_id = $1 AND h.success AND `+signInStep+`
+			AND h.created_at > $2 AND h.created_at < $2::timestamptz + make_interval(secs => $3)`,
+		userID, failedAt, signInAlertMerge.Seconds()).Scan(&at); err != nil {
+		return fmt.Errorf("find a later sign-in: %w", err)
+	}
+	if at == nil {
+		return nil
+	}
+	return w.check(ctx, tx, userID, true, *at)
 }

@@ -58,7 +58,7 @@ func formulaCell(text string) string {
 	for _, sep := range ",;\t" {
 		for _, cells := range [][]string{quotingCells(text, sep), plainCells(text, sep)} {
 			for _, cell := range cells {
-				if start := strings.TrimSpace(cell); start != "" && strings.ContainsRune("=+-@", rune(start[0])) {
+				if start := strings.TrimSpace(cell); start != "" && strings.ContainsRune("=+-@＝＋－＠", []rune(start)[0]) {
 					return cell
 				}
 			}
@@ -84,6 +84,12 @@ func TestLoginHistoryCSVHoldsNoFormula(t *testing.T) {
 			t.Fatal(err)
 		}
 		return string(body)
+	}
+	// Full-width signs, a no-break space and a tab behind a separator.
+	for _, agent := range []string{"X;＝1+1", "X;＋1", "X;－1", "X,＠SUM(A1)", "X;\u00a0=1+1", "X;\t=1+1", "X;\t\"=1+1", "X\t\u00a0＝1"} {
+		if cell := formulaCell(export(auth.LoginHistoryEntry{UserAgent: agent})); cell != "" {
+			t.Errorf("user agent %q exports the formula %q", agent, cell)
+		}
 	}
 	for _, e := range []auth.LoginHistoryEntry{{Method: formula}, {Device: formula}, {IPAddress: formula}, {UserAgent: formula}} {
 		if cell := formulaCell(export(e)); cell != "" {

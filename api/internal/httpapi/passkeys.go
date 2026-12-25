@@ -187,7 +187,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if !d.PasskeysEnabled {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
-		u, _, err := passkeyUser(c, d)
+		u, sess, err := passkeyUser(c, d)
 		if err != nil {
 			return err
 		}
@@ -219,7 +219,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
 		}
 		d.Reauth.Reset(u.ID.String())
-		if err := d.Auth.DeletePasskey(c.Context(), u.ID, id); err != nil {
+		if err := d.Auth.DeletePasskey(c.Context(), u.ID, id, sess.ID); err != nil {
 			return passkeyHTTPError(err)
 		}
 		return c.SendStatus(fiber.StatusNoContent)

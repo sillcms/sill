@@ -3,11 +3,14 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth/oidctest"
@@ -567,4 +570,149 @@ func stateOf(t *testing.T, start OIDCStart) string {
 		t.Fatal(err)
 	}
 	return u.Query().Get("state")
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The callback reads the state and then talks to the provider, and the switch
+// can change during that exchange.
+func TestSwitchTurnedOffDuringTheProviderExchange(t *testing.T) {
+	p := oidctest.New(t)
+	store, _ := oidcTestStore(t, p, OIDCPolicy{DefaultRole: RoleAuthor})
+	start, err := store.StartOIDCSignIn(t.Context(), "/", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flipped := false
+	store.oidc.cfg.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/token" && !flipped {
+			flipped = true
+			turnOffAndOnAgain(t, store)
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	p.Issue(start.URL, "code", nil)
+	res, err := store.FinishOIDCSignIn(t.Context(), stateOf(t, start), start.Binding, "code", LoginMetadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !flipped {
+		t.Fatal("the switch was not flipped during the exchange")
+	}
+	wantAbout(t, "the single sign-on session", res.ExpiresAt, day)
+}
+
+// The times can be raised after the switch is turned off.
+func TestTurningKeepSignedInOffLowersTheStoredEnd(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	u := userWithTestPassword(t, pool, store, "keep@example.test", RoleEditor)
+	res := signInForTest(t, store, u, kept)
+	ageSession(t, pool, res.SessionToken, 5*day, 5*day)
+	setKeepSignedIn(t, store, false)
+	on := false
+	if _, err := store.PutSessionPolicy(t.Context(), int((7 * day).Seconds()), int((30 * day).Seconds()), &on); err != nil {
+		t.Fatal(err)
+	}
+	var lived float64
+	if err := pool.QueryRow(t.Context(), `SELECT extract(epoch FROM expires_at - created_at) FROM admin_sessions`).Scan(&lived); err != nil {
+		t.Fatal(err)
+	}
+	wantAbout(t, "the stored end after the start", time.Now().Add(time.Duration(lived)*time.Second), day)
+	if sessionOpen(t, store, res.SessionToken) {
+		t.Error("longer times reopened a session that had ended")
+	}
+}
+
+// The database refuses these bytes, and an attempt it cannot store would not be
+// counted.
+func TestSignInDetailsTheDatabaseRefusesAreReplaced(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	u := userWithTestPassword(t, pool, store, "bytes@example.test", RoleEditor)
+	meta := LoginMetadata{IPAddress: "1\x00", UserAgent: "a\xff\x00b"}
+	if _, err := store.Login(t.Context(), u.Email, "wrong password", meta); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("Login = %v, want ErrInvalidCredentials", err)
+	}
+	var agent string
+	if err := pool.QueryRow(t.Context(), `SELECT user_agent FROM login_history WHERE NOT success`).Scan(&agent); err != nil {
+		t.Fatal(err)
+	}
+	if agent != "a\uFFFD\uFFFDb" {
+		t.Errorf("stored user agent = %q", agent)
+	}
+}
+
+func TestRemovingASignInMethodEndsItsSessions(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	u := userWithTestPassword(t, pool, store, "remove@example.test", RoleEditor)
+	if err := store.ConfigurePasskeys("localhost", []string{"http://localhost"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		// keeper is the method of the session doing the removal, if any.
+		keeper string
+		remove func(keep uuid.UUID) error
+		want   []string
+	}{
+		{"authenticator", "totp", func(keep uuid.UUID) error { return store.DisableTwoFactor(t.Context(), u.ID, keep) },
+			[]string{"oidc", "passkey", "password", "totp"}},
+		{"command line", "", func(uuid.UUID) error { return store.RemoveTwoFactor(t.Context(), u.ID) },
+			[]string{"oidc", "passkey", "password"}},
+		{"passkey", "passkey", func(keep uuid.UUID) error {
+			passkeyID := uuid.New()
+			if _, err := pool.Exec(t.Context(), `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key)
+				VALUES ($1, $2, 'localhost', $3, $3)`, passkeyID, u.ID, passkeyID[:]); err != nil {
+				t.Fatal(err)
+			}
+			return store.DeletePasskey(t.Context(), u.ID, passkeyID, keep)
+		}, []string{"oidc", "passkey", "password", "recovery_code", "totp"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := pool.Exec(t.Context(), `DELETE FROM admin_sessions`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(t.Context(), `INSERT INTO user_totp (user_id, secret_ciphertext, enabled, recovery_code_hashes)
+				VALUES ($1, 'x', true, '[]') ON CONFLICT DO NOTHING`, u.ID); err != nil {
+				t.Fatal(err)
+			}
+			add := func(method string) uuid.UUID {
+				t.Helper()
+				id := uuid.New()
+				if _, err := pool.Exec(t.Context(), `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, second_factor_state, method)
+					VALUES ($1, $2, $3, now() + interval '1 hour', 'verified', $4)`, id, u.ID, id[:], method); err != nil {
+					t.Fatal(err)
+				}
+				return id
+			}
+			var keep uuid.UUID
+			if tt.keeper != "" {
+				keep = add(tt.keeper)
+			}
+			// An empty method is a session from before methods were recorded.
+			for _, method := range []string{"password", "oidc", "passkey", "totp", "recovery_code", ""} {
+				if method != tt.keeper || method == "" {
+					add(method)
+				}
+			}
+			if err := tt.remove(keep); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := pool.Query(t.Context(), `SELECT method FROM admin_sessions ORDER BY method`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("sessions left = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }

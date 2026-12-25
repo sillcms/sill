@@ -336,8 +336,9 @@ func (s *Store) ConsumeTwoFactorCode(ctx context.Context, userID uuid.UUID, code
 }
 
 // DisableTwoFactor removes the user's enrollment. A role required by policy
-// cannot remove its protection.
-func (s *Store) DisableTwoFactor(ctx context.Context, userID uuid.UUID) error {
+// cannot remove its protection. The sessions the authenticator signed in end,
+// except keepSessionID.
+func (s *Store) DisableTwoFactor(ctx context.Context, userID, keepSessionID uuid.UUID) error {
 	required, err := s.twoFactorRequired(ctx, userID)
 	if err != nil {
 		return err
@@ -345,14 +346,7 @@ func (s *Store) DisableTwoFactor(ctx context.Context, userID uuid.UUID) error {
 	if required {
 		return ValidationError{Msg: "two-step verification is required for your role"}
 	}
-	res, err := s.pool.Exec(ctx, `DELETE FROM user_totp WHERE user_id = $1`, userID)
-	if err != nil {
-		return err
-	}
-	if res.RowsAffected() == 0 {
-		return ErrTwoFactorNotEnabled
-	}
-	return nil
+	return s.removeAuthenticator(ctx, userID, keepSessionID, `DELETE FROM user_totp WHERE user_id = $1`)
 }
 
 // ResetUnreadableTwoFactor removes a user's enrollment when no configured key
@@ -360,7 +354,7 @@ func (s *Store) DisableTwoFactor(ctx context.Context, userID uuid.UUID) error {
 // also when policy requires their role. It returns ErrTwoFactorNotEnabled
 // without an enrollment and ErrTwoFactorReadable when the secret still opens,
 // so it cannot strip protection that works.
-func (s *Store) ResetUnreadableTwoFactor(ctx context.Context, userID uuid.UUID) error {
+func (s *Store) ResetUnreadableTwoFactor(ctx context.Context, userID, keepSessionID uuid.UUID) error {
 	rec, err := s.totpRecord(ctx, userID)
 	if err != nil {
 		return err
@@ -371,27 +365,51 @@ func (s *Store) ResetUnreadableTwoFactor(ctx context.Context, userID uuid.UUID) 
 	if s.totpCipher.opens(rec.secretCiphertext) {
 		return ErrTwoFactorReadable
 	}
-	res, err := s.pool.Exec(ctx, `DELETE FROM user_totp WHERE user_id = $1 AND secret_ciphertext = $2`, userID, rec.secretCiphertext)
-	if err != nil {
-		return err
-	}
-	if res.RowsAffected() == 0 {
-		return ErrTwoFactorNotEnabled
-	}
-	return nil
+	return s.removeAuthenticator(ctx, userID, keepSessionID,
+		`DELETE FROM user_totp WHERE user_id = $1 AND secret_ciphertext = $2`, rec.secretCiphertext)
 }
 
 // RemoveTwoFactor removes a user's enrollment without any check. It is for the
 // command line, where the operator already controls the database.
 func (s *Store) RemoveTwoFactor(ctx context.Context, userID uuid.UUID) error {
-	res, err := s.pool.Exec(ctx, `DELETE FROM user_totp WHERE user_id = $1`, userID)
+	return s.removeAuthenticator(ctx, userID, uuid.Nil, `DELETE FROM user_totp WHERE user_id = $1`)
+}
+
+// removeAuthenticator runs del and ends the sessions a code from the
+// authenticator, or one of its recovery codes, signed in.
+func (s *Store) removeAuthenticator(ctx context.Context, userID, keepSessionID uuid.UUID, del string, args ...any) error {
+	removed, err := s.removeSignInMethod(ctx, userID, keepSessionID, []string{"totp", "recovery_code"}, del, args...)
 	if err != nil {
 		return err
 	}
-	if res.RowsAffected() == 0 {
+	if !removed {
 		return ErrTwoFactorNotEnabled
 	}
 	return nil
+}
+
+// removeSignInMethod runs del, whose $1 is userID, and ends the user's sessions
+// signed in by one of methods, except keepSessionID. A session with no recorded
+// method may be one of them, so it ends too. It reports whether del removed
+// anything.
+func (s *Store) removeSignInMethod(ctx context.Context, userID, keepSessionID uuid.UUID, methods []string, del string, args ...any) (bool, error) {
+	var removed bool
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The lock waits out a sign-in in flight (see insertLoginSession), so its
+		// session is there to delete.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, del, append([]any{userID}, args...)...)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		removed = true
+		_, err = tx.Exec(ctx, `DELETE FROM admin_sessions
+			WHERE user_id = $1 AND id <> $2 AND (method = '' OR method = ANY ($3))`, userID, keepSessionID, methods)
+		return err
+	})
+	return removed, err
 }
 
 // RegenerateRecoveryCodes replaces every recovery code and returns the new
