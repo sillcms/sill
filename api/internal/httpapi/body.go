@@ -3,17 +3,20 @@ package httpapi
 import (
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/valyala/fasthttp"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/emailsettings"
 )
 
 // MaxRequestBody is the most bytes a request may send to any route but the
-// ones in uploadRoutes. An entry save is the largest ordinary request, so it
-// leaves room for the rest of the entry around a full-size body.
+// ones in uploadRoutes and the webhooks of mail providers. An entry save is the
+// largest ordinary request, so it leaves room for the rest of the entry around a
+// full-size body.
 const MaxRequestBody = content.MaxBodyBytes + 1<<20
 
 const (
@@ -23,6 +26,9 @@ const (
 	// minUploadRate is the slowest upload, in bytes per second, that still
 	// fits in the read deadline.
 	minUploadRate = 32 << 10
+	// maxMailReport is the most bytes of a mail provider's report, which anybody
+	// can send. A report has the subject and the addresses of a mail, not its text.
+	maxMailReport = 64 << 10
 	// formOverhead is room for the form around an uploaded file.
 	formOverhead = 64 << 10
 	// refusedUploadDrain is how much of a refused upload is read and thrown
@@ -63,7 +69,11 @@ func admitBody(d Deps) fiber.Handler {
 		if _, ok := uploadLimit(c, d); ok {
 			return c.Next()
 		}
-		if err := bufferBody(c.Request(), MaxRequestBody); err != nil {
+		limit := MaxRequestBody
+		if strings.HasPrefix(c.Path(), emailsettings.WebhookPath) {
+			limit = maxMailReport
+		}
+		if err := bufferBody(c.Request(), limit); err != nil {
 			return err
 		}
 		return fence(c)

@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { z } from 'zod';
 import { securityErrorText, twoFactorStatusQuery } from '../../account-security';
 import { ApiError, errorText, sessionQuery } from '../../api';
+import { MARK_REASON } from '../../email';
 import { formatDate, formatDateTime } from '../../format';
 import { canViewAs, IMPERSONATIONS_PAGE_SIZE, impersonationsQuery } from '../../impersonation';
 import { InviteButton, invitedBy, InvitesTable } from '../../invites-ui';
@@ -337,6 +338,9 @@ function UsersPage() {
                       <td data-label="Status">
                         {user.deactivated_at ? <Badge tone="err">Deactivated</Badge> : <Badge tone="ok">Active</Badge>}
                         {user.two_factor_unreadable && <span className="pg-sub">Two-step codes stopped working</span>}
+                        {user.email_mark && (
+                          <span className="pg-sub">{MARK_REASON[user.email_mark]}, <Link to="/integrations/email" search={{ view: 'failures' }}>no notifications sent</Link></span>
+                        )}
                       </td>
                       <td data-label="Last active" className="pg-mut">
                         {user.last_active_at ? formatDateTime(user.last_active_at) : 'Never'}

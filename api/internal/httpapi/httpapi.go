@@ -195,6 +195,7 @@ func New(d Deps) *fiber.App {
 	registerLoginRoutes(app, d)
 	registerInviteAcceptRoutes(app, d)
 	registerEmailChangeConfirmRoute(app, d)
+	registerMailReportRoute(app, d)
 	if d.TwoFactorEnabled {
 		registerTwoFactorRoutes(app, d)
 	}

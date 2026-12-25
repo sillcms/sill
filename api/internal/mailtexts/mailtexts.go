@@ -24,9 +24,23 @@ const (
 	sampleAdmin = "https://admin.example.com"
 )
 
+// Group says whether a mail goes to an address where mail does not arrive or is
+// not welcome.
+type Group string
+
+const (
+	// Access is mail that people need to sign in or that is about the safety of
+	// their account. It always goes out.
+	Access Group = "access"
+	// Notice is mail that nobody is locked out without. It is not sent to an
+	// address that returned mail or whose owner marked a mail as spam.
+	Notice Group = "notice"
+)
+
 // Mail is one kind of mail. Subject and Text are the built-in wording.
 type Mail struct {
 	Key, Name, Description string
+	Group                  Group
 	Subject, Text          string
 	Placeholders           []Placeholder
 }

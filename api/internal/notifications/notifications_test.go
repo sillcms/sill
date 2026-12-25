@@ -521,3 +521,20 @@ func assertTokenEmails(t *testing.T, pool *pgxpool.Pool, ids []uuid.UUID, to, to
 		}
 	}
 }
+
+func TestMailToAMarkedAddressIsDroppedAndNotTriedAgain(t *testing.T) {
+	pool := testdb.Open(t)
+	jobs := &recordingJobs{}
+	s := NewStore(pool, "https://admin.example.test")
+	s.SetEmailJobs(jobs)
+	u := newUser(t, pool)
+	notify(t, s, u.ID, New{Event: EventTokenExpiring, Title: "Subject", Body: "Body"})
+	id := outboxIDs(jobs)[0]
+	if err := NewMailWorker(pool, &recordingMailer{err: email.ErrAddressMarked}).Work(t.Context(), mailJob(id, 1)); err != nil {
+		t.Errorf("work = %v, want no error to retry", err)
+	}
+	var status, lastError string
+	if err := pool.QueryRow(t.Context(), `SELECT status, last_error FROM email_outbox WHERE id = $1`, id).Scan(&status, &lastError); err != nil || status != "cancelled" || lastError != "" {
+		t.Errorf("the mail is %q with error %q, %v, want it cancelled", status, lastError, err)
+	}
+}

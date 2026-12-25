@@ -2483,11 +2483,71 @@ export interface paths {
         };
         /**
          * Mail that was not delivered
-         * @description Mails whose last attempt failed, newest first, from the job queue, which keeps them for a week. The reason is a fixed text with at most the mail server's reply code; no address appears. A mail that a server took and returned later is not listed. Needs settings:manage (administrators).
+         * @description Mails whose last attempt failed, and mails that another server returned later, newest first. A mail leaves the list a week after its last attempt or its return. For a failed mail the reason is a fixed text with at most the mail server's reply code, and address is null. For a returned mail the reason is what the mail provider gave, at most 300 characters without links, and address is the recipient. Needs settings:manage (administrators).
          */
         get: operations["listEmailFailures"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Addresses that get no notification mail
+         * @description Addresses that returned a mail for good or whose owner marked a mail as spam, as a mail provider reported it, newest first. Notifications are not sent to them; password resets, invitations and other mail about access still are. Needs settings:manage (administrators).
+         */
+        get: operations["listEmailMarks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/marks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take the mark off an address
+         * @description Notifications go to the address again. A later report marks it again. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         */
+        delete: operations["removeEmailMark"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/webhooks/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Webhook for a mail provider's reports
+         * @description Resend or Mailgun reports here that a mail came back for good or was marked as spam. The caller needs no account: the request has to carry the provider's own signature, made with the secret in the server's environment and at most five minutes old. Resend signs in the svix-id, svix-timestamp and svix-signature headers, Mailgun in the signature object of the body. An accepted report answers 200, also when it is a repeat, is about an address Sill has not mailed or says nothing that matters here. 401 for a missing, wrong or old signature. 404 for an unknown provider and for one without a secret. 413 for a body over 64 KB. 300 requests per client in a minute.
+         */
+        post: operations["reportReturnedMail"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5156,6 +5216,8 @@ export interface components {
             domain_check: components["schemas"]["EmailDomainCheck"] | null;
             /** @description The mail server's last refusal of sender_address. Null when it has taken a mail from that address since, when another address was saved, and when the server sends no mail */
             sender_refusal: components["schemas"]["EmailSenderRefusal"] | null;
+            /** @description Every mail provider that can report returned mail */
+            webhooks: components["schemas"]["EmailWebhook"][];
             /**
              * Format: date-time
              * @description When the sender, reply address or DKIM selector were last saved; 1970-01-01T00:00:00Z when they never were. A switch or a domain check leaves it as it is
@@ -5270,8 +5332,35 @@ export interface components {
             /** @description Why it was not sent; empty when it was */
             reason: string;
         };
+        EmailMark: {
+            /** Format: uuid */
+            id: string;
+            /** @description In lower case */
+            address: string;
+            /**
+             * @description returned: a mail came back for good. spam: the owner of the address marked a mail as spam
+             * @enum {string}
+             */
+            kind: "returned" | "spam";
+            /** @description What the provider gave as the reason, as plain text; empty when it gave none */
+            reason: string;
+            /** Format: date-time */
+            marked_at: string;
+        };
+        EmailWebhook: {
+            /** @enum {string} */
+            provider: "resend" | "mailgun";
+            name: string;
+            /**
+             * Format: uri
+             * @description Address to enter at the provider
+             */
+            url: string;
+            /** @description Whether the server's environment has the provider's signing secret. Without it the webhook answers 404 */
+            secret_set: boolean;
+        };
         EmailFailure: {
-            /** @description Key of the mail, or notification when the event is no longer known */
+            /** @description Key of the mail, notification when the event is no longer known, or test for a returned test */
             kind: string;
             name: string;
             reason: string;
@@ -5279,6 +5368,10 @@ export interface components {
             failed_at: string;
             /** @description Whether Sill tries again by itself */
             retrying: boolean;
+            /** @description Whether another server returned the mail after the mail server took it */
+            returned: boolean;
+            /** @description Recipient of a returned mail; null for the others */
+            address: string | null;
         };
         Integration: {
             provider: string;
@@ -6726,6 +6819,11 @@ export interface components {
             last_active_at: string | null;
             /** @description Whether the user has set up an authenticator app or a passkey. Left out for a scoped or OAuth token */
             has_second_step?: boolean;
+            /**
+             * @description Why the address gets no notification mail: a mail to it came back for good, or its owner marked one as spam. Null when it does
+             * @enum {string|null}
+             */
+            email_mark: "returned" | "spam" | null;
             /** @description No configured server key opens the user's two-step verification secret, so their codes fail until an administrator resets it */
             two_factor_unreadable: boolean;
         };
@@ -13444,6 +13542,94 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEmailMarks: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailMark"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    removeEmailMark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mark is off */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    reportReturnedMail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The provider that sends the report */
+                provider: "resend" | "mailgun";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The report was taken */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["TooLarge"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };

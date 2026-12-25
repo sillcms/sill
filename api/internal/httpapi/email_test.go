@@ -34,6 +34,7 @@ var emailRoutes = []struct{ method, path, body string }{
 	{http.MethodPut, "/texts/invite", `{"subject":"Hi","text":"Join: {link}"}`},
 	{http.MethodDelete, "/texts/invite", ""},
 	{http.MethodGet, "/failures", ""},
+	{http.MethodGet, "/marks", ""},
 	{http.MethodPost, "/domain/check", ""},
 	{http.MethodPost, "/test", `{"key":"invite"}`},
 }
@@ -94,7 +95,7 @@ func TestEmailSenderRefusesScopedTokensButNotASession(t *testing.T) {
 	scoped := issue(t, auth.NewStore(pool), admin, auth.NewToken{Name: "settings", Scopes: []string{"settings:manage"}})
 	body := `{"sender_address":"bounces@attacker.example"}`
 	status, out := request(t, app, http.MethodPut, emailBase, scoped, body)
-	if status != http.StatusForbidden || !strings.Contains(string(out), "scoped tokens cannot change sign-in settings, the mail sender or mail texts") {
+	if status != http.StatusForbidden || !strings.Contains(string(out), "scoped tokens cannot change sign-in settings, the mail sender, mail texts or marked addresses") {
 		t.Errorf("scoped token: PUT = %d %s, want 403", status, out)
 	}
 
@@ -232,6 +233,12 @@ func TestEmailOffAndSecretsStayOut(t *testing.T) {
 			t.Errorf("%s = %v, want %v", k, got.Data[k], v)
 		}
 	}
+	// Each with whether its secret is set; TestSettingsNameTheWebhooksButNotTheirSecrets
+	// checks that the secret is not shown.
+	if webhooks, ok := got.Data["webhooks"].([]any); !ok || len(webhooks) != 2 {
+		t.Errorf("webhooks = %v, want one per provider", got.Data["webhooks"])
+	}
+	delete(got.Data, "webhooks")
 	// A new field must be judged here: the mail server's host, user and password
 	// are never shown.
 	if len(got.Data) != len(want) {

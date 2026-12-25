@@ -42,7 +42,7 @@ function EmailPage() {
               <div className="email-panel"><SenderForm settings={settings.data} /><DomainCard settings={settings.data} /></div>
             </TabPanel>
             <TabPanel value="mails">{mail === undefined ? <MailsPanel settings={settings.data} profile={profile} /> : <TextPanel key={mail} mail={mail} />}</TabPanel>
-            <TabPanel value="failures"><FailuresPanel /></TabPanel>
+            <TabPanel value="failures"><FailuresPanel settings={settings.data} /></TabPanel>
           </Tabs>
         </>
       )}

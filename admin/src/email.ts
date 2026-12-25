@@ -12,6 +12,8 @@ export type EmailPreview = components['schemas']['EmailPreview'];
 export type EmailFailure = components['schemas']['EmailFailure'];
 export type EmailTestResult = components['schemas']['EmailTestResult'];
 export type EmailText = components['schemas']['EmailText'];
+export type EmailMark = components['schemas']['EmailMark'];
+export type EmailWebhook = components['schemas']['EmailWebhook'];
 
 export const EmailSearch = z.object({
   view: z.enum(['sender', 'mails', 'failures']).default('sender').catch('sender'),
@@ -69,6 +71,18 @@ export const RECORD_STATUS = {
 } satisfies Record<EmailDomainRecord['status'], { label: string; tone: BadgeTone }>;
 
 export const EMAIL_FAILURES_SHOWN = 20;
+export const EMAIL_MARKS_SHOWN = 100;
+
+export const MARK_REASON = {
+  returned: 'Mail came back',
+  spam: 'Marked mail as spam',
+} satisfies Record<EmailMark['kind'], string>;
+
+// What to choose at each provider, and which setting of the server takes its secret.
+export const WEBHOOK_SETUP = {
+  resend: { variable: 'RESEND_WEBHOOK_SECRET', secret: 'the signing secret of the webhook', events: 'email.bounced, email.complained and email.suppressed' },
+  mailgun: { variable: 'MAILGUN_WEBHOOK_SIGNING_KEY', secret: 'the HTTP webhook signing key of your account', events: 'permanent failures and spam complaints' },
+} satisfies Record<EmailWebhook['provider'], { variable: string; secret: string; events: string }>;
 
 export const emailKeys = {
   all: ['email'] as const,
@@ -78,6 +92,7 @@ export const emailKeys = {
   texts: () => [...emailKeys.all, 'texts'] as const,
   textPreview: (key: string, values: TextValues) => [...emailKeys.all, 'text-preview', key, values] as const,
   failures: () => [...emailKeys.all, 'failures'] as const,
+  marks: () => [...emailKeys.all, 'marks'] as const,
 };
 
 export const emailSettingsQuery = queryOptions({
@@ -107,6 +122,15 @@ export const emailFailuresQuery = queryOptions({
   queryKey: emailKeys.failures(),
   queryFn: async ({ signal }) => (await api<{ data: EmailFailure[] }>(`/integrations/email/failures?limit=${EMAIL_FAILURES_SHOWN}`, { signal })).data,
 });
+
+export const emailMarksQuery = queryOptions({
+  queryKey: emailKeys.marks(),
+  queryFn: async ({ signal }) => (await api<{ data: EmailMark[] }>(`/integrations/email/marks?limit=${EMAIL_MARKS_SHOWN}`, { signal })).data,
+});
+
+export function removeEmailMark(id: string) {
+  return api<void>(`/integrations/email/marks/${id}`, { method: 'DELETE' });
+}
 
 export function saveSender(input: SenderValues & Pick<EmailSettings, 'updated_at'>) {
   return api<{ data: EmailSettings }>('/integrations/email', { method: 'PUT', body: JSON.stringify(input) }).then((r) => r.data);
