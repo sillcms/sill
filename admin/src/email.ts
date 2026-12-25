@@ -66,12 +66,9 @@ export const emailSettingsQuery = queryOptions({
   queryKey: emailKeys.settings(),
   queryFn: async ({ signal }) => (await api<{ data: EmailSettings }>('/integrations/email', { signal })).data,
 });
-export function getEmailMails(signal: AbortSignal | null = null) {
-  return api<{ data: EmailMail[] }>('/integrations/email/events', { signal }).then((r) => r.data);
-}
 export const emailMailsQuery = queryOptions({
   queryKey: emailKeys.mails(),
-  queryFn: ({ signal }) => getEmailMails(signal),
+  queryFn: async ({ signal }) => (await api<{ data: EmailMail[] }>('/integrations/email/events', { signal })).data,
 });
 export const emailPreviewsQuery = queryOptions({
   queryKey: emailKeys.previews(),

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { errorText, type Profile } from './api';
-import { EMAIL_FAILURES_SHOWN, emailFailuresQuery, emailKeys, type EmailMail, emailMailsQuery, emailPreviewsQuery, type EmailSettings, getEmailMails, saveEmailEvents, senderLine, sendTestEmail } from './email';
+import { EMAIL_FAILURES_SHOWN, emailFailuresQuery, emailKeys, type EmailMail, emailMailsQuery, emailPreviewsQuery, type EmailSettings, saveEmailEvents, senderLine, sendTestEmail } from './email';
 import { formatDateTime } from './format';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -18,14 +18,9 @@ export function MailsPanel({ settings, profile }: { settings: EmailSettings; pro
   const saving = ['email-events'];
   const toggle = useMutation({
     mutationKey: saving,
-    // One save at a time: a save replaces every switch.
+    // One save at a time, so that two clicks on one switch arrive in order.
     scope: { id: 'email-events' },
-    // The others are sent as the server has them now: the cache also holds changes
-    // that are still waiting, and loses them when a failed save refetches it.
-    mutationFn: async ({ key, on }: { key: string; on: boolean }) => {
-      const list = await getEmailMails();
-      return saveEmailEvents({ ...Object.fromEntries(list.filter((m) => !m.always).map((m) => [m.key, m.enabled])), [key]: on });
-    },
+    mutationFn: ({ key, on }: { key: string; on: boolean }) => saveEmailEvents({ [key]: on }),
     onMutate: async ({ key, on }) => {
       await client.cancelQueries({ queryKey: emailKeys.mails() });
       setMails((list) => list.map((m) => (m.key === key ? { ...m, enabled: on } : m)));

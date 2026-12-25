@@ -284,10 +284,10 @@ func (s *Store) mails(off []string) []Mail {
 	return list
 }
 
-// PutEvents replaces the switches. An event left out of on is switched on. A
+// PutEvents sets the switches named in on and leaves the others as they are. A
 // key that is no event, or is always sent, is a ValidationError.
 func (s *Store) PutEvents(ctx context.Context, on map[string]bool) ([]Mail, error) {
-	off := []string{}
+	named, off := []string{}, []string{}
 	for _, m := range s.mails(nil) {
 		enabled, sent := on[m.Key]
 		if m.Always && sent {
@@ -298,13 +298,16 @@ func (s *Store) PutEvents(ctx context.Context, on map[string]bool) ([]Mail, erro
 		}
 	}
 	for key := range on {
+		named = append(named, key)
 		if !slices.Contains(notifications.SiteEvents, key) {
 			return nil, ValidationError{Msg: fmt.Sprintf("unknown event %q", key), Field: "events"}
 		}
 	}
-	if _, err := s.pool.Exec(ctx, `
+	if err := s.pool.QueryRow(ctx, `
 		INSERT INTO email_settings (id, events_off) VALUES (true, $1)
-		ON CONFLICT (id) DO UPDATE SET events_off = EXCLUDED.events_off, updated_at = now()`, off); err != nil {
+		ON CONFLICT (id) DO UPDATE SET updated_at = now(),
+			events_off = ARRAY(SELECT e FROM unnest(email_settings.events_off) AS e WHERE e <> ALL ($2::text[])) || EXCLUDED.events_off
+		RETURNING events_off`, off, named).Scan(&off); err != nil {
 		return nil, fmt.Errorf("save email events: %w", err)
 	}
 	return s.mails(off), nil

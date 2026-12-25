@@ -19,16 +19,19 @@ const senderFields = ['sender_name', 'sender_address', 'reply_to', 'dkim_selecto
 
 export function SenderForm({ settings }: { settings: EmailSettings }) {
   const client = useQueryClient();
-  const { register, handleSubmit, reset, setError, formState: { errors, isDirty } } = useForm<SenderValues>({
+  const { register, handleSubmit, reset, getValues, setValue, setError, formState: { errors, isDirty } } = useForm<SenderValues>({
     resolver: zodResolver(SenderSchema),
     defaultValues: senderValues(settings),
   });
   const save = useMutation({
     mutationFn: saveSender,
     meta: { errorToast: false },
-    onSuccess: (saved) => {
+    onSuccess: (saved, sent) => {
       client.setQueryData(emailKeys.settings(), saved);
+      const typed = getValues();
       reset(senderValues(saved));
+      // What was typed while the save ran is not saved yet.
+      for (const name of senderFields) if (typed[name].trim() !== sent[name]) setValue(name, typed[name], { shouldDirty: true });
       showToast('Sender saved.');
     },
     onError: (error) => applyServerErrors(error, setError, senderFields),

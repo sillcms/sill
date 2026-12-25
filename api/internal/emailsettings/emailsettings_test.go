@@ -148,6 +148,17 @@ func TestPutEvents(t *testing.T) {
 	if err != nil || len(enabled(after)) != len(all)-1 || slices.Contains(enabled(after), notifications.EventTokenExpiring) {
 		t.Errorf("after the save %v are on, %v", enabled(after), err)
 	}
+	// Nor must two saves that name different switches, as from two open pages.
+	if _, err := s.PutEvents(t.Context(), map[string]bool{notifications.EventInviteRenewal: false}); err != nil {
+		t.Fatal(err)
+	}
+	last, err := s.PutEvents(t.Context(), map[string]bool{notifications.EventTokenExpiring: true})
+	if err != nil || !slices.Contains(enabled(last), notifications.EventTokenExpiring) || slices.Contains(enabled(last), notifications.EventInviteRenewal) {
+		t.Errorf("after saves of one switch each %v are on, %v; want all but the invite", enabled(last), err)
+	}
+	if after, err := s.Mails(t.Context()); err != nil || !slices.Equal(enabled(after), enabled(last)) {
+		t.Errorf("the save answered %v, %v are on, %v", enabled(last), enabled(after), err)
+	}
 }
 
 // Every mail a worker sends has a preview, and the preview is the worker's own

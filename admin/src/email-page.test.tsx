@@ -43,7 +43,7 @@ const mails: EmailMail[] = [
 const EventsBody = z.object({ events: z.record(z.string(), z.boolean()) });
 
 type Call = { method: string; path: string; body: unknown };
-type Answers = { settings?: EmailSettings; failures?: EmailFailure[]; put?: () => Response; test?: () => Response; events?: (on: Record<string, boolean>) => Response | Promise<Response>; list?: () => Response; mailList?: () => Response };
+type Answers = { settings?: EmailSettings; failures?: EmailFailure[]; put?: (values: unknown) => Response | Promise<Response>; test?: () => Response; events?: (on: Record<string, boolean>) => Response | Promise<Response>; list?: () => Response; mailList?: () => Response };
 
 function fakeApi(answers: Answers = {}) {
   let saved = answers.settings ?? settings;
@@ -56,7 +56,7 @@ function fakeApi(answers: Answers = {}) {
     switch (`${method} ${path}`) {
       case 'GET /integrations/email': return Response.json({ data: saved });
       case 'PUT /integrations/email':
-        if (answers.put) return answers.put();
+        if (answers.put) return answers.put(body);
         saved = { ...saved, ...(typeof body === 'object' ? body : {}) };
         return Response.json({ data: saved });
       case 'GET /integrations/email/events': return answers.mailList?.() ?? Response.json({ data: mails });
@@ -171,6 +171,23 @@ test('saving the sender sends every field, and a refusal lands on its field', as
   await page.unmount();
 });
 
+test('what is typed while the sender is being saved stays, and is not saved yet', async () => {
+  const save: { finish?: () => void } = {};
+  fakeApi({ put: (values) => new Promise((resolve) => { save.finish = () => resolve(Response.json({ data: { ...settings, ...(typeof values === 'object' ? values : {}) } })); }) });
+  const page = await mount('/integrations/email');
+  await until(() => document.querySelector('input[name="sender_name"]') !== null, 'the form');
+  await type('sender_name', 'News');
+  await submit();
+  await until(() => save.finish !== undefined, 'the save');
+  await type('reply_to', 'desk@example.com');
+  await act(async () => save.finish?.());
+  await until(() => text().includes('Save sender'), 'the end of the save');
+  const value = (name: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"]`)?.value;
+  expect([value('sender_name'), value('reply_to')]).toEqual(['News', 'desk@example.com']);
+  expect(find('button', 'Save sender').hasAttribute('disabled')).toBe(false);
+  await page.unmount();
+});
+
 test('the domain check shows what is missing with the value to set, and DNS answers as text', async () => {
   fakeApi();
   const page = await mount('/integrations/email');
@@ -184,7 +201,7 @@ test('the domain check shows what is missing with the value to set, and DNS answ
   await page.unmount();
 });
 
-test('a switch sends every switch, and a failed save puts it back', async () => {
+test('a switch sends only itself, and a failed save puts it back', async () => {
   const api = fakeApi({ events: () => Response.json({ detail: 'no' }, { status: 500 }) });
   const page = await mount('/integrations/email?view=mails');
   await until(() => document.querySelectorAll('[role="switch"]').length === 2, 'the switches');
@@ -192,7 +209,7 @@ test('a switch sends every switch, and a failed save puts it back', async () => 
   expect(first()).toBe('true');
   await click(find('label', 'Send mail: API token expires soon'));
   await until(() => api.sent('PUT', '/integrations/email/events').length === 1, 'the save');
-  expect(api.sent('PUT', '/integrations/email/events')[0]?.body).toEqual({ events: { 'token.expiring': false, 'invite.renewal_requested': false } });
+  expect(api.sent('PUT', '/integrations/email/events')[0]?.body).toEqual({ events: { 'token.expiring': false } });
   await until(() => first() === 'true', 'the switch to go back');
   await page.unmount();
 });
@@ -204,7 +221,7 @@ test('a change made while another is being saved survives a failed first save', 
     mailList: () => Response.json({ data: saved }),
     events: (on) => {
       if (!first.fail) return new Promise((resolve) => { first.fail = () => resolve(Response.json({ detail: 'no' }, { status: 500 })); });
-      saved = saved.map((m) => ({ ...m, enabled: m.always || on[m.key] !== false }));
+      saved = saved.map((m) => ({ ...m, enabled: on[m.key] ?? m.enabled }));
       return Response.json({ data: saved });
     },
   });
@@ -216,7 +233,7 @@ test('a change made while another is being saved survives a failed first save', 
   await click(find('label', 'Send mail: New invite requested'));
   await act(async () => first.fail?.());
   await until(() => api.sent('PUT', '/integrations/email/events').length === 2, 'the second save');
-  expect(api.sent('PUT', '/integrations/email/events')[1]?.body).toEqual({ events: { 'token.expiring': true, 'invite.renewal_requested': false } });
+  expect(api.sent('PUT', '/integrations/email/events')[1]?.body).toEqual({ events: { 'invite.renewal_requested': false } });
   await until(() => states() === 'true,false', 'the switches to show what is saved');
   await page.unmount();
 });

@@ -8800,7 +8800,7 @@
       "put": {
         "operationId": "putEmailEvents",
         "summary": "Turn notification mail on or off",
-        "description": "Replaces the site-wide switches. An event left out is switched on. A person's own notification preferences still count. Naming an unknown event, or a mail that is always sent, answers 422. Needs settings:manage (administrators).",
+        "description": "Sets the site-wide switches it names. An event left out stays as it is. A person's own notification preferences still count. Naming an unknown event, or a mail that is always sent, answers 422. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
