@@ -70,8 +70,8 @@ func (s *Store) ListSignInAlerts(ctx context.Context, userID uuid.UUID, limit, o
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (SignInAlert, error) { return scanSignInAlert(row) })
 }
 
-// DismissSignInAlert records that the attempts were the user's own. Attempts
-// made before it never raise another alert.
+// DismissSignInAlert records that the attempts were the user's own. It counts
+// only in the check of an attempt made after it.
 func (s *Store) DismissSignInAlert(ctx context.Context, userID, alertID uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lockSignInAlerts(ctx, tx, userID); err != nil {
@@ -125,7 +125,7 @@ func NewSignInAlertWorker(pool *pgxpool.Pool, notify SignInAlertNotifier) *SignI
 // Work reads the state as of the recorded sign-in rather than of now, so a job
 // that runs late, twice or out of order raises nothing new. Jobs out of order
 // are made up for: the check of a failure looks for a sign-in after it, and a
-// dismissal made after a sign-in does not hide that sign-in.
+// dismissal made after an attempt does not count in that attempt's check.
 func (w *SignInAlertWorker) Work(ctx context.Context, job *river.Job[SignInAlertArgs]) error {
 	return pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		var userID *uuid.UUID
@@ -148,7 +148,7 @@ func (w *SignInAlertWorker) Work(ctx context.Context, job *river.Job[SignInAlert
 
 func (w *SignInAlertWorker) check(ctx context.Context, tx pgx.Tx, userID uuid.UUID, success bool, at time.Time) error {
 	// A dismissal or a sign-in that already closed an alert ends the run before
-	// it. A dismissal made after the sign-in being checked does not count.
+	// it. A dismissal made after the attempt being checked does not count.
 	var failures, needed int
 	var first, last *time.Time
 	if err := tx.QueryRow(ctx, `SELECT count(*), min(h.created_at), max(h.created_at),
@@ -157,9 +157,9 @@ func (w *SignInAlertWorker) check(ctx context.Context, tx pgx.Tx, userID uuid.UU
 		WHERE h.user_id = $1 AND `+signInFailure+`
 			AND h.created_at <= $2 AND h.created_at > $2 - make_interval(secs => $3)
 			AND h.created_at > COALESCE((SELECT max(GREATEST(
-					CASE WHEN NOT ($5 AND a.dismissed_at > $2) THEN a.dismissed_at END, a.succeeded_at))
+					CASE WHEN a.dismissed_at <= $2 THEN a.dismissed_at END, a.succeeded_at))
 				FROM sign_in_alerts a WHERE a.user_id = $1), '-infinity')`,
-		userID, at, signInAlertWindow.Seconds(), signInAlertFailures, success).Scan(&failures, &first, &last, &needed); err != nil {
+		userID, at, signInAlertWindow.Seconds(), signInAlertFailures).Scan(&failures, &first, &last, &needed); err != nil {
 		return fmt.Errorf("count failed sign-ins: %w", err)
 	}
 	run := failures >= needed
@@ -169,7 +169,7 @@ func (w *SignInAlertWorker) check(ctx context.Context, tx pgx.Tx, userID uuid.UU
 	}
 	// An open alert takes in every attempt after its run, and a whole run from
 	// before it, whose jobs came late. Anything else before it is not part of it.
-	// A sign-in can fit two alerts when one was dismissed after it: it belongs to
+	// An attempt can fit two alerts when one was dismissed after it: it belongs to
 	// the newest one whose own failures came before it.
 	alert, err := scanSignInAlert(tx.QueryRow(ctx, `UPDATE sign_in_alerts a
 		SET first_failed_at = CASE WHEN $3 THEN LEAST(a.first_failed_at, $4) ELSE a.first_failed_at END,
@@ -180,11 +180,11 @@ func (w *SignInAlertWorker) check(ctx context.Context, tx pgx.Tx, userID uuid.UU
 			CROSS JOIN LATERAL (SELECT count(*) >= $7 AS before FROM login_history h
 				WHERE h.user_id = $1 AND `+signInFailure+` AND h.created_at BETWEEN o.first_failed_at AND $2) own
 			WHERE o.user_id = $1 AND o.succeeded_at IS NULL
-				AND (o.dismissed_at IS NULL OR $8 AND o.dismissed_at > $2)
+				AND (o.dismissed_at IS NULL OR o.dismissed_at > $2)
 				AND o.created_at > $2::timestamptz - make_interval(secs => $6)
 				AND ($3 OR own.before)
 			ORDER BY own.before DESC, o.created_at DESC LIMIT 1)
-		RETURNING `+signInAlertCols, userID, at, run, first, succeededAt, signInAlertMerge.Seconds(), needed, success))
+		RETURNING `+signInAlertCols, userID, at, run, first, succeededAt, signInAlertMerge.Seconds(), needed))
 	switch {
 	case err == nil && !success:
 		return w.checkLaterSignIn(ctx, tx, userID, at)
