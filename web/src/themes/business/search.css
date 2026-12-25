@@ -36,6 +36,8 @@
 
   .search-page .post-card {
     max-inline-size: none;
+    /* A long unbroken word in a title or excerpt must not widen a 320 px page. */
+    overflow-wrap: anywhere;
   }
 
   .search-page .post-card-link {
