@@ -81,6 +81,12 @@ func TestListSortsByCustomField(t *testing.T) {
 		}
 	}
 
+	if got := strings.Join(list(content.ListFilter{Type: "event", Sort: "fields.seats", TextBytes: 1 << 20}), " "); got != "c b a none1 none2" {
+		t.Errorf("text-limited sort by seats lists %s, want c b a none1 none2", got)
+	}
+	_ = list(content.ListFilter{Type: "event", Sort: "fields.doors", TextBytes: 1 << 20})
+	_ = list(content.ListFilter{Type: "event", Sort: "scheduled_at", TextBytes: 1 << 20})
+
 	var paged []string
 	for offset := range 5 {
 		paged = append(paged, list(content.ListFilter{Type: "event", Sort: "-fields.free", Limit: 1, Offset: offset})...)

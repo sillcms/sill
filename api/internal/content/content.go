@@ -80,7 +80,7 @@ type Entry struct {
 	TranslationStatus string          `json:"translation_status"`
 	SourceChanged     bool            `json:"source_changed"`
 	Title             string          `json:"title"`
-	Body              json.RawMessage `json:"body"`
+	Body              json.RawMessage `json:"body,omitempty"`
 	SEO               json.RawMessage `json:"seo"`
 	CoverMediaID      *uuid.UUID      `json:"cover_media_id,omitempty"`
 	Excerpt           string          `json:"excerpt"`
@@ -167,6 +167,8 @@ type Entry struct {
 	// "new" for a scheduled entry, "change" for a live entry whose working
 	// draft is scheduled.
 	ScheduledKind string `json:"scheduled_kind,omitempty"`
+	// BodyOmitted is true when a text-limited list leaves Body and Fields out.
+	BodyOmitted bool `json:"body_omitted,omitempty"`
 	// fields is what the row stores. It stays unexported so that no response
 	// carries a field the model no longer declares; see StoredFields.
 	// openFields is Fields without the admin-only ones; see ForReader.
@@ -337,7 +339,10 @@ func EntryEventFor(before, after Entry, deleted bool) string {
 // EntryCols lists the entries columns ScanEntry reads, in order. They are
 // unqualified, so a query using them must have entries as its only source of
 // these column names.
-const EntryCols = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title, body, seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt, trashed_at, fields`
+const EntryCols = entryColsBeforeBody + `, body, ` + entryColsAfterBody + `, fields`
+
+const entryColsBeforeBody = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title`
+const entryColsAfterBody = `seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt, trashed_at`
 
 // ScanEntry reads one row selected with EntryCols. A missing row is ErrNotFound.
 func ScanEntry(row pgx.Row) (Entry, error) {
@@ -362,6 +367,20 @@ func CollectEntries(rows pgx.Rows, err error) ([]Entry, error) {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) { return ScanEntry(row) })
+}
+
+// collectEntriesWithTextOmission reads rows selected with EntryCols and a
+// trailing body_omitted column. Body and fields can be SQL NULL.
+func collectEntriesWithTextOmission(rows pgx.Rows, err error) ([]Entry, error) {
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
+		var omitted bool
+		e, err := scanEntry(row, &omitted)
+		e.BodyOmitted = omitted
+		return e, err
+	})
 }
 
 // ---- public reads: published only ----
@@ -488,6 +507,10 @@ type ListFilter struct {
 	// After lists the entries behind this one, as EntryPage.NextCursor names it.
 	// It needs the sort -created_at and no Offset.
 	After *db.Cursor
+	// TextBytes caps the total stored size of the bodies and custom fields the
+	// ordered page returns. Zero returns them all. The first entry whose text
+	// does not fit, and every entry after it, has BodyOmitted true instead.
+	TextBytes int
 	// extra is how many rows ListPage reads past Limit.
 	extra int
 }
@@ -616,14 +639,45 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	f.Limit = listLimit(f.Limit)
 	f.Offset = max(f.Offset, 0)
 	args := append(append(f.args(), f.After.Args()...), f.Limit+f.extra, f.Offset)
-	order, orderArgs, err := s.listOrder(f, len(args)+1)
+	firstOrderArg := len(args) + 1
+	if f.TextBytes > 0 {
+		firstOrderArg++
+	}
+	order, orderArgs, err := s.listOrder(f, firstOrderArg)
 	if err != nil {
 		return nil, err
 	}
-	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
-		WHERE `+listMatches+` AND `+listAfter+`
-		ORDER BY `+order+` LIMIT $23 OFFSET $24`,
-		append(args, orderArgs...)...))
+	queryArgs := slices.Clone(args)
+	if f.TextBytes > 0 {
+		queryArgs = append(queryArgs, f.TextBytes)
+	}
+	queryArgs = append(queryArgs, orderArgs...)
+	var list []Entry
+	if f.TextBytes > 0 {
+		list, err = collectEntriesWithTextOmission(s.pool.Query(ctx, `WITH page AS (
+			SELECT entries.* FROM entries
+			WHERE `+listMatches+` AND `+listAfter+`
+			ORDER BY `+order+` LIMIT $23 OFFSET $24
+		), measured AS (
+			SELECT entries.*,
+				sum(octet_length(body::text) + octet_length(fields::text)) OVER (
+					ORDER BY `+order+` ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+				) AS text_bytes
+			FROM page entries
+		)
+		SELECT `+entryColsBeforeBody+`,
+			CASE WHEN text_bytes <= $25 THEN body END AS body,
+			`+entryColsAfterBody+`,
+			CASE WHEN text_bytes <= $25 THEN fields END AS fields,
+			text_bytes > $25 AS body_omitted
+		FROM measured entries
+		ORDER BY `+order, queryArgs...))
+	} else {
+		list, err = CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
+			WHERE `+listMatches+` AND `+listAfter+`
+			ORDER BY `+order+` LIMIT $23 OFFSET $24`,
+			queryArgs...))
+	}
 	if err != nil {
 		return nil, err
 	}

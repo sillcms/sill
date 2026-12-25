@@ -89,7 +89,7 @@ A client that polls a restore should keep polling through the `503`. A session h
 | `POST /api/v1/admin/entries/import` | 1 MiB per file | 413 `too_large` |
 | `POST /api/v1/admin/imports/wordpress/wxr` | 64 MiB per file | 413 `too_large` |
 
-The MCP entry tools apply the same `body` and `seo` limits. If either limit is exceeded, the tool result has `isError` set and its text names the limit; it is not a problem response.
+The MCP entry tools apply the same `body` and `seo` limits. If either limit is exceeded, the tool result has `isError` set and its text names the limit; it is not a problem response. MCP `list_entries` limits the text in one answer: entry bodies and custom fields are included up to 1 MiB in list order. The first entry whose text does not fit, and every entry after it, has no `body` or `fields` and has `body_omitted` true; `get_entry` returns the whole entry. The admin API list is unchanged.
 
 Send uploads unencoded: one with a `Content-Encoding` header, even an empty one, gets 415 `bad_request`.
 
