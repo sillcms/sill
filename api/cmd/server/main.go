@@ -165,10 +165,14 @@ func main() {
 	river.AddWorker(workers, notifications.NewTokenExpiryWorker(notificationStore))
 	river.AddWorker(workers, auth.NewSignInAlertWorker(pool, notificationStore.NotifySignInAlert))
 	if mailer != nil {
+		var passkeyRP string
+		if cfg.PasskeysEnabled {
+			passkeyRP = cfg.WebAuthnRPID
+		}
 		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, authMailer{emailStore}, cfg.AdminURL))
 		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, authMailer{emailStore}, cfg.AdminURL))
 		river.AddWorker(workers, auth.NewInviteWorker(pool, authMailer{emailStore}, cfg.AdminURL))
-		river.AddWorker(workers, auth.NewTwoFactorReminderWorker(pool, authMailer{emailStore}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewTwoFactorReminderWorker(pool, authMailer{emailStore}, cfg.AdminURL, passkeyRP))
 		river.AddWorker(workers, auth.NewTwoFactorResetWorker(pool, authMailer{emailStore}, cfg.AdminURL))
 		river.AddWorker(workers, notifications.NewMailWorker(pool, emailStore))
 	}

@@ -281,14 +281,14 @@ func TestTwoFactorPolicyRequiresEnrollmentAndBlocksDisable(t *testing.T) {
 	store := NewStore(pool)
 	configureTestTwoFactor(t, store)
 	ctx := t.Context()
-	policy, err := store.PutTwoFactorPolicy(ctx, []Role{RoleEditor, RoleEditor, RoleAuthor}, nil)
+	policy, err := store.PutTwoFactorPolicy(ctx, TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor, RoleEditor, RoleAuthor}})
 	if err != nil {
 		t.Fatalf("put policy: %v", err)
 	}
 	if len(policy.RequiredRoles) != 2 {
 		t.Fatalf("required roles = %+v, want duplicates removed", policy.RequiredRoles)
 	}
-	if _, err := store.PutTwoFactorPolicy(ctx, []Role{"owner"}, nil); err == nil {
+	if _, err := store.PutTwoFactorPolicy(ctx, TwoFactorPolicyInput{RequiredRoles: []Role{"owner"}}); err == nil {
 		t.Fatal("invalid role accepted")
 	}
 
@@ -324,7 +324,7 @@ func TestTwoFactorPolicyRequiresEnrollmentAndBlocksDisable(t *testing.T) {
 	if err := store.DisableTwoFactor(ctx, u.ID, uuid.Nil); err == nil {
 		t.Fatal("required two-factor enrollment could be disabled")
 	}
-	if _, err := store.PutTwoFactorPolicy(ctx, nil, nil); err != nil {
+	if _, err := store.PutTwoFactorPolicy(ctx, TwoFactorPolicyInput{}); err != nil {
 		t.Fatalf("clear policy: %v", err)
 	}
 	if err := store.DisableTwoFactor(ctx, u.ID, uuid.Nil); err != nil {
@@ -423,7 +423,7 @@ func TestUnreadableTwoFactorResetThenEnrollAndSignIn(t *testing.T) {
 	store := NewStore(pool)
 	configureTestTwoFactor(t, store)
 	ctx := t.Context()
-	if _, err := store.PutTwoFactorPolicy(ctx, []Role{RoleEditor}, nil); err != nil {
+	if _, err := store.PutTwoFactorPolicy(ctx, TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}}); err != nil {
 		t.Fatalf("put policy: %v", err)
 	}
 	u, enrollment := enrolledUser(t, pool, store, "unreadable@example.test", RoleEditor)

@@ -8,6 +8,7 @@ export type SessionPolicy = components['schemas']['SessionPolicy'];
 export type SessionPolicyInput = components['schemas']['SessionPolicyInput'];
 export type TwoFactorPolicy = components['schemas']['TwoFactorPolicy'];
 export type TwoFactorPolicyInput = components['schemas']['TwoFactorPolicyInput'];
+export type SecondStepMethod = NonNullable<TwoFactorPolicy['allowed_methods']>[number];
 
 export const policyKeys = {
   password: ['security', 'password-policy'] as const,

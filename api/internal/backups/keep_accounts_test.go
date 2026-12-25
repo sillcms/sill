@@ -358,6 +358,33 @@ func TestRestoreKeepsTheTwoStepDeadlines(t *testing.T) {
 	}
 }
 
+// The backup's own trusted browsers must not come back, and a browser trusted
+// since then asks for the second step again, like everyone who is signed out. The
+// rules for them stay those of the running site.
+func TestRestoreEndsTheTrustInEveryBrowser(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin, editor := db.user("administrator"), db.user("editor")
+	trust := func(user uuid.UUID) {
+		t.Helper()
+		db.exec(`INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at) VALUES ($1, $2, uuid_send($1), now() + interval '30 days')`, uuid.New(), user)
+	}
+	db.exec(`UPDATE two_factor_policy SET allow_trusted_browsers = true`)
+	trust(editor)
+	backupID := backUp(t, s, pool)
+	trust(admin)
+	db.exec(`UPDATE two_factor_policy SET allow_trusted_browsers = false, app_off_since = '2026-03-01T12:00:00Z'`)
+	rule := func() []string { return db.texts(`SELECT to_jsonb(p)::text FROM two_factor_policy p`) }
+	before := rule()
+	restoreAs(t, s, pool, admin, backupID)
+	if left := db.texts(`SELECT user_id::text FROM trusted_browsers`); len(left) != 0 {
+		t.Errorf("browsers of %v are trusted after the restore, want none", left)
+	}
+	if after := rule(); !slices.Equal(after, before) {
+		t.Errorf("rules after the restore = %v, want those just before it, %v", after, before)
+	}
+}
+
 func TestPasswordChangedAfterTheBackupStays(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	db, users := site{t, pool}, auth.NewStore(pool)

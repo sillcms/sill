@@ -12,7 +12,8 @@ import (
 )
 
 // registerPasskeyRoutes must run before the authenticated admin group is
-// created: passkey registration is deliberately browser-session-only.
+// created: passkey registration is deliberately browser-session-only, and also
+// open to a sign-in that has to set up its first second step.
 func registerPasskeyRoutes(app *fiber.App, d Deps) {
 	perIP := auth.NewRateLimiter(20, 15*time.Minute)
 	base := "/api/v1/admin/security/passkeys"
@@ -46,14 +47,15 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if len(c.Body()) == 0 {
 			return auth.ValidationError{Msg: "credential is required", Field: "credential"}
 		}
-		// The choice travels beside the browser's credential. An error here is
+		// The choices travel beside the browser's credential. An error here is
 		// left alone because FinishPasskeyLogin reads the same body and refuses it.
 		var in struct {
 			KeepSignedIn bool `json:"keep_signed_in"`
+			TrustBrowser bool `json:"trust_browser"`
 		}
 		_ = json.Unmarshal(c.Body(), &in)
 		meta := loginMetadata(c, d)
-		meta.KeepSignedIn = in.KeepSignedIn
+		meta.KeepSignedIn, meta.TrustBrowser = in.KeepSignedIn, in.TrustBrowser
 		userID, passkeyID, err := d.Auth.FinishPasskeyLogin(c.Context(), c.Body(), meta)
 		if errors.Is(err, auth.ErrPasskeyLoginLimited) {
 			return tooManyTwoFactorAttempts(c)
@@ -67,7 +69,11 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 			return passkeyHTTPError(err)
 		}
 		setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
+		auth.SetTrustedBrowserCookie(c, result, secureSessionCookie(c, d))
 		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
+		if result.SecondFactor != "" {
+			return sendSecondStep(c, result)
+		}
 		return sendData(c, fiber.StatusOK, result.User)
 	})
 
@@ -90,7 +96,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if !d.PasskeysEnabled {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
-		u, sess, err := passkeyUser(c, d)
+		u, sess, err := twoFactorUser(c, d)
 		if err != nil {
 			return err
 		}
@@ -129,7 +135,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if !d.PasskeysEnabled {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
-		u, sess, err := passkeyUser(c, d)
+		u, sess, err := twoFactorUser(c, d)
 		if err != nil {
 			return err
 		}
@@ -268,6 +274,8 @@ func passkeyHTTPError(err error) error {
 		return fiber.NewError(fiber.StatusConflict, "passkey limit reached")
 	case errors.Is(err, auth.ErrPasskeysUnavailable):
 		return fiber.NewError(fiber.StatusNotFound, "not found")
+	case errors.Is(err, auth.ErrInvalidToken):
+		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 	}
 	return err
 }

@@ -13,11 +13,15 @@ import {
   type Passkey,
   type PasskeyCredential,
   passkeysQuery,
+  passkeysSupported,
   qrPicture,
   regenerateRecoveryCodes,
+  removeTrustedBrowser,
+  removeTrustedBrowsers,
   renamePasskey,
   accountSecurityKeys,
   securityErrorText,
+  trustedBrowsersQuery,
   type TwoFactorProof,
   type TwoFactorStatus,
   twoFactorStatusQuery,
@@ -73,8 +77,10 @@ function AccountSecurityPage() {
           <LoadError what="your passkeys" onRetry={() => void passkeys.refetch()} />
         </Card>
       ) : (
-        <PasskeysCard passkeys={passkeys.data ?? null} />
+        <PasskeysCard passkeys={passkeys.data ?? null} secondStep={status.data?.allowed_methods.includes('passkey') ?? true} />
       )}
+      {/* The API keeps the list from someone who views as this user. */}
+      {status.data?.allow_trusted_browsers && profile && !profile.impersonation && <TrustedBrowsersCard />}
     </AccountLayout>
   );
 }
@@ -89,8 +95,10 @@ function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
   const [proofAction, setProofAction] = useState<'enable' | 'disable' | 'recovery' | null>(null);
   const [enrollment, setEnrollment] = useState<{ uri: string; recovery_codes: string[] } | null>(null);
   const [newCodes, setNewCodes] = useState<string[] | null>(null);
+  const counts = status.allowed_methods.includes('totp');
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.twoFactor() });
+    void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.trustedBrowsers() });
     // The session says whether a deadline to set up a second step still runs.
     void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
   };
@@ -102,7 +110,7 @@ function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
       footer={
         enrollment ? undefined : (
           <>
-            {!status.enabled && (
+            {!status.enabled && counts && (
               <Button variant="primary" onClick={() => setProofAction('enable')}>
                 Turn on
               </Button>
@@ -136,6 +144,7 @@ function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
           </div>
         )}
       </dl>
+      {!counts && <p className="pg-note">This site does not count an authenticator app as a second step. Use a passkey instead.</p>}
 
       {enrollment && (
         <EnrollmentPanel
@@ -441,16 +450,7 @@ function ProofDialog<T>({
   );
 }
 
-function passkeysSupported(): boolean {
-  return (
-    typeof navigator !== 'undefined' &&
-    typeof window !== 'undefined' &&
-    Boolean(navigator.credentials) &&
-    typeof window.PublicKeyCredential === 'function'
-  );
-}
-
-function PasskeysCard({ passkeys }: { passkeys: Passkey[] | null }) {
+function PasskeysCard({ passkeys, secondStep }: { passkeys: Passkey[] | null; secondStep: boolean }) {
   const queryClient = useQueryClient();
   const supported = passkeysSupported();
   const [adding, setAdding] = useState(false);
@@ -459,6 +459,7 @@ function PasskeysCard({ passkeys }: { passkeys: Passkey[] | null }) {
   const [removing, setRemoving] = useState<Passkey | null>(null);
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.passkeys() });
+    void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.trustedBrowsers() });
     void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
   };
 
@@ -483,6 +484,9 @@ function PasskeysCard({ passkeys }: { passkeys: Passkey[] | null }) {
       }
     >
       {supported === false && <p className="pg-note">This browser does not support passkeys.</p>}
+      {!secondStep && (
+        <p className="pg-note">On this site a passkey replaces your password but does not count as a second step. Use an authenticator app for that.</p>
+      )}
       {passkeys.length === 0 ? (
         <EmptyState title="No passkeys yet." />
       ) : (
@@ -582,6 +586,88 @@ function PasskeysCard({ passkeys }: { passkeys: Passkey[] | null }) {
           }}
           onClose={() => setRemoving(null)}
         />
+      )}
+    </Card>
+  );
+}
+
+function TrustedBrowsersCard() {
+  const queryClient = useQueryClient();
+  const browsers = useQuery(trustedBrowsersQuery);
+  const remove = useMutation({
+    mutationFn: (id: string | 'all') => (id === 'all' ? removeTrustedBrowsers() : removeTrustedBrowser(id)),
+    onSuccess: (_, id) => {
+      showToast(id === 'all' ? 'No browser is trusted any more.' : 'Trusted browser removed.');
+      return queryClient.invalidateQueries({ queryKey: accountSecurityKeys.trustedBrowsers() });
+    },
+    meta: { errorMessage: 'Could not remove the trusted browser.' },
+  });
+
+  return (
+    <Card
+      title="Trusted browsers"
+      description="These browsers ask only for your password for 30 days. Changing your password or a second step removes them."
+      actions={
+        browsers.data?.length ? (
+          <Button busy={remove.isPending && remove.variables === 'all'} onClick={() => remove.mutate('all')}>
+            Remove all
+          </Button>
+        ) : undefined
+      }
+    >
+      {browsers.isPending ? (
+        <p className="pg-note">Loading…</p>
+      ) : !browsers.data ? (
+        <LoadError what="your trusted browsers" onRetry={() => void browsers.refetch()} />
+      ) : browsers.data.length === 0 ? (
+        <EmptyState title="No trusted browsers." />
+      ) : (
+        <div className="pg-tbl pg-stack">
+          <Table label="Your trusted browsers">
+            <thead>
+              <tr>
+                <th scope="col">Browser</th>
+                <th scope="col">Added</th>
+                <th scope="col">Last used</th>
+                <th scope="col">Trusted until</th>
+                <th scope="col" className="pg-act auth-act">
+                  <span className="ui-sr">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {browsers.data.map((browser) => (
+                <tr key={browser.id}>
+                  <td data-label="Browser">
+                    {browser.device} {browser.current && <Badge tone="ok">This browser</Badge>}
+                  </td>
+                  <td className="pg-mut" data-label="Added">
+                    {formatDate(browser.created_at)}
+                  </td>
+                  <td className="pg-mut" data-label="Last used">
+                    {browser.last_used_at ? formatDate(browser.last_used_at) : 'Not yet'}
+                  </td>
+                  <td className="pg-mut" data-label="Trusted until">
+                    {formatDate(browser.expires_at)}
+                  </td>
+                  <td className="pg-act auth-act">
+                    <div className="pg-row pg-end">
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        aria-label={`Remove ${browser.device}, added ${formatDate(browser.created_at)}`}
+                        busy={remove.isPending && remove.variables === browser.id}
+                        onClick={() => remove.mutate(browser.id)}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
       )}
     </Card>
   );

@@ -62,8 +62,13 @@ func inviteMail(adminURL, to, token, inviter string, role Role, note string, exp
 }
 
 // twoFactorReminderMail names the deadline of someone whose role needs a second
-// step; it is nil for anyone else.
-func twoFactorReminderMail(adminURL, to string, deadline *time.Time, now time.Time) Mail {
+// step; it is nil for anyone else. app tells whether an authenticator app counts
+// as one on this site.
+func twoFactorReminderMail(adminURL, to string, deadline *time.Time, now time.Time, app bool) Mail {
+	step := "Set up an authenticator app"
+	if !app {
+		step = "Add a passkey"
+	}
 	var due string
 	switch {
 	case deadline == nil:
@@ -78,7 +83,7 @@ func twoFactorReminderMail(adminURL, to string, deadline *time.Time, now time.Ti
 		Subject: "Set up two-step verification",
 		Text: fmt.Sprintf("An administrator asks you to set up two-step verification for your account. "+
 			"Your password alone is then no longer enough to sign in as you.\n\n%s"+
-			"Set up an authenticator app on your account security page:\n\n%s/account/security\n", due, adminURL),
+			"%s on your account security page:\n\n%s/account/security\n", due, step, adminURL),
 	}
 }
 
@@ -109,7 +114,7 @@ func Samples(adminURL string, now time.Time) SampleMails {
 		Invite:            inviteMail(adminURL, to, token, "Alex Example", RoleEditor, "Welcome to the team!", now.AddDate(0, 0, defaultInviteDays)),
 		EmailChange:       emailChangeConfirmation(adminURL, newEmail, token),
 		EmailChangeNotice: emailChangeNotice(to, newEmail),
-		TwoFactorReminder: twoFactorReminderMail(adminURL, to, &deadline, now),
+		TwoFactorReminder: twoFactorReminderMail(adminURL, to, &deadline, now, true),
 		TwoFactorReset:    twoFactorResetMail(adminURL, to),
 	}
 }

@@ -6,7 +6,7 @@ The admin app in `admin/` is a React app that signs editors in with the `cms_ses
 
 Opening a signed-in admin page while signed out sends the browser to `/login?redirect=<path>`, where `<path>` is the page's path, query string and hash. Signed out on `/`, the browser goes to plain `/login`.
 
-Every way of signing in returns to that path: a password, a password and a two-step code, and single sign-on with or without a two-step code. When single sign-on still needs a two-step code, the API's callback sends the browser to `/login?sso=two_factor&redirect=<path>`, so the code step returns there too. Choosing **Back** on the code step, or letting it expire, keeps `redirect` on the sign-in page.
+Every way of signing in returns to that path: a password, a password and a two-step code, and single sign-on with or without a two-step code. When single sign-on still needs a second step, the API's callback sends the browser to `/login?sso=two_factor&redirect=<path>`, or to `sso=two_factor_passkey` when the person has to use a passkey, so that step returns there too. Choosing **Back** on the code step, or letting it expire, keeps `redirect` on the sign-in page.
 
 The admin keeps a `redirect` value only when it is a path on the admin's own origin. These values fall back to `/`:
 
@@ -20,7 +20,7 @@ A single sign-on started with a return target on another origin in `OIDC_RETURN_
 
 ## Stay signed in
 
-The sign-in page and the dialog that opens when a session ends have a **Keep me signed in** checkbox. It is off each time the page opens, and applies to a password and to single sign-on, through the two-step code when one is needed. A passkey sign-in through the API can [ask for it too](../reference/api.md).
+The sign-in page and the dialog that opens when a session ends have a **Keep me signed in** checkbox. It is off each time the page opens, and applies to a password and to single sign-on, through the second step when one is needed. After single sign-on, the page that asks for a passkey shows the checkbox again, because the passkey starts a new session.
 
 | | Without activity | At the latest |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ Sill does not ask the single sign-on provider again while a session is open. Whe
 
 ## Require two-step sign-in
 
-Under **Two-step verification** on the **Security** page, an administrator chooses the roles that need a second step to sign in: an authenticator app or a passkey. The server needs [`TWO_FACTOR_ENABLED`](../reference/configuration.md) for this.
+Under **Two-step verification** on the **Security** page, an administrator chooses the roles that need a second step to sign in: an authenticator app or a passkey. The server needs [`TWO_FACTOR_ENABLED`](../reference/configuration.md) for this, and `PASSKEYS_ENABLED` for passkeys.
 
 Below each role, the page shows how many of its active people have a second step, and links to the ones who don't. To see everyone without one, choose **Without a second step** above the list on the **Users** page.
 
@@ -47,14 +47,43 @@ Below each role, the page shows how many of its active people have a second step
 
 **Days to set it up** is a number from 0 to 90. With 0, a person without a second step has to set one up at their next sign-in. With more, they sign in as before until their days are over. A banner on every page of the admin shows them the date and links to **Account security**.
 
-The days count from the later of two times:
+The days count from the latest of these times:
 
 - when their role was first required to have a second step
 - when they got the role, which for a new account is when the account was made
+- when the second step they had [stopped counting](#choose-what-counts-as-a-second-step)
 
 Other changes to these rules don't start the days again. Taking a role off the list and saving, then adding it again, does. More or fewer days move the date for everyone who is still waiting.
 
-When a person's days are over, sign-in asks them to set up an authenticator app before they get in. A session they opened without a second step during those days ends then too, also when you shorten the days while it is open. One they opened before the role was required keeps the times on the **Security** page and loses the longer ones of **Keep me signed in**. API tokens and connected apps keep working.
+When a person's days are over, sign-in asks them to set up an authenticator app before they get in, or a passkey if that is all the site counts. A session they opened without a second step during those days ends then too, also when you shorten the days while it is open. One they opened before the role was required keeps the times on the **Security** page and loses the longer ones of **Keep me signed in**. API tokens and connected apps keep working.
+
+### Choose what counts as a second step
+
+Under **What counts as a second step**, an administrator turns the authenticator app and the passkey on or off. At least one stays on, and both are on until someone changes it.
+
+A person who only has the one you turn off counts as a person without a second step: in the numbers below the roles, in the **Users** filter and at sign-in. If their role needs a second step, they sign in with only their password until the **Days to set it up** are over, counted from when you saved, and then have to set up the other one. If their role doesn't need one, their password alone signs them in from then on. Saving the rules again doesn't start those days again. Their app or passkey stays on their account and counts again if you turn it back on.
+
+- **Authenticator app off:** after the password, sign-in asks for the person's passkey. Recovery codes still work for someone who has them and a passkey.
+- **Passkey off:** a passkey still signs in, but only in place of the password. A person with an authenticator app then enters its code. A person without one has to set it up when their role needs a second step and their days are over.
+
+You can't turn the authenticator app off on a server without passkeys, or while administrators need a second step and no active administrator has a passkey. If the server's passkeys are turned off later, the authenticator app counts again, so that people can still sign in.
+
+### Let people trust a browser
+
+**Let people trust a browser for 30 days** is off until an administrator turns it on. The second step after a password then has a **Don't ask again on this browser for 30 days** checkbox, which is off each time. A person who ticks it signs in on that browser with only their password for the next 30 days. Signing in during that time doesn't make it longer.
+
+The trust belongs to one person in one browser. A browser remembers it for the last person who ticked the box in it. Single sign-on asks for the second step every time, also on a trusted browser. So do changes that ask for a password or a code, such as resetting someone's two-step verification.
+
+Sill asks for the second step again on all of a person's browsers when:
+
+- their password is changed or reset
+- they set up an authenticator app or turn it off, or remove a passkey, or an administrator resets their two-step verification
+- an administrator saves a role for them or deactivates their account
+- they choose **Sign out all other sessions**, which also ends the trust in the browser they use; without another session, use **Remove all** on **Account security**
+
+It does so for everyone when an administrator turns this choice off or turns off a method under **What counts as a second step**, and after a [restore of a backup](backups.md).
+
+**Account security** lists the browsers a person trusts, with the dates they were added and last used and the date the trust ends. **Remove** ends the trust in one browser and **Remove all** in all of them, without signing anyone out. The list isn't shown while the site doesn't allow trusted browsers, or while an administrator is viewing the admin as that person.
 
 ### Remind someone
 
@@ -62,7 +91,7 @@ On the **Users** page, open the menu of a person without a second step and choos
 
 ### Help someone who lost their device
 
-A person who still has a recovery code can sign in with it and set up a new device. If they don't, another administrator can reset their two-step verification:
+A person who still has a recovery code can sign in with it and set up a new device. Only setting up an authenticator app gives recovery codes, so someone with only a passkey has none. If they don't, another administrator can reset their two-step verification:
 
 1. Make sure the request really comes from that person. After the reset, their password alone opens the account, unless their role needs a second step and their days are over.
 2. On the **Users** page, open their menu and choose **Reset two-step verification…**
@@ -140,7 +169,7 @@ Only the current browser session changes. The user is not signed out, and their 
 
 Every admin screen shows a banner reading `Viewing as <name> (<reason>).` with an **Exit** button. **Exit** returns the session to your own account without signing in again. The session also returns to your account after 30 minutes, or when the user is deactivated, deleted or made an administrator. Signing out ends both the view and your own session. The view also ends when your own session expires.
 
-While viewing as someone, you cannot change their password, two-step verification, passkeys, API tokens, email, profile, sessions, preferences, notifications, saved views or entries list columns, approve access for a connected app, or start viewing as someone else. The API answers those requests with 403.
+While viewing as someone, you cannot change their password, two-step verification, passkeys, trusted browsers, API tokens, email, profile, sessions, preferences, notifications, saved views or entries list columns, approve access for a connected app, or start viewing as someone else. The API answers those requests with 403.
 
 ### Read the View as log
 

@@ -196,20 +196,25 @@ export type TwoFactorChallenge = components['schemas']['TwoFactorChallenge'];
 export type TwoFactorEnrollment = components['schemas']['TwoFactorEnrollment'];
 export type LoginResult = { user: User } | { challenge: TwoFactorChallenge };
 
-// A 202 means the password was right but the account needs a second step; the
-// cookie it sets is a pending session that only the two-step endpoints accept.
+// A 202 means the password or passkey was right but the account needs a second
+// step; the cookie it sets is a pending session that only the two-step endpoints
+// accept.
+export function loginResult(data: User | TwoFactorChallenge): LoginResult {
+  return 'two_factor_required' in data ? { challenge: data } : { user: data };
+}
+
 export async function login(email: string, password: string, keepSignedIn: boolean): Promise<LoginResult> {
   const { data } = await api<{ data: User | TwoFactorChallenge }>('/session', {
     method: 'POST',
     body: JSON.stringify({ email, password, keep_signed_in: keepSignedIn }),
   });
-  return 'two_factor_required' in data ? { challenge: data } : { user: data };
+  return loginResult(data);
 }
 
-export function completeTwoFactorLogin(code: string, recovery: boolean) {
+export function completeTwoFactorLogin(code: string, recovery: boolean, trustBrowser: boolean) {
   return api<{ data: User }>('/session/two-factor', {
     method: 'POST',
-    body: JSON.stringify(recovery ? { recovery_code: code } : { code }),
+    body: JSON.stringify({ ...(recovery ? { recovery_code: code } : { code }), trust_browser: trustBrowser }),
   }).then((r) => r.data);
 }
 

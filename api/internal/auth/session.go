@@ -78,6 +78,13 @@ type LoginMetadata struct {
 	// session policy does not allow them. Only starting a session reads it; a
 	// two-step sign-in keeps what its first step asked for.
 	KeepSignedIn bool
+	// TrustedBrowser is the token of TrustedBrowserCookieName. Only a password
+	// sign-in reads it, once the password was right.
+	TrustedBrowser string
+	// TrustBrowser asks to skip the second step on this browser from now on. Only
+	// the step that gives a second one reads it, and it is ignored while the site
+	// does not allow it.
+	TrustBrowser bool
 	// keepOffs is the policy's switch-off count when a single sign-on stored
 	// the choice. A later switch-off cancels it.
 	keepOffs *int64
@@ -94,6 +101,15 @@ type LoginResult struct {
 	User         User
 	ExpiresAt    time.Time
 	SecondFactor string
+	// SecondFactorMethod is the method to verify or to set up, SecondStepApp or
+	// SecondStepPasskey, and empty when SecondFactor is.
+	SecondFactorMethod string
+	// CanTrustBrowser is true when a verification may ask for TrustBrowser.
+	CanTrustBrowser bool
+	// TrustedBrowserToken is set when the sign-in made this browser a trusted one,
+	// until TrustedBrowserExpires. Only the cookie holds it.
+	TrustedBrowserToken   string
+	TrustedBrowserExpires time.Time
 }
 
 // SessionInfo is the safe API view of a session.
@@ -230,90 +246,136 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 		return LoginResult{}, err
 	}
 	tokenHash := HashToken(plaintext)
-	type outcome struct {
-		expiresAt time.Time
-		state     string
-	}
-	out, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (outcome, error) {
+	res, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (LoginResult, error) {
 		if upgradedHash != "" {
 			// A concurrent reset may already have replaced the legacy hash; the
 			// predicate keeps this login from overwriting the newer one.
 			tag, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = now()
 				WHERE id = $1 AND password_hash = $3`, u.ID, upgradedHash, *hash)
 			if err != nil {
-				return outcome{}, err
+				return LoginResult{}, err
 			}
 			if tag.RowsAffected() == 0 {
-				return outcome{}, errPasswordHashChanged
+				return LoginResult{}, errPasswordHashChanged
 			}
 		}
-		state, secondFactor, secondStepBy, err := s.secondFactorState(ctx, tx, u.ID)
+		step, err := s.secondFactorState(ctx, tx, u.ID, "password")
 		if err != nil {
-			return outcome{}, err
+			return LoginResult{}, err
 		}
-		meta.secondStepBy = secondStepBy
+		method := "password"
+		if step.needs == SecondFactorVerification {
+			trusted, err := useTrustedBrowser(ctx, tx, u.ID, meta.TrustedBrowser)
+			if err != nil {
+				return LoginResult{}, err
+			}
+			if trusted {
+				method, step = "trusted_browser", secondStep{state: "verified"}
+			}
+		}
+		meta.secondStepBy = step.by
 		proof := signInProof{passwordHash: *hash}
 		if upgradedHash != "" {
 			proof.passwordHash = upgradedHash
 		}
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, proof, tokenHash, "password", meta, state)
+		expiresAt, err := insertLoginSession(ctx, tx, u.ID, proof, tokenHash, method, meta, step.state)
 		if err != nil {
-			return outcome{}, err
+			return LoginResult{}, err
 		}
-		if state == "verified" {
-			if err := s.recordLoginTx(ctx, tx, &u.ID, email, true, "password", meta); err != nil {
-				return outcome{}, err
+		if step.state == "verified" {
+			if err := s.recordLoginTx(ctx, tx, &u.ID, email, true, method, meta); err != nil {
+				return LoginResult{}, err
 			}
 		}
-		return outcome{expiresAt: expiresAt, state: secondFactor}, nil
+		return step.result(plaintext, u, expiresAt), nil
 	})
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return LoginResult{SessionToken: plaintext, User: u, ExpiresAt: out.expiresAt, SecondFactor: out.state}, nil
+	return res, nil
 }
 
-// secondFactorState returns the session state a sign-in for the user starts in
-// and the second factor it still needs: verification when they have two-step
-// verification on, enrollment when their role requires it and their time to set
-// it up is over, or neither. While that time runs, by is its end, and the session
-// must not outlive it: the site's own limits can be longer.
-func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (state, secondFactor string, by *time.Time, err error) {
+// secondStep is what a sign-in still needs after its first step.
+type secondStep struct {
+	// state is the session's second_factor_state.
+	state string
+	// needs is SecondFactorVerification, SecondFactorEnrollment or empty, and
+	// method is what to verify or set up, SecondStepApp or SecondStepPasskey.
+	needs, method string
+	canTrust      bool
+	// by, when set, is the end of the time to set up a second step. The session
+	// must not outlive it: the site's own limits can be longer.
+	by *time.Time
+}
+
+func (step secondStep) result(token string, u User, expiresAt time.Time) LoginResult {
+	return LoginResult{SessionToken: token, User: u, ExpiresAt: expiresAt,
+		SecondFactor: step.needs, SecondFactorMethod: step.method, CanTrustBrowser: step.canTrust}
+}
+
+// secondFactorState returns what a sign-in for the user whose first step was
+// first, a session method, still needs. A passkey is both steps while passkeys
+// count and otherwise as good as a password. Someone with a second step that
+// counts verifies it when they turned two-step verification on with an
+// authenticator app, which also gave them recovery codes, or once their role
+// requires it. A passkey alone is no wish to be asked after a password. Someone
+// without one sets it up when their role requires it and their time to do so is
+// over.
+func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, userID uuid.UUID, first string) (secondStep, error) {
 	if s.totpCipher == nil {
-		return "verified", "", nil, nil
+		return secondStep{state: "verified"}, nil
 	}
 	// The share lock waits for a role change in flight, whose role and time the
 	// next statement then reads. It is the first lock insertLoginSession takes.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
-		return "", "", nil, err
+		return secondStep{}, err
 	}
 	// The role may have changed after this transaction, and so now(), began.
-	var totpEnabled, due bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled), d.at, COALESCE(d.at <= clock_timestamp(), false)
+	var appOn, has, app, passkey, due, canTrust bool
+	var by *time.Time
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled), `+hasSecondStep("$2")+`,
+			`+appCounts("$2")+`, tp.passkey_off_since IS NULL, COALESCE(tp.allow_trusted_browsers, false),
+			d.at, COALESCE(d.at <= clock_timestamp(), false)
 		FROM users u LEFT JOIN two_factor_policy tp ON tp.id
 		CROSS JOIN LATERAL (SELECT `+twoFactorDeadline+` AS at) d
-		WHERE u.id = $1`, userID).Scan(&totpEnabled, &by, &due)
+		WHERE u.id = $1`, userID, s.passkeyRP()).Scan(&appOn, &has, &app, &passkey, &canTrust, &by, &due)
+	verify, setUp := SecondStepPasskey, SecondStepPasskey
+	if app && appOn {
+		verify = SecondStepApp
+	}
+	if app {
+		setUp = SecondStepApp
+	}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return "", "", nil, ErrInvalidCredentials
+		return secondStep{}, ErrInvalidCredentials
 	case err != nil:
-		return "", "", nil, err
-	case totpEnabled:
-		return "pending_verification", SecondFactorVerification, nil, nil
+		return secondStep{}, err
+	case first == "passkey" && passkey:
+		return secondStep{state: "verified"}, nil
+	case has && (appOn || due):
+		return secondStep{state: "pending_verification", needs: SecondFactorVerification, method: verify, canTrust: canTrust}, nil
 	case due:
-		return "pending_enrollment", SecondFactorEnrollment, nil, nil
+		return secondStep{state: "pending_enrollment", needs: SecondFactorEnrollment, method: setUp}, nil
 	}
-	return "verified", "", by, nil
+	return secondStep{state: "verified", by: by}, nil
 }
+
+// usedSecondStep matches a session s whose sign-in used a second step that counts
+// under two_factor_policy tp. A recovery code used after the authenticator app
+// stopped counting went with a passkey.
+const usedSecondStep = `(CASE WHEN s.method = 'passkey' THEN tp.passkey_off_since IS NULL
+		WHEN s.method IN ('totp', 'recovery_code', 'trusted_browser') THEN COALESCE(s.created_at >= tp.app_off_since, true)
+		ELSE false END)`
 
 // keptSession matches a session s that gets the KeepSignedIn limits under
 // session_policy p. It falls back to the site policy as soon as p stops allowing
-// them. So does one that used no second factor once the user's role requires
-// two-step verification and their time to set it up is over: a session kept from
-// before does not put it off for months.
-const keptSession = `(s.keep_signed_in AND p.allow_keep_signed_in AND (s.method IN ('totp', 'recovery_code', 'passkey') OR NOT EXISTS (
+// them. So does one that used no second step that counts, once the user's role
+// requires two-step verification and their time to set it up is over: a session
+// kept from before does not put it off for months.
+const keptSession = `(s.keep_signed_in AND p.allow_keep_signed_in AND NOT EXISTS (
 		SELECT 1 FROM two_factor_policy tp CROSS JOIN users u
-		WHERE tp.id AND u.id = s.user_id AND ` + twoFactorDeadline + ` <= now())))`
+		WHERE tp.id AND u.id = s.user_id AND NOT ` + usedSecondStep + ` AND ` + twoFactorDeadline + ` <= now()))`
 
 // sessionIdle and sessionAbsolute are the limits of session s under
 // session_policy p, as SQL intervals.
@@ -335,9 +397,11 @@ var expiredSessionWhere = `(s.expires_at <= now()
 
 // secondStepEnd is when a session s that used no second step ends under the rule
 // in force: expires_at holds the deadline of its sign-in, and fewer days bring it
-// forward. It is null for a session from before the role was required.
+// forward. It is null for a session from before the role was required, and for
+// one that a passkey signed in while passkeys counted.
 const secondStepEnd = `(SELECT ` + twoFactorDeadline + ` FROM two_factor_policy tp CROSS JOIN users u
-			WHERE tp.id AND u.id = s.user_id AND s.second_factor_state = 'verified' AND s.method IN ('password', 'oidc')
+			WHERE tp.id AND u.id = s.user_id AND s.second_factor_state = 'verified'
+				AND (s.method IN ('password', 'oidc') OR s.method = 'passkey' AND s.created_at >= tp.passkey_off_since)
 				AND s.created_at >= (tp.required_since ->> u.role)::timestamptz)`
 
 // expiredSession matches a session s that has ended. While two-step sign-in is
@@ -378,12 +442,13 @@ type signInProof struct {
 
 // insertLoginSession must run before a sign-in's transaction takes any other
 // lock, apart from one on the same user row (a password hash upgrade,
-// secondFactorState, or single sign-on finding or linking the account). It takes
-// a share lock on the user's row, which waits out a password change, reset or
-// deactivation in flight (see revokeSignIns and DeactivateUser). A later statement then checks, against
-// what that change committed, that the user is still active and that proof
-// still holds, so a sign-in verified with the old password or a revoked
-// passkey cannot leave a session behind the change's deletes.
+// secondFactorState, or single sign-on finding or linking the account) and those
+// of useTrustedBrowser. It takes a share lock on the user's row, which waits out
+// a password change, reset or deactivation in flight (see revokeSignIns and
+// DeactivateUser). A later statement then checks, against what that change
+// committed, that the user is still active and that proof still holds, so a
+// sign-in verified with the old password or a revoked passkey cannot leave a
+// session behind the change's deletes.
 func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof signInProof, tokenHash [32]byte, method string, meta LoginMetadata, state string) (time.Time, error) {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
 		return time.Time{}, err
@@ -461,8 +526,14 @@ func (s *Store) recordLoginTx(ctx context.Context, tx pgx.Tx, userID *uuid.UUID,
 func (s *Store) activeSession() string {
 	return `
 		NOT ` + s.expiredSession() + `
-		AND NOT EXISTS (SELECT 1 FROM restore_drills r
-			WHERE r.pre_restore_backup IS NOT NULL AND (r.fenced OR r.started_at >= s.created_at))`
+		AND ` + notRestored("s.created_at")
+}
+
+// notRestored matches a row created at createdAt that no restore from the admin
+// can have brought in, as activeSession explains.
+func notRestored(createdAt string) string {
+	return `NOT EXISTS (SELECT 1 FROM restore_drills r
+			WHERE r.pre_restore_backup IS NOT NULL AND (r.fenced OR r.started_at >= ` + createdAt + `))`
 }
 
 const sessionUserCols = `s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at,
@@ -729,10 +800,20 @@ func (s *Store) RevokeSession(ctx context.Context, userID, sessionID uuid.UUID) 
 	return nil
 }
 
-// RevokeOtherSessions deletes every session of the user except currentID.
+// RevokeOtherSessions deletes every session of the user except currentID, and
+// ends the trust of all their browsers, also of the one behind currentID.
 func (s *Store) RevokeOtherSessions(ctx context.Context, userID, currentID uuid.UUID) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1 AND id <> $2`, userID, currentID)
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The lock waits out a sign-in in flight (see insertLoginSession), so its
+		// session is there to delete.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1 AND id <> $2`, userID, currentID); err != nil {
+			return err
+		}
+		return endTrust(ctx, tx, userID)
+	})
 }
 
 // DeviceLabel summarizes a user agent for a session list without storing a second parsed value.

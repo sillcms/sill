@@ -41,8 +41,8 @@ type rowQuerier interface {
 // passkeys, linked single sign-on identities, outstanding reset links and a
 // pending email change, whose link would move the account to another address. A
 // password change or reset runs it so someone who knew the old password keeps no
-// way back in. With the identity gone no provider manages the user's email, so
-// they may change it themselves.
+// way back in. It ends the trust of the user's browsers too. With the identity
+// gone no provider manages the user's email, so they may change it themselves.
 //
 // It locks the user's row first. Every path that issues one of these
 // credentials takes a share lock on that row (holdSignIns), so issuance and
@@ -66,6 +66,9 @@ func revokeSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
+	}
+	if err := endTrust(ctx, tx, userID); err != nil {
+		return err
 	}
 	_, err := tx.Exec(ctx, `UPDATE users SET email_managed_by = NULL WHERE id = $1 AND email_managed_by IS NOT NULL`, userID)
 	return err

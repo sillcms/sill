@@ -226,10 +226,16 @@ const (
 	passkeyCeremonyLogin    = "login"
 )
 
-// BeginPasskeyRegistration starts a passkey registration bound to the user and browser session.
+// BeginPasskeyRegistration starts a passkey registration bound to the user and
+// browser session. For the session of a sign-in that has to set up a second step
+// it returns ErrInvalidToken or ErrSecondStepNotCounted as
+// FinishPasskeyRegistration does.
 func (s *Store) BeginPasskeyRegistration(ctx context.Context, userID, sessionID uuid.UUID) (*protocol.CredentialCreation, error) {
 	svc, err := s.passkeyService()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkPasskeySetUp(ctx, s.pool, userID, sessionID); err != nil {
 		return nil, err
 	}
 	creds, err := s.passkeyCredentials(ctx, userID)
@@ -265,7 +271,33 @@ func (s *Store) BeginPasskeyRegistration(ctx context.Context, userID, sessionID 
 	return creation, nil
 }
 
-// FinishPasskeyRegistration verifies and stores a passkey attestation.
+// checkPasskeySetUp lets a verified session add a passkey. One that is pending
+// proved only a password, so it may add the first second step that counts and
+// nothing else.
+func (s *Store) checkPasskeySetUp(ctx context.Context, q rowQuerier, userID, sessionID uuid.UUID) error {
+	var state string
+	var counts, has bool
+	err := q.QueryRow(ctx, `SELECT s.second_factor_state, tp.passkey_off_since IS NULL, `+hasSecondStep("$3")+`
+		FROM admin_sessions s JOIN users u ON u.id = s.user_id LEFT JOIN two_factor_policy tp ON tp.id
+		WHERE s.id = $1 AND s.user_id = $2`, sessionID, userID, s.passkeyRP()).Scan(&state, &counts, &has)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrInvalidToken
+	case err != nil:
+		return err
+	case state == "verified":
+		return nil
+	case state != "pending_enrollment" || has:
+		return ErrInvalidToken
+	case !counts:
+		return ErrSecondStepNotCounted
+	}
+	return nil
+}
+
+// FinishPasskeyRegistration verifies and stores a passkey attestation. It returns
+// ErrInvalidToken when the session ended or, while its sign-in still needs a
+// second step, when the user has one already.
 func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID uuid.UUID, name string, body []byte) (*Passkey, error) {
 	svc, err := s.passkeyService()
 	if err != nil {
@@ -308,6 +340,9 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := holdSignIns(ctx, tx, userID, Credential{SessionID: sessionID}); err != nil {
+			return err
+		}
+		if err := s.checkPasskeySetUp(ctx, tx, userID, sessionID); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key,
@@ -561,10 +596,11 @@ func (s *Store) DeletePasskey(ctx context.Context, userID, passkeyID, keepSessio
 	return nil
 }
 
-// CompletePasskeyLogin creates the same verified browser session a password
-// sign-in uses; a user-verified passkey is itself the second factor. It returns
-// ErrInvalidCredentials when passkeyID was deleted since FinishPasskeyLogin, for
-// example by a password reset.
+// CompletePasskeyLogin creates the same browser session a password sign-in uses.
+// A user-verified passkey is itself the second factor, so nothing is missing
+// while passkeys count as one, and then it trusts the browser when meta asks for
+// it. It returns ErrInvalidCredentials when passkeyID was deleted since
+// FinishPasskeyLogin, for example by a password reset.
 func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid.UUID, meta LoginMetadata) (LoginResult, error) {
 	meta = cleanLoginMetadata(meta)
 	u, err := scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, userID))
@@ -576,18 +612,33 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 		return LoginResult{}, err
 	}
 	tokenHash := HashToken(plaintext)
-	expiresAt, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (time.Time, error) {
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, "passkey", meta, "verified")
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (LoginResult, error) {
+		step, err := s.secondFactorState(ctx, tx, u.ID, "passkey")
 		if err != nil {
-			return time.Time{}, err
+			return LoginResult{}, err
+		}
+		meta.secondStepBy = step.by
+		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, "passkey", meta, step.state)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		res := step.result(plaintext, u, expiresAt)
+		if step.state != "verified" {
+			return res, nil
 		}
 		if err := s.recordLoginTx(ctx, tx, &u.ID, u.Email, true, "passkey", meta); err != nil {
-			return time.Time{}, err
+			return LoginResult{}, err
 		}
-		return expiresAt, nil
+		if meta.TrustBrowser {
+			// The rules may have changed until insertLoginSession locked them.
+			var counts bool
+			err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM two_factor_policy WHERE passkey_off_since IS NOT NULL)`).Scan(&counts)
+			if err != nil || !counts {
+				return res, err
+			}
+			err = trustBrowser(ctx, tx, u.ID, meta, &res)
+			return res, err
+		}
+		return res, nil
 	})
-	if err != nil {
-		return LoginResult{}, err
-	}
-	return LoginResult{SessionToken: plaintext, User: u, ExpiresAt: expiresAt}, nil
 }

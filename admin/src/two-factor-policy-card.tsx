@@ -5,7 +5,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { sessionQuery } from './api';
 import { applyServerErrors } from './form-errors';
-import { saveTwoFactorPolicy, type TwoFactorPolicy, twoFactorPolicyQuery } from './security-policies';
+import { type SecondStepMethod, saveTwoFactorPolicy, type TwoFactorPolicy, twoFactorPolicyQuery } from './security-policies';
 import { showToast } from './toast';
 import { Button } from './ui/Button';
 import { Switch } from './ui/Choice';
@@ -17,17 +17,32 @@ import './screens.css';
 const MAX_GRACE_DAYS = 90;
 const DAYS_ERROR = `Enter a whole number from 0 to ${MAX_GRACE_DAYS}.`;
 
+const METHODS = [
+  { method: 'totp', label: 'Authenticator app' },
+  { method: 'passkey', label: 'Passkey' },
+] as const satisfies { method: SecondStepMethod; label: string }[];
+const METHOD_NAMES = METHODS.map(({ method }) => method);
+
 const PolicySchema = z.object({
   required_roles: z.array(z.enum(['administrator', 'editor', 'author', 'contributor'])),
   grace_days: z.number(DAYS_ERROR).int(DAYS_ERROR).min(0, DAYS_ERROR).max(MAX_GRACE_DAYS, DAYS_ERROR),
+  allowed_methods: z.array(z.enum(METHOD_NAMES)).min(1),
+  allow_trusted_browsers: z.boolean(),
 });
 type PolicyForm = z.infer<typeof PolicySchema>;
 
-// One order for the roles, so that switching one off and on again is no change.
+// One order for the roles and the methods, so that switching one off and on
+// again is no change.
 const inOrder = (roles: readonly Role[]) => ROLE_NAMES.filter((role) => roles.includes(role));
+const methodsInOrder = (methods: readonly SecondStepMethod[]) => METHOD_NAMES.filter((method) => methods.includes(method));
 
 function formValues(policy: TwoFactorPolicy): PolicyForm {
-  return { required_roles: inOrder(policy.required_roles ?? []), grace_days: policy.grace_days };
+  return {
+    required_roles: inOrder(policy.required_roles ?? []),
+    grace_days: policy.grace_days,
+    allowed_methods: methodsInOrder(policy.allowed_methods ?? METHOD_NAMES),
+    allow_trusted_browsers: policy.allow_trusted_browsers ?? false,
+  };
 }
 
 export function TwoFactorPolicyCard({ policy, unavailable }: { policy: TwoFactorPolicy; unavailable: boolean }) {
@@ -70,11 +85,11 @@ export function TwoFactorPolicyCard({ policy, unavailable }: { policy: TwoFactor
         description={
           unavailable
             ? 'Two-step verification is not enabled on this server, so these rules cannot be saved.'
-            : 'Roles that need a second step to sign in: an authenticator app or a passkey. The counts are of active people.'
+            : 'Roles that need a second step to sign in. The counts are of active people.'
         }
         footer={
           <>
-            <Button busy={save.isPending} disabled={!isDirty} onClick={() => reset()}>Discard</Button>
+            <Button busy={save.isPending} disabled={!isDirty} onClick={() => reset(undefined, { keepDirtyValues: false })}>Discard</Button>
             <Button type="submit" variant="primary" busy={save.isPending} disabled={!isDirty || unavailable}>
               {save.isPending ? 'Saving…' : 'Save'}
             </Button>
@@ -111,6 +126,47 @@ export function TwoFactorPolicyCard({ policy, unavailable }: { policy: TwoFactor
             <Input type="number" min={0} max={MAX_GRACE_DAYS} {...register('grace_days', { valueAsNumber: true })} />
           </span>
         </Field>
+        <Controller
+          control={control}
+          name="allowed_methods"
+          render={({ field }) => (
+            <div className="ui-field" role="group" aria-labelledby="second-steps" aria-describedby="second-steps-note">
+              <span id="second-steps" className="ui-label">What counts as a second step</span>
+              {METHODS.map(({ method, label }) => {
+                const on = field.value.includes(method);
+                return (
+                  <Switch
+                    key={method}
+                    checked={on}
+                    disabled={unavailable || (on && field.value.length === 1)}
+                    onCheckedChange={(next) => field.onChange(next ? methodsInOrder([...field.value, method]) : field.value.filter((m) => m !== method))}
+                  >
+                    {label}
+                  </Switch>
+                );
+              })}
+              <p id="second-steps-note" className="pg-note">
+                At least one stays on. People who only have the one you turn off count as people without a second step. If
+                their role needs one, they get the days above to set up the other.
+              </p>
+            </div>
+          )}
+        />
+        <Controller
+          control={control}
+          name="allow_trusted_browsers"
+          render={({ field }) => (
+            <div className="ui-field">
+              <Switch checked={field.value} disabled={unavailable} onCheckedChange={field.onChange}>
+                Let people trust a browser for 30 days
+              </Switch>
+              <p className="pg-note">
+                Someone who chooses it at the second step enters only their password on that browser until the 30 days are
+                over. Turning this off ends the trust of every browser.
+              </p>
+            </div>
+          )}
+        />
         <FormAlert errors={errors} />
       </Card>
     </form>

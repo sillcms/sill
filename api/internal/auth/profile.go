@@ -41,7 +41,7 @@ type Profile struct {
 	PasswordAgeDays *int `json:"password_age_days"`
 	// TwoFactorDeadline is when sign-in will start to ask this user to set up
 	// two-step verification. It is set only while that time is still to come and
-	// they have no second step. A scoped token never gets it.
+	// they have no second step that counts. A scoped token never gets it.
 	TwoFactorDeadline *time.Time `json:"two_factor_deadline,omitempty"`
 	// SessionExpiresAt is set only on GET /session for a cookie session.
 	SessionExpiresAt *time.Time `json:"session_expires_at,omitempty"`
@@ -85,11 +85,11 @@ func (s *Store) Profile(ctx context.Context, userID uuid.UUID) (Profile, error) 
 			u.display_name, u.time_zone, u.theme, u.avatar_media_id, m.storage_key, u.email_managed_by, NOT u.can_publish,
 			CASE WHEN u.password_hash IS NULL THEN NULL ELSE u.password_changed_at END,
 			COALESCE((SELECT change_every_days FROM password_policy WHERE id = true), 0), now(),
-			CASE WHEN d.at > now() AND NOT `+hasSecondStep+` THEN d.at END
+			CASE WHEN d.at > now() AND NOT `+hasSecondStep("$2")+` THEN d.at END
 		FROM users u LEFT JOIN media m ON m.id = u.avatar_media_id
 		LEFT JOIN two_factor_policy tp ON tp.id
 		CROSS JOIN LATERAL (SELECT `+twoFactorDeadline+` AS at) d
-		WHERE u.id = $1`, userID).Scan(&p.ID, &p.Email, &p.Name, &role, &p.CreatedAt, &p.UpdatedAt,
+		WHERE u.id = $1`, userID, s.passkeyRP()).Scan(&p.ID, &p.Email, &p.Name, &role, &p.CreatedAt, &p.UpdatedAt,
 		&p.DisplayName, &p.TimeZone, &p.Theme, &p.AvatarMediaID, &storageKey, &p.EmailManagedBy, &p.PublishingWithdrawn,
 		&passwordChangedAt, &changeEveryDays, &now, &p.TwoFactorDeadline)
 	if errors.Is(err, pgx.ErrNoRows) {

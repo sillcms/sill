@@ -2,8 +2,6 @@ package settings
 
 import (
 	"context"
-
-	"github.com/google/uuid"
 )
 
 // Setup is the first-run checklist one user sees on Home.
@@ -21,22 +19,20 @@ type SetupItem struct {
 	Link *string `json:"link"`
 }
 
-// Setup reads the checklist for user. Every item is site-wide except
-// two_step, which is about user alone. languages counts as done once the
+// Setup reads the checklist for a user. Every item is site-wide except two_step,
+// which is done when the user has a second step. languages counts as done once the
 // checklist is dismissed, since a one-language site has nothing to add.
-func (s *Store) Setup(ctx context.Context, user uuid.UUID) (Setup, error) {
-	var siteAddress, languages, twoStep, invite, analytics, firstPost, dismissed bool
+func (s *Store) Setup(ctx context.Context, twoStep bool) (Setup, error) {
+	var siteAddress, languages, invite, analytics, firstPost, dismissed bool
 	err := s.pool.QueryRow(ctx, `SELECT
 			COALESCE((SELECT site_url <> '' FROM site_settings), false),
 			EXISTS (SELECT 1 FROM languages WHERE is_default) AND (SELECT count(*) FROM languages WHERE active) > 1,
-			EXISTS (SELECT 1 FROM user_totp WHERE user_id = $1 AND enabled)
-				OR EXISTS (SELECT 1 FROM passkey_credentials WHERE user_id = $1),
 			(SELECT count(*) FROM users WHERE deactivated_at IS NULL) > 1
 				OR EXISTS (SELECT 1 FROM user_invites WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now()),
 			EXISTS (SELECT 1 FROM integrations WHERE provider = 'analytics' AND status = 'connected'),
 			EXISTS (SELECT 1 FROM entries WHERE type = 'post' AND status = 'published'),
-			COALESCE((SELECT setup_dismissed_at IS NOT NULL FROM site_settings), false)`, user).
-		Scan(&siteAddress, &languages, &twoStep, &invite, &analytics, &firstPost, &dismissed)
+			COALESCE((SELECT setup_dismissed_at IS NOT NULL FROM site_settings), false)`).
+		Scan(&siteAddress, &languages, &invite, &analytics, &firstPost, &dismissed)
 	if err != nil {
 		return Setup{}, err
 	}

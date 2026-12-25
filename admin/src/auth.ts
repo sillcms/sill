@@ -51,7 +51,7 @@ export function finishSignIn(
 
 // Lengths copy the two-step request body in api/openapi/admin.json.
 export const CodeSchema = z
-  .object({ code: z.string().trim(), recovery: z.boolean() })
+  .object({ code: z.string().trim(), recovery: z.boolean(), trustBrowser: z.boolean() })
   .superRefine(({ code, recovery }, ctx) => {
     if (recovery && code.length !== 12) {
       ctx.addIssue({ code: 'custom', path: ['code'], message: 'Enter a 12-character recovery code.' });
@@ -78,7 +78,7 @@ export function setupKey(uri: string): string {
 // finished mutation's variables and data for five minutes after unmount. The
 // password travels as a variable, not in a closure the options would keep.
 export const verifyMutation = mutationOptions({
-  mutationFn: (values: CodeForm) => completeTwoFactorLogin(values.code, values.recovery),
+  mutationFn: (values: CodeForm) => completeTwoFactorLogin(values.code, values.recovery, values.trustBrowser),
   gcTime: 0,
   meta: { errorToast: false },
 });
@@ -89,10 +89,15 @@ export const enrollMutation = mutationOptions({
   meta: { errorToast: false },
 });
 
-// The two-step endpoints answer 401 both for a wrong code or password and for a
-// pending sign-in that expired or is missing; the problem's code is
+// The two-step endpoints answer 401 both for a wrong code, password or passkey
+// and for a pending sign-in that expired or is missing; the problem's code is
 // "unauthorized" for all of them, so only the detail tells them apart.
-const wrongInputDetails = new Set(['invalid two-step verification code', 'invalid password']);
+const wrongInputDetails = new Set([
+  'invalid two-step verification code',
+  'invalid password',
+  'passkey verification failed',
+  'passkey challenge invalid, used or expired',
+]);
 
 export function signInExpired(err: unknown): boolean {
   return err instanceof ApiError && err.status === 401 && !wrongInputDetails.has(String(err.problem.detail));

@@ -19,6 +19,8 @@ afterEach(() => {
 const policy: TwoFactorPolicy = {
   required_roles: ['author', 'administrator'],
   grace_days: 0,
+  allowed_methods: ['totp', 'passkey'],
+  allow_trusted_browsers: false,
   people: [
     { role: 'administrator', with_second_step: 1, without_second_step: 0 },
     { role: 'editor', with_second_step: 2, without_second_step: 3 },
@@ -85,7 +87,7 @@ test('the two-step card says who is missing and saves the days with the roles', 
   const toggle = (role: string) =>
     act(async () => [...host.querySelectorAll('label')].find((l) => l.textContent === role)?.querySelector('input')?.click());
   try {
-    expect([...host.querySelectorAll('.pg-note')].map((p) => p.textContent)).toEqual([
+    expect([...host.querySelectorAll('.pg-note')].slice(0, 4).map((p) => p.textContent)).toEqual([
       '1 of 1 person has a second step.',
       '2 of 5 people have a second step. Show editors without one',
       '0 of 1 person has a second step. Show authors without one',
@@ -117,9 +119,61 @@ test('the two-step card says who is missing and saves the days with the roles', 
     await act(async () => saving?.click());
     answer.resolve();
     await settle(() => button('Save')?.disabled === true, 'the card to be clean');
-    expect(sent).toEqual([{ required_roles: ['administrator', 'editor', 'author'], grace_days: 14 }]);
+    expect(sent).toEqual([
+      { required_roles: ['administrator', 'editor', 'author'], grace_days: 14, allowed_methods: ['totp', 'passkey'], allow_trusted_browsers: false },
+    ]);
   } finally {
     answer.resolve();
+    await unmount();
+    client.clear();
+  }
+});
+
+test('the two-step card keeps one method on and saves which count and whether browsers can be trusted', async () => {
+  const sent: unknown[] = [];
+  globalThis.fetch = Object.assign(
+    async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const input = JSON.parse(String(init?.body));
+      sent.push(input);
+      if (sent.length === 1) {
+        const message = "add a passkey to an administrator's account first, or no administrator could sign in";
+        return Response.json({ detail: message, errors: [{ field: 'allowed_methods', message }] }, { status: 422 });
+      }
+      return Response.json({ data: { ...policy, ...input } });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const client = new QueryClient();
+  const { host, unmount } = await mount(() => <TwoFactorPolicyCard policy={policy} unavailable={false} />, client);
+  const save = () => act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Save')?.click());
+  const label = (text: string) => [...host.querySelectorAll('label')].find((l) => l.textContent === text);
+  const toggle = (text: string) => act(async () => label(text)?.querySelector('input')?.click());
+  const toggleState = (text: string) => {
+    const el = label(text)?.querySelector('[role="switch"]');
+    return [el?.getAttribute('aria-checked'), el?.getAttribute('aria-disabled') ?? 'false'];
+  };
+  try {
+    expect(toggleState('Let people trust a browser for 30 days')).toEqual(['false', 'false']);
+    await toggle('Authenticator app');
+    expect(toggleState('Authenticator app')).toEqual(['false', 'false']);
+    expect(toggleState('Passkey')).toEqual(['true', 'true']);
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Discard')?.click());
+    expect(toggleState('Authenticator app')).toEqual(['true', 'false']);
+    await toggle('Authenticator app');
+
+    await save();
+    await settle(() => host.querySelector('[role="alert"]')?.textContent?.includes("administrator's account first") ?? false, 'the refusal');
+    await toggle('Authenticator app');
+    await toggle('Passkey');
+    await toggle('Let people trust a browser for 30 days');
+    await save();
+    await settle(() => sent.length === 2, 'the save');
+    const kept = { required_roles: ['administrator', 'author'], grace_days: 0 };
+    expect(sent).toEqual([
+      { ...kept, allowed_methods: ['passkey'], allow_trusted_browsers: false },
+      { ...kept, allowed_methods: ['totp'], allow_trusted_browsers: true },
+    ]);
+  } finally {
     await unmount();
     client.clear();
   }

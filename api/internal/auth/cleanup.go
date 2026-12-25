@@ -39,6 +39,9 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) err
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p WHERE `+expiredSessionWhere); err != nil {
 			return err
 		}
+		if err := deleteTrustedBrowsers(ctx, tx, `expires_at <= now()`); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM login_history WHERE created_at < now() - make_interval(secs => $1)`, w.retention.Seconds()); err != nil {
 			return err
 		}

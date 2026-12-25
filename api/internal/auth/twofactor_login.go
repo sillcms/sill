@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
@@ -42,7 +43,9 @@ func (s *Store) ResolvePendingSecondFactor(ctx context.Context, plaintext string
 
 // CompleteTwoFactorLogin verifies a pending sign-in with an authenticator or
 // recovery code, completes enrollment when that was the missing step, records
-// the sign-in and rotates the pending token into a verified session token.
+// the sign-in and rotates the pending token into a verified session token. It
+// trusts the browser when meta asks for it. A step that the site's rules do not
+// count is ErrSecondStepNotCounted.
 func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code string, recovery bool, meta LoginMetadata) (LoginResult, error) {
 	meta = cleanLoginMetadata(meta)
 	u, sess, err := s.ResolvePendingSecondFactor(ctx, plaintext)
@@ -53,7 +56,7 @@ func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code stri
 	if err != nil {
 		return LoginResult{}, err
 	}
-	if rec == nil {
+	if rec == nil && sess.SecondFactorState == "pending_enrollment" {
 		return LoginResult{}, ErrTwoFactorNotEnabled
 	}
 	method := "totp"
@@ -65,8 +68,12 @@ func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code stri
 	codeValid := false
 	switch sess.SecondFactorState {
 	case "pending_verification":
-		if !rec.enabled {
-			return LoginResult{}, ErrTwoFactorNotEnabled
+		// Someone who has only a passkey to give has no code that is right.
+		if rec == nil || !rec.enabled {
+			if err := s.recordLogin(ctx, &u.ID, u.Email, false, method, meta); err != nil {
+				return LoginResult{}, err
+			}
+			return LoginResult{}, ErrInvalidTwoFactorCode
 		}
 	case "pending_enrollment":
 		if rec.enabled || recovery {
@@ -108,38 +115,38 @@ func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code stri
 	}
 	newHash := HashToken(newToken)
 	oldHash := HashToken(plaintext)
-	type outcome struct {
-		expiresAt time.Time
-	}
-	out, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (outcome, error) {
+	res, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (LoginResult, error) {
+		if err := s.lockSecondStep(ctx, tx, u.ID, recovery); err != nil {
+			return LoginResult{}, err
+		}
 		if sess.SecondFactorState == "pending_enrollment" {
 			res, err := tx.Exec(ctx, `UPDATE user_totp SET enabled = true, last_used_step = $3, updated_at = now()
 				WHERE user_id = $1 AND NOT enabled AND secret_ciphertext = $2
 				AND (last_used_step IS NULL OR last_used_step < $3)`, u.ID, rec.secretCiphertext, totpStep)
 			if err != nil {
-				return outcome{}, err
+				return LoginResult{}, err
 			}
 			if res.RowsAffected() != 1 {
-				return outcome{}, ErrInvalidTwoFactorCode
+				return LoginResult{}, ErrInvalidTwoFactorCode
 			}
 		} else if !recovery {
 			res, err := tx.Exec(ctx, `UPDATE user_totp SET last_used_step = $2, updated_at = now()
 				WHERE user_id = $1 AND (last_used_step IS NULL OR last_used_step < $2)`, u.ID, totpStep)
 			if err != nil {
-				return outcome{}, err
+				return LoginResult{}, err
 			}
 			if res.RowsAffected() != 1 {
-				return outcome{}, ErrInvalidTwoFactorCode
+				return LoginResult{}, ErrInvalidTwoFactorCode
 			}
 		}
 		if recovery {
 			res, err := tx.Exec(ctx, `UPDATE user_totp SET recovery_code_hashes = $3, updated_at = now()
 				WHERE user_id = $1 AND recovery_code_hashes = $2`, u.ID, rec.recoveryHashes, remainingRecovery)
 			if err != nil {
-				return outcome{}, err
+				return LoginResult{}, err
 			}
 			if res.RowsAffected() == 0 {
-				return outcome{}, ErrInvalidTwoFactorCode
+				return LoginResult{}, ErrInvalidTwoFactorCode
 			}
 		}
 		var expiresAt time.Time
@@ -151,14 +158,23 @@ func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code stri
 			RETURNING s.expires_at`, sess.ID, oldHash[:], newHash[:], sess.SecondFactorState, method, KeepSignedInLifetime.Seconds()).Scan(&expiresAt)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return outcome{}, ErrInvalidToken
+				return LoginResult{}, ErrInvalidToken
 			}
-			return outcome{}, err
+			return LoginResult{}, err
 		}
 		if err := s.recordLoginTx(ctx, tx, &u.ID, u.Email, true, method, meta); err != nil {
-			return outcome{}, err
+			return LoginResult{}, err
 		}
-		return outcome{expiresAt: expiresAt}, nil
+		if sess.SecondFactorState == "pending_enrollment" {
+			if err := endTrust(ctx, tx, u.ID); err != nil {
+				return LoginResult{}, err
+			}
+		}
+		res := LoginResult{SessionToken: newToken, User: *u, ExpiresAt: expiresAt}
+		if meta.TrustBrowser {
+			err = trustBrowser(ctx, tx, u.ID, meta, &res)
+		}
+		return res, err
 	})
 	if err != nil {
 		if codeValid && errors.Is(err, ErrInvalidTwoFactorCode) {
@@ -168,5 +184,26 @@ func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code stri
 		}
 		return LoginResult{}, err
 	}
-	return LoginResult{SessionToken: newToken, User: *u, ExpiresAt: out.expiresAt}, nil
+	return res, nil
+}
+
+// lockSecondStep takes the locks that useTrustedBrowser describes, and returns
+// ErrSecondStepNotCounted when a code from an authenticator app does not count. A
+// recovery code counts for anyone with a second step that does.
+func (s *Store) lockSecondStep(ctx context.Context, tx pgx.Tx, userID uuid.UUID, recovery bool) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
+		return err
+	}
+	if err := lockPolicies(ctx, tx); err != nil {
+		return err
+	}
+	var app, has bool
+	if err := tx.QueryRow(ctx, `SELECT `+appCounts("$2")+`, `+hasSecondStep("$2")+`
+		FROM users u LEFT JOIN two_factor_policy tp ON tp.id WHERE u.id = $1`, userID, s.passkeyRP()).Scan(&app, &has); err != nil {
+		return err
+	}
+	if recovery && !has || !recovery && !app {
+		return ErrSecondStepNotCounted
+	}
+	return nil
 }
