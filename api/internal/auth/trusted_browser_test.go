@@ -86,10 +86,22 @@ func (s trustSite) trust(u User, secret string) LoginResult {
 	return res
 }
 
+// person has a password and an authenticator app, and returns the app's secret.
+// It stores the app itself: setting one up hashes ten recovery codes, most of
+// the time of a test, and these tests use none.
 func (s trustSite) person(role Role) (User, string) {
 	s.Helper()
-	u, enrollment := enrolledUser(s.T, s.pool, s.store, uuid.NewString()+"@example.test", role)
-	return u, enrollmentSecret(s.T, enrollment)
+	u := userWithTestPassword(s.T, s.pool, s.store, uuid.NewString()+"@example.test", role)
+	secret, err := generateTOTPSecret()
+	if err != nil {
+		s.Fatal(err)
+	}
+	encrypted, err := s.store.totpCipher.encrypt(secret)
+	if err != nil {
+		s.Fatal(err)
+	}
+	s.exec(`INSERT INTO user_totp (user_id, secret_ciphertext, recovery_code_hashes, enabled) VALUES ($1, $2, '[]', true)`, u.ID, encrypted)
+	return u, secret
 }
 
 func (s trustSite) asksAgain(what string, u User, token string) {
@@ -285,9 +297,12 @@ func TestWhatEndsTrust(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newTrustSite(t)
 			u, secret := s.person(RoleEditor)
-			bystander, _ := s.person(RoleEditor)
 			token := s.trust(u, secret).TrustedBrowserToken
-			s.exec(`INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at) VALUES ($1, $2, '\x01', now() + interval '1 day')`, uuid.New(), bystander.ID)
+			// The bystander keeps the password too, for the end of the test.
+			const copyPassword = `UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE id = $2) WHERE id = $1`
+			bystander := testdb.User(t, s.pool, "editor")
+			s.exec(copyPassword, bystander, u.ID)
+			s.exec(`INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at) VALUES ($1, $2, '\x01', now() + interval '1 day')`, uuid.New(), bystander)
 			if err := tt.do(s, u); err != nil {
 				t.Fatal(err)
 			}
@@ -298,7 +313,7 @@ func TestWhatEndsTrust(t *testing.T) {
 			}
 			// Whatever took the second step or the password away, both are back.
 			s.exec(`INSERT INTO user_totp (user_id, secret_ciphertext, enabled, recovery_code_hashes) VALUES ($1, 'x', true, '[]') ON CONFLICT DO NOTHING`, u.ID)
-			s.exec(`UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE id = $2) WHERE id = $1`, u.ID, bystander.ID)
+			s.exec(copyPassword, u.ID, bystander)
 			s.asksAgain(tt.name, u, token)
 		})
 	}
