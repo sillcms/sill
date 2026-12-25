@@ -3998,7 +3998,7 @@ export interface paths {
         get: operations["getMyNotificationPreferences"];
         /**
          * Replace the signed-in user's notification preferences
-         * @description Replaces every preference: an omitted field gets its default, and an event left out of events stays on. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false, except the email about a sign-in that followed failed tries, turned off after that sign-in.
+         * @description Replaces every preference: an omitted field gets its default, and an event left out of events stays on. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false. Neither applies to the email about a sign-in that succeeded after failed tries, which is always sent, at once.
          */
         put: operations["putMyNotificationPreferences"];
         post?: never;

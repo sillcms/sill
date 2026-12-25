@@ -499,6 +499,7 @@ func (s *Store) GetTwoFactorPolicy(ctx context.Context) (TwoFactorPolicy, error)
 }
 
 // PutTwoFactorPolicy replaces the roles required to use two-step verification.
+// A kept session that the requirement ended stays ended once it is lifted.
 func (s *Store) PutTwoFactorPolicy(ctx context.Context, roles []Role) (TwoFactorPolicy, error) {
 	seen := map[Role]bool{}
 	values := make([]string, 0, len(roles))
@@ -513,10 +514,15 @@ func (s *Store) PutTwoFactorPolicy(ctx context.Context, roles []Role) (TwoFactor
 	}
 	var policy TwoFactorPolicy
 	var stored []string
-	err := s.pool.QueryRow(ctx, `INSERT INTO two_factor_policy (id, required_roles)
-		VALUES (true, $1)
-		ON CONFLICT (id) DO UPDATE SET required_roles = EXCLUDED.required_roles, updated_at = now()
-		RETURNING required_roles, updated_at`, values).Scan(&stored, &policy.UpdatedAt)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := endExpiredSessions(ctx, tx); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `INSERT INTO two_factor_policy (id, required_roles)
+			VALUES (true, $1)
+			ON CONFLICT (id) DO UPDATE SET required_roles = EXCLUDED.required_roles, updated_at = now()
+			RETURNING required_roles, updated_at`, values).Scan(&stored, &policy.UpdatedAt)
+	})
 	if err != nil {
 		return TwoFactorPolicy{}, err
 	}

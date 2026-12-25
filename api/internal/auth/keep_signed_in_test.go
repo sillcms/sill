@@ -334,6 +334,88 @@ func TestTurningKeepSignedInOnAgainReopensNothing(t *testing.T) {
 	wantAbout(t, "a sign-in that asks now", signInForTest(t, store, u, kept).ExpiresAt, 90*day)
 }
 
+// A session that ended under one rule must not open again when a looser one
+// follows, also when the daily cleanup has not run in between.
+func TestEndedSessionStaysEndedWhenARuleLoosens(t *testing.T) {
+	limits := func(idle, absolute time.Duration, allowKeep *bool) func(*Store) error {
+		return func(s *Store) error {
+			_, err := s.PutSessionPolicy(t.Context(), int(idle.Seconds()), int(absolute.Seconds()), allowKeep)
+			return err
+		}
+	}
+	twoStepFor := func(roles ...Role) func(*Store) error {
+		return func(s *Store) error {
+			_, err := s.PutTwoFactorPolicy(t.Context(), roles)
+			return err
+		}
+	}
+	off := false
+	for _, tt := range []struct {
+		name             string
+		sinceStart, idle time.Duration
+		saves            []func(*Store) error
+	}{
+		{"switch off, then a longer idle time", 6 * time.Hour, 3 * time.Hour,
+			[]func(*Store) error{limits(2*time.Hour, day, &off), limits(4*time.Hour, day, nil)}},
+		{"switch off and longer times in one save", 40 * day, 35 * day,
+			[]func(*Store) error{limits(60*day, 90*day, &off)}},
+		{"longer times while the switch stays on", 40 * day, 35 * day,
+			[]func(*Store) error{limits(60*day, 90*day, nil)}},
+		{"two-step sign-in required, then not", 6 * time.Hour, 3 * time.Hour,
+			[]func(*Store) error{twoStepFor(RoleEditor), twoStepFor()}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := testdb.Open(t)
+			store := NewStore(pool)
+			configureTestTwoFactor(t, store)
+			u := userWithTestPassword(t, pool, store, "keep@example.test", RoleEditor)
+			token := signInForTest(t, store, u, kept).SessionToken
+			ageSession(t, pool, token, tt.sinceStart, tt.idle)
+			for _, save := range tt.saves {
+				if err := save(store); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if sessionOpen(t, store, token) {
+				t.Error("a session that had ended is open again")
+			}
+		})
+	}
+}
+
+// Two administrators can save at once. The second save has to delete what ended
+// with the first one before its own longer times apply.
+func TestLongerTimesSavedWhileTheSwitchGoesOffReopenNothing(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	u := userWithTestPassword(t, pool, store, "keep@example.test", RoleEditor)
+	token := signInForTest(t, store, u, kept).SessionToken
+	ageSession(t, pool, token, 6*time.Hour, 3*time.Hour)
+	turnOff, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = turnOff.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := turnOff.Exec(t.Context(), `UPDATE session_policy SET allow_keep_signed_in = false`); err != nil {
+		t.Fatal(err)
+	}
+	longer := make(chan error, 1)
+	go func() {
+		_, err := store.PutSessionPolicy(t.Context(), int((4 * time.Hour).Seconds()), DefaultSessionAbsoluteSeconds, nil)
+		longer <- err
+	}()
+	untilLocked(t, pool, longer)
+	if err := turnOff.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-longer; err != nil {
+		t.Fatal(err)
+	}
+	if sessionOpen(t, store, token) {
+		t.Error("a session that ended with the switch is open again")
+	}
+}
+
 func setKeepSignedIn(t *testing.T, store *Store, on bool) {
 	t.Helper()
 	if _, err := store.PutSessionPolicy(t.Context(), DefaultSessionIdleSeconds, DefaultSessionAbsoluteSeconds, &on); err != nil {
@@ -612,15 +694,15 @@ func TestTurningKeepSignedInOffLowersTheStoredEnd(t *testing.T) {
 	res := signInForTest(t, store, u, kept)
 	ageSession(t, pool, res.SessionToken, 5*day, 5*day)
 	setKeepSignedIn(t, store, false)
-	on := false
-	if _, err := store.PutSessionPolicy(t.Context(), int((7 * day).Seconds()), int((30 * day).Seconds()), &on); err != nil {
-		t.Fatal(err)
-	}
 	var lived float64
 	if err := pool.QueryRow(t.Context(), `SELECT extract(epoch FROM expires_at - created_at) FROM admin_sessions`).Scan(&lived); err != nil {
 		t.Fatal(err)
 	}
 	wantAbout(t, "the stored end after the start", time.Now().Add(time.Duration(lived)*time.Second), day)
+	on := false
+	if _, err := store.PutSessionPolicy(t.Context(), int((7 * day).Seconds()), int((30 * day).Seconds()), &on); err != nil {
+		t.Fatal(err)
+	}
 	if sessionOpen(t, store, res.SessionToken) {
 		t.Error("longer times reopened a session that had ended")
 	}

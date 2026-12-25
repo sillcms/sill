@@ -323,6 +323,18 @@ func deleteExpiredSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) err
 	return err
 }
 
+// endExpiredSessions deletes every session whose time is up. A change to a rule
+// that sessionIdle and sessionAbsolute read calls it before the new rule applies,
+// or a looser one would open sessions that have ended. It locks the policy row
+// first, so a save that waited for another one deletes under that one's rules.
+func endExpiredSessions(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM session_policy WHERE id FOR UPDATE`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p WHERE `+expiredSessionWhere)
+	return err
+}
+
 // signInProof is what a sign-in verified before its transaction began: the
 // password hash the password matched, or the passkey that signed the assertion.
 // At most one is set; neither is set for a single sign-on, which the identity
@@ -763,11 +775,15 @@ func validateSessionPolicy(idleSeconds, absoluteSeconds int) error {
 // PutSessionPolicy replaces the idle and absolute lifetimes. A nil
 // allowKeepSignedIn leaves that switch as it is. While the switch is off, every
 // earlier choice to be kept is forgotten, so turning it on again reopens nothing.
+// Neither do longer times: a session that has ended stays ended.
 func (s *Store) PutSessionPolicy(ctx context.Context, idleSeconds, absoluteSeconds int, allowKeepSignedIn *bool) (SessionPolicy, error) {
 	if err := validateSessionPolicy(idleSeconds, absoluteSeconds); err != nil {
 		return SessionPolicy{}, err
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (SessionPolicy, error) {
+		if err := endExpiredSessions(ctx, tx); err != nil {
+			return SessionPolicy{}, err
+		}
 		var p SessionPolicy
 		err := tx.QueryRow(ctx, `INSERT INTO session_policy AS p (id, idle_seconds, absolute_seconds, allow_keep_signed_in)
 			VALUES (true, $1, $2, COALESCE($3, true))
@@ -780,8 +796,8 @@ func (s *Store) PutSessionPolicy(ctx context.Context, idleSeconds, absoluteSecon
 		if err != nil || p.AllowKeepSignedIn {
 			return p, err
 		}
-		// The stored end comes down too, so longer times set later cannot reopen
-		// a session that has ended.
+		// The stored end comes down too, so longer times set later do not
+		// lengthen a session that is still open.
 		_, err = tx.Exec(ctx, `UPDATE admin_sessions
 			SET keep_signed_in = false, expires_at = LEAST(expires_at, created_at + make_interval(secs => $1))
 			WHERE keep_signed_in`, p.AbsoluteLifetimeSeconds)

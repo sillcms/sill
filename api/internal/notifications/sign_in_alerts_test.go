@@ -1,6 +1,7 @@
 package notifications
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -65,61 +66,81 @@ func TestSignInAlertTellsOfTheRunAndOfTheSignIn(t *testing.T) {
 	}
 }
 
-func TestSignInMailSurvivesTurningEmailOff(t *testing.T) {
+// Whoever signed in can change the preferences, at any time, so none of them
+// holds back the mail about that sign-in. The mail about failures alone follows them.
+func TestSignInMailIgnoresThePreferences(t *testing.T) {
+	quiet := &QuietHours{Start: "22:00", End: "07:00", TimeZone: "UTC"}
+	for _, tt := range []struct {
+		name        string
+		preferences Preferences
+	}{
+		{"email off", Preferences{}},
+		{"quiet hours", Preferences{EmailEnabled: true, QuietHours: quiet}},
+		{"email off and quiet hours", Preferences{QuietHours: quiet}},
+	} {
+		for _, saved := range []string{"before", "after"} {
+			t.Run(tt.name+", saved "+saved+" the mail is queued", func(t *testing.T) {
+				pool := testdb.Open(t)
+				jobs := &recordingJobs{}
+				s := NewStore(pool, "https://admin.example.test")
+				s.SetEmailJobs(jobs)
+				mailer := &recordingMailer{}
+				worker := NewMailWorker(pool, mailer)
+				worker.now = func() time.Time { return time.Date(2026, 12, 10, 23, 0, 0, 0, time.UTC) }
+				u := newUser(t, pool)
+				save := func() {
+					t.Helper()
+					if _, err := s.PutPreferences(t.Context(), u.ID, tt.preferences); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				if saved == "before" {
+					save()
+				}
+				signedIn := time.Now()
+				for _, succeeded := range []*time.Time{nil, &signedIn} {
+					alert := auth.SignInAlert{ID: uuid.New(), FailedAttempts: 5, SucceededAt: succeeded}
+					if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+						return s.NotifySignInAlert(t.Context(), tx, u.ID, alert)
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if saved == "after" {
+					save()
+				}
+				for _, args := range jobs.args {
+					job := &river.Job[MailArgs]{JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 10}, Args: args.(MailArgs)}
+					var snooze *rivertype.JobSnoozeError
+					if err := worker.Work(t.Context(), job); err != nil && !errors.As(err, &snooze) {
+						t.Fatal(err)
+					}
+				}
+				if len(mailer.sent) != 1 || !strings.HasPrefix(mailer.sent[0].Subject, "Someone signed in") {
+					t.Errorf("sent %+v, want only the mail about the sign-in", mailer.sent)
+				}
+			})
+		}
+	}
+}
+
+func TestSignInMailNeedsAnActiveAccount(t *testing.T) {
 	pool := testdb.Open(t)
 	jobs := &recordingJobs{}
 	s := NewStore(pool, "https://admin.example.test")
 	s.SetEmailJobs(jobs)
-	mailer := &recordingMailer{}
-	worker := NewMailWorker(pool, mailer)
 	u := newUser(t, pool)
-	signedIn := time.Now().Add(-time.Minute)
-	off := func() {
-		t.Helper()
-		if _, err := pool.Exec(t.Context(), `INSERT INTO notification_preferences (user_id, email_enabled, email_events)
-			VALUES ($1, false, $2) ON CONFLICT (user_id) DO UPDATE SET email_enabled = false, updated_at = now()`,
-			u.ID, `{"`+EventSignInAlert+`": false}`); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET deactivated_at = now() WHERE id = $1`, u.ID); err != nil {
+		t.Fatal(err)
 	}
-	tell := func(succeeded *time.Time) {
-		t.Helper()
-		if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
-			return s.NotifySignInAlert(t.Context(), tx, u.ID, auth.SignInAlert{ID: uuid.New(), FailedAttempts: 5, SucceededAt: succeeded})
-		}); err != nil {
-			t.Fatal(err)
-		}
+	now := time.Now()
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		return s.NotifySignInAlert(t.Context(), tx, u.ID, auth.SignInAlert{ID: uuid.New(), FailedAttempts: 5, SucceededAt: &now})
+	}); err != nil {
+		t.Fatal(err)
 	}
-	send := func() {
-		t.Helper()
-		for _, id := range outboxIDs(jobs) {
-			job := &river.Job[MailArgs]{JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 10}}
-			for _, args := range jobs.args {
-				if m, ok := args.(MailArgs); ok && m.OutboxID == id {
-					job.Args = m
-				}
-			}
-			if err := worker.Work(t.Context(), job); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-
-	// Turned off after the sign-in, both before and after the mail is queued.
-	tell(nil)
-	tell(&signedIn)
-	off()
-	tell(&signedIn)
-	send()
-	if len(mailer.sent) != 2 {
-		t.Fatalf("sent %d mails, want both about the sign-in and none about failures alone: %+v", len(mailer.sent), mailer.sent)
-	}
-
-	// Email that was already off stays off.
-	later := time.Now().Add(time.Second)
-	tell(&later)
-	send()
-	if len(mailer.sent) != 2 {
-		t.Errorf("sent %d mails, want no new one", len(mailer.sent))
+	if got := len(outboxIDs(jobs)); got != 0 {
+		t.Errorf("queued %d emails for a deactivated account, want 0", got)
 	}
 }

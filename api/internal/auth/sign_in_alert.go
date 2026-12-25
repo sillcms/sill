@@ -169,18 +169,21 @@ func (w *SignInAlertWorker) check(ctx context.Context, tx pgx.Tx, userID uuid.UU
 	}
 	// An open alert takes in every attempt after its run, and a whole run from
 	// before it, whose jobs came late. Anything else before it is not part of it.
+	// A sign-in can fit two alerts when one was dismissed after it: it belongs to
+	// the newest one whose own failures came before it.
 	alert, err := scanSignInAlert(tx.QueryRow(ctx, `UPDATE sign_in_alerts a
 		SET first_failed_at = CASE WHEN $3 THEN LEAST(a.first_failed_at, $4) ELSE a.first_failed_at END,
 			last_failed_at = GREATEST(a.last_failed_at, (SELECT max(h.created_at) FROM login_history h
 				WHERE h.user_id = $1 AND `+signInFailure+` AND h.created_at <= $2)),
 			succeeded_at = $5
 		WHERE a.id = (SELECT o.id FROM sign_in_alerts o
-				WHERE o.user_id = $1 AND o.succeeded_at IS NULL
-					AND (o.dismissed_at IS NULL OR $8 AND o.dismissed_at > $2)
-					AND o.created_at > $2::timestamptz - make_interval(secs => $6)
-				ORDER BY o.created_at DESC LIMIT 1)
-			AND ($3 OR $7 <= (SELECT count(*) FROM login_history h
-				WHERE h.user_id = $1 AND `+signInFailure+` AND h.created_at BETWEEN a.first_failed_at AND $2))
+			CROSS JOIN LATERAL (SELECT count(*) >= $7 AS before FROM login_history h
+				WHERE h.user_id = $1 AND `+signInFailure+` AND h.created_at BETWEEN o.first_failed_at AND $2) own
+			WHERE o.user_id = $1 AND o.succeeded_at IS NULL
+				AND (o.dismissed_at IS NULL OR $8 AND o.dismissed_at > $2)
+				AND o.created_at > $2::timestamptz - make_interval(secs => $6)
+				AND ($3 OR own.before)
+			ORDER BY own.before DESC, o.created_at DESC LIMIT 1)
 		RETURNING `+signInAlertCols, userID, at, run, first, succeededAt, signInAlertMerge.Seconds(), needed, success))
 	switch {
 	case err == nil && !success:

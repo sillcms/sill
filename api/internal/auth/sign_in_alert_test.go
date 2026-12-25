@@ -416,3 +416,41 @@ func TestDismissalAfterASignInDoesNotHideIt(t *testing.T) {
 		})
 	}
 }
+
+// The sign-in's check can run after its alert was dismissed and new failures
+// opened another one. Each alert takes the sign-in that followed its own failures.
+func TestNewerAlertDoesNotTakeAnEarlierSignIn(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		ago  time.Duration
+	}{{"right after the older failures", 175 * time.Minute}, {"long after the older failures", 150 * time.Minute}} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newAlertCheck(t)
+			c.fail(5, 3*time.Hour)
+			older := c.open(1)[0].ID
+			in := c.record(tt.ago, true, "password")
+			if err := c.store.DismissSignInAlert(t.Context(), c.user, older); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.pool.Exec(t.Context(), `UPDATE sign_in_alerts SET dismissed_at = now() - interval '2 hours'`); err != nil {
+				t.Fatal(err)
+			}
+			c.fail(5, time.Hour)
+			newer := c.open(1)[0]
+			if newer.ID == older || newer.SucceededAt != nil {
+				t.Fatalf("alert = %+v, want a new one without a sign-in", newer)
+			}
+
+			c.check(in)
+			c.wantTold(3)
+			if got := c.told[2]; got.ID != older || got.SucceededAt == nil || got.FailedAttempts != 5 {
+				t.Errorf("told %+v, want the older alert %s with its 5 failures and the sign-in", got, older)
+			}
+			c.check(c.record(10*time.Minute, true, "password"))
+			c.wantTold(4)
+			if got := c.told[3]; got.ID != newer.ID || got.SucceededAt == nil {
+				t.Errorf("told %+v, want the newer alert %s with the sign-in after it", got, newer.ID)
+			}
+		})
+	}
+}
