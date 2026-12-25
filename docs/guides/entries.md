@@ -55,7 +55,7 @@ The admin never lists another user's personal views, not even for administrators
 
 In the editor, **Referenced by** under the entry's details counts the entries and menus that link to the entry. Open it to see them by name. It counts links in text, buttons, page sections, and reference and URL fields. A link by path or by the site's full address counts, and so does one that a single redirect sends to the entry. A link that is only in an entry's unpublished changes says so. Links from entries in the trash don't count.
 
-**Move to trash** in the editor, in a row's actions menu and in the bulk bar asks first, and names what links to the entries you are about to remove. You can restore an entry for 30 days.
+**Move to trash** in the editor, in a row's actions menu and in the bulk bar asks first, and names what links to the entries you are about to remove. When you remove several entries and more than 100 entries and menus link to one of them, it checks the first 100 against your selection and says so. You can restore an entry for 30 days.
 
 You see the names of entries and menus you may open, and only the number of the others. After the upgrade that adds this, Sill goes through the entries saved before it in the background. Until that is done, both places say that more may link here.
 

@@ -656,7 +656,7 @@ when their role would also let them edit the entry already in that group.
 
 ### Entry links
 
-`GET /entries/:id/links` lists where an entry links to: the links in its body in reading order, buttons and page sections included, then those in its reference and URL fields. For a published entry with a working draft they are the draft's. Each link has the address as saved in `href`, its `text`, and a `state`:
+`GET /entries/:id/links` lists where an entry links to: the links in its body in reading order, buttons and page sections included, then those in its reference and URL fields. For a published entry with a working draft they are the draft's. Each link has the address as saved in `href`, its `text`, and a `state`. One body keeps up to 300 characters of each link's text and 256 KiB of text in all; the links after that have no `text`.
 
 | `state` | The link leads to |
 | --- | --- |
@@ -666,7 +666,7 @@ when their role would also let them edit the entry already in that group.
 | `no_entry` | A path of this site without an entry, such as a list, a term archive, a file or nothing at all |
 | `external` | Another site, or an address such as `mailto:`. It is listed and never fetched |
 
-A link by path, or by an address on the host of `SITE_URL`, leads to the entry at that path. When a redirect rule answers there, it leads to the entry at the redirect's target; a second redirect is not followed. An entry the caller may not open has `restricted: true` and no name, and its `path` only while visitors can open it: a published entry in a switched-off language reads `not_public`. For a caller who may open only their own entries, a deleted entry of someone else in a reference field has just the state and the date, and a link by path to one reads `no_entry`.
+A link by path, or by an address on the host of `SITE_URL`, leads to the entry at that path, in any spelling the site reads as the same address, such as `/blog/%68ello/` for `/blog/hello/`. When a redirect rule answers there, it leads to the entry at the redirect's target; a second redirect is not followed. An entry the caller may not open has `restricted: true` and no name, and its `path` only while visitors can open it: a published entry in a switched-off language reads `not_public`. For a caller who may open only their own entries, a deleted entry of someone else in a reference field has just the state and the date, and a link by path to one reads `no_entry`.
 
 `GET /entries/:id/references` lists the other direction: the menus and then the entries that link to the entry. An entry counts when its live version or its working draft has the link; `draft_only` marks one where only the draft does. Entries in the trash and the entry's links to itself don't count. `data` and `total` cover what the caller may open, and `restricted_entries` and `restricted_menus` count the rest.
 
