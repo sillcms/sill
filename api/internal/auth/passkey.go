@@ -575,11 +575,11 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 	}
 	tokenHash := HashToken(plaintext)
 	expiresAt, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (time.Time, error) {
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, meta, "verified")
+		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, "passkey", meta, "verified")
 		if err != nil {
 			return time.Time{}, err
 		}
-		if err := recordLogin(ctx, tx, &u.ID, u.Email, true, "passkey", meta); err != nil {
+		if err := s.recordLoginTx(ctx, tx, &u.ID, u.Email, true, "passkey", meta); err != nil {
 			return time.Time{}, err
 		}
 		return expiresAt, nil

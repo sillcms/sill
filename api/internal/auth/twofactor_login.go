@@ -144,18 +144,18 @@ func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code stri
 		}
 		var expiresAt time.Time
 		err := tx.QueryRow(ctx, `UPDATE admin_sessions s
-			SET second_factor_state = 'verified', token_hash = $3, token_created_at = now(), last_seen_at = now(),
-				expires_at = now() + make_interval(secs => p.absolute_seconds)
+			SET second_factor_state = 'verified', token_hash = $3, token_created_at = now(), last_seen_at = now(), method = $5,
+				expires_at = now() + make_interval(secs => CASE WHEN s.keep_signed_in THEN GREATEST(p.absolute_seconds, $6) ELSE p.absolute_seconds END)
 			FROM session_policy p
 			WHERE s.id = $1 AND s.token_hash = $2 AND s.second_factor_state = $4
-			RETURNING s.expires_at`, sess.ID, oldHash[:], newHash[:], sess.SecondFactorState).Scan(&expiresAt)
+			RETURNING s.expires_at`, sess.ID, oldHash[:], newHash[:], sess.SecondFactorState, method, KeepSignedInLifetime.Seconds()).Scan(&expiresAt)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return outcome{}, ErrInvalidToken
 			}
 			return outcome{}, err
 		}
-		if err := recordLogin(ctx, tx, &u.ID, u.Email, true, method, meta); err != nil {
+		if err := s.recordLoginTx(ctx, tx, &u.ID, u.Email, true, method, meta); err != nil {
 			return outcome{}, err
 		}
 		return outcome{expiresAt: expiresAt}, nil

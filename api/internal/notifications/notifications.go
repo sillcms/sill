@@ -32,6 +32,9 @@ const EventTokenExpiring = "token.expiring"
 // asked for a new one.
 const EventInviteRenewal = "invite.renewal_requested"
 
+// EventSignInAlert tells a user about a run of failed sign-ins on their account.
+const EventSignInAlert = "sign_in.suspicious"
+
 // Events lists every event a user can turn email off for.
 var Events = []string{EventTokenExpiring}
 

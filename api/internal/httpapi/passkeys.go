@@ -46,7 +46,15 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if len(c.Body()) == 0 {
 			return auth.ValidationError{Msg: "credential is required", Field: "credential"}
 		}
-		userID, passkeyID, err := d.Auth.FinishPasskeyLogin(c.Context(), c.Body(), loginMetadata(c, d))
+		// The choice travels beside the browser's credential. An error here is
+		// left alone because FinishPasskeyLogin reads the same body and refuses it.
+		var in struct {
+			KeepSignedIn bool `json:"keep_signed_in"`
+		}
+		_ = json.Unmarshal(c.Body(), &in)
+		meta := loginMetadata(c, d)
+		meta.KeepSignedIn = in.KeepSignedIn
+		userID, passkeyID, err := d.Auth.FinishPasskeyLogin(c.Context(), c.Body(), meta)
 		if errors.Is(err, auth.ErrPasskeyLoginLimited) {
 			return tooManyTwoFactorAttempts(c)
 		}
@@ -54,7 +62,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 			return passkeyHTTPError(err)
 		}
 		d.Reauth.Reset(userID.String())
-		result, err := d.Auth.CompletePasskeyLogin(c.Context(), userID, passkeyID, loginMetadata(c, d))
+		result, err := d.Auth.CompletePasskeyLogin(c.Context(), userID, passkeyID, meta)
 		if err != nil {
 			return passkeyHTTPError(err)
 		}

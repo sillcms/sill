@@ -134,7 +134,7 @@
   grid-template-columns: minmax(0, 1.4fr) minmax(120px, 0.7fr) minmax(120px, 0.7fr) auto;
   gap: var(--sp-16);
   align-items: center;
-  padding: var(--sp-14) var(--sp-16);
+  padding: var(--sp-12) var(--sp-16);
 }
 
 .security-row + .security-row {
@@ -142,7 +142,7 @@
 }
 
 .security-row-head {
-  padding-block: var(--sp-10);
+  padding-block: var(--sp-8);
   background: var(--fill);
   color: var(--mut);
   font-size: var(--text-sm);
@@ -151,8 +151,12 @@
 
 .security-device {
   display: flex;
-  gap: var(--sp-10);
+  gap: var(--sp-8);
   align-items: center;
+  min-width: 0;
+}
+
+.security-device > div {
   min-width: 0;
 }
 
@@ -178,7 +182,16 @@
 }
 
 .history-row {
-  grid-template-columns: minmax(140px, 0.8fr) minmax(0, 1.4fr) minmax(110px, 0.6fr) minmax(110px, 0.6fr) auto;
+  grid-template-columns: minmax(140px, 0.8fr) minmax(0, 1.4fr) minmax(110px, 0.6fr) minmax(110px, 0.6fr) 80px;
+}
+
+.ui-field.history-date {
+  flex-direction: row;
+  align-items: center;
+}
+
+.ui-field.history-date .ui-inp {
+  width: auto;
 }
 
 .credential-row,
@@ -273,6 +286,22 @@
 
   .security-actions {
     justify-content: flex-start;
+  }
+
+  .security-device small {
+    white-space: normal;
+  }
+
+  .ui-field.history-date {
+    flex: 1 1 100%;
+  }
+
+  .ui-field.history-date .ui-label {
+    min-width: 40px;
+  }
+
+  .ui-field.history-date .ui-inp {
+    flex: 1;
   }
 
   .security-note {

@@ -84,6 +84,8 @@ GET /api/v1/admin/integrations/analytics/status none=401 administrator=passed au
 GET /api/v1/admin/invites none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/login-history none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/login-history/alerts none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/login-history/export none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/maintenance none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/me/assignments none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/me/notification-preferences none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -196,6 +198,7 @@ POST /api/v1/admin/invites none=401 administrator=passed author=403 contributor=
 POST /api/v1/admin/invites/:id/link none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/invites/:id/resend none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/login-history/alerts/:id/dismiss none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media/folders none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media/move none=401 administrator=passed author=passed contributor=403 editor=passed

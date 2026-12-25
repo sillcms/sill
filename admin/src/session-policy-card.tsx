@@ -52,7 +52,7 @@ export function SessionPolicyCard({ policy }: { policy: SessionPolicy }) {
   return (
     <Card
       title="Sessions"
-      description="How long people stay signed in. Closing the browser does not sign out."
+      description="How long people stay signed in. Closing the browser does not sign out. With Keep me signed in, a session lasts 30 days without activity and 90 days at most, or these times where they are longer."
       footer={
         <>
           <Button disabled={!dirty || save.isPending} onClick={() => { setForm(initial); setFormError(''); }}>Discard</Button>

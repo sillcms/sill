@@ -139,7 +139,7 @@ func TestTwoFactorEnrollmentAndLoginVerification(t *testing.T) {
 		t.Fatalf("verified session does not resolve: %v", err)
 	}
 
-	history, err := store.ListLoginHistory(ctx, u.ID, 50, 0)
+	history, err := store.ListLoginHistory(ctx, u.ID, LoginHistoryFilter{}, 50, 0)
 	if err != nil {
 		t.Fatalf("login history: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestTOTPCodeCannotBeReplayed(t *testing.T) {
 	if _, err := store.CompleteTwoFactorLogin(ctx, pending.SessionToken, code, false, LoginMetadata{}); !errors.Is(err, ErrInvalidTwoFactorCode) {
 		t.Fatalf("replayed code err = %v, want ErrInvalidTwoFactorCode", err)
 	}
-	history, err := store.ListLoginHistory(ctx, u.ID, 50, 0)
+	history, err := store.ListLoginHistory(ctx, u.ID, LoginHistoryFilter{}, 50, 0)
 	if err != nil {
 		t.Fatalf("login history: %v", err)
 	}
@@ -262,7 +262,7 @@ func TestRecoveryCodeCompletesLoginOnce(t *testing.T) {
 	if _, err := store.CompleteTwoFactorLogin(ctx, pending.SessionToken, enrollment.RecoveryCodes[0], true, LoginMetadata{}); !errors.Is(err, ErrInvalidTwoFactorCode) {
 		t.Fatalf("reused recovery code err = %v, want ErrInvalidTwoFactorCode", err)
 	}
-	history, err := store.ListLoginHistory(ctx, u.ID, 50, 0)
+	history, err := store.ListLoginHistory(ctx, u.ID, LoginHistoryFilter{}, 50, 0)
 	if err != nil {
 		t.Fatalf("login history: %v", err)
 	}

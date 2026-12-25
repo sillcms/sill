@@ -646,6 +646,27 @@ test('a failed sign-in check shows its own error, not an older password error', 
   expect(dialog()?.textContent).not.toContain('The password is wrong.');
 });
 
+test('the session-ended dialog can keep the next session', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1');
+  await act(async () => sessionState.end());
+  answer = () => Response.json({ detail: 'The password is wrong.' }, { status: 401 });
+  const box = dialog()?.querySelector<HTMLElement>('[role="checkbox"]');
+  expect(box?.getAttribute('aria-checked')).toBe('false');
+  // Base UI toggles through its hidden checkbox in the test DOM.
+  await act(async () => box?.closest('label')?.querySelector('input')?.click());
+  await act(async () => {
+    for (const [id, value] of [['session-email', 'u1@example.com'], ['session-password', 'pw']]) {
+      const el = document.querySelector<HTMLInputElement>(`#${id}`);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, value);
+      el?.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Sign in')?.click();
+  });
+  expect(dialog()?.textContent).toContain('The password is wrong.');
+  expect(await sent.at(-1)?.json()).toEqual({ email: 'u1@example.com', password: 'pw', keep_signed_in: true });
+});
+
 test('Stay closes the warning even when the session request cannot reach the server', async () => {
   recordExpiry(iso(t0 + 4 * minute));
   await mount();

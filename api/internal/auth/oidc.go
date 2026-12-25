@@ -308,7 +308,8 @@ type OIDCStart struct {
 // StartOIDCSignIn records a single-use sign-in state and returns the
 // provider's authorization URL, with PKCE and a nonce. returnTo is where the
 // browser goes after signing in; an unsafe target is a ValidationError.
-func (s *Store) StartOIDCSignIn(ctx context.Context, returnTo string) (OIDCStart, error) {
+// keepSignedIn is LoginMetadata.KeepSignedIn for the session the callback starts.
+func (s *Store) StartOIDCSignIn(ctx context.Context, returnTo string, keepSignedIn bool) (OIDCStart, error) {
 	o := s.oidc
 	if o == nil {
 		return OIDCStart{}, ErrOIDCDisabled
@@ -317,7 +318,7 @@ func (s *Store) StartOIDCSignIn(ctx context.Context, returnTo string) (OIDCStart
 	if !ok {
 		return OIDCStart{}, ValidationError{Msg: "redirect must be a path on this site or an allowed origin", Field: "redirect"}
 	}
-	return s.startOIDC(ctx, o, target, nil, nil)
+	return s.startOIDC(ctx, o, target, keepSignedIn, nil, nil)
 }
 
 // StartOIDCInviteSignIn starts a sign-in that accepts the pending invite
@@ -336,13 +337,13 @@ func (s *Store) StartOIDCInviteSignIn(ctx context.Context, token string) (OIDCSt
 		return OIDCStart{}, InviteGoneError{State: d.State}
 	}
 	hash := HashToken(token)
-	return s.startOIDC(ctx, o, o.cfg.AdminURL+"/", &id, hash[:])
+	return s.startOIDC(ctx, o, o.cfg.AdminURL+"/", false, &id, hash[:])
 }
 
 // startOIDC saves a sign-in state. An invite sign-in also binds the state to
 // the invite's token hash, sealed with the verifier, so a link an
 // administrator replaced mid-sign-in cannot accept the replacement.
-func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, inviteID *uuid.UUID, inviteHash []byte) (OIDCStart, error) {
+func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, keepSignedIn bool, inviteID *uuid.UUID, inviteHash []byte) (OIDCStart, error) {
 	p, err := o.discover(ctx)
 	if err != nil {
 		return OIDCStart{}, err
@@ -370,9 +371,9 @@ func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, inv
 		if _, err := tx.Exec(ctx, `DELETE FROM oidc_sign_in_states WHERE expires_at <= now()`); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at, invite_id)
-			VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6)`,
-			stateHash[:], bindingHash[:], sealed, target, OIDCStateLifetime.Seconds(), inviteID)
+		_, err := tx.Exec(ctx, `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at, invite_id, keep_signed_in)
+			VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6, $7)`,
+			stateHash[:], bindingHash[:], sealed, target, OIDCStateLifetime.Seconds(), inviteID, keepSignedIn)
 		return err
 	})
 	if err != nil {
@@ -434,7 +435,8 @@ func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code strin
 	var inviteID *uuid.UUID
 	err := s.pool.QueryRow(ctx, `DELETE FROM oidc_sign_in_states
 		WHERE state_hash = $1 AND binding_hash = $2
-		RETURNING sealed, redirect_to, expires_at > now(), invite_id`, stateHash[:], bindingHash[:]).Scan(&sealed, &returnTo, &live, &inviteID)
+		RETURNING sealed, redirect_to, expires_at > now(), invite_id, keep_signed_in`, stateHash[:], bindingHash[:]).
+		Scan(&sealed, &returnTo, &live, &inviteID, &meta.KeepSignedIn)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !live {
 		return OIDCResult{}, ErrOIDCState
 	}
@@ -617,7 +619,7 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 		if secondFactor == SecondFactorEnrollment {
 			return outcome{}, &OIDCRefusal{Reason: OIDCRefusedTwoFactorSetup}
 		}
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{}, tokenHash, meta, state)
+		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{}, tokenHash, "oidc", meta, state)
 		if errors.Is(err, ErrInvalidCredentials) {
 			return outcome{}, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
 		}
@@ -625,7 +627,7 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 			return outcome{}, err
 		}
 		if state == "verified" {
-			if err := recordLogin(ctx, tx, &u.ID, u.Email, true, "oidc", meta); err != nil {
+			if err := s.recordLoginTx(ctx, tx, &u.ID, u.Email, true, "oidc", meta); err != nil {
 				return outcome{}, err
 			}
 		}

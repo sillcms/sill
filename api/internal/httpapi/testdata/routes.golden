@@ -34,6 +34,8 @@ GET /api/v1/admin 3
 GET /api/v1/admin/session 1
 GET /api/v1/admin/sessions 2
 GET /api/v1/admin/login-history 2
+GET /api/v1/admin/login-history/export 2
+GET /api/v1/admin/login-history/alerts 2
 GET /api/v1/admin/security/session-policy 2
 GET /api/v1/admin/security/two-factor-policy 2
 GET /api/v1/admin/security/password-policy 1
@@ -177,6 +179,7 @@ POST /api/v1/admin/session/passkey/finish 1
 POST /api/v1/admin/security/passkeys/register/begin 1
 POST /api/v1/admin/security/passkeys/register/finish 1
 POST /api/v1/admin 3
+POST /api/v1/admin/login-history/alerts/:id/dismiss 1
 POST /api/v1/admin/password-check 2
 POST /api/v1/admin/users/:id/impersonate 2
 POST /api/v1/admin/session/email-change 1

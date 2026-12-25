@@ -31,8 +31,9 @@ export function saveSSOPolicy(input: OIDCPolicyInput) {
 
 // The start route is a browser navigation, not an API call: it sets the
 // binding cookie and redirects to the provider.
-export function ssoStartURL(returnPath = '/'): string {
-  return `/api/v1/admin/session/oidc/start?${new URLSearchParams({ redirect: returnPath })}`;
+export function ssoStartURL(returnPath = '/', keepSignedIn = false): string {
+  const query = new URLSearchParams({ redirect: returnPath, ...(keepSignedIn && { keep_signed_in: 'true' }) });
+  return `/api/v1/admin/session/oidc/start?${query}`;
 }
 
 // One domain per line or comma; the server lowercases and deduplicates.

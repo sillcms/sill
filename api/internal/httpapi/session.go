@@ -29,8 +29,9 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
 		type loginInput struct {
-			Email    string `json:"email"`
-			Password string `json:"password"`
+			Email        string `json:"email"`
+			Password     string `json:"password"`
+			KeepSignedIn bool   `json:"keep_signed_in"`
 		}
 		in, err := bindBody[loginInput](c)
 		if err != nil {
@@ -48,7 +49,9 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		if err := allow(c, ip, rateLimit(perEmail, emailKey)); err != nil {
 			return err
 		}
-		result, err := d.Auth.Login(c.Context(), email, in.Password, loginMetadata(c, d))
+		meta := loginMetadata(c, d)
+		meta.KeepSignedIn = in.KeepSignedIn
+		result, err := d.Auth.Login(c.Context(), email, in.Password, meta)
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid email or password")
 		}
@@ -339,6 +342,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+	registerLoginHistoryRoutes(adm, d)
 	perUserCheck := auth.NewRateLimiter(120, 15*time.Minute)
 	adm.Post("/password-check", refuseOAuthToken, func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
@@ -357,18 +361,6 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, check)
-	})
-	adm.Get("/login-history", refuseOAuthToken, func(c fiber.Ctx) error {
-		u, _ := auth.UserFromContext(c)
-		limit, offset, err := listPage(c)
-		if err != nil {
-			return err
-		}
-		history, err := d.Auth.ListLoginHistory(c.Context(), u.ID, limit, offset)
-		if err != nil {
-			return err
-		}
-		return sendData(c, fiber.StatusOK, history)
 	})
 	adm.Get("/security/session-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
 		policy, err := d.Auth.GetSessionPolicy(c.Context())

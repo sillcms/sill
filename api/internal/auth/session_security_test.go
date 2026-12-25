@@ -44,7 +44,7 @@ func TestLoginRecordsMetadataAndHistory(t *testing.T) {
 		t.Fatalf("sessions = %+v, want the current Safari on macOS session", sessions)
 	}
 
-	history, err := store.ListLoginHistory(ctx, u.ID, 50, 0)
+	history, err := store.ListLoginHistory(ctx, u.ID, auth.LoginHistoryFilter{}, 50, 0)
 	if err != nil {
 		t.Fatalf("list login history: %v", err)
 	}

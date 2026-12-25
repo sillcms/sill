@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers sign-in with Google Workspace, the live preview, and how an administrator views the admin as another user.
+The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers staying signed in, login history, sign-in with Google Workspace, the live preview, and how an administrator views the admin as another user.
 
 ## Return to the page after sign-in
 
@@ -17,6 +17,28 @@ The admin keeps a `redirect` value only when it is a path on the admin's own ori
 A backslash in the query string or hash is sent as `%5C`, because the API's single sign-on start refuses backslashes.
 
 A single sign-on started with a return target on another origin in `OIDC_RETURN_ORIGINS` returns there when no code is needed. When a code is needed, the callback leaves `redirect` out and the code step ends on `/`.
+
+## Stay signed in
+
+The sign-in page and the dialog that opens when a session ends have a **Keep me signed in** checkbox. It is off each time the page opens, and applies to a password and to single sign-on, through the two-step code when one is needed.
+
+| | Without activity | At the latest |
+| --- | --- | --- |
+| Off | **Sign people out after** on the **Security** page | **Never keep a session longer than** on the same page |
+| On | 30 days | 90 days |
+
+When the **Security** page allows a longer time than the one in the second row, the longer time counts. A person whose role requires two-step sign-in still needs the code to sign in. If the role starts to require it later, a kept session that was signed in without a code goes back to the times on the **Security** page.
+
+A kept session ends early like any other: at a password change or reset, when the account is deactivated, with **Sign out all other sessions** on the **Sessions** page, or with **Sign out** next to it in the list. Viewing the admin as another user still ends after 30 minutes.
+
+## Check who tried to sign in
+
+**Login history** in the account menu lists every sign-in attempt on your account, with the time, the result, the method, the device and the IP address. Filter it by result, method and dates; the totals above the list count everything the filter matches. **Download CSV** saves the same attempts, the newest 10,000 at most, with times in UTC. The server keeps the history for [`SESSION_RETENTION`](../reference/configuration.md), 90 days by default. It does not look up a location for an address.
+
+Five failed sign-ins on your account within 15 minutes open an alert at the top of the page, which also says when a sign-in succeeded right after them. You get one notification for the alert, and one email when the server sends email and you have not turned it off. Attempts that go on join the same alert for 24 hours.
+
+- If the attempts were yours, choose **It was me**. The alert closes, and five new failures open a new one.
+- If they were not, change your password. That signs out every other session.
 
 ## Let a Google Workspace domain sign in
 
@@ -77,5 +99,5 @@ The **View as log** tab on **Users** lists active and past views, newest first, 
 | **Active** | The administrator is still viewing as the user |
 | **Exited** | The administrator chose **Exit** |
 | **Signed out** | The administrator signed out, or their session was removed |
-| **Timed out** | 30 minutes passed |
+| **Timed out** | 30 minutes passed, or the session was idle for longer than the **Security** page allows |
 | **User deactivated** | The user was deactivated, deleted or made an administrator |

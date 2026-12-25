@@ -190,10 +190,10 @@ export type LoginResult = { user: User } | { challenge: TwoFactorChallenge };
 
 // A 202 means the password was right but the account needs a second step; the
 // cookie it sets is a pending session that only the two-step endpoints accept.
-export async function login(email: string, password: string): Promise<LoginResult> {
+export async function login(email: string, password: string, keepSignedIn: boolean): Promise<LoginResult> {
   const { data } = await api<{ data: User | TwoFactorChallenge }>('/session', {
     method: 'POST',
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, keep_signed_in: keepSignedIn }),
   });
   return 'two_factor_required' in data ? { challenge: data } : { user: data };
 }

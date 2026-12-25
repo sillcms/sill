@@ -36,7 +36,7 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 		if err := allow(c, rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))); err != nil {
 			return fail("rate_limited")
 		}
-		start, err := d.Auth.StartOIDCSignIn(c.Context(), c.Query("redirect"))
+		start, err := d.Auth.StartOIDCSignIn(c.Context(), c.Query("redirect"), c.Query("keep_signed_in") == "true")
 		if _, unsafe := errors.AsType[auth.ValidationError](err); unsafe {
 			return err
 		}

@@ -5922,6 +5922,10 @@
                   },
                   "password": {
                     "type": "string"
+                  },
+                  "keep_signed_in": {
+                    "type": "boolean",
+                    "description": "Keep the person signed in: the session ends after 30 days without activity and after 90 days at the latest, or at the site's session policy where that allows longer. The choice lasts through two-step verification. Defaults to false."
                   }
                 }
               }
@@ -14094,6 +14098,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "keep_signed_in",
+            "in": "query",
+            "required": false,
+            "description": "true keeps the person signed in, as on POST /api/v1/admin/session. Any other value, and a sign-in that accepts an invite, starts an ordinary session.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "responses": {
@@ -14217,7 +14231,7 @@
       "post": {
         "operationId": "finishPasskeyLogin",
         "summary": "Sign in with a passkey; sets a verified session cookie",
-        "description": "A user-verified passkey satisfies the two-step verification requirement. The request body is the browser's PublicKeyCredential JSON.",
+        "description": "A user-verified passkey satisfies the two-step verification requirement. The request body is the browser's PublicKeyCredential JSON, with keep_signed_in beside it when the person asked to stay signed in.",
         "tags": [
           "session"
         ],
@@ -14238,7 +14252,20 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PasskeyCredential"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PasskeyCredential"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "keep_signed_in": {
+                        "type": "boolean",
+                        "description": "Keep the person signed in, as on POST /api/v1/admin/session. Defaults to false."
+                      }
+                    }
+                  }
+                ]
               }
             }
           }
@@ -15404,7 +15431,218 @@
     "/api/v1/admin/login-history": {
       "get": {
         "operationId": "listLoginHistory",
-        "summary": "List the signed-in user's login attempts",
+        "summary": "List the signed-in user's login attempts, newest first, with totals for the filter",
+        "tags": [
+          "session"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "name": "result",
+            "in": "query",
+            "required": false,
+            "description": "Only attempts that signed in, or only failed ones",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "signed_in",
+                "failed"
+              ]
+            }
+          },
+          {
+            "name": "method",
+            "in": "query",
+            "required": false,
+            "description": "Only attempts with this credential step",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "password",
+                "totp",
+                "recovery_code",
+                "reauth_password",
+                "reauth_totp",
+                "passkey",
+                "oidc"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Only attempts at or after this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "Only attempts before this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "totals",
+                    "export_limit"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LoginHistoryEntry"
+                      }
+                    },
+                    "totals": {
+                      "type": "object",
+                      "description": "Counts for every attempt the filter matches, not only this page",
+                      "required": [
+                        "total",
+                        "signed_in",
+                        "failed"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer"
+                        },
+                        "signed_in": {
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "export_limit": {
+                      "type": "integer",
+                      "description": "The most rows GET /api/v1/admin/login-history/export returns"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/login-history/export": {
+      "get": {
+        "operationId": "exportLoginHistory",
+        "summary": "Export the signed-in user's login attempts as CSV",
+        "description": "The newest 10,000 attempts the filter matches. Text a client sent that a spreadsheet would run as a formula starts with an apostrophe.",
+        "tags": [
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "result",
+            "in": "query",
+            "required": false,
+            "description": "Only attempts that signed in, or only failed ones",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "signed_in",
+                "failed"
+              ]
+            }
+          },
+          {
+            "name": "method",
+            "in": "query",
+            "required": false,
+            "description": "Only attempts with this credential step",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "password",
+                "totp",
+                "recovery_code",
+                "reauth_password",
+                "reauth_totp",
+                "passkey",
+                "oidc"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Only attempts at or after this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "Only attempts before this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "time,result,method,device,ip_address,user_agent rows under a header row; time is in UTC",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/login-history/alerts": {
+      "get": {
+        "operationId": "listSignInAlerts",
+        "summary": "List the signed-in user's open sign-in alerts, newest first",
+        "description": "An alert opens after five failed sign-ins on the account within 15 minutes, and records a sign-in that succeeds right after them. Later attempts join the open alert for 24 hours instead of opening another. The alert also arrives once as a notification.",
         "tags": [
           "session"
         ],
@@ -15430,7 +15668,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/LoginHistoryEntry"
+                        "$ref": "#/components/schemas/SignInAlert"
                       }
                     }
                   }
@@ -15438,8 +15676,60 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/login-history/alerts/{id}/dismiss": {
+      "post": {
+        "operationId": "dismissSignInAlert",
+        "summary": "Say an alert was you; it leaves the list",
+        "description": "Only for a browser session. Five new failures after this open a new alert.",
+        "tags": [
+          "session"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "X-CMS-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any non-empty value; a cross-site form cannot set it"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dismissed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -23146,7 +23436,8 @@
           "device",
           "created_at",
           "last_seen_at",
-          "expires_at"
+          "expires_at",
+          "keep_signed_in"
         ],
         "properties": {
           "id": {
@@ -23178,6 +23469,21 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "password",
+              "totp",
+              "recovery_code",
+              "passkey",
+              "oidc"
+            ],
+            "description": "The step that completed the sign-in. Absent for a session that started before this was recorded"
+          },
+          "keep_signed_in": {
+            "type": "boolean",
+            "description": "True when the person asked to stay signed in"
           }
         }
       },
@@ -23218,8 +23524,44 @@
           },
           "method": {
             "type": "string",
-            "enum": ["password", "totp", "recovery_code", "reauth_password", "reauth_totp", "passkey"],
+            "enum": ["password", "totp", "recovery_code", "reauth_password", "reauth_totp", "passkey", "oidc"],
             "description": "Credential step whose result this entry records"
+          }
+        }
+      },
+      "SignInAlert": {
+        "type": "object",
+        "required": [
+          "id",
+          "failed_attempts",
+          "first_failed_at",
+          "last_failed_at",
+          "succeeded_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "failed_attempts": {
+            "type": "integer",
+            "description": "Failed sign-ins from first_failed_at to last_failed_at"
+          },
+          "first_failed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_failed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "succeeded_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a sign-in succeeded right after the failures; null when none did"
           }
         }
       },
@@ -23565,7 +23907,8 @@
           "event": {
             "type": "string",
             "enum": [
-              "token.expiring"
+              "token.expiring",
+              "sign_in.suspicious"
             ]
           },
           "title": {

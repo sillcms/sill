@@ -1,0 +1,405 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/auth/oidctest"
+	"gocms/api/internal/testdb"
+)
+
+const keepTestPassword = "correct horse battery"
+
+const day = 24 * time.Hour
+
+var kept = LoginMetadata{KeepSignedIn: true}
+
+func signInForTest(t *testing.T, store *Store, u User, meta LoginMetadata) LoginResult {
+	t.Helper()
+	res, err := store.Login(t.Context(), u.Email, keepTestPassword, meta)
+	if err != nil {
+		t.Fatalf("sign in: %v", err)
+	}
+	return res
+}
+
+func wantAbout(t *testing.T, what string, got time.Time, want time.Duration) {
+	t.Helper()
+	if d := time.Until(got) - want; d < -time.Minute || d > time.Minute {
+		t.Errorf("%s ends in %s, want about %s", what, time.Until(got).Round(time.Minute), want)
+	}
+}
+
+// ageSession moves the session behind token back in time.
+func ageSession(t *testing.T, pool *pgxpool.Pool, token string, sinceStart, idle time.Duration) {
+	t.Helper()
+	hash := HashToken(token)
+	tag, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET
+			created_at = now() - make_interval(secs => $2), last_seen_at = now() - make_interval(secs => $3)
+		WHERE token_hash = $1`, hash[:], sinceStart.Seconds(), idle.Seconds())
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("age session: %v, %d rows", err, tag.RowsAffected())
+	}
+}
+
+func sessionOpen(t *testing.T, store *Store, token string) bool {
+	t.Helper()
+	_, _, err := store.ResolveSessionPassive(t.Context(), token)
+	if err != nil && !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("resolve session: %v", err)
+	}
+	return err == nil
+}
+
+func TestKeepSignedInLimits(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	u := userWithTestPassword(t, pool, store, "keep@example.test", RoleEditor)
+
+	wantAbout(t, "a usual session", signInForTest(t, store, u, LoginMetadata{}).ExpiresAt, day)
+	res := signInForTest(t, store, u, kept)
+	wantAbout(t, "a kept session", res.ExpiresAt, 90*day)
+
+	_, sess, err := store.ResolveSession(t.Context(), res.SessionToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ends, err := store.SessionEndsAt(t.Context(), sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAbout(t, "an idle kept session", ends, 30*day)
+
+	for _, tt := range []struct {
+		name             string
+		meta             LoginMetadata
+		sinceStart, idle time.Duration
+		open             bool
+	}{
+		{"usual, idle for an hour", LoginMetadata{}, time.Hour, time.Hour, true},
+		{"usual, idle for three hours", LoginMetadata{}, 3 * time.Hour, 3 * time.Hour, false},
+		{"usual, older than a day", LoginMetadata{}, 25 * time.Hour, 0, false},
+		{"kept, idle for 29 days", kept, 29 * day, 29 * day, true},
+		{"kept, idle for 31 days", kept, 31 * day, 31 * day, false},
+		{"kept, 89 days old", kept, 89 * day, 0, true},
+		{"kept, 91 days old", kept, 91 * day, 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			token := signInForTest(t, store, u, tt.meta).SessionToken
+			ageSession(t, pool, token, tt.sinceStart, tt.idle)
+			if got := sessionOpen(t, store, token); got != tt.open {
+				t.Errorf("session open = %v, want %v", got, tt.open)
+			}
+			if err := NewCleanupWorker(pool, 90*day).Work(t.Context(), nil); err != nil {
+				t.Fatal(err)
+			}
+			hash := HashToken(token)
+			var rows int
+			if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM admin_sessions WHERE token_hash = $1`, hash[:]).Scan(&rows); err != nil {
+				t.Fatal(err)
+			}
+			if (rows == 1) != tt.open {
+				t.Errorf("rows after the cleanup = %d, want the session kept: %v", rows, tt.open)
+			}
+		})
+	}
+}
+
+// A site policy longer than the kept limits must not be cut short by asking to
+// be kept.
+func TestKeepSignedInNeverShortensASession(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	if _, err := store.PutSessionPolicy(t.Context(), int((60 * day).Seconds()), int((120 * day).Seconds())); err != nil {
+		t.Fatal(err)
+	}
+	u := userWithTestPassword(t, pool, store, "keep@example.test", RoleEditor)
+	res := signInForTest(t, store, u, kept)
+	wantAbout(t, "a kept session", res.ExpiresAt, 120*day)
+	ageSession(t, pool, res.SessionToken, 50*day, 50*day)
+	if !sessionOpen(t, store, res.SessionToken) {
+		t.Error("a session idle for 50 days ended under a policy of 60")
+	}
+}
+
+func TestKeptSessionSurvivesRotation(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	if err := store.EnableSessionRotation("test session encryption key"); err != nil {
+		t.Fatal(err)
+	}
+	u := userWithTestPassword(t, pool, store, "keep@example.test", RoleEditor)
+	token := signInForTest(t, store, u, kept).SessionToken
+	ageSession(t, pool, token, 20*day, 20*day)
+	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET token_created_at = now() - interval '20 days'`); err != nil {
+		t.Fatal(err)
+	}
+	_, sess, err := store.ResolveSession(t.Context(), token)
+	if err != nil {
+		t.Fatalf("resolve after 20 days: %v", err)
+	}
+	if sess.RefreshedToken == "" {
+		t.Fatal("the token was not rotated")
+	}
+	if !sessionOpen(t, store, sess.RefreshedToken) || !sessionOpen(t, store, token) {
+		t.Error("the new token and the old one inside its grace period must both resolve")
+	}
+}
+
+func TestKeepSignedInCarriesThroughTwoStep(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	u, enrollment := enrolledUser(t, pool, store, "keep@example.test", RoleEditor)
+	if _, err := store.PutTwoFactorPolicy(t.Context(), []Role{RoleEditor}); err != nil {
+		t.Fatal(err)
+	}
+	for i, tt := range []struct {
+		meta LoginMetadata
+		want time.Duration
+	}{{LoginMetadata{}, day}, {kept, 90 * day}} {
+		pending := signInForTest(t, store, u, tt.meta)
+		if pending.SecondFactor != SecondFactorVerification {
+			t.Fatalf("second factor = %q, want verification", pending.SecondFactor)
+		}
+		wantAbout(t, "the pending step", pending.ExpiresAt, secondFactorPendingLifetime)
+		if sessionOpen(t, store, pending.SessionToken) {
+			t.Fatal("a session before its second step opened the admin")
+		}
+		res, err := store.CompleteTwoFactorLogin(t.Context(), pending.SessionToken, enrollment.RecoveryCodes[i], true, LoginMetadata{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantAbout(t, "the finished sign-in", res.ExpiresAt, tt.want)
+		if tt.meta.KeepSignedIn {
+			ageSession(t, pool, res.SessionToken, 20*day, 20*day)
+			if !sessionOpen(t, store, res.SessionToken) {
+				t.Error("a kept two-step session ended after 20 idle days")
+			}
+		}
+	}
+}
+
+func TestKeepSignedInCarriesThroughSingleSignOn(t *testing.T) {
+	p := oidctest.New(t)
+	store, _ := oidcTestStore(t, p, OIDCPolicy{DefaultRole: RoleAuthor})
+	for i, tt := range []struct {
+		keep bool
+		want time.Duration
+	}{{false, day}, {true, 90 * day}} {
+		start, err := store.StartOIDCSignIn(t.Context(), "/", tt.keep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := []string{"code-a", "code-b"}[i]
+		p.Issue(start.URL, code, nil)
+		res, err := store.FinishOIDCSignIn(t.Context(), stateOf(t, start), start.Binding, code, LoginMetadata{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantAbout(t, "the single sign-on session", res.ExpiresAt, tt.want)
+		sessions, err := store.ListSessions(t.Context(), res.User.ID, uuid.Nil, 1, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sessions[0]; got.Method != "oidc" || got.KeepSignedIn != tt.keep {
+			t.Errorf("session = method %q, kept %v; want oidc, %v", got.Method, got.KeepSignedIn, tt.keep)
+		}
+	}
+}
+
+// Requiring two-step verification for a role must not wait months for the
+// sessions kept without it, and a session that used a second factor stays.
+func TestRequiredTwoStepEndsTheKeptLimitWithoutIt(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	without := userWithTestPassword(t, pool, store, "without@example.test", RoleEditor)
+	with, enrollment := enrolledUser(t, pool, store, "with@example.test", RoleEditor)
+	author := userWithTestPassword(t, pool, store, "author@example.test", RoleAuthor)
+
+	withoutToken := signInForTest(t, store, without, kept).SessionToken
+	authorToken := signInForTest(t, store, author, kept).SessionToken
+	res, err := store.CompleteTwoFactorLogin(t.Context(), signInForTest(t, store, with, kept).SessionToken, enrollment.RecoveryCodes[0], true, LoginMetadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{withoutToken, authorToken, res.SessionToken} {
+		ageSession(t, pool, token, 3*day, 3*day)
+		if !sessionOpen(t, store, token) {
+			t.Fatal("a kept session ended before the rule")
+		}
+	}
+	if _, err := store.PutTwoFactorPolicy(t.Context(), []Role{RoleEditor}); err != nil {
+		t.Fatal(err)
+	}
+	if sessionOpen(t, store, withoutToken) {
+		t.Error("a kept password session outlived the rule that its role needs two-step verification")
+	}
+	if !sessionOpen(t, store, res.SessionToken) || !sessionOpen(t, store, authorToken) {
+		t.Error("the rule ended a session that used two-step verification, or one of another role")
+	}
+	if next := signInForTest(t, store, without, kept); next.SecondFactor != SecondFactorEnrollment {
+		t.Errorf("next sign-in asks for %q, want enrollment", next.SecondFactor)
+	}
+}
+
+func TestKeptSessionsEndLikeAnyOther(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		end  func(t *testing.T, store *Store, u User, current uuid.UUID) error
+	}{
+		{"password change", func(t *testing.T, store *Store, u User, current uuid.UUID) error {
+			return store.ChangePassword(t.Context(), u.ID, current, keepTestPassword, "a different long password")
+		}},
+		{"password reset", func(t *testing.T, store *Store, u User, _ uuid.UUID) error {
+			token, _, err := store.CreateResetToken(t.Context(), u.Email)
+			if err != nil {
+				return err
+			}
+			return store.ResetPassword(t.Context(), token, "a different long password")
+		}},
+		{"sign out everywhere else", func(t *testing.T, store *Store, u User, current uuid.UUID) error {
+			return store.RevokeOtherSessions(t.Context(), u.ID, current)
+		}},
+		{"account turned off", func(t *testing.T, store *Store, u User, _ uuid.UUID) error {
+			_, err := store.DeactivateUser(t.Context(), u.ID)
+			return err
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := testdb.Open(t)
+			store := NewStore(pool)
+			testdb.User(t, pool, "administrator")
+			u := userWithTestPassword(t, pool, store, "keep@example.test", RoleEditor)
+			_, current, err := store.ResolveSession(t.Context(), signInForTest(t, store, u, LoginMetadata{}).SessionToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			token := signInForTest(t, store, u, kept).SessionToken
+			if err := tt.end(t, store, u, current.ID); err != nil {
+				t.Fatal(err)
+			}
+			if sessionOpen(t, store, token) {
+				t.Error("the kept session is still open")
+			}
+		})
+	}
+}
+
+// A kept sign-in whose password was checked just before a change commits waits
+// for the change and is then refused, or it would outlive the old password by
+// three months.
+func TestKeptSignInRacingAPasswordChange(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	u := userWithTestPassword(t, pool, store, "keep@example.test", RoleEditor)
+	newHash, err := hashPassword("another long password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	change, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = change.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := change.Exec(t.Context(), `UPDATE users SET password_hash = $2 WHERE id = $1`, u.ID, newHash); err != nil {
+		t.Fatal(err)
+	}
+	signedIn := make(chan error, 1)
+	go func() {
+		_, err := store.Login(t.Context(), u.Email, keepTestPassword, kept)
+		signedIn <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); len(signedIn) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+	}
+	if err := change.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-signedIn; !errors.Is(err, ErrInvalidCredentials) {
+		t.Errorf("sign-in with the old password = %v, want %v", err, ErrInvalidCredentials)
+	}
+	var left int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM admin_sessions WHERE user_id = $1`, u.ID).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Errorf("%d sessions signed in with the old password are left", left)
+	}
+}
+
+// Without the idle rule a kept session would hold a view as another user open
+// for longer than the site policy lets a session sit idle.
+func TestImpersonationOnAKeptSessionIsNoLongerThanBefore(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	if _, err := store.PutSessionPolicy(t.Context(), 600, 86400); err != nil {
+		t.Fatal(err)
+	}
+	admin := userWithTestPassword(t, pool, store, "admin@example.test", RoleAdministrator)
+	editor := userWithTestPassword(t, pool, store, "editor@example.test", RoleEditor)
+	token := signInForTest(t, store, admin, kept).SessionToken
+	_, sess, err := store.ResolveSession(t.Context(), token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		age  string
+		want uuid.UUID
+	}{
+		{"active", `UPDATE admin_sessions SET last_seen_at = now() - interval '9 minutes'`, editor.ID},
+		{"idle past the policy", `UPDATE admin_sessions SET last_seen_at = now() - interval '11 minutes'`, admin.ID},
+		{"past its own limit", `UPDATE impersonations SET started_at = now() - interval '31 minutes' WHERE ended_at IS NULL`, admin.ID},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			imp, err := store.StartImpersonation(t.Context(), &admin, sess.ID, editor.ID, "check")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(t.Context(), tt.age); err != nil {
+				t.Fatal(err)
+			}
+			u, _, err := store.ResolveSession(t.Context(), token)
+			if err != nil {
+				t.Fatalf("the administrator's own session ended: %v", err)
+			}
+			if u.ID != tt.want {
+				t.Errorf("resolved to %s, want %s", u.ID, tt.want)
+			}
+			if u.ID == editor.ID {
+				if _, err := store.EndImpersonation(t.Context(), sess.ID, ImpersonationEndExit); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var cause string
+			if err := pool.QueryRow(t.Context(), `SELECT end_cause FROM impersonations WHERE id = $1`, imp.ID).Scan(&cause); err != nil || cause != ImpersonationEndTimeout {
+				t.Errorf("end cause = %q, %v; want %q", cause, err, ImpersonationEndTimeout)
+			}
+		})
+	}
+}
+
+func stateOf(t *testing.T, start OIDCStart) string {
+	t.Helper()
+	u, err := url.Parse(start.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.Query().Get("state")
+}
