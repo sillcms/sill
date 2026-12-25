@@ -566,6 +566,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/link-target": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read where a link to an address leads
+         * @description For an address that is not saved in an entry yet, such as one just typed in the editor. The answer is what listEntryLinks says of a saved link, without field, block and text: an address of this site leads to the entry at that path, or to the one that one redirect leads to. Other addresses are never fetched. Needs entries:read. An empty href, one over 2048 bytes, and one with invalid UTF-8 or a NUL character are a 422.
+         */
+        get: operations["getLinkTarget"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/bulk": {
         parameters: {
             query?: never;
@@ -4558,15 +4578,17 @@ export interface components {
             fields: components["schemas"]["ContentField"][];
         };
         EntryLinkPage: {
-            data: components["schemas"]["EntryLink"][];
+            data: (components["schemas"]["EntryLink"] & {
+                field: string;
+            })[];
             total: number;
             complete: components["schemas"]["LinkIndexComplete"];
         };
         /** @description false after an upgrade, until the background job has indexed the entries saved before it. The list can miss links until then. */
         LinkIndexComplete: boolean;
         EntryLink: {
-            /** @description body, or the key of the custom field that holds the link */
-            field: string;
+            /** @description body, or the key of the custom field that holds the link. Absent for an address that was looked up by itself */
+            field?: string;
             /** @description For a link in the body, the index in body of the top-level block that holds it */
             block?: number;
             /** @description The address as saved; absent for a reference field */
@@ -5440,7 +5462,7 @@ export interface components {
             /** Format: uuid */
             translation_group?: string;
             title: string;
-            /** @description The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. A body stored before these limits still loads */
+            /** @description The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. The addresses of its links may take up 2 MiB, counted for every piece of text in a link, and its texts may insert 1,000 globals. A body stored before these limits still loads */
             body?: components["schemas"]["Body"];
             seo?: components["schemas"]["Seo"];
             /** @description Custom field values by field key. Omitted keeps them all; a key left out keeps its value, or takes the field's default when it has none; null clears it. A value the field does not take, a required field without a value and a key the type does not declare are refused with 422 on fields.<key>. At most 256 KiB together. A change to a published entry goes to its working draft. A field that is not translatable is changed on the entry its translations follow. An admin-only field needs a caller with entries:read. When type changes, only values of fields both types declare are kept, and an admin-only one only where the new type's field is admin-only too. */
@@ -8821,6 +8843,35 @@ export interface operations {
                         data: {
                             [key: string]: components["schemas"]["LinkedEntry"];
                         };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getLinkTarget: {
+        parameters: {
+            query: {
+                /** @description The address as it would be saved: a site path or a full URL */
+                href: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EntryLink"];
                     };
                 };
             };

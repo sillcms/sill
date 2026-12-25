@@ -1,5 +1,6 @@
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { Popover as BasePopover } from '@base-ui/react/popover';
+import { PreviewCard as BasePreviewCard } from '@base-ui/react/preview-card';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import { type ReactElement, type ReactNode, type RefObject, useEffect } from 'react';
 import { closePlainToasts } from '../toast';
@@ -122,8 +123,9 @@ export function Popover({
   );
 }
 
-// The place an anchored form follows, measured anew whenever it is positioned.
-export type PopoverAnchor = { getBoundingClientRect: () => DOMRect };
+// The place an anchored form or card follows, measured anew whenever it is
+// positioned. With contextElement that is also when a box around it scrolls.
+export type PopoverAnchor = { getBoundingClientRect: () => DOMRect; contextElement?: Element };
 
 // A small form beside a point on the page that no trigger element marks, such
 // as a field inside the live preview's frame. It is modal: its backdrop covers
@@ -174,6 +176,36 @@ export function AnchoredPopover({
         </BasePopover.Positioner>
       </BasePopover.Portal>
     </BasePopover.Root>
+  );
+}
+
+// A card beside a piece of text that no trigger component renders, such as a
+// link in the body editor. The caller opens and closes it: it takes no focus,
+// and neither Escape nor a press outside closes it by itself.
+export function AnchoredCard({
+  open,
+  anchor,
+  dir,
+  className,
+  children,
+}: {
+  open: boolean;
+  anchor: PopoverAnchor;
+  // The direction of the text at the anchor: the card starts where the text does.
+  dir: 'ltr' | 'rtl';
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <BasePreviewCard.Root open={open}>
+      <BasePreviewCard.Portal>
+        <BasePreviewCard.Positioner anchor={anchor} dir={dir} sideOffset={6} align="start" collisionPadding={8}>
+          <BasePreviewCard.Popup className={cx('ui-pop', className)} dir="ltr">
+            {children}
+          </BasePreviewCard.Popup>
+        </BasePreviewCard.Positioner>
+      </BasePreviewCard.Portal>
+    </BasePreviewCard.Root>
   );
 }
 

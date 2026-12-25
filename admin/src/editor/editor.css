@@ -2583,6 +2583,42 @@ button.ed-seo-check:focus-visible {
   transform-origin: 0 0;
 }
 
+/* Where the link under the pointer or the caret leads. */
+.ui-pop.ed-link-card {
+  inline-size: max-content;
+  min-inline-size: 0;
+  max-inline-size: min(320px, 100vw - 16px);
+  gap: 6px;
+}
+
+.ed-link-card p {
+  margin: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.ed-link-card .ed-link-to {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: var(--text-base);
+  font-weight: 500;
+}
+
+/* An address can be 2,000 characters long; the Link dialog has all of it. */
+.ed-link-card .ed-link-at {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--sub);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.ed-link-card .ed-link-note {
+  color: var(--mut);
+}
+
 /* The popover beside a button or image on the page (#795). */
 .ed-short > h2 {
   margin: 0;

@@ -1889,6 +1889,53 @@
         }
       }
     },
+    "/api/v1/admin/entries/link-target": {
+      "get": {
+        "operationId": "getLinkTarget",
+        "summary": "Read where a link to an address leads",
+        "tags": [
+          "entries"
+        ],
+        "description": "For an address that is not saved in an entry yet, such as one just typed in the editor. The answer is what listEntryLinks says of a saved link, without field, block and text: an address of this site leads to the entry at that path, or to the one that one redirect leads to. Other addresses are never fetched. Needs entries:read. An empty href, one over 2048 bytes, and one with invalid UTF-8 or a NUL character are a 422.",
+        "parameters": [
+          {
+            "name": "href",
+            "in": "query",
+            "required": true,
+            "schema": {"type": "string", "minLength": 1, "maxLength": 2048},
+            "description": "The address as it would be saved: a site path or a full URL"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {"$ref": "#/components/schemas/EntryLink"}
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/entries/bulk": {
       "post": {
         "operationId": "bulkEntries",
@@ -17084,7 +17131,7 @@
         "type": "object",
         "required": ["data", "total", "complete"],
         "properties": {
-          "data": {"type": "array", "items": {"$ref": "#/components/schemas/EntryLink"}},
+          "data": {"type": "array", "items": {"allOf": [{"$ref": "#/components/schemas/EntryLink"}, {"type": "object", "required": ["field"], "properties": {"field": {"type": "string"}}}]}},
           "total": {"type": "integer"},
           "complete": {"$ref": "#/components/schemas/LinkIndexComplete"}
         }
@@ -17095,9 +17142,9 @@
       },
       "EntryLink": {
         "type": "object",
-        "required": ["field", "state"],
+        "required": ["state"],
         "properties": {
-          "field": {"type": "string", "description": "body, or the key of the custom field that holds the link"},
+          "field": {"type": "string", "description": "body, or the key of the custom field that holds the link. Absent for an address that was looked up by itself"},
           "block": {"type": "integer", "minimum": 0, "description": "For a link in the body, the index in body of the top-level block that holds it"},
           "href": {"type": "string", "description": "The address as saved; absent for a reference field"},
           "text": {"type": "string", "description": "The link's text, at most 300 characters. One body keeps 256 KiB of link text; the links after that have none"},
@@ -19573,7 +19620,7 @@
           },
           "body": {
             "$ref": "#/components/schemas/Body",
-            "description": "The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. A body stored before these limits still loads"
+            "description": "The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. The addresses of its links may take up 2 MiB, counted for every piece of text in a link, and its texts may insert 1,000 globals. A body stored before these limits still loads"
           },
           "seo": {
             "$ref": "#/components/schemas/Seo"
