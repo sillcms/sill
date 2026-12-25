@@ -49,8 +49,9 @@ queries) are in `skills/go-expert/`. Load the skill in `skills/` that fits your 
   or edits in unrelated files; remove only the imports and helpers your own change left unused.
   Report a systemic issue separately instead of widening the change.
 - Run `scripts/check.sh` before you report the work done. It needs PostgreSQL on localhost:5442
-  (`docker compose up -d`). Run Go commands with `-p 1` (`go test -p 1`, `go vet -p 1`) as the
-  script does: database tests in every package share one test database and truncate its tables.
+  (`docker compose up -d`). Run Go commands with `-p 1` (`go test -p 1`, `go vet -p 1`): database
+  tests in every package share one test database and truncate its tables. Only `scripts/go-test.sh`,
+  which gives each package its own database, tests several at once.
 - A pull request title ends with the issue number it closes, e.g. `(#99)`, and the body says
   `Closes #99`.
 

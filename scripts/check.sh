@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The repo's done check: Go format, vet, lint on changed lines and tests (one package at a time), web type checks (.ts and .astro) and tests, admin type check, build, tests and React Doctor, TypeScript suppressions and assertions.
+# The repo's done check: Go format, vet, lint on changed lines and tests, web type checks (.ts and .astro) and tests, admin type check, build, tests and React Doctor, TypeScript suppressions and assertions.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Each checkout gets its own test database, so agents working in parallel worktrees
@@ -27,7 +27,7 @@ fi
       echo "check: changed-line lint skipped: no origin/main (run git fetch origin main)"
     fi
   fi
-  go test -p 1 -count=1 ./...
+  ../scripts/go-test.sh
 )
 (
   cd web

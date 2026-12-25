@@ -316,7 +316,7 @@ func TestSettingsReloadAfterListenerReconnects(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var n int
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE query = $1`, listenQuery).Scan(&n); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query = $1`, listenQuery).Scan(&n); err != nil {
 			t.Fatalf("find listener: %v", err)
 		}
 		if n == 1 && settings.count() == 1 {
@@ -327,7 +327,7 @@ func TestSettingsReloadAfterListenerReconnects(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if _, err := pool.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query = $1`, listenQuery); err != nil {
+	if _, err := pool.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND query = $1`, listenQuery); err != nil {
 		t.Fatalf("drop listener connection: %v", err)
 	}
 	deadline = time.Now().Add(10 * time.Second)

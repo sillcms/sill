@@ -290,7 +290,7 @@ func TestPublicAnalyticsServedFromSettingsCache(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var n int
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE query = $1`, listenQuery).Scan(&n); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query = $1`, listenQuery).Scan(&n); err != nil {
 			t.Fatalf("find settings listener: %v", err)
 		}
 		if n == 1 {
