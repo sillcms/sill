@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
 	"gocms/api/internal/email"
 )
 
@@ -23,10 +24,10 @@ func InviteRenewal(invitee string) New {
 // SampleMails holds the email of each notification, with made-up data.
 // SignedInAfterFailures is the alert that also goes to people who turned email off.
 type SampleMails struct {
-	TokenExpiring, InviteRenewal, FailedSignIns, SignedInAfterFailures email.Message
+	TokenExpiring, InviteRenewal, FailedSignIns, SignedInAfterFailures, DraftsDigest email.Message
 }
 
-// Samples writes every email as Notify does, with links to adminURL.
+// Samples writes every email as Notify and DigestMailWorker do, with links to adminURL.
 func Samples(adminURL string, now time.Time) SampleMails {
 	adminURL = strings.TrimRight(adminURL, "/")
 	alert := auth.SignInAlert{FailedAttempts: 5, FirstFailedAt: now, LastFailedAt: now}
@@ -37,5 +38,9 @@ func Samples(adminURL string, now time.Time) SampleMails {
 		InviteRenewal:         InviteRenewal("sam@example.com").message(adminURL),
 		FailedSignIns:         failed.message(adminURL),
 		SignedInAfterFailures: signInAlert(alert).message(adminURL),
+		DraftsDigest: digestMessage([]content.AgentDraft{
+			{Title: "Opening hours for the holidays", Type: "page", Agent: "Writing assistant"},
+			{Title: "What we shipped in spring", Type: "post", Agent: "Newsletter export"},
+		}, 2, adminURL),
 	}
 }

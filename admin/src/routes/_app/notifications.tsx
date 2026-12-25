@@ -68,7 +68,7 @@ function PreferencesForm({ initial }: { initial: NotificationPreferences }) {
       const saved = await saveNotificationPreferences(values, initial);
       queryClient.setQueryData(notificationKeys.preferences, saved);
       reset(notificationSettingsValues(saved)); showToast('Notification preferences saved.');
-    } catch (err) { applyServerErrors(err, setError, ['email_enabled', 'token_expiring', 'quiet_enabled', 'start', 'end', 'time_zone']); }
+    } catch (err) { applyServerErrors(err, setError, ['email_enabled', 'token_expiring', 'drafts_digest', 'quiet_enabled', 'start', 'end', 'time_zone']); }
   })}>
     <FormAlert errors={errors} />
     <fieldset className="notification-fields" disabled={isSubmitting}>
@@ -76,6 +76,8 @@ function PreferencesForm({ initial }: { initial: NotificationPreferences }) {
       <Switch checked={watch('email_enabled')} onCheckedChange={(value) => setValue('email_enabled', value, { shouldDirty: true })}>Email notifications</Switch>
       <p className="ui-help">In-app notifications remain available when email is off.</p>
       <Switch checked={watch('token_expiring')} onCheckedChange={(value) => setValue('token_expiring', value, { shouldDirty: true })}>API token expiry reminders</Switch>
+      <Switch checked={watch('drafts_digest')} onCheckedChange={(value) => setValue('drafts_digest', value, { shouldDirty: true })}>Daily list of drafts left by agents</Switch>
+      <p className="ui-help">Every day at 08:00 in the site’s time zone, the drafts that agents left since the last mail and that you may review. No mail goes out when there are none.</p>
       <Switch checked={watch('quiet_enabled')} onCheckedChange={(value) => setValue('quiet_enabled', value, { shouldDirty: true })}>Quiet hours</Switch>
       <p className="ui-help">Email waits until quiet hours end. A window can run overnight. If someone signs in to your account after several failed tries, that email is always sent, even during quiet hours or when email is off.</p>
       {watch('quiet_enabled') && <div className="notification-quiet">

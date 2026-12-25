@@ -1,8 +1,8 @@
 -- A restore from the admin changes nobody's way to sign in and gives nobody more
 -- access than they had just before it. This part runs before pg_restore and
 -- copies every table that signing in reads, the approval rule, the webhooks with
--- their delivery log and the email settings, whose sender gets the mail that
--- could not be delivered.
+-- their delivery log, the email settings, whose sender gets the mail that could
+-- not be delivered, and which daily mails have gone out.
 -- The sill command writes past the fence. With the tables locked by now, a change
 -- it makes from here on waits and then goes into the restored tables.
 -- pg_temp.keep_accounts() puts the copies in the restored tables and compares
@@ -13,7 +13,7 @@ DECLARE
 	name text;
 BEGIN
 	FOREACH name IN ARRAY ARRAY['users', 'user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities',
-		'two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings', 'site_settings'] LOOP
+		'two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings', 'draft_digests', 'site_settings'] LOOP
 		EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I', name || '_before', name);
 	END LOOP;
 END $$;
@@ -94,7 +94,8 @@ BEGIN
 		FROM pg_temp.users_before b WHERE b.id = u.id;
 	UPDATE users u SET email_managed_by = NULL, password_hash = NULL, password_changed_at = NULL
 		WHERE NOT EXISTS (SELECT FROM pg_temp.users_before b WHERE b.id = u.id);
-	FOREACH name IN ARRAY ARRAY['user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities'] LOOP
+	-- With the digests of the backup, a person could get a second mail for a day.
+	FOREACH name IN ARRAY ARRAY['user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities', 'draft_digests'] LOOP
 		EXECUTE format('DELETE FROM %I', name);
 		EXECUTE format('INSERT INTO %I SELECT b.* FROM pg_temp.%I b JOIN users u ON u.id = b.user_id', name, name || '_before');
 	END LOOP;

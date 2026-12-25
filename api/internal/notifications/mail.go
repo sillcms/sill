@@ -76,15 +76,8 @@ func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	if !enabled && !job.Args.IgnorePreferences {
 		return w.finish(ctx, job.Args.OutboxID, "cancelled", "")
 	}
-	if start != nil && end != nil && !job.Args.IgnorePreferences {
-		loc, err := time.LoadLocation(tz)
-		if err != nil {
-			loc = time.UTC
-		}
-		now := w.now()
-		if until, quiet := quietUntil(now.In(loc), int(*start), int(*end)); quiet {
-			return river.JobSnooze(until.Sub(now))
-		}
+	if wait := quietFor(w.now(), start, end, tz); wait > 0 && !job.Args.IgnorePreferences {
+		return river.JobSnooze(wait)
 	}
 	if err := w.mailer.Send(ctx, email.Message{To: to, Subject: subject, Text: body}); err != nil {
 		if job.Attempt >= job.MaxAttempts {
@@ -111,6 +104,23 @@ func (w *MailWorker) finish(ctx context.Context, id uuid.UUID, status, lastError
 		return fmt.Errorf("update outbox email: %w", err)
 	}
 	return nil
+}
+
+// quietFor is how long the quiet hours from start to end in time zone tz still
+// last at now: 0 outside of them, or when a person has none.
+func quietFor(now time.Time, start, end *int16, tz string) time.Duration {
+	if start == nil || end == nil {
+		return 0
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		loc = time.UTC
+	}
+	until, quiet := quietUntil(now.In(loc), int(*start), int(*end))
+	if !quiet {
+		return 0
+	}
+	return until.Sub(now)
 }
 
 // quietUntil reports whether local falls inside the quiet window from start

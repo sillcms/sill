@@ -66,7 +66,19 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Send delivers m. It returns a *Refusal when the server turns the mail down.
+// ErrUnconfirmed is matched by an error of a Send that gave the server the whole
+// mail and got no answer it could read. The server may deliver that mail, so
+// another Send can make it arrive twice.
+var ErrUnconfirmed = errors.New("the mail server did not confirm the mail")
+
+// unconfirmed keeps the text of the error in it, which Reason reads.
+type unconfirmed struct{ error }
+
+func (unconfirmed) Is(target error) bool { return target == ErrUnconfirmed }
+func (u unconfirmed) Unwrap() error      { return u.error }
+
+// Send delivers m. It returns a *Refusal when the server turns the mail down, and
+// an error that matches ErrUnconfirmed when it may have taken the mail.
 func (s *SMTP) Send(ctx context.Context, m Message) error {
 	sender := s.From
 	if m.From != "" {
@@ -146,7 +158,11 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 	if err := w.Close(); err != nil {
 		// net/smtp takes only 250 here, but RFC 5321 makes every 2xx a success. As
 		// a failure it would send the mail twice.
-		if reply, ok := errors.AsType[*textproto.Error](err); !ok || reply.Code/100 != 2 {
+		reply, ok := errors.AsType[*textproto.Error](err)
+		if !ok {
+			return unconfirmed{step(stepDataEnd, err)}
+		}
+		if reply.Code/100 != 2 {
 			return step(stepDataEnd, err)
 		}
 	}

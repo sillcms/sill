@@ -11,7 +11,8 @@ import (
 )
 
 // answeringSMTP takes one session and gives answer to the command that starts
-// with on, or to the message itself when on is ".". It accepts everything else.
+// with on, or to the message itself when on is ".". An empty answer closes the
+// connection. It accepts everything else.
 func answeringSMTP(t *testing.T, on, answer string) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -35,6 +36,9 @@ func answeringSMTP(t *testing.T, on, answer string) string {
 			case inData && line != ".":
 			case on != "" && (strings.HasPrefix(line, on) || on == "EHLO" && strings.HasPrefix(line, "HELO")):
 				inData = false
+				if answer == "" {
+					return
+				}
 				write(answer)
 			case line == ".":
 				inData = false
@@ -147,6 +151,28 @@ func TestAnySuccessAfterTheMessageIsAnAcceptedMail(t *testing.T) {
 		s := &SMTP{Addr: answeringSMTP(t, ".", answer), From: "news@example.com"}
 		if err := s.Send(t.Context(), Message{To: "ana@example.com", Subject: "Hi", Text: "x"}); err != nil {
 			t.Errorf("%s: %v, want an accepted mail", answer, err)
+		}
+	}
+}
+
+// A caller that must not send twice may only try again when the server surely did
+// not take the mail.
+func TestOnlyALostAnswerToTheMessageIsUnconfirmed(t *testing.T) {
+	for _, tc := range []struct {
+		name, on, answer string
+		unconfirmed      bool
+	}{
+		{"closed after the message", ".", "", true},
+		{"garbled answer to the message", ".", "what?", true},
+		{"refused message", ".", "554 5.7.1 spam", false},
+		{"asked to try later", ".", "451 4.3.0 later", false},
+		{"closed before the message", "DATA", "", false},
+		{"closed at the recipient", "RCPT", "", false},
+	} {
+		s := &SMTP{Addr: answeringSMTP(t, tc.on, tc.answer), From: "news@example.com"}
+		err := s.Send(t.Context(), Message{To: "ana@example.com", Subject: "Hi", Text: "Hello"})
+		if err == nil || errors.Is(err, ErrUnconfirmed) != tc.unconfirmed {
+			t.Errorf("%s: %v, unconfirmed %v, want %v", tc.name, err, errors.Is(err, ErrUnconfirmed), tc.unconfirmed)
 		}
 	}
 }

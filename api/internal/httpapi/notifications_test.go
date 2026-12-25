@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -129,13 +130,13 @@ func TestNotificationPreferencesAPI(t *testing.T) {
 		}
 		return out.Data
 	}
-	defaults := notifications.Preferences{EmailEnabled: true, Events: map[string]bool{notifications.EventTokenExpiring: true}}
+	defaults := notifications.Preferences{EmailEnabled: true, Events: map[string]bool{notifications.EventTokenExpiring: true, notifications.EventDraftsDigest: false}}
 	if got := get(); !reflect.DeepEqual(got, defaults) {
 		t.Fatalf("unsaved = %+v, want %+v", got, defaults)
 	}
 	want := notifications.Preferences{
 		EmailEnabled: true,
-		Events:       map[string]bool{notifications.EventTokenExpiring: false},
+		Events:       map[string]bool{notifications.EventTokenExpiring: false, notifications.EventDraftsDigest: true},
 		QuietHours:   &notifications.QuietHours{Start: "22:00", End: "07:00", TimeZone: "Asia/Jerusalem"},
 	}
 	if status, raw := apiRequest(t, app, http.MethodPut, path, token, want); status != fiber.StatusOK {
@@ -150,5 +151,22 @@ func TestNotificationPreferencesAPI(t *testing.T) {
 	}
 	if got := get(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("rejected put changed preferences to %+v", got)
+	}
+
+	// A token with chosen scopes may change the rest, but not this choice.
+	scoped, _, err := authStore.IssueToken(ctx, u.ID, auth.Credential{}, auth.NewToken{Name: "scoped", Scopes: []string{string(auth.CapPreferencesManageOwn)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, raw = apiRequest(t, app, http.MethodPut, path, scoped, map[string]any{"events": map[string]bool{notifications.EventDraftsDigest: false}})
+	if status != fiber.StatusForbidden || !strings.Contains(string(raw), "scoped tokens cannot turn the daily drafts email on or off") {
+		t.Fatalf("scoped token turning the digest off = %d %s, want 403", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPut, path, scoped, map[string]any{"email_enabled": true}); status != fiber.StatusOK {
+		t.Fatalf("scoped token saving the rest = %d %s, want 200", status, raw)
+	}
+	want.Events[notifications.EventTokenExpiring], want.QuietHours = true, nil
+	if got := get(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the scoped token's save = %+v, want %+v", got, want)
 	}
 }

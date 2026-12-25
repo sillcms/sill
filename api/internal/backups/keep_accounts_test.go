@@ -332,6 +332,29 @@ func TestRestoreKeepsTheEmailSettings(t *testing.T) {
 	}
 }
 
+// The daily mail about agents' drafts must not go out a second time because the
+// backup is from before it.
+func TestRestoreKeepsWhichDailyMailsWentOut(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin, removed := db.user("administrator"), db.user("editor")
+	db.exec(`INSERT INTO email_settings (digest_day) VALUES ('2026-12-09')`)
+	db.exec(`INSERT INTO draft_digests (user_id, day, status) SELECT id, '2026-12-09', 'queued' FROM users`)
+	backupID := backUp(t, s, pool)
+	db.exec(`UPDATE email_settings SET digest_day = '2026-12-10', events_off = '{drafts.digest}'`)
+	db.exec(`UPDATE draft_digests SET day = '2026-12-10', status = 'sent', covered_until = '2026-12-10T08:00:00Z'`)
+	db.exec(`DELETE FROM users WHERE id = $1`, removed)
+	digests := func() []string {
+		t.Helper()
+		return db.texts(`SELECT to_jsonb(d)::text FROM draft_digests d UNION ALL SELECT digest_day::text || events_off::text FROM email_settings`)
+	}
+	before := digests()
+	restoreAs(t, s, pool, admin, backupID)
+	if after := digests(); !slices.Equal(after, before) {
+		t.Errorf("daily mails after the restore = %v, want the ones from just before it, %v", after, before)
+	}
+}
+
 // The time to set up two-step sign-in is part of the site's rules, so a restore
 // must not start it again or bring an older one back.
 func TestRestoreKeepsTheTwoStepDeadlines(t *testing.T) {

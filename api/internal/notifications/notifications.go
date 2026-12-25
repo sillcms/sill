@@ -1,5 +1,6 @@
 // Package notifications keeps each user's in-app notifications and their
-// delivery preferences, and queues the matching emails in email_outbox.
+// delivery preferences, and queues the matching emails in email_outbox. It also
+// sends the daily digest of the drafts that agents left.
 package notifications
 
 import (
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -36,12 +38,23 @@ const EventInviteRenewal = "invite.renewal_requested"
 // EventSignInAlert tells a user about a run of failed sign-ins on their account.
 const EventSignInAlert = "sign_in.suspicious"
 
-// Events lists every event a user can turn email off for.
-var Events = []string{EventTokenExpiring}
+// EventDraftsDigest is the daily email about the drafts that agents left for
+// review. It has no notification in the admin.
+const EventDraftsDigest = "drafts.digest"
+
+// Events lists every event a user can turn email on or off for.
+var Events = []string{EventTokenExpiring, EventDraftsDigest}
+
+// optInEvents are the Events that send email only to users who turned them on.
+var optInEvents = []string{EventDraftsDigest}
 
 // SiteEvents lists every event the site can turn email off for. EventSignInAlert
 // is not one: it is about the safety of an account.
-var SiteEvents = []string{EventTokenExpiring, EventInviteRenewal}
+var SiteEvents = []string{EventTokenExpiring, EventInviteRenewal, EventDraftsDigest}
+
+// ErrOptIn refuses to turn an opt-in email on or off with a credential that may
+// not make that choice for the user.
+var ErrOptIn = errors.New("only the user can turn an opt-in email on or off")
 
 // maxMarkIDs caps how many notifications one PATCH can name.
 const maxMarkIDs = 100
@@ -258,6 +271,8 @@ type Preferences struct {
 	EmailEnabled bool            `json:"email_enabled"`
 	Events       map[string]bool `json:"events"`
 	QuietHours   *QuietHours     `json:"quiet_hours"`
+	// named holds the events a decoded body set.
+	named map[string]bool
 }
 
 // QuietHours hold email from Start until End, as HH:MM local times in
@@ -273,13 +288,13 @@ var clockRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 func defaultPreferences() Preferences {
 	p := Preferences{EmailEnabled: true, Events: make(map[string]bool, len(Events))}
 	for _, e := range Events {
-		p.Events[e] = true
+		p.Events[e] = !slices.Contains(optInEvents, e)
 	}
 	return p
 }
 
 // DecodePreferences reads a full preferences body. An omitted field gets its
-// default: email on, every event on, no quiet hours.
+// default: email on, the drafts digest off, every other event on, no quiet hours.
 func DecodePreferences(r io.Reader) (Preferences, error) {
 	var w struct {
 		EmailEnabled *bool           `json:"email_enabled"`
@@ -295,6 +310,7 @@ func DecodePreferences(r io.Reader) (Preferences, error) {
 		return Preferences{}, ValidationError{Msg: "invalid JSON body"}
 	}
 	p := defaultPreferences()
+	p.named = w.Events
 	if w.EmailEnabled != nil {
 		p.EmailEnabled = *w.EmailEnabled
 	}
@@ -334,13 +350,24 @@ func clockString(minutes int16) string {
 // Preferences returns userID's preferences, or the defaults when none are
 // saved.
 func (s *Store) Preferences(ctx context.Context, userID uuid.UUID) (Preferences, error) {
+	return loadPreferences(ctx, s.pool, userID, "")
+}
+
+// querier is a pool or a transaction.
+type querier interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// loadPreferences reads userID's preferences. lock is empty or a locking clause.
+func loadPreferences(ctx context.Context, q querier, userID uuid.UUID, lock string) (Preferences, error) {
 	p := defaultPreferences()
-	var off map[string]bool
+	var saved map[string]bool
 	var start, end *int16
 	var tz string
-	err := s.pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT email_enabled, email_events, quiet_start, quiet_end, time_zone
-		FROM notification_preferences WHERE user_id = $1`, userID).Scan(&p.EmailEnabled, &off, &start, &end, &tz)
+		FROM notification_preferences WHERE user_id = $1 `+lock, userID).Scan(&p.EmailEnabled, &saved, &start, &end, &tz)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, nil
 	}
@@ -348,7 +375,7 @@ func (s *Store) Preferences(ctx context.Context, userID uuid.UUID) (Preferences,
 		return Preferences{}, fmt.Errorf("load notification preferences: %w", err)
 	}
 	for e := range p.Events {
-		if on, ok := off[e]; ok {
+		if on, ok := saved[e]; ok {
 			p.Events[e] = on
 		}
 	}
@@ -361,10 +388,38 @@ func (s *Store) Preferences(ctx context.Context, userID uuid.UUID) (Preferences,
 // PutPreferences replaces userID's preferences with p, which must come from
 // DecodePreferences.
 func (s *Store) PutPreferences(ctx context.Context, userID uuid.UUID, p Preferences) (Preferences, error) {
-	off := map[string]bool{}
-	for e, on := range p.Events {
-		if !on {
-			off[e] = false
+	return p, savePreferences(ctx, s.pool, userID, p)
+}
+
+// PutPreferencesScoped is PutPreferences for a token with chosen scopes, which
+// may not decide about the opt-in emails: they stay as the user left them. It
+// returns ErrOptIn when p names another choice for one.
+func (s *Store) PutPreferencesScoped(ctx context.Context, userID uuid.UUID, p Preferences) (Preferences, error) {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// A row to lock, so that a choice the user makes meanwhile is not lost.
+		if _, err := tx.Exec(ctx, `INSERT INTO notification_preferences (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, userID); err != nil {
+			return fmt.Errorf("lock notification preferences: %w", err)
+		}
+		saved, err := loadPreferences(ctx, tx, userID, "FOR UPDATE")
+		if err != nil {
+			return err
+		}
+		for _, e := range optInEvents {
+			if on, ok := p.named[e]; ok && on != saved.Events[e] {
+				return ErrOptIn
+			}
+			p.Events[e] = saved.Events[e]
+		}
+		return savePreferences(ctx, tx, userID, p)
+	})
+	return p, err
+}
+
+func savePreferences(ctx context.Context, q querier, userID uuid.UUID, p Preferences) error {
+	changed := map[string]bool{}
+	for e, on := range defaultPreferences().Events {
+		if p.Events[e] != on {
+			changed[e] = p.Events[e]
 		}
 	}
 	var start, end *int16
@@ -373,15 +428,15 @@ func (s *Store) PutPreferences(ctx context.Context, userID uuid.UUID, p Preferen
 		s, e := clockMinutes(q.Start), clockMinutes(q.End)
 		start, end, tz = &s, &e, q.TimeZone
 	}
-	if _, err := s.pool.Exec(ctx, `
+	if _, err := q.Exec(ctx, `
 		INSERT INTO notification_preferences (user_id, email_enabled, email_events, quiet_start, quiet_end, time_zone)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (user_id) DO UPDATE SET
 			email_enabled = EXCLUDED.email_enabled, email_events = EXCLUDED.email_events,
 			quiet_start = EXCLUDED.quiet_start, quiet_end = EXCLUDED.quiet_end,
 			time_zone = EXCLUDED.time_zone, updated_at = now()`,
-		userID, p.EmailEnabled, off, start, end, tz); err != nil {
-		return Preferences{}, fmt.Errorf("save notification preferences: %w", err)
+		userID, p.EmailEnabled, changed, start, end, tz); err != nil {
+		return fmt.Errorf("save notification preferences: %w", err)
 	}
-	return p, nil
+	return nil
 }

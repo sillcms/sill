@@ -4204,12 +4204,12 @@ export interface paths {
         };
         /**
          * Read the signed-in user's notification preferences
-         * @description A user who has saved none gets email on, every event on and no quiet hours.
+         * @description A user who has saved none gets email on, every event on but drafts.digest, and no quiet hours.
          */
         get: operations["getMyNotificationPreferences"];
         /**
          * Replace the signed-in user's notification preferences
-         * @description Replaces every preference: an omitted field gets its default, and an event left out of events stays on. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false. Neither applies to the email about a sign-in that succeeded after failed tries, which is always sent, at once.
+         * @description Replaces every preference: an omitted field gets its default, and so does an event left out of events: drafts.digest is off, the others are on. A token with chosen scopes cannot turn drafts.digest on or off: another value than the saved one answers 403, and a body without it leaves it as it is. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false. Neither applies to the email about a sign-in that succeeded after failed tries, which is always sent, at once.
          */
         put: operations["putMyNotificationPreferences"];
         post?: never;
@@ -5084,7 +5084,7 @@ export interface components {
             enabled: boolean;
         };
         EmailEventsInput: {
-            /** @description Switch per event key: token.expiring and invite.renewal_requested */
+            /** @description Switch per event key: token.expiring, invite.renewal_requested and drafts.digest */
             events: {
                 [key: string]: boolean;
             };
@@ -7488,9 +7488,12 @@ export interface components {
         NotificationPreferences: {
             /** @description Whether to email notifications at all; defaults to true */
             email_enabled?: boolean;
-            /** @description Whether each event may send email. A response lists every event. */
+            /** @description Whether each event sends email. A response lists every event. */
             events?: {
+                /** @description A reminder before an API token expires; defaults to true */
                 "token.expiring"?: boolean;
+                /** @description The daily list of drafts that agents left for review, at 08:00 in the site's time zone; defaults to false */
+                "drafts.digest"?: boolean;
             };
             quiet_hours?: components["schemas"]["QuietHours"] | null;
         };

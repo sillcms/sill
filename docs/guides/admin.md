@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers staying signed in, login history, sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, the live preview, and how an administrator views the admin as another user.
+The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers staying signed in, login history, sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, the live preview, the daily mail about agents' drafts, and how an administrator views the admin as another user.
 
 ## Return to the page after sign-in
 
@@ -127,6 +127,13 @@ The entry editor's Preview pane draws your unsaved edits with the active theme a
 - **Several API processes need sticky sessions.** Drafts are not shared between processes, so route the admin's `PUT .../live-preview` and the renderer's preview requests to the same process, or the frame shows "not found".
 - **Two tabs of one browser share one preview of the same entry.** The draft is keyed by the session and entry, not by the tab, so each pane can replace the fields the other one sent. The editor warns when it notices the entry open in another tab; use one tab for the live preview.
 - If you lose the right to edit the entry while the pane is open, the frame says so (`403`) instead of showing the draft.
+
+## Get a daily mail about agents' drafts
+
+1. Open **Notifications** and choose **Email preferences**.
+2. Turn on **Daily list of drafts left by agents** and choose **Save preferences**.
+
+Each morning at 08:00 in the site's time zone, Sill then mails you the drafts that agents left since the last mail and that wait for a review. You get only drafts that your entries list shows you, and no mail when there are none. An administrator can turn this mail off for the whole site. [Email](email.md#daily-list-of-agents-drafts) says which drafts count.
 
 ## View the admin as another user
 
