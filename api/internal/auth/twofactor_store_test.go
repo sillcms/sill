@@ -139,7 +139,7 @@ func TestTwoFactorEnrollmentAndLoginVerification(t *testing.T) {
 		t.Fatalf("verified session does not resolve: %v", err)
 	}
 
-	history, err := store.ListLoginHistory(ctx, u.ID, 50, 0)
+	history, err := store.ListLoginHistory(ctx, u.ID, LoginHistoryFilter{}, 50, 0)
 	if err != nil {
 		t.Fatalf("login history: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestTOTPCodeCannotBeReplayed(t *testing.T) {
 	if _, err := store.CompleteTwoFactorLogin(ctx, pending.SessionToken, code, false, LoginMetadata{}); !errors.Is(err, ErrInvalidTwoFactorCode) {
 		t.Fatalf("replayed code err = %v, want ErrInvalidTwoFactorCode", err)
 	}
-	history, err := store.ListLoginHistory(ctx, u.ID, 50, 0)
+	history, err := store.ListLoginHistory(ctx, u.ID, LoginHistoryFilter{}, 50, 0)
 	if err != nil {
 		t.Fatalf("login history: %v", err)
 	}
@@ -262,7 +262,7 @@ func TestRecoveryCodeCompletesLoginOnce(t *testing.T) {
 	if _, err := store.CompleteTwoFactorLogin(ctx, pending.SessionToken, enrollment.RecoveryCodes[0], true, LoginMetadata{}); !errors.Is(err, ErrInvalidTwoFactorCode) {
 		t.Fatalf("reused recovery code err = %v, want ErrInvalidTwoFactorCode", err)
 	}
-	history, err := store.ListLoginHistory(ctx, u.ID, 50, 0)
+	history, err := store.ListLoginHistory(ctx, u.ID, LoginHistoryFilter{}, 50, 0)
 	if err != nil {
 		t.Fatalf("login history: %v", err)
 	}
@@ -321,13 +321,13 @@ func TestTwoFactorPolicyRequiresEnrollmentAndBlocksDisable(t *testing.T) {
 	if !status.Enabled || !status.Required {
 		t.Fatalf("status = %+v, want enabled and required", status)
 	}
-	if err := store.DisableTwoFactor(ctx, u.ID); err == nil {
+	if err := store.DisableTwoFactor(ctx, u.ID, uuid.Nil); err == nil {
 		t.Fatal("required two-factor enrollment could be disabled")
 	}
 	if _, err := store.PutTwoFactorPolicy(ctx, nil); err != nil {
 		t.Fatalf("clear policy: %v", err)
 	}
-	if err := store.DisableTwoFactor(ctx, u.ID); err != nil {
+	if err := store.DisableTwoFactor(ctx, u.ID, uuid.Nil); err != nil {
 		t.Fatalf("disable after clearing policy: %v", err)
 	}
 }
@@ -436,11 +436,11 @@ func TestUnreadableTwoFactorResetThenEnrollAndSignIn(t *testing.T) {
 		return list[0].TwoFactorUnreadable
 	}
 
-	if err := store.ResetUnreadableTwoFactor(ctx, u.ID); !errors.Is(err, ErrTwoFactorReadable) || unreadable() {
+	if err := store.ResetUnreadableTwoFactor(ctx, u.ID, uuid.Nil); !errors.Is(err, ErrTwoFactorReadable) || unreadable() {
 		t.Fatalf("reset of a working setup err = %v, unreadable = %v; want ErrTwoFactorReadable, false", err, unreadable())
 	}
 	storeCiphertext(t, pool, u.ID, sealWithLegacyKey(t, "test-only two-factor key", enrollmentSecret(t, enrollment)))
-	if err := store.ResetUnreadableTwoFactor(ctx, u.ID); !errors.Is(err, ErrTwoFactorReadable) || unreadable() {
+	if err := store.ResetUnreadableTwoFactor(ctx, u.ID, uuid.Nil); !errors.Is(err, ErrTwoFactorReadable) || unreadable() {
 		t.Fatalf("reset of a legacy-sealed setup err = %v, unreadable = %v; want ErrTwoFactorReadable, false", err, unreadable())
 	}
 
@@ -451,10 +451,10 @@ func TestUnreadableTwoFactorResetThenEnrollAndSignIn(t *testing.T) {
 	if !unreadable() {
 		t.Fatal("the directory does not mark the unreadable setup")
 	}
-	if err := store.ResetUnreadableTwoFactor(ctx, u.ID); err != nil {
+	if err := store.ResetUnreadableTwoFactor(ctx, u.ID, uuid.Nil); err != nil {
 		t.Fatalf("reset: %v", err)
 	}
-	if err := store.ResetUnreadableTwoFactor(ctx, u.ID); !errors.Is(err, ErrTwoFactorNotEnabled) {
+	if err := store.ResetUnreadableTwoFactor(ctx, u.ID, uuid.Nil); !errors.Is(err, ErrTwoFactorNotEnabled) {
 		t.Fatalf("second reset err = %v, want ErrTwoFactorNotEnabled", err)
 	}
 

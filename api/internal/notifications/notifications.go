@@ -32,6 +32,9 @@ const EventTokenExpiring = "token.expiring"
 // asked for a new one.
 const EventInviteRenewal = "invite.renewal_requested"
 
+// EventSignInAlert tells a user about a run of failed sign-ins on their account.
+const EventSignInAlert = "sign_in.suspicious"
+
 // Events lists every event a user can turn email off for.
 var Events = []string{EventTokenExpiring}
 
@@ -67,6 +70,9 @@ type New struct {
 	Body      string
 	Link      string
 	DedupeKey string
+	// ignorePreferences sends the email even when the user has turned email off,
+	// and during their quiet hours.
+	ignorePreferences bool
 }
 
 type jobInserter interface {
@@ -139,7 +145,7 @@ func (s *Store) Notify(ctx context.Context, tx pgx.Tx, userID uuid.UUID, n New) 
 }
 
 // queueEmail queues the email for notification id when the user wants
-// email for n.Event.
+// email for n.Event, or n ignores that choice.
 func (s *Store) queueEmail(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID, n New) error {
 	text := n.Body
 	if n.Link != "" {
@@ -155,17 +161,17 @@ func (s *Store) queueEmail(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID,
 		FROM users u
 		LEFT JOIN notification_preferences p ON p.user_id = u.id
 		WHERE u.id = $5 AND u.deactivated_at IS NULL
-			AND COALESCE(p.email_enabled, true)
-			AND COALESCE((p.email_events ->> $6)::boolean, true)
+			AND ($7 OR COALESCE(p.email_enabled, true)
+				AND COALESCE((p.email_events ->> $6)::boolean, true))
 		ON CONFLICT (notification_id) DO NOTHING`,
-		outboxID, id, n.Title, text, userID, n.Event)
+		outboxID, id, n.Title, text, userID, n.Event, n.ignorePreferences)
 	if err != nil {
 		return fmt.Errorf("queue notification email: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	if _, err := s.jobs.InsertTx(ctx, tx, MailArgs{OutboxID: outboxID}, nil); err != nil {
+	if _, err := s.jobs.InsertTx(ctx, tx, MailArgs{OutboxID: outboxID, IgnorePreferences: n.ignorePreferences}, nil); err != nil {
 		return fmt.Errorf("enqueue notification email: %w", err)
 	}
 	return nil

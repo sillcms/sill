@@ -265,6 +265,21 @@ a:where(:not([class])) {
   color: var(--ink);
 }
 
+.auth-keep .ui-check-label {
+  min-height: 24px;
+}
+
+.auth-keep .ui-help {
+  /* Lines up with the label's text, past the box. */
+  padding-inline-start: 24px;
+}
+
+@media (pointer: coarse) {
+  .auth-keep .ui-check-label {
+    min-height: 44px;
+  }
+}
+
 .auth-actions {
   display: flex;
   flex-wrap: wrap;

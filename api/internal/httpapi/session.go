@@ -29,8 +29,9 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
 		type loginInput struct {
-			Email    string `json:"email"`
-			Password string `json:"password"`
+			Email        string `json:"email"`
+			Password     string `json:"password"`
+			KeepSignedIn bool   `json:"keep_signed_in"`
 		}
 		in, err := bindBody[loginInput](c)
 		if err != nil {
@@ -48,7 +49,9 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		if err := allow(c, ip, rateLimit(perEmail, emailKey)); err != nil {
 			return err
 		}
-		result, err := d.Auth.Login(c.Context(), email, in.Password, loginMetadata(c, d))
+		meta := loginMetadata(c, d)
+		meta.KeepSignedIn = in.KeepSignedIn
+		result, err := d.Auth.Login(c.Context(), email, in.Password, meta)
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid email or password")
 		}
@@ -142,6 +145,19 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			MaxLength int `json:"max_length"`
 		}
 		return sendData(c, fiber.StatusOK, requirements{MinLength: policy.MinLength, MaxLength: auth.MaxPasswordLength})
+	})
+
+	// Only the switch is public, because the sign-in page shows it as a
+	// checkbox; the lifetimes stay with administrators.
+	app.Get("/api/v1/admin/session/options", func(c fiber.Ctx) error {
+		policy, err := d.Auth.GetSessionPolicy(c.Context())
+		if err != nil {
+			return err
+		}
+		type options struct {
+			AllowKeepSignedIn bool `json:"allow_keep_signed_in"`
+		}
+		return sendData(c, fiber.StatusOK, options{AllowKeepSignedIn: policy.AllowKeepSignedIn})
 	})
 
 	resetPerIP := auth.NewRateLimiter(10, time.Hour)
@@ -339,6 +355,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+	registerLoginHistoryRoutes(adm, d)
 	perUserCheck := auth.NewRateLimiter(120, 15*time.Minute)
 	adm.Post("/password-check", refuseOAuthToken, func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
@@ -358,18 +375,6 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, check)
 	})
-	adm.Get("/login-history", refuseOAuthToken, func(c fiber.Ctx) error {
-		u, _ := auth.UserFromContext(c)
-		limit, offset, err := listPage(c)
-		if err != nil {
-			return err
-		}
-		history, err := d.Auth.ListLoginHistory(c.Context(), u.ID, limit, offset)
-		if err != nil {
-			return err
-		}
-		return sendData(c, fiber.StatusOK, history)
-	})
 	adm.Get("/security/session-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
 		policy, err := d.Auth.GetSessionPolicy(c.Context())
 		if err != nil {
@@ -379,14 +384,15 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 	})
 	adm.Put("/security/session-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
 		type policyInput struct {
-			IdleTimeoutSeconds      int `json:"idle_timeout_seconds"`
-			AbsoluteLifetimeSeconds int `json:"absolute_lifetime_seconds"`
+			IdleTimeoutSeconds      int   `json:"idle_timeout_seconds"`
+			AbsoluteLifetimeSeconds int   `json:"absolute_lifetime_seconds"`
+			AllowKeepSignedIn       *bool `json:"allow_keep_signed_in"`
 		}
 		in, err := bindBody[policyInput](c)
 		if err != nil {
 			return err
 		}
-		policy, err := d.Auth.PutSessionPolicy(c.Context(), in.IdleTimeoutSeconds, in.AbsoluteLifetimeSeconds)
+		policy, err := d.Auth.PutSessionPolicy(c.Context(), in.IdleTimeoutSeconds, in.AbsoluteLifetimeSeconds, in.AllowKeepSignedIn)
 		if err != nil {
 			return err
 		}

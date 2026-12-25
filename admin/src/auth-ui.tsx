@@ -1,5 +1,8 @@
+import { useQuery } from '@tanstack/react-query';
 import { CircleAlert, Eye, EyeOff } from 'lucide-react';
 import { type ComponentProps, type ReactNode, useState } from 'react';
+import { signInOptionsQuery } from './api';
+import { Checkbox } from './ui/Choice';
 import { cx } from './ui/cx';
 
 // The centred card shared by sign-in, two-step and password reset.
@@ -47,6 +50,20 @@ export function PasswordInput({
       >
         {shown ? <EyeOff size={15} aria-hidden /> : <Eye size={15} aria-hidden />}
       </button>
+    </div>
+  );
+}
+
+// Shows only once the server says the session policy allows it.
+export function KeepSignedIn({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+  const options = useQuery(signInOptionsQuery);
+  if (!options.data?.allow_keep_signed_in) return null;
+  return (
+    <div className="auth-keep">
+      <Checkbox checked={checked} onCheckedChange={onCheckedChange}>
+        Keep me signed in
+      </Checkbox>
+      <p className="ui-help">Leave this off on a shared computer.</p>
     </div>
   );
 }

@@ -21,7 +21,7 @@ import {
   signInTimedOut,
   verifyMutation,
 } from '../auth';
-import { AuthError, AuthLayout, PasswordInput } from '../auth-ui';
+import { AuthError, AuthLayout, KeepSignedIn, PasswordInput } from '../auth-ui';
 import { browserStorage, pruneExpiredDrafts } from '../editor/draft-store';
 import { returnPathParam } from '../return-path';
 import { ssoMessage, ssoProviderQuery, ssoStartURL } from '../sso';
@@ -40,6 +40,7 @@ export const Route = createFileRoute('/login')({
 const LoginSchema = z.object({
   email: z.email('Enter your email address.'),
   password: z.string().min(1, 'Enter your password.'),
+  keepSignedIn: z.boolean(),
 });
 type LoginForm = z.infer<typeof LoginSchema>;
 
@@ -64,14 +65,16 @@ function LoginPage() {
     handleSubmit,
     getValues,
     setValue,
+    watch,
     formState: { errors },
   } = useForm<LoginForm>({
     resolver: zodResolver(LoginSchema),
-    defaultValues: { email: '', password: '' },
+    defaultValues: { email: '', password: '', keepSignedIn: false },
   });
+  const keepSignedIn = watch('keepSignedIn');
   const signedIn = () => void finishSignIn(queryClient, navigate, redirect);
   const signIn = useMutation({
-    mutationFn: (values: LoginForm) => login(values.email, values.password),
+    mutationFn: (values: LoginForm) => login(values.email, values.password, values.keepSignedIn),
     // The variables hold the password; drop them as soon as the page unmounts.
     gcTime: 0,
     meta: { errorToast: false },
@@ -180,13 +183,14 @@ function LoginPage() {
             Ask an administrator for a reset link.
           </p>
         </div>
+        <KeepSignedIn checked={keepSignedIn} onCheckedChange={(checked) => setValue('keepSignedIn', checked)} />
         <Button type="submit" variant="primary" size="lg" className="auth-submit" disabled={signIn.isPending}>
           {signIn.isPending ? 'Signing in…' : 'Sign in'}
         </Button>
         {provider.data?.enabled && (
           <>
             <p className="auth-or">or</p>
-            <a className="ui-btn ui-btn-lg auth-submit auth-sso" href={ssoStartURL(redirect)}>
+            <a className="ui-btn ui-btn-lg auth-submit auth-sso" href={ssoStartURL(redirect, keepSignedIn)}>
               Sign in with {provider.data.name}
             </a>
           </>
