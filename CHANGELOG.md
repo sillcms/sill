@@ -120,6 +120,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - The links list of an entry keeps at most 256 KiB of link text for one body. After the upgrade a background job reads the links of all entries again, and until it is done the lists answer `complete: false`. A references list that takes too long answers `503` with `Retry-After`.
 - Cached pages from an older renderer build are rendered again after a deploy, and `PAGE_CACHE_TTL` is empty by default. See the [upgrade notes](docs/api/upgrading.md#check-before-you-upgrade).
 - Webhook test events have their own queue, so they no longer hold up resends.
+- **Breaking for integrations:** `DELETE /api/v1/admin/users/{id}/two-factor` refuses every API token with `403`. It needs a browser session and the administrator's own password. See [Check before you upgrade](docs/api/upgrading.md#check-before-you-upgrade).
 - When the mail server refuses the saved sender, Sill sends that mail once more from `MAIL_FROM`, and **Integrations → Email** says "Sender refused" until a mail with the saved address goes through. Undeliverable mail comes back to the saved address with its text and links, so use a mailbox that only administrators read.
 - The API does not start when `MAIL_FROM` is not a valid sender.
 - Mail errors in the log and the admin hold the step and the reply code, such as `smtp rcpt: 550 5.1.1`, and no longer the mail server's words, which can repeat the recipient or a link.
