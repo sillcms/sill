@@ -148,13 +148,20 @@ test('Metrics shows the page cache hit rate of both weeks and what a CDN hides',
   expect(html).toContain('50% in the previous 7 days');
   expect(html).toContain('pages the CDN answers itself never reach Sill');
   expect(await renderHome('author', undefined, { current: { hit_rate: 0 } })).toContain(
+    'Too few page requests in the previous 7 days',
+  );
+  const counted = { hits: 0, misses: 0, hit_rate: null };
+  expect(await renderHome('editor', undefined, { current: { hits: 0, misses: 3, hit_rate: 0 }, previous: counted })).toContain(
     'No page requests in the previous 7 days',
   );
 });
 
 test('without a hit rate, Metrics says why there is none', async () => {
-  const fresh = await renderHome('author');
+  const counted = { hits: 0, misses: 0, hit_rate: null };
+  const fresh = await renderHome('editor', undefined, { current: counted, previous: counted });
   expect(fresh).toContain('No page requests reached Sill in the last 7 days.');
+  // Without the counts there is no rate below 100 requests either.
+  expect(await renderHome('author')).toContain('Too few page requests in the last 7 days to show a rate. It takes at least 100.');
   expect(fresh).toContain('pages the CDN answers itself never reach Sill');
   expect(await renderHome('author', undefined, { page_cache: 'static' })).toContain('this site does not use the page cache');
   const off = await renderHome('author', undefined, { page_cache: 'off', current: { hit_rate: 0 } });

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"sync"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -28,6 +29,9 @@ func registerEntryMarkdownRoutes(adm fiber.Router, d Deps, saveLimit fiber.Handl
 	const tooMany = "too many exports, try again in a minute"
 	limitExports := limitBy(newRateLimiter(entryExportRate), byUser, tooMany)
 	limitZips := limitBy(newRateLimiter(zipExportRate), byUser, tooMany)
+	// The users whose zip is being built. A zip can take much processor time,
+	// so each user gets one at a time, counted per API process.
+	var zipping sync.Map
 	adm.Get("/entries/:id/export", auth.Require(auth.CapEntriesRead), limitExports, func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
@@ -48,6 +52,13 @@ func registerEntryMarkdownRoutes(adm fiber.Router, d Deps, saveLimit fiber.Handl
 		if err != nil {
 			return err
 		}
+		user := byUser(c)
+		if _, busy := zipping.LoadOrStore(user, true); busy {
+			return fiber.NewError(fiber.StatusConflict, "another export of yours is still running: wait for it to finish")
+		}
+		// The work goes on when the client stops waiting, so the place is
+		// taken until it ends.
+		defer zipping.Delete(user)
 		u, _ := auth.UserFromContext(c)
 		file, skipped, err := d.Store.ExportMarkdownZip(c.Context(), in.IDs, u)
 		if errors.Is(err, content.ErrMarkdownZipTooLarge) {

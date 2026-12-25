@@ -110,6 +110,10 @@ type cacheStats struct {
 	PageCache string      `json:"page_cache"`
 }
 
+// minRateRequests is the fewest page requests of a period that a caller without
+// the counts gets a rate for.
+const minRateRequests = 100
+
 // cachePeriod has the counts only for a caller with integrations:read, which
 // the page views in the analytics reports need too.
 type cachePeriod struct {
@@ -122,7 +126,7 @@ func newCachePeriod(p sitecache.HitPeriod, counts bool) cachePeriod {
 	if counts {
 		return cachePeriod{Hits: &p.Hits, Misses: &p.Misses, HitRate: p.HitRate}
 	}
-	if p.HitRate == nil {
+	if p.HitRate == nil || p.Hits+p.Misses < minRateRequests {
 		return cachePeriod{}
 	}
 	// The exact rate of a quiet site gives its counts away: 0.98039… is 50 of 51.

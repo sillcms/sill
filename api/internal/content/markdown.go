@@ -79,9 +79,14 @@ const (
 	// mdMaxLines is the most lines in one paragraph. For every line that a link's
 	// text or title runs over, the parser goes through all lines after it.
 	mdMaxLines = 5000
+	// mdMaxWork bounds markers times lines, summed over the paragraphs of a
+	// file: that is how far the parser may read for them, and a file full of
+	// paragraphs within the two limits above would take seconds.
+	mdMaxWork = 10_000_000
 
 	mdCrowdedProblem = "the paragraph has too much formatting to read; split it"
 	mdLongProblem    = "the paragraph has too many lines to read; split it"
+	mdHeavyProblem   = "the file has too much formatting in long paragraphs to read; split them"
 )
 
 // mdOutline reads only the block structure of a text, in linear time, and
@@ -133,9 +138,11 @@ func readMarkdown(source []byte, firstLine int) (mdBody, error) {
 	return r.body, r.err
 }
 
-// mdCrowded returns where the first text with more than mdMaxMarkers markers or
-// mdMaxLines lines starts, and which of the two it is. problem is "" without one.
+// mdCrowded returns where the first text that passes mdMaxMarkers, mdMaxLines or,
+// with the texts before it, mdMaxWork starts, and which it is. problem is ""
+// without one.
 func mdCrowded(doc ast.Node, source []byte) (at int, problem string) {
+	work := 0
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering || n.Type() != ast.TypeBlock || n.IsRaw() {
 			return ast.WalkContinue, nil
@@ -146,11 +153,14 @@ func mdCrowded(doc ast.Node, source []byte) (at int, problem string) {
 			segment := lines.At(i)
 			markers += mdMarkers(segment.Value(source))
 		}
+		work += markers * lines.Len()
 		switch {
 		case markers > mdMaxMarkers:
 			problem = mdCrowdedProblem
 		case lines.Len() > mdMaxLines:
 			problem = mdLongProblem
+		case work > mdMaxWork:
+			problem = mdHeavyProblem
 		default:
 			return ast.WalkContinue, nil
 		}

@@ -210,6 +210,13 @@ for (const [name, ask] of [['a download', downloadOne], ['an export of the selec
   });
 }
 
+test('an export while another is still running says so', async () => {
+  await using _page = await open([entry('e1', 'Winter menu')], () => Response.json({ detail: 'another export of yours is still running: wait for it to finish' }, { status: 409 }));
+  await exportSelected();
+  await until(() => toasts().length > 0, 'the message');
+  expect([toasts(), saved]).toEqual([['Another export of yours is still running. Try again when it has finished.'], []]);
+});
+
 test('Import Markdown sends the file, opens the draft and shows what was left out', async () => {
   const sent: unknown[] = [];
   await using page = await open([], (_path, init) => {
