@@ -73,6 +73,38 @@ func TestCacheStatsComparesTheWeekBefore(t *testing.T) {
 	}
 }
 
+// 50 of 51 is the only share that is 0.98039… for a site this quiet, so the
+// exact rate would give the counts away.
+func TestCacheStatsCountsNeedIntegrationsRead(t *testing.T) {
+	app, pool := newApp(t)
+	addHits(t, pool, 0, 50, 1)
+	store := auth.NewStore(pool)
+	token := func(role string, scopes ...string) string {
+		plaintext, _, err := store.IssueToken(t.Context(), testdb.User(t, pool, role), auth.Credential{}, auth.NewToken{Name: "stats", Scopes: scopes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plaintext
+	}
+	const (
+		counts = `{"data":{"hours":24,"current":{"hits":50,"misses":1,"hit_rate":0.9803921568627451},"previous":{"hits":0,"misses":0,"hit_rate":null},"page_cache":"on"}}`
+		rate   = `{"data":{"hours":24,"current":{"hit_rate":0.98},"previous":{"hit_rate":null},"page_cache":"on"}}`
+	)
+	entriesRead, integrationsRead := string(auth.CapEntriesRead), string(auth.CapIntegrationsRead)
+	for _, tt := range []struct{ name, token, want string }{
+		{"administrator", token("administrator"), counts},
+		{"editor", token("editor"), counts},
+		{"author", token("author"), rate},
+		{"contributor", token("contributor"), rate},
+		{"editor's token with the scope", token("editor", entriesRead, integrationsRead), counts},
+		{"editor's token without the scope", token("editor", entriesRead), rate},
+	} {
+		if status, raw := request(t, app, http.MethodGet, "/api/v1/admin/cache/stats", tt.token, ""); status != http.StatusOK || string(raw) != tt.want {
+			t.Errorf("%s: GET /cache/stats = %d %s, want 200 %s", tt.name, status, raw, tt.want)
+		}
+	}
+}
+
 func TestCacheStatsSaysWhenThePageCacheIsNotUsed(t *testing.T) {
 	pool := testdb.Open(t)
 	for _, tc := range []struct {

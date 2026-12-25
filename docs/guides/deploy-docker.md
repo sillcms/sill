@@ -69,6 +69,8 @@ docker compose logs api
 docker compose logs web
 ```
 
+The API stops within 9 seconds of `docker compose stop` or a new `up`, also when PostgreSQL does not answer. Running requests and jobs get 6 of them. That fits Docker's default wait of 10 seconds, so the service sets no `stop_grace_period`; a shorter one can cut off running requests and lose the last minute of page cache counts.
+
 ## Put TLS in front
 
 Expose only the front door through the reverse proxy. When Caddy runs directly on the Docker host, a minimal virtual host is:
