@@ -82,40 +82,40 @@ func missingURLFails(ci string) bool {
 // that setting needs a superuser, which the test databases' user is.
 const emptyTables = `DO $$
 DECLARE
-	t record;
+	tables regclass[];
+	t regclass;
 	used boolean;
 BEGIN
 	SET LOCAL session_replication_role = replica;
-	FOR t IN
-		WITH RECURSIVE reached(id) AS (
-			SELECT unnest(ARRAY[
-				'release_entries', 'releases', 'entry_revisions', 'entries', 'preview_links', 'terms',
-				'entry_terms', 'deploys', 'deploy_hook_settings', 'river_job', 'users', 'redirects',
-				'redirect_hit_days', 'signed_bots', 'signed_bot_flushes', 'not_found_log',
-				'not_found_events', 'pending_publish_tags', 'pending_publish_changes', 'purge_generations',
-				'published_content_model', 'media', 'media_folders', 'menus', 'menu_items',
-				'site_settings', 'webhook_endpoints', 'webhook_deliveries', 'idempotency_keys',
-				'session_policy', 'password_policy', 'two_factor_policy', 'user_preferences',
-				'email_changes', 'integrations', 'analytics_daily', 'analytics_top_pages',
-				'analytics_sync', 'backups', 'restore_drills', 'oidc_policy', 'oidc_sign_in_states',
-				'cache_clear_state', 'cache_hit_hours', 'trash_restore_marker', 'deleted_entries',
-				'entry_link_index', 'media_field_keys', 'wordpress_import_runs',
-				'wordpress_import_checkpoints', 'wordpress_import_map'
-			]::regclass[])::oid
-			UNION
-			SELECT c.conrelid FROM pg_constraint c JOIN reached r ON c.confrelid = r.id WHERE c.contype = 'f'
-		)
-		SELECT id::regclass AS name FROM reached
-	LOOP
-		EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s)', t.name) INTO used;
+	WITH RECURSIVE reached(id) AS (
+		SELECT unnest(ARRAY[
+			'release_entries', 'releases', 'entry_revisions', 'entries', 'preview_links', 'terms',
+			'entry_terms', 'deploys', 'deploy_hook_settings', 'river_job', 'users', 'redirects',
+			'redirect_hit_days', 'signed_bots', 'signed_bot_flushes', 'not_found_log',
+			'not_found_events', 'pending_publish_tags', 'pending_publish_changes', 'purge_generations',
+			'published_content_model', 'media', 'media_folders', 'menus', 'menu_items',
+			'site_settings', 'webhook_endpoints', 'webhook_deliveries', 'idempotency_keys',
+			'session_policy', 'password_policy', 'two_factor_policy', 'user_preferences',
+			'email_changes', 'integrations', 'analytics_daily', 'analytics_top_pages',
+			'analytics_sync', 'backups', 'restore_drills', 'oidc_policy', 'oidc_sign_in_states',
+			'cache_clear_state', 'cache_hit_hours', 'trash_restore_marker', 'deleted_entries',
+			'entry_link_index', 'media_field_keys', 'wordpress_import_runs',
+			'wordpress_import_checkpoints', 'wordpress_import_map'
+		]::regclass[])::oid
+		UNION
+		SELECT c.conrelid FROM pg_constraint c JOIN reached r ON c.confrelid = r.id WHERE c.contype = 'f'
+	)
+	SELECT array_agg(id::regclass) INTO tables FROM reached;
+	FOREACH t IN ARRAY tables LOOP
+		EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s)', t) INTO used;
 		IF used THEN
-			EXECUTE format('DELETE FROM %s', t.name);
+			EXECUTE format('DELETE FROM %s', t);
 		END IF;
 	END LOOP;
 	PERFORM setval(s.seqrelid, s.seqstart, false)
 		FROM pg_sequence s JOIN pg_depend d ON d.objid = s.seqrelid
 		WHERE d.classid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')
-		AND d.refobjid <> 'goose_db_version'::regclass;
+		AND d.refobjid = ANY (tables);
 END $$`
 
 // Reset removes rows written by a test and returns singleton rows to their
