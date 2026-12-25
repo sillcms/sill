@@ -257,7 +257,7 @@ func waitForQueryLock(t *testing.T, pool *pgxpool.Pool, queryPart string) {
 		var waiting bool
 		if err := pool.QueryRow(context.Background(), `SELECT EXISTS (
 			SELECT 1 FROM pg_stat_activity
-			WHERE wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%')`, queryPart).Scan(&waiting); err != nil {
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%')`, queryPart).Scan(&waiting); err != nil {
 			t.Fatalf("watch for locked query: %v", err)
 		}
 		if waiting {

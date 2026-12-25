@@ -165,7 +165,7 @@ The API listener answers two probes. `GET /healthz` only proves the process is a
 scripts/check.sh    # gofmt, go vet, Go tests, web type check and tests
 ```
 
-The check needs PostgreSQL from `docker compose up -d`. Database tests skip when `TEST_DATABASE_URL` is unset; the script creates a test database per checkout. Run Go builds one package at a time (`go test -p 1`, `go vet -p 1`).
+The check needs PostgreSQL from `docker compose up -d`. Database tests skip when `TEST_DATABASE_URL` is unset; the script creates a test database per checkout. Its Go tests (`scripts/go-test.sh`) run up to 4 packages at once in CI and 2 elsewhere, each on a database of its own; `TEST_PACKAGES=1` runs them one at a time. Run other Go commands one package at a time (`go test -p 1`, `go vet -p 1`).
 
 Outgoing webhooks only reach public addresses. To test them against a receiver on your own machine, set `WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true` with `APP_ENV=development` in `.env`. It is off by default, and the server refuses to start with it on in production.
 
