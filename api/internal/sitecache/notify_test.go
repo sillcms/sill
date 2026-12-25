@@ -305,6 +305,10 @@ func TestSettingsReloadAfterListenerReconnects(t *testing.T) {
 	listenQuery := `LISTEN "` + channel + `"`
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// The first connect finds this purge and reloads the settings for it.
+	if _, err := deploy.RecordPurge(ctx, pool, "site"); err != nil {
+		t.Fatalf("record purge: %v", err)
+	}
 	settings := &countingReloader{}
 	listener := &NotifyListener{Pool: pool, Channel: channel, Store: NewMemoryStore(1 << 20), Settings: settings}
 	go func() { _ = listener.Run(ctx) }()
@@ -315,24 +319,20 @@ func TestSettingsReloadAfterListenerReconnects(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE query = $1`, listenQuery).Scan(&n); err != nil {
 			t.Fatalf("find listener: %v", err)
 		}
-		if n == 1 {
+		if n == 1 && settings.count() == 1 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("listener did not start listening")
+			t.Fatalf("listener connections = %d and settings reloads = %d, want 1 of each", n, settings.count())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if got := settings.count(); got != 0 {
-		t.Fatalf("settings reloads on first connect = %d, want 0", got)
-	}
-
 	if _, err := pool.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query = $1`, listenQuery); err != nil {
 		t.Fatalf("drop listener connection: %v", err)
 	}
 	deadline = time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if settings.count() > 0 {
+		if settings.count() > 1 {
 			return
 		}
 		time.Sleep(50 * time.Millisecond)

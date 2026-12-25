@@ -70,7 +70,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.CMSSigningKey != "" {
 		t.Fatalf("CMS signing key default = %q, want empty", cfg.CMSSigningKey)
 	}
-	if cfg.PageCache != "memory" || cfg.PageCacheMaxMB != 256 || cfg.PageCacheTTL != time.Minute {
+	if cfg.PageCache != "memory" || cfg.PageCacheMaxMB != 256 || cfg.PageCacheTTL != 0 {
 		t.Fatalf("cache defaults = %q %d %s", cfg.PageCache, cfg.PageCacheMaxMB, cfg.PageCacheTTL)
 	}
 	if len(cfg.Publishers) != 1 || cfg.Publishers[0] != "cache" {

@@ -44,7 +44,7 @@ type Config struct {
 	WebAuthnOrigins        []string
 	PageCache              string
 	PageCacheMaxMB         int
-	PageCacheTTL           time.Duration
+	PageCacheTTL           time.Duration // zero when PAGE_CACHE_TTL is not set
 	PageCacheRedisURL      logging.Secret
 	Publishers             []string
 	CDNPurgeURL            logging.Secret
@@ -132,7 +132,6 @@ func Load() (Config, error) {
 		TOTPIssuer:             getenv("TOTP_ISSUER", "Sill"),
 		PageCache:              getenv("PAGE_CACHE", "memory"),
 		PageCacheMaxMB:         256,
-		PageCacheTTL:           time.Minute,
 		PageCacheRedisURL:      logging.Secret(os.Getenv("PAGE_CACHE_REDIS_URL")),
 		Publishers:             []string{"cache"},
 		CDNPurgeURL:            logging.Secret(os.Getenv("CDN_PURGE_URL")),

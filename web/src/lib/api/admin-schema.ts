@@ -6830,6 +6830,10 @@ export interface components {
             require_approval: boolean;
             /** @description Notes on voice and context the entry editor shows to people who can edit entries; empty shows nothing. No public route has it */
             writing_brief: string;
+            /** @description The saved lifetimes. A kind it leaves out has the one in cache_lifetime_default_seconds */
+            cache_lifetime_seconds: components["schemas"]["CacheLifetimes"];
+            /** @description Read-only. The lifetime of every kind while none is saved for it: PAGE_CACHE_TTL for pages when the server sets it, which can be over the 86400 a save allows, else Sill's own */
+            cache_lifetime_default_seconds: components["schemas"]["CacheLifetimes"];
             /**
              * @description Saved rendering mode override; null follows the server environment
              * @enum {string|null}
@@ -6882,6 +6886,18 @@ export interface components {
             require_approval?: boolean;
             /** @description Plain text; line breaks are kept. Missing keeps the current value, and an empty string clears it */
             writing_brief?: string;
+            /** @description Seconds a cached copy stays fresh, per kind of page; 0 renders the page for every request. Missing keeps the saved lifetimes. An object replaces them all: a kind that is missing or null in it goes back to its default */
+            cache_lifetime_seconds?: {
+                home?: number | null;
+                entries?: number | null;
+                archives?: number | null;
+                search?: number | null;
+                feeds?: number | null;
+                sitemaps?: number | null;
+                public_api?: number | null;
+                robots?: number | null;
+                redirects?: number | null;
+            };
             /**
              * @description live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it
              * @enum {string|null}
@@ -6898,6 +6914,27 @@ export interface components {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
             seo_templates?: components["schemas"]["SeoTemplates"];
+        };
+        /** @description Seconds a cached copy stays fresh, per kind of page */
+        CacheLifetimes: {
+            /** @description The home page of each language */
+            home?: number;
+            /** @description Entry pages and their Markdown copies */
+            entries?: number;
+            /** @description Lists of entries, category and tag pages, and their numbered pages */
+            archives?: number;
+            /** @description Results of the search page and of the public API's search */
+            search?: number;
+            /** @description RSS feeds */
+            feeds?: number;
+            /** @description Sitemaps, llms.txt, llms-full.txt, sitemap.md and AGENTS.md */
+            sitemaps?: number;
+            /** @description Answers of the public API, search left out */
+            public_api?: number;
+            /** @description robots.txt */
+            robots?: number;
+            /** @description Redirects */
+            redirects?: number;
         };
         /** @description What a language shows, per content type, for an entry with no published translation in it: hide answers 404 and leaves it out of lists; default shows the default language's version */
         LanguageFallback: {

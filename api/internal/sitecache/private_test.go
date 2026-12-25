@@ -72,8 +72,8 @@ func assertPrivate(t *testing.T, header http.Header) {
 
 func assertPublic(t *testing.T, header http.Header) {
 	t.Helper()
-	if got := header.Get("Cache-Control"); got != cacheControlValue(defaultCacheTTL, entryStaleIfError) {
-		t.Fatalf("Cache-Control = %q, want %q", got, cacheControlValue(defaultCacheTTL, entryStaleIfError))
+	if got := header.Get("Cache-Control"); got != purgedEntryControl {
+		t.Fatalf("Cache-Control = %q, want %q", got, purgedEntryControl)
 	}
 	for _, name := range cdnCacheHeaders {
 		if header.Get(name) == "" {

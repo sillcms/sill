@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -28,14 +29,13 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"gocms/api/internal/botauth"
+	"gocms/api/internal/cachelifetime"
 	"gocms/api/internal/health"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 )
-
-const defaultCacheTTL = 60 * time.Second
 
 // Listener limits. The read timeout covers headers and body, so a client that
 // trickles a request cannot hold a connection and its buffer indefinitely.
@@ -52,16 +52,15 @@ const imageCacheControl = "public, max-age=31536000"
 // had, so a copy the CDN stored under another one has to expire there.
 const unlistedImageCacheControl = imageCacheControl + ", s-maxage=3600, stale-if-error=86400"
 
-// unlistedPageCacheControl is for a page asked for with a query, or at another
-// spelling of its address, while the CDN purges by URL. A purge lists only the
-// address itself, so the CDN has to ask before it serves its copy.
-const unlistedPageCacheControl = "public, max-age=0, must-revalidate"
+// revalidateCacheControl lets a browser or CDN keep a copy that it may serve
+// only after asking whether it is still current.
+const revalidateCacheControl = "public, max-age=0, must-revalidate"
 
 const noindexRobotsTxt = "User-agent: *\nDisallow: /\n"
 
 // mediaCacheControl makes browsers and CDNs revalidate an original, because a
 // replace overwrites the bytes at its key; the ETag keeps that a 304.
-const mediaCacheControl = "public, max-age=0, must-revalidate"
+const mediaCacheControl = revalidateCacheControl
 
 // imageCacheTTL matches the browser's year. A replace overwrites the bytes at
 // a media storage key, and its media:<id> purge drops the cached copies.
@@ -73,14 +72,6 @@ const (
 	pageStaleIfError  = 24 * time.Hour
 	entryStaleIfError = 7 * 24 * time.Hour
 )
-
-func cacheControlValue(ttl, staleIfError time.Duration) string {
-	seconds := int64(ttl / time.Second)
-	if seconds < 1 {
-		seconds = 1
-	}
-	return fmt.Sprintf("public, s-maxage=%d, stale-while-revalidate=600, stale-if-error=%d", seconds, int64(staleIfError/time.Second))
-}
 
 func isEntryTag(tag string) bool { return strings.HasPrefix(tag, "entry:") }
 
@@ -125,9 +116,10 @@ type Config struct {
 	// sends without the visitor's credentials after its own per-visitor search
 	// limit allowed them: the search page render and the proxied public API
 	// search. The API need not count those again. No other request carries it.
-	SiteKey        string
-	Timeout        time.Duration
-	CacheTTL       time.Duration
+	SiteKey string
+	Timeout time.Duration
+	// PageTTL is PAGE_CACHE_TTL, or zero when the server does not set it.
+	PageTTL        time.Duration
 	Now            func() time.Time
 	Media          storage.Driver
 	StaticDir      string
@@ -169,6 +161,12 @@ type SiteBehavior struct {
 	Static bool
 	// SearchForAgents serves the public search at /.well-known/search.
 	SearchForAgents bool
+	// CacheLifetimes are the saved lifetimes; a kind without one has its default.
+	CacheLifetimes cachelifetime.Seconds
+	// LanguageRoots are the home addresses of the active languages.
+	LanguageRoots []string
+	// CDNPurgeOff says that an administrator turned CDN purging off.
+	CDNPurgeOff bool
 }
 
 type frontDoor struct {
@@ -183,9 +181,9 @@ type frontDoor struct {
 	oauthInProcess   bool
 	siteKey          string
 	timeout          time.Duration
-	cacheTTL         time.Duration
-	cacheControl     string
-	entryControl     string // cacheControl for entries and their markdown mirrors
+	pageTTL          time.Duration
+	rendererBuild    atomic.Pointer[seenBuild]
+	rendersAsked     atomic.Uint64
 	cdnTagHeader     string
 	cdnTagSep        string
 	cdnPurgesByURL   bool
@@ -272,10 +270,6 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	cacheTTL := cfg.CacheTTL
-	if cacheTTL <= 0 {
-		cacheTTL = defaultCacheTTL
-	}
 	now := cfg.Now
 	if now == nil {
 		now = time.Now
@@ -302,8 +296,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil, siteKey: cfg.SiteKey,
-		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL, pageStaleIfError),
-		entryControl: cacheControlValue(cacheTTL, entryStaleIfError),
+		timeout: timeout, pageTTL: cfg.PageTTL,
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader), cdnPurgesByURL: cfg.CDNPurgesByURL,
 		now: now, media: cfg.Media, imagePublicBase: publicMediaBase(cfg.Media),
 		imageRenders: make(chan struct{}, imageRenderConcurrency), static: static,
@@ -469,7 +462,7 @@ func (d *frontDoor) serveBotDirectory(c fiber.Ctx, head bool) error {
 
 func (d *frontDoor) serveRobots(c fiber.Ctx, body string, head bool) error {
 	c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
-	c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	d.setCacheControl(c, cachelifetime.Robots, pageStaleIfError)
 	// Saving the site settings publishes the site tag.
 	d.setCDNTags(c, []string{"site"})
 	if head {
@@ -789,12 +782,12 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		return writeOriginResponse(c, resp, method == http.MethodHead)
 	}
 
-	if entry, ok, err := d.cache.Get(requestContext(c), cacheKey); err == nil && ok && fresh(entry, d.now()) {
+	if entry, ok, err := d.cache.Get(requestContext(c), cacheKey); err == nil && ok && d.fresh(entry) {
 		logging.SetCacheStatus(c, "hit")
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 	// Only entries have a markdown mirror; any other page is served as HTML.
-	if entry, ok := d.htmlWithoutMirror(c, path, upstreamPath); ok && fresh(entry, d.now()) {
+	if entry, ok := d.htmlWithoutMirror(c, path, upstreamPath); ok && d.fresh(entry) {
 		logging.SetCacheStatus(c, "hit")
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
@@ -842,7 +835,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if resp.status == http.StatusOK && isCacheableRepresentation(resp.header) && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		entry.Tags = append(entry.Tags, addressTags(path, cacheKey)...)
-		d.store(c, cacheKey, entry)
+		entry = d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 	// A tagged permanent redirect (a configured home's own address) is cached and
@@ -851,7 +844,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		entry := d.entryFromResponse(resp)
 		entry.Status = resp.status
 		entry.Tags = append(entry.Tags, addressTags(path, cacheKey)...)
-		d.store(c, cacheKey, entry)
+		entry = d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 	// A stylesheet or a page that is not found is never stored, so it could not
@@ -947,7 +940,7 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 	// The renderer receives the same canonical query the cache is keyed by.
 	c.Request().URI().SetQueryString(query)
 	key := c.Path() + "?" + query
-	if entry, ok, err := d.cache.Get(requestContext(c), key); err == nil && ok && fresh(entry, d.now()) {
+	if entry, ok, err := d.cache.Get(requestContext(c), key); err == nil && ok && d.fresh(entry) {
 		logging.SetCacheStatus(c, "hit")
 		return d.writeImageEntry(c, entry, cacheControl, method == http.MethodHead)
 	}
@@ -986,14 +979,14 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 	}
 	if resp.status == http.StatusOK && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
-		// A resized image never changes for the same URL.
-		entry.ExpiresAt = entry.StoredAt.Add(imageCacheTTL)
+		// A resized image never changes for the same URL, in any renderer build.
+		entry.ExpiresAt, entry.Build = entry.StoredAt.Add(imageCacheTTL), ""
 		// The renderer sends no cache tags for images; deleting the media
 		// purges media:<id>, and the id is the source file's name.
 		if tag := mediaTag(c.Query("href")); tag != "" {
 			entry.Tags = append(entry.Tags, tag)
 		}
-		d.store(c, key, entry)
+		entry = d.store(c, key, entry)
 		return d.writeImageEntry(c, entry, cacheControl, method == http.MethodHead)
 	}
 	if tag := mediaTag(c.Query("href")); tag != "" {
@@ -1147,15 +1140,15 @@ func requestContext(c fiber.Ctx) context.Context {
 	return context.Background()
 }
 
-func fresh(entry Entry, now time.Time) bool {
-	return !entry.Purged && now.Before(entry.ExpiresAt)
-}
-
 func (d *frontDoor) serveRedirect(c fiber.Ctx, redirect redirects.Redirect) error {
 	if d.redirectHits != nil {
 		d.redirectHits.RecordHit(redirect.ID)
 	}
-	d.setCDNTags(c, []string{"redirects"})
+	// Settings and language writes change redirects too, and publish only site.
+	d.setCDNTags(c, []string{"redirects", "site"})
+	if redirect.Status < fiber.StatusBadRequest {
+		d.setCacheControl(c, cachelifetime.Redirects, 0)
+	}
 	return writeRedirect(c, redirect)
 }
 
@@ -1205,30 +1198,35 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 	header := cloneHeader(resp.header)
 	header.Del("X-Cache-Tags")
 	removeHopHeaders(header)
-	now := d.now()
 	sum := sha256.Sum256(resp.body)
 	return Entry{
 		Body:       append([]byte(nil), resp.body...),
 		Header:     header,
 		Tags:       parseTags(resp.header.Get("X-Cache-Tags")),
 		ETag:       `"` + hex.EncodeToString(sum[:]) + `"`,
-		StoredAt:   now,
-		ExpiresAt:  now.Add(d.cacheTTL),
+		StoredAt:   d.now(),
 		Generation: resp.generation,
+		Build:      resp.build,
 	}
 }
 
 func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
-	switch {
-	case d.cdnPurgesByURL && c.OriginalURL() != c.Path():
-		c.Set(fiber.HeaderCacheControl, unlistedPageCacheControl)
-	case slices.ContainsFunc(entry.Tags, isEntryTag):
-		c.Set(fiber.HeaderCacheControl, d.entryControl)
-	default:
-		c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	if d.cdnPurgesByURL && c.OriginalURL() != c.Path() {
+		// A purge lists only the address itself, without a query and in one
+		// spelling, so the CDN has to ask before it serves this copy.
+		c.Set(fiber.HeaderCacheControl, revalidateCacheControl)
+	} else {
+		staleIfError := pageStaleIfError
+		if slices.ContainsFunc(entry.Tags, isEntryTag) {
+			staleIfError = entryStaleIfError
+		}
+		d.setCacheControl(c, d.responseKind(c, c.Path(), entry), staleIfError)
 	}
 	d.setCDNTags(c, entry.Tags)
+	if entry.Purged {
+		d.keepOutOfCaches(c)
+	}
 	if entry.Status != 0 {
 		return c.SendStatus(entry.Status)
 	}
@@ -1247,6 +1245,9 @@ func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, cacheControl strin
 	copyHeaders(c, entry.Header)
 	c.Set(fiber.HeaderCacheControl, cacheControl)
 	d.setCDNTags(c, entry.Tags)
+	if entry.Purged {
+		d.keepOutOfCaches(c)
+	}
 	c.Set(fiber.HeaderETag, entry.ETag)
 	if matchesETag(c.Get(fiber.HeaderIfNoneMatch), entry.ETag) {
 		c.Response().Header.Del(fiber.HeaderContentLength)
@@ -1386,6 +1387,7 @@ type originResponse struct {
 	path   string // the origin path that produced it, when it differs by negotiation
 	// generation is the cache's purge generation before the request was sent.
 	generation uint64
+	build      string // the renderer build that made it; empty from the API
 }
 
 func (d *frontDoor) fetch(c fiber.Ctx, method string) (*originResponse, error) {
@@ -1527,6 +1529,7 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 	if preserveCredentials {
 		client = d.oauthClient
 	}
+	asked := d.rendersAsked.Add(1)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -1547,7 +1550,12 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 		header.Set("Location", public.String())
 	}
 	addMarkdownHeaders(header, c.Path())
-	return &originResponse{status: resp.StatusCode, header: header, body: data, generation: generation}, nil
+	build := header.Get(rendererBuildHeader)
+	header.Del(rendererBuildHeader)
+	if build != "" {
+		d.sawBuild(seenBuild{name: build, asked: asked})
+	}
+	return &originResponse{status: resp.StatusCode, header: header, body: data, generation: generation, build: build}, nil
 }
 
 func copyRequestHeaders(req *http.Request, c fiber.Ctx) {

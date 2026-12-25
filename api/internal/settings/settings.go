@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -26,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/cachelifetime"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
@@ -90,7 +92,11 @@ type Settings struct {
 	// decode. AgentSettings is then empty, which is not what the site follows.
 	AgentSettingsUnreadable bool            `json:"agent_settings_unreadable,omitempty"`
 	AIPolicyDefault         AIPolicyDefault `json:"ai_policy_default"`
-	UpdatedAt               *time.Time      `json:"updated_at,omitempty"`
+	// CacheLifetimeSeconds holds the saved cache lifetimes. A kind it leaves out
+	// has the one in CacheLifetimeDefaultSeconds.
+	CacheLifetimeSeconds        cachelifetime.Seconds `json:"cache_lifetime_seconds"`
+	CacheLifetimeDefaultSeconds cachelifetime.Seconds `json:"cache_lifetime_default_seconds"`
+	UpdatedAt                   *time.Time            `json:"updated_at,omitempty"`
 	// HomeRedirects, set by Put only, names the redirects a person manages that
 	// hide a chosen homepage.
 	HomeRedirects []redirects.HomeRedirect `json:"-"`
@@ -158,7 +164,9 @@ type LanguageSettings struct {
 // value from on to off; the caller sets it for a request that isn't allowed to
 // open the gate. A nil AgentSettings keeps the stored agent settings, so a
 // client that doesn't send them can't reset them. A nil WritingBrief keeps the
-// stored brief for the same reason.
+// stored brief for the same reason, and so does a nil CacheLifetimeSeconds; one
+// that is sent replaces all lifetimes, and a kind that is missing or nil in it
+// goes back to its default.
 type Input struct {
 	RefuseApprovalOff      error                       `json:"-"`
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
@@ -176,6 +184,7 @@ type Input struct {
 	LanguageFallback       LanguageFallback            `json:"language_fallback"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 	AgentSettings          *AgentSettings              `json:"agent_settings"`
+	CacheLifetimeSeconds   map[cachelifetime.Kind]*int `json:"cache_lifetime_seconds"`
 	UpdatedAt              *time.Time                  `json:"updated_at"`
 }
 
@@ -212,6 +221,11 @@ type Public struct {
 	// AIPolicyDefault is what a policy switch follows while AgentSettings
 	// leaves it unset. The renderer reads its own SITE_AI_* variables.
 	AIPolicyDefault AIPolicyDefault `json:"-"`
+	// CacheLifetimes, LanguageRoots (the home address of every active language)
+	// and CDNPurgeOff are for the front door's cache headers.
+	CacheLifetimes cachelifetime.Seconds `json:"-"`
+	LanguageRoots  []string              `json:"-"`
+	CDNPurgeOff    bool                  `json:"-"`
 }
 
 type PublicLanguage struct {
@@ -336,6 +350,16 @@ func (in *Input) normalize() error {
 		}
 		in.Languages[lang] = ls
 	}
+	for _, kind := range slices.Sorted(maps.Keys(in.CacheLifetimeSeconds)) {
+		seconds := in.CacheLifetimeSeconds[kind]
+		if err := cachelifetime.Check(kind, deref(seconds)); err != nil {
+			field := "cache_lifetime_seconds." + string(kind)
+			return ValidationError{Msg: field + ": " + err.Error(), Field: field}
+		}
+		if seconds == nil {
+			delete(in.CacheLifetimeSeconds, kind)
+		}
+	}
 	if in.AgentSettings != nil {
 		return in.AgentSettings.normalize()
 	}
@@ -437,8 +461,10 @@ type Store struct {
 	pool   *pgxpool.Pool
 	notify deploy.PublicChangeNotifier
 	model  *model.Model
-	// agentSettingsWarned keeps a corrupted out-of-band value from logging on every read.
-	agentSettingsWarned sync.Once
+	// agentSettingsWarned and cacheLifetimesWarned keep a corrupted out-of-band
+	// value from logging on every read.
+	agentSettingsWarned  sync.Once
+	cacheLifetimesWarned sync.Once
 	// DefaultRenderMode applies while render_mode has never been saved; empty
 	// means RenderLive.
 	DefaultRenderMode string
@@ -448,6 +474,9 @@ type Store struct {
 	// AIPolicyDefault is the policy the renderer applies to a switch that
 	// agent_settings does not store, from SITE_AI_SEARCH, SITE_AI_INPUT and SITE_AI_TRAIN.
 	AIPolicyDefault AIPolicyDefault
+	// PageTTL is PAGE_CACHE_TTL, which page kinds without a saved lifetime
+	// follow; zero when the server does not set it.
+	PageTTL time.Duration
 	// CDNTest sends a harmless purge with the configured CDN credentials; nil
 	// means CDN purging is not configured.
 	CDNTest func(context.Context) error
@@ -468,6 +497,7 @@ func (s *Store) Get(ctx context.Context) (Settings, error) {
 	out, err := get(ctx, s.pool)
 	out.EffectiveRenderMode = s.renderMode(out.RenderMode)
 	out.AIPolicyDefault = s.AIPolicyDefault
+	out.CacheLifetimeDefaultSeconds = cachelifetime.Defaults(s.PageTTL)
 	return out, err
 }
 
@@ -492,7 +522,7 @@ type querier interface {
 func get(ctx context.Context, q querier) (Settings, error) {
 	out := Settings{Languages: map[string]LanguageSettings{}}
 	var google, bing *string
-	var rawAgents []byte
+	var rawAgents, rawLifetimes []byte
 	err := q.QueryRow(ctx, `SELECT
 			COALESCE((SELECT code FROM languages WHERE is_default), ''),
 			s.google_site_verification, s.bing_site_verification, COALESCE(s.timezone, $1),
@@ -507,7 +537,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			COALESCE(s.site_url, ''), COALESCE(s.maintenance_mode, false), COALESCE(s.robots_txt, ''),
 			COALESCE(s.scheduled_publishing, true), COALESCE(s.require_approval, false), COALESCE(s.writing_brief, ''), s.render_mode,
 			COALESCE(s.post_language_fallback, $2), COALESCE(s.page_language_fallback, $2),
-			COALESCE(s.agent_settings, '{}'), s.updated_at
+			COALESCE(s.agent_settings, '{}'), COALESCE(s.cache_lifetime_seconds, '{}'), s.updated_at
 		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone, FallbackHide).
 		Scan(&out.DefaultLanguage, &google, &bing, &out.Timezone,
 			&out.SEOTemplates.Title, &out.SEOTemplates.Description,
@@ -519,7 +549,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			&out.SEOTemplates.Post.Noindex, &out.SEOTemplates.Page.Noindex,
 			&out.DefaultShareImageID,
 			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.RequireApproval, &out.WritingBrief, &out.RenderMode,
-			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &rawAgents, &out.UpdatedAt)
+			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &rawAgents, &rawLifetimes, &out.UpdatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -528,6 +558,8 @@ func get(ctx context.Context, q querier) (Settings, error) {
 		out.AgentSettings.AICrawlers = map[string]string{}
 		out.AgentSettingsUnreadable = true
 	}
+	// The same holds here; Public logs what cannot be read.
+	out.CacheLifetimeSeconds, _ = cachelifetime.Decode(rawLifetimes)
 	out.GoogleSiteVerification = deref(google)
 	out.BingSiteVerification = deref(bing)
 	rows, err := q.Query(ctx, `SELECT lang, site_name, tagline, description, home_entry_id FROM site_language_settings ORDER BY lang`)
@@ -546,11 +578,13 @@ func get(ctx context.Context, q querier) (Settings, error) {
 	return out, rows.Err()
 }
 
-func deref(s *string) string {
-	if s == nil {
-		return ""
+// deref returns the value v points to, or the zero value for nil.
+func deref[T any](v *T) T {
+	if v == nil {
+		var zero T
+		return zero
 	}
-	return *s
+	return *v
 }
 
 func nullable(s string) *string {
@@ -602,6 +636,14 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 			}
 			agents = new(string(b))
 		}
+		var lifetimes *string
+		if in.CacheLifetimeSeconds != nil {
+			b, err := json.Marshal(in.CacheLifetimeSeconds)
+			if err != nil {
+				return Settings{}, err
+			}
+			lifetimes = new(string(b))
+		}
 		t := in.SEOTemplates
 		if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, google_site_verification, bing_site_verification, timezone,
 				seo_title_template, seo_description_template, seo_category_title_template, seo_category_description_template,
@@ -609,9 +651,10 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				seo_post_title_template, seo_post_description_template, seo_page_title_template, seo_page_description_template,
 				seo_category_noindex, seo_tag_noindex, seo_post_noindex, seo_page_noindex, seo_share_image_id,
 				site_url, maintenance_mode, robots_txt, scheduled_publishing, render_mode,
-				post_language_fallback, page_language_fallback, require_approval, agent_settings, writing_brief)
+				post_language_fallback, page_language_fallback, require_approval, agent_settings, writing_brief,
+				cache_lifetime_seconds)
 			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
-				coalesce($26, false), coalesce($27::jsonb, '{}'), coalesce($28, ''))
+				coalesce($26, false), coalesce($27::jsonb, '{}'), coalesce($28, ''), coalesce($29::jsonb, '{}'))
 			ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
 				bing_site_verification = EXCLUDED.bing_site_verification, timezone = EXCLUDED.timezone,
 				seo_title_template = EXCLUDED.seo_title_template, seo_description_template = EXCLUDED.seo_description_template,
@@ -632,13 +675,14 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				page_language_fallback = EXCLUDED.page_language_fallback,
 				require_approval = coalesce($26, site_settings.require_approval),
 				agent_settings = coalesce($27::jsonb, site_settings.agent_settings),
-				writing_brief = coalesce($28, site_settings.writing_brief), updated_at = now()`,
+				writing_brief = coalesce($28, site_settings.writing_brief),
+				cache_lifetime_seconds = coalesce($29::jsonb, site_settings.cache_lifetime_seconds), updated_at = now()`,
 			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification), in.Timezone,
 			t.Title, t.Description, t.Category.Title, t.Category.Description, t.Tag.Title, t.Tag.Description,
 			t.Post.Title, t.Post.Description, t.Page.Title, t.Page.Description,
 			t.Category.Noindex, t.Tag.Noindex, t.Post.Noindex, t.Page.Noindex, in.DefaultShareImageID,
 			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing, in.RenderMode,
-			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents, in.WritingBrief); err != nil {
+			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents, in.WritingBrief, lifetimes); err != nil {
 			return Settings{}, mapErr(err, "home_entry_id")
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
@@ -675,6 +719,7 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 	}
 	after.EffectiveRenderMode = s.renderMode(after.RenderMode)
 	after.AIPolicyDefault = s.AIPolicyDefault
+	after.CacheLifetimeDefaultSeconds = cachelifetime.Defaults(s.PageTTL)
 	if after.EffectiveRenderMode != modeBefore {
 		logging.FromContext(ctx).InfoContext(ctx, "render mode changed", "event", "settings.render_mode_changed",
 			"from", modeBefore, "to", after.EffectiveRenderMode, "actor_id", actor)
@@ -767,7 +812,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	var google, bing *string
 	var shareKey, renderMode *string
 	var analyticsProvider, analyticsSiteID *string
-	var rawAgents []byte
+	var rawAgents, rawLifetimes []byte
 	t := &out.SEOTemplates
 	err := s.pool.QueryRow(ctx, `SELECT s.google_site_verification, s.bing_site_verification,
 			s.seo_title_template, s.seo_description_template, s.seo_category_title_template, s.seo_category_description_template,
@@ -776,7 +821,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 			s.seo_category_noindex, s.seo_tag_noindex, s.seo_post_noindex, s.seo_page_noindex, m.storage_key,
 			s.site_url, s.maintenance_mode, s.robots_txt, s.render_mode,
 			s.post_language_fallback, s.page_language_fallback,
-			s.analytics_provider, s.analytics_site_id, s.agent_settings
+			s.analytics_provider, s.analytics_site_id, s.agent_settings, s.cache_lifetime_seconds, NOT s.cdn_purge_enabled
 		FROM site_settings s
 		LEFT JOIN media m ON m.id = s.seo_share_image_id AND m.status = 'live'`).Scan(&google, &bing,
 		&t.Title, &t.Description, &t.Category.Title, &t.Category.Description, &t.Tag.Title, &t.Tag.Description,
@@ -784,7 +829,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey,
 		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &renderMode,
 		&out.LanguageFallback.Post, &out.LanguageFallback.Page,
-		&analyticsProvider, &analyticsSiteID, &rawAgents)
+		&analyticsProvider, &analyticsSiteID, &rawAgents, &rawLifetimes, &out.CDNPurgeOff)
 	if errors.Is(err, pgx.ErrNoRows) {
 		out.LanguageFallback = LanguageFallback{Post: FallbackHide, Page: FallbackHide}
 		out.AgentSettings = &AgentSettings{AICrawlers: map[string]string{}}
@@ -800,6 +845,12 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 		} else {
 			out.AgentSettings = &agents
 		}
+		if out.CacheLifetimes, err = cachelifetime.Decode(rawLifetimes); err != nil {
+			s.cacheLifetimesWarned.Do(func() {
+				logging.FromContext(ctx).WarnContext(ctx, "stored cache lifetimes unreadable; those kinds use their default",
+					"event", "settings.cache_lifetimes_invalid", "err", err)
+			})
+		}
 	}
 	out.RenderMode = s.renderMode(renderMode)
 	out.AIPolicyDefault = s.AIPolicyDefault
@@ -813,26 +864,33 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	}
 	// The site, its export and every index take the home page from here, so an
 	// entry that has no page is left out like an unpublished one.
-	rows, err := s.pool.Query(ctx, `SELECT s.lang, s.site_name, s.tagline, s.description, e.type, e.slug
-		FROM site_language_settings s
-		JOIN languages l ON l.code = s.lang AND l.active
-		LEFT JOIN entries e ON e.id = s.home_entry_id AND e.lang = s.lang AND e.status = 'published' AND e.type = ANY($1)`,
+	rows, err := s.pool.Query(ctx, `SELECT l.code, l.url_prefix, l.is_default, s.lang IS NOT NULL,
+			COALESCE(s.site_name, ''), COALESCE(s.tagline, ''), COALESCE(s.description, ''), e.type, e.slug
+		FROM languages l
+		LEFT JOIN site_language_settings s ON s.lang = l.code
+		LEFT JOIN entries e ON e.id = s.home_entry_id AND e.lang = s.lang AND e.status = 'published' AND e.type = ANY($1)
+		WHERE l.active ORDER BY l.code`,
 		s.model.PageTypeKeys())
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var lang string
+		var lang redirects.Language
 		var pl PublicLanguage
+		var stored bool
 		var typ, slug *string
-		if err := rows.Scan(&lang, &pl.SiteName, &pl.Tagline, &pl.Description, &typ, &slug); err != nil {
+		if err := rows.Scan(&lang.Code, &lang.URLPrefix, &lang.IsDefault, &stored, &pl.SiteName, &pl.Tagline, &pl.Description, &typ, &slug); err != nil {
 			return out, err
+		}
+		out.LanguageRoots = append(out.LanguageRoots, redirects.HomePath(lang.Code, []redirects.Language{lang}))
+		if !stored {
+			continue
 		}
 		if typ != nil && slug != nil {
 			pl.Home = &HomeRef{Type: *typ, Slug: *slug}
 		}
-		out.Languages[lang] = pl
+		out.Languages[lang.Code] = pl
 	}
 	return out, rows.Err()
 }

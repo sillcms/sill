@@ -12,6 +12,8 @@ import { applyServerErrors } from '../../../form-errors';
 import { mediaDetailQuery } from '../../../media';
 import { type AdminSite, siteQuery } from '../../../nav';
 import {
+  cacheKinds,
+  lifetimeHelp,
   saveSettings,
   settingsChanged,
   settingsSavedMessage,
@@ -103,6 +105,7 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
     defaultValues: settingsFormValues(settings, codes),
   });
   const brief = useWatch({ control, name: 'writing_brief' });
+  const lifetimes = useWatch({ control, name: 'cache_lifetime_seconds' });
 
   const save = useMutation({
     mutationFn: (values: SettingsFormValues) => saveSettings(settingsInput(values, readUpdatedAt)),
@@ -434,6 +437,37 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
             )}
           />
         </div>
+      </Card>}
+
+      {section === 'cache' && <Card
+        title="Lifetime in seconds"
+        description="Publishing drops the copies it changes right away, whatever the lifetime. Use 0 to 86400 (one day), or leave a field empty for its default."
+      >
+        {settings.effective_render_mode === 'static' && (
+          <p className="pg-note">The site is served from a static build, so only the lifetimes of the public API, search in it, redirects and a robots.txt of your own apply.</p>
+        )}
+        <div className="pg-grid">
+          {cacheKinds.map(({ kind, label, help }) => (
+            <Field
+              key={kind}
+              label={label}
+              description={lifetimeHelp(help, lifetimes[kind], settings.cache_lifetime_default_seconds[kind])}
+              error={errors.cache_lifetime_seconds?.[kind]?.message}
+            >
+              <Input
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder={`Default: ${settings.cache_lifetime_default_seconds[kind] ?? ''}`}
+                {...register(`cache_lifetime_seconds.${kind}`)}
+              />
+            </Field>
+          ))}
+        </div>
+        <p className="pg-note">
+          A CDN in front of the site gets these lifetimes only while Sill purges it by tag. Any other CDN is told to keep a
+          page for 1 minute, or for PAGE_CACHE_TTL when that is longer, because it would go on showing the old page after a
+          change. See CDN purging under <Link to="/publishing">Publishing</Link>.
+        </p>
       </Card>}
 
       <div className="pg-row pg-end">

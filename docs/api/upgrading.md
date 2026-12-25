@@ -22,6 +22,9 @@ Sill has no tagged release yet, so these notes are for anyone who runs an earlie
 | set the session times with a script | Send `allow_keep_signed_in` too. Without it the choice stays as it is, and shorter times alone don't end sessions that people chose to keep. |
 | publish a static export behind a strict `Content-Security-Policy` | Allow `script-src 'self' 'wasm-unsafe-eval'` and `connect-src 'self'`, or the search page can't search. [Hosting](../guides/hosting.md) explains both. |
 | run your own theme | Don't read the query on any page except the search page: it is empty there now. Don't send a `POST` to a site address. |
+| have `PAGE_CACHE_TTL` in the API's environment, as every copy of the older `.env.example` does | Nothing, if you want to keep that one lifetime for every page. Remove the line to get the new [lifetime of each kind of page](../guides/caching-and-publishing.md#cache-lifetimes), such as one hour for entries. |
+| save the site settings with a script that sends back what it read | Remove `cache_lifetime_default_seconds` before you send them, as you do with the other read-only fields. `PUT /api/v1/admin/settings` answers `422` to it. |
+| have a CDN that Sill purges by tag, and no `PAGE_CACHE_TTL` | The CDN keeps entry pages for one hour instead of one minute. Purges remove what a publish changes, but not what a new theme or renderer changes: after you deploy one, use **Clear cached pages** in **Publishing**. |
 | run several API servers | Each opens up to 20 database connections. Set `pool_max_conns` in `DATABASE_URL` when that is more than the database allows. |
 
 ## Removed `/api/v1/public` and `PUBLIC_TOKEN`
