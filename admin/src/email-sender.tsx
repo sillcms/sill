@@ -71,7 +71,7 @@ export function SenderForm({ settings }: { settings: EmailSettings }) {
         {conflict && (
           <div className="pg-alert" role="alert">
             <p>These settings changed since you opened them. Your edits are still here; reload the settings to see the latest values.</p>
-            <div className="pg-row"><Button size="sm" disabled={reloading} onClick={() => void reloadSettings()}>{reloading ? 'Reloading…' : 'Reload settings'}</Button></div>
+            <div className="pg-row"><Button size="sm" busy={reloading} onClick={() => void reloadSettings()}>{reloading ? 'Reloading…' : 'Reload settings'}</Button></div>
           </div>
         )}
         <Field label="Name" description={fallback(settings.default_name)} error={errors.sender_name?.message}>

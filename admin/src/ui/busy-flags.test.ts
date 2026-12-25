@@ -7,7 +7,7 @@ import { Glob } from 'bun';
 const src = new URL('..', import.meta.url).pathname;
 // A first load: the button is off before anyone can reach it.
 const firstLoad = /\b(detail|held)\.isPending\b/g;
-const running = /isPending|isSubmitting|isFetching|isPlaceholderData|[bB]usy\b|\b(saving|sending|checking|working)\b/;
+const running = /isPending|isSubmitting|isFetching|isPlaceholderData|[bB]usy\b|(?<!!)\b[a-z]+ing\b(?!\.)/;
 
 async function disabledWhileRunning(): Promise<string[]> {
   const found: string[] = [];
