@@ -414,12 +414,6 @@ func (s *Store) ResetUnreadableTwoFactor(ctx context.Context, userID, keepSessio
 		`DELETE FROM user_totp WHERE user_id = $1 AND secret_ciphertext = $2`, rec.secretCiphertext)
 }
 
-// RemoveTwoFactor removes a user's enrollment without any check. It is for the
-// command line, where the operator already controls the database.
-func (s *Store) RemoveTwoFactor(ctx context.Context, userID uuid.UUID) error {
-	return s.removeAuthenticator(ctx, userID, uuid.Nil, `DELETE FROM user_totp WHERE user_id = $1`)
-}
-
 // removeAuthenticator runs del and ends the sessions a code from the
 // authenticator, or one of its recovery codes, signed in.
 func (s *Store) removeAuthenticator(ctx context.Context, userID, keepSessionID uuid.UUID, del string, args ...any) error {

@@ -743,8 +743,6 @@ func TestRemovingASignInMethodEndsItsSessions(t *testing.T) {
 	}{
 		{"authenticator", "totp", func(keep uuid.UUID) error { return store.DisableTwoFactor(t.Context(), u.ID, keep) },
 			[]string{"oidc", "passkey", "password", "totp"}},
-		{"command line", "", func(uuid.UUID) error { return store.RemoveTwoFactor(t.Context(), u.ID) },
-			[]string{"oidc", "passkey", "password"}},
 		{"passkey", "passkey", func(keep uuid.UUID) error {
 			passkeyID := uuid.New()
 			if _, err := pool.Exec(t.Context(), `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key)

@@ -37,7 +37,10 @@ var (
 	ErrPasskeyDuplicate    = errors.New("passkey already registered")
 	ErrPasskeyNotFound     = db.NotFound("passkey not found")
 	ErrPasskeyCloned       = errors.New("passkey refused: possible cloned authenticator")
-	ErrPasskeyLoginLimited = errors.New("too many passkey attempts")
+	// ErrPasskeyNeedsPassword refuses a passkey on its own that a password change
+	// or reset kept (see revokeSignIns).
+	ErrPasskeyNeedsPassword = errors.New("passkey needs the new password first")
+	ErrPasskeyLoginLimited  = errors.New("too many passkey attempts")
 )
 
 type passkeyCeremonies struct {
@@ -576,7 +579,8 @@ func (s *Store) DeletePasskey(ctx context.Context, userID, passkeyID, keepSessio
 // A user-verified passkey is itself the second factor, so nothing is missing
 // while passkeys count as one, and then it trusts the browser when meta asks for
 // it. It returns ErrInvalidCredentials when passkeyID was deleted since
-// FinishPasskeyLogin, for example by a password reset.
+// FinishPasskeyLogin, for example by a password reset, and
+// ErrPasskeyNeedsPassword when one kept it and meta names no sign-in that waits.
 func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid.UUID, meta LoginMetadata) (LoginResult, error) {
 	meta = cleanLoginMetadata(meta)
 	u, err := scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, userID))
@@ -588,7 +592,7 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 		return LoginResult{}, err
 	}
 	tokenHash := HashToken(plaintext)
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (LoginResult, error) {
+	res, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (LoginResult, error) {
 		step, err := s.secondFactorState(ctx, tx, u.ID, "passkey")
 		if err != nil {
 			return LoginResult{}, err
@@ -597,6 +601,19 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 		expiresAt, err := s.insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, "passkey", meta, step.state)
 		if err != nil {
 			return LoginResult{}, err
+		}
+		// The reset deleted every sign-in that waited, so one that exists by now
+		// began after it, with the new password or with single sign-on. Only a
+		// finished sign-in with the password lets the passkey sign in alone again.
+		tag, err := tx.Exec(ctx, `UPDATE passkey_credentials k SET needs_password = k.needs_password AND NOT ($4 AND w.method = 'password')
+			FROM (SELECT (SELECT method FROM admin_sessions
+				WHERE id = $2 AND user_id = $3 AND second_factor_state = 'pending_verification') AS method) w
+			WHERE k.id = $1 AND (NOT k.needs_password OR w.method IS NOT NULL)`, passkeyID, meta.WaitingSession, u.ID, step.state == "verified")
+		if err != nil {
+			return LoginResult{}, err
+		}
+		if tag.RowsAffected() == 0 {
+			return LoginResult{}, ErrPasskeyNeedsPassword
 		}
 		res := step.result(plaintext, u, expiresAt)
 		if step.state != "verified" {
@@ -617,4 +634,12 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 		}
 		return res, nil
 	})
+	if errors.Is(err, ErrPasskeyNeedsPassword) {
+		// Recorded here because the refusal rolled the transaction back. It can be
+		// the person the password was changed against.
+		if recErr := s.recordLogin(ctx, &u.ID, u.Email, false, "passkey", meta); recErr != nil {
+			return LoginResult{}, recErr
+		}
+	}
+	return res, err
 }

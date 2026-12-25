@@ -201,8 +201,8 @@ func TestDeletingAMethodThatStoppedCountingKeepsTheDays(t *testing.T) {
 		{"deleted passkey", appOnly, func(s trustSite, u User, passkey uuid.UUID) error {
 			return s.store.DeletePasskey(s.Context(), u.ID, passkey, uuid.Nil)
 		}},
-		{"removed app", passkeyOnly, func(s trustSite, u User, _ uuid.UUID) error {
-			return s.store.RemoveTwoFactor(s.Context(), u.ID)
+		{"reset of an app", passkeyOnly, func(s trustSite, u User, _ uuid.UUID) error {
+			return s.store.ResetTwoFactor(s.Context(), u.ID)
 		}},
 		{"reset by an administrator", appOnly, func(s trustSite, u User, _ uuid.UUID) error {
 			return s.store.ResetTwoFactor(s.Context(), u.ID)
