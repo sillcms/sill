@@ -27,6 +27,7 @@ import { Select } from '../ui/Select';
 import { Dialog } from '../ui/Overlay';
 import { SearchPreview } from '../search-preview';
 import type { AIChoice, EntryFormValues } from './form';
+import { useEntryText } from './entry-text';
 import { MediaPicker } from './MediaPicker';
 import { charCount, countMissingAlt, currentCover, typeIsNoindex, SEO_LIMITS, type SeoField, seoProblems, seoSummary } from './seo-checks';
 import { followSiteLabel, hiddenFromSearch, searchPath, seoCount, withNoindex } from './view';
@@ -66,6 +67,7 @@ export function SeoPanel({
   const { data: model } = useQuery(contentModelQuery);
   const noun = contentType(model, entry.type)?.singular ?? 'entry';
   const [picking, setPicking] = useState(false);
+  const text = useEntryText();
   const tagline = settings.data?.languages[entry.lang]?.tagline ?? '';
   const [title, description, robots, ogImage, slug, body, coverId, aiUsage] = watch([
     'seo.title',
@@ -159,6 +161,7 @@ export function SeoPanel({
         </label>
         <input
           id="seo-title-input"
+          {...text}
           className="ui-inp"
           placeholder={defaultTitle}
           {...register('seo.title')}
@@ -174,6 +177,7 @@ export function SeoPanel({
         </label>
         <textarea
           id="seo-description"
+          {...text}
           className="ui-inp ed-ta"
           rows={3}
           placeholder={tagline}
