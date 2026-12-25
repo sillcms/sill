@@ -36,7 +36,7 @@ func NewCleanupWorker(pool *pgxpool.Pool, retention time.Duration) *CleanupWorke
 
 func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) error {
 	return pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p WHERE `+expiredSessionWhere); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING `+oneSessionPolicy+` WHERE `+expiredSessionWhere); err != nil {
 			return err
 		}
 		if err := deleteTrustedBrowsers(ctx, tx, `expires_at <= now()`); err != nil {

@@ -87,7 +87,7 @@ func (s *Store) secondStepCounts(ctx context.Context) ([]RoleSecondSteps, error)
 	rows, err := s.pool.Query(ctx, `SELECT r.role, count(u.id) FILTER (WHERE `+hasSecondStep("$2")+`), count(u.id) FILTER (WHERE NOT `+hasSecondStep("$2")+`)
 		FROM unnest($1::text[]) WITH ORDINALITY AS r (role, position)
 		LEFT JOIN users u ON u.role = r.role AND u.deactivated_at IS NULL
-		LEFT JOIN two_factor_policy tp ON tp.id
+		LEFT JOIN `+oneTwoFactorPolicy+` ON tp.id
 		GROUP BY r.role, r.position ORDER BY r.position`,
 		[]string{string(RoleAdministrator), string(RoleEditor), string(RoleAuthor), string(RoleContributor)}, s.passkeyRP())
 	if err != nil {

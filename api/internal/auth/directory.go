@@ -91,7 +91,7 @@ var directoryCols = `u.id, u.email, u.name, u.role, u.created_at, u.updated_at, 
 	(SELECT t.secret_ciphertext FROM user_totp t WHERE t.user_id = u.id AND t.enabled),
 	` + hasSecondStep("$1")
 
-const directoryFrom = ` FROM users u LEFT JOIN two_factor_policy tp ON tp.id`
+const directoryFrom = ` FROM users u LEFT JOIN ` + oneTwoFactorPolicy + ` ON tp.id`
 
 var directoryWhere = `($2 = '' OR u.name ILIKE $2 OR u.email ILIKE $2)
 	AND ($3 = '' OR u.role = $3)

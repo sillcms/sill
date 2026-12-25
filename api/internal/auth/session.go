@@ -361,6 +361,16 @@ func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, userID uuid.UU
 	return secondStep{state: "verified", by: by}, nil
 }
 
+// oneSessionPolicy and oneTwoFactorPolicy are session_policy p and
+// two_factor_policy tp for a query that reads them for each session or user.
+// Autovacuum never analyzes a table of one row, so PostgreSQL plans for hundreds,
+// each with the subqueries below, and compiles for longer than the query runs.
+// LIMIT tells it that there is one.
+const (
+	oneSessionPolicy   = `(SELECT * FROM session_policy LIMIT 1) p`
+	oneTwoFactorPolicy = `(SELECT * FROM two_factor_policy LIMIT 1) tp`
+)
+
 // usedSecondStep matches a session s whose sign-in used a second step that counts
 // under two_factor_policy tp. A recovery code used after the authenticator app
 // stopped counting went with a passkey.
@@ -374,7 +384,7 @@ const usedSecondStep = `(CASE WHEN s.method = 'passkey' THEN tp.passkey_off_sinc
 // requires two-step verification and their time to set it up is over: a session
 // kept from before does not put it off for months.
 const keptSession = `(s.keep_signed_in AND p.allow_keep_signed_in AND NOT EXISTS (
-		SELECT 1 FROM two_factor_policy tp CROSS JOIN users u
+		SELECT 1 FROM ` + oneTwoFactorPolicy + ` CROSS JOIN users u
 		WHERE tp.id AND u.id = s.user_id AND NOT ` + usedSecondStep + ` AND ` + twoFactorDeadline + ` <= now()))`
 
 // sessionIdle and sessionAbsolute are the limits of session s under
@@ -399,7 +409,7 @@ var expiredSessionWhere = `(s.expires_at <= now()
 // in force: expires_at holds the deadline of its sign-in, and fewer days bring it
 // forward. It is null for a session from before the role was required, and for
 // one that a passkey signed in while passkeys counted.
-const secondStepEnd = `(SELECT ` + twoFactorDeadline + ` FROM two_factor_policy tp CROSS JOIN users u
+const secondStepEnd = `(SELECT ` + twoFactorDeadline + ` FROM ` + oneTwoFactorPolicy + ` CROSS JOIN users u
 			WHERE tp.id AND u.id = s.user_id AND s.second_factor_state = 'verified'
 				AND (s.method IN ('password', 'oidc') OR s.method = 'passkey' AND s.created_at >= tp.passkey_off_since)
 				AND s.created_at >= (tp.required_since ->> u.role)::timestamptz)`
@@ -414,7 +424,7 @@ func (s *Store) expiredSession() string {
 }
 
 func deleteExpiredSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
-	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p
+	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING `+oneSessionPolicy+`
 		WHERE s.user_id = $1 AND `+expiredSessionWhere, userID)
 	return err
 }
@@ -427,7 +437,7 @@ func (s *Store) endExpiredSessions(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM session_policy WHERE id FOR UPDATE`); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p WHERE `+s.expiredSession())
+	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING `+oneSessionPolicy+` WHERE `+s.expiredSession())
 	return err
 }
 
@@ -576,7 +586,7 @@ func (s *Store) ResolveSessionPassive(ctx context.Context, plaintext string) (*U
 // session has expired, gone idle or been revoked.
 func (s *Store) ActiveSessionUser(ctx context.Context, sessionID uuid.UUID) (*User, error) {
 	sess, u, _, err := scanSessionUser(s.pool.QueryRow(ctx, `SELECT `+sessionUserCols+`
-		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN session_policy p
+		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN `+oneSessionPolicy+`
 		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession(), sessionID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrInvalidToken
@@ -593,7 +603,7 @@ func (s *Store) resolveSession(ctx context.Context, plaintext string, touch bool
 	}
 	hash := HashToken(plaintext)
 	sess, u, tokenCreatedAt, err := scanSessionUser(s.pool.QueryRow(ctx, `SELECT `+sessionUserCols+`
-		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN session_policy p
+		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN `+oneSessionPolicy+`
 		WHERE s.token_hash = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession(), hash[:]))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s.resolveGraceToken(ctx, plaintext, hash, touch)
@@ -631,7 +641,7 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 		FROM session_token_grace g
 		JOIN admin_sessions s ON s.id = g.session_id
 		JOIN users u ON u.id = s.user_id
-		CROSS JOIN session_policy p
+		CROSS JOIN `+oneSessionPolicy+`
 		WHERE g.token_hash = $1 AND g.expires_at > now() AND s.second_factor_state = 'verified' AND`+s.activeSession(), oldHash[:])
 	var sess Session
 	var u User
@@ -693,7 +703,7 @@ func (s *Store) rotateSession(ctx context.Context, sess *Session, touch bool) (s
 		WITH rotated AS (
 			UPDATE admin_sessions s SET token_hash = $3, token_created_at = now(),
 				last_seen_at = CASE WHEN $7 THEN now() ELSE s.last_seen_at END
-			FROM session_policy p
+			FROM `+oneSessionPolicy+`
 			WHERE s.id = $1 AND s.token_hash = $2
 				AND NOT `+s.expiredSession()+`
 				AND s.token_created_at <= now() - make_interval(secs => $6)
@@ -733,7 +743,7 @@ func (s *Store) sessionEnds() string {
 // "Stay signed in" always buys the full idle time.
 func (s *Store) ExtendSession(ctx context.Context, id uuid.UUID) (time.Time, error) {
 	return s.sessionEnd(ctx, `UPDATE admin_sessions s SET last_seen_at = now()
-		FROM session_policy p
+		FROM `+oneSessionPolicy+`
 		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession()+`
 		RETURNING `+s.sessionEnds(), id)
 }
@@ -742,7 +752,7 @@ func (s *Store) ExtendSession(ctx context.Context, id uuid.UUID) (time.Time, err
 // as activity.
 func (s *Store) SessionEndsAt(ctx context.Context, id uuid.UUID) (time.Time, error) {
 	return s.sessionEnd(ctx, `SELECT `+s.sessionEnds()+`
-		FROM admin_sessions s CROSS JOIN session_policy p
+		FROM admin_sessions s CROSS JOIN `+oneSessionPolicy+`
 		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession(), id)
 }
 
@@ -771,7 +781,7 @@ func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
 // ListSessions returns the user's live sessions, current first.
 func (s *Store) ListSessions(ctx context.Context, userID, currentID uuid.UUID, limit, offset int) ([]SessionInfo, error) {
 	rows, err := s.pool.Query(ctx, `SELECT s.id, s.created_at, s.last_seen_at, s.expires_at, s.ip_address, s.user_agent, s.method, `+keptSession+`
-		FROM admin_sessions s CROSS JOIN session_policy p
+		FROM admin_sessions s CROSS JOIN `+oneSessionPolicy+`
 		WHERE s.user_id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession()+`
 		ORDER BY (s.id = $2) DESC, s.last_seen_at DESC
 		LIMIT $3 OFFSET $4`, userID, currentID, limit, offset)
