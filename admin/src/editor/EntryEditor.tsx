@@ -55,6 +55,7 @@ import { Button, IconButton } from '../ui/Button';
 import { Menu, MenuItem, MenuSeparator } from '../ui/Menu';
 import { Dialog } from '../ui/Overlay';
 import { BodyEditor, type BodyEditorHandle } from './BodyEditor';
+import { LinkCard } from './LinkCard';
 import { NO_KEY, sameSelection } from './comments';
 import { NewCommentDialog } from './CommentsPanel';
 import { commentDrafts } from './comment-drafts';
@@ -1063,6 +1064,7 @@ export function EntryEditor({
                   : undefined
               }
             />
+            <LinkCard entryId={entry.id} dir={text.dir ?? 'ltr'} />
             <p className="visually-hidden" aria-live="polite">
               {saving ? 'Saving…' : isDirty ? '' : status}
             </p>
