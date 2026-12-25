@@ -25,7 +25,8 @@ function apiTakes(href: string): boolean {
   const url = /^https?:\/\/(?:[^/?#@\\]*@)?([^/?#@]+)(\/[^?#]*)?(?:\?[^#]*)?(#.*)?$/i.exec(href);
   if (!url) return false;
   const [, host = '', path = '', fragment = ''] = url;
-  return /^(?:\[[^\]]+\]|[^:\\^`{|}%]+)(?::\d*)?$/.test(host) && !/%(?![\da-f]{2})/i.test(path + fragment);
+  // Go takes only bytes outside ASCII, and %25, as escapes in a host.
+  return /^(?:\[[^\]]+\]|(?:[^:\\^`{|}%]|%[89a-f][\da-f]|%25)+)(?::\d*)?$/i.test(host) && !/%(?![\da-f]{2})/i.test(path + fragment);
 }
 
 // The address of a button, card or logo as it is saved, or null when the API
