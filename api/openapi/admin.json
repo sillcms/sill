@@ -18852,6 +18852,10 @@
             "type": "string",
             "description": "Short summary for lists and previews; empty when not set."
           },
+          "focus_keyword": {
+            "type": "string",
+            "description": "The search phrase the editors write the entry for; absent when there is none. Public routes, previews and webhooks never have it, and a write answers without it to a token that lacks entries:read."
+          },
           "cover": {
             "type": "object",
             "description": "Admin reads only, present when the entry has a cover image.",
@@ -19110,6 +19114,11 @@
             "type": "string",
             "maxLength": 1000,
             "description": "Omitted keeps the current excerpt; an empty string clears it."
+          },
+          "focus_keyword": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "The search phrase the editors write the entry for, seen only in the admin. Omitted keeps the current one; an empty string clears it. A change to a published entry goes to its working draft. Setting it needs a caller with entries:read."
           },
           "author_id": {
             "type": "string",
@@ -19634,6 +19643,10 @@
                 "type": "string"
               }
             }
+          },
+          "focus_keyword": {
+            "type": "string",
+            "description": "The version's focus keyword; absent when it had none, and in the list of revisions."
           },
           "author_id": {
             "type": "string",

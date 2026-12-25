@@ -813,6 +813,8 @@ button.ed-seo-check:focus-visible {
 
 .ed-side .outline-button {
   display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
   gap: 8px;
   width: 100%;
   height: auto;
@@ -821,8 +823,17 @@ button.ed-seo-check:focus-visible {
   background: transparent;
   color: var(--ink);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
+}
+
+.ed-side .outline-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ed-side .outline-skip {
+  flex: none;
 }
 
 .ed-side .outline-level {

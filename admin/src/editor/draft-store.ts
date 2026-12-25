@@ -185,7 +185,8 @@ const FormShape: z.ZodType<EntryFormValues> = z.object({
   }),
   translation_status: z.enum(['', 'in_progress', 'needs_review', 'done']),
   cover_media_id: z.string().nullable(),
-  // A copy kept before the form had custom fields holds none.
+  // A copy kept before the form had these holds none.
+  focus_keyword: z.string().default(''),
   fields: z.record(z.string(), z.union([z.string(), z.boolean(), z.array(z.string()), z.null()])).default({}),
 });
 const DraftShape: z.ZodType<StoredDraft> = z.object({
@@ -222,9 +223,10 @@ const LABEL: Record<BuiltIn, string> = {
   body: 'Body text',
   seo: 'Search and sharing settings',
   cover_media_id: 'Cover image',
+  focus_keyword: 'Focus keyword',
   translation_status: 'Translation status',
 };
-const BUILT_INS: BuiltIn[] = ['title', 'slug', 'body', 'seo', 'cover_media_id', 'translation_status'];
+const BUILT_INS: BuiltIn[] = ['title', 'slug', 'body', 'seo', 'cover_media_id', 'focus_keyword', 'translation_status'];
 
 // Each custom field is a field of its own here, so restoring one leaves the
 // newer values of the others alone. That includes the shared values of a

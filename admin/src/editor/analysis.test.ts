@@ -139,6 +139,13 @@ describe('structure', () => {
     expect(check({ body: [block(words(10))] }, 'headings')).toBeUndefined();
   });
 
+  test('page section headings count as headings', () => {
+    const hero = { _type: 'sectionHero', heading: 'Welcome' };
+    expect(check({ body: [hero, block('A', 'h3')] }, 'headings')?.status).toBe('good');
+    expect(check({ body: [hero, block('A', 'h4')] }, 'headings')?.message).toContain('H2 to H4');
+    expect(check({ body: [hero, block(words(300))] }, 'headings')?.status).toBe('good');
+  });
+
   test('image alt text', () => {
     expect(check({ body: [image('A cat')] }, 'images')?.status).toBe('good');
     expect(check({ body: [image('', true)] }, 'images')?.status).toBe('good');

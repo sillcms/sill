@@ -5117,6 +5117,8 @@ export interface components {
             cover_media_id?: string;
             /** @description Short summary for lists and previews; empty when not set. */
             excerpt: string;
+            /** @description The search phrase the editors write the entry for; absent when there is none. Public routes, previews and webhooks never have it, and a write answers without it to a token that lacks entries:read. */
+            focus_keyword?: string;
             /** @description Admin reads only, present when the entry has a cover image. */
             cover?: {
                 /** Format: uuid */
@@ -5268,6 +5270,8 @@ export interface components {
             cover_media_id?: string | null;
             /** @description Omitted keeps the current excerpt; an empty string clears it. */
             excerpt?: string;
+            /** @description The search phrase the editors write the entry for, seen only in the admin. Omitted keeps the current one; an empty string clears it. A change to a published entry goes to its working draft. Setting it needs a caller with entries:read. */
+            focus_keyword?: string;
             /**
              * Format: uuid
              * @description Assigns the entry to this user. Omitted keeps the current author (the creator, on create). Naming anyone other than the current author needs entries:edit_any, otherwise the request is refused with 403. Takes effect at once, also on a published entry.
@@ -5546,6 +5550,8 @@ export interface components {
             fields?: {
                 [key: string]: string | number | boolean | string[] | null;
             };
+            /** @description The version's focus keyword; absent when it had none, and in the list of revisions. */
+            focus_keyword?: string;
             /** Format: uuid */
             author_id?: string;
             /** Format: date-time */

@@ -439,6 +439,7 @@ func readImportEntry(line []byte) (content.ImportEntry, error) {
 		CoverMediaID: content.OptionalID{Set: true, ID: entry.CoverMediaID},
 		Excerpt:      &entry.Excerpt,
 		Fields:       entry.Fields,
+		FocusKeyword: &entry.FocusKeyword,
 	}
 	if entry.TranslationGroup != uuid.Nil {
 		in.TranslationGroup = &entry.TranslationGroup
