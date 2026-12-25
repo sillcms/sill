@@ -32,7 +32,7 @@ function profile(role: Profile['role']): Profile {
 }
 
 const settings: EmailSettings = {
-  driver: 'smtp', default_name: 'Sill', default_address: 'noreply@env.example', sender_name: '', sender_address: '', reply_to: '', dkim_selector: '', domain_check: null,
+  driver: 'smtp', default_name: 'Sill', default_address: 'noreply@env.example', sender_name: '', sender_address: '', reply_to: '', dkim_selector: '', domain_check: null, sender_refusal: null,
 };
 const mails: EmailMail[] = [
   { key: 'password_reset', name: 'Password reset', description: 'The link.', always: true, enabled: true },
@@ -43,7 +43,7 @@ const mails: EmailMail[] = [
 const EventsBody = z.object({ events: z.record(z.string(), z.boolean()) });
 
 type Call = { method: string; path: string; body: unknown };
-type Answers = { settings?: EmailSettings; failures?: EmailFailure[]; put?: (values: unknown) => Response | Promise<Response>; test?: () => Response; events?: (on: Record<string, boolean>) => Response | Promise<Response>; list?: () => Response; mailList?: () => Response };
+type Answers = { settings?: EmailSettings; now?: () => EmailSettings; failures?: EmailFailure[]; put?: (values: unknown) => Response | Promise<Response>; test?: () => Response; events?: (on: Record<string, boolean>) => Response | Promise<Response>; list?: () => Response; mailList?: () => Response };
 
 function fakeApi(answers: Answers = {}) {
   let saved = answers.settings ?? settings;
@@ -54,7 +54,7 @@ function fakeApi(answers: Answers = {}) {
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ method, path, body });
     switch (`${method} ${path}`) {
-      case 'GET /integrations/email': return Response.json({ data: saved });
+      case 'GET /integrations/email': return Response.json({ data: answers.now?.() ?? saved });
       case 'PUT /integrations/email':
         if (answers.put) return answers.put(body);
         saved = { ...saved, ...(typeof body === 'object' ? body : {}) };
@@ -248,6 +248,39 @@ test('a preview shows the mail as text and a refused test says why', async () =>
   await click(find('button', 'Send me a test'));
   await until(() => text().includes('The mail server refused the sender address (553).'), 'the reason');
   expect(api.sent('POST', '/integrations/email/test')[0]?.body).toEqual({ key: 'password_reset' });
+  await page.unmount();
+});
+
+test('a refused sender is named with the time and the answer until a test goes out', async () => {
+  let refusal: EmailSettings['sender_refusal'] = { refused_at: '2026-12-24T10:00:00Z', code: 553 };
+  let sent = false;
+  fakeApi({
+    now: () => ({ ...settings, sender_address: 'news@example.com', sender_refusal: refusal }),
+    test: () => Response.json({ data: { sent, to: 'me@example.com', reason: sent ? '' : 'The mail server refused the sender address (553)' } }),
+  });
+  const page = await mount('/integrations/email?view=mails');
+  await until(() => text().includes('Sender refused'), 'the refusal');
+  const state = () => document.querySelector('[aria-label="Sending"]')?.textContent;
+  expect(state()).toContain('did not accept news@example.com as the sender');
+  expect(state()).toContain('Its answer was 553, a permanent refusal. Sill tries such mail once more from noreply@env.example');
+  expect(document.querySelector('[aria-label="Sending"] time')?.getAttribute('datetime')).toBe('2026-12-24T10:00:00Z');
+  await until(() => text().includes('Password reset'), 'the mails');
+  await click(find('button', 'Preview Password reset'));
+  await until(() => text().includes('<b>Open</b> this link'), 'the preview');
+  await click(find('button', 'Send me a test'));
+  await until(() => text().includes('The test was not sent.'), 'the refused test');
+  expect(state()).toContain('Sender refused');
+  sent = true;
+  refusal = null;
+  await click(find('button', 'Send me a test'));
+  await until(() => !text().includes('Sender refused'), 'the end of the refusal');
+  await page.unmount();
+});
+
+test('an answer that asks to try later is not called permanent', async () => {
+  fakeApi({ settings: { ...settings, sender_address: 'news@example.com', sender_refusal: { refused_at: '2026-12-24T10:00:00Z', code: 450 } } });
+  const page = await mount('/integrations/email');
+  await until(() => text().includes('Its answer was 450, which asks to try again later.'), 'the refusal');
   await page.unmount();
 });
 

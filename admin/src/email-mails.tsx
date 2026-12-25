@@ -56,8 +56,14 @@ export function MailsPanel({ settings, profile }: { settings: EmailSettings; pro
 const languageName = (code: string) => new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
 
 function PreviewDialog({ mail, settings, to, onClose }: { mail: EmailMail; settings: EmailSettings; to: string; onClose: () => void }) {
+  const client = useQueryClient();
   const previews = useQuery(emailPreviewsQuery);
-  const test = useMutation({ mutationFn: () => sendTestEmail(mail.key), meta: { errorToast: false } });
+  const test = useMutation({
+    mutationFn: () => sendTestEmail(mail.key),
+    // A test that goes out ends the message about a refused sender.
+    onSuccess: ({ sent }) => (sent ? client.invalidateQueries({ queryKey: emailKeys.settings() }) : undefined),
+    meta: { errorToast: false },
+  });
   const shown = previews.data?.filter((p) => p.key === mail.key) ?? [];
   const off = settings.driver === null;
   return (

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gocms/api/internal/email"
 	"gocms/api/internal/logging"
 	"net"
 	"net/mail"
@@ -573,8 +574,12 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("unknown MAIL_DRIVER %q (supported: smtp, log)", c.MailDriver)
 	}
 	if c.MailDriver != "" {
-		if a, err := mail.ParseAddress(c.MailFrom); err != nil || strings.ContainsAny(c.MailFrom, "\r\n") || a.Address == "" {
+		a, err := mail.ParseAddress(c.MailFrom)
+		if err != nil || strings.ContainsAny(c.MailFrom, "\r\n") || a.Address == "" {
 			return c, fmt.Errorf("MAIL_FROM must be an email address when MAIL_DRIVER=%s", c.MailDriver)
+		}
+		if !email.FromLineFits(*a) {
+			return c, errors.New("MAIL_FROM makes a From line over the 998 bytes that mail allows; use a shorter name")
 		}
 		if c.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
 			return c, fmt.Errorf("ADMIN_URL is required when MAIL_DRIVER=%s in production", c.MailDriver)

@@ -187,6 +187,8 @@ func TestEmailOffAndSecretsStayOut(t *testing.T) {
 	want := map[string]any{
 		"driver": nil, "default_name": "", "default_address": "", "sender_name": "", "sender_address": "",
 		"reply_to": "", "dkim_selector": "", "domain_check": nil,
+		// A time and an SMTP code when set.
+		"sender_refusal": nil,
 	}
 	for k, v := range want {
 		if got.Data[k] != v {

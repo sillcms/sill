@@ -8678,7 +8678,7 @@
       "get": {
         "operationId": "getEmailSettings",
         "summary": "Email settings",
-        "description": "The sender, the DKIM selector, how the server sends mail and the last domain check. The mail server's host, user and password are operator configuration and never appear here. Needs settings:manage (administrators).",
+        "description": "The sender, the DKIM selector, how the server sends mail, the last domain check and whether the mail server refuses the sender. The mail server's host, user and password are operator configuration and never appear here. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
@@ -9008,7 +9008,7 @@
       "post": {
         "operationId": "sendTestEmail",
         "summary": "Send yourself a test mail",
-        "description": "Sends one of the previews to the caller's own address and waits for the mail server's answer. Five tests per user in ten minutes. 503 when the server sends no mail. Needs settings:manage (administrators).",
+        "description": "Sends one of the previews to the caller's own address, only ever from the saved sender, and waits for the mail server's answer. Five tests per user in ten minutes. 503 when the server sends no mail. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
@@ -18309,7 +18309,8 @@
           "driver",
           "default_name",
           "default_address",
-          "domain_check"
+          "domain_check",
+          "sender_refusal"
         ],
         "properties": {
           "sender_name": {
@@ -18362,6 +18363,37 @@
               }
             ],
             "description": "The last check of the current domain and selector; null before one"
+          },
+          "sender_refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailSenderRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The mail server's last refusal of sender_address. Null when it has taken a mail from that address since, when another address was saved, and when the server sends no mail"
+          }
+        }
+      },
+      "EmailSenderRefusal": {
+        "type": "object",
+        "required": [
+          "refused_at",
+          "code"
+        ],
+        "properties": {
+          "refused_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When a mail was last refused because of its sender. Sill sent that mail again with MAIL_FROM"
+          },
+          "code": {
+            "type": "integer",
+            "description": "SMTP reply code of the refusal, such as 553",
+            "minimum": 400,
+            "maximum": 599
           }
         }
       },

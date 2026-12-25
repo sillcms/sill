@@ -39,9 +39,34 @@ A name in a script such as Chinese, or full of emoji, takes more room in a mail 
 count. Sill refuses a name that would not fit and asks for a shorter one.
 
 Your mail server must be allowed to send for the address. Many providers refuse an address they don't
-know, and the mail then shows up under [Not delivered](#see-what-was-not-delivered).
+know. Sill then [uses `MAIL_FROM`](#when-the-mail-server-refuses-the-sender).
 
 The change applies to the next mail that goes out, including mail that is already queued.
+
+### Use an administrator's mailbox
+
+Mail that can't be delivered comes back to the sender address, because Sill gives the mail server the
+same address as the one people see. That way SPF and the [domain check](#check-the-domain) are about
+the same domain. A mail that comes back usually holds the whole text, so whoever reads that mailbox can
+see what was in it, links included. A link to reset a password or to join the admin works until
+it is used or expires. So the address must be a mailbox that only administrators read. The same goes
+for the address in `MAIL_FROM`.
+
+### When the mail server refuses the sender
+
+If the mail server refuses the saved address, Sill tries that mail once more with the name and address
+in `MAIL_FROM`. The reply-to address stays. The Email page then says **Sender refused**, with the time
+of the last refusal and the mail server's reply code. The message goes away when the mail server takes
+a mail from the saved address, or when you save another address.
+
+Only an answer about the sender counts: one that names the address or its domain, or that has the
+status code for a bad sender (`x.1.7` or `x.1.8`), and a `550` or `553` right after Sill gives the
+address. When the mail server refuses the recipient or the sign-in, blocks your server or asks to try
+again later, Sill doesn't change the sender. It tries the mail again later and lists it under
+[Not delivered](#see-what-was-not-delivered).
+
+**Send me a test** never uses `MAIL_FROM` in place of a saved address, so it shows whether the mail
+server takes that address.
 
 ## Check the domain
 
@@ -101,7 +126,7 @@ names and links. Mail is plain text and in English, like the admin.
 
 **Send me a test** sends that mail to the address of your own account, with `[Test]` before the
 subject. It can't go to another address. You can send 5 tests in 10 minutes. When the mail server
-refuses the test, the page shows the reason.
+refuses the test, the page shows the reason, also when it refuses the sender.
 
 ## See what was not delivered
 
@@ -118,7 +143,11 @@ The number after a reason is the mail server's reply code:
 | The mail server refused the sign-in | `SMTP_USERNAME` and `SMTP_PASSWORD` |
 | The mail server refused the sender address | The sender address, and whether your provider has confirmed its domain |
 | The mail server refused the recipient | The address of the person or invite |
+| The mail server refused the message | The reply code, in your mail server's log or your provider's |
+
+Sill keeps the reply code but not the mail server's own words, neither here nor in its log, because
+they can repeat the recipient or a link from the mail. Your mail server's log has them.
 
 Sill doesn't process bounces. When your mail server takes a mail and another server returns it later,
-the list stays empty, and the answer goes to the sender address. Use an address whose inbox someone
-reads, or look in your mail provider's own log.
+the list stays empty, and the answer goes to the sender address. Look for it in
+[that mailbox](#use-an-administrators-mailbox) or in your mail provider's own log.

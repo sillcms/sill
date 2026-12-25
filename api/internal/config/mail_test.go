@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLoadMailSettings(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
@@ -39,6 +42,7 @@ func TestLoadRejectsBadMailSettings(t *testing.T) {
 		{"bad port", map[string]string{"SMTP_PORT": "70000"}},
 		{"log driver in production", map[string]string{"MAIL_DRIVER": "log", "MAIL_FROM": "a@example.test"}},
 		{"smtp in production without admin url", map[string]string{"MAIL_DRIVER": "smtp", "SMTP_HOST": "mail", "MAIL_FROM": "a@example.test"}},
+		{"sender too long for a mail header", map[string]string{"APP_ENV": "development", "MAIL_DRIVER": "log", "MAIL_FROM": strings.Repeat("信", 100) + " <a@example.test>"}},
 		{"relative admin url", map[string]string{"ADMIN_URL": "/admin"}},
 	}
 	for _, tc := range cases {

@@ -308,6 +308,30 @@ func TestRestoreKeepsTheApprovalRuleAndTheWebhooks(t *testing.T) {
 	}
 }
 
+func TestRestoreKeepsTheEmailSettings(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	settings := func() []string {
+		t.Helper()
+		return db.texts(`SELECT to_jsonb(e)::text FROM email_settings e`)
+	}
+	admin := db.user("administrator")
+	db.exec(`INSERT INTO email_settings (sender_name, sender_address, reply_to, events_off) VALUES ('Old', 'left@example.com', 'left@example.com', '{}')`)
+	backupID := backUp(t, s, pool)
+	db.exec(`UPDATE email_settings SET sender_name = 'News', sender_address = 'news@example.com', reply_to = '', events_off = '{token.expiring}'`)
+	before := settings()
+	restoreAs(t, s, pool, admin, backupID)
+	if after := settings(); !slices.Equal(after, before) {
+		t.Errorf("email settings after the restore = %v, want the ones from just before it, %v", after, before)
+	}
+
+	db.exec(`DELETE FROM email_settings`)
+	restoreAs(t, s, pool, admin, backupID)
+	if after := settings(); len(after) != 0 {
+		t.Errorf("the restore brought back the email settings %v of a site that has none", after)
+	}
+}
+
 func TestPasswordChangedAfterTheBackupStays(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	db, users := site{t, pool}, auth.NewStore(pool)

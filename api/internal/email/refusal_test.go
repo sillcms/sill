@@ -1,0 +1,106 @@
+package email
+
+import (
+	"bufio"
+	"errors"
+	"net"
+	"strings"
+	"testing"
+	"time"
+)
+
+// answeringSMTP takes one session and gives answer to the command that starts
+// with on, or to the message itself when on is ".". It accepts everything else.
+func answeringSMTP(t *testing.T, on, answer string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		write := func(s string) { _, _ = conn.Write([]byte(s + "\r\n")) }
+		write("220 fake ready")
+		inData := false
+		for lines := bufio.NewScanner(conn); lines.Scan(); {
+			line := lines.Text()
+			switch {
+			case inData && line != ".":
+			case on != "" && (strings.HasPrefix(line, on) || on == "EHLO" && strings.HasPrefix(line, "HELO")):
+				inData = false
+				write(answer)
+			case line == ".":
+				inData = false
+				write("250 queued")
+			case strings.HasPrefix(line, "EHLO"):
+				write("250 AUTH PLAIN")
+			case strings.HasPrefix(line, "AUTH"):
+				write("235 ok")
+			case line == "DATA":
+				inData = true
+				write("354 go ahead")
+			default:
+				write("250 ok")
+			}
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func TestSendTellsARefusedSenderFromOtherRefusals(t *testing.T) {
+	const from, to = "news@example.com", "ana@example.com"
+	for _, tc := range []struct {
+		name, on, answer string
+		to               string
+		sender           bool
+		err              string
+	}{
+		{"address not allowed", "MAIL", "553 not yours", to, true, "smtp mail from: 553"},
+		{"policy at MAIL FROM", "MAIL", "550 5.7.1 Access denied", to, true, "smtp mail from: 550 5.7.1"},
+		{"bad form", "MAIL", "501 5.1.7 Bad sender address syntax", to, true, "smtp mail from: 501 5.1.7"},
+		{"domain does not exist, for now", "RCPT", "450 4.1.8 <news@example.com>: Sender address rejected: Domain not found", to, true, "smtp mail from: 450 4.1.8"},
+		{"Postfix waits for RCPT TO", "RCPT", "553 5.7.1 <news@example.com>: Sender address rejected: not owned by user hunter2", to, true, "smtp mail from: 553 5.7.1"},
+		{"address after the message", ".", "554 Message rejected: Email address is not verified: news@example.com", to, true, "smtp mail from: 554"},
+		{"words after the message", ".", "550 The from address does not match a verified identity", to, true, "smtp mail from: 550"},
+		{"domain after the message", ".", "550 The example.com domain is not verified.", to, true, "smtp mail from: 550"},
+		{"sender that is also the recipient", "RCPT", "553 5.7.1 <news@example.com>: Sender address rejected: not owned", from, true, "smtp mail from: 553 5.7.1"},
+		{"sender that ends in the recipient", "RCPT", "553 5.7.1 <news@example.com>: not yours", "s@example.com", true, "smtp mail from: 553 5.7.1"},
+
+		{"unknown recipient", "RCPT", "550 5.1.1 <ana@example.com>: Recipient address rejected: User unknown", to, false, "smtp rcpt: 550 5.1.1"},
+		{"unknown recipient at the sender's address", "RCPT", "550 5.1.1 <news@example.com>: User unknown", from, false, "smtp rcpt: 550 5.1.1"},
+		{"unknown recipient by domain", "RCPT", "550 No such user at example.com", to, false, "smtp rcpt: 550"},
+		{"recipient that ends in the sender", "RCPT", "550 <goodnews@example.com> unknown", "goodnews@example.com", false, "smtp rcpt: 550"},
+		{"both addresses", ".", "554 Not verified: news@example.com, ana@example.com", to, false, "smtp data end: 554"},
+		{"link in the mail", ".", "554 5.7.1 Blocked: https://admin.example.com/reset#token=s3cret", to, false, "smtp data end: 554 5.7.1"},
+		{"spam", ".", "554 5.7.1 Message looks like spam", to, false, "smtp data end: 554 5.7.1"},
+		{"sender asked to wait", "MAIL", "450 4.7.1 <news@example.com>: Sender address rejected: try again later", to, false, "smtp mail: 450 4.7.1"},
+		{"sign-in needed", "MAIL", "530 5.7.0 Authentication required", to, false, "smtp mail: 530 5.7.0"},
+		{"sign-in needed, as a 550", "MAIL", "550 5.7.1 Please authenticate first", to, false, "smtp mail: 550 5.7.1"},
+		{"blocked client", "MAIL", "550 5.7.1 Client host [192.0.2.1] blocked", to, false, "smtp mail: 550 5.7.1"},
+		{"mailbox full", "MAIL", "552 5.2.2 Quota exceeded", to, false, "smtp mail: 552 5.2.2"},
+		{"refused sign-in", "AUTH", "535 5.7.8 Error: news@example.com is not a user", to, false, "smtp auth: 535 5.7.8"},
+		{"refused hello", "EHLO", "550 5.7.1 Go away", to, false, "smtp hello: 550 5.7.1"},
+		{"no SMTP", "RCPT", "<ana@example.com> what?", to, false, "smtp rcpt: the answer is not SMTP"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &SMTP{Addr: answeringSMTP(t, tc.on, tc.answer), Username: "u", Password: "p", From: "News <" + from + ">"}
+			err := s.Send(t.Context(), Message{To: tc.to, Subject: "Hi", Text: "x"})
+			if err == nil {
+				t.Fatal("Send succeeded, want the refusal")
+			}
+			refusal, ok := errors.AsType[*Refusal](err)
+			if got := ok && refusal.Sender; got != tc.sender {
+				t.Errorf("counts as a refused sender: %v, want %v", got, tc.sender)
+			}
+			if err.Error() != tc.err {
+				t.Errorf("error = %q, want %q", err, tc.err)
+			}
+		})
+	}
+}

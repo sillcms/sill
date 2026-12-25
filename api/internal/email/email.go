@@ -51,6 +51,12 @@ type SMTP struct {
 	dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
+// FromLineFits reports whether the From line of a mail from a stays within the
+// 998 bytes that SMTP allows on a line. Format does not fold the line.
+func FromLineFits(a netmail.Address) bool {
+	return len("From: "+a.String()) <= 998
+}
+
 func isLoopback(host string) bool {
 	if host == "localhost" {
 		return true
@@ -59,6 +65,7 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// Send delivers m. It returns a *Refusal when the server turns the mail down.
 func (s *SMTP) Send(ctx context.Context, m Message) error {
 	sender := s.From
 	if m.From != "" {
@@ -76,6 +83,7 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 	if err != nil {
 		return fmt.Errorf("smtp address: %w", err)
 	}
+	step := func(name string, err error) error { return failed(name, err, from.Address, m.To) }
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 	var conn net.Conn
@@ -100,13 +108,17 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 	}
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
-		return fmt.Errorf("smtp hello: %w", err)
+		return step("smtp hello", err)
 	}
 	defer func() { _ = c.Close() }()
+	// Without this call, the next command returns the refusal of a hello as its own.
+	if err := c.Hello("localhost"); err != nil {
+		return step("smtp hello", err)
+	}
 	if !s.ImplicitTLS {
 		if ok, _ := c.Extension("STARTTLS"); ok {
 			if err := c.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
-				return fmt.Errorf("smtp starttls: %w", err)
+				return step("smtp starttls", err)
 			}
 		} else if !isLoopback(host) {
 			return errors.New("smtp server does not offer STARTTLS")
@@ -114,24 +126,24 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 	}
 	if s.Username != "" {
 		if err := c.Auth(smtp.PlainAuth("", s.Username, string(s.Password), host)); err != nil {
-			return fmt.Errorf("smtp auth: %w", err)
+			return step("smtp auth", err)
 		}
 	}
 	if err := c.Mail(from.Address); err != nil {
-		return fmt.Errorf("smtp mail from: %w", err)
+		return step(stepMail, err)
 	}
 	if err := c.Rcpt(m.To); err != nil {
-		return fmt.Errorf("smtp rcpt: %w", err)
+		return step(stepRcpt, err)
 	}
 	w, err := c.Data()
 	if err != nil {
-		return fmt.Errorf("smtp data: %w", err)
+		return step(stepData, err)
 	}
 	if _, err := w.Write(raw); err != nil {
 		return fmt.Errorf("smtp write: %w", err)
 	}
 	if err := w.Close(); err != nil {
-		return fmt.Errorf("smtp data end: %w", err)
+		return step(stepDataEnd, err)
 	}
 	// The server has accepted the message; a failed QUIT must not cause a
 	// retry that delivers it again.
