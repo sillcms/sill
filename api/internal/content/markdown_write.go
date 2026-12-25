@@ -11,11 +11,13 @@ import (
 
 // writeMarkdown writes a stored body so that readMarkdown gives back its
 // blocks. A block that Markdown has no form for, or that would read back as
-// something else, becomes a comment with its JSON, and so does one whose links
-// would take the linkedBytes of the body over MaxBodyBytes. sizes holds the
-// images the media library knows; only the size of another image is written
-// beside it. A text over limit bytes gives ErrMarkdownZipTooLarge.
-func writeMarkdown(body json.RawMessage, sizes map[string]mdSize, limit int) (string, error) {
+// something else, becomes a comment with its JSON. So does one whose links would
+// take the linkedBytes of the body over MaxBodyBytes, and one that would take the
+// work of reading the blocks back over mdMaxWork or over what is left in work,
+// which it takes the work from. sizes holds the images the media library knows;
+// only the size of another image is written beside it. A text over limit bytes
+// gives ErrMarkdownZipTooLarge.
+func writeMarkdown(body json.RawMessage, sizes map[string]mdSize, limit int, work *int64) (string, error) {
 	var stored []json.RawMessage
 	if err := json.Unmarshal(body, &stored); err != nil {
 		return "", fmt.Errorf("decode stored body: %w", err)
@@ -24,6 +26,9 @@ func writeMarkdown(body json.RawMessage, sizes map[string]mdSize, limit int) (st
 	for i, raw := range stored {
 		blocks[i] = markdownBlock(raw, &budget)
 	}
+	most := min(*work, mdMaxWork)
+	left := most
+	defer func() { *work -= most - left }()
 	var out strings.Builder
 	for i := 0; i < len(blocks); {
 		end := i
@@ -32,10 +37,10 @@ func writeMarkdown(body json.RawMessage, sizes map[string]mdSize, limit int) (st
 		}
 		var parts []string
 		if end > i {
-			parts = writeListItems(blocks[i:end], stored[i:end])
+			parts = writeListItems(blocks[i:end], stored[i:end], &left)
 			i = end
 		} else {
-			part, ok := writeMarkdownBlock(blocks[i], sizes)
+			part, ok := writeMarkdownBlock(blocks[i], sizes, &left)
 			if !ok {
 				part = storedBlockComment(stored[i])
 			}
@@ -65,8 +70,8 @@ func storedBlockComment(raw json.RawMessage) string {
 	return "<!-- sill:block " + strings.ReplaceAll(escaped.String(), "--", `-\u002d`) + " -->"
 }
 
-func readsBack(markdown string, sizes map[string]mdSize, want ...mdBlock) bool {
-	body, err := readMarkdown([]byte(mdLineEnds.Replace(markdown)), 1)
+func readsBack(markdown string, sizes map[string]mdSize, work *int64, want ...mdBlock) bool {
+	body, err := readMarkdownWithin([]byte(mdLineEnds.Replace(markdown)), 1, work)
 	if err != nil {
 		return false
 	}
@@ -75,15 +80,15 @@ func readsBack(markdown string, sizes map[string]mdSize, want ...mdBlock) bool {
 }
 
 // writeMarkdownBlock writes a block that is no list item. ok is false when
-// Markdown cannot express it.
-func writeMarkdownBlock(b mdBlock, sizes map[string]mdSize) (markdown string, ok bool) {
+// Markdown cannot express it, or when reading it back takes more than work.
+func writeMarkdownBlock(b mdBlock, sizes map[string]mdSize, work *int64) (markdown string, ok bool) {
 	switch b.kind {
 	case mdDivider:
 		return "---", true
 	case mdCode:
 		fence := strings.Repeat("`", max(3, longestRun(b.code, '`')+1))
 		markdown = fence + b.language + "\n" + b.code + "\n" + fence
-		return markdown, readsBack(markdown, sizes, b)
+		return markdown, readsBack(markdown, sizes, work, b)
 	case mdImage:
 		size := ""
 		if sizes[b.src] != b.size {
@@ -91,12 +96,12 @@ func writeMarkdownBlock(b mdBlock, sizes map[string]mdSize) (markdown string, ok
 		}
 		alt := strings.ReplaceAll(escapeMarkdown(b.alt), "\n", "&#10;")
 		markdown = "![" + alt + "](" + markdownAddress(b.src) + size + ")"
-		return markdown, readsBack(markdown, sizes, b)
+		return markdown, readsBack(markdown, sizes, work, b)
 	case mdText:
 		// Tags stand in where ** and * cannot open or close, as beside a letter.
 		for _, tags := range []bool{false, true} {
 			markdown = writeTextBlock(b, tags)
-			if readsBack(markdown, sizes, b) {
+			if readsBack(markdown, sizes, work, b) {
 				return markdown, true
 			}
 		}
@@ -120,13 +125,13 @@ func writeTextBlock(b mdBlock, tags bool) string {
 // writeListItems writes consecutive list items as lists. An item that cannot
 // be written becomes a comment between them, which leaves the items around it
 // as they are because a stored list is flat.
-func writeListItems(items []mdBlock, stored []json.RawMessage) []string {
+func writeListItems(items []mdBlock, stored []json.RawMessage, work *int64) []string {
 	texts := make([][]string, len(items))
 	for i, item := range items {
 		item.level = 1
 		for _, tags := range []bool{false, true} {
 			lines := markdownLines(item, tags)
-			if list, ok := writeList([]mdBlock{item}, [][]string{lines}); ok && readsBack(list, nil, item) {
+			if list, ok := writeList([]mdBlock{item}, [][]string{lines}); ok && readsBack(list, nil, work, item) {
 				texts[i] = lines
 				break
 			}
@@ -138,7 +143,9 @@ func writeListItems(items []mdBlock, stored []json.RawMessage) []string {
 		for end < len(items) && texts[end] != nil {
 			end++
 		}
-		if list, ok := writeList(items[i:end], texts[i:end]); ok && readsBack(list, nil, items[i:end]...) {
+		// Every item of it has taken its work already.
+		listWork := int64(mdMaxWork)
+		if list, ok := writeList(items[i:end], texts[i:end]); ok && readsBack(list, nil, &listWork, items[i:end]...) {
 			parts = append(parts, list)
 			i = end
 			continue

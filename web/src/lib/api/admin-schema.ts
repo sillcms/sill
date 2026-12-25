@@ -5462,7 +5462,7 @@ export interface components {
             /** Format: uuid */
             translation_group?: string;
             title: string;
-            /** @description The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. A body stored before these limits still loads */
+            /** @description The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. The addresses of its links may take up 2 MiB, counted for every piece of text in a link, and its texts may insert 1,000 globals. A body stored before these limits still loads */
             body?: components["schemas"]["Body"];
             seo?: components["schemas"]["Seo"];
             /** @description Custom field values by field key. Omitted keeps them all; a key left out keeps its value, or takes the field's default when it has none; null clears it. A value the field does not take, a required field without a value and a key the type does not declare are refused with 422 on fields.<key>. At most 256 KiB together. A change to a published entry goes to its working draft. A field that is not translatable is changed on the entry its translations follow. An admin-only field needs a caller with entries:read. When type changes, only values of fields both types declare are kept, and an admin-only one only where the new type's field is admin-only too. */

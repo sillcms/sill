@@ -52,6 +52,28 @@ func TestPublicBodyDropsUnsafeSectionLinks(t *testing.T) {
 	}
 }
 
+// A body stored before a save counted every use of an address.
+func TestPublicBodyDropsLinksASaveRefuses(t *testing.T) {
+	site, _ := url.Parse("https://example.test/")
+	address := "/" + strings.Repeat("a", 10<<10-1)
+	const most = content.MaxBodyBytes / (10 << 10)
+	linked := func(uses int) string {
+		return `{"_type":"block","markDefs":[{"_type":"link","_key":"l","href":"` + address + `"},{"_type":"link","_key":"s","href":"/b"}],"children":[` +
+			strings.Repeat(`{"_type":"span","text":"x","marks":["strong","l"]},`, uses) + `{"_type":"span","text":"end","marks":["s"]}]}`
+	}
+	fits := "[" + linked(most) + "]"
+	if got := publicBody(json.RawMessage(fits), site); string(got) != fits {
+		t.Error("a body that a save accepts was changed")
+	}
+	got := string(publicBody(json.RawMessage("["+linked(most-2)+`,{"_type":"sectionFaq","items":[{"question":"q","answer":[`+linked(5)+"]}]}]"), site))
+	if uses := strings.Count(got, `"strong","l"`); uses != most {
+		t.Errorf("%d texts keep the long link, want %d", uses, most)
+	}
+	if texts, short := strings.Count(got, `"text":"x"`), strings.Count(got, `"marks":["s"]`); texts != most+3 || short != 2 {
+		t.Errorf("%d texts and %d short links are left, want %d and 2", texts, short, most+3)
+	}
+}
+
 func TestPublicBodyDropsHiddenUnknownSection(t *testing.T) {
 	site, _ := url.Parse("https://example.test/")
 	body := `[{"_type":"sectionFuture","heading":"Secret","settings":{"hidden":true}},` +
