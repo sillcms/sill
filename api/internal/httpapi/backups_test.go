@@ -423,6 +423,11 @@ func TestRestoreRefusesWhileAnotherServerIsRunningUnlessForced(t *testing.T) {
 		t.Fatalf("forced restore = %d %s", code, out)
 	}
 	run := dataOf[backups.Run](t, out)
+	// The other server never answers, and the restore waits until its last sign
+	// is 30 seconds old. Here that takes about 5.
+	if _, err := env.pool.Exec(t.Context(), `UPDATE server_heartbeats SET last_seen = now() - interval '25 seconds' WHERE hostname = 'api-2'`); err != nil {
+		t.Fatal(err)
+	}
 	if err := backups.NewRunWorker(env.store).Work(t.Context(), &river.Job[backups.RunArgs]{
 		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 1},
 		Args:   backups.RunArgs{RunID: run.ID, Force: true},

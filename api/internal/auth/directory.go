@@ -274,7 +274,8 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 const promotionLockKey = `hashtextextended('user_promotion:' || $1::text, 0)`
 
 // leaveLockTimeout bounds how long DeactivateUser and DeleteUser wait for each lock.
-const leaveLockTimeout = 5 * time.Second
+// A variable so that tests can shorten it.
+var leaveLockTimeout = 5 * time.Second
 
 // errUserBusy reports a deactivation or deletion that did not get its locks.
 var errUserBusy = db.Conflict("the user is still active because their account or an entry of theirs is being changed; try again")
