@@ -141,11 +141,42 @@ func plainLength(number string) int {
 	return length
 }
 
+// linkedBytes is what the addresses of the links in v, a body or a part of one,
+// add to a page or file: a body has an address once, but whatever writes it out
+// repeats the address for each piece of text in the link.
+func linkedBytes(v any) int {
+	n := 0
+	switch v := v.(type) {
+	case []any:
+		for _, item := range v {
+			n += linkedBytes(item)
+		}
+	case map[string]any:
+		for _, field := range v {
+			n += linkedBytes(field)
+		}
+		links := map[string]int{}
+		for _, def := range objects(v["markDefs"]) {
+			key, _ := def["_key"].(string)
+			href, _ := def["href"].(string)
+			links[key] = max(links[key], len(href))
+		}
+		for _, child := range objects(v["children"]) {
+			marks, _ := child["marks"].([]any)
+			for _, mark := range marks {
+				key, _ := mark.(string)
+				n += links[key]
+			}
+		}
+	}
+	return n
+}
+
 func validateBody(blocks []map[string]any) error {
 	if len(blocks) > MaxBodyBlocks {
 		return ValidationError{Msg: fmt.Sprintf("body must hold at most %d blocks", MaxBodyBlocks), Field: "body"}
 	}
-	nodes := 0
+	nodes, linked := 0, 0
 	for i, b := range blocks {
 		path := fmt.Sprintf("body[%d]", i)
 		t, _ := b["_type"].(string)
@@ -159,6 +190,12 @@ func validateBody(blocks []map[string]any) error {
 		if nodes > MaxBodyNodes {
 			return ValidationError{
 				Msg:   fmt.Sprintf("%s: body must hold at most %d blocks at all levels, counting those inside sections", path, MaxBodyNodes),
+				Field: "body", Path: path, BlockType: t,
+			}
+		}
+		if linked += linkedBytes(b); linked > MaxBodyBytes {
+			return ValidationError{
+				Msg:   fmt.Sprintf("%s: the addresses of the links in the body may take up at most %d MiB, counted for every piece of text in a link; use shorter addresses", path, MaxBodyBytes>>20),
 				Field: "body", Path: path, BlockType: t,
 			}
 		}
