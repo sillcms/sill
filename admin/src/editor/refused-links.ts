@@ -1,6 +1,6 @@
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { MARK, NODE, toEditor } from '../pt/convert';
-import { linkHref, safeHref } from '../pt/href';
+import { linkHref } from '../pt/href';
 import { oneLine, type SectionTarget } from './headings';
 import { isObject, type Json, list, objects, str } from './sections';
 
@@ -13,7 +13,7 @@ export type RefusedLink = {
   from: number;
   to: number;
   section?: SectionTarget;
-  // The editor holds the text without the link, since safeHref refuses the address.
+  // The editor holds the text without the link.
   removed: boolean;
 };
 
@@ -45,7 +45,7 @@ function textLinks(block: ProseMirrorNode, start: number): RefusedLink[] {
   const found: RefusedLink[] = [];
   let last: { key: unknown; link: RefusedLink } | null = null;
   block.forEach((node, offset) => {
-    const refused = refusedAddress(node, objects(block.attrs.markDefs));
+    const refused = refusedAddress(node);
     const text = node.text ?? ' ';
     const from = start + offset;
     const to = from + node.nodeSize;
@@ -63,13 +63,9 @@ function textLinks(block: ProseMirrorNode, start: number): RefusedLink[] {
   return found;
 }
 
-function refusedAddress(node: ProseMirrorNode, defs: Json[]): { key: unknown; href: string; removed: boolean } | null {
+function refusedAddress(node: ProseMirrorNode): { key: unknown; href: string; removed: boolean } | null {
   const link = node.marks.find((mark) => mark.type.name === MARK.link);
-  if (link) {
-    const href = str(link.attrs.href);
-    return linkHref(href) === href ? null : { key: link.attrs.key, href, removed: false };
-  }
-  const names = list(node.marks.find((mark) => mark.type.name === MARK.span)?.attrs.marks);
-  const def = defs.find((d) => names.includes(d._key) && d._type === 'link' && typeof d.href === 'string' && safeHref(d.href) === null);
-  return def ? { key: def._key, href: str(def.href), removed: true } : null;
+  const mark = link ?? node.marks.find((m) => m.type.name === MARK.removedLink);
+  const href = str(mark?.attrs.href);
+  return !mark || (link && linkHref(href) === href) ? null : { key: mark.attrs.key, href, removed: !link };
 }

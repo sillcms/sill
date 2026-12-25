@@ -110,7 +110,7 @@ export function BodyEditor({
 }) {
   const insert = useBlockInsert();
   // The link the dialog is open for, and the editor its text is in.
-  const [linking, setLinking] = useState<{ at: Editor; href: string; removed: boolean } | null>(null);
+  const [linking, setLinking] = useState<{ at: Editor; href: string } | null>(null);
   const [globalOpen, setGlobalOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -209,14 +209,14 @@ export function BodyEditor({
     [],
   );
 
-  function correctLink({ section, from, to, href, removed }: RefusedLink) {
+  function correctLink({ section, from, to, href }: RefusedLink) {
     // Visual mode shows the selected section only.
     if (section) onSelect(section.key);
     const at = section ? sectionLayerRef.current?.textEditor(section) : editor;
     if (!at) return;
     putCursor(at, from);
     at.commands.setTextSelection({ from, to });
-    setLinking({ at, href, removed });
+    setLinking({ at, href });
   }
 
   function tellHistory({ state }: Editor) {
@@ -324,7 +324,7 @@ export function BodyEditor({
             {b.label}
           </button>
         ))}
-        <button type="button" tabIndex={-1} aria-pressed={state.link} onClick={() => setLinking({ at: editor, href: (editor.getAttributes(MARK.link).href as string | undefined) ?? '', removed: false })}>
+        <button type="button" tabIndex={-1} aria-pressed={state.link} onClick={() => setLinking({ at: editor, href: (editor.getAttributes(MARK.link).href as string | undefined) ?? '' })}>
           Link
         </button>
         <button type="button" tabIndex={-1} aria-haspopup="dialog" onClick={() => setGlobalOpen(true)}>
@@ -439,13 +439,11 @@ export function BodyEditor({
         }}
         onApply={(href) => {
           if (!linking) return;
-          const { at, removed } = linking;
+          const { at } = linking;
           setLinking(null);
           const chain = at.chain().focus().extendMarkRange(MARK.link);
           if (href) chain.setMark(MARK.link, { key: at.getAttributes(MARK.link).key ?? null, href }).run();
-          // The stored span is what still names the address of a removed link.
-          else if (removed) chain.unsetMark(MARK.span).run();
-          else chain.unsetMark(MARK.link).run();
+          else chain.unsetMark(MARK.link).unsetMark(MARK.removedLink).run();
         }}
       />
       {globalOpen && (

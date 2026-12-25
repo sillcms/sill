@@ -38,10 +38,16 @@ function holderOf(block: Json, field: string): { holder: Json; key: string } | n
   return { holder, key };
 }
 
+// Only what holder is in is copied: toEditor finds the removed links of a text by its block.
 function replaced(value: unknown, holder: Json, next: Json): unknown {
   if (value === holder) return next;
-  if (Array.isArray(value)) return value.map((item) => replaced(item, holder, next));
-  return isObject(value) ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, replaced(v, holder, next)])) : value;
+  if (Array.isArray(value)) {
+    const items = value.map((item) => replaced(item, holder, next));
+    return items.some((item, i) => item !== value[i]) ? items : value;
+  }
+  if (!isObject(value)) return value;
+  const entries = Object.entries(value).map(([k, v]) => [k, replaced(v, holder, next)] as const);
+  return entries.some(([k, v]) => v !== value[k]) ? Object.fromEntries(entries) : value;
 }
 
 /** The text of a field typed on the page, or null when the section has no such field or it takes no typing there. */

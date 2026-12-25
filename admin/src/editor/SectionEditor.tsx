@@ -1576,7 +1576,7 @@ function toPM(j: JSONContent): PMNode {
 }
 
 // A small editor of its own over the same block schema as the body. It keeps
-// what it last sent, so an outside change (undo in the body) replaces its
+// the text it last sent, so an outside change (undo in the body) replaces its
 // content while its own typing does not. textOnly is for an FAQ answer, where
 // the API takes no other block.
 function BlocksField({
@@ -1595,7 +1595,7 @@ function BlocksField({
   textOnly?: boolean;
 }) {
   const id = useId();
-  const sent = useRef(JSON.stringify(blocks));
+  const sent = useRef(JSON.stringify(toEditor(blocks)));
   const insert = useBlockInsert();
   const text = useEntryText();
   const editor = useEditor({
@@ -1617,7 +1617,7 @@ function BlocksField({
     },
     onUpdate: ({ editor: e }) => {
       const next = fromEditor(toPM(e.getJSON()));
-      sent.current = JSON.stringify(next);
+      sent.current = JSON.stringify(toEditor(next));
       onChange(next);
       if (!textOnly) insert.update(e);
     },
@@ -1631,10 +1631,11 @@ function BlocksField({
   const itemKind = useEditorState({ editor, selector: ({ editor: e }) => (e ? activeItemKind(e) : null) });
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    const now = JSON.stringify(blocks);
+    const content = toEditor(blocks);
+    const now = JSON.stringify(content);
     if (now === sent.current) return;
     sent.current = now;
-    editor.commands.setContent(toEditor(blocks), { emitUpdate: false });
+    editor.commands.setContent(content, { emitUpdate: false });
   }, [editor, blocks]);
   useEffect(() => {
     if (editor && editor.isEditable !== editable) editor.setEditable(editable, false);

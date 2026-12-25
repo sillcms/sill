@@ -1,5 +1,5 @@
 // Portable Text (the stored body) to and from the editor's ProseMirror JSON.
-// Pure functions with no editor or DOM, so they run in tests as they run in
+// Functions with no editor or DOM, so they run in tests as they run in
 // the browser. Each block type has one converter pair; a block no converter
 // accepts becomes a raw node that hands back the stored object untouched.
 //
@@ -26,7 +26,7 @@ export const NODE = { text: 'ptText', image: 'ptImage', raw: 'ptRaw', section: '
 // The page section types the editor edits (admin/src/editor/sections.ts); a
 // section of another type stays a raw block.
 export const SECTION_TYPES = new Set(['sectionHero', 'sectionColumns', 'sectionCards', 'sectionCta', 'sectionFaq', 'sectionQuote', 'sectionLogos', 'sectionInstall', 'sectionComparison']);
-export const MARK = { span: 'ptSpan', link: 'ptLink', annotation: 'ptAnnotation', decorator: 'ptDecorator' } as const;
+export const MARK = { span: 'ptSpan', link: 'ptLink', removedLink: 'ptRemovedLink', annotation: 'ptAnnotation', decorator: 'ptDecorator' } as const;
 
 // Portable Text decorator name to the editor mark that shows it.
 const DECORATORS = new Map([['strong', 'bold'], ['em', 'italic'], ['code', 'code'], ['underline', 'underline']]);
@@ -99,6 +99,10 @@ function textBlockUsable(b: PTObject): boolean {
   return true;
 }
 
+// The editor's node of each text block that has removed links. The block no
+// longer names them, and a section's texts open again from their blocks.
+const withRemovedLinks = new WeakMap<object, PMNode>();
+
 const textBlock: Converter = {
   toEditor(b) {
     if (!textBlockUsable(b)) return null;
@@ -126,8 +130,9 @@ const textBlock: Converter = {
         const decorator = DECORATORS.get(name);
         if (decorator && !def) marks.push({ type: decorator });
         else if (def?._type === 'link' && typeof def.href === 'string' && safeHref(def.href) === null) {
-          // An unsafe address is dropped: the text stays, and the definition
-          // goes on the next save as a link the editor removed.
+          // The way back ignores this mark, so the next save drops the
+          // unsafe address with its definition and keeps the text.
+          marks.push({ type: MARK.removedLink, attrs: { key: name, href: def.href } });
         } else if (def?._type === 'link' && (def.href === undefined || typeof def.href === 'string'))
           marks.push({ type: MARK.link, attrs: { key: name, href: def.href ?? null } });
         else if (def) marks.push({ type: MARK.annotation, attrs: { key: name, type: def._type } });
@@ -264,7 +269,9 @@ const textBlock: Converter = {
       ...((a.rest as Json) ?? {}),
     });
     // Spread so _type keeps its stored place.
-    return { ...block, _type: 'block' };
+    const out: PTObject = { ...block, _type: 'block' };
+    if (node.content?.some((child) => child.marks?.some((m) => m.type === MARK.removedLink))) withRemovedLinks.set(out, node);
+    return out;
   },
 };
 
@@ -314,7 +321,7 @@ export function blockToEditor(block: unknown): PMNode {
     // A section's _key is its identity in the editor, so one loaded without a
     // key gets one now. Nothing is saved until the next real edit.
     if (SECTION_TYPES.has(block._type)) return { type: NODE.section, attrs: { block: typeof block._key === 'string' ? block : { ...block, _key: keySource() } } };
-    const node = converters.get(block._type)?.toEditor(block as PTObject);
+    const node = withRemovedLinks.get(block) ?? converters.get(block._type)?.toEditor(block as PTObject);
     if (node) return node;
   }
   return { type: NODE.raw, attrs: { block } };
