@@ -22,6 +22,16 @@ func TestDatabaseNameIsPerPackageAndFits(t *testing.T) {
 	}
 }
 
+func TestPrefixIsOfOneBaseOnly(t *testing.T) {
+	long := strings.Repeat("a", 40)
+	if a, b := prefix(long+"_one"), prefix(long+"_two"); a == b {
+		t.Errorf("two bases share %s, so -clean of one drops the other's databases", a)
+	}
+	if base := long + "_p_x"; strings.HasPrefix(base, prefix(base)) {
+		t.Errorf("-clean of %s would drop %s itself", base, base)
+	}
+}
+
 func TestWithDatabaseKeepsTheRestOfAConnectionString(t *testing.T) {
 	for _, databaseURL := range []string{
 		"postgres://cms:secret@db.test:5442/cms_test?sslmode=disable",

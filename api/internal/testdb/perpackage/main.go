@@ -3,8 +3,9 @@
 //
 //	go test -exec 'perpackage DIR' ./...   runs one test binary
 //	perpackage -clean                      drops the databases such runs made
+//	perpackage -may-create                 prints yes if the user may create databases
 //
-// Both read TEST_DATABASE_URL, whose user must be able to create databases.
+// All read TEST_DATABASE_URL. The first two need a user who may create databases.
 package main
 
 import (
@@ -16,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -46,8 +48,11 @@ func run(ctx context.Context, args []string) error {
 	if len(args) == 1 && args[0] == "-clean" {
 		return clean(ctx, conn, config.Database)
 	}
+	if len(args) == 1 && args[0] == "-may-create" {
+		return mayCreate(ctx, conn)
+	}
 	if len(args) < 2 {
-		return errors.New("usage: perpackage -clean | perpackage DIR BINARY [ARG...]")
+		return errors.New("usage: perpackage -clean | -may-create | DIR BINARY [ARG...]")
 	}
 
 	// go test runs a test binary in its package's directory.
@@ -67,6 +72,9 @@ func run(ctx context.Context, args []string) error {
 	// within its package.
 	temp, err := os.MkdirTemp(args[0], "")
 	if err != nil {
+		return err
+	}
+	if err := countRunning(args[0]); err != nil {
 		return err
 	}
 	own, err := withDatabase(databaseURL, name)
@@ -92,9 +100,45 @@ func databaseName(base, dir string) string {
 }
 
 // prefix starts the name of every database made beside base, short enough to
-// survive databaseName cutting the name to length.
+// survive databaseName cutting the name to length. The checksum keeps apart
+// bases that are alike as far as they are kept, so that -clean drops only its own.
 func prefix(base string) string {
-	return base[:min(len(base), 40)] + marker
+	return fmt.Sprintf("%s%s%08x_", base[:min(len(base), 30)], marker, crc32.ChecksumIEEE([]byte(base)))
+}
+
+// mayCreate asks what PostgreSQL asks before CREATE DATABASE.
+func mayCreate(ctx context.Context, conn *pgx.Conn) error {
+	var may bool
+	if err := conn.QueryRow(ctx, `SELECT rolsuper OR rolcreatedb FROM pg_roles WHERE rolname = current_user`).Scan(&may); err != nil {
+		return fmt.Errorf("read the rights of the database user: %w", err)
+	}
+	answer := "no"
+	if may {
+		answer = "yes"
+	}
+	_, err := fmt.Println(answer)
+	return err
+}
+
+// countRunning records in dir how many test binaries are running, this one
+// included. Exec keeps the process id, so a pid- file names its binary.
+func countRunning(dir string) error {
+	pid := os.Getpid()
+	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("pid-%d", pid)), nil, 0o600); err != nil {
+		return err
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "pid-*"))
+	if err != nil {
+		return err
+	}
+	running := 0
+	for _, file := range files {
+		other, err := strconv.Atoi(strings.TrimPrefix(filepath.Base(file), "pid-"))
+		if err == nil && syscall.Kill(other, 0) == nil {
+			running++
+		}
+	}
+	return os.WriteFile(filepath.Join(dir, fmt.Sprintf("running-%d-%d", running, pid)), nil, 0o600)
 }
 
 // withDatabase is databaseURL with name as its database.
@@ -123,7 +167,7 @@ func drop(ctx context.Context, conn *pgx.Conn, name string) error {
 }
 
 func clean(ctx context.Context, conn *pgx.Conn, base string) error {
-	rows, err := conn.Query(ctx, `SELECT datname FROM pg_database WHERE starts_with(datname, $1)`, prefix(base))
+	rows, err := conn.Query(ctx, `SELECT datname FROM pg_database WHERE starts_with(datname, $1) AND datname <> current_database()`, prefix(base))
 	if err != nil {
 		return err
 	}

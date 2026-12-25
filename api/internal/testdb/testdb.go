@@ -83,15 +83,15 @@ func missingURLFails(ci string) bool {
 // TRUNCATE ... RESTART IDENTITY CASCADE does. It deletes the few rows of a test
 // instead, because a TRUNCATE writes new files for each table and index, empty
 // ones too, and that took half the time of a test. As a replica the session
-// runs no triggers or foreign key checks, so the order of the tables is free;
-// that setting needs a superuser, which the test databases' user is.
+// runs no triggers or foreign key checks, so the order of the tables is free.
+// A user who may not set that, as only a superuser or a role granted the
+// parameter may, gets the TRUNCATE.
 const emptyTables = `DO $$
 DECLARE
 	tables regclass[];
 	t regclass;
 	used boolean;
 BEGIN
-	SET LOCAL session_replication_role = replica;
 	WITH RECURSIVE reached(id) AS (
 		SELECT unnest(ARRAY[
 			'release_entries', 'releases', 'entry_revisions', 'entries', 'preview_links', 'terms',
@@ -111,6 +111,12 @@ BEGIN
 		SELECT c.conrelid FROM pg_constraint c JOIN reached r ON c.confrelid = r.id WHERE c.contype = 'f'
 	)
 	SELECT array_agg(id::regclass) INTO tables FROM reached;
+	BEGIN
+		SET LOCAL session_replication_role = replica;
+	EXCEPTION WHEN insufficient_privilege THEN
+		EXECUTE format('TRUNCATE %s RESTART IDENTITY CASCADE', array_to_string(tables, ', '));
+		RETURN;
+	END;
 	FOREACH t IN ARRAY tables LOOP
 		EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s)', t) INTO used;
 		IF used THEN
