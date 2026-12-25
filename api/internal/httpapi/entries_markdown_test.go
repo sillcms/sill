@@ -265,6 +265,45 @@ func TestMarkdownExportsAreLimitedPerUser(t *testing.T) {
 	}
 }
 
+// Text that repeats takes next to nothing in the zip, and a block's key is not
+// in the file at all, so only the size of the entries can refuse these.
+func TestMarkdownZipLimitsTheSizeOfItsEntries(t *testing.T) {
+	const each = 1 << 20
+	for _, large := range []string{"code", "_key"} {
+		t.Run(large, func(t *testing.T) {
+			app, pool := newApp(t)
+			author := opsUser(t, pool, "author")
+			rows, err := pool.Query(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, title, body, author_id)
+				SELECT gen_random_uuid(), 'post', 'entry-' || n, 'en', gen_random_uuid(), 'Entry ' || n,
+					jsonb_build_array('{"_type":"code","_key":"a","code":"a"}'::jsonb || jsonb_build_object($2::text, repeat('a', $3))), $1
+				FROM generate_series(1, $4) n RETURNING id::text`, author.id, large, each, content.MaxMarkdownZip/each)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				t.Fatal(err)
+			}
+			export := func(ids []string) (int, string) {
+				body, err := json.Marshal(map[string]any{"ids": ids})
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, raw := fetchFile(t, app, http.MethodPost, "/api/v1/admin/entries/export", author.token, string(body))
+				return resp.StatusCode, string(raw)
+			}
+			if status, raw := export(ids[1:]); status != http.StatusOK || len(raw) > each {
+				t.Errorf("one entry less than the limit = %d with %d bytes, want a small zip", status, len(raw))
+			}
+			// Each entry is a little larger than its one long text, so together
+			// these are just over the limit.
+			if status, raw := export(ids); status != http.StatusRequestEntityTooLarge || !strings.Contains(raw, "larger than 32 MB together: select fewer entries") {
+				t.Errorf("over the limit = %d %.300q, want 413 with the limit", status, raw)
+			}
+		})
+	}
+}
+
 func TestMarkdownWhileViewingAsAnotherUser(t *testing.T) {
 	app, pool := newApp(t)
 	personWithPassword(t, pool, "admin@example.test")

@@ -597,7 +597,7 @@ export interface paths {
         put?: never;
         /**
          * Download several entries as Markdown files in a zip
-         * @description Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the files together are over 64 MiB. At most 6 a minute per user.
+         * @description Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the entries together are over 32 MiB before compression. At most 6 a minute per user.
          */
         post: operations["exportEntriesMarkdown"];
         delete?: never;
