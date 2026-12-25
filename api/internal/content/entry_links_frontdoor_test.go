@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,8 +19,8 @@ import (
 func TestLinksReadDotSegmentsAsTheFrontDoor(t *testing.T) {
 	f := newLinksFixture(t)
 	target, _ := publishedEntry(t, f.Store, f.editor, "target")
-	var rendered string
-	origin := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { rendered = r.URL.EscapedPath() }))
+	var rendered atomic.Value
+	origin := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { rendered.Store(r.URL.EscapedPath()) }))
 	defer origin.Close()
 	rules, err := sitecache.NewRedirectCache(t.Context(), redirects.NewStore(f.pool, &testdb.Notifier{}))
 	if err != nil {
@@ -32,7 +33,7 @@ func TestLinksReadDotSegmentsAsTheFrontDoor(t *testing.T) {
 	}
 	// visit returns the path the renderer gets for a visitor who opens path.
 	visit := func(path string) string {
-		rendered = ""
+		rendered.Store("")
 		for range 3 {
 			res, err := door.Test(httptest.NewRequest(http.MethodGet, path, nil))
 			if err != nil {
@@ -45,7 +46,7 @@ func TestLinksReadDotSegmentsAsTheFrontDoor(t *testing.T) {
 			}
 			path = (&url.URL{Path: "/"}).ResolveReference(location).EscapedPath()
 		}
-		return rendered
+		return rendered.Load().(string)
 	}
 	leads := 0
 	paths := []string{

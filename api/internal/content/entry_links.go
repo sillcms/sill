@@ -200,8 +200,11 @@ func (s *Store) reads(ctx context.Context) linkRead {
 func (s *Store) readsWithin(ctx context.Context, limit time.Duration) linkRead {
 	deadline := time.Now().Add(limit)
 	return func(read func(pgx.Rows, error) error, sql string, args ...any) error {
-		// PostgreSQL reads a statement timeout of 0 as none.
-		left := max(time.Until(deadline), time.Millisecond)
+		left := time.Until(deadline)
+		// PostgreSQL counts whole milliseconds and reads a timeout of 0 as none.
+		if left < time.Millisecond {
+			return db.ErrTimeout
+		}
 		_, err := db.ReadWithin(ctx, s.pool, left, func(rows pgx.Rows, err error) (struct{}, error) {
 			return struct{}{}, read(rows, err)
 		}, sql, args...)
