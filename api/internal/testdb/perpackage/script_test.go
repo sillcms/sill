@@ -30,7 +30,10 @@ func newScriptRun(t *testing.T, databaseURL, goTest string) *scriptRun {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &scriptRun{dir: t.TempDir(), temp: t.TempDir()}
+	r := &scriptRun{dir: t.TempDir(), temp: filepath.Join(t.TempDir(), "with space")}
+	if err := os.Mkdir(r.temp, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	r.output, r.testArgs = filepath.Join(r.dir, "output"), filepath.Join(r.dir, "go-test-args")
 	r.tool(t, "go", fmt.Sprintf("if [ \"$1\" != test ]; then exec '%s' \"$@\"; fi\necho \"$@\" >'%s'\n%s\n", realGo, r.testArgs, goTest))
 	out, err := os.Create(r.output)
@@ -82,6 +85,18 @@ func connect(t *testing.T, databaseURL string) *pgx.Conn {
 	return conn
 }
 
+// needsCreateDatabase skips a test of grouped runs for a user who gets none.
+func needsCreateDatabase(t *testing.T, conn *pgx.Conn) {
+	t.Helper()
+	var may bool
+	if err := conn.QueryRow(t.Context(), mayCreateSQL).Scan(&may); err != nil {
+		t.Fatal(err)
+	}
+	if !may {
+		t.Skip("the test database user may not create databases")
+	}
+}
+
 func databasesBeside(t *testing.T, conn *pgx.Conn) (n int) {
 	t.Helper()
 	if err := conn.QueryRow(t.Context(), `SELECT count(*) FROM pg_database WHERE starts_with(datname, $1)`,
@@ -91,14 +106,18 @@ func databasesBeside(t *testing.T, conn *pgx.Conn) (n int) {
 	return n
 }
 
-// Two test binaries, each started through -exec ($6) from a directory of its own.
-const twoPackages = `bin=$6
-for dir in . ..; do (cd $dir && $bin "$(command -v sleep)" 3) & done
-wait`
+// Two test binaries, each started through -exec ($6) from a directory of its
+// own, and a file of a test that has the name of a count.
+const twoPackages = `for dir in . ..; do (cd $dir && eval "$6 $(command -v sleep) 3") & done
+wait
+eval "set -- $6"
+mkdir "$2/of-a-test"
+touch "$2/of-a-test/running-9-1"`
 
 func TestScriptRunsPackagesAtOnce(t *testing.T) {
 	databaseURL := testDatabaseURL(t)
 	conn := connect(t, databaseURL)
+	needsCreateDatabase(t, conn)
 	r := newScriptRun(t, databaseURL, twoPackages)
 	err := r.cmd.Run()
 	out := read(r.output)
@@ -134,12 +153,16 @@ func TestScriptTestsOneAtATimeWithoutTheRightToCreateDatabases(t *testing.T) {
 		}
 	})
 	limited := databaseURL + " user=" + role + " password=" + password
-	if strings.Contains(databaseURL, "://") {
+	if isURL(databaseURL) {
 		u, err := url.Parse(databaseURL)
 		if err != nil {
 			t.Fatal("parse TEST_DATABASE_URL")
 		}
 		u.User = url.UserPassword(role, password)
+		q := u.Query()
+		q.Del("user")
+		q.Del("password")
+		u.RawQuery = q.Encode()
 		limited = u.String()
 	}
 
@@ -170,6 +193,7 @@ func TestScriptFailsOnAnyOtherDatabaseError(t *testing.T) {
 
 func TestScriptReadsTheLoadInAnyLocale(t *testing.T) {
 	databaseURL := testDatabaseURL(t)
+	needsCreateDatabase(t, connect(t, databaseURL))
 	r := newScriptRun(t, databaseURL, "")
 	r.tool(t, "getconf", "echo 1\n")
 	r.tool(t, "uptime", `if [ "$LC_ALL" = C ]; then echo "up 1 day, load average: 9.00, 9.00, 9.00"
@@ -186,6 +210,7 @@ else echo "up 1 day, load average: 9,00, 9,00, 9,00"; fi
 // must not drop the databases under tests that go on.
 func TestScriptCleansUpAfterASignal(t *testing.T) {
 	databaseURL := testDatabaseURL(t)
+	needsCreateDatabase(t, connect(t, databaseURL))
 	for _, c := range []struct {
 		name   string
 		signal syscall.Signal
@@ -200,7 +225,7 @@ func TestScriptCleansUpAfterASignal(t *testing.T) {
 			r := newScriptRun(t, databaseURL, "")
 			started, finished := filepath.Join(r.dir, "started"), filepath.Join(r.dir, "finished")
 			r.tool(t, "go", strings.Replace(read(filepath.Join(r.dir, "go")), "#!/bin/sh\n", "", 1)+
-				fmt.Sprintf("$6 \"$(command -v true)\"\ntouch '%s'\nsleep 3\ntouch '%s'\n", started, finished))
+				fmt.Sprintf("eval \"$6 $(command -v true)\"\ntouch '%s'\nsleep 3\ntouch '%s'\n", started, finished))
 			if err := r.cmd.Start(); err != nil {
 				t.Fatal(err)
 			}

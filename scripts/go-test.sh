@@ -40,8 +40,8 @@ trap '"$work/perpackage" -clean || true; rm -rf "$work"' EXIT
 echo "go-test: $packages packages at once, each on its own database"
 SECONDS=0
 status=0
-go test -p "$packages" -count=1 -exec "$work/perpackage $work" "$@" ./... || status=$?
+go test -p "$packages" -count=1 -exec "'$work/perpackage' '$work'" "$@" ./... || status=$?
 # perpackage leaves a file running-N-PID, N being the test binaries alive as it started one.
-most=$(find "$work" -name 'running-*' | sed 's/.*running-\([0-9]*\)-.*/\1/' | sort -n | tail -n 1)
+most=$(find "$work" -maxdepth 1 -name 'running-*' | sed 's/.*running-\([0-9]*\)-.*/\1/' | sort -n | tail -n 1)
 echo "go-test: up to ${most:-0} packages ran at once, Go tests took ${SECONDS}s"
 exit "$status"

@@ -52,8 +52,8 @@ func TestResetWithoutSuperuser(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `SELECT quote_ident(current_user)`).Scan(&user); err != nil {
 		t.Fatal(err)
 	}
+	var refused *pgconn.PgError
 	if _, err := pool.Exec(t.Context(), `CREATE ROLE `+role+` NOSUPERUSER`); err != nil {
-		var refused *pgconn.PgError
 		if errors.As(err, &refused) && refused.Code == "42501" {
 			t.Skip("the test database user may not create roles")
 		}
@@ -65,6 +65,9 @@ func TestResetWithoutSuperuser(t *testing.T) {
 		}
 	})
 	if _, err := pool.Exec(t.Context(), `GRANT `+user+` TO `+role); err != nil {
+		if errors.As(err, &refused) && refused.Code == "42501" {
+			t.Skip("the test database user may not grant its own rights")
+		}
 		t.Fatal(err)
 	}
 	limited := OpenWithParam(t, pool, "role", role)

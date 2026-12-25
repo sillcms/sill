@@ -106,10 +106,12 @@ func prefix(base string) string {
 	return fmt.Sprintf("%s%s%08x_", base[:min(len(base), 30)], marker, crc32.ChecksumIEEE([]byte(base)))
 }
 
-// mayCreate asks what PostgreSQL asks before CREATE DATABASE.
+// mayCreateSQL asks what PostgreSQL asks before CREATE DATABASE.
+const mayCreateSQL = `SELECT rolsuper OR rolcreatedb FROM pg_roles WHERE rolname = current_user`
+
 func mayCreate(ctx context.Context, conn *pgx.Conn) error {
 	var may bool
-	if err := conn.QueryRow(ctx, `SELECT rolsuper OR rolcreatedb FROM pg_roles WHERE rolname = current_user`).Scan(&may); err != nil {
+	if err := conn.QueryRow(ctx, mayCreateSQL).Scan(&may); err != nil {
 		return fmt.Errorf("read the rights of the database user: %w", err)
 	}
 	answer := "no"
@@ -141,10 +143,14 @@ func countRunning(dir string) error {
 	return os.WriteFile(filepath.Join(dir, fmt.Sprintf("running-%d-%d", running, pid)), nil, 0o600)
 }
 
+// isURL tells a URL from keywords by the two prefixes that pgx looks for.
+func isURL(databaseURL string) bool {
+	return strings.HasPrefix(databaseURL, "postgres://") || strings.HasPrefix(databaseURL, "postgresql://")
+}
+
 // withDatabase is databaseURL with name as its database.
 func withDatabase(databaseURL, name string) (string, error) {
-	// The two prefixes by which pgx knows a URL from keywords.
-	if !strings.HasPrefix(databaseURL, "postgres://") && !strings.HasPrefix(databaseURL, "postgresql://") {
+	if !isURL(databaseURL) {
 		return databaseURL + " dbname=" + name, nil
 	}
 	u, err := url.Parse(databaseURL)
