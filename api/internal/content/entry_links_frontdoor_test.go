@@ -52,6 +52,7 @@ func TestLinksReadDotSegmentsAsTheFrontDoor(t *testing.T) {
 		"/blog/%2F/../target/", "/blog/%5C/../target/", "/blog/%2F../target/", "/blog/%5C..%2Ftarget/",
 		"/blog//../target/", "/x/%2F../blog/y/../target/", "/blog/x%2Fy/%2E%2E/target/", "/blog/%2F/%2F/../../target/",
 		"/blog/%09%2F../target/", "/blog/%09/..%2Ftarget/",
+		"/%09/other.example/../blog/target/", "/%09/blog/x/../target/", "/%0A/%0d/blog/target/x/../",
 	}
 	for i, path := range paths {
 		e := f.create(t, linking("door-"+string(rune('a'+i)), linkText(path)))

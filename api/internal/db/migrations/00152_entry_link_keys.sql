@@ -12,8 +12,9 @@ DROP INDEX IF EXISTS entry_links_key;
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION entry_link_slashes(path text) RETURNS text
 LANGUAGE sql IMMUTABLE AS $$
-    -- The front door leaves escaped tabs and line breaks out of a segment.
-    SELECT CASE WHEN p ~* '/(\.|%2e){2}(/|$)' THEN p
+    -- The front door leaves escaped tabs and line breaks out of a segment. What
+    -- is left of "/%09/x" must not start with "//", which is another host.
+    SELECT CASE WHEN p ~* '/(\.|%2e){2}(/|$)' THEN regexp_replace(p, '^/+', '/')
         ELSE regexp_replace(p, '(/|%2[Ff]|%5[Cc])+', '/', 'g') END
     FROM (SELECT regexp_replace(replace(path, '\', '/'), '%0[9AaDd]', '', 'g') AS p) AS sent
 $$;
