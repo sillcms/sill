@@ -554,7 +554,7 @@ func TestAccessTakenAwayWhileTheRestoreStartsStaysAway(t *testing.T) {
 	changed := make(chan error, 3)
 	for _, change := range []func() error{
 		func() error { _, err := users.UpdateUserRole(t.Context(), demoted, auth.RoleEditor); return err },
-		func() error { return users.RemoveTwoFactor(t.Context(), unenrolled) },
+		func() error { return users.ResetTwoFactor(t.Context(), unenrolled) },
 		// A signed-in request reads its token before the account. PostgreSQL looks
 		// for a deadlock after a second, and then ends the one that asked last.
 		func() error {

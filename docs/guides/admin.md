@@ -93,9 +93,9 @@ On the **Users** page, open the menu of a person without a second step and choos
 
 ### What a new password does to passkeys
 
-A password reset or a password change removes a person's passkeys, unless their next sign-in asks for one: their role needs a second step, their days are over, and a passkey is the only second step they have. Then the passkeys stay, and the person signs in with the new password and a passkey.
+A password reset or a password change removes a person's passkeys, unless their next sign-in asks for one: their role needs a second step, their days are over, and a passkey is the only second step they have. Then the passkeys stay, and the person signs in with the new password and a passkey. Until a passkey was used that way, it doesn't sign in alone. If the site stops asking for a second step before that, the person removes the passkey under **Account security** and adds it again.
 
-Until a passkey was used that way, it doesn't sign in alone. If the site stops asking for a second step before that, the person removes the passkey under **Account security** and adds it again. After a password reset, check that list too, and remove a passkey you don't know.
+After a password change, look at the list under **Account security** and remove a passkey you don't know. Someone who knew the old password may have added it. If they did so before the person had a second step of their own, the next sign-in asks for a passkey that the person doesn't have, and an administrator [resets their two-step verification](#help-someone-who-lost-their-device).
 
 ### Help someone who lost their device
 

@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -20,13 +21,15 @@ func passkeysLeft(t *testing.T, pool *pgxpool.Pool, email string) (n int) {
 	return n
 }
 
+const changedPassword = "a new long passphrase"
+
 func resetPassword(t *testing.T, store *auth.Store, email string) {
 	t.Helper()
 	token, _, err := store.CreateResetToken(t.Context(), email)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ResetPassword(t.Context(), token, sessionPassword); err != nil {
+	if err := store.ResetPassword(t.Context(), token, changedPassword); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -41,7 +44,7 @@ func TestPasswordResetKeepsThePasskeyThatSignInAsksFor(t *testing.T) {
 				WHERE u.email = $1 AND s.second_factor_state = 'verified'`, email).Scan(&user, &session); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.ChangePassword(t.Context(), user, session, sessionPassword, sessionPassword); err != nil {
+			if err := store.ChangePassword(t.Context(), user, session, sessionPassword, changedPassword); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -66,7 +69,31 @@ func TestPasswordResetKeepsThePasskeyThatSignInAsksFor(t *testing.T) {
 			if resp, body := passkeySignIn(t, app, own, ""); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, needsPassword) {
 				t.Errorf("passkey alone = %d %s, want 401 that asks for the password", resp.StatusCode, body)
 			}
-			resp, body = passwordSignIn(t, app, email, sessionPassword, nil)
+			if resp, body := passwordSignIn(t, app, email, sessionPassword, nil); resp.StatusCode != http.StatusUnauthorized {
+				t.Errorf("old password = %d %s, want 401", resp.StatusCode, body)
+			}
+			var refused int
+			if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM login_history WHERE email = $1 AND method = 'passkey' AND NOT success`, email).Scan(&refused); err != nil {
+				t.Fatal(err)
+			}
+			if refused != 1 {
+				t.Errorf("refused passkeys in the sign-in history = %d, want 1", refused)
+			}
+			// Single sign-on starts a sign-in too, which the passkey finishes.
+			resp, body = passwordSignIn(t, app, email, changedPassword, nil)
+			if resp.StatusCode != http.StatusAccepted {
+				t.Fatalf("new password = %d %s, want 202", resp.StatusCode, body)
+			}
+			if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET method = 'oidc' WHERE second_factor_state = 'pending_verification'`); err != nil {
+				t.Fatal(err)
+			}
+			if resp, body := passkeySignIn(t, app, own, `,"second_step":true`, sessionCookie(t, resp)); resp.StatusCode != http.StatusOK {
+				t.Fatalf("single sign-on and passkey = %d %s, want 200", resp.StatusCode, body)
+			}
+			if resp, body := passkeySignIn(t, app, own, ""); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, needsPassword) {
+				t.Errorf("passkey alone after single sign-on = %d %s, want 401 that asks for the password", resp.StatusCode, body)
+			}
+			resp, body = passwordSignIn(t, app, email, changedPassword, nil)
 			if resp.StatusCode != http.StatusAccepted || !strings.Contains(body, `"method":"passkey","setup_required":false`) {
 				t.Fatalf("new password alone = %d %s, want 202 that asks for the passkey", resp.StatusCode, body)
 			}
@@ -143,8 +170,8 @@ func TestAPasskeyCheckedBeforeTheResetOpensNothingAfterIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	resetPassword(t, store, email)
-	if _, err := store.CompletePasskeyLogin(t.Context(), u.ID, passkey, auth.LoginMetadata{WaitingSession: waiting}); err == nil {
-		t.Error("the sign-in finished, want it refused")
+	if _, err := store.CompletePasskeyLogin(t.Context(), u.ID, passkey, auth.LoginMetadata{WaitingSession: waiting}); !errors.Is(err, auth.ErrPasskeyNeedsPassword) {
+		t.Errorf("finishing the sign-in = %v, want ErrPasskeyNeedsPassword", err)
 	}
 	var sessions int
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM admin_sessions WHERE user_id = $1`, u.ID).Scan(&sessions); err != nil {

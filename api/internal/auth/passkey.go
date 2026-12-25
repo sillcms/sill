@@ -592,7 +592,7 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 		return LoginResult{}, err
 	}
 	tokenHash := HashToken(plaintext)
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (LoginResult, error) {
+	res, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (LoginResult, error) {
 		step, err := s.secondFactorState(ctx, tx, u.ID, "passkey")
 		if err != nil {
 			return LoginResult{}, err
@@ -603,10 +603,12 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 			return LoginResult{}, err
 		}
 		// The reset deleted every sign-in that waited, so one that exists by now
-		// began with the new password.
-		tag, err := tx.Exec(ctx, `UPDATE passkey_credentials SET needs_password = false
-			WHERE id = $1 AND (NOT needs_password OR EXISTS (SELECT 1 FROM admin_sessions
-				WHERE id = $2 AND user_id = $3 AND second_factor_state = 'pending_verification'))`, passkeyID, meta.WaitingSession, u.ID)
+		// began after it, with the new password or with single sign-on. Only the
+		// password lets the passkey sign in alone again.
+		tag, err := tx.Exec(ctx, `UPDATE passkey_credentials k SET needs_password = k.needs_password AND w.method <> 'password'
+			FROM (SELECT (SELECT method FROM admin_sessions
+				WHERE id = $2 AND user_id = $3 AND second_factor_state = 'pending_verification') AS method) w
+			WHERE k.id = $1 AND (NOT k.needs_password OR w.method IS NOT NULL)`, passkeyID, meta.WaitingSession, u.ID)
 		if err != nil {
 			return LoginResult{}, err
 		}
@@ -632,4 +634,12 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 		}
 		return res, nil
 	})
+	if errors.Is(err, ErrPasskeyNeedsPassword) {
+		// Recorded here because the refusal rolled the transaction back. It can be
+		// the person the password was changed against.
+		if recErr := s.recordLogin(ctx, &u.ID, u.Email, false, "passkey", meta); recErr != nil {
+			return LoginResult{}, recErr
+		}
+	}
+	return res, err
 }
