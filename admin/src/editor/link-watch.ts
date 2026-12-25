@@ -11,6 +11,8 @@ const CLOSE_AFTER = 200;
 const linkAt = (node: Node | EventTarget | null | undefined): HTMLElement | null =>
   node instanceof Element ? node.closest<HTMLElement>(LINK) : node instanceof Node ? linkAt(node.parentElement) : null;
 
+const address = (link: HTMLElement | null) => link?.getAttribute('href');
+
 const onCard = (event: Event) => event.target instanceof Element && event.target.closest(`.${CARD}`) !== null;
 
 function focusedLink(): HTMLElement | null {
@@ -37,9 +39,9 @@ function selectsOnly(link: HTMLElement, range: Range): boolean {
 export function watchLinks(onLink: (link: HTMLElement | null) => void): () => void {
   let hovered: HTMLElement | null = null;
   let focused: HTMLElement | null = null;
-  // The address whose card typing or Escape closed. It stays closed until the
-  // pointer and the caret have both left the link.
-  let closed: string | null = null;
+  // The addresses whose card was closed, by typing, Escape or a press on it. Each
+  // stays closed until the pointer and the caret have both left its link.
+  let closed: ReturnType<typeof address>[] = [];
   // The link of the open card, and the one of the card once the timer ends.
   let shown: HTMLElement | null = null;
   let next: HTMLElement | null = null;
@@ -53,9 +55,11 @@ export function watchLinks(onLink: (link: HTMLElement | null) => void): () => vo
   }
 
   function update() {
+    // The editor draws a block again with new elements, and no pointer event says so.
+    if (hovered && !hovered.isConnected) hovered = null;
     const wanted = [hovered, focused];
-    if (!wanted.some((link) => link?.getAttribute('href') === closed)) closed = null;
-    const link = wanted.find((one) => one && one.getAttribute('href') !== closed) ?? null;
+    closed = closed.filter((one) => wanted.some((link) => address(link) === one));
+    const link = wanted.find((one) => one && !closed.includes(address(one))) ?? null;
     if (link === next) return;
     next = link;
     window.clearTimeout(timer);
@@ -63,7 +67,9 @@ export function watchLinks(onLink: (link: HTMLElement | null) => void): () => vo
   }
 
   function close() {
-    if (next) closed = next.getAttribute('href');
+    // After a tap no pointer rests on the link.
+    if (touching) hovered = null;
+    closed = [hovered, focused].map(address);
     if (next || shown) show(null);
   }
 
@@ -87,6 +93,8 @@ export function watchLinks(onLink: (link: HTMLElement | null) => void): () => vo
   const onPress = (event: MouseEvent) => {
     if (!onCard(event)) return;
     event.preventDefault();
+    // The pointer is on the card, so no longer on the link.
+    hovered = null;
     close();
   };
   const onFocus = () => {
@@ -100,7 +108,7 @@ export function watchLinks(onLink: (link: HTMLElement | null) => void): () => vo
     if (!touching || event.detail === 0 || !link || link === shown || link.closest('[contenteditable="true"]')) return;
     event.preventDefault();
     hovered = link;
-    closed = null;
+    closed = [];
     show(link);
   };
   const onKey = (event: KeyboardEvent) => {

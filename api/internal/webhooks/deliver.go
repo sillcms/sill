@@ -187,7 +187,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[DeliverArgs]) error {
 	out := outcome{at: time.Now(), last: job.Attempt >= job.MaxAttempts}
 	out.sendErr = w.send(ctx, *to, args, &out)
 	out.duration = time.Since(out.at)
-	return errors.Join(out.sendErr, w.record(ctx, args, out))
+	return errors.Join(out.sendErr, w.record(ctx, job.ID, args, out))
 }
 
 // target is where and how to send one delivery. next is the secret that takes
@@ -312,8 +312,9 @@ func loggable(text string, to target) string {
 }
 
 // record writes the attempt to the log and, except for a test, to the endpoint,
-// which it switches off when it keeps failing.
-func (w *Worker) record(ctx context.Context, args DeliverArgs, out outcome) error {
+// which it switches off when it keeps failing. As in claim, the delivery's status
+// belongs to the newest open job for it.
+func (w *Worker) record(ctx context.Context, job int64, args DeliverArgs, out outcome) error {
 	ctx = context.WithoutCancel(ctx)
 	status, detail := StatusDelivered, ""
 	if out.sendErr != nil {
@@ -343,12 +344,19 @@ func (w *Worker) record(ctx context.Context, args DeliverArgs, out outcome) erro
 			}
 			switchedOff = tag.RowsAffected() > 0
 		}
+		// Locked in a statement of its own, so the update below also sees a job
+		// that was queued by a transaction it waited for.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM webhook_deliveries WHERE id = $1 FOR NO KEY UPDATE`, args.DeliveryID); err != nil {
+			return err
+		}
 		// The delivery may have been dropped, or deleted, during the attempt. A
 		// failure then leaves it so; a success is what the receiver has seen.
-		_, err := tx.Exec(ctx, `UPDATE webhook_deliveries SET status = CASE WHEN status = 'pending' OR $2 = 'delivered' THEN $2 ELSE status END,
+		_, err := tx.Exec(ctx, `UPDATE webhook_deliveries SET status = CASE WHEN (status = 'pending' OR $2 = 'delivered')
+					AND NOT EXISTS (SELECT 1 FROM river_job WHERE kind = 'webhook_delivery' AND finalized_at IS NULL AND id > $8
+						AND args @> jsonb_build_object('delivery_id', $1::bigint)) THEN $2 ELSE status END,
 				attempts = attempts + 1, status_code = $3, error = $4, response_body = $5, duration_ms = $6, last_attempt_at = $7
 			WHERE id = $1`,
-			args.DeliveryID, status, out.status, detail, out.body, out.duration.Milliseconds(), out.at)
+			args.DeliveryID, status, out.status, detail, out.body, out.duration.Milliseconds(), out.at, job)
 		return err
 	})
 	if err == nil && switchedOff {

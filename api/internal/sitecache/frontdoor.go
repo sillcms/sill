@@ -247,7 +247,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	}
 	cache := cfg.Cache
 	if cache == nil {
-		cache = OffStore{}
+		cache = &OffStore{}
 	}
 	if cfg.PurgeGate != nil {
 		cache = &generationGuardStore{Store: cache, gate: cfg.PurgeGate}
