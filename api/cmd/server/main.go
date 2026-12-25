@@ -172,7 +172,7 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), webhooks.CleanupPeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault:   {MaxWorkers: 2},
@@ -218,6 +218,7 @@ func main() {
 		fatal("media fields", err)
 	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
+	river.AddWorker(workers, content.NewLinkIndexWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
 	termStore := terms.NewStore(pool, notifier).WithModel(contentModel)

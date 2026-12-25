@@ -392,6 +392,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List where an entry links to
+         * @description The links in the entry's body in reading order, then those in its reference and URL fields. For a published entry with a working draft they are the draft's. A link by path, or by an address on the site's own host, leads to the entry at that path, or to the one that one redirect leads to. Other addresses are listed and never fetched. Requires entries:read and read access to the entry.
+         */
+        get: operations["listEntryLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the entries and menus that link to an entry
+         * @description Menus first, then entries by title. The live version of an entry and its working draft both count, entries in the trash and the entry's links to itself do not. The list has only what the caller may open; restricted_entries and restricted_menus count the rest. Requires entries:read and read access to the entry; menus are listed for a caller with menus:manage.
+         */
+        get: operations["listEntryReferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/translations": {
         parameters: {
             query?: never;
@@ -4431,6 +4471,69 @@ export interface components {
             /** @description Custom fields in form order. The fields every entry has (title, slug, body, excerpt, cover, seo) are not listed. */
             fields: components["schemas"]["ContentField"][];
         };
+        EntryLinkPage: {
+            data: components["schemas"]["EntryLink"][];
+            total: number;
+            complete: components["schemas"]["LinkIndexComplete"];
+        };
+        /** @description false after an upgrade, until the background job has indexed the entries saved before it. The list can miss links until then. */
+        LinkIndexComplete: boolean;
+        EntryLink: {
+            /** @description body, or the key of the custom field that holds the link */
+            field: string;
+            /** @description For a link in the body, the index in body of the top-level block that holds it */
+            block?: number;
+            /** @description The address as saved; absent for a reference field */
+            href?: string;
+            /** @description The link's text, at most 300 characters */
+            text?: string;
+            /**
+             * @description The status of the entry the link leads to, or: deleted; not_public for an entry visitors cannot open and the caller may not either; no_entry for a site path without an entry, such as a list, a term archive, a file or nothing at all, and for the path of a deleted entry that the caller could not open; external for another site or a mailto address
+             * @enum {string}
+             */
+            state: "published" | "scheduled" | "draft" | "private" | "trash" | "deleted" | "not_public" | "no_entry" | "external";
+            /** @description The entry's address on the site, the last one it had when it is deleted. Absent when its type has no pages */
+            path?: string;
+            /** Format: uuid */
+            entry_id?: string;
+            title?: string;
+            type?: string;
+            lang?: string;
+            /**
+             * Format: date-time
+             * @description When the entry was deleted; absent for one deleted before Sill recorded this
+             */
+            deleted_at?: string;
+            /** @description true for an entry the caller may not open. What names it is left out; path is there only while visitors can open it */
+            restricted?: boolean;
+        };
+        ReferencePage: {
+            data: components["schemas"]["Reference"][];
+            /** @description The entries and menus the caller may open */
+            total: number;
+            /** @description How many more entries link here that the caller may not open */
+            restricted_entries: number;
+            /** @description How many more menus link here that the caller may not open */
+            restricted_menus: number;
+            complete: components["schemas"]["LinkIndexComplete"];
+        };
+        Reference: {
+            /** @enum {string} */
+            kind: "entry" | "menu";
+            /** Format: uuid */
+            id: string;
+            /** @description The entry's title or the menu's name */
+            title: string;
+            lang: string;
+            /** @description The entry's content type */
+            type?: string;
+            /** @enum {string} */
+            status?: "draft" | "scheduled" | "published" | "private";
+            /** @description The menu's location */
+            location?: string;
+            /** @description true when the link is only in the entry's unpublished changes */
+            draft_only?: boolean;
+        };
         /** @description What the admin shows of an entry that a reference field links to. */
         LinkedEntry: {
             title?: string;
@@ -8289,6 +8392,68 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["Release"][];
                     };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEntryLinks: {
+        parameters: {
+            query?: {
+                /** @description Page size; larger values are clamped to 100 */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryLinkPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEntryReferences: {
+        parameters: {
+            query?: {
+                /** @description Page size; larger values are clamped to 100 */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferencePage"];
                 };
             };
             400: components["responses"]["BadRequest"];

@@ -4,6 +4,7 @@ import { Fragment, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { type ContentField, contentModelQuery } from '../content-model';
 import type { Entry } from '../entries';
+import { ReferencedBy } from '../entry-references';
 import { ApiError } from '../api';
 import {
   type EntryTermsChange,
@@ -70,7 +71,7 @@ export function Details({
 
   return (
     <div className="ed-details" data-open={open || undefined}>
-      <button type="button" className="ed-details-toggle" aria-expanded={open} aria-controls={customFields.length > 0 ? 'entry-details entry-custom-fields' : 'entry-details'} onClick={() => setOpen(!open)}>
+      <button type="button" className="ed-details-toggle" aria-expanded={open} aria-controls={`entry-details${customFields.length > 0 ? ' entry-custom-fields' : ''} entry-references`} onClick={() => setOpen(!open)}>
         <span className="ed-row">
           <SlidersHorizontal size={16} aria-hidden />
           Details: slug, date, author, terms
@@ -167,6 +168,7 @@ export function Details({
         </dl>
         <EntryCustomFields entry={entry} fields={customFields} readOnly={readOnly} onReveal={() => setOpen(true)} />
       </fieldset>
+      <ReferencedBy entry={entry} id="entry-references" />
       {errors.slug && (
         <p id="slug-error" className="ed-error" role="alert">
           Slug: {errors.slug.message}

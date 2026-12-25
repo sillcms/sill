@@ -55,7 +55,9 @@ GET /api/v1/admin/deploys/live none=401 administrator=passed author=403 contribu
 GET /api/v1/admin/entries none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/export none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/entries/:id/links none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/preview-links none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/entries/:id/references none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/releases none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/review/threads none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/revisions none=401 administrator=passed author=passed contributor=passed editor=passed
