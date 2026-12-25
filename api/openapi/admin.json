@@ -21888,6 +21888,10 @@
             "type": "string",
             "description": "The site's scheduling zone, an IANA time zone name"
           },
+          "writing_brief": {
+            "type": "string",
+            "description": "The site's writing brief; absent when it is empty or the caller may not edit entries"
+          },
           "languages": {
             "type": "array",
             "description": "Every active language, the default language first",
@@ -22819,6 +22823,7 @@
           "robots_txt",
           "scheduled_publishing",
           "require_approval",
+          "writing_brief",
           "render_mode",
           "effective_render_mode",
           "language_fallback"
@@ -22865,6 +22870,10 @@
           "require_approval": {
             "type": "boolean",
             "description": "When true, no entry or working draft goes live without an approved review of its current version, whether the admin, the API, the scheduler or an MCP agent publishes it"
+          },
+          "writing_brief": {
+            "type": "string",
+            "description": "Notes on voice and context the entry editor shows to people who can edit entries; empty shows nothing. No public route has it"
           },
           "render_mode": {
             "type": [
@@ -22973,6 +22982,11 @@
           "require_approval": {
             "type": "boolean",
             "description": "Missing keeps the current value"
+          },
+          "writing_brief": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "Plain text; line breaks are kept. Missing keeps the current value, and an empty string clears it"
           },
           "render_mode": {
             "type": [

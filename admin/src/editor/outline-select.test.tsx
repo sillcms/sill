@@ -17,7 +17,8 @@ import { profileFor } from '../test-capabilities';
 import { EVENT_MODEL } from '../test-content-model';
 import { EntryEditor } from './EntryEditor';
 
-// The outline and the focus keyword in the real entry editor, in happy-dom.
+// The outline, the focus keyword and the writing brief in the real entry
+// editor, in happy-dom.
 
 const realFetch = globalThis.fetch;
 const realMatchMedia = window.matchMedia;
@@ -91,12 +92,12 @@ function onPhone() {
   };
 }
 
-async function mount(shown: Entry = entry, role: Parameters<typeof profileFor>[0] = 'editor', openSeo = false) {
+async function mount(shown: Entry = entry, role: Parameters<typeof profileFor>[0] = 'editor', openSeo = false, writing_brief?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, profileFor(role));
   client.setQueryData(preferencesQuery.queryKey, {});
   client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
-  client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [{ code: 'en', name: 'English', direction: 'ltr' }] });
+  client.setQueryData(siteQuery.queryKey, { ...(writing_brief !== undefined && { writing_brief }), name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [{ code: 'en', name: 'English', direction: 'ltr' }] });
   const root = createRootRoute();
   const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={shown} openSeo={openSeo} onReload={() => {}} /> });
   const router = createRouter({ routeTree: root.addChildren([page]), history: createMemoryHistory({ initialEntries: ['/'] }), origin: 'http://localhost' });
@@ -199,4 +200,21 @@ test('who may not change the entry reads its focus keyword and cannot type in it
   await mount({ ...entry, author_id: 'u2' }, 'contributor');
   const input = q<HTMLInputElement>('#focus-keyword');
   expect([input.value, input.readOnly]).toEqual(['bread', true]);
+});
+
+test('the writing brief shows folded above the title to who can edit the entry', async () => {
+  await mount(entry, 'editor', false, 'Say we.\nNo jargon.');
+  const brief = q<HTMLDetailsElement>('.ed-brief');
+  expect(brief.open).toBe(false);
+  expect(brief.querySelector('summary')?.textContent).toBe('Writing brief');
+  expect(brief.querySelector('p')?.textContent).toBe('Say we.\nNo jargon.');
+  expect(brief.compareDocumentPosition(q('#title')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test('there is no writing brief when it is empty, or for who cannot edit the entry', async () => {
+  await mount();
+  expect(document.querySelector('.ed-brief')).toBeNull();
+  await unmount();
+  await mount({ ...entry, author_id: 'u2' }, 'contributor', false, 'Say we.');
+  expect(document.querySelector('.ed-brief')).toBeNull();
 });

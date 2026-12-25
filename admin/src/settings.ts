@@ -44,6 +44,8 @@ const seoTypeSchema = z.object({
   noindex: z.boolean(),
 });
 
+export const WRITING_BRIEF_MAX = 2000;
+
 export const SettingsFormSchema = z.object({
   site_url: z.string().trim().max(2048, 'Use at most 2048 characters.'),
   default_share_image_id: uuidOrEmpty,
@@ -60,6 +62,7 @@ export const SettingsFormSchema = z.object({
   scheduled_publishing: z.boolean(),
   maintenance_mode: z.boolean(),
   require_approval: z.boolean(),
+  writing_brief: z.string().refine((v) => [...v.trim()].length <= WRITING_BRIEF_MAX, `Use at most ${WRITING_BRIEF_MAX} characters.`),
   render_mode: z.enum(['follow', 'live', 'static']),
   language_fallback: z.object({
     post: z.enum(['hide', 'default']),
@@ -113,6 +116,7 @@ export function settingsFormValues(settings: SiteSettings, activeLanguages: read
     scheduled_publishing: settings.scheduled_publishing,
     maintenance_mode: settings.maintenance_mode,
     require_approval: settings.require_approval,
+    writing_brief: settings.writing_brief,
     render_mode: settings.render_mode ?? 'follow',
     language_fallback: { post: settings.language_fallback.post, page: settings.language_fallback.page },
     languages,
@@ -137,6 +141,7 @@ const settingsServerKeys = [
   'scheduled_publishing',
   'maintenance_mode',
   'require_approval',
+  'writing_brief',
   'render_mode',
   'language_fallback.post',
   'language_fallback.page',
@@ -178,6 +183,7 @@ export function settingsInput(values: SettingsFormValues, updatedAt: string | un
     robots_txt: values.robots_txt,
     scheduled_publishing: values.scheduled_publishing,
     require_approval: values.require_approval,
+    writing_brief: values.writing_brief,
     render_mode: values.render_mode === 'follow' ? null : values.render_mode,
     language_fallback: values.language_fallback,
     languages,

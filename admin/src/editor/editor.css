@@ -1211,6 +1211,25 @@ button.ed-seo-check:focus-visible {
   white-space: pre-wrap;
 }
 
+.ed-brief {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  font-size: var(--text-sm);
+}
+
+.ed-brief summary {
+  font-weight: 500;
+  color: var(--sub);
+  cursor: pointer;
+}
+
+.ed-brief p {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .ed-tabs {
   display: flex;
   align-items: flex-start;

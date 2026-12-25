@@ -720,3 +720,30 @@ func TestSettingsReportAIPolicyDefault(t *testing.T) {
 		t.Fatalf("stored ai_train = %v, want false over the default", got.AgentSettings.AIPolicy.AITrain)
 	}
 }
+
+func TestWritingBrief(t *testing.T) {
+	pool := testdb.Open(t)
+	s := NewStore(pool, &testdb.Notifier{})
+	save := func(brief *string) (Settings, error) {
+		return s.Put(t.Context(), uuid.Nil, Input{WritingBrief: brief})
+	}
+	saved, err := save(new("  Say we.\n\tNo jargon.\n"))
+	if err != nil || saved.WritingBrief != "Say we.\n\tNo jargon." {
+		t.Fatalf("save = %q, %v, want the trimmed text with its line breaks", saved.WritingBrief, err)
+	}
+	if kept, err := save(nil); err != nil || kept.WritingBrief != saved.WritingBrief {
+		t.Errorf("a save that does not send the brief leaves %q, %v, want it kept", kept.WritingBrief, err)
+	}
+	for _, bad := range []string{strings.Repeat("ש", MaxWritingBrief+1), "bell\a"} {
+		var v ValidationError
+		if _, err := save(&bad); !errors.As(err, &v) || v.Field != "writing_brief" {
+			t.Errorf("save of %d characters = %v, want a validation error on writing_brief", len([]rune(bad)), err)
+		}
+	}
+	if long, err := save(new(strings.Repeat("ש", MaxWritingBrief))); err != nil || len([]rune(long.WritingBrief)) != MaxWritingBrief {
+		t.Errorf("a brief at the limit = %v, want it saved", err)
+	}
+	if cleared, err := save(new("")); err != nil || cleared.WritingBrief != "" {
+		t.Errorf("an empty brief leaves %q, %v, want none", cleared.WritingBrief, err)
+	}
+}

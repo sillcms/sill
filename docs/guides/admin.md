@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers sign-in with Google Workspace, the live preview, and how an administrator views the admin as another user.
+The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, the live preview, and how an administrator views the admin as another user.
 
 ## Return to the page after sign-in
 
@@ -43,6 +43,17 @@ When a route's loader, `beforeLoad` check or component throws, the admin shows a
 A deploy removes the old build's JavaScript and CSS chunks. A tab opened before the deploy fails when it asks for one of them, either through Vite's `vite:preloadError` event or a failed dynamic import that reaches the error screen. The admin then reloads the page once, which loads the new build.
 
 The reload time is stored in `sessionStorage` under `cms.chunkReloadAt`, and the admin reloads at most once every 30 seconds, so a chunk that stays missing (the server is down, for example) does not reload the page in a loop. When a second chunk error comes within 30 seconds, or `sessionStorage` is blocked, the admin does not reload. The error screen shows `A new version of the admin is available. Reload to continue.` with a **Reload** button.
+
+## Writing brief, outline and focus keyword
+
+**Settings → Editorial** has a **Writing brief**: one plain text for the whole site, at most 2,000 characters, such as its voice, its audience and words to avoid. Whoever may change the settings edits it. The entry editor shows it folded above the title of an entry you can edit, and shows nothing while it is empty.
+
+The **SEO** tab beside an entry holds two more aids:
+
+- **Document outline** lists the headings of the body and of its page sections, as the site shows them. A heading that jumps a level, such as an H4 right after an H2, is marked **Skipped level**. Choose a heading to put the cursor in it.
+- **Focus keyword**, under **Content analysis**, is the search phrase you write the entry for. The analysis checks where the page uses it. It is saved with the entry, its draft and its revisions, and each language has its own.
+
+The writing brief and the focus keyword stay in the admin: the public site, its API, `llms.txt`, previews, webhooks and Markdown files do not have them.
 
 ## Live preview
 

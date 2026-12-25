@@ -239,3 +239,16 @@ test("a home page that another entry replaced as home is in no index", () => {
   const roots = languageSitemapXml(entries, langs, site, "en", { settings, model }).match(/<loc>https:\/\/example\.test\/<\/loc>/g);
   expect(roots).toHaveLength(1);
 });
+
+test("the writing brief stays out of llms.txt, llms-full.txt and the Markdown sitemap even when the settings carry it", () => {
+  const settings = { writing_brief: "Say quokka", languages: { en: { site_name: "", tagline: "", description: "" } } };
+  const entries = [makeEntry({ title: "Hello" })];
+  for (const text of [
+    llmsText(entries, langs, site, "Site", "", settings),
+    llmsFullText(entries, langs, site, undefined, settings),
+    sitemapMarkdown(entries, langs, site, settings),
+  ]) {
+    expect(text).toContain("Hello");
+    expect(text).not.toMatch(/quokka|writing_brief/);
+  }
+});

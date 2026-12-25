@@ -75,6 +75,7 @@ import { useDrawnSections } from './section-thumbs';
 import { SharePreviewDialog } from './ShareLink';
 import { AddToReleaseDialog } from './AddToRelease';
 import { type PanelTab, SidePanel } from './SidePanel';
+import { WritingBrief } from './WritingBrief';
 import {
   afterWrite,
   CHANGED_ELSEWHERE,
@@ -965,6 +966,7 @@ export function EntryEditor({
               </section>
             )}
             {readOnly && editor && <p className="ed-muted ed-note">{SAVE_REFUSED}</p>}
+            {!readOnly && <WritingBrief text={site.data?.writing_brief} />}
             <ScheduledChange
               entry={entry}
               timeZone={timeZone}

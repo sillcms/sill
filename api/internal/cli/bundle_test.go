@@ -2066,3 +2066,43 @@ func TestRewriteMediaReferenceMatchesTheExportingSiteByHostAndPort(t *testing.T)
 		}
 	}
 }
+
+func TestExportHasNoWritingBrief(t *testing.T) {
+	pool := testdb.Open(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, writing_brief) VALUES (true, 'Say quokka')
+		ON CONFLICT (id) DO UPDATE SET writing_brief = EXCLUDED.writing_brief`); err != nil {
+		t.Fatal(err)
+	}
+	store := content.NewStore(pool, &testdb.Notifier{})
+	author := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
+	e, err := store.Create(t.Context(), content.Input{Type: "post", Slug: "tea", Lang: "en", Title: "Green tea"}, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetStatus(t.Context(), e.ID, "published"); err != nil {
+		t.Fatal(err)
+	}
+	driver, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(writeExportBundle(t, pool, store, driver))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = zr.Close() }()
+	var all strings.Builder
+	for _, f := range zr.File {
+		r, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(&all, r); err != nil {
+			t.Fatal(err)
+		}
+		_ = r.Close()
+	}
+	if !strings.Contains(all.String(), "Green tea") || strings.Contains(all.String(), "quokka") || strings.Contains(all.String(), "writing_brief") {
+		t.Errorf("export = %s, want the entry and no writing brief", all.String())
+	}
+}
