@@ -6,13 +6,15 @@ import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Choice';
 import { Dialog } from '../ui/Overlay';
 import { Select } from '../ui/Select';
+import { useEntryText } from './entry-text';
 
 // Inserting a block: the list that opens on "/", the block type select and the
 // image dialog. The body and every column of a Columns section use these, so a
 // column offers what the body does. Sections are not block types: they come
 // from Add section, which a column does not have.
 
-type Slash = { editor: Editor; query: string; from: number; to: number; index: number; top: number; left: number };
+// `x` is from the box's left edge, or from its right in right-to-left text.
+type Slash = { editor: Editor; query: string; from: number; to: number; index: number; top: number; x: number; side: 'left' | 'right' };
 type ImageEdit = { mode: 'insert' | 'edit'; attrs: ImageAttrs };
 
 export type BlockInsert = ReturnType<typeof useBlockInsert>;
@@ -40,6 +42,7 @@ export function useBlockInsert() {
     // The list is a sibling of the text, so both are placed in the same box.
     const box = editor.view.dom.offsetParent?.getBoundingClientRect();
     const query = match[1] ?? '';
+    const side = editor.view.dom.dir === 'rtl' ? 'right' : 'left';
     setSlash((prev) => ({
       editor,
       query,
@@ -47,7 +50,8 @@ export function useBlockInsert() {
       to: $from.pos,
       index: prev && prev.query === query ? prev.index : 0,
       top: coords.bottom - (box?.top ?? 0) + 4,
-      left: coords.left - (box?.left ?? 0),
+      x: side === 'right' ? (box?.right ?? 0) - coords.right : coords.left - (box?.left ?? 0),
+      side,
     }));
   }
 
@@ -136,7 +140,7 @@ export function BlockInsertMenus({ editor, insert }: { editor: Editor; insert: B
   return (
     <>
       {slash && options.length > 0 && (
-        <ul ref={showList} id={id} role="listbox" aria-label="Block types" className="slash-menu" style={{ top: slash.top, left: `min(${slash.left}px, 100% - 13.5rem)` }}>
+        <ul ref={showList} id={id} role="listbox" aria-label="Block types" className="slash-menu" style={{ top: slash.top, [slash.side]: `min(${slash.x}px, 100% - 13.5rem)` }}>
           {options.map((t, i) => (
             <li
               key={t.id}
@@ -215,6 +219,7 @@ function ImageForm({ attrs: a, onApply }: { attrs: ImageAttrs; onApply: (attrs: 
     height: a.height ? String(a.height) : '',
   });
   const [error, setError] = useState('');
+  const text = useEntryText();
   const field = (name: 'src' | 'alt' | 'width' | 'height', label: string, type = 'text') => (
     <div className="ui-field">
       <label className="ui-label" htmlFor={`image-${name}`}>
@@ -223,6 +228,7 @@ function ImageForm({ attrs: a, onApply }: { attrs: ImageAttrs; onApply: (attrs: 
       <input
         id={`image-${name}`}
         className="ui-inp"
+        {...(name === 'alt' ? text : name === 'src' && { dir: 'ltr' })}
         type={type}
         min={type === 'number' ? 1 : undefined}
         value={values[name]}

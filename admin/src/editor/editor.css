@@ -420,6 +420,18 @@
   margin-top: 16px;
 }
 
+/* The reset above would drop a list item's indent, which its level sets. */
+.ed .pt-editor > .pt-li {
+  margin-inline-start: calc(var(--pt-level, 1) * 1.5rem);
+}
+
+/* Code, and the box for a block the editor cannot show, read left to right in any language. */
+.ed .pt-editor code,
+.ed .pt-editor .pt-raw {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
 .ed .pt-editor > :is(h2, h3, h4) {
   margin-top: 24px;
   font-family: var(--font-sans);
@@ -441,7 +453,10 @@
 .ed .pt-editor > :last-child:has(> br.ProseMirror-trailingBreak:only-child)::before {
   content: 'Write the next paragraph, or type / for blocks';
   position: absolute;
-  inset: 0 auto auto 0;
+  /* At the start of the line in either direction, the English still reading left to right. */
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  unicode-bidi: plaintext;
   color: var(--mut);
   pointer-events: none;
 }
@@ -460,6 +475,11 @@
   border-radius: var(--r-lg);
   background: var(--bg);
   visibility: visible;
+}
+
+/* The toolbar sits on the side the entry's text starts. */
+.ed .body-editor[data-dir='rtl'] .toolbar {
+  margin-inline-start: auto;
 }
 
 /* The block type list opens in a portal, outside .body-editor, so an open list keeps the toolbar up too. */

@@ -88,6 +88,7 @@ export function Details({
             <input
               id="slug"
               className="ed-slug"
+              dir="ltr"
               spellCheck={false}
               {...register('slug', { onChange: onSlugEdit })}
               aria-invalid={errors.slug ? true : undefined}

@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -55,6 +56,10 @@ func TestFocusKeywordStaysInTheAdmin(t *testing.T) {
 		request(t, app, http.MethodPost, entry+"/preview-links", adminToken, `{}`))))
 	pane := dataOf[livePreview](t, []byte(must("live preview", http.StatusOK)(
 		cookieCall(t, app, http.MethodPut, livePreviewPath(e.ID), session, body(unsaved)))))
+	editor, _ := releaseUser(t, pool, auth.RoleEditor)
+	release := releaseByPOST(t, app, editor.token, "Tea release")
+	addToRelease(t, app, editor.token, release.ID, e.ID, http.StatusOK)
+	releaseLink := createReleaseLink(t, app, editor.token, release.ID)
 	deliveries := testdb.QueuedArgs[json.RawMessage](t, pool, "webhook_delivery")
 	if len(deliveries) != 1 {
 		t.Fatalf("queued webhook deliveries = %d, want one for the publication", len(deliveries))
@@ -77,6 +82,7 @@ func TestFocusKeywordStaysInTheAdmin(t *testing.T) {
 		"public list":           get(public+"/entries?type=post&lang=en", ""),
 		"public search":         get(public+"/search?lang=en&q=green", ""),
 		"share link":            open("share link", link.Token),
+		"release share link":    open("release share link", releaseLink.Token),
 		"live preview":          open("live preview", pane.Token),
 		"webhook job":           string(deliveries[0]),
 		"webhook payload":       payload,
@@ -94,5 +100,29 @@ func TestFocusKeywordStaysInTheAdmin(t *testing.T) {
 	}
 	if found := get(public+"/search?lang=en&q="+live, ""); strings.Contains(found, "Green tea") {
 		t.Errorf("a public search for the keyword finds the entry: %s", found)
+	}
+}
+
+func TestFocusKeywordStaysOutOfTheWXRExport(t *testing.T) {
+	const keyword = "zanzibar"
+	app, pool, driver := newExportApp(t)
+	createEntryWithStatus(t, app, `{"type":"post","slug":"tea","lang":"en","title":"Green tea","focus_keyword":"`+keyword+`"}`, "published")
+	var stored int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM entries WHERE fields::text LIKE '%' || $1 || '%'`, keyword).Scan(&stored); err != nil || stored != 1 {
+		t.Fatalf("entries with the keyword stored = %d (%v), want 1: the export has nothing to leave out", stored, err)
+	}
+
+	run := startExport(t, app, `{"format":"wxr"}`)
+	if err := runExportJob(t, pool, driver, run.ID.String(), 1); err != nil {
+		t.Fatalf("run export job: %v", err)
+	}
+	resp, file := download(t, app, run.ID.String(), adminToken)
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(file, []byte("Green tea")) {
+		t.Fatalf("download = %d %s, want the entry", resp.StatusCode, file)
+	}
+	for _, secret := range []string{"focus_keyword", keyword} {
+		if bytes.Contains(file, []byte(secret)) {
+			t.Errorf("the WXR export contains %q: %s", secret, file)
+		}
 	}
 }
