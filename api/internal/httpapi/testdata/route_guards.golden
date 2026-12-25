@@ -84,6 +84,10 @@ GET /api/v1/admin/imports/wordpress/runs/:id none=401 administrator=passed autho
 GET /api/v1/admin/integrations none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/integrations/analytics none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/integrations/analytics/status none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/integrations/email none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/integrations/email/events none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/integrations/email/failures none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/integrations/email/previews none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/invites none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/login-history none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -194,6 +198,8 @@ POST /api/v1/admin/globals none=401 administrator=passed author=403 contributor=
 POST /api/v1/admin/imports/wordpress/runs/:id/import none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/imports/wordpress/runs/:id/retry none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/imports/wordpress/wxr none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/integrations/email/domain/check none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/integrations/email/test none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/invite/accept none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/invite/lookup none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/invite/request none=403 administrator=403 author=403 contributor=403 editor=403
@@ -266,6 +272,8 @@ PUT /api/v1/admin/entry-views/columns none=401 administrator=passed author=passe
 PUT /api/v1/admin/entry-views/default none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/globals/:id none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/integrations/analytics none=401 administrator=passed author=403 contributor=403 editor=403
+PUT /api/v1/admin/integrations/email none=401 administrator=passed author=403 contributor=403 editor=403
+PUT /api/v1/admin/integrations/email/events none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/me/notification-preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/media/:id/file none=401 administrator=passed author=passed contributor=403 editor=passed

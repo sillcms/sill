@@ -26,6 +26,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/emailsettings"
 	"gocms/api/internal/exports"
 	"gocms/api/internal/globals"
 	"gocms/api/internal/health"
@@ -159,14 +160,15 @@ func main() {
 	}
 	river.AddWorker(workers, exports.NewCleanupWorker(pool, exportDriver))
 	mailer := newMailer(cfg)
+	emailStore := emailsettings.NewStore(pool, emailsettings.Config{Driver: cfg.MailDriver, From: cfg.MailFrom, AdminURL: cfg.AdminURL}, mailer)
 	notificationStore := notifications.NewStore(pool, cfg.AdminURL)
 	river.AddWorker(workers, notifications.NewTokenExpiryWorker(notificationStore))
 	river.AddWorker(workers, auth.NewSignInAlertWorker(pool, notificationStore.NotifySignInAlert))
 	if mailer != nil {
-		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, authMailer{mailer}, cfg.AdminURL))
-		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, authMailer{mailer}, cfg.AdminURL))
-		river.AddWorker(workers, auth.NewInviteWorker(pool, authMailer{mailer}, cfg.AdminURL))
-		river.AddWorker(workers, notifications.NewMailWorker(pool, mailer))
+		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, authMailer{emailStore}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, authMailer{emailStore}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewInviteWorker(pool, authMailer{emailStore}, cfg.AdminURL))
+		river.AddWorker(workers, notifications.NewMailWorker(pool, emailStore))
 	}
 	backupDriver, err := storage.NewLocal(cfg.BackupDir)
 	if err != nil {
@@ -463,6 +465,7 @@ func main() {
 		Settings:           settingsStore,
 		Languages:          languages.NewStore(pool, notifier),
 		Integrations:       integrations.NewStore(pool),
+		Email:              emailStore,
 		Backups:            backupStore,
 		Exports:            exports.NewStore(pool, jobs, exportDriver),
 		Imports:            importer.NewStore(pool, jobs, exportDriver),

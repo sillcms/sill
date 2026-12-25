@@ -29,7 +29,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `PAGE_CACHE` | `memory` | Page cache driver: `memory`, `redis` or `off`. `redis` shares one cache between API instances |
 | `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance; ignored by `redis`, whose `maxmemory` setting bounds it |
 | `PAGE_CACHE_REDIS_URL` | empty | `redis://` or `rediss://` URL of the Redis or Valkey server; required when `PAGE_CACHE=redis` |
-| `PAGE_CACHE_TTL` | empty | One lifetime for every page kind that has none saved in **Settings > Cache** (Go duration, minimum `1s`). Empty: each kind has [its own default](../guides/caching-and-publishing.md#cache-lifetimes) |
+| `PAGE_CACHE_TTL` | empty | One lifetime for every page kind that has none saved in **Settings > Cache** (Go duration, minimum `1s`). It does not change the search page, the public API and redirects. Empty: each kind has [its own default](../guides/caching-and-publishing.md#cache-lifetimes) |
 | `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `static`, `cdn`; static mode requires `static`. `webhook` is still accepted for existing configurations, but deploy hooks run from `DEPLOY_HOOKS` or `DEPLOY_HOOK_URL` without it |
 | `CDN_PURGE_URL` | empty | Purge endpoint of the CDN in front of the site, an absolute http(s) URL; required when `PUBLISHERS` includes `cdn`. See [Purging a CDN](../guides/caching-and-publishing.md#purging-a-cdn) |
 | `CDN_PURGE_METHOD` | `POST` | HTTP method of the purge request: `POST`, `PUT`, `PATCH` or `DELETE` |
@@ -58,7 +58,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `OIDC_RETURN_ORIGINS` | empty | Comma-separated absolute `http(s)` origins, besides `ADMIN_URL`'s, that a sign-in may return to |
 | `SESSION_RETENTION` | `2160h` (90 days) | How long login history is kept before the daily cleanup deletes it; the same job deletes sign-in alerts of that age, expired sessions and expired OAuth codes, authorization states and tokens (Go duration) |
 | `MAIL_DRIVER` | empty (no email) | How the server sends email: `smtp`, `log` or empty. Empty keeps notifications in the admin only and makes email change requests and admin-sent password resets answer 503. `log` writes every message, body and links included, to the log instead of sending it; it needs `APP_ENV=development` |
-| `MAIL_FROM` | required when `MAIL_DRIVER` is set | Sender address, such as `Sill <noreply@example.com>` |
+| `MAIL_FROM` | required when `MAIL_DRIVER` is set | Sender address, such as `Sill <noreply@example.com>`. An administrator can save another name and address in the admin, and [those are used instead](../guides/email.md#set-the-sender) |
 | `SMTP_HOST` | required for `smtp` | SMTP server host |
 | `SMTP_PORT` | `587` | SMTP server port |
 | `SMTP_TLS` | `starttls` | `starttls` upgrades the connection with STARTTLS (usually port 587) and refuses to send when the server does not offer it, unless `SMTP_HOST` is a loopback address such as `localhost`; `tls` speaks TLS from the start (usually port 465) |

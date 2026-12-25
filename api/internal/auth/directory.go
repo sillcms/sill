@@ -440,11 +440,10 @@ func NewPasswordResetWorker(pool *pgxpool.Pool, mailer Mailer, adminURL string) 
 
 func (w *PasswordResetWorker) Work(ctx context.Context, job *river.Job[PasswordResetMailArgs]) error {
 	userID, email := job.Args.UserID, job.Args.Email
-	intro := "An administrator sent you a link to set a new password:"
+	requested := email != ""
 	var err error
-	if email != "" {
+	if requested {
 		// A request names an address that may have no account; then nothing is sent.
-		intro = "Someone asked to reset the password for this email address. If it was you, set a new password here:"
 		err = w.pool.QueryRow(ctx, `SELECT id FROM users WHERE email = $1 AND deactivated_at IS NULL`, email).Scan(&userID)
 	} else {
 		err = w.pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1 AND deactivated_at IS NULL`, userID).Scan(&email)
@@ -462,11 +461,5 @@ func (w *PasswordResetWorker) Work(ctx context.Context, job *river.Job[PasswordR
 	if err != nil {
 		return err
 	}
-	return w.mailer.Send(ctx, Mail{
-		To:      email,
-		Subject: "Reset your password",
-		Text: fmt.Sprintf("%s\n\n%s/reset-password#token=%s\n\n"+
-			"The link works once and expires in %d minutes. If you did not ask for it, ignore this email.\n",
-			intro, w.adminURL, token, int(ResetTokenLifetime.Minutes())),
-	})
+	return w.mailer.Send(ctx, passwordResetMail(w.adminURL, email, token, requested))
 }

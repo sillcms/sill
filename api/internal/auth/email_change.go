@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/mail"
 	"strings"
 	"time"
@@ -272,13 +271,7 @@ func NewEmailChangeWorker(pool *pgxpool.Pool, mailer Mailer, adminURL string) *E
 
 func (w *EmailChangeWorker) Work(ctx context.Context, job *river.Job[EmailChangeMailArgs]) error {
 	if job.Args.NoticeTo != "" {
-		return w.mailer.Send(ctx, Mail{
-			To:      job.Args.NoticeTo,
-			Subject: "Your sign-in email is about to change",
-			Text: fmt.Sprintf("Someone signed in to your account asked to change its email address to %s.\n\n"+
-				"Nothing changes until the new address is confirmed. If this was not you, "+
-				"sign in, cancel the change and change your password.\n", job.Args.NewEmail),
-		})
+		return w.mailer.Send(ctx, emailChangeNotice(job.Args.NoticeTo, job.Args.NewEmail))
 	}
 	// The token is issued here rather than at request time so its plaintext
 	// is never stored; a retry replaces the link an earlier attempt sent.
@@ -296,10 +289,5 @@ func (w *EmailChangeWorker) Work(ctx context.Context, job *river.Job[EmailChange
 	if err != nil {
 		return err
 	}
-	return w.mailer.Send(ctx, Mail{
-		To:      newEmail,
-		Subject: "Confirm your new sign-in email",
-		Text: fmt.Sprintf("Open this link to make %s your sign-in email:\n\n%s/confirm-email#token=%s\n\n"+
-			"The link works once and expires in %d hours.\n", newEmail, w.adminURL, token, int(EmailChangeLifetime.Hours())),
-	})
+	return w.mailer.Send(ctx, emailChangeConfirmation(w.adminURL, newEmail, token))
 }

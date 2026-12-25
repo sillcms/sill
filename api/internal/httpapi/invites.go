@@ -155,12 +155,7 @@ func registerInviteAcceptRoutes(app *fiber.App, d Deps) {
 			return err
 		}
 		notify := func(ctx context.Context, tx pgx.Tx, inviter uuid.UUID, email string) error {
-			_, err := d.Notifications.Notify(ctx, tx, inviter, notifications.New{
-				Event: notifications.EventInviteRenewal,
-				Title: "New invite requested",
-				Body:  email + " asked for a new invite because theirs has expired.",
-				Link:  "/users?tab=invites",
-			})
+			_, err := d.Notifications.Notify(ctx, tx, inviter, notifications.InviteRenewal(email))
 			return err
 		}
 		if err := d.Auth.RequestNewInvite(c.Context(), in.Token, notify); err != nil {

@@ -61,22 +61,25 @@ func (w *TokenExpiryWorker) Work(ctx context.Context, _ *river.Job[TokenExpiryAr
 			return fmt.Errorf("find expiring tokens: %w", err)
 		}
 		for _, t := range tokens {
-			name := t.Name
-			if name == "" {
-				name = "unnamed"
-			}
-			if _, err := w.store.Notify(ctx, tx, t.UserID, New{
-				Event:     EventTokenExpiring,
-				Title:     fmt.Sprintf("Your API token %q expires soon", name),
-				Body:      fmt.Sprintf("Your API token %q expires on %s UTC. Create a new token before then if you still need one.", name, t.ExpiresAt.UTC().Format("2 January 2006 15:04")),
-				Link:      "/tokens",
-				DedupeKey: "token-expiry:" + t.ID.String(),
-			}); err != nil {
+			if _, err := w.store.Notify(ctx, tx, t.UserID, tokenExpiring(t.ID, t.Name, t.ExpiresAt)); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func tokenExpiring(id uuid.UUID, name string, expiresAt time.Time) New {
+	if name == "" {
+		name = "unnamed"
+	}
+	return New{
+		Event:     EventTokenExpiring,
+		Title:     fmt.Sprintf("Your API token %q expires soon", name),
+		Body:      fmt.Sprintf("Your API token %q expires on %s UTC. Create a new token before then if you still need one.", name, expiresAt.UTC().Format("2 January 2006 15:04")),
+		Link:      "/tokens",
+		DedupeKey: "token-expiry:" + id.String(),
+	}
 }
 
 func TokenExpiryPeriodicJob() *river.PeriodicJob {

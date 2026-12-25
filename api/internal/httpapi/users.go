@@ -356,11 +356,12 @@ func refuseScopedToken(c fiber.Ctx) error {
 	return c.Next()
 }
 
-// refuseScopedSettings guards the routes that decide how people sign in, which
-// protect every account and not only what the token's scopes cover.
+// refuseScopedSettings guards the routes that decide how people sign in, and
+// where reset mail bounces to. They protect every account and not only what the
+// token's scopes cover.
 func refuseScopedSettings(c fiber.Ctx) error {
 	if u, _ := auth.UserFromContext(c); u.Scopes != nil {
-		return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot change sign-in settings")
+		return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot change sign-in or sender settings")
 	}
 	return c.Next()
 }

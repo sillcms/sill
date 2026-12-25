@@ -19,6 +19,7 @@ import (
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/emailsettings"
 	"gocms/api/internal/exports"
 	"gocms/api/internal/globals"
 	"gocms/api/internal/health"
@@ -65,6 +66,7 @@ type Deps struct {
 	Settings      *settings.Store
 	Languages     *languages.Store
 	Integrations  *integrations.Store
+	Email         *emailsettings.Store
 	Backups       *backups.Store
 	Exports       *exports.Store
 	Imports       *importer.Store
@@ -229,6 +231,7 @@ func New(d Deps) *fiber.App {
 	registerLanguageRoutes(adm, d)
 	registerTranslationRoutes(adm, d)
 	registerIntegrationRoutes(adm, d)
+	registerEmailRoutes(adm, d)
 	registerAnalyticsReportRoutes(adm, d)
 	registerSeoCheckRoutes(adm, d)
 	registerBackupRoutes(adm, d)

@@ -4,6 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import { AnalyticsCard } from '../../analytics-card';
 import { sessionQuery } from '../../api';
 import { can } from '../../capabilities';
+import { DRIVER_STATE, emailSettingsQuery, senderLine } from '../../email';
 import { formatDateTime } from '../../format';
 import { IntegrationSearch, integrationsQuery } from '../../integrations';
 import { Badge, type BadgeTone } from '../../ui/Badge';
@@ -30,6 +31,7 @@ function IntegrationsPage() {
     <PageHeader title="Integrations" sub="Connect analytics and see the connection status of the services your site uses." actions={<Button disabled={directory.isFetching} onClick={() => void directory.refetch()}><RefreshCw size={14} aria-hidden />Refresh directory</Button>} />
     <AnalyticsCard profile={profile} />
     {directory.data && <WebhooksCard {...directory.data.webhooks} manage={can(profile, 'webhooks:manage')} />}
+    {can(profile, 'settings:manage') && <EmailCard />}
     <Toolbar>
       <Segmented label="Connection status" value={filters.status ?? 'all'} onValueChange={(status) => void navigate({ search: { ...filters, status: status === 'connected' || status === 'attention' || status === 'not_connected' ? status : undefined } })} options={[
         { value: 'all', label: `All${count(counts?.total)}` }, { value: 'connected', label: `Connected${count(counts?.connected)}` },
@@ -57,6 +59,18 @@ function WebhooksCard({ endpoints, off, manage }: { endpoints: number; off: numb
     <ul><li className="integration-row">
       <div className="integration-copy"><h3>Outgoing webhooks</h3><p>Tell your other services when an entry goes live, changes or is taken down.</p><p className="integration-summary">{endpoints === 0 ? 'No endpoints.' : `${endpoints} ${endpoints === 1 ? 'endpoint' : 'endpoints'}`}</p></div>
       <div className="integration-status">{off > 0 ? <Badge tone="warn">{off} turned off</Badge> : endpoints > 0 && <Badge tone="ok">All on</Badge>}<Link className="ui-btn" to="/integrations/webhooks" search={{ view: 'endpoints', page: 1 }}>{manage ? 'Manage webhooks' : 'View webhooks'}</Link></div>
+    </li></ul>
+  </section>;
+}
+
+function EmailCard() {
+  const settings = useQuery(emailSettingsQuery);
+  const state = settings.data && DRIVER_STATE[settings.data.driver ?? 'off'];
+  return <section className="integration-category" aria-labelledby="category-email">
+    <h2 id="category-email">Email</h2>
+    <ul><li className="integration-row">
+      <div className="integration-copy"><h3>Mail from this site</h3><p>Choose the sender and which notifications are mailed, and see what was not delivered.</p><p className="integration-summary">{settings.isError ? 'Could not load the email status.' : settings.data ? <bdi>{senderLine(settings.data) || 'No sender address.'}</bdi> : 'Loading the email status…'}</p></div>
+      <div className="integration-status">{state && <Badge tone={state.tone}>{state.label}</Badge>}<Link className="ui-btn" to="/integrations/email" search={{ view: 'sender' }}>Email settings</Link></div>
     </li></ul>
   </section>;
 }
