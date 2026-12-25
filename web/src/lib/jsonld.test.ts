@@ -166,3 +166,16 @@ test("a switched-off type appears nowhere in the graph, nested values included",
     for (const id of ids) expect(id.endsWith(idSuffix[off])).toBe(false);
   }
 });
+
+test("an editor's focus keyword stays out of JSON-LD even when an entry carries one", () => {
+  const carrying = { ...entry, focus_keyword: "zanzibar", fields: { _focus_keyword: "zanzibar" } };
+  const graph = jsonLdGraph({
+    entry: carrying,
+    langs,
+    site: "https://example.test",
+    canonical: "https://example.test/blog/hello/",
+    siteName: "Example Site",
+  });
+  expect(jsonLdHtml(graph)).toContain("Hello");
+  expect(jsonLdHtml(graph)).not.toMatch(/zanzibar|focus_keyword/);
+});

@@ -436,7 +436,7 @@ func addTool[In, Out any](server *mcp.Server, writes *auth.RateLimiter, tools *[
 		if err != nil {
 			return nil, toolOutput[Out]{}, safeToolError(ctx, name, err)
 		}
-		withoutReviewFields(&out)
+		withoutAdminFields(&out)
 		if e, ok := any(&out).(*content.Entry); ok {
 			u, _ := userFromRequest(req)
 			*e = e.ForReader(u)
@@ -641,16 +641,16 @@ var restoreRevisionSchema = schema(map[string]any{
 	"revision_id": idStringSchema("revision id"),
 }, "entry_id", "revision_id")
 
-// withoutReviewFields clears the review state and note the store's admin
-// reads set on entries: MCP tools report review rounds only through
-// submit_entry_for_review.
-func withoutReviewFields(out any) {
+// withoutAdminFields clears what the store's admin reads set on entries and
+// only the admin shows: the focus keyword, and the review state and note, since
+// MCP tools report review rounds only through submit_entry_for_review.
+func withoutAdminFields(out any) {
 	switch v := out.(type) {
 	case *content.Entry:
-		v.ReviewState, v.ReviewNote = "", ""
+		v.ReviewState, v.ReviewNote, v.FocusKeyword = "", "", ""
 	case *[]content.Entry:
 		for i := range *v {
-			(*v)[i].ReviewState, (*v)[i].ReviewNote = "", ""
+			(*v)[i].ReviewState, (*v)[i].ReviewNote, (*v)[i].FocusKeyword = "", "", ""
 		}
 	}
 }

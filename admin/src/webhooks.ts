@@ -1,7 +1,7 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { components } from '../../web/src/lib/api/admin-schema';
-import { api } from './api';
+import { api, ApiError } from './api';
 import type { BadgeTone } from './ui/Badge';
 
 export type Webhook = components['schemas']['Webhook'];
@@ -101,6 +101,10 @@ export const rotateWebhookSecret = (id: string) => post<WebhookWithSecret>(`/web
 export const endPreviousWebhookSecret = (id: string) => api<void>(`/webhooks/${id}/previous-secret`, { method: 'DELETE' });
 export const testWebhook = (id: string) => post<Delivery>(`/webhooks/${id}/test`);
 export const retryDelivery = (id: number) => post<Delivery>(`/webhooks/deliveries/${id}/retry`);
+
+// The API answers 409 with what has to happen first.
+export const refusalText = (what: string) => (error: Error) =>
+  error instanceof ApiError && error.status === 409 ? `${what}: ${error.message}.` : `${what}.`;
 
 export const webhookName = (hook: Pick<Webhook, 'name' | 'url'>) => hook.name || hook.url;
 

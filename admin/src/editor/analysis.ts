@@ -1,5 +1,6 @@
 import type { PTObject } from '../pt/convert';
 import { slugify } from '../slug';
+import { bodyHeadings, type Heading, headingLevel } from './headings';
 
 export type CheckStatus = 'good' | 'warn' | 'bad';
 export type Check = { id: string; status: CheckStatus; message: string };
@@ -60,11 +61,6 @@ export function sentences(text: string): string[] {
     .map((s) => s.trim())
     .filter((s) => countWords(s) > 0);
 }
-
-const headingLevel = (style: string) => {
-  const m = /^h([1-6])$/.exec(style);
-  return m ? Number(m[1]) : 0;
-};
 
 // Whole-word, case-insensitive matches; letters on either side mean another
 // word, except next to Chinese or Japanese, which has no word breaks to check.
@@ -149,17 +145,15 @@ function keywordChecks(input: AnalysisInput, seoTitle: string, blocks: TextBlock
   return checks;
 }
 
-function headingCheck(blocks: TextBlock[], words: number): Check | null {
-  const headings = blocks.filter((b) => headingLevel(b.style) > 0);
-  if (headings.some((h) => headingLevel(h.style) === 1)) {
+function headingCheck(headings: Heading[], words: number): Check | null {
+  if (headings.some((h) => h.level === 1)) {
     return { id: 'headings', status: 'warn', message: 'The body has a Heading 1. The entry title is already the page heading; use Heading 2.' };
   }
   // The entry title is the H1, so the first heading in the body should be an H2.
   let previous = 1;
-  for (const h of headings) {
-    const level = headingLevel(h.style);
+  for (const { level, text } of headings) {
     if (level > previous + 1) {
-      return { id: 'headings', status: 'warn', message: `Heading levels skip from H${previous} to H${level} at "${h.text.trim()}".` };
+      return { id: 'headings', status: 'warn', message: `Heading levels skip from H${previous} to H${level} at "${text}".` };
     }
     previous = level;
   }
@@ -237,7 +231,7 @@ export function analyze(input: AnalysisInput): { metrics: Metrics; checks: Check
         ? { id: 'body-length', status: 'warn', message: `The body is short: ${m.words} words. Aim for ${MIN_BODY_WORDS} or more.` }
         : { id: 'body-length', status: 'good', message: `Body length is good: ${m.words} words.` },
   );
-  const headings = headingCheck(blocks, m.words);
+  const headings = headingCheck(bodyHeadings(input.body), m.words);
   if (headings) checks.push(headings);
   const images = imageCheck(input.body);
   if (images) checks.push(images);

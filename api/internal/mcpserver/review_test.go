@@ -31,9 +31,10 @@ func TestSubmitEntryForReview(t *testing.T) {
 	}
 }
 
-// TestEntryToolsOmitReviewFields pins that MCP entry results never carry the
-// admin-only review_state and review_note, though the store sets them.
-func TestEntryToolsOmitReviewFields(t *testing.T) {
+// TestEntryToolsOmitAdminFields pins that MCP entry results never carry the
+// admin-only review_state, review_note and focus_keyword, though the store sets
+// them.
+func TestEntryToolsOmitAdminFields(t *testing.T) {
 	server := newMCPTestServer(t)
 	agentToken, _ := createToken(t, server.auth, auth.RoleAuthor)
 	_, reviewer := createToken(t, server.auth, auth.RoleEditor)
@@ -46,9 +47,12 @@ func TestEntryToolsOmitReviewFields(t *testing.T) {
 	if _, err := server.entries.RequestChanges(t.Context(), created.ID, "Tighten the intro", &reviewer); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := server.pool.Exec(t.Context(), `UPDATE entries SET fields = '{"_focus_keyword":"zanzibar"}' WHERE id = $1`, created.ID); err != nil {
+		t.Fatal(err)
+	}
 	listed, err := server.entries.ListAll(t.Context(), content.ListFilter{Q: slug})
-	if err != nil || len(listed) != 1 || listed[0].ReviewNote == "" {
-		t.Fatalf("store ListAll = %+v, %v; want the entry with its review note", listed, err)
+	if err != nil || len(listed) != 1 || listed[0].ReviewNote == "" || listed[0].FocusKeyword == "" {
+		t.Fatalf("store ListAll = %+v, %v; want the entry with its review note and focus keyword", listed, err)
 	}
 
 	update := entryArguments(slug, "Review fields, edited")
@@ -71,8 +75,8 @@ func TestEntryToolsOmitReviewFields(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, out := range []string{toolText(t, result), string(structured)} {
-			if strings.Contains(out, `"review_`) {
-				t.Errorf("%s result has review fields: %s", c.tool, out)
+			if strings.Contains(out, `"review_`) || strings.Contains(out, "focus_keyword") {
+				t.Errorf("%s result has admin-only fields: %s", c.tool, out)
 			}
 		}
 	}

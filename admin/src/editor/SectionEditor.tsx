@@ -1,4 +1,4 @@
-import { type Editor, Extension, type JSONContent, type NodeViewRenderer } from '@tiptap/core';
+import { Editor, Extension, type JSONContent, type NodeViewRenderer } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
@@ -30,8 +30,10 @@ import { Dialog } from '../ui/Overlay';
 import { Select } from '../ui/Select';
 import { BlockInsertMenus, BlockTypeSelect, useBlockInsert } from './BlockInsert';
 import { escapeUnused } from './focus-mode';
+import type { SectionTarget } from './headings';
 import { knownField, type FrameMessage } from './liveEditProtocol';
 import { MediaPicker } from './MediaPicker';
+import { buildOutline, putCursor } from './outline';
 import { SampleFrame, SectionPicker } from './SectionPicker';
 import { type DrawnSections, thumbSrc } from './section-thumbs';
 import { readShortField, type ShortField, type ShortFieldPatch, writeShortField } from './short-fields';
@@ -211,6 +213,8 @@ export type SectionLayerHandle = {
   // Stores the page's text and returns what the field now holds, or null when
   // nothing may change. Consecutive writes with one group undo in one step.
   writeText: (key: string, field: string, text: string, group: string) => string | null;
+  // Puts the cursor in a section's heading, or on its card while that is collapsed.
+  focusHeading: (target: SectionTarget) => void;
 };
 
 export function SectionLayer({
@@ -409,6 +413,18 @@ export function SectionLayer({
         typedGroup.current = group;
       }
       return next.text;
+    },
+    focusHeading({ key, field, nth }) {
+      const index = sections.findIndex((s) => s.block._key === key);
+      if (nth === undefined) {
+        if (!focusCard(index, field)) focusCard(index, undefined);
+        return;
+      }
+      const dom = placed.find((p) => p.index === index)?.host.dom.querySelector(`[data-field="${CSS.escape(field)}"] .pt-editor`);
+      const column = dom && 'editor' in dom && dom.editor instanceof Editor ? dom.editor : null;
+      const heading = column ? buildOutline(column.state.doc)[nth] : undefined;
+      if (column && heading) putCursor(column, heading.pos);
+      else focusCard(index, undefined);
     },
     run(command) {
       const index = sections.findIndex((s) => command.key !== null && s.block._key === command.key);
@@ -1029,6 +1045,7 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
               <BlocksField
                 key={i}
                 label={`Column ${i + 1}`}
+                field={`columns.${i}`}
                 blocks={list(c.blocks)}
                 editable={editable}
                 onChange={(blocks) => set({ columns: columns.map((col, j) => (j === i ? { ...col, blocks } : col)) })}
@@ -1512,12 +1529,14 @@ function toPM(j: JSONContent): PMNode {
 // the API takes no other block.
 function BlocksField({
   label,
+  field,
   blocks,
   editable,
   onChange,
   textOnly = false,
 }: {
   label: string;
+  field?: string;
   blocks: unknown[];
   editable: boolean;
   onChange: (blocks: PTObject[]) => void;
@@ -1566,7 +1585,7 @@ function BlocksField({
     if (editor && editor.isEditable !== editable) editor.setEditable(editable, false);
   }, [editor, editable]);
   return (
-    <div className="sec-blocks">
+    <div className="sec-blocks" data-field={field}>
       <span id={`${id}-label`} className="ui-label">
         {label}
       </span>

@@ -654,6 +654,9 @@ func sameBundleEntry(item content.ImportEntry, existing existingBundleEntry) boo
 	if !equalJSON(in.Body, existing.body) || !equalJSON(in.SEO, existing.seo) || !sameBundleFields(in, existing.fields) {
 		return false
 	}
+	if in.FocusKeyword != nil && *in.FocusKeyword != content.FocusKeyword(existing.fields) {
+		return false
+	}
 	if !sameUUIDValue(in.CoverMediaID.ID, existing.cover) {
 		return false
 	}

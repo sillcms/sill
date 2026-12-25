@@ -253,3 +253,23 @@ test("block markers split across spans are still escaped", () => {
   expect(portableTextMarkdown([split("", "- not a bullet")])).toBe("\\- not a bullet\n");
   expect(portableTextMarkdown([split("a\n2", ") not a list")])).toBe("a\\\n2\\) not a list\n");
 });
+
+test("an editor's focus keyword stays out of the Markdown copy even when an entry carries one", () => {
+  const typeDef = modelWithEvent([textField("venue", "Venue")]).types.find((type) => type.key === "event");
+  const carrying = {
+    id: "entry-id",
+    type: "event",
+    slug: "launch",
+    lang: "en",
+    translation_group: "group-id",
+    title: "Launch",
+    body: [textBlock("Body")],
+    fields: { venue: "Vitus", _focus_keyword: "zanzibar" },
+    focus_keyword: "zanzibar",
+    seo: {},
+    updated_at: "2026-01-03T04:05:06Z",
+  };
+  const markdown = entryMarkdown(carrying, "https://example.test/events/launch/", "https://example.test/", typeDef);
+  expect(markdown).toContain("Vitus");
+  expect(markdown).not.toMatch(/zanzibar|focus_keyword/);
+});

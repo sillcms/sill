@@ -44,6 +44,11 @@ const (
 	responseKept      = 4 << 10
 )
 
+// ManualQueue runs the test events and the deliveries someone sent again, so a
+// slow receiver of those takes no worker from the events of other endpoints. The
+// log's cleanup runs there too.
+const ManualQueue = "webhooks_manual"
+
 // DeliverArgs carries the payload already rendered at enqueue time, so a
 // retry sends the same bytes and the entry may since have changed or gone.
 // DeliveryID is the delivery's row in the log. Jobs queued before the log
@@ -53,19 +58,23 @@ type DeliverArgs struct {
 	EndpointID uuid.UUID       `json:"endpoint_id"`
 	Event      string          `json:"event"`
 	Payload    json.RawMessage `json:"payload"`
+	// Resent marks an entry event that someone sent again.
+	Resent bool `json:"resent,omitempty"`
 }
 
 func (DeliverArgs) Kind() string { return "webhook_delivery" }
 
 // River's default retry policy backs off by attempt^4 seconds, so ten
 // attempts span roughly five hours. Someone waits for the result of a test, so
-// it gets one.
+// it gets one and goes before what is sent again.
 func (a DeliverArgs) InsertOpts() river.InsertOpts {
-	opts := river.InsertOpts{Queue: "webhooks", MaxAttempts: 10}
-	if a.Event == EventTest {
-		opts.MaxAttempts = 1
+	switch {
+	case a.Event == EventTest:
+		return river.InsertOpts{Queue: ManualQueue, MaxAttempts: 1}
+	case a.Resent:
+		return river.InsertOpts{Queue: ManualQueue, MaxAttempts: 10, Priority: 2}
 	}
-	return opts
+	return river.InsertOpts{Queue: "webhooks", MaxAttempts: 10}
 }
 
 // Payload is the JSON body of every delivery. It never carries the entry body.
@@ -167,7 +176,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[DeliverArgs]) error {
 	if beforeLog {
 		args.DeliveryID = job.ID
 	}
-	to, err := w.claim(ctx, args, beforeLog)
+	to, err := w.claim(ctx, job.ID, args, beforeLog)
 	if err != nil || to == nil {
 		return err
 	}
@@ -186,10 +195,11 @@ type target struct {
 
 // claim returns nil when there is nothing to send: the endpoint is gone or off,
 // or the log has no pending delivery, such as when River runs a job again that
-// had finished, or when the delivery was dropped and cleaned up since. Only a
-// job queued before the log existed adds its own row, and only once: from then on
-// its stored args name the delivery.
-func (w *Worker) claim(ctx context.Context, args DeliverArgs, beforeLog bool) (*target, error) {
+// had finished, or when the delivery was dropped and cleaned up since. It also
+// leaves the delivery to a newer job for it, which a server of an older release
+// can queue next to a planned retry. Only a job queued before the log existed adds
+// its own row, and only once: from then on its stored args name the delivery.
+func (w *Worker) claim(ctx context.Context, job int64, args DeliverArgs, beforeLog bool) (*target, error) {
 	return db.InTx(ctx, w.pool, func(tx pgx.Tx) (*target, error) {
 		var to target
 		var plain, sealed, previous string
@@ -217,8 +227,10 @@ func (w *Worker) claim(ctx context.Context, args DeliverArgs, beforeLog bool) (*
 			return nil, err
 		}
 		var pending bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE id = $1 AND status = 'pending')`,
-			args.DeliveryID).Scan(&pending); err != nil || !pending {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE id = $1 AND status = 'pending')
+			AND NOT EXISTS (SELECT 1 FROM river_job WHERE kind = 'webhook_delivery' AND finalized_at IS NULL AND id > $2
+				AND args @> jsonb_build_object('delivery_id', $1::bigint))`,
+			args.DeliveryID, job).Scan(&pending); err != nil || !pending {
 			return nil, err
 		}
 		to.secret, to.unreadable = w.secrets.open(args.EndpointID, plain, sealed)

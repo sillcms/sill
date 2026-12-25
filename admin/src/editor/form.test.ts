@@ -71,3 +71,14 @@ test('Follow the site on every use removes seo.ai_usage instead of storing the s
   expect(Object.hasOwn(toInput(withUsage, values).seo ?? {}, 'ai_usage')).toBe(false);
   expect(Object.hasOwn(toInput(entry, formValues(entry)).seo ?? {}, 'ai_usage')).toBe(false);
 });
+
+test('the focus keyword goes out as typed, empty clears it, and its limit is 100 characters', () => {
+  const values = formValues({ ...entry, focus_keyword: 'sourdough' });
+  expect(values.focus_keyword).toBe('sourdough');
+  values.focus_keyword = '';
+  expect(toInput(entry, values).focus_keyword).toBe('');
+  expect(formValues(entry).focus_keyword).toBe('');
+  // Counted in characters, not in bytes or UTF-16 units.
+  expect(EntryFormSchema.safeParse({ ...values, focus_keyword: ` ${'🍞'.repeat(100)} ` }).success).toBe(true);
+  expect(EntryFormSchema.safeParse({ ...values, focus_keyword: 'a'.repeat(101) }).success).toBe(false);
+});

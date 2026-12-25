@@ -3148,7 +3148,7 @@ export interface paths {
         get?: never;
         /**
          * Replace a webhook endpoint's settings
-         * @description Deliveries that are already queued or waiting go to the new address, so while there are any, a new address needs entries:read and entries:edit_any besides webhooks:manage. 403 without them, and nothing changes. The secret changes only through rotate-secret.
+         * @description Deliveries that are already queued or waiting go to the new address, so while there are any besides test events, a new address needs entries:read and entries:edit_any besides webhooks:manage. 403 without them, and nothing changes. The secret changes only through rotate-secret.
          */
         put: operations["updateWebhook"];
         post?: never;
@@ -3253,7 +3253,7 @@ export interface paths {
         put?: never;
         /**
          * Send a test event to a webhook endpoint
-         * @description Queues one webhook.test delivery, also when the endpoint is off, and answers before it is sent: read the delivery for the result. It is not retried and does not count as a failure of the endpoint.
+         * @description Queues one webhook.test delivery, also when the endpoint is off, and answers before it is sent: read the delivery for the result. It is not retried and does not count as a failure of the endpoint. A test without a result after a few minutes ends as failed. 409 while 5 test events are waiting for the endpoint.
          */
         post: operations["testWebhook"];
         delete?: never;
@@ -3313,7 +3313,7 @@ export interface paths {
         put?: never;
         /**
          * Send a finished webhook delivery again
-         * @description Same payload and X-CMS-Delivery, to the address the endpoint has now. Needs entries:read and entries:edit_any besides webhooks:manage. 409 while the delivery is still queued or waiting, or its endpoint is off.
+         * @description Same payload and X-CMS-Delivery, to the address the endpoint has now. Needs entries:read and entries:edit_any besides webhooks:manage. 409 while the delivery is still queued, waiting or being sent, while its endpoint is off, or while 20 deliveries that were sent again are waiting for the endpoint. A webhook.test delivery counts toward the limit of 5 test events instead.
          */
         post: operations["retryWebhookDelivery"];
         delete?: never;
@@ -5194,6 +5194,8 @@ export interface components {
             cover_media_id?: string;
             /** @description Short summary for lists and previews; empty when not set. */
             excerpt: string;
+            /** @description The search phrase the editors write the entry for; absent when there is none. Public routes, previews and webhooks never have it, and a write answers without it to a token that lacks entries:read. */
+            focus_keyword?: string;
             /** @description Admin reads only, present when the entry has a cover image. */
             cover?: {
                 /** Format: uuid */
@@ -5345,6 +5347,8 @@ export interface components {
             cover_media_id?: string | null;
             /** @description Omitted keeps the current excerpt; an empty string clears it. */
             excerpt?: string;
+            /** @description The search phrase the editors write the entry for, seen only in the admin. Omitted keeps the current one; an empty string clears it. A change to a published entry goes to its working draft. Setting it needs a caller with entries:read. */
+            focus_keyword?: string;
             /**
              * Format: uuid
              * @description Assigns the entry to this user. Omitted keeps the current author (the creator, on create). Naming anyone other than the current author needs entries:edit_any, otherwise the request is refused with 403. Takes effect at once, also on a published entry.
@@ -5623,6 +5627,8 @@ export interface components {
             fields?: {
                 [key: string]: string | number | boolean | string[] | null;
             };
+            /** @description The version's focus keyword; absent when it had none, and in the list of revisions. */
+            focus_keyword?: string;
             /** Format: uuid */
             author_id?: string;
             /** Format: date-time */
@@ -6367,6 +6373,8 @@ export interface components {
             site_url: string;
             /** @description The site's scheduling zone, an IANA time zone name */
             timezone: string;
+            /** @description The site's writing brief; absent when it is empty or the caller may not edit entries */
+            writing_brief?: string;
             /** @description Every active language, the default language first */
             languages: {
                 code: string;
@@ -6684,6 +6692,8 @@ export interface components {
             scheduled_publishing: boolean;
             /** @description When true, no entry or working draft goes live without an approved review of its current version, whether the admin, the API, the scheduler or an MCP agent publishes it */
             require_approval: boolean;
+            /** @description Notes on voice and context the entry editor shows to people who can edit entries; empty shows nothing. No public route has it */
+            writing_brief: string;
             /**
              * @description Saved rendering mode override; null follows the server environment
              * @enum {string|null}
@@ -6734,6 +6744,8 @@ export interface components {
             scheduled_publishing?: boolean;
             /** @description Missing keeps the current value */
             require_approval?: boolean;
+            /** @description Plain text; line breaks are kept. Missing keeps the current value, and an empty string clears it */
+            writing_brief?: string;
             /**
              * @description live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it
              * @enum {string|null}
@@ -14473,6 +14485,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
         };
     };

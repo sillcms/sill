@@ -54,6 +54,7 @@ const (
 	MaxSEOTemplate  = 500
 	MaxSiteURL      = 2048
 	MaxRobotsTxt    = 10000
+	MaxWritingBrief = 2000
 	DefaultTimezone = "UTC"
 
 	RenderLive   = "live"
@@ -66,22 +67,25 @@ const (
 // Settings is the admin view. DefaultLanguage is read-only here: it is the
 // language served without a URL prefix, so changing it moves every URL.
 type Settings struct {
-	SEOTemplates           SEOTemplates                `json:"seo_templates"`
-	DefaultShareImageID    *uuid.UUID                  `json:"default_share_image_id"`
-	DefaultLanguage        string                      `json:"default_language"`
-	GoogleSiteVerification string                      `json:"google_site_verification"`
-	BingSiteVerification   string                      `json:"bing_site_verification"`
-	Timezone               string                      `json:"timezone"`
-	SiteURL                string                      `json:"site_url"`
-	MaintenanceMode        bool                        `json:"maintenance_mode"`
-	RobotsTxt              string                      `json:"robots_txt"`
-	ScheduledPublishing    bool                        `json:"scheduled_publishing"`
-	RequireApproval        bool                        `json:"require_approval"`
-	RenderMode             *string                     `json:"render_mode"`
-	EffectiveRenderMode    string                      `json:"effective_render_mode"`
-	LanguageFallback       LanguageFallback            `json:"language_fallback"`
-	Languages              map[string]LanguageSettings `json:"languages"`
-	AgentSettings          AgentSettings               `json:"agent_settings"`
+	SEOTemplates           SEOTemplates `json:"seo_templates"`
+	DefaultShareImageID    *uuid.UUID   `json:"default_share_image_id"`
+	DefaultLanguage        string       `json:"default_language"`
+	GoogleSiteVerification string       `json:"google_site_verification"`
+	BingSiteVerification   string       `json:"bing_site_verification"`
+	Timezone               string       `json:"timezone"`
+	SiteURL                string       `json:"site_url"`
+	MaintenanceMode        bool         `json:"maintenance_mode"`
+	RobotsTxt              string       `json:"robots_txt"`
+	ScheduledPublishing    bool         `json:"scheduled_publishing"`
+	RequireApproval        bool         `json:"require_approval"`
+	// WritingBrief is what the entry editor tells the people who write: voice,
+	// audience, words to avoid. Public leaves it out.
+	WritingBrief        string                      `json:"writing_brief"`
+	RenderMode          *string                     `json:"render_mode"`
+	EffectiveRenderMode string                      `json:"effective_render_mode"`
+	LanguageFallback    LanguageFallback            `json:"language_fallback"`
+	Languages           map[string]LanguageSettings `json:"languages"`
+	AgentSettings       AgentSettings               `json:"agent_settings"`
 	// AgentSettingsUnreadable is set when the stored agent settings do not
 	// decode. AgentSettings is then empty, which is not what the site follows.
 	AgentSettingsUnreadable bool            `json:"agent_settings_unreadable,omitempty"`
@@ -153,7 +157,8 @@ type LanguageSettings struct {
 // returned, and nothing is saved, when RequireApproval would turn the stored
 // value from on to off; the caller sets it for a request that isn't allowed to
 // open the gate. A nil AgentSettings keeps the stored agent settings, so a
-// client that doesn't send them can't reset them.
+// client that doesn't send them can't reset them. A nil WritingBrief keeps the
+// stored brief for the same reason.
 type Input struct {
 	RefuseApprovalOff      error                       `json:"-"`
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
@@ -166,6 +171,7 @@ type Input struct {
 	RobotsTxt              string                      `json:"robots_txt"`
 	ScheduledPublishing    *bool                       `json:"scheduled_publishing"`
 	RequireApproval        *bool                       `json:"require_approval"`
+	WritingBrief           *string                     `json:"writing_brief"`
 	RenderMode             *string                     `json:"render_mode"`
 	LanguageFallback       LanguageFallback            `json:"language_fallback"`
 	Languages              map[string]LanguageSettings `json:"languages"`
@@ -285,8 +291,14 @@ func (in *Input) normalize() error {
 		return err
 	}
 	in.SiteURL = siteURL
-	if err := checkRobotsTxt(in.RobotsTxt); err != nil {
+	if err := checkLines(in.RobotsTxt, MaxRobotsTxt, "robots_txt"); err != nil {
 		return err
+	}
+	if in.WritingBrief != nil {
+		in.WritingBrief = new(strings.TrimSpace(*in.WritingBrief))
+		if err := checkLines(*in.WritingBrief, MaxWritingBrief, "writing_brief"); err != nil {
+			return err
+		}
 	}
 	if in.ScheduledPublishing == nil {
 		on := true
@@ -387,14 +399,14 @@ func normalSiteURL(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
-// checkRobotsTxt allows the line breaks and tabs a robots.txt file needs and
-// no other control characters.
-func checkRobotsTxt(s string) error {
-	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > MaxRobotsTxt {
-		return ValidationError{Msg: fmt.Sprintf("robots_txt must be at most %d characters", MaxRobotsTxt), Field: "robots_txt"}
+// checkLines is checkText for a text of several lines: it allows line breaks
+// and tabs, and no other control characters.
+func checkLines(s string, limit int, field string) error {
+	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > limit {
+		return ValidationError{Msg: fmt.Sprintf("%s must be at most %d characters", field, limit), Field: field}
 	}
 	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' }) >= 0 {
-		return ValidationError{Msg: "robots_txt must not contain control characters other than line breaks and tabs", Field: "robots_txt"}
+		return ValidationError{Msg: field + " must not contain control characters other than line breaks and tabs", Field: field}
 	}
 	return nil
 }
@@ -493,7 +505,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			COALESCE(s.seo_post_noindex, false), COALESCE(s.seo_page_noindex, false),
 			s.seo_share_image_id,
 			COALESCE(s.site_url, ''), COALESCE(s.maintenance_mode, false), COALESCE(s.robots_txt, ''),
-			COALESCE(s.scheduled_publishing, true), COALESCE(s.require_approval, false), s.render_mode,
+			COALESCE(s.scheduled_publishing, true), COALESCE(s.require_approval, false), COALESCE(s.writing_brief, ''), s.render_mode,
 			COALESCE(s.post_language_fallback, $2), COALESCE(s.page_language_fallback, $2),
 			COALESCE(s.agent_settings, '{}'), s.updated_at
 		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone, FallbackHide).
@@ -506,7 +518,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			&out.SEOTemplates.Category.Noindex, &out.SEOTemplates.Tag.Noindex,
 			&out.SEOTemplates.Post.Noindex, &out.SEOTemplates.Page.Noindex,
 			&out.DefaultShareImageID,
-			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.RequireApproval, &out.RenderMode,
+			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.RequireApproval, &out.WritingBrief, &out.RenderMode,
 			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &rawAgents, &out.UpdatedAt)
 	if err != nil {
 		return out, err
@@ -597,9 +609,9 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				seo_post_title_template, seo_post_description_template, seo_page_title_template, seo_page_description_template,
 				seo_category_noindex, seo_tag_noindex, seo_post_noindex, seo_page_noindex, seo_share_image_id,
 				site_url, maintenance_mode, robots_txt, scheduled_publishing, render_mode,
-				post_language_fallback, page_language_fallback, require_approval, agent_settings)
+				post_language_fallback, page_language_fallback, require_approval, agent_settings, writing_brief)
 			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
-				coalesce($26, false), coalesce($27::jsonb, '{}'))
+				coalesce($26, false), coalesce($27::jsonb, '{}'), coalesce($28, ''))
 			ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
 				bing_site_verification = EXCLUDED.bing_site_verification, timezone = EXCLUDED.timezone,
 				seo_title_template = EXCLUDED.seo_title_template, seo_description_template = EXCLUDED.seo_description_template,
@@ -619,13 +631,14 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				render_mode = EXCLUDED.render_mode, post_language_fallback = EXCLUDED.post_language_fallback,
 				page_language_fallback = EXCLUDED.page_language_fallback,
 				require_approval = coalesce($26, site_settings.require_approval),
-				agent_settings = coalesce($27::jsonb, site_settings.agent_settings), updated_at = now()`,
+				agent_settings = coalesce($27::jsonb, site_settings.agent_settings),
+				writing_brief = coalesce($28, site_settings.writing_brief), updated_at = now()`,
 			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification), in.Timezone,
 			t.Title, t.Description, t.Category.Title, t.Category.Description, t.Tag.Title, t.Tag.Description,
 			t.Post.Title, t.Post.Description, t.Page.Title, t.Page.Description,
 			t.Category.Noindex, t.Tag.Noindex, t.Post.Noindex, t.Page.Noindex, in.DefaultShareImageID,
 			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing, in.RenderMode,
-			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents); err != nil {
+			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents, in.WritingBrief); err != nil {
 			return Settings{}, mapErr(err, "home_entry_id")
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {

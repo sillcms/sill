@@ -72,12 +72,17 @@ func (s *Store) carryFields(from, to string, stored json.RawMessage) (json.RawMe
 	}
 	was, _ := s.model.Type(from)
 	is, _ := s.model.Type(to)
-	return is.Carry(was, values).JSON()
+	carried, err := is.Carry(was, values).JSON()
+	if err != nil {
+		return nil, err
+	}
+	return withFocusKeyword(carried, FocusKeyword(stored))
 }
 
 // show sets the custom fields a client may see on an entry the store read.
 func (s *Store) show(e Entry) Entry {
 	e.Fields, e.openFields = s.visibleFields(e.Type, e.fields)
+	e.FocusKeyword = FocusKeyword(e.fields)
 	if e.Live != nil {
 		live := *e.Live
 		live.Fields, live.openFields = s.visibleFields(live.typ, live.fields)
@@ -122,12 +127,13 @@ func (s *Store) PublicFields(e Entry) json.RawMessage {
 }
 
 // ForReader is e as u may see it. A write answers with the entry it changed,
-// so a token that may write but not read entries gets no admin-only field.
+// so a token that may write but not read entries gets no admin-only field and
+// no focus keyword.
 func (e Entry) ForReader(u *auth.User) Entry {
 	if u.Has(auth.CapEntriesRead) {
 		return e
 	}
-	e.Fields = e.openFields
+	e.Fields, e.FocusKeyword = e.openFields, ""
 	if e.Live != nil {
 		live := *e.Live
 		live.Fields = live.openFields
@@ -167,9 +173,10 @@ func (in *Input) ValidateFor(m *model.Model) error {
 }
 
 // validate is Input.validate plus the type and the values u sent. A caller who
-// may not read entries cannot set an admin-only field: from a unique or shared
-// value that is refused, or a save that changes nothing, they could tell
-// whether they guessed the stored one. A nil u is an internal caller.
+// may not read entries cannot set the focus keyword or an admin-only field:
+// from a unique or shared value that is refused, or a save that changes
+// nothing, they could tell whether they guessed the stored one. A nil u is an
+// internal caller.
 func (s *Store) validate(in *Input, u *auth.User) error {
 	if err := in.validate(); err != nil {
 		return err
@@ -177,6 +184,9 @@ func (s *Store) validate(in *Input, u *auth.User) error {
 	t, changes, err := in.checkFields(s.model)
 	if err != nil || u == nil || in.restore || u.Has(auth.CapEntriesRead) {
 		return err
+	}
+	if in.FocusKeyword != nil {
+		return ValidationError{Msg: "focus_keyword is admin-only: setting it needs the right to read entries (entries:read)", Field: "focus_keyword"}
 	}
 	for _, f := range t.Fields {
 		if _, sent := changes[f.Key]; sent && f.AdminOnly {
@@ -273,6 +283,11 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 	carried, err := s.carryFields(base.typ, t.Key, base.stored)
 	if err != nil {
 		return err
+	}
+	if in.FocusKeyword != nil {
+		if carried, err = withFocusKeyword(carried, *in.FocusKeyword); err != nil {
+			return err
+		}
 	}
 	stored, err := model.ParseValues(carried)
 	if err != nil {
@@ -824,9 +839,12 @@ func fieldsEqual(a, b json.RawMessage) bool {
 	return empty(a) && empty(b) || jsonEqual(a, b)
 }
 
-// changesFields reports whether a save of in would change a custom field that
-// e shows.
+// changesFields reports whether a save of in would change the focus keyword or
+// a custom field that e shows.
 func (s *Store) changesFields(in Input, e Entry) bool {
+	if in.FocusKeyword != nil && strings.TrimSpace(*in.FocusKeyword) != FocusKeyword(e.fields) {
+		return true
+	}
 	t, changes, err := in.checkFields(s.model)
 	if err != nil {
 		return true
@@ -1053,7 +1071,12 @@ type importedEntry struct {
 // since the source of a translation or a linked entry may come later in the
 // file.
 func (s *Store) finishImportTx(ctx context.Context, tx pgx.Tx, e Entry, created []uuid.UUID) (Entry, error) {
-	in := Input{Type: e.Type, Lang: e.Lang, Fields: e.fields}
+	keyword := FocusKeyword(e.fields)
+	fields, err := withFocusKeyword(e.fields, "")
+	if err != nil {
+		return Entry{}, err
+	}
+	in := Input{Type: e.Type, Lang: e.Lang, Fields: fields, FocusKeyword: &keyword}
 	if err := s.resolveFieldsTx(ctx, tx, &in, fieldsBase{id: e.ID, group: e.TranslationGroup, imported: created}); err != nil {
 		return Entry{}, err
 	}

@@ -276,6 +276,12 @@ func (s *Store) importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.
 	if reserved != nil {
 		return Entry{}, nil, ErrAddressReserved
 	}
+	fields := in.Fields
+	if in.FocusKeyword != nil {
+		if fields, err = withFocusKeyword(in.Fields, *in.FocusKeyword); err != nil {
+			return Entry{}, nil, err
+		}
+	}
 	e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries
 		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, cover_media_id, excerpt, author_id, created_at, updated_at, scheduled_by, fields)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
@@ -283,6 +289,6 @@ func (s *Store) importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.
 			coalesce($15, now()), coalesce($16, now()), CASE WHEN $6 = 'scheduled' THEN $17::uuid END, $18)
 		RETURNING `+EntryCols,
 		id, in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt,
-		in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, item.CreatedAt, item.UpdatedAt, item.ScheduledBy, in.Fields))
+		in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, item.CreatedAt, item.UpdatedAt, item.ScheduledBy, fields))
 	return e, dropped, mapErr(err)
 }

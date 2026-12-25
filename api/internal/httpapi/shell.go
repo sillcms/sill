@@ -53,6 +53,7 @@ var settingFields = []shellSettingHit{
 	{"site_url", "Site address (URL)"},
 	{"maintenance_mode", "Maintenance mode"},
 	{"robots_txt", "robots.txt"},
+	{"writing_brief", "Writing brief"},
 	{"scheduled_publishing", "Scheduled publishing"},
 	{"seo_templates", "SEO title and description templates"},
 	{"default_share_image_id", "Default share image"},

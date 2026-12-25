@@ -52,9 +52,9 @@ const imageCacheControl = "public, max-age=31536000"
 // had, so a copy the CDN stored under another one has to expire there.
 const unlistedImageCacheControl = imageCacheControl + ", s-maxage=3600, stale-if-error=86400"
 
-// unlistedPageCacheControl is for a page asked for with a query while the CDN
-// purges by URL. A purge lists the address without a query, so the CDN has to
-// ask before it serves its copy.
+// unlistedPageCacheControl is for a page asked for with a query, or at another
+// spelling of its address, while the CDN purges by URL. A purge lists only the
+// address itself, so the CDN has to ask before it serves its copy.
 const unlistedPageCacheControl = "public, max-age=0, must-revalidate"
 
 const noindexRobotsTxt = "User-agent: *\nDisallow: /\n"
@@ -326,8 +326,9 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	server := app.Server()
 	server.Handler = privateBoundary(server.Handler, cfg.CDNTagHeader)
 	server.ErrorHandler = privateErrorBoundary(server.ErrorHandler, cfg.CDNTagHeader)
-	app.Use(markPreview)
 	app.Use(recoverMiddleware())
+	app.Use(door.usePagePath)
+	app.Use(markPreview)
 	if cfg.LogRequests {
 		app.Use(logging.RequestLogger())
 	}
@@ -620,6 +621,39 @@ func (d *frontDoor) staticOff(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNotFound)
 }
 
+// pagePath returns the path the door answers a request for path at. A static
+// build answers the path as it was sent.
+func (d *frontDoor) pagePath(c fiber.Ctx, path string) string {
+	page := redirects.PagePath(path)
+	if page == path || d.servesStatic(c) {
+		return path
+	}
+	return page
+}
+
+// sentPath is a request's path before usePagePath changes it: raw as the
+// request line has it, routed as Fiber reads it.
+type sentPath struct{ raw, routed string }
+
+// usePagePath gives every spelling of a page's address the page's own path. It
+// runs before the routes and markPreview, so a spelling cannot reach the
+// renderer past the handler that owns its path, such as the preview handler.
+func (d *frontDoor) usePagePath(c fiber.Ctx) error {
+	routed := c.Path()
+	if page := d.pagePath(c, routed); page != routed {
+		c.Locals(sentPath{}, sentPath{raw: string(c.Request().URI().PathOriginal()), routed: routed})
+		c.Path(page)
+	}
+	return c.Next()
+}
+
+func pathAsSent(c fiber.Ctx) sentPath {
+	if sent, ok := c.Locals(sentPath{}).(sentPath); ok {
+		return sent
+	}
+	return sentPath{raw: string(c.Request().URI().PathOriginal()), routed: c.Path()}
+}
+
 func (d *frontDoor) handle(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
 	method := c.Method()
@@ -641,11 +675,11 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			}
 		}
 	}
-	path := c.Path()
+	path, sent := c.Path(), pathAsSent(c)
 	readsPage := method == http.MethodGet || method == http.MethodHead
 	static := d.servesStatic(c)
 	if !static {
-		if otherImagePath(string(c.Request().URI().PathOriginal()), path) {
+		if otherImagePath(sent.raw, sent.routed) {
 			c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 			return c.Status(fiber.StatusNotFound).SendString("Not found\n")
 		}
@@ -654,7 +688,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			return d.handleImage(c, method)
 		}
 	}
-	rule, found := d.findRedirect(c, path)
+	rule, found := d.findRedirect(c, sent.routed, path)
 	if found && !rule.OnlyWhenMissing {
 		return d.serveRedirect(c, rule)
 	}
@@ -879,7 +913,7 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 	}
 	cacheControl := imageCacheControl
 	// A purge lists one spelling of the address, the path included.
-	if d.cdnPurgesByURL && (!purgeable || string(c.Request().URI().PathOriginal()) != "/_image/") {
+	if d.cdnPurgesByURL && (!purgeable || pathAsSent(c).raw != "/_image/") {
 		cacheControl = unlistedImageCacheControl
 	}
 	// The renderer receives the same canonical query the cache is keyed by.
@@ -1097,14 +1131,18 @@ func (d *frontDoor) serveRedirect(c fiber.Ctx, redirect redirects.Redirect) erro
 	return writeRedirect(c, redirect)
 }
 
-// findRedirect returns the redirect rule for path, if any. Callers serve a
-// rule ahead of the site, except one marked OnlyWhenMissing, which waits for
-// the site to answer 404 (see serveFallbackRedirect).
-func (d *frontDoor) findRedirect(c fiber.Ctx, path string) (redirects.Redirect, bool) {
+// findRedirect returns the redirect rule for a request to path, if any. A rule
+// for the very path that was sent comes first. Callers serve a rule ahead of the
+// site, except one marked OnlyWhenMissing, which waits for the site to answer
+// 404 (see serveFallbackRedirect).
+func (d *frontDoor) findRedirect(c fiber.Ctx, sent, path string) (redirects.Redirect, bool) {
 	if d.redirects == nil {
 		return redirects.Redirect{}, false
 	}
-	redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
+	redirect, err := d.redirects.GetBySourcePath(requestContext(c), sent)
+	if err != nil && sent != path {
+		redirect, err = d.redirects.GetBySourcePath(requestContext(c), path)
+	}
 	return redirect, err == nil
 }
 
@@ -1155,7 +1193,7 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
 	switch {
-	case d.cdnPurgesByURL && strings.Contains(c.OriginalURL(), "?"):
+	case d.cdnPurgesByURL && c.OriginalURL() != c.Path():
 		c.Set(fiber.HeaderCacheControl, unlistedPageCacheControl)
 	case slices.ContainsFunc(entry.Tags, isEntryTag):
 		c.Set(fiber.HeaderCacheControl, d.entryControl)

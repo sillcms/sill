@@ -297,6 +297,75 @@ func TestStoreCreateUpdateDeleteAndNotify(t *testing.T) {
 	}
 }
 
+// Two sources that differ only in how characters are encoded are one address.
+func TestStoreRefusesASourceTakenInAnotherSpelling(t *testing.T) {
+	store := NewStore(testPool(t), &testdb.Notifier{})
+	ctx, base := t.Context(), "/"+token()
+	letters, small, encoded := base+"/ש/", base+"/%d7%a9/", base+"/%D7%A9/"
+	saved, err := store.Create(ctx, Input{SourcePath: letters, Target: "/new/", Status: 301}, nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	other, err := store.Create(ctx, Input{SourcePath: base + "/other/", Target: "/new/", Status: 301}, nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	for _, source := range []string{letters, small, encoded} {
+		in := Input{SourcePath: source, Target: "/elsewhere/", Status: 301}
+		if _, err := store.Create(ctx, in, nil); !errors.Is(err, ErrConflict) {
+			t.Errorf("create %s beside %s: err = %v, want ErrConflict", source, letters, err)
+		}
+		if _, err := store.Update(ctx, other.Redirect.ID, in); !errors.Is(err, ErrConflict) {
+			t.Errorf("update to %s beside %s: err = %v, want ErrConflict", source, letters, err)
+		}
+		importExact := func(in Input) (r Redirect, written bool, err error) {
+			err = pgx.BeginFunc(ctx, store.pool, func(tx pgx.Tx) error {
+				r, written, err = store.CreateExactTx(ctx, tx, in)
+				return err
+			})
+			return r, written, err
+		}
+		if _, _, err := importExact(in); !errors.Is(err, ErrConflict) {
+			t.Errorf("import %s beside %s: err = %v, want ErrConflict", source, letters, err)
+		}
+		in.Target = "/new/"
+		if r, written, err := importExact(in); err != nil || written || r.ID != saved.Redirect.ID {
+			t.Errorf("import %s with the same target = %s written %v, %v; want the existing rule", source, r.SourcePath, written, err)
+		}
+	}
+	rows, err := store.Import(ctx, []Input{
+		{SourcePath: encoded, Target: "/csv/", Status: 301},
+		{SourcePath: base + "/é/", Target: "/csv/", Status: 301},
+		{SourcePath: base + "/%c3%a9/", Target: "/csv/", Status: 301},
+	}, nil, true)
+	if err != nil || rows[0].Result != RowExists || rows[1].Result != RowReady || rows[2].Result != RowExists {
+		t.Errorf("CSV rows = %+v, %v; want exists, ready, exists", rows, err)
+	}
+	if _, err := store.Update(ctx, saved.Redirect.ID, Input{SourcePath: encoded, Target: "/new/", Status: 301}); err != nil {
+		t.Errorf("update a rule to another spelling of its own source: %v", err)
+	}
+	res, err := store.Test(ctx, TestInput{Path: encoded, Rule: &Input{SourcePath: letters, Target: "/candidate/", Status: 301}})
+	if err != nil || res.Target != "/candidate/" {
+		t.Errorf("test of a rule for %s at %s = %q, %v; want /candidate/", letters, encoded, res.Target, err)
+	}
+
+	// A pair saved while the two were different addresses still loads.
+	if _, err := store.pool.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status, only_when_missing)
+		VALUES ($1, $2, '/import/', 301, true)`, uuid.New(), small); err != nil {
+		t.Fatal(err)
+	}
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if r, _, ok := NewTable(list).Lookup(encoded); !ok || r.ID != saved.Redirect.ID {
+		t.Errorf("the rule at %s = %+v, want the editor's", encoded, r)
+	}
+	if _, err := store.Update(ctx, saved.Redirect.ID, Input{SourcePath: encoded, Target: "/newer/", Status: 301}); !errors.Is(err, ErrConflict) {
+		t.Errorf("update one rule of the pair: err = %v, want ErrConflict", err)
+	}
+}
+
 func TestStoreGetBySourcePathMatchesPatterns(t *testing.T) {
 	pool := testPool(t)
 	store := NewStore(pool, &testdb.Notifier{})

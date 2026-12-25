@@ -270,6 +270,7 @@ func TestStoreTestSaysWhetherAnImportedRuleApplies(t *testing.T) {
 	ctx := t.Context()
 	slug := "imported-" + token()
 	path, target := "/"+slug+"/", "/moved-"+token()+"/"
+	spelled := "/" + slug + "%09/"
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		_, _, err := store.CreateExactTx(ctx, tx, Input{SourcePath: path, Target: target, Status: 301})
 		return err
@@ -298,6 +299,10 @@ func TestStoreTestSaysWhetherAnImportedRuleApplies(t *testing.T) {
 		t.Errorf("no page: rule %+v, source entry %+v; want the imported rule and no entry", res.Rule, res.SourceEntry)
 	}
 
+	if res = check("no page", spelled, 1, target); res.Rule == nil {
+		t.Errorf("no page: rule for %s = none, want the imported rule", spelled)
+	}
+
 	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, status, title)
 		VALUES ($1, 'page', $2, 'en', $1, 'draft', 'Here')`, uuid.New(), slug); err != nil {
 		t.Fatal(err)
@@ -313,6 +318,9 @@ func TestStoreTestSaysWhetherAnImportedRuleApplies(t *testing.T) {
 	res = check("published page", path, 0, path)
 	if res.Rule == nil || res.Target != target || res.SourceEntry == nil || !res.SourceEntry.Published {
 		t.Errorf("published page: rule %+v, source entry %+v; want both", res.Rule, res.SourceEntry)
+	}
+	if res = check("published page", spelled, 0, spelled); res.SourceEntry == nil {
+		t.Errorf("published page: source entry at %s = none, want the page", spelled)
 	}
 	// A definite rule still fires, and ends on the page the imported rule yields to.
 	if res = check("published page", from, 1, path); res.SourceEntry != nil {

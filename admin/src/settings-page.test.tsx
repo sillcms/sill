@@ -47,6 +47,7 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
     robots_txt: '',
     scheduled_publishing: true,
     require_approval: false,
+    writing_brief: '',
     render_mode: null,
     effective_render_mode: 'live',
     language_fallback: { post: 'hide', page: 'hide' },
@@ -122,6 +123,7 @@ test('editorial and publishing have their own working controls', async () => {
   const editorial = await renderPage('administrator', 'editorial');
   expect(editorial).toContain('<h1>Editorial</h1>');
   expect(editorial).toContain('Require approval before publishing');
+  expect(editorial).toContain('name="writing_brief"');
   expect(editorial).not.toContain('Scheduled publishing');
   const publishing = await renderPage('administrator', 'publishing');
   expect(publishing).toContain('<h1>Publishing</h1>');

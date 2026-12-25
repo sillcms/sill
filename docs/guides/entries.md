@@ -80,7 +80,7 @@ fields:
 
 An import requires only `title`. Without the other keys, the type is `post`, the language is the site's default and the slug comes from the title. When the slug is taken, the draft's slug ends in `-copy`, `-copy-2` and so on. An import never changes an existing entry.
 
-`fields` holds the [custom fields](content-types.md) of the type. `admin_only_fields` names those that the exporting site shows only in the admin; an import refuses the file when this site would make one of them public. An optional field that must be unique is left out when another entry has its value.
+`fields` holds the [custom fields](content-types.md) of the type. `admin_only_fields` names those that the exporting site shows only in the admin; an import refuses the file when this site would make one of them public. An optional field that must be unique is left out when another entry has its value. The file does not hold the entry's focus keyword.
 
 ### What the body keeps
 

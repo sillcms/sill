@@ -8,7 +8,7 @@ import { EmptyState, LoadError, PrevNext, SkeletonRows, Toolbar } from './ui/Pag
 import { Select } from './ui/Select';
 import { Table } from './ui/Table';
 import {
-  deliveriesQuery, deliveryQuery, deliveryResult, deliveryStatuses, type DeliveryDetail, formatDuration, RESULT_LABELS, retryDelivery,
+  deliveriesQuery, deliveryQuery, deliveryResult, deliveryStatuses, type DeliveryDetail, formatDuration, refusalText, RESULT_LABELS, retryDelivery,
   WEBHOOK_PAGE_SIZE, type WebhookFilters, webhookKeys, webhookName, webhookNamesQuery,
 } from './webhooks';
 
@@ -94,7 +94,7 @@ function DeliveryDialog({ id, manage, resend, nameOf, onClose }: { id: number; m
   const retry = useMutation({
     mutationFn: () => retryDelivery(id),
     onSettled: () => client.invalidateQueries({ queryKey: webhookKeys.deliveries() }),
-    meta: { errorMessage: 'Could not retry this delivery.' },
+    meta: { errorMessage: refusalText('Could not send this delivery again') },
   });
   const finished = d && d.status !== 'pending' && d.status !== 'waiting';
   return (

@@ -43,7 +43,7 @@ func (s *Store) OrphanedFields(ctx context.Context) ([]OrphanedField, error) {
 	}
 	var out []OrphanedField
 	for _, o := range stored {
-		if t, _ := s.model.Type(o.Type); !t.Declares(o.Key) {
+		if t, _ := s.model.Type(o.Type); !t.Declares(o.Key) && o.Key != focusKeywordKey {
 			out = append(out, o)
 		}
 	}
