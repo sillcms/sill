@@ -23,6 +23,7 @@ GET /api/public/v1/globals/:lang 1
 GET /api/public/v1/openapi.json 1
 GET /api/public/v1 1
 GET /api/v1/admin/password-reset/requirements 1
+GET /api/v1/admin/session/options 1
 GET /api/v1/admin/security/two-factor 1
 GET /api/v1/admin/security/passkeys 1
 GET /api/v1/admin/session/oidc 1

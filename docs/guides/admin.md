@@ -27,7 +27,9 @@ The sign-in page and the dialog that opens when a session ends have a **Keep me 
 | Off | **Sign people out after** on the **Security** page | **Never keep a session longer than** on the same page |
 | On | 30 days | 90 days |
 
-When the **Security** page allows a longer time than the one in the second row, the longer time counts. A person whose role requires two-step sign-in still needs the code to sign in. If the role starts to require it later, a kept session that was signed in without a code goes back to the times on the **Security** page.
+When the **Security** page allows a longer time than the one in the second row, the longer time counts. A shorter time there does not end a kept session. A person whose role requires two-step sign-in still needs the code to sign in. If the role starts to require it later, a kept session that was signed in without a code goes back to the times on the **Security** page.
+
+An administrator can turn this off with **Allow people to stay signed in** on the **Security** page. The checkbox then disappears, and sessions that were kept before go back to the times on that page at once. After an update from a version without the checkbox, the switch is off on a site whose session times are shorter than the default of 2 hours without activity or 24 hours in all, and on everywhere else.
 
 A kept session ends early like any other: at a password change or reset, when the account is deactivated, with **Sign out all other sessions** on the **Sessions** page, or with **Sign out** next to it in the list. Viewing the admin as another user still ends after 30 minutes.
 

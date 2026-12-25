@@ -127,6 +127,7 @@ GET /api/v1/admin/session/expiry none=401 administrator=passed author=passed con
 GET /api/v1/admin/session/oidc none=passed administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/session/oidc/callback none=passed administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/session/oidc/start none=passed administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/session/options none=passed administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/sessions none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/settings none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/setup none=401 administrator=passed author=passed contributor=passed editor=passed

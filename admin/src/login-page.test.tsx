@@ -24,16 +24,7 @@ function type(selector: string, value: string) {
   el.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-test('Keep me signed in is off until chosen, and goes with the password and single sign-on', async () => {
-  const sent: unknown[] = [];
-  globalThis.fetch = Object.assign(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input).endsWith('/session/oidc')) return Response.json({ data: { enabled: true, name: 'Acme' } });
-      if (init?.method === 'POST') sent.push(JSON.parse(String(init.body)));
-      return Response.json({ detail: 'invalid email or password' }, { status: 401 });
-    },
-    { preconnect: realFetch.preconnect },
-  );
+async function openLogin() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createRouter({
     routeTree,
@@ -52,6 +43,20 @@ test('Keep me signed in is off until chosen, and goes with the password and sing
     );
   });
   await settle();
+}
+
+test('Keep me signed in is off until chosen, and goes with the password and single sign-on', async () => {
+  const sent: unknown[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/session/oidc')) return Response.json({ data: { enabled: true, name: 'Acme' } });
+      if (String(input).endsWith('/session/options')) return Response.json({ data: { allow_keep_signed_in: true } });
+      if (init?.method === 'POST') sent.push(JSON.parse(String(init.body)));
+      return Response.json({ detail: 'invalid email or password' }, { status: 401 });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  await openLogin();
 
   const checkbox = document.querySelector<HTMLElement>('[role="checkbox"]');
   const sso = () => new URL(document.querySelector('.auth-sso')?.getAttribute('href') ?? '', 'http://admin.test').searchParams;
@@ -77,3 +82,18 @@ test('Keep me signed in is off until chosen, and goes with the password and sing
     { email: 'a@example.com', password: 'pw', keep_signed_in: true },
   ]);
 });
+
+for (const [when, options] of [
+  ['the session policy does not allow it', () => Response.json({ data: { allow_keep_signed_in: false } })],
+  ['the server cannot say whether it is allowed', () => new Response(null, { status: 500 })],
+] as const) {
+  test(`Keep me signed in does not show when ${when}`, async () => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => (String(input).endsWith('/session/options') ? options() : Response.json({ data: { enabled: false, name: '' } })),
+      { preconnect: realFetch.preconnect },
+    );
+    await openLogin();
+    expect(document.querySelector('#password')).not.toBeNull();
+    expect(document.querySelector('[role="checkbox"]')).toBeNull();
+  });
+}

@@ -74,8 +74,9 @@ type LoginMetadata struct {
 	// Empty means IPAddress.
 	ClientKey string
 	UserAgent string
-	// KeepSignedIn asks for the KeepSignedIn limits. Only starting a session
-	// reads it; a two-step sign-in keeps what its first step asked for.
+	// KeepSignedIn asks for the KeepSignedIn limits, and is ignored while the
+	// session policy does not allow them. Only starting a session reads it; a
+	// two-step sign-in keeps what its first step asked for.
 	KeepSignedIn bool
 }
 
@@ -105,10 +106,12 @@ type SessionInfo struct {
 	KeepSignedIn bool   `json:"keep_signed_in"`
 }
 
-// SessionPolicy holds the administrator-configured session lifetimes in seconds.
+// SessionPolicy holds the administrator-configured session lifetimes in seconds
+// and whether a sign-in may ask for the longer KeepSignedIn limits.
 type SessionPolicy struct {
 	IdleTimeoutSeconds      int       `json:"idle_timeout_seconds"`
 	AbsoluteLifetimeSeconds int       `json:"absolute_lifetime_seconds"`
+	AllowKeepSignedIn       bool      `json:"allow_keep_signed_in"`
 	UpdatedAt               time.Time `json:"updated_at"`
 }
 
@@ -280,11 +283,12 @@ func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, u User) (state
 	return "verified", "", nil
 }
 
-// keptSession matches a session s that gets the KeepSignedIn limits. One that
-// used no second factor falls back to the site policy as soon as the user's role
-// requires two-step verification, so a session kept from before the rule does not
-// put it off for months.
-const keptSession = `(s.keep_signed_in AND (s.method IN ('totp', 'recovery_code', 'passkey') OR NOT EXISTS (
+// keptSession matches a session s that gets the KeepSignedIn limits under
+// session_policy p. It falls back to the site policy as soon as p stops allowing
+// them. So does one that used no second factor once the user's role requires
+// two-step verification: a session kept from before either change does not put it
+// off for months.
+const keptSession = `(s.keep_signed_in AND p.allow_keep_signed_in AND (s.method IN ('totp', 'recovery_code', 'passkey') OR NOT EXISTS (
 		SELECT 1 FROM two_factor_policy tp JOIN users tu ON tu.role = ANY (tp.required_roles)
 		WHERE tp.id AND tu.id = s.user_id)))`
 
@@ -354,9 +358,9 @@ func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof 
 	var expiresAt time.Time
 	err = tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state, method, keep_signed_in)
 		SELECT $1, $2, $3,
-			CASE WHEN $6 = 'verified' THEN now() + make_interval(secs => CASE WHEN $9 THEN GREATEST(p.absolute_seconds, $10) ELSE p.absolute_seconds END)
+			CASE WHEN $6 = 'verified' THEN now() + make_interval(secs => CASE WHEN $9 AND p.allow_keep_signed_in THEN GREATEST(p.absolute_seconds, $10) ELSE p.absolute_seconds END)
 				ELSE now() + make_interval(secs => $7) END,
-			$4, $5, $6, $8, $9
+			$4, $5, $6, $8, $9 AND p.allow_keep_signed_in
 		FROM session_policy p
 		RETURNING expires_at`, id, userID, tokenHash[:], meta.IPAddress, meta.UserAgent, state,
 		secondFactorPendingLifetime.Seconds(), method, meta.KeepSignedIn, KeepSignedInLifetime.Seconds()).Scan(&expiresAt)
@@ -717,14 +721,14 @@ func DeviceLabel(userAgent string) string {
 	return browser + " on " + system
 }
 
-// GetSessionPolicy reads the configured lifetimes, or the defaults when the
+// GetSessionPolicy reads the configured policy, or the defaults when the
 // singleton row has not been inserted yet.
 func (s *Store) GetSessionPolicy(ctx context.Context) (SessionPolicy, error) {
 	var p SessionPolicy
-	err := s.pool.QueryRow(ctx, `SELECT idle_seconds, absolute_seconds, updated_at FROM session_policy WHERE id = true`).
-		Scan(&p.IdleTimeoutSeconds, &p.AbsoluteLifetimeSeconds, &p.UpdatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT idle_seconds, absolute_seconds, allow_keep_signed_in, updated_at FROM session_policy WHERE id = true`).
+		Scan(&p.IdleTimeoutSeconds, &p.AbsoluteLifetimeSeconds, &p.AllowKeepSignedIn, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return SessionPolicy{IdleTimeoutSeconds: DefaultSessionIdleSeconds, AbsoluteLifetimeSeconds: DefaultSessionAbsoluteSeconds}, nil
+		return SessionPolicy{IdleTimeoutSeconds: DefaultSessionIdleSeconds, AbsoluteLifetimeSeconds: DefaultSessionAbsoluteSeconds, AllowKeepSignedIn: true}, nil
 	}
 	return p, err
 }
@@ -742,18 +746,20 @@ func validateSessionPolicy(idleSeconds, absoluteSeconds int) error {
 	return nil
 }
 
-// PutSessionPolicy replaces the idle and absolute lifetimes.
-func (s *Store) PutSessionPolicy(ctx context.Context, idleSeconds, absoluteSeconds int) (SessionPolicy, error) {
+// PutSessionPolicy replaces the idle and absolute lifetimes. A nil
+// allowKeepSignedIn leaves that switch as it is.
+func (s *Store) PutSessionPolicy(ctx context.Context, idleSeconds, absoluteSeconds int, allowKeepSignedIn *bool) (SessionPolicy, error) {
 	if err := validateSessionPolicy(idleSeconds, absoluteSeconds); err != nil {
 		return SessionPolicy{}, err
 	}
 	var p SessionPolicy
-	err := s.pool.QueryRow(ctx, `INSERT INTO session_policy (id, idle_seconds, absolute_seconds)
-		VALUES (true, $1, $2)
+	err := s.pool.QueryRow(ctx, `INSERT INTO session_policy AS p (id, idle_seconds, absolute_seconds, allow_keep_signed_in)
+		VALUES (true, $1, $2, COALESCE($3, true))
 		ON CONFLICT (id) DO UPDATE SET idle_seconds = EXCLUDED.idle_seconds,
-			absolute_seconds = EXCLUDED.absolute_seconds, updated_at = now()
-		RETURNING idle_seconds, absolute_seconds, updated_at`, idleSeconds, absoluteSeconds).
-		Scan(&p.IdleTimeoutSeconds, &p.AbsoluteLifetimeSeconds, &p.UpdatedAt)
+			absolute_seconds = EXCLUDED.absolute_seconds,
+			allow_keep_signed_in = COALESCE($3, p.allow_keep_signed_in), updated_at = now()
+		RETURNING idle_seconds, absolute_seconds, allow_keep_signed_in, updated_at`, idleSeconds, absoluteSeconds, allowKeepSignedIn).
+		Scan(&p.IdleTimeoutSeconds, &p.AbsoluteLifetimeSeconds, &p.AllowKeepSignedIn, &p.UpdatedAt)
 	return p, err
 }
 

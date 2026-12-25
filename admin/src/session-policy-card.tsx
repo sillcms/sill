@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { saveSessionPolicy, secondsToUnit, type SessionPolicy, sessionPolicyQuery, TIME_UNITS } from './security-policies';
 import { showToast } from './toast';
 import { Button } from './ui/Button';
+import { Switch } from './ui/Choice';
 import { Field, Input } from './ui/Field';
 import { Card } from './ui/Page';
 import { Select } from './ui/Select';
@@ -11,7 +12,7 @@ import './screens.css';
 function sessionPolicyForm(policy: SessionPolicy) {
   const idle = secondsToUnit(policy.idle_timeout_seconds);
   const absolute = secondsToUnit(policy.absolute_lifetime_seconds);
-  return { idleValue: idle.value, idleUnit: idle.unit, absValue: absolute.value, absUnit: absolute.unit };
+  return { idleValue: idle.value, idleUnit: idle.unit, absValue: absolute.value, absUnit: absolute.unit, allowKeep: policy.allow_keep_signed_in };
 }
 
 export function SessionPolicyCard({ policy }: { policy: SessionPolicy }) {
@@ -25,6 +26,7 @@ export function SessionPolicyCard({ policy }: { policy: SessionPolicy }) {
       saveSessionPolicy({
         idle_timeout_seconds: Math.round(form.idleValue * form.idleUnit),
         absolute_lifetime_seconds: Math.round(form.absValue * form.absUnit),
+        allow_keep_signed_in: form.allowKeep,
       }),
     onSuccess: (saved) => {
       queryClient.setQueryData(sessionPolicyQuery.queryKey, saved);
@@ -52,7 +54,7 @@ export function SessionPolicyCard({ policy }: { policy: SessionPolicy }) {
   return (
     <Card
       title="Sessions"
-      description="How long people stay signed in. Closing the browser does not sign out. With Keep me signed in, a session lasts 30 days without activity and 90 days at most, or these times where they are longer."
+      description="How long people stay signed in. Closing the browser does not sign out."
       footer={
         <>
           <Button disabled={!dirty || save.isPending} onClick={() => { setForm(initial); setFormError(''); }}>Discard</Button>
@@ -74,6 +76,14 @@ export function SessionPolicyCard({ policy }: { policy: SessionPolicy }) {
           <Select hideLabel label="Lifetime unit" options={unitOptions} value={String(form.absUnit)} onValueChange={(v) => setForm((f) => ({ ...f, absUnit: Number(v) }))} />
         </span>
       </Field>
+      <div className="ui-field">
+        <Switch checked={form.allowKeep} onCheckedChange={(allowKeep) => setForm((f) => ({ ...f, allowKeep }))}>
+          Allow people to stay signed in
+        </Switch>
+        <p className="pg-note">
+          Someone who chooses Keep me signed in stays signed in for up to 30 days without activity and 90 days in all, even when the times above are shorter.
+        </p>
+      </div>
       {formError && <p role="alert" className="pg-alert">{formError}</p>}
     </Card>
   );

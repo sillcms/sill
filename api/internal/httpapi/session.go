@@ -147,6 +147,19 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		return sendData(c, fiber.StatusOK, requirements{MinLength: policy.MinLength, MaxLength: auth.MaxPasswordLength})
 	})
 
+	// Only the switch is public, because the sign-in page shows it as a
+	// checkbox; the lifetimes stay with administrators.
+	app.Get("/api/v1/admin/session/options", func(c fiber.Ctx) error {
+		policy, err := d.Auth.GetSessionPolicy(c.Context())
+		if err != nil {
+			return err
+		}
+		type options struct {
+			AllowKeepSignedIn bool `json:"allow_keep_signed_in"`
+		}
+		return sendData(c, fiber.StatusOK, options{AllowKeepSignedIn: policy.AllowKeepSignedIn})
+	})
+
 	resetPerIP := auth.NewRateLimiter(10, time.Hour)
 	resetPerEmail := auth.NewRateLimiter(3, time.Hour)
 	// The answer is 202 whether or not the email has an account, so the
@@ -371,14 +384,15 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 	})
 	adm.Put("/security/session-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
 		type policyInput struct {
-			IdleTimeoutSeconds      int `json:"idle_timeout_seconds"`
-			AbsoluteLifetimeSeconds int `json:"absolute_lifetime_seconds"`
+			IdleTimeoutSeconds      int   `json:"idle_timeout_seconds"`
+			AbsoluteLifetimeSeconds int   `json:"absolute_lifetime_seconds"`
+			AllowKeepSignedIn       *bool `json:"allow_keep_signed_in"`
 		}
 		in, err := bindBody[policyInput](c)
 		if err != nil {
 			return err
 		}
-		policy, err := d.Auth.PutSessionPolicy(c.Context(), in.IdleTimeoutSeconds, in.AbsoluteLifetimeSeconds)
+		policy, err := d.Auth.PutSessionPolicy(c.Context(), in.IdleTimeoutSeconds, in.AbsoluteLifetimeSeconds, in.AllowKeepSignedIn)
 		if err != nil {
 			return err
 		}

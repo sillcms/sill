@@ -160,7 +160,7 @@ func TestSessionPolicyValidationAndEnforcement(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := store.PutSessionPolicy(ctx, tt.idle, tt.absolute)
+			_, err := store.PutSessionPolicy(ctx, tt.idle, tt.absolute, nil)
 			var verr auth.ValidationError
 			if !errors.As(err, &verr) || verr.Field != tt.wantField {
 				t.Fatalf("PutSessionPolicy(%d, %d) err = %v, want field %q", tt.idle, tt.absolute, err, tt.wantField)
@@ -168,7 +168,7 @@ func TestSessionPolicyValidationAndEnforcement(t *testing.T) {
 		})
 	}
 
-	policy, err = store.PutSessionPolicy(ctx, 60, 300)
+	policy, err = store.PutSessionPolicy(ctx, 60, 300, nil)
 	if err != nil {
 		t.Fatalf("put policy: %v", err)
 	}

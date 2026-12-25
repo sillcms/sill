@@ -276,13 +276,33 @@ func TestSignInAlertDoesNotShowOnTheSignInPage(t *testing.T) {
 }
 
 func TestKeepSignedInOverHTTP(t *testing.T) {
+	keepSignedInOverHTTP(t, 90*24*time.Hour, func(*testing.T, *fiber.App) {})
+}
+
+// A choice sent by hand is ignored rather than refused: a sign-in page opened
+// before the switch was turned off still works.
+func TestKeepSignedInIsIgnoredWhileOff(t *testing.T) {
+	keepSignedInOverHTTP(t, 24*time.Hour, func(t *testing.T, app *fiber.App) {
+		status, body := request(t, app, http.MethodPut, "/api/v1/admin/security/session-policy", adminToken,
+			`{"idle_timeout_seconds":7200,"absolute_lifetime_seconds":86400,"allow_keep_signed_in":false}`)
+		if status != http.StatusOK {
+			t.Fatalf("turn the switch off = %d %s, want 200", status, body)
+		}
+	})
+}
+
+// keepSignedInOverHTTP signs in each way, without the choice and with it, and
+// checks that the choice gives a session that lasts for chosen.
+func keepSignedInOverHTTP(t *testing.T, chosen time.Duration, prepare func(*testing.T, *fiber.App)) {
+	wantKept := chosen > 24*time.Hour
 	t.Run("password", func(t *testing.T) {
 		app, pool := newApp(t)
+		prepare(t, app)
 		personWithPassword(t, pool, "me@example.test")
 		for body, want := range map[string]time.Duration{
 			`{"email":"me@example.test","password":"` + sessionPassword + `"}`:                        24 * time.Hour,
 			`{"email":"me@example.test","password":"` + sessionPassword + `","keep_signed_in":false}`: 24 * time.Hour,
-			`{"email":"me@example.test","password":"` + sessionPassword + `","keep_signed_in":true}`:  90 * 24 * time.Hour,
+			`{"email":"me@example.test","password":"` + sessionPassword + `","keep_signed_in":true}`:  chosen,
 		} {
 			resp := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session", "", true, body)
 			c := sessionCookie(t, resp)
@@ -305,19 +325,52 @@ func TestKeepSignedInOverHTTP(t *testing.T) {
 				kept++
 			}
 		}
-		if len(sessions.Data) != 4 || kept != 1 {
-			t.Errorf("%d sessions with %d kept, want 4 with 1", len(sessions.Data), kept)
+		if len(sessions.Data) != 4 || (kept == 1) != wantKept || kept > 1 {
+			t.Errorf("%d sessions with %d kept, want 4 with one kept: %v", len(sessions.Data), kept, wantKept)
+		}
+	})
+	t.Run("two-step", func(t *testing.T) {
+		app, pool := passkeyApp(t)
+		prepare(t, app)
+		personWithPassword(t, pool, "me@example.test")
+		store := auth.NewStore(pool)
+		if err := store.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatal(err)
+		}
+		enrollment, err := store.StartTwoFactorEnrollment(t.Context(), userIDByEmail(t, pool, "me@example.test"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(t.Context(), `UPDATE user_totp SET enabled = true`); err != nil {
+			t.Fatal(err)
+		}
+		for i, tt := range []struct {
+			extra string
+			want  time.Duration
+		}{{"", 24 * time.Hour}, {`,"keep_signed_in":true`, chosen}} {
+			resp := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session", "", true,
+				`{"email":"me@example.test","password":"`+sessionPassword+`"`+tt.extra+`}`)
+			if resp.StatusCode != http.StatusAccepted {
+				t.Fatalf("password step = %d, want 202", resp.StatusCode)
+			}
+			resp = cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", sessionCookie(t, resp).Value, true,
+				`{"recovery_code":"`+enrollment.RecoveryCodes[i]+`"`+tt.extra+`}`)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("code step = %d, want 200", resp.StatusCode)
+			}
+			wantIn(t, "two-step "+tt.extra, sessionCookie(t, resp).Expires, tt.want)
 		}
 	})
 	t.Run("passkey", func(t *testing.T) {
 		app, pool := passkeyApp(t)
+		prepare(t, app)
 		personWithPassword(t, pool, "me@example.test")
 		cookie := sessionCookie(t, login(t, app, "me@example.test", sessionPassword)).Value
 		registered := registerPasskeyForTest(t, app, cookie, "Key")
 		for i, tt := range []struct {
 			extra string
 			want  time.Duration
-		}{{"", 24 * time.Hour}, {`"keep_signed_in":true,`, 90 * 24 * time.Hour}} {
+		}{{"", 24 * time.Hour}, {`"keep_signed_in":true,`, chosen}} {
 			registered.credential.counter = uint32(i + 1)
 			assertion := createTestAssertion(t, registered.credential, passkeyLoginChallenge(t, app), registered.handle)
 			resp := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/passkey/finish", "", true, "{"+tt.extra+strings.TrimPrefix(assertion, "{"))
@@ -329,10 +382,11 @@ func TestKeepSignedInOverHTTP(t *testing.T) {
 	})
 	t.Run("single sign-on", func(t *testing.T) {
 		app, p := oidcApp(t)
+		prepare(t, app)
 		for i, tt := range []struct {
 			query string
 			want  time.Duration
-		}{{"", 24 * time.Hour}, {"?keep_signed_in=true", 90 * 24 * time.Hour}} {
+		}{{"", 24 * time.Hour}, {"?keep_signed_in=true", chosen}} {
 			resp := oidcGet(t, app, "/api/v1/admin/session/oidc/start"+tt.query)
 			authURL := resp.Header.Get("Location")
 			started, err := url.Parse(authURL)

@@ -3737,6 +3737,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/session/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the sign-in page offers to keep the person signed in */
+        get: operations["getSignInOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/session/oidc": {
         parameters: {
             query?: never;
@@ -6794,7 +6811,7 @@ export interface components {
              * @enum {string}
              */
             method?: "password" | "totp" | "recovery_code" | "passkey" | "oidc";
-            /** @description True when the person asked to stay signed in */
+            /** @description True when the person asked to stay signed in and the longer limits apply to this session now */
             keep_signed_in: boolean;
         };
         LoginHistoryEntry: {
@@ -7097,6 +7114,8 @@ export interface components {
             idle_timeout_seconds: number;
             /** @description Maximum session lifetime in seconds from sign-in */
             absolute_lifetime_seconds: number;
+            /** @description Whether a sign-in may ask for keep_signed_in, which lasts 30 days without activity and 90 days at most even when the lifetimes above are shorter. While false, sessions kept before follow the lifetimes too. */
+            allow_keep_signed_in: boolean;
             /** Format: date-time */
             updated_at: string;
         };
@@ -7106,6 +7125,12 @@ export interface components {
             idle_timeout_seconds: number;
             /** @description Maximum session lifetime in seconds from sign-in */
             absolute_lifetime_seconds: number;
+            /** @description Whether a sign-in may ask for keep_signed_in. Left out, it stays as it is. */
+            allow_keep_signed_in?: boolean;
+        };
+        SignInOptions: {
+            /** @description False when the session policy does not let people stay signed in; keep_signed_in is then ignored. */
+            allow_keep_signed_in: boolean;
         };
         PasswordRequirements: {
             /** @description Minimum length in characters required by the active password policy */
@@ -10897,7 +10922,7 @@ export interface operations {
                     /** Format: email */
                     email: string;
                     password: string;
-                    /** @description Keep the person signed in: the session ends after 30 days without activity and after 90 days at the latest, or at the site's session policy where that allows longer. The choice lasts through two-step verification. Defaults to false. */
+                    /** @description Keep the person signed in: the session ends after 30 days without activity and after 90 days at the latest, or at the site's session policy where that allows longer. The choice lasts through two-step verification. Ignored while the session policy's allow_keep_signed_in is false. Defaults to false. */
                     keep_signed_in?: boolean;
                 };
             };
@@ -15442,6 +15467,29 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    getSignInOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SignInOptions"];
+                    };
+                };
+            };
+            500: components["responses"]["InternalError"];
         };
     };
     getOIDCProvider: {

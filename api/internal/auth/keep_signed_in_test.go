@@ -116,7 +116,7 @@ func TestKeepSignedInLimits(t *testing.T) {
 func TestKeepSignedInNeverShortensASession(t *testing.T) {
 	pool := testdb.Open(t)
 	store := NewStore(pool)
-	if _, err := store.PutSessionPolicy(t.Context(), int((60 * day).Seconds()), int((120 * day).Seconds())); err != nil {
+	if _, err := store.PutSessionPolicy(t.Context(), int((60 * day).Seconds()), int((120 * day).Seconds()), nil); err != nil {
 		t.Fatal(err)
 	}
 	u := userWithTestPassword(t, pool, store, "keep@example.test", RoleEditor)
@@ -250,6 +250,66 @@ func TestRequiredTwoStepEndsTheKeptLimitWithoutIt(t *testing.T) {
 	}
 }
 
+// The switch reaches sessions that were kept before it was turned off, and a
+// choice sent while it is off is not remembered for later.
+func TestTurningOffKeepSignedInEndsTheKeptLimit(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	u := userWithTestPassword(t, pool, store, "keep@example.test", RoleEditor)
+	with, enrollment := enrolledUser(t, pool, store, "with@example.test", RoleEditor)
+	allow := func(on bool) {
+		t.Helper()
+		if _, err := store.PutSessionPolicy(t.Context(), DefaultSessionIdleSeconds, DefaultSessionAbsoluteSeconds, &on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	endsIn := func(what, token string, want time.Duration) {
+		t.Helper()
+		_, sess, err := store.ResolveSessionPassive(t.Context(), token)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		ends, err := store.SessionEndsAt(t.Context(), sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantAbout(t, what, ends, want)
+	}
+	idle := signInForTest(t, store, u, kept).SessionToken
+	ageSession(t, pool, idle, 3*day, 3*day)
+	old := signInForTest(t, store, u, kept).SessionToken
+	ageSession(t, pool, old, 3*day, 0)
+	fresh := signInForTest(t, store, u, kept).SessionToken
+	halfway := signInForTest(t, store, with, kept).SessionToken
+	endsIn("a kept session", fresh, 30*day)
+
+	allow(false)
+	if sessionOpen(t, store, idle) || sessionOpen(t, store, old) {
+		t.Error("a kept session outlived the switch that allowed it")
+	}
+	endsIn("a kept session after the switch", fresh, 2*time.Hour)
+	res, err := store.CompleteTwoFactorLogin(t.Context(), halfway, enrollment.RecoveryCodes[0], true, LoginMetadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAbout(t, "a sign-in that was between its steps", res.ExpiresAt, day)
+	late := signInForTest(t, store, u, kept)
+	wantAbout(t, "a sign-in that asks while the switch is off", late.ExpiresAt, day)
+	sessions, err := store.ListSessions(t.Context(), u.ID, uuid.Nil, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sessions {
+		if s.KeepSignedIn {
+			t.Error("the list calls a session kept while the switch is off")
+		}
+	}
+
+	allow(true)
+	endsIn("a session that asked while the switch was off", late.SessionToken, 2*time.Hour)
+}
+
 func TestKeptSessionsEndLikeAnyOther(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -347,7 +407,7 @@ func TestKeptSignInRacingAPasswordChange(t *testing.T) {
 func TestImpersonationOnAKeptSessionIsNoLongerThanBefore(t *testing.T) {
 	pool := testdb.Open(t)
 	store := NewStore(pool)
-	if _, err := store.PutSessionPolicy(t.Context(), 600, 86400); err != nil {
+	if _, err := store.PutSessionPolicy(t.Context(), 600, 86400, nil); err != nil {
 		t.Fatal(err)
 	}
 	admin := userWithTestPassword(t, pool, store, "admin@example.test", RoleAdministrator)

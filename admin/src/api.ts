@@ -3,6 +3,7 @@ import type { components, operations } from '../../web/src/lib/api/admin-schema'
 import { noteActivity, type PageOwner, pageOwner, recordExpiry } from './session-expiry';
 
 export type PasswordRequirements = components['schemas']['PasswordRequirements'];
+export type SignInOptions = components['schemas']['SignInOptions'];
 
 export type User = {
   id: string;
@@ -182,6 +183,13 @@ export const passwordRequirementsQuery = queryOptions({
   queryKey: ['password-requirements'],
   queryFn: async ({ signal }) => (await api<{ data: PasswordRequirements }>('/password-reset/requirements', { signal })).data,
   staleTime: 60_000,
+});
+
+// Answers without a session: the sign-in page and the dialog over an ended
+// session ask it whether to show Keep me signed in.
+export const signInOptionsQuery = queryOptions({
+  queryKey: ['sign-in-options'],
+  queryFn: async ({ signal }) => (await api<{ data: SignInOptions }>('/session/options', { signal })).data,
 });
 
 export type TwoFactorChallenge = components['schemas']['TwoFactorChallenge'];

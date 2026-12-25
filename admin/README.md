@@ -36,6 +36,8 @@ that successful login.
 - `GET /api/v1/admin/login-history` lists successful and failed password sign-ins for the signed-in person.
 - `GET/PUT /api/v1/admin/security/session-policy` reads or replaces `idle_timeout_seconds` (60-31536000)
   and `absolute_lifetime_seconds` (300-31536000); the idle timeout cannot exceed the absolute lifetime.
+  `allow_keep_signed_in` says whether a sign-in may ask for longer; `GET /api/v1/admin/session/options` tells
+  the sign-in page the same without a session.
 - `GET/PUT /api/v1/admin/security/password-policy` reads or replaces `min_length` (8-128, default 12)
   and `breach_check`. When `breach_check` is true, a reset checks the password against Pwned Passwords
   with k-anonymity: only the first five characters of its SHA-1 lookup key leave the API. A listed

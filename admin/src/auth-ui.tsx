@@ -1,5 +1,7 @@
+import { useQuery } from '@tanstack/react-query';
 import { CircleAlert, Eye, EyeOff } from 'lucide-react';
 import { type ComponentProps, type ReactNode, useState } from 'react';
+import { signInOptionsQuery } from './api';
 import { Checkbox } from './ui/Choice';
 import { cx } from './ui/cx';
 
@@ -52,7 +54,10 @@ export function PasswordInput({
   );
 }
 
+// Shows only once the server says the session policy allows it.
 export function KeepSignedIn({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+  const options = useQuery(signInOptionsQuery);
+  if (!options.data?.allow_keep_signed_in) return null;
   return (
     <div className="auth-keep">
       <Checkbox checked={checked} onCheckedChange={onCheckedChange}>
