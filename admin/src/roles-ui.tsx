@@ -10,7 +10,6 @@ import {
   copyOfRole,
   createRole,
   deleteRole,
-  publishingIsWithdrawable,
   type RoleCapability,
   roleAreas,
   roleChoices,
@@ -23,7 +22,7 @@ import {
   switchCapability,
   updateRole,
 } from './roles';
-import { twoFactorPolicyQuery } from './security-policies';
+import { policyKeys, twoFactorPolicyQuery } from './security-policies';
 import { showToast } from './toast';
 import { Badge } from './ui/Badge';
 import { Button, IconButton } from './ui/Button';
@@ -185,7 +184,8 @@ function RoleForm({
   const twoFactor = useQuery({ ...twoFactorPolicyQuery, enabled: copied !== undefined });
   const stale = opened !== undefined && current !== undefined && current.updated_at !== opened.updated_at;
   const capabilities = watch('capabilities');
-  const stopsPublishing = opened !== undefined && opened.people > 0 && publishingIsWithdrawable(opened) && !capabilities.includes('entries:publish_own');
+  const losesPublishing = (capability: string) =>
+    opened !== undefined && opened.people > 0 && opened.capabilities.includes(capability) && !capabilities.includes(capability);
   const formId = 'role-form';
   return (
     <Dialog
@@ -262,10 +262,16 @@ function RoleForm({
           Choosing a permission also chooses what it needs. Without publishing, people edit their own entries only while they
           are drafts. Users, settings, webhooks, deploy management, backups, exports and imports stay with administrators.
         </p>
-        {stopsPublishing && (
+        {losesPublishing('entries:publish_own') ? (
           <p className="pg-note" role="status">
             People with this role will no longer publish. What they scheduled goes back to draft.
           </p>
+        ) : (
+          losesPublishing('entries:publish_any') && (
+            <p className="pg-note" role="status">
+              People with this role will publish only their own entries. What they scheduled for others goes back to draft.
+            </p>
+          )
         )}
       </form>
     </Dialog>
@@ -279,6 +285,8 @@ function DeleteRole({ role, onDone }: { role: RoleDetails; onDone: () => void })
     onSuccess: () => showToast(`Deleted the role ${role.label}.`),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: roleKeys.all });
+      void queryClient.invalidateQueries({ queryKey: inviteKeys.lists() });
+      void queryClient.invalidateQueries({ queryKey: policyKeys.twoFactor });
       onDone();
     },
   });

@@ -328,11 +328,14 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 		if err != nil {
 			return err
 		}
+		// In the order of endAccess.
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, id); err != nil {
+			return err
+		}
 		if err := endAppGrantsTx(ctx, tx, []uuid.UUID{id}); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `WITH sessions AS (DELETE FROM admin_sessions WHERE user_id = $1),
-			api AS (DELETE FROM api_tokens WHERE user_id = $1),
+		if _, err := tx.Exec(ctx, `WITH api AS (DELETE FROM api_tokens WHERE user_id = $1),
 			resets AS (DELETE FROM password_reset_tokens WHERE user_id = $1),
 			email AS (DELETE FROM email_changes WHERE user_id = $1),
 			invites AS (UPDATE user_invites SET revoked_at = now()

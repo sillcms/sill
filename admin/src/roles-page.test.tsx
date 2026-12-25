@@ -9,6 +9,7 @@ import { sessionQuery } from './api';
 import { createQueryClient } from './query-client';
 import type { RoleDetails } from './roles';
 import { Route as UsersRoute } from './routes/_app/users';
+import { twoFactorPolicyQuery } from './security-policies';
 import { profileFor, roleFixture, roleList } from './test-capabilities';
 import { type DirectoryUser, invitesQuery } from './users';
 
@@ -221,6 +222,8 @@ test('a save of a role that changed meanwhile offers the newer version and saves
 
 test('a role in use says who has it instead of offering to delete it', async () => {
   const page = await mountUsers('tab=roles', { roles: [reviewer({ open_invites: 1 }), roleFixture('idle', 'Idle', ['entries:read'])] }, () => new Response(null, { status: 204 }));
+  page.client.setQueryData(invitesQuery(1).queryKey, { data: [], total: 0, counts: { people: 0, invites: 0 } });
+  page.client.setQueryData(twoFactorPolicyQuery.queryKey, { required_roles: ['idle'], grace_days: 0, people: [], updated_at: '2026-12-01T00:00:00Z' });
   try {
     await press('Actions for Reviewer');
     await press('Delete…');
@@ -235,6 +238,25 @@ test('a role in use says who has it instead of offering to delete it', async () 
     await press('Delete role');
     await until(() => dialog() === null, 'the confirmation to close');
     expect(page.writes).toEqual([{ method: 'DELETE', url: '/roles/idle?updated_at=2026-12-01T00%3A00%3A00Z', body: undefined }]);
+    expect(page.client.getQueryState(invitesQuery(1).queryKey)?.isInvalidated).toBe(true);
+    expect(page.client.getQueryState(twoFactorPolicyQuery.queryKey)?.isInvalidated).toBe(true);
+  } finally {
+    await page.close();
+  }
+});
+
+test('taking publishing from a role says which schedules stop', async () => {
+  const role = roleFixture('desk', 'Desk', ['entries:edit_own', 'entries:edit_any', 'entries:publish_own', 'entries:publish_any'], 1);
+  const page = await mountUsers('tab=roles', { roles: [role] }, () => new Response(null, { status: 500 }));
+  try {
+    await press('Actions for Desk');
+    await press('Edit…');
+    await until(() => dialog() !== null, 'the form');
+    expect(dialog()?.textContent).not.toContain('goes back to draft');
+    await act(async () => named('label', "Publish, schedule and trash everyone's entries")?.click());
+    expect(dialog()?.textContent).toContain('What they scheduled for others goes back to draft');
+    await act(async () => named('label', 'Publish, schedule and trash their own entries')?.click());
+    expect(dialog()?.textContent).toContain('What they scheduled goes back to draft');
   } finally {
     await page.close();
   }

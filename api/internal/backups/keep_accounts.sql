@@ -64,10 +64,18 @@ DECLARE
 	address text;
 	free_address text;
 	name text;
+	gone text := 'gone-' || gen_random_uuid();
 BEGIN
 	UPDATE users u SET deactivated_at = now()
 		WHERE u.deactivated_at IS NULL AND NOT EXISTS
 			(SELECT FROM pg_temp.users_before b WHERE b.id = u.id AND b.deactivated_at IS NULL);
+	-- A new role can have the key of one that was deleted since the backup. What the
+	-- backup gave the old one goes to a role that is deleted at the end.
+	INSERT INTO roles (key, label) VALUES (gone, gone);
+	CREATE TEMP TABLE replaced_roles ON COMMIT DROP AS SELECT r.key FROM roles r JOIN pg_temp.roles_before b USING (key)
+		WHERE r.created_at <> b.created_at AND NOT EXISTS (SELECT FROM pg_temp.built_in_capabilities c WHERE c.role = r.key);
+	UPDATE users SET role = gone WHERE role IN (SELECT key FROM pg_temp.replaced_roles);
+	UPDATE user_invites SET role = gone WHERE role IN (SELECT key FROM pg_temp.replaced_roles);
 	-- The roles stay as they were just before the restore. Two roles can have
 	-- swapped their names since the backup, so the names it has go first. A role
 	-- that only the backup has is deleted at the end, when nothing names it.

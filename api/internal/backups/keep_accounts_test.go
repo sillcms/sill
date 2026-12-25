@@ -241,12 +241,14 @@ func TestRestoreGivesNobodyMoreThroughACustomRole(t *testing.T) {
 	role("library", auth.CapEntriesRead, auth.CapTokensManageOwn, auth.CapPreferencesManageOwn, auth.CapMediaUpload)
 	role("menus", append(draft, auth.CapMenusManage)...)
 	role("gone", append(draft, auth.CapTermsManage)...)
+	role("reused", append(draft, auth.CapEntriesEditAny)...)
 
 	admin := db.user("administrator")
 	same, raised, lowered := db.user("desk"), db.user("menus"), db.user("desk")
 	apart, apartFromLibrary, wasGone, wasGoneNowLibrary := db.user("author"), db.user("menus"), db.user("gone"), db.user("gone")
+	wasReplaced, deletedWithReplaced := db.user("reused"), db.user("reused")
 	deleted := db.user("gone")
-	closed, sent := invite("gone", "revoked"), invite("gone", "sent")
+	closed, sent, sentForReplaced := invite("gone", "revoked"), invite("gone", "sent"), invite("reused", "sent")
 	backupID := backUp(t, s, pool)
 
 	role("desk", append(draft, auth.CapMenusManage)...)
@@ -257,9 +259,11 @@ func TestRestoreGivesNobodyMoreThroughACustomRole(t *testing.T) {
 	db.exec(`UPDATE users SET role = 'new' WHERE id = $1`, apart)
 	db.exec(`UPDATE users SET role = 'library' WHERE id = ANY($1)`, []uuid.UUID{apartFromLibrary, wasGoneNowLibrary})
 	db.exec(`UPDATE users SET role = 'new' WHERE id = $1`, wasGone)
-	db.exec(`DELETE FROM users WHERE id = $1`, deleted)
-	db.exec(`UPDATE user_invites SET revoked_at = now() WHERE id = $1`, sent)
-	db.exec(`DELETE FROM roles WHERE key = 'gone'`)
+	db.exec(`UPDATE users SET role = 'editor' WHERE id = $1`, wasReplaced)
+	db.exec(`DELETE FROM users WHERE id = ANY($1)`, []uuid.UUID{deleted, deletedWithReplaced})
+	db.exec(`UPDATE user_invites SET revoked_at = now() WHERE id = ANY($1)`, []uuid.UUID{sent, sentForReplaced})
+	db.exec(`DELETE FROM roles WHERE key IN ('gone', 'reused')`)
+	role("reused", auth.CapEntriesRead, auth.CapMenusManage)
 	before := db.texts(`SELECT to_jsonb(r)::text FROM roles r`)
 	restoreAs(t, s, pool, admin, backupID)
 
@@ -278,15 +282,17 @@ func TestRestoreGivesNobodyMoreThroughACustomRole(t *testing.T) {
 		{"who can do less than a contributor now", apartFromLibrary, "library"},
 		{"whose role was deleted", wasGone, "contributor"},
 		{"whose role was deleted and who can do less than a contributor now", wasGoneNowLibrary, "library"},
+		{"whose role was deleted and its key used again", wasReplaced, "contributor"},
 		{"who is only in the backup", deleted, "contributor, disabled"},
+		{"who is only in the backup, with a key used again", deletedWithReplaced, "contributor, disabled"},
 	} {
 		if got := db.account(tc.id); got != tc.want {
 			t.Errorf("account %s = %q after the restore, want %q", tc.name, got, tc.want)
 		}
 	}
 	if got := db.texts(`SELECT coalesce(role, 'no role') || CASE WHEN revoked_at IS NULL THEN ', open' ELSE ', closed' END FROM user_invites WHERE id = ANY($1)`,
-		[]uuid.UUID{closed, sent}); !slices.Equal(got, []string{"no role, closed", "no role, closed"}) {
-		t.Errorf("invitations with a deleted role = %v, want both closed and without a role", got)
+		[]uuid.UUID{closed, sent, sentForReplaced}); !slices.Equal(got, []string{"no role, closed", "no role, closed", "no role, closed"}) {
+		t.Errorf("invitations with a deleted role = %v, want all closed and without a role", got)
 	}
 }
 
