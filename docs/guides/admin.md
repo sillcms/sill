@@ -20,14 +20,14 @@ A single sign-on started with a return target on another origin in `OIDC_RETURN_
 
 ## Stay signed in
 
-The sign-in page and the dialog that opens when a session ends have a **Keep me signed in** checkbox. It is off each time the page opens, and applies to a password and to single sign-on, through the two-step code when one is needed.
+The sign-in page and the dialog that opens when a session ends have a **Keep me signed in** checkbox. It is off each time the page opens, and applies to a password and to single sign-on, through the two-step code when one is needed. A passkey sign-in through the API can [ask for it too](../reference/api.md).
 
 | | Without activity | At the latest |
 | --- | --- | --- |
 | Off | **Sign people out after** on the **Security** page | **Never keep a session longer than** on the same page |
 | On | 30 days | 90 days |
 
-When the **Security** page allows a longer time than the one in the second row, the longer time counts. A shorter time there does not end a kept session. A person whose role requires two-step sign-in still needs the code to sign in. If the role starts to require it later, a kept session that was signed in without a code goes back to the times on the **Security** page.
+When the **Security** page allows a longer time than the one in the second row, the longer time counts. A shorter time there does not end a kept session. A person whose role requires two-step sign-in still has to complete it to sign in. If the role starts to require it later, a kept session that was signed in without a second step goes back to the times on the **Security** page.
 
 An administrator can turn this off with **Allow people to stay signed in** on the **Security** page. The checkbox then disappears, and sessions that were kept before go back to the times on that page at once. Turning it on again later does not bring them back. No session that has ended opens again when these times get longer or a role stops requiring two-step sign-in. After an update from a version without the checkbox, the switch is on only where the session times are still the default, 2 hours without activity and 24 hours in all. Where an administrator changed them, shorter or longer, it is off until someone turns it on.
 
