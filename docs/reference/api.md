@@ -141,7 +141,8 @@ set, a new token's `expires_at` is capped to it and older tokens are refused. Li
 recognised without its secret, and `expires_soon`, true while the token expires within seven days.
 
 A new token can be narrowed two ways. `access: "read"` allows only `GET` and `HEAD` requests (and
-read-only MCP tools); the default is `read_write`. `scopes` lists the capabilities the token may use,
+read-only MCP tools, with the [MCP prompts](../guides/mcp.md#ready-made-tasks) that need no other
+tool); the default is `read_write`. `scopes` lists the capabilities the token may use,
 each one the owner's role has; like OAuth scopes, they are intersected with the owner's current role
 on every request, so a token never holds more than its owner, even after a demotion. A scoped token
 is refused on the routes no scope covers, like an OAuth token, and cannot create or replace tokens.

@@ -21,7 +21,7 @@ type discoveryHandler struct {
 // NewDiscoveryHandler serves the public MCP well-known document and server card.
 // endpoint must be the absolute URL where the streamable HTTP MCP server is mounted.
 func NewDiscoveryHandler(endpoint string) http.Handler {
-	_, tools := newMCPServer(Deps{})
+	_, tools, prompts := newMCPServer(Deps{})
 	versions := mcp.SupportedProtocolVersions()
 	authentication := map[string]any{
 		"type":     "bearer",
@@ -44,6 +44,7 @@ func NewDiscoveryHandler(endpoint string) http.Handler {
 		},
 		"authentication": authentication,
 		"tools":          tools,
+		"prompts":        prompts,
 	}
 	wellKnown := map[string]any{
 		"servers": []map[string]any{{
@@ -54,6 +55,7 @@ func NewDiscoveryHandler(endpoint string) http.Handler {
 			"serverCard":     serverCardPath,
 			"authentication": authentication,
 			"tools":          tools,
+			"prompts":        prompts,
 		}},
 	}
 	return discoveryHandler{

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
@@ -34,8 +36,8 @@ type agentCatalogDocument struct {
 
 // NewAgentCatalogHandler serves discovery documents for the enabled public interfaces.
 func NewAgentCatalogHandler(endpoint, siteURL string, publicAPI bool) http.Handler {
-	_, tools := newMCPServer(Deps{})
-	skill := agentSkillDocument(endpoint, tools)
+	_, tools, prompts := newMCPServer(Deps{})
+	skill := agentSkillDocument(endpoint, tools, prompts)
 	digest := sha256.Sum256(skill)
 	index := map[string]any{
 		"$schema": agentSkillsSchema,
@@ -65,11 +67,15 @@ func NewARDHandler(mcpEndpoint, siteURL string, publicAPI bool) http.Handler {
 	}}
 }
 
-func agentSkillDocument(endpoint string, tools []toolMetadata) []byte {
+func agentSkillDocument(endpoint string, tools []toolMetadata, prompts []*mcp.Prompt) []byte {
 	var document strings.Builder
 	fmt.Fprintf(&document, "---\nname: gocms-content\ndescription: Manage Sill content through its authenticated MCP tools.\nmetadata:\n  mcp-endpoint: %s\n---\n\n# Sill content\n\nConnect to the authenticated MCP server at %s.\n\n## Tools\n\n", endpoint, endpoint)
 	for _, tool := range tools {
 		fmt.Fprintf(&document, "- `%s`: %s\n", tool.Name, tool.Description)
+	}
+	document.WriteString("\n## Prompts\n\nReady-made tasks the server offers to a person whose token can use the tools each needs.\n\n")
+	for _, prompt := range prompts {
+		fmt.Fprintf(&document, "- `%s` (`%s`): %s\n", prompt.Name, prompt.Arguments[0].Name, prompt.Description)
 	}
 	return []byte(document.String())
 }

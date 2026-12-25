@@ -66,6 +66,46 @@ Every tool applies the same capability check and entry ownership rule as its adm
 
 Read-only tools carry the MCP `ReadOnlyHint` annotation. `delete_entry` and `delete_redirect` carry `DestructiveHint`. Tool errors use the same safe messages as the admin API; internal errors are logged on the server and returned only as `internal error`.
 
+## Ready-made tasks
+
+The server offers four tasks as MCP prompts. You pick one in your assistant, and it gets step-by-step instructions that use the tools above. Each prompt takes one argument, which is required.
+
+| Prompt | Argument | What it does | Capabilities |
+| --- | --- | --- | --- |
+| `check_entry` | `entry_id` | Checks one entry for search: title, description, headings, links, image texts and structure. It reports with a proposed replacement for each finding, and saves only what you agree to | `entries:read`, `entries:edit_own` |
+| `find_internal_links` | `lang` | Finds published entries of one language that should link to each other, with the sentence and the words to link for each. It only reports; you add the links in the editor | `entries:read` |
+| `refresh_entry` | `entry_id` | Finds what is out of date in an old post, asks you about what only you can know, and saves the new version as a draft | `entries:read`, `entries:edit_own` |
+| `edit_prose` | `entry_id` | Proposes edits that make the text sound less generated and keep its facts, its links and the author's voice. It saves the edits you choose | `entries:read`, `entries:edit_own` |
+
+A prompt never tells the assistant to publish. Changes to a published entry go to its working draft, changes to a draft stay in the draft, and you review and publish them in the admin.
+
+Right before a save the assistant reads the entry again. If somebody has changed a passage or field you agreed to change, it shows you the text as it is now and asks again.
+
+The prompts tell the assistant to use only the tools their steps name, not to open addresses it finds in an entry and not to send an entry's text to another service. The assistant can still call every tool its token allows, so create a token with only the [scopes](../reference/api.md#users-roles-and-tokens) these tasks need, `entries:read` and `entries:edit_own`, and add `entries:edit_any` for work on other people's entries. Such a token can't publish, unpublish or delete an entry. It can still replace the terms of a published entry, and the term pages then change at once unless the site requires approval.
+
+The list shows only the prompts whose tools your token may use. A token with `access: "read"` gets `find_internal_links` alone, because the other three save. Asking for another prompt by name answers `forbidden`. As with the tools, you work on your own entries unless you have `entries:edit_any`.
+
+### Pick a task in your assistant
+
+1. Find the argument. For `entry_id`, open the entry in the admin: the id is the last part of the address, after `/entries/`. For `lang`, use the code of one of the site's languages, such as `en`.
+2. In Claude Code, type `/` and choose the task, listed as `/sill:check_entry (MCP)`, or type its full name with the argument after it:
+
+   ```text
+   /mcp__sill__check_entry 0f8fad5b-d9cb-469f-a165-70867728950e
+   ```
+
+   `sill` is the name the server was registered with above.
+
+Other assistants show MCP prompts in their own way. One that supports only MCP tools can't offer these tasks.
+
+The server refuses an `entry_id` that isn't a UUID, a `lang` that isn't a language code and any argument the prompt doesn't have. Getting a prompt reads no content, changes nothing and doesn't count against `ENTRY_SAVE_RATE`; the saves the assistant makes afterwards do.
+
+With [`MCP_PUBLIC_URL`](../reference/configuration.md) set, the site's MCP discovery files and the skill document that `/.well-known/agent-skills/index.json` names list the prompts beside the tools: name, description and argument, without the texts.
+
+### Change the text of a task
+
+Each text is a Markdown file in `api/internal/mcpserver/prompts/`, named after its prompt. `saving.md` holds the steps for saving a draft, which the three tasks that save share. The files are built into the server. Write tools, arguments and fields in backticks: a test fails on a name the server doesn't have, or that the prompt's tools don't have.
+
 ## Structured output
 
 Every tool declares an `outputSchema` in `tools/list` and returns its result as `structuredContent`. The result is always an object with one `data` field: the entry, menu, redirect or list the tool read or changed, or `{"deleted": true}` from a delete. Ids are UUID strings; entries carry `id`, `slug`, `status`, `version` and `translation_group`. A list with no results is `null`. The same JSON is also sent as a text block, so clients that predate structured output read the same shape.
