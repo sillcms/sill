@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -39,7 +40,8 @@ func importRequest(t *testing.T, field, file string) *http.Request {
 
 func sendRequest(t *testing.T, app *fiber.App, req *http.Request) (*http.Response, []byte) {
 	t.Helper()
-	resp, err := app.Test(req)
+	// A zip near the size limit takes over a second on a busy machine.
+	resp, err := app.Test(req, fiber.TestConfig{Timeout: 30 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
