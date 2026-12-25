@@ -402,6 +402,9 @@ func TestTwoStepReminderGoesOutOnceADay(t *testing.T) {
 		t.Fatal(err)
 	}
 	remind("an editor's reminder", missing, editorToken, http.StatusForbidden, 0)
+	limited := scopedToken(t, pool, testdb.User(t, pool, "administrator"), auth.CapUsersManage)
+	remind("a limited token's reminder", missing, limited, http.StatusForbidden, 0)
+	remind("a limited token's reminder to someone with a passkey", has, limited, http.StatusForbidden, 0)
 	remind("the first reminder", missing, adminToken, http.StatusAccepted, 1)
 	remind("a second one on the same day", missing, adminToken, http.StatusTooManyRequests, 1)
 	remind("one to someone else", other, adminToken, http.StatusAccepted, 2)

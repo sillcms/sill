@@ -287,8 +287,9 @@ func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, userID uuid.UU
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
 		return "", "", nil, err
 	}
+	// The role may have changed after this transaction, and so now(), began.
 	var totpEnabled, due bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled), d.at, COALESCE(d.at <= now(), false)
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled), d.at, COALESCE(d.at <= clock_timestamp(), false)
 		FROM users u LEFT JOIN two_factor_policy tp ON tp.id
 		CROSS JOIN LATERAL (SELECT `+twoFactorDeadline+` AS at) d
 		WHERE u.id = $1`, userID).Scan(&totpEnabled, &by, &due)

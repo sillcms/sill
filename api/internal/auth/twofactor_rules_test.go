@@ -310,6 +310,25 @@ func TestSignInSeesARoleChangeItWaitedFor(t *testing.T) {
 	}
 }
 
+// The role changes after the sign-in's transaction began, so role_since is later
+// than its now().
+func TestSignInSeesARoleChangeThatBeganAfterIt(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	u := userWithTestPassword(t, pool, store, "later@example.test", RoleAuthor)
+	requireTwoStep(t, pool, store, RoleAdministrator, 0, 0)
+	var res LoginResult
+	testdb.LocksInOrder(t, pool, func() (err error) {
+		res, err = store.Login(t.Context(), u.Email, keepTestPassword, LoginMetadata{})
+		return err
+	}, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, u.ID,
+		`UPDATE users SET role = 'administrator', role_since = clock_timestamp() WHERE id = $1`, u.ID)
+	if res.SecondFactor != SecondFactorEnrollment {
+		t.Errorf("the sign-in of a new administrator asks for %q, want %q", res.SecondFactor, SecondFactorEnrollment)
+	}
+}
+
 // A server without the key for authenticator secrets asks nobody for a second
 // step, so a rule left in its database must not shorten or end a session.
 func TestTwoStepRuleOfAServerWithTwoStepSignInOff(t *testing.T) {

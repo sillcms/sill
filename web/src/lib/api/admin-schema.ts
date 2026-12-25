@@ -3281,7 +3281,7 @@ export interface paths {
         put?: never;
         /**
          * Email the user a reminder to set up two-step verification
-         * @description The email holds the user's deadline when their role has one and a link to their account security page. One user gets at most one reminder in 24 hours: a second one answers 429 with Retry-After and sends nothing. 404 when two-step verification is off on the server.
+         * @description The email holds the user's deadline when their role has one and a link to their account security page. One user gets at most one reminder in 24 hours: a second one answers 429 with Retry-After and sends nothing. 404 when two-step verification is off on the server. A scoped or OAuth token gets 403.
          */
         post: operations["sendUserTwoFactorReminder"];
         delete?: never;

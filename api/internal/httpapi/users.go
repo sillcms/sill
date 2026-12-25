@@ -147,6 +147,10 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		return c.SendStatus(fiber.StatusAccepted)
 	})
 	adm.Post("/users/:id/two-factor-reminder", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+		// The answer says whether the user has a second step (see hideSecondStep).
+		if u, _ := auth.UserFromContext(c); u.Scopes != nil {
+			return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot send two-step reminders")
+		}
 		if !d.TwoFactorEnabled {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
