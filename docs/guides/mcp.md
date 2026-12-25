@@ -77,7 +77,11 @@ The server offers four tasks as MCP prompts. You pick one in your assistant, and
 | `refresh_entry` | `entry_id` | Finds what is out of date in an old post, asks you about what only you can know, and saves the new version as a draft | `entries:read`, `entries:edit_own` |
 | `edit_prose` | `entry_id` | Proposes edits that make the text sound less generated and keep its facts, its links and the author's voice. It saves the edits you choose | `entries:read`, `entries:edit_own` |
 
-A prompt never tells the assistant to publish. Changes to a published entry go to its working draft, changes to a draft stay in the draft, and you review and publish them in the admin. The assistant still has every tool your token allows, so for an agent that must not publish, use a token without `entries:publish_own` and `entries:publish_any`.
+A prompt never tells the assistant to publish. Changes to a published entry go to its working draft, changes to a draft stay in the draft, and you review and publish them in the admin.
+
+Right before a save the assistant reads the entry again. If somebody has changed a passage or field you agreed to change, it shows you the text as it is now and asks again.
+
+The prompts tell the assistant to use only the tools their steps name, not to open addresses it finds in an entry and not to send an entry's text to another service. The assistant can still call every tool its token allows, so create a token with only the [scopes](../reference/api.md#users-roles-and-tokens) these tasks need, `entries:read` and `entries:edit_own`, and add `entries:edit_any` for work on other people's entries. Such a token can't publish, unpublish or delete an entry. It can still replace the terms of a published entry, and the term pages then change at once unless the site requires approval.
 
 The list shows only the prompts whose tools your token may use. A token with `access: "read"` gets `find_internal_links` alone, because the other three save. Asking for another prompt by name answers `forbidden`. As with the tools, you work on your own entries unless you have `entries:edit_any`.
 
