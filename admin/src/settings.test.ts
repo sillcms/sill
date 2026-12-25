@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { createFormControl, type UseFormSetError } from 'react-hook-form';
 import { ApiError } from './api';
 import { applyServerErrors } from './form-errors';
-import { SettingsFormSchema, type SettingsFormValues, type SiteSettings, settingsFormValues, settingsChanged, settingsInput, settingsSavedMessage, settingsServerFields } from './settings';
+import { cacheKinds, lifetimeHelp, SettingsFormSchema, type SettingsFormValues, type SiteSettings, settingsFormValues, settingsChanged, settingsInput, settingsSavedMessage, settingsServerFields } from './settings';
 
 function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
   return {
@@ -18,6 +18,8 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
     scheduled_publishing: true,
     require_approval: false,
     writing_brief: '',
+    cache_lifetime_seconds: {},
+    cache_lifetime_default_seconds: {},
     render_mode: null,
     effective_render_mode: 'live',
     language_fallback: { post: 'hide', page: 'hide' },
@@ -93,6 +95,7 @@ describe('settingsInput', () => {
         scheduled_publishing: false,
         require_approval: true,
         writing_brief: 'Say we.\nNo jargon.',
+        cache_lifetime_seconds: { entries: 7200, feeds: 0 },
         maintenance_mode: true,
         render_mode: 'live',
         language_fallback: { post: 'default', page: 'hide' },
@@ -115,6 +118,9 @@ describe('settingsInput', () => {
       scheduled_publishing: false,
       require_approval: true,
       writing_brief: 'Say we.\nNo jargon.',
+      cache_lifetime_seconds: {
+        home: null, entries: 7200, archives: null, search: null, feeds: 0, sitemaps: null, public_api: null, robots: null, redirects: null,
+      },
       render_mode: 'live',
       language_fallback: { post: 'default', page: 'hide' },
       languages: { en: { site_name: 'Example', tagline: 'Tag', description: 'Desc', home_entry_id: null } },
@@ -169,4 +175,27 @@ test('the writing brief takes 2,000 characters, counted as the server counts the
   const form = settingsFormValues(settings(), []);
   expect(SettingsFormSchema.safeParse({ ...form, writing_brief: `${'🍞'.repeat(2000)}\n` }).success).toBe(true);
   expect(SettingsFormSchema.safeParse({ ...form, writing_brief: 'a'.repeat(2001) }).success).toBe(false);
+});
+
+test('a cache lifetime takes 0 to 86400 whole seconds, or nothing for the default', () => {
+  const form = settingsFormValues(settings(), []);
+  const accepts = (entries: string) =>
+    SettingsFormSchema.safeParse({ ...form, cache_lifetime_seconds: { ...form.cache_lifetime_seconds, entries } }).success;
+  for (const typed of ['', ' ', '0', '90', ' 86400 ']) expect(accepts(typed)).toBe(true);
+  for (const typed of ['86401', '-1', '1.5', '1e3', 'one hour']) expect(accepts(typed)).toBe(false);
+  const spaced = { ...form, cache_lifetime_seconds: { ...form.cache_lifetime_seconds, entries: ' 60 ', feeds: ' ' } };
+  expect(settingsInput(spaced, undefined).cache_lifetime_seconds).toMatchObject({ entries: 60, feeds: null });
+});
+
+test('the help under a cache lifetime says the seconds in words', () => {
+  expect(lifetimeHelp('Feeds.', '', 300)).toBe('Feeds. Default: 5 minutes.');
+  expect(lifetimeHelp('Feeds.', '3600', 300)).toBe('Feeds. Now 1 hour. Default: 5 minutes.');
+  expect(lifetimeHelp('Feeds.', '90', 300)).toBe('Feeds. Now 90 seconds. Default: 5 minutes.');
+  expect(lifetimeHelp('Feeds.', '0', 300)).toBe('Feeds. Rendered for every request. Default: 5 minutes.');
+  expect(lifetimeHelp('Feeds.', 'soon', 300)).toBe('Feeds. Default: 5 minutes.');
+});
+
+test('a server error for a cache lifetime lands on its field', () => {
+  const fields = settingsServerFields([]);
+  for (const { kind } of cacheKinds) expect(fields).toContain(`cache_lifetime_seconds.${kind}`);
 });

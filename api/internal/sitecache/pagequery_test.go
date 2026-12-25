@@ -264,7 +264,7 @@ func TestCDNPurgedByAddressRevalidatesAPageWithAQuery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		shared := cacheControlValue(defaultCacheTTL, pageStaleIfError)
+		shared := unpurgedControl(pageStaleIfError)
 		withQuery := shared
 		if byURL {
 			withQuery = "public, max-age=0, must-revalidate"

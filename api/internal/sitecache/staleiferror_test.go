@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"gocms/api/internal/cachelifetime"
 )
 
 func TestCacheControlStaleIfErrorPerKind(t *testing.T) {
@@ -79,7 +81,7 @@ func TestCacheControlStaleIfErrorPerKind(t *testing.T) {
 		for _, phase := range []string{"miss", "hit", "stale"} {
 			if phase == "stale" {
 				down.Store(true)
-				now.Store(base.Add(2 * defaultCacheTTL).UnixNano())
+				now.Store(base.Add(2 * cachelifetime.Max).UnixNano())
 			}
 			status, header, body := request(t, app, http.MethodGet, test.path, headers)
 			if status != http.StatusOK {

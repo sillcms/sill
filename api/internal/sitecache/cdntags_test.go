@@ -98,7 +98,7 @@ func TestEveryCDNCacheableResponseCarriesPurgeTags(t *testing.T) {
 		{"/api/public/v1/entries?lang=en", "public-api"},
 		{"/media/2026/12/" + id + ".png", "media:" + id},
 		{"/robots.txt", "site"},
-		{"/old/", "redirects"},
+		{"/old/", "redirects,site"},
 		{"/about/?page=2", "entry:1,site," + deploy.PathTag("/about") + "," + deploy.PathTag("/about.md")},
 	}
 	for _, tc := range cases {

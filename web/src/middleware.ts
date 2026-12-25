@@ -2,6 +2,9 @@ import { defineMiddleware } from "astro:middleware";
 import { contentSignal, entryAIPolicy } from "./lib/aipolicy";
 import { siteAIPolicy, withRequestSettings } from "./lib/cms";
 import { withEditScope } from "./lib/editable";
+import { rendererBuild, rendererBuildHeader } from "./lib/renderer-build";
+
+const build = rendererBuild();
 
 export const onRequest = defineMiddleware((context, next) => withEditScope(() => withSiteHeaders(context.locals, next, context.request.signal)));
 
@@ -11,6 +14,7 @@ export function withSiteHeaders(locals: App.Locals, next: () => Promise<Response
     const response = await next();
     const contentType = response.headers.get("content-type") ?? "";
     const headers = new Headers(response.headers);
+    headers.set(rendererBuildHeader, build);
 
     if (contentType.includes("text/html") || contentType.includes("text/markdown")) {
       const resolved = await siteAIPolicy();

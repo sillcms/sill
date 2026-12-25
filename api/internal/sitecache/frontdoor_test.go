@@ -19,6 +19,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"gocms/api/internal/cachelifetime"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 )
@@ -158,7 +159,7 @@ func TestCacheHitMissETagAndConditional(t *testing.T) {
 	if got := header.Get("X-Cache-Tags"); got != "" {
 		t.Fatalf("X-Cache-Tags leaked to visitor: %q", got)
 	}
-	if got, want := header.Get("Cache-Control"), cacheControlValue(defaultCacheTTL, entryStaleIfError); got != want {
+	if got, want := header.Get("Cache-Control"), unpurgedControl(entryStaleIfError); got != want {
 		t.Fatalf("Cache-Control = %q, want %q", got, want)
 	}
 	etag := header.Get("ETag")
@@ -190,11 +191,11 @@ func TestConfiguredCacheTTLControlsFreshnessAndHeader(t *testing.T) {
 	base := time.Now()
 	now := base
 	app, err := NewApp(Config{
-		Origin:   server.URL,
-		Cache:    NewMemoryStore(1 << 20),
-		Timeout:  time.Second,
-		CacheTTL: 2 * time.Second,
-		Now:      func() time.Time { return now },
+		Origin:  server.URL,
+		Cache:   NewMemoryStore(1 << 20),
+		Timeout: time.Second,
+		PageTTL: 2 * time.Second,
+		Now:     func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
@@ -331,7 +332,7 @@ func TestStaleIfOriginError(t *testing.T) {
 	if status != http.StatusOK || string(body) != "cached good copy" {
 		t.Fatalf("first response = %d %q", status, body)
 	}
-	now = base.Add(2 * defaultCacheTTL)
+	now = base.Add(2 * cachelifetime.Max)
 	fail.Store(true)
 	status, _, body = request(t, app, http.MethodGet, "/stable/", nil)
 	if status != http.StatusOK || string(body) != "cached good copy" {
@@ -384,7 +385,7 @@ func TestOriginNotFoundDeletesCachedPage(t *testing.T) {
 	}
 
 	request(t, app, http.MethodGet, "/gone-soon/", nil)
-	now = base.Add(2 * defaultCacheTTL)
+	now = base.Add(2 * cachelifetime.Max)
 	if status, _, _ := request(t, app, http.MethodGet, "/gone-soon/", nil); status != http.StatusNotFound {
 		t.Fatalf("expired page with origin 404 = %d, want 404", status)
 	}
@@ -547,7 +548,7 @@ func TestNonHTMLAssetsProxyWithoutCaching(t *testing.T) {
 	if string(first) == string(second) || renders.Load() != 2 {
 		t.Fatalf("asset responses %q then %q renders %d; asset was cached", first, second, renders.Load())
 	}
-	if got := header.Get("Cache-Control"); got == cacheControlValue(defaultCacheTTL, pageStaleIfError) {
+	if got := header.Get("Cache-Control"); got == unpurgedControl(pageStaleIfError) {
 		t.Fatalf("asset got page-cache Cache-Control %q", got)
 	}
 }

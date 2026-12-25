@@ -619,8 +619,9 @@ function CDNCard() {
           </Switch>
           {!data.cdn.enabled && (
             <p className="pg-note">
-              Pages that change while purging is off stay cached at the CDN until they expire. Clear the cache after
-              turning it back on. Deleted or replaced images are still purged.
+              While purging is off, the CDN is told to keep a page for 1 minute only, or for PAGE_CACHE_TTL when that is
+              longer. A copy it already had stays until it expires. Clear the cache after turning purging
+              back on. Deleted or replaced images are still purged.
             </p>
           )}
         </>

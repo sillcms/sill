@@ -3,6 +3,7 @@ import node from "@astrojs/node";
 import { fileURLToPath } from "node:url";
 import { buildReport } from "./src/lib/build-report.ts";
 import { pruneBuildFallbacks } from "./src/lib/redirect-fallbacks.ts";
+import { sourceHash } from "./src/lib/renderer-build.ts";
 import { searchIndex } from "./src/lib/search-index.ts";
 
 const output = process.env.OUTPUT === "static" ? "static" : "server";
@@ -82,6 +83,7 @@ export default defineConfig({
       __CMS_MEDIA_ORIGIN__: JSON.stringify(mediaURL.origin),
       __CMS_MEDIA_PUBLIC_ORIGIN__: JSON.stringify(mediaPublicURL ? mediaPublicURL.origin : ""),
       __CMS_MEDIA_PUBLIC_BASE__: JSON.stringify(mediaPublicBase),
+      __SILL_BUILD__: JSON.stringify(sourceHash(fileURLToPath(new URL(".", import.meta.url)), [siteURL.href, mediaURL.origin, mediaPublicBase])),
     },
   },
   image: {

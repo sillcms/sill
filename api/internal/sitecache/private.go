@@ -134,5 +134,9 @@ func (d *frontDoor) store(c fiber.Ctx, key string, entry Entry) {
 	if privateRequest(c) {
 		return
 	}
+	if entry.ExpiresAt.IsZero() {
+		own, _ := d.lifetimes(c, d.responseKind(c, key, entry))
+		entry.ExpiresAt = entry.StoredAt.Add(own.Fresh)
+	}
 	_ = d.cache.Set(requestContext(c), key, entry)
 }

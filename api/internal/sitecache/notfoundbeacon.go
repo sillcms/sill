@@ -84,7 +84,7 @@ func (d *frontDoor) beaconPathMissing(c fiber.Ctx, path string) bool {
 		_, err := d.static.resolve(path)
 		return errors.Is(err, os.ErrNotExist)
 	}
-	if entry, ok, err := d.cache.Get(ctx, path); err == nil && ok && fresh(entry, d.now()) {
+	if entry, ok, err := d.cache.Get(ctx, path); err == nil && ok && d.fresh(entry) {
 		return entry.Status == http.StatusNotFound
 	}
 	// fetchPath forwards the request's query string; the check is for the bare

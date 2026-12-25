@@ -112,6 +112,8 @@ test('the AI usage rows name the site value next to Follow the site', () => {
     scheduled_publishing: true,
     require_approval: false,
     writing_brief: '',
+    cache_lifetime_seconds: {},
+    cache_lifetime_default_seconds: {},
     render_mode: null,
     effective_render_mode: 'live',
     language_fallback: { post: 'hide', page: 'hide' },

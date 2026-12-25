@@ -26,6 +26,9 @@ type Entry struct {
 	// Generation is the store's purge generation when the render started; a
 	// tag purged after it makes the entry stale on arrival.
 	Generation uint64
+	// Build is the renderer build the page came from, which alone serves the
+	// scripts and styles it links to; empty for an image and an API answer.
+	Build string
 }
 
 func (e Entry) clone() Entry {
