@@ -2,11 +2,12 @@
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import './test-dom';
 import { afterEach, expect, test } from 'bun:test';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
+import { createQueryClient } from './query-client';
 import { routeTree } from './routeTree.gen';
 import { Toasts } from './Toasts';
 import type { DeliveryDetail, Webhook } from './webhooks';
@@ -51,6 +52,8 @@ function fakeApi(answers: Record<string, unknown>) {
     const method = init?.method ?? 'GET';
     calls.push({ method, path, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined });
     const key = `${method} ${path}`;
+    const answer = answers[key];
+    if (answer instanceof Response) return answer.clone();
     return key in answers ? Response.json({ data: answers[key] }) : Response.json({ detail: 'not found' }, { status: 404 });
   };
   globalThis.fetch = Object.assign(fetch, { preconnect: realFetch.preconnect });
@@ -58,7 +61,7 @@ function fakeApi(answers: Record<string, unknown>) {
 }
 
 async function mount(role: Profile['role'], search = '', without?: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = createQueryClient();
   const session = profile(role);
   client.setQueryData(sessionQuery.queryKey, { ...session, capabilities: session.capabilities.filter((capability) => capability !== without) });
   const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [`/integrations/webhooks${search}`] }), context: { queryClient: client }, origin: 'http://localhost' });
@@ -167,6 +170,31 @@ test('a test event that was dropped ends the wait for its result', async () => {
     expect(text()).toContain('Not sent');
   } finally {
     await page.unmount();
+  }
+});
+
+test('a refused test or resend says why, and any other failure does not quote the server', async () => {
+  const waiting = 'as many as may wait are already waiting';
+  for (const [status, reason] of [[409, `: ${waiting}.`], [500, '.']] as const) {
+    const refused = Response.json({ detail: waiting }, { status });
+    fakeApi({
+      'GET /webhooks': [hook], 'GET /webhooks/deliveries': [delivery], 'GET /webhooks/deliveries/7': delivery,
+      [`POST /webhooks/${hook.id}/test`]: refused, 'POST /webhooks/deliveries/7/retry': refused,
+    });
+    const toasts = () => [...document.querySelectorAll('.ui-toast-text')].map((message) => message.textContent);
+    for (const [search, steps, message] of [
+      ['', ['Actions for Search index', 'Send a test event…', 'Send test event'], 'Could not send a test event'],
+      ['?view=deliveries&delivery=7', ['Send again'], 'Could not send this delivery again'],
+    ] as const) {
+      const page = await mount('administrator', search);
+      try {
+        for (const step of steps) await press(step);
+        await until(() => toasts().includes(message + reason), `“${message}${reason}”`);
+      } finally {
+        await page.unmount();
+        document.body.innerHTML = '';
+      }
+    }
   }
 });
 

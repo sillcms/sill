@@ -29,7 +29,8 @@ payload in the log, for two actions that send a stored payload to the address th
 
 - Send a delivery again.
 - Change the address of an endpoint while deliveries are queued or waiting for it. Without the two
-  scopes the API answers `403` and changes nothing.
+  scopes the API answers `403` and changes nothing. Test events don't count: they say nothing about an
+  entry.
 
 With `webhooks:manage` alone, a token can still add and delete endpoints, change everything else about
 them, turn them off and on, and change the address when nothing is queued or waiting.
@@ -66,9 +67,9 @@ drops what was queued for it.
 ## Turn an endpoint off and on
 
 While an endpoint is off, its events wait. When you turn it on, choose whether to send the waiting
-events, oldest first, or to drop them. Dropping also stops the retries of earlier events. Dropped
-events stay in the log as **Not sent**. The limits of the delivery log apply to waiting events too: one
-that the log deletes is not sent.
+events, oldest first, or to drop them. Dropping also stops the retries of earlier events, but not test
+events. Dropped events stay in the log as **Not sent**. The limits of the delivery log apply to waiting
+events too: one that the log deletes is not sent.
 
 Sill turns an endpoint off by itself after 10 failed attempts in a row that span at least an hour.
 The Webhooks page then shows **Off after failures**, and Integrations shows how many endpoints are
@@ -104,6 +105,10 @@ Change the secret of each endpoint; the new one then signs at once, without the 
 and shows the answer. The body has only `event` and `timestamp`. A test is tried once and also goes to
 an endpoint that is off.
 
+At most 5 test events can wait for one endpoint. While 5 wait, the API answers `409` to another one and
+the admin shows the reason. A test without a result, for example because the server stopped during the
+attempt, ends as **Failed** within about 8 minutes and is not sent any more.
+
 ## The delivery log
 
 The **Deliveries** tab (`GET /api/v1/admin/webhooks/deliveries`) lists each event per endpoint, newest
@@ -120,11 +125,16 @@ first, with its result, status code, duration and number of tries. Filter it by 
 Open a delivery to see the payload and the start of the receiver's answer. Sill keeps the first 4 KB
 of the answer, with the signing secret replaced by `[secret]` when the receiver repeats it.
 **Send again** sends a finished delivery once more with the same `X-CMS-Delivery` and body. The
-endpoint must be on.
+endpoint must be on. When the delivery was dropped before a planned retry, sending it again replaces
+that retry. The API answers `409`, and the admin shows the reason, in two more cases:
 
-An hourly job deletes deliveries older than 30 days and, for each endpoint, all but the newest 5,000.
-Deliveries that are still queued stay, whatever their number, until they are 30 days old. A delivery
-that is deleted from the log is not sent any more.
+- An attempt of the same delivery is running. Try again when it is over.
+- 20 deliveries that were sent again still wait for the endpoint, retries included. A test event that
+  you send again counts toward the limit of 5 test events instead.
+
+A job that runs every five minutes deletes deliveries older than 30 days and, for each endpoint, all
+but the newest 5,000. Deliveries that are still queued stay, whatever their number, until they are 30
+days old. A delivery that is deleted from the log is not sent any more.
 
 ## The request
 
@@ -179,6 +189,8 @@ When `CMS_SIGNING_KEY` is set, deliveries also carry a Web Bot Auth signature (`
 - Deliveries are River jobs on the `webhooks` queue, queued in the same transaction as the content
   change. A write that rolls back sends nothing, and a committed change is delivered even if the
   server restarts first.
+- Test events and deliveries that were sent again have a queue of their own, `webhooks_manual`, with 2
+  workers. A slow receiver of those doesn't delay the events of other endpoints.
 - Any response other than 2xx, a timeout or a connection error is retried with River's backoff
   (attempt⁴ seconds plus jitter), up to 10 attempts over about five hours.
 - An attempt that starts while the endpoint is off is held back as **Waiting** and does not count.

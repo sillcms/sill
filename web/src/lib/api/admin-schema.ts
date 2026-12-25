@@ -3148,7 +3148,7 @@ export interface paths {
         get?: never;
         /**
          * Replace a webhook endpoint's settings
-         * @description Deliveries that are already queued or waiting go to the new address, so while there are any, a new address needs entries:read and entries:edit_any besides webhooks:manage. 403 without them, and nothing changes. The secret changes only through rotate-secret.
+         * @description Deliveries that are already queued or waiting go to the new address, so while there are any besides test events, a new address needs entries:read and entries:edit_any besides webhooks:manage. 403 without them, and nothing changes. The secret changes only through rotate-secret.
          */
         put: operations["updateWebhook"];
         post?: never;
@@ -3253,7 +3253,7 @@ export interface paths {
         put?: never;
         /**
          * Send a test event to a webhook endpoint
-         * @description Queues one webhook.test delivery, also when the endpoint is off, and answers before it is sent: read the delivery for the result. It is not retried and does not count as a failure of the endpoint.
+         * @description Queues one webhook.test delivery, also when the endpoint is off, and answers before it is sent: read the delivery for the result. It is not retried and does not count as a failure of the endpoint. A test without a result after a few minutes ends as failed. 409 while 5 test events are waiting for the endpoint.
          */
         post: operations["testWebhook"];
         delete?: never;
@@ -3313,7 +3313,7 @@ export interface paths {
         put?: never;
         /**
          * Send a finished webhook delivery again
-         * @description Same payload and X-CMS-Delivery, to the address the endpoint has now. Needs entries:read and entries:edit_any besides webhooks:manage. 409 while the delivery is still queued or waiting, or its endpoint is off.
+         * @description Same payload and X-CMS-Delivery, to the address the endpoint has now. Needs entries:read and entries:edit_any besides webhooks:manage. 409 while the delivery is still queued, waiting or being sent, while its endpoint is off, or while 20 deliveries that were sent again are waiting for the endpoint. A webhook.test delivery counts toward the limit of 5 test events instead.
          */
         post: operations["retryWebhookDelivery"];
         delete?: never;
@@ -14364,6 +14364,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
         };
     };
