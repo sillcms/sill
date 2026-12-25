@@ -158,8 +158,10 @@ func readMarkdownWithin(source []byte, firstLine int, work *int64) (mdBody, erro
 	if problem != "" {
 		return mdBody{}, r.refuse(at, problem)
 	}
-	*work -= spent
 	r.blocks(mdParser.Parse(text.NewReader(source)).FirstChild(), "normal", 0)
+	if r.err == nil {
+		*work -= spent
+	}
 	return r.body, r.err
 }
 
