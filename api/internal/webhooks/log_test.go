@@ -482,6 +482,31 @@ func TestSwitchingOnCanDropTheWaitingEvents(t *testing.T) {
 	}
 }
 
+func TestDroppingTheWaitingEventsKeepsAQueuedTest(t *testing.T) {
+	pool := testdb.Open(t)
+	store := testStore(t, pool, true)
+	recv := newReceiver(t, http.StatusOK)
+	e := createEndpoint(t, store, recv.srv.URL, content.EventPublished)
+	if _, err := store.Disable(t.Context(), e.ID); err != nil {
+		t.Fatal(err)
+	}
+	event(t, pool, content.EventPublished, content.Entry{Slug: "hello", Lang: "en"})
+	queued, err := store.Test(t.Context(), e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Enable(t.Context(), e.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	work(t, testWorker(t, pool, recv), takeJobs(t, pool))
+	if h, _ := recv.lastRequest(); recv.hits.Load() != 1 || h.Get("X-CMS-Delivery") != fmt.Sprint(queued.ID) {
+		t.Errorf("receiver got %d requests, the last for delivery %q; want only the test, %d", recv.hits.Load(), h.Get("X-CMS-Delivery"), queued.ID)
+	}
+	if got, err := store.Delivery(t.Context(), queued.ID); err != nil || got.Status != StatusDelivered {
+		t.Errorf("logged test = %+v, %v; want delivered", got, err)
+	}
+}
+
 func TestADroppedEventIsNotSentOnceTheLogForgetsIt(t *testing.T) {
 	pool := testdb.Open(t)
 	store := testStore(t, pool, true)

@@ -252,7 +252,7 @@ func (s *Store) Disable(ctx context.Context, id uuid.UUID) (Endpoint, error) {
 
 // Enable switches an endpoint back on. sendWaiting queues the events that
 // waited, oldest first; otherwise they are dropped, with those still queued from
-// before. An endpoint that is on already is left as it is.
+// before, except test events. An endpoint that is on already is left as it is.
 func (s *Store) Enable(ctx context.Context, id uuid.UUID, sendWaiting bool) (Endpoint, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Endpoint, error) {
 		// A worker that holds a delivery back has a share lock on this row, so
@@ -267,7 +267,7 @@ func (s *Store) Enable(ctx context.Context, id uuid.UUID, sendWaiting bool) (End
 		}
 		if !sendWaiting {
 			if _, err := tx.Exec(ctx, `UPDATE webhook_deliveries SET status = 'dropped'
-				WHERE endpoint_id = $1 AND status IN ('waiting', 'pending')`, id); err != nil {
+				WHERE endpoint_id = $1 AND status IN ('waiting', 'pending') AND event <> $2`, id, EventTest); err != nil {
 				return Endpoint{}, err
 			}
 			return get(ctx, tx, id)

@@ -47,14 +47,13 @@ export function EndpointsPanel({ page, manage, creating, onCreating, onPage, onL
   });
   const enable = useMutation({
     mutationFn: ({ hook, send }: { hook: Webhook; send: boolean }) => enableWebhook(hook.id, send),
-    onSuccess: (_, { hook, send }) => {
+    onSuccess: () => {
       close();
-      showToast(hook.waiting > 0 && send ? `Endpoint turned on. ${eventCount(hook.waiting)} on the way.` : 'Endpoint turned on.');
+      showToast('Endpoint turned on.');
     },
     onSettled: changed,
     meta: { errorMessage: 'Could not turn this endpoint on.' },
   });
-  const turnOn = (hook: Webhook) => (hook.waiting > 0 ? setOpen({ kind: 'enable', hook }) : enable.mutate({ hook, send: true }));
   const rows = list.data?.slice(0, WEBHOOK_PAGE_SIZE);
   return (
     <div className="pg-stack wh-panel">
@@ -91,7 +90,7 @@ export function EndpointsPanel({ page, manage, creating, onCreating, onPage, onL
                 <td><EndpointState hook={hook} /></td>
                 <td className="pg-act">
                   <div className="wh-actions">
-                    {manage && !hook.enabled && <Button size="sm" disabled={enable.isPending} onClick={() => turnOn(hook)}>Turn on{hook.waiting > 0 && '…'}</Button>}
+                    {manage && !hook.enabled && <Button size="sm" onClick={() => setOpen({ kind: 'enable', hook })}>Turn on…</Button>}
                     <Menu label={`Actions for ${webhookName(hook)}`} trigger={<IconButton label={`Actions for ${webhookName(hook)}`}><Ellipsis size={16} className="ui-icon" aria-hidden /></IconButton>}>
                       <MenuItem onClick={() => onLog(hook.id)}>View deliveries</MenuItem>
                       {manage && (
@@ -128,12 +127,12 @@ export function EndpointsPanel({ page, manage, creating, onCreating, onPage, onL
           onOpenChange={(next) => !next && !enable.isPending && close()}
           role="alertdialog"
           title="Turn this endpoint on?"
-          description={`${eventCount(open.hook.waiting)} waited while it was off. Send them now, or start with the next event.`}
+          description="Send the events that waited while it was off and any retries still due, or drop them all and start with the next event."
           footer={
             <>
               <Button disabled={enable.isPending} onClick={close}>Cancel</Button>
               <Button disabled={enable.isPending} onClick={() => enable.mutate({ hook: open.hook, send: false })}>Turn on without them</Button>
-              <Button variant="primary" disabled={enable.isPending} onClick={() => enable.mutate({ hook: open.hook, send: true })}>Send {eventCount(open.hook.waiting)}</Button>
+              <Button variant="primary" disabled={enable.isPending} onClick={() => enable.mutate({ hook: open.hook, send: true })}>Turn on and send them</Button>
             </>
           }
         />
@@ -331,7 +330,7 @@ function TestDialog({ hook, onClose }: { hook: Webhook; onClose: () => void }) {
     meta: { errorMessage: 'Could not send a test event.' },
   });
   const result = useQuery({ ...deliveryQuery(send.data?.id ?? 0), enabled: send.data !== undefined });
-  const busy = send.isPending || (send.data !== undefined && !result.isError && result.data?.status !== 'delivered' && result.data?.status !== 'failed');
+  const busy = send.isPending || (send.data !== undefined && !result.isError && (result.data?.status ?? 'pending') === 'pending');
   return (
     <Dialog
       open

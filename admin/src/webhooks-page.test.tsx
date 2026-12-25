@@ -8,6 +8,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
 import { routeTree } from './routeTree.gen';
+import { Toasts } from './Toasts';
 import type { DeliveryDetail, Webhook } from './webhooks';
 
 // The real route tree mounts the shell, which opens the admin event stream; this one never connects.
@@ -65,7 +66,7 @@ async function mount(role: Profile['role'], search = '', without?: string) {
   const host = document.createElement('div');
   document.body.append(host);
   const mounted = createRoot(host);
-  await act(async () => mounted.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>));
+  await act(async () => mounted.render(<QueryClientProvider client={client}><RouterProvider router={router} /><Toasts /></QueryClientProvider>));
   return { unmount: () => act(async () => mounted.unmount()) };
 }
 
@@ -130,14 +131,40 @@ test('a new endpoint shows the secret the server made, until Done', async () => 
   }
 });
 
-test('turning on an endpoint with waiting events asks whether to send them', async () => {
-  const api = fakeApi({ 'GET /webhooks': [{ ...hook, enabled: false, disabled_reason: 'manual', waiting: 2 }], [`POST /webhooks/${hook.id}/enable`]: hook });
+test('turning on an endpoint always asks about the waiting events, and names no number', async () => {
+  for (const [waiting, choice, send] of [[0, 'Turn on without them', false], [2, 'Turn on and send them', true]] as const) {
+    const api = fakeApi({ 'GET /webhooks': [{ ...hook, enabled: false, disabled_reason: 'manual', waiting }], [`POST /webhooks/${hook.id}/enable`]: hook });
+    const page = await mount('administrator');
+    try {
+      await press('Turn on…');
+      expect(api.writes()).toEqual([]);
+      const dialog = () => document.querySelector('[role="alertdialog"]');
+      await until(() => dialog() !== null, 'the question');
+      expect(dialog()?.textContent).not.toMatch(/\d/);
+      await press(choice);
+      await until(() => dialog() === null, 'the dialog to close');
+      expect(api.writes()).toEqual([{ method: 'POST', path: `/webhooks/${hook.id}/enable`, body: { send_waiting: send } }]);
+      await until(() => text().includes('Endpoint turned on.'), 'the message');
+      expect([...document.querySelectorAll('.ui-toast-text')].map((message) => message.textContent)).toEqual(['Endpoint turned on.']);
+    } finally {
+      await page.unmount();
+      document.body.innerHTML = '';
+    }
+  }
+});
+
+test('a test event that was dropped ends the wait for its result', async () => {
+  fakeApi({
+    'GET /webhooks': [hook], [`POST /webhooks/${hook.id}/test`]: { ...delivery, event: 'webhook.test', status: 'pending' },
+    'GET /webhooks/deliveries/7': { ...delivery, event: 'webhook.test', status: 'dropped' },
+  });
   const page = await mount('administrator');
   try {
-    await press('Turn on…');
-    await press('Turn on without them');
-    await until(() => api.writes().length === 1, 'the request');
-    expect(api.writes()[0]?.body).toEqual({ send_waiting: false });
+    await press('Actions for Search index');
+    await press('Send a test event…');
+    await press('Send test event');
+    await until(() => find('Send another') !== undefined, 'the result');
+    expect(text()).toContain('Not sent');
   } finally {
     await page.unmount();
   }
