@@ -388,7 +388,7 @@ When no configured key opens a user's authenticator secret, for example after `T
 | `GET /api/v1/admin/backups/:id/restore-preview` | administrator | Changes nothing. `can_restore`, the `problems` that block it (unfinished or expired backup, a different database schema, no `pg_dump`, another restore queued, another API server running), `impact` since the backup (`entries_created`, `entries_updated`, `entries_published`, `media_uploaded`), the last drill of this backup, the `steps` a restore takes and the `confirm_phrase` |
 | `POST /api/v1/admin/backups/:id/restore` | administrator | Needs a browser session: an API or OAuth token, or a session request that also sends an `Authorization` header, gets `403` and no restore starts. Queue a restore over the live site with `{"confirm": "<confirm_phrase>"}` (`422` when it differs, `409` when the preview shows problems or another restore is queued). Add `"force": true` to restore while other API servers are running; the job checks again before it starts and fails without it. The job turns on maintenance mode, stops writes (every non-GET API request answers `503` and the other job queues pause until the restore ends), signs everyone out, backs up the current site (`pre_restore`), restores the backup in one transaction, during which reads answer `503` too (see [What answers during a restore](#what-answers-during-a-restore)), signs everyone out again and sets maintenance mode back as it was. An account keeps the email address, password, two-step sign-in, passkeys and single sign-on links it had just before the restore, and the security policies, `require_approval` and the webhooks stay as they were. API tokens, connected apps, invitations and share links that ended after the backup was taken stay ended; accounts that were deactivated or deleted since are deactivated, and an account keeps the lower of its two roles. Only an active administrator from just before the restore can be an exception: one or two of them stay administrators when no administrator in the backup is sure to be able to sign in, for which only a password counts, together with an unused recovery code if the account uses two-step sign-in (see the [backup guide](../guides/backups.md)). If the server stops mid-restore, or the restore loses its database lock or a last step fails, writes stay stopped, and reads too if the server stopped while it was replacing the database, until a running server, which tries every minute, has lifted the write stop and put maintenance mode back. If the `pre_restore` backup had already started, no session is accepted in the meantime and everyone is signed out first; before that point, sessions that are still open stay valid. Backups, drills and restores run one at a time across all servers. Backup history and the job queue survive the restore; media files are not restored |
 | `GET /api/v1/admin/not-found` | editor | Not-found paths by hits, with `hits_30d`, latest `referrer`, `bot`, `ignored_at` and `seen_at`. Filters: `q` (path substring), `min_hits`, `from`/`to` (UTC dates, inclusive, on last seen), `new=true` (not yet marked seen), `ignored=true` (ignored paths instead of the rest), `bots=true` (include paths only crawlers requested); `limit` default 50, max 100, and `offset` |
-| `GET /api/v1/admin/not-found/export` | editor | The same filtered rows as CSV (`path,hits,hits_30d,first_seen,last_seen,referrer,bot,ignored_at,seen_at`), without paging |
+| `GET /api/v1/admin/not-found/export` | editor | The same filtered rows as CSV (`path,hits,hits_30d,first_seen,last_seen,referrer,bot,ignored_at,seen_at`), without paging. In `path` and `referrer`, an apostrophe goes before text that a spreadsheet would run as a formula |
 | `POST /api/v1/admin/not-found/:path/ignore` | editor | Ignore one logged path, escaped as a single segment (`/old/` is `%2Fold%2F`); `404` when it is not in the log |
 | `POST /api/v1/admin/not-found/ignore` | editor | Ignore `{"paths": [...]}` (1 to 100); returns `{"ignored": n}`, the number found in the log |
 | `POST /api/v1/admin/not-found/seen` | editor | Mark every logged path seen, so `not_found_new` drops to 0 |
@@ -740,6 +740,10 @@ the table already holds both, both stay listed, and an update of either answers 
 is deleted. An editor's redirect then wins over one marked `only_when_missing`, and otherwise the
 source with the escapes wins.
 
+A source that is [escaped twice](../guides/caching-and-publishing.md#one-address-per-page), such as
+`/%2561bout/`, is refused (`422`, field `source_path`), because the site answers `404` there before it
+looks at redirects.
+
 A redirect also reports `entry_id` when an entry's URL change created it, `created_by` and
 `created_by_name` for the user who added it (null when no user did, as for an entry move), and
 `hits_30d`, the times the front door served it in the last 30 days. Hits are counted in memory and
@@ -751,6 +755,14 @@ leaves the language root alone when the settings choose a published homepage for
 or when the language is switched off. An entry that moves from another language into one that is
 switched off leaves no redirect, because visitors can't open its new address. Redirects that led to
 the old address stay as they are, and work again once a page is published there.
+
+Moving an entry or a term leaves a redirect alone that someone else has at the old address, and adds none
+of its own. A move onto an address that has a redirect answers `422` (field `slug`) for a caller without
+`redirects:manage`; for one with it, the move removes that redirect. Both count a redirect in every
+spelling of its source, so one at `/%61bout/` holds `/about/`.
+
+A pattern keeps every address it covers. A move away from one adds no redirect there, and a move onto one
+answers `422` (field `slug`) for every caller: change the pattern first.
 
 A redirect that such a move left at a language root, or at the root's Markdown copy (`/index.md`,
 `/de.md`), is removed when the settings choose a homepage for that language and the homepage is
@@ -775,7 +787,8 @@ in a loop through it (`422`, field `target`): the check follows chains from ever
 target, so a pattern reaching an exact rule counts, and it includes the site's own redirects that add
 a trailing slash, so `/old/` to `/old` is a loop, and that remove
 [extra slashes](../guides/caching-and-publishing.md#one-address-per-page). A target counts in every
-spelling of its address, so `/old/` to `/old%09/` is a loop as well. Redirect writes run one at a time. Create and update
+spelling of its address, so `/old/` to `/old%09/` is a loop as well, and so is `/50%/a/` to
+`/50%/%61/`. Redirect writes run one at a time. Create and update
 also return a `check` beside `data`: the
 [test](#api) result for the source, or for a pattern a sample path with each parameter set to its
 name.

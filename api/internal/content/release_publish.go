@@ -131,6 +131,12 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 		return PublishConflictError{Blockers: blockers}
 	}
 
+	// An entry that moves locks the redirects, and a rename or merge of a term
+	// takes them after the term, so the terms the drafts add come first.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM terms WHERE id IN (SELECT term_id FROM entry_draft_terms WHERE entry_id = ANY($1))
+		ORDER BY id FOR KEY SHARE`, ids); err != nil {
+		return err
+	}
 	result := writeResult{change: deploy.Change{Kind: deploy.KindPublish, Summary: fmt.Sprintf("Published release '%s'", releaseName)}}
 	if u != nil {
 		result.change.ActorID = &u.ID

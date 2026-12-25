@@ -1217,7 +1217,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Not-found paths matching the list filters as CSV */
+        /**
+         * Not-found paths matching the list filters as CSV
+         * @description In path and referrer, an apostrophe goes before text that a spreadsheet would run as a formula.
+         */
         get: operations["exportNotFound"];
         put?: never;
         post?: never;

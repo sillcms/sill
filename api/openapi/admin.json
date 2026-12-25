@@ -4649,6 +4649,7 @@
       "get": {
         "operationId": "exportNotFound",
         "summary": "Not-found paths matching the list filters as CSV",
+        "description": "In path and referrer, an apostrophe goes before text that a spreadsheet would run as a formula.",
         "tags": [
           "redirects"
         ],
