@@ -10,6 +10,10 @@ ALTER TABLE two_factor_policy DROP CONSTRAINT IF EXISTS two_factor_policy_one_me
 ALTER TABLE two_factor_policy ADD CONSTRAINT two_factor_policy_one_method_check
     CHECK (app_off_since IS NULL OR passkey_off_since IS NULL);
 
+-- method_off_since is when a method that the user had stopped counting. It is set
+-- when that method is deleted, so that the days to set up another one stay.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS method_off_since timestamptz;
+
 -- One row per browser that skips the second step of one user. Whatever ends the
 -- trust deletes the row, except that a row past expires_at waits for the cleanup.
 CREATE TABLE IF NOT EXISTS trusted_browsers (
@@ -41,6 +45,7 @@ ALTER TABLE admin_sessions DROP CONSTRAINT IF EXISTS admin_sessions_method_check
 ALTER TABLE admin_sessions ADD CONSTRAINT admin_sessions_method_check
     CHECK (method IN ('', 'password', 'totp', 'recovery_code', 'passkey', 'oidc'));
 DROP TABLE IF EXISTS trusted_browsers;
+ALTER TABLE users DROP COLUMN IF EXISTS method_off_since;
 ALTER TABLE two_factor_policy DROP CONSTRAINT IF EXISTS two_factor_policy_one_method_check;
 ALTER TABLE two_factor_policy
     DROP COLUMN IF EXISTS allow_trusted_browsers,

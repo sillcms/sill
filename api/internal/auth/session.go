@@ -1054,6 +1054,6 @@ func (s *Store) ResetPassword(ctx context.Context, token, password string) error
 		}
 		// Someone who briefly knew the old password could have added a passkey,
 		// an API token or an OAuth grant.
-		return revokeSignIns(ctx, tx, userID)
+		return s.revokeSignIns(ctx, tx, userID)
 	})
 }

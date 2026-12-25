@@ -403,7 +403,7 @@ func TestOIDCIdentityRevokedWithPassword(t *testing.T) {
 		t.Fatalf("first sign-in: %v", err)
 	}
 	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
-		return revokeSignIns(t.Context(), tx, res.User.ID)
+		return store.revokeSignIns(t.Context(), tx, res.User.ID)
 	}); err != nil {
 		t.Fatal(err)
 	}

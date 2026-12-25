@@ -30,7 +30,7 @@ func passTwoStepTime(t *testing.T, pool *pgxpool.Pool, d time.Duration) {
 	for _, sql := range []string{
 		`UPDATE two_factor_policy SET required_since = (SELECT coalesce(jsonb_object_agg(key, (value #>> '{}')::timestamptz - make_interval(secs => $1)), '{}') FROM jsonb_each(required_since))`,
 		`UPDATE two_factor_policy SET app_off_since = app_off_since - make_interval(secs => $1), passkey_off_since = passkey_off_since - make_interval(secs => $1)`,
-		`UPDATE users SET role_since = role_since - make_interval(secs => $1)`,
+		`UPDATE users SET role_since = role_since - make_interval(secs => $1), method_off_since = method_off_since - make_interval(secs => $1)`,
 	} {
 		if _, err := pool.Exec(t.Context(), sql, d.Seconds()); err != nil {
 			t.Fatal(err)

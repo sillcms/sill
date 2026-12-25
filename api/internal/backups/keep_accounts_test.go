@@ -408,12 +408,12 @@ func TestRestoreKeepsTheTwoStepDeadlines(t *testing.T) {
 	times := func(accounts ...uuid.UUID) []string {
 		t.Helper()
 		return db.texts(`SELECT 'rule ' || to_jsonb(p)::text FROM two_factor_policy p
-			UNION ALL SELECT 'role ' || to_jsonb(t)::text FROM (SELECT id, role, role_since, two_factor_reminded_at FROM users) t WHERE id = ANY($1)`, accounts)
+			UNION ALL SELECT 'role ' || to_jsonb(t)::text FROM (SELECT id, role, role_since, method_off_since, two_factor_reminded_at FROM users) t WHERE id = ANY($1)`, accounts)
 	}
 	db.exec(`UPDATE users SET role_since = now() - interval '300 days'`)
 	backupID := backUp(t, s, pool)
 	db.exec(`UPDATE two_factor_policy SET required_roles = '{editor}', grace_days = 14, required_since = '{"editor": "2026-03-01T12:00:00+00:00"}'`)
-	db.exec(`UPDATE users SET role_since = now() - interval '3 days', two_factor_reminded_at = now() - interval '1 hour' WHERE id = $1`, editor)
+	db.exec(`UPDATE users SET role_since = now() - interval '3 days', method_off_since = now() - interval '5 days', two_factor_reminded_at = now() - interval '1 hour' WHERE id = $1`, editor)
 	db.exec(`UPDATE users SET role = 'editor', role_since = now() - interval '2 days' WHERE id = $1`, promoted)
 	before := times(admin, editor)
 	restoreAs(t, s, pool, admin, backupID)

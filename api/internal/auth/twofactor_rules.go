@@ -27,11 +27,26 @@ const twoFactorReminderInterval = 24 * time.Hour
 // when a method that u had set up stopped counting. rp is as in hasSecondStep.
 func twoFactorDeadline(rp string) string {
 	return `(CASE WHEN u.role = ANY (tp.required_roles) THEN
-		GREATEST((tp.required_since ->> u.role)::timestamptz, u.role_since,
+		GREATEST((tp.required_since ->> u.role)::timestamptz, u.role_since, ` + methodOffSince(rp) + `)
+		+ make_interval(secs => tp.grace_days * 86400) END)`
+}
+
+// methodOffSince is when a method that user u had set up stopped counting under
+// two_factor_policy tp, or null. rp is as in hasSecondStep.
+func methodOffSince(rp string) string {
+	return `GREATEST(u.method_off_since,
 			CASE WHEN EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled) THEN tp.app_off_since END,
 			CASE WHEN EXISTS (SELECT 1 FROM passkey_credentials k
-				WHERE k.user_id = u.id AND k.rp_id = ` + rp + ` AND NOT k.clone_warning AND k.created_at < tp.passkey_off_since) THEN tp.passkey_off_since END)
-		+ make_interval(secs => tp.grace_days * 86400) END)`
+				WHERE k.user_id = u.id AND k.rp_id = ` + rp + ` AND NOT k.clone_warning AND k.created_at < tp.passkey_off_since) THEN tp.passkey_off_since END)`
+}
+
+// keepDays stores what twoFactorDeadline reads from the user's methods. Whatever
+// deletes a method calls it first, with the user's row locked, so that the days
+// to set up another one stay. rp is Store.passkeyRP.
+func keepDays(ctx context.Context, tx pgx.Tx, rp string, userID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `UPDATE users u SET method_off_since = `+methodOffSince("$2")+`
+		FROM two_factor_policy tp WHERE u.id = $1 AND tp.id AND (tp.app_off_since IS NOT NULL OR tp.passkey_off_since IS NOT NULL)`, userID, rp)
+	return err
 }
 
 // The names of the methods in TwoFactorPolicy.AllowedMethods.
@@ -168,6 +183,9 @@ func (s *Store) ResetTwoFactor(ctx context.Context, userID uuid.UUID) error {
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
+		}
+		if err := keepDays(ctx, tx, s.passkeyRP(), userID); err != nil {
+			return err
 		}
 		totp, err := tx.Exec(ctx, `DELETE FROM user_totp WHERE user_id = $1 AND enabled`, userID)
 		if err != nil {

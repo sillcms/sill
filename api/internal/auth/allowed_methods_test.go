@@ -186,6 +186,79 @@ func TestLosingTheOnlyMethodStartsTheDays(t *testing.T) {
 	}
 }
 
+// Whatever deletes a method that stopped counting leaves the days as they were,
+// and gives none to someone who had lost nothing that counted.
+func TestDeletingAMethodThatStoppedCountingKeepsTheDays(t *testing.T) {
+	site := newTrustSite(t)
+	for _, tt := range []struct {
+		name    string
+		methods []string
+		remove  func(s trustSite, u User, passkey uuid.UUID) error
+	}{
+		{"password change", appOnly, func(s trustSite, u User, _ uuid.UUID) error {
+			return s.store.ChangePassword(s.Context(), u.ID, openTestSession(s.T, s.pool, u.ID, "verified"), keepTestPassword, "another long passphrase")
+		}},
+		{"deleted passkey", appOnly, func(s trustSite, u User, passkey uuid.UUID) error {
+			return s.store.DeletePasskey(s.Context(), u.ID, passkey, uuid.Nil)
+		}},
+		{"removed app", passkeyOnly, func(s trustSite, u User, _ uuid.UUID) error {
+			return s.store.RemoveTwoFactor(s.Context(), u.ID)
+		}},
+		{"reset by an administrator", appOnly, func(s trustSite, u User, _ uuid.UUID) error {
+			return s.store.ResetTwoFactor(s.Context(), u.ID)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := site.next(t)
+			person := func() (User, uuid.UUID) {
+				if slices.Equal(tt.methods, passkeyOnly) {
+					u, _ := s.person(RoleEditor)
+					return u, uuid.Nil
+				}
+				u := userWithTestPassword(t, s.pool, s.store, uuid.NewString()+"@example.test", RoleEditor)
+				passkey := s.addPasskey(u.ID)
+				s.exec(`UPDATE passkey_credentials SET created_at = now() - interval '200 days' WHERE id = $1`, passkey)
+				return u, passkey
+			}
+			u, passkey := person()
+			s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: new(14)})
+			passTwoStepTime(t, s.pool, 100*day)
+			s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, AllowedMethods: tt.methods})
+			passTwoStepTime(t, s.pool, 4*day)
+			if err := tt.remove(s, u, passkey); err != nil {
+				t.Fatal(err)
+			}
+			profile, err := s.store.Profile(t.Context(), u.ID)
+			if err != nil || profile.TwoFactorDeadline == nil {
+				t.Fatalf("deadline = %v, %v; want 10 days from now", profile.TwoFactorDeadline, err)
+			}
+			wantAbout(t, "the days that are left", *profile.TwoFactorDeadline, 10*day)
+
+			passTwoStepTime(t, s.pool, 11*day)
+			var over bool
+			if err := s.pool.QueryRow(t.Context(), `SELECT `+twoFactorDeadline("$2")+` <= now() FROM users u, two_factor_policy tp
+				WHERE u.id = $1 AND tp.id`, u.ID, s.store.passkeyRP()).Scan(&over); err != nil || !over {
+				t.Errorf("15 days after the change the days are over = %t, %v", over, err)
+			}
+		})
+	}
+
+	t.Run("a passkey of another address", func(t *testing.T) {
+		s := site.next(t)
+		u := userWithTestPassword(t, s.pool, s.store, uuid.NewString()+"@example.test", RoleEditor)
+		s.exec(`UPDATE passkey_credentials SET rp_id = 'old.example', created_at = now() - interval '200 days' WHERE id = $1`, s.addPasskey(u.ID))
+		s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: new(14)})
+		passTwoStepTime(t, s.pool, 100*day)
+		s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, AllowedMethods: appOnly})
+		if err := s.store.ResetTwoFactor(t.Context(), u.ID); err != nil {
+			t.Fatal(err)
+		}
+		if step := s.needs(s.store, u); step.needs != SecondFactorEnrollment {
+			t.Errorf("after the reset sign-in needs %q, want set-up", step.needs)
+		}
+	})
+}
+
 // A session from before the change is no longer one with a second step. A browser
 // may have been trusted with either method.
 func TestAKeptSessionOfAMethodThatStoppedCounting(t *testing.T) {

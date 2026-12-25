@@ -90,6 +90,7 @@ BEGIN
 	UPDATE users u SET email = b.email, email_managed_by = b.email_managed_by,
 			password_hash = b.password_hash, password_changed_at = b.password_changed_at,
 			role_since = CASE WHEN u.role = b.role THEN b.role_since ELSE u.role_since END,
+			method_off_since = b.method_off_since,
 			two_factor_reminded_at = b.two_factor_reminded_at
 		FROM pg_temp.users_before b WHERE b.id = u.id;
 	UPDATE users u SET email_managed_by = NULL, password_hash = NULL, password_changed_at = NULL

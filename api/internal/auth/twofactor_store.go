@@ -446,6 +446,9 @@ func (s *Store) removeSignInMethod(ctx context.Context, userID, keepSessionID uu
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
 			return err
 		}
+		if err := keepDays(ctx, tx, s.passkeyRP(), userID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, del, append([]any{userID}, args...)...)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err

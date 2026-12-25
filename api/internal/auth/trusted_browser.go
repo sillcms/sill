@@ -66,8 +66,12 @@ func lockPolicies(ctx context.Context, tx pgx.Tx) error {
 // it from now on and sets its token in res. The oldest ones above
 // maxTrustedBrowsers end. It does nothing while the site does not allow it. The
 // caller holds the locks of useTrustedBrowser and knows since then that the second
-// step counts.
+// step counts. It is the last thing a transaction does, because it makes two
+// sign-ins of one person wait for each other: they share the lock on the user.
 func trustBrowser(ctx context.Context, tx pgx.Tx, userID uuid.UUID, meta LoginMetadata, res *LoginResult) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('trusted_browsers:' || $1::text, 0))`, userID); err != nil {
+		return err
+	}
 	token, err := randomHex()
 	if err != nil {
 		return err

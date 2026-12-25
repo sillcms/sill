@@ -361,6 +361,44 @@ func TestTheOldestTrustedBrowserMakesRoom(t *testing.T) {
 	s.skips("somebody else's", other, theirs)
 }
 
+// Two sign-ins at the same moment both see 49 browsers.
+func TestTwoSignInsKeepTheLimitOfTrustedBrowsers(t *testing.T) {
+	s := newTrustSite(t)
+	u, _ := s.person(RoleEditor)
+	s.exec(`INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at)
+		SELECT gen_random_uuid(), $1, sha256(n::text::bytea), now() + interval '30 days' FROM generate_series(1, 49) n`, u.ID)
+	trust := func(tx pgx.Tx) error {
+		if err := s.store.lockSecondStep(t.Context(), tx, u.ID, false); err != nil {
+			return err
+		}
+		return trustBrowser(t.Context(), tx, u.ID, LoginMetadata{}, &LoginResult{})
+	}
+	first, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Rollback(t.Context()) }()
+	if err := trust(first); err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan error, 1)
+	go func() { second <- pgx.BeginFunc(t.Context(), s.pool, trust) }()
+	for deadline := time.Now().Add(5 * time.Second); len(second) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if s.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) > 0 {
+			break
+		}
+	}
+	if err := first.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatal(err)
+	}
+	if n := s.count(`SELECT count(*) FROM trusted_browsers WHERE user_id = $1`, u.ID); n != 50 {
+		t.Errorf("%d trusted browsers, want 50", n)
+	}
+}
+
 // Whatever ends the trust while a sign-in waits for it wins, whether the sign-in
 // uses the trust or is about to ask for it.
 func TestEndingTrustWinsOverASignInInFlight(t *testing.T) {

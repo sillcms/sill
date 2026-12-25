@@ -49,8 +49,11 @@ type rowQuerier interface {
 // revocation run one after the other: a revocation waits for an issuance in
 // flight and then deletes what it created, and an issuance that waited for a
 // revocation sees it.
-func revokeSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+func (s *Store) revokeSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+		return err
+	}
+	if err := keepDays(ctx, tx, s.passkeyRP(), userID); err != nil {
 		return err
 	}
 	for _, table := range []string{
@@ -176,7 +179,7 @@ func (s *Store) ChangePassword(ctx context.Context, userID, currentSessionID uui
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1 AND id <> $2`, userID, currentSessionID); err != nil {
 			return err
 		}
-		return revokeSignIns(ctx, tx, userID)
+		return s.revokeSignIns(ctx, tx, userID)
 	})
 }
 
