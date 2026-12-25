@@ -58,7 +58,7 @@ func TestSessionAndUserQueriesAreNotCompiled(t *testing.T) {
 		"profile":      func() error { _, err := s.store.Profile(t.Context(), u.ID); return err },
 		"users":        func() error { _, _, err := s.store.ListDirectory(t.Context(), UserFilter{Limit: 50}); return err },
 		"policy":       func() error { _, err := s.store.PutTwoFactorPolicy(t.Context(), TwoFactorPolicyInput{}); return err },
-		"ended tokens": func() error { return NewCleanupWorker(traced, 90*day).Work(t.Context(), nil) },
+		"ended tokens": func() error { return NewCleanupWorker(traced, 90*day, "localhost").Work(t.Context(), nil) },
 	} {
 		if err := use(); err != nil {
 			t.Fatalf("%s: %v", what, err)
@@ -70,10 +70,15 @@ func TestSessionAndUserQueriesAreNotCompiled(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(t.Context()) }()
-	// As on a site: nothing ever analyzed these tables.
-	if _, err := tx.Exec(t.Context(), `UPDATE pg_class SET reltuples = -1, relpages = 0
-		WHERE oid IN ('session_policy'::regclass, 'two_factor_policy'::regclass)`); err != nil {
-		t.Fatal(err)
+	// As on a site: nothing ever analyzed these tables. TRUNCATE makes PostgreSQL
+	// forget what it counted, and the owner of the tables may run it.
+	for _, table := range []string{"session_policy", "two_factor_policy"} {
+		if _, err := tx.Exec(t.Context(), `TRUNCATE `+table); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(t.Context(), `INSERT INTO `+table+` (id) VALUES (true)`); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if len(queries.seen) < 10 {
 		t.Errorf("%d statements seen, want those of every call above", len(queries.seen))

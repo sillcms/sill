@@ -92,7 +92,9 @@ export const enrollMutation = mutationOptions({
 // The two-step endpoints answer 401 both for a wrong code, password or passkey
 // and for a pending sign-in that expired or is missing; the problem's code is
 // "unauthorized" for all of them, so only the detail tells them apart.
+const otherAccountDetail = 'this passkey belongs to another account';
 const wrongInputDetails = new Set([
+  otherAccountDetail,
   'invalid two-step verification code',
   'invalid password',
   'passkey verification failed',
@@ -101,6 +103,10 @@ const wrongInputDetails = new Set([
 
 export function signInExpired(err: unknown): boolean {
   return err instanceof ApiError && err.status === 401 && !wrongInputDetails.has(String(err.problem.detail));
+}
+
+export function passkeyOfOtherAccount(err: unknown): boolean {
+  return err instanceof ApiError && err.problem.detail === otherAccountDetail;
 }
 
 export const signInTimedOut = 'Your sign-in timed out. Enter your password again.';

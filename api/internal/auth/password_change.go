@@ -82,12 +82,13 @@ type Credential struct {
 }
 
 // holdSignIns must be the first statement of a transaction that issues a
-// credential for userID: an OAuth code or token, an API token, a passkey or an
-// email change. It takes a share lock on the user's row, which waits for a password change or
-// reset in flight (see revokeSignIns). Under READ COMMITTED the transaction's
-// later statements then see what that revocation deleted, including via. It
-// returns ErrInvalidToken when via no longer exists, so a session or token
-// revoked while its request ran cannot mint a replacement.
+// credential for userID: an OAuth code or token, an API token or an email change
+// (lockSetUp does the same for a second step). It takes a share lock on the user's
+// row, which waits for a password change or reset in flight (see revokeSignIns).
+// Under READ COMMITTED the transaction's later statements then see what that
+// revocation deleted, including via. It returns ErrInvalidToken when via no longer
+// exists, so a session or token revoked while its request ran cannot mint a
+// replacement.
 func holdSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID, via Credential) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
 		return err

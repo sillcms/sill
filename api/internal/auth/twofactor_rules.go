@@ -24,13 +24,15 @@ const twoFactorReminderInterval = 24 * time.Hour
 // twoFactorDeadline is when user u must have a second step under
 // two_factor_policy tp, or null while their role needs none. It counts from the
 // latest of the stored times: when the role began to need one, when u got it and
-// when a method that u had set up stopped counting.
-const twoFactorDeadline = `(CASE WHEN u.role = ANY (tp.required_roles) THEN
+// when a method that u had set up stopped counting. rp is as in hasSecondStep.
+func twoFactorDeadline(rp string) string {
+	return `(CASE WHEN u.role = ANY (tp.required_roles) THEN
 		GREATEST((tp.required_since ->> u.role)::timestamptz, u.role_since,
 			CASE WHEN EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled) THEN tp.app_off_since END,
 			CASE WHEN EXISTS (SELECT 1 FROM passkey_credentials k
-				WHERE k.user_id = u.id AND NOT k.clone_warning AND k.created_at < tp.passkey_off_since) THEN tp.passkey_off_since END)
+				WHERE k.user_id = u.id AND k.rp_id = ` + rp + ` AND NOT k.clone_warning AND k.created_at < tp.passkey_off_since) THEN tp.passkey_off_since END)
 		+ make_interval(secs => tp.grace_days * 86400) END)`
+}
 
 // The names of the methods in TwoFactorPolicy.AllowedMethods.
 const (
@@ -236,7 +238,7 @@ func (w *TwoFactorReminderWorker) Work(ctx context.Context, job *river.Job[TwoFa
 	var app bool
 	// Someone who set it up, or lost their account, since the job was queued has
 	// nothing to be reminded of.
-	err := w.pool.QueryRow(ctx, `SELECT u.email, `+twoFactorDeadline+`, `+appCounts("$2")+`
+	err := w.pool.QueryRow(ctx, `SELECT u.email, `+twoFactorDeadline("$2")+`, `+appCounts("$2")+`
 		FROM users u LEFT JOIN two_factor_policy tp ON tp.id
 		WHERE u.id = $1 AND u.deactivated_at IS NULL AND NOT `+hasSecondStep("$2"), job.Args.UserID, w.passkeyRP).Scan(&email, &deadline, &app)
 	if errors.Is(err, pgx.ErrNoRows) {

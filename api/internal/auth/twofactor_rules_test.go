@@ -372,7 +372,7 @@ func TestSettingUpASecondStepEndsTheTwoStepReminder(t *testing.T) {
 	if deadline() == nil {
 		t.Error("starting the set-up took the deadline away")
 	}
-	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
+	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, openTestSession(t, pool, u.ID, "verified"), currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
 		t.Fatal(err)
 	}
 	if got := deadline(); got != nil {

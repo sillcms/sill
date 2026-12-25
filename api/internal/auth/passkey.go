@@ -235,7 +235,7 @@ func (s *Store) BeginPasskeyRegistration(ctx context.Context, userID, sessionID 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkPasskeySetUp(ctx, s.pool, userID, sessionID); err != nil {
+	if err := s.checkSetUp(ctx, s.pool, userID, sessionID, SecondStepPasskey); err != nil {
 		return nil, err
 	}
 	creds, err := s.passkeyCredentials(ctx, userID)
@@ -269,30 +269,6 @@ func (s *Store) BeginPasskeyRegistration(ctx context.Context, userID, sessionID 
 		return nil, err
 	}
 	return creation, nil
-}
-
-// checkPasskeySetUp lets a verified session add a passkey. One that is pending
-// proved only a password, so it may add the first second step that counts and
-// nothing else.
-func (s *Store) checkPasskeySetUp(ctx context.Context, q rowQuerier, userID, sessionID uuid.UUID) error {
-	var state string
-	var counts, has bool
-	err := q.QueryRow(ctx, `SELECT s.second_factor_state, tp.passkey_off_since IS NULL, `+hasSecondStep("$3")+`
-		FROM admin_sessions s JOIN users u ON u.id = s.user_id LEFT JOIN two_factor_policy tp ON tp.id
-		WHERE s.id = $1 AND s.user_id = $2`, sessionID, userID, s.passkeyRP()).Scan(&state, &counts, &has)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return ErrInvalidToken
-	case err != nil:
-		return err
-	case state == "verified":
-		return nil
-	case state != "pending_enrollment" || has:
-		return ErrInvalidToken
-	case !counts:
-		return ErrSecondStepNotCounted
-	}
-	return nil
 }
 
 // FinishPasskeyRegistration verifies and stores a passkey attestation. It returns
@@ -339,13 +315,10 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID
 		return nil, err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := holdSignIns(ctx, tx, userID, Credential{SessionID: sessionID}); err != nil {
+		if err := s.lockSetUp(ctx, tx, userID, sessionID, SecondStepPasskey); err != nil {
 			return err
 		}
-		if err := s.checkPasskeySetUp(ctx, tx, userID, sessionID); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key,
+		if err := tx.QueryRow(ctx, `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key,
 		attestation_type, attestation_format, transports, aaguid, attachment, sign_count, flags,
 		backup_eligible, backup_state, name)
 		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
@@ -355,7 +328,10 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID
 			id, userID, svc.rpID, cred.ID, cred.PublicKey, cred.AttestationType, cred.AttestationFormat,
 			transports, cred.Authenticator.AAGUID, string(cred.Authenticator.Attachment), int64(cred.Authenticator.SignCount),
 			int16(cred.Flags.ProtocolValue()), cred.Flags.BackupEligible, cred.Flags.BackupState, name, MaxPasskeysPerUser).
-			Scan(&p.ID, &p.CreatedAt)
+			Scan(&p.ID, &p.CreatedAt); err != nil {
+			return err
+		}
+		return s.endWaitingSignIns(ctx, tx, userID, sessionID)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		var duplicate bool
@@ -618,7 +594,7 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 			return LoginResult{}, err
 		}
 		meta.secondStepBy = step.by
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, "passkey", meta, step.state)
+		expiresAt, err := s.insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, "passkey", meta, step.state)
 		if err != nil {
 			return LoginResult{}, err
 		}

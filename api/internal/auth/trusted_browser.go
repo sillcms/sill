@@ -14,6 +14,10 @@ import (
 // user asked for it. Signing in does not extend it.
 const TrustedBrowserLifetime = 30 * 24 * time.Hour
 
+// maxTrustedBrowsers is how many one person can have: few enough that the list on
+// Account security shows them all.
+const maxTrustedBrowsers = 50
+
 // TrustedBrowser is the safe API view of one browser that skips the second step
 // of its user's password sign-in.
 type TrustedBrowser struct {
@@ -59,9 +63,10 @@ func lockPolicies(ctx context.Context, tx pgx.Tx) error {
 }
 
 // trustBrowser makes the browser of a sign-in that just used a second step skip
-// it from now on and sets its token in res. It does nothing while the site does
-// not allow it. The caller holds the locks of useTrustedBrowser and knows since
-// then that the second step counts.
+// it from now on and sets its token in res. The oldest ones above
+// maxTrustedBrowsers end. It does nothing while the site does not allow it. The
+// caller holds the locks of useTrustedBrowser and knows since then that the second
+// step counts.
 func trustBrowser(ctx context.Context, tx pgx.Tx, userID uuid.UUID, meta LoginMetadata, res *LoginResult) error {
 	token, err := randomHex()
 	if err != nil {
@@ -84,7 +89,8 @@ func trustBrowser(ctx context.Context, tx pgx.Tx, userID uuid.UUID, meta LoginMe
 		return err
 	}
 	res.TrustedBrowserToken, res.TrustedBrowserExpires = token, expires[0]
-	return nil
+	return deleteTrustedBrowsers(ctx, tx, `id IN (SELECT id FROM trusted_browsers WHERE user_id = $1
+		ORDER BY created_at DESC, id DESC OFFSET $2)`, userID, maxTrustedBrowsers)
 }
 
 // endTrust deletes every trusted browser of userID. A change that ends the trust

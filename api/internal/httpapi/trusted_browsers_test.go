@@ -66,11 +66,19 @@ func twoStepUser(t *testing.T, app *fiber.App, store *auth.Store) (email string,
 	if err := store.ResetPassword(t.Context(), reset, sessionPassword); err != nil {
 		t.Fatal(err)
 	}
+	signedIn, err := store.Login(t.Context(), email, sessionPassword, auth.LoginMetadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, session, err := store.ResolveSession(t.Context(), signedIn.SessionToken)
+	if err != nil {
+		t.Fatal(err)
+	}
 	enrollment, err := store.StartTwoFactorEnrollment(t.Context(), u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, testTOTPCode(t, enrollmentSecretFromURI(t, enrollment.URI))); err != nil {
+	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, session.ID, testTOTPCode(t, enrollmentSecretFromURI(t, enrollment.URI))); err != nil {
 		t.Fatal(err)
 	}
 	return email, enrollment.RecoveryCodes
@@ -273,11 +281,11 @@ func TestWhoMayNotSeeTrustedBrowsers(t *testing.T) {
 
 // passkeySignIn answers a passkey challenge as the browser would, with extra
 // fields beside the credential.
-func passkeySignIn(t *testing.T, app *fiber.App, key registeredPasskey, extra string) (*http.Response, string) {
+func passkeySignIn(t *testing.T, app *fiber.App, key registeredPasskey, extra string, cookies ...*http.Cookie) (*http.Response, string) {
 	t.Helper()
 	key.credential.counter++
 	assertion := createTestAssertion(t, key.credential, passkeyLoginChallenge(t, app), key.handle)
-	return browserRequest(t, app, http.MethodPost, "/api/v1/admin/session/passkey/finish", strings.TrimSuffix(assertion, "}")+extra+"}")
+	return browserRequest(t, app, http.MethodPost, "/api/v1/admin/session/passkey/finish", strings.TrimSuffix(assertion, "}")+extra+"}", cookies...)
 }
 
 func TestPasskeyAsTheOnlySecondStep(t *testing.T) {
@@ -301,7 +309,7 @@ func TestPasskeyAsTheOnlySecondStep(t *testing.T) {
 		t.Errorf("a second passkey with the password alone = %d %s, want 401", resp.StatusCode, body)
 	}
 
-	resp, body = passkeySignIn(t, app, key, `,"trust_browser":true`)
+	resp, body = passkeySignIn(t, app, key, `,"second_step":true,"trust_browser":true`, pending)
 	trust := responseCookie(resp, trustCookieName)
 	if resp.StatusCode != http.StatusOK || trust == nil {
 		t.Fatalf("passkey sign-in = %d %s with trust cookie %v, want 200 with one", resp.StatusCode, body, trust)
@@ -322,5 +330,164 @@ func TestPasskeyAsTheOnlySecondStep(t *testing.T) {
 	resp, body = passkeySignIn(t, app, key, `,"trust_browser":true`)
 	if resp.StatusCode != http.StatusAccepted || !strings.Contains(body, `"method":"totp","setup_required":true`) || responseCookie(resp, trustCookieName) != nil {
 		t.Errorf("passkey that does not count = %d %s, want 202 with the app to set up and no trust", resp.StatusCode, body)
+	}
+}
+
+// A passkey signs in on its own, so nothing but the waiting sign-in tells whose
+// second step it is.
+func TestThePasskeyOfSomebodyElseIsNoSecondStep(t *testing.T) {
+	app, pool, store := twoStepApp(t, func(d *httpapi.Deps) { d.PasskeysEnabled = true })
+	keys := map[string]registeredPasskey{}
+	alice, bob := "alice@example.test", "bob@example.test"
+	for _, email := range []string{alice, bob} {
+		personWithPassword(t, pool, email)
+		keys[email] = registerPasskeyForTest(t, app, sessionCookie(t, login(t, app, email, sessionPassword)).Value, "Laptop")
+	}
+	putTwoStepPolicy(t, app, `{"required_roles":["editor"],"grace_days":0,"allow_trusted_browsers":true}`)
+	const extra = `,"second_step":true,"trust_browser":true`
+	bobUser, err := store.UserByEmail(t.Context(), bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := func() (n int) {
+		if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM admin_sessions WHERE user_id = $1) + (SELECT count(*) FROM trusted_browsers)`, bobUser.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	resp, body := passwordSignIn(t, app, alice, sessionPassword, nil)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("the password of the first person = %d %s, want 202", resp.StatusCode, body)
+	}
+	waiting, before := sessionCookie(t, resp), made()
+	resp, body = passkeySignIn(t, app, keys[bob], extra, waiting)
+	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, `"detail":"this passkey belongs to another account"`) {
+		t.Errorf("somebody else's passkey = %d %s, want 401 that says so", resp.StatusCode, body)
+	}
+	if cookies := resp.Header.Values("Set-Cookie"); len(cookies) != 0 || made() != before {
+		t.Errorf("somebody else's passkey set %d cookies and made %d sessions and trusted browsers, want none", len(cookies), made()-before)
+	}
+	if strings.Contains(body, alice) || strings.Contains(body, bob) {
+		t.Errorf("the answer names an account: %s", body)
+	}
+
+	resp, body = passkeySignIn(t, app, keys[alice], extra, waiting)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, alice) || responseCookie(resp, trustCookieName) == nil {
+		t.Errorf("their own passkey = %d %s, want 200 for them and the trust", resp.StatusCode, body)
+	}
+	if resp, body := passkeySignIn(t, app, keys[bob], extra); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, `"detail":"unauthorized"`) {
+		t.Errorf("a second step without a waiting sign-in = %d %s, want 401", resp.StatusCode, body)
+	}
+	if resp, body := passkeySignIn(t, app, keys[bob], "", waiting); resp.StatusCode != http.StatusOK || !strings.Contains(body, bob) {
+		t.Errorf("a passkey on its own = %d %s, want 200 for its owner", resp.StatusCode, body)
+	}
+}
+
+// passkeySetUp starts adding a passkey with cookie and returns the request that
+// finishes it, for use outside the test's goroutine.
+func passkeySetUp(t *testing.T, app *fiber.App, cookie *http.Cookie) func() (int, error) {
+	t.Helper()
+	resp, body := browserRequest(t, app, http.MethodPost, "/api/v1/admin/security/passkeys/register/begin", `{"password":"`+sessionPassword+`"}`, cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("begin registration = %d %s, want 200", resp.StatusCode, body)
+	}
+	attestation := createTestAttestation(t, newTestAuthenticator(t), newTestPasskeyCredential(t), []byte(body))
+	return func() (int, error) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/security/passkeys/register/finish", strings.NewReader(`{"name":"","credential":`+attestation+`}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(auth.CSRFHeader, "1")
+		req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+		resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
+		if err != nil {
+			return 0, err
+		}
+		return resp.StatusCode, resp.Body.Close()
+	}
+}
+
+func TestTwoSetUpsAtOnceAddOneSecondStep(t *testing.T) {
+	app, pool, _ := twoStepApp(t, func(d *httpapi.Deps) { d.PasskeysEnabled = true })
+	email := uuid.NewString() + "@example.test"
+	personWithPassword(t, pool, email)
+	putTwoStepPolicy(t, app, `{"required_roles":["editor"],"grace_days":0}`)
+	status := make([]int, 2)
+	ops := make([]func() error, 2)
+	for i := range ops {
+		resp, body := passwordSignIn(t, app, email, sessionPassword, nil)
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("sign-in = %d %s, want 202", resp.StatusCode, body)
+		}
+		finish := passkeySetUp(t, app, sessionCookie(t, resp))
+		ops[i] = func() (err error) {
+			status[i], err = finish()
+			return err
+		}
+	}
+	for _, err := range testdb.QueueBehindTable(t, pool, "passkey_credentials", ops...) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var passkeys int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM passkey_credentials`).Scan(&passkeys); err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{http.StatusCreated, http.StatusUnauthorized}; !slices.Equal(status, want) || passkeys != 1 {
+		t.Errorf("two first passkeys at once = %v with %d saved, want %v with 1", status, passkeys, want)
+	}
+}
+
+func TestASignInThatWaitsForSetUpEndsWithTheFirstSecondStep(t *testing.T) {
+	app, pool, _ := twoStepApp(t, func(d *httpapi.Deps) { d.PasskeysEnabled = true })
+	email := uuid.NewString() + "@example.test"
+	personWithPassword(t, pool, email)
+	signedIn := sessionCookie(t, login(t, app, email, sessionPassword))
+	putTwoStepPolicy(t, app, `{"required_roles":["editor"],"grace_days":0}`)
+	resp, _ := passwordSignIn(t, app, email, sessionPassword, nil)
+	waiting := sessionCookie(t, resp)
+	resp, body := browserRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor", `{"password":"`+sessionPassword+`"}`, waiting)
+	var started struct{ Data struct{ URI string } }
+	if err := json.Unmarshal([]byte(body), &started); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("start of the set-up = %d %s, %v; want 200", resp.StatusCode, body, err)
+	}
+	code := testTOTPCode(t, enrollmentSecretFromURI(t, started.Data.URI))
+	if status, err := passkeySetUp(t, app, signedIn)(); err != nil || status != http.StatusCreated {
+		t.Fatalf("a passkey from the open session = %d, %v; want 201", status, err)
+	}
+	for _, path := range []string{"/api/v1/admin/security/two-factor/verify", "/api/v1/admin/session/two-factor"} {
+		if resp, body := browserRequest(t, app, http.MethodPost, path, `{"code":"`+code+`"}`, waiting); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, `"detail":"unauthorized"`) {
+			t.Errorf("%s from the sign-in that waited = %d %s, want 401", path, resp.StatusCode, body)
+		}
+	}
+	if resp, body := browserRequest(t, app, http.MethodGet, "/api/v1/admin/session", "", signedIn); resp.StatusCode != http.StatusOK {
+		t.Errorf("the session that added the passkey = %d %s, want 200", resp.StatusCode, body)
+	}
+}
+
+func TestSettingUpASecondStepSendsTheRenewedSession(t *testing.T) {
+	app, pool, _ := twoStepApp(t, func(d *httpapi.Deps) {
+		d.PasskeysEnabled = true
+		if err := d.Auth.EnableSessionRotation("test-only session secret"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	email := uuid.NewString() + "@example.test"
+	personWithPassword(t, pool, email)
+	session := sessionCookie(t, login(t, app, email, sessionPassword))
+	for _, tt := range [][3]string{
+		{http.MethodPost, "/api/v1/admin/security/passkeys/register/begin", `{"password":"` + sessionPassword + `"}`},
+		{http.MethodPost, "/api/v1/admin/security/passkeys/register/finish", `{"credential":{}}`},
+		{http.MethodGet, "/api/v1/admin/security/two-factor", ""},
+	} {
+		if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET token_created_at = now() - interval '16 minutes'`); err != nil {
+			t.Fatal(err)
+		}
+		resp, body := browserRequest(t, app, tt[0], tt[1], tt[2], session)
+		renewed := responseCookie(resp, auth.SessionCookieName)
+		if renewed == nil || renewed.Value == "" || renewed.Value == session.Value {
+			t.Fatalf("%s %s = %d %s without a renewed session cookie", tt[0], tt[1], resp.StatusCode, body)
+		}
+		session = renewed
 	}
 }

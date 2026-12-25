@@ -88,7 +88,7 @@ func (s *Store) Profile(ctx context.Context, userID uuid.UUID) (Profile, error) 
 			CASE WHEN d.at > now() AND NOT `+hasSecondStep("$2")+` THEN d.at END
 		FROM users u LEFT JOIN media m ON m.id = u.avatar_media_id
 		LEFT JOIN two_factor_policy tp ON tp.id
-		CROSS JOIN LATERAL (SELECT `+twoFactorDeadline+` AS at) d
+		CROSS JOIN LATERAL (SELECT `+twoFactorDeadline("$2")+` AS at) d
 		WHERE u.id = $1`, userID, s.passkeyRP()).Scan(&p.ID, &p.Email, &p.Name, &role, &p.CreatedAt, &p.UpdatedAt,
 		&p.DisplayName, &p.TimeZone, &p.Theme, &p.AvatarMediaID, &storageKey, &p.EmailManagedBy, &p.PublishingWithdrawn,
 		&passwordChangedAt, &changeEveryDays, &now, &p.TwoFactorDeadline)

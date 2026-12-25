@@ -9,9 +9,13 @@ import (
 func registerSetupRoutes(adm fiber.Router, d Deps) {
 	sendSetup := func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
-		twoStep, err := d.Auth.HasSecondStep(c.Context(), u.ID)
-		if err != nil {
-			return err
+		var twoStep *bool
+		if u.Scopes == nil {
+			has, err := d.Auth.HasSecondStep(c.Context(), u.ID)
+			if err != nil {
+				return err
+			}
+			twoStep = &has
 		}
 		s, err := d.Settings.Setup(c.Context(), twoStep)
 		if err != nil {

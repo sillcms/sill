@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"slices"
 )
 
 // Setup is the first-run checklist one user sees on Home.
@@ -20,9 +21,10 @@ type SetupItem struct {
 }
 
 // Setup reads the checklist for a user. Every item is site-wide except two_step,
-// which is done when the user has a second step. languages counts as done once the
+// which is done when the user has a second step and left out while twoStep is nil:
+// a limited token has no need to know. languages counts as done once the
 // checklist is dismissed, since a one-language site has nothing to add.
-func (s *Store) Setup(ctx context.Context, twoStep bool) (Setup, error) {
+func (s *Store) Setup(ctx context.Context, twoStep *bool) (Setup, error) {
 	var siteAddress, languages, invite, analytics, firstPost, dismissed bool
 	err := s.pool.QueryRow(ctx, `SELECT
 			COALESCE((SELECT site_url <> '' FROM site_settings), false),
@@ -39,11 +41,13 @@ func (s *Store) Setup(ctx context.Context, twoStep bool) (Setup, error) {
 	out := Setup{Dismissed: dismissed, Items: []SetupItem{
 		{Key: "site_address", Done: siteAddress, Link: new("/settings")},
 		{Key: "languages", Done: languages || dismissed, Link: new("/settings/languages")},
-		{Key: "two_step", Done: twoStep, Link: new("/account/security")},
 		{Key: "invite", Done: invite, Link: new("/users?tab=invites")},
 		{Key: "analytics", Done: analytics, Link: new("/integrations")},
 		{Key: "first_post", Done: firstPost, Link: new("/entries")},
 	}}
+	if twoStep != nil {
+		out.Items = slices.Insert(out.Items, 2, SetupItem{Key: "two_step", Done: *twoStep, Link: new("/account/security")})
+	}
 	out.Complete = true
 	for _, it := range out.Items {
 		out.Complete = out.Complete && it.Done

@@ -44,7 +44,7 @@ func TestCleanupWorkerDeletesExpiredSessionsAndOldLoginHistory(t *testing.T) {
 	oldHistory := insertHistory(now.Add(-25 * time.Hour))
 	recentHistory := insertHistory(now.Add(-23 * time.Hour))
 
-	worker := auth.NewCleanupWorker(pool, 24*time.Hour)
+	worker := auth.NewCleanupWorker(pool, 24*time.Hour, "")
 	if err := worker.Work(ctx, nil); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}

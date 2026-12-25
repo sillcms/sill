@@ -109,13 +109,13 @@ const challengeFor = (fields: Partial<TwoFactorChallenge>): TwoFactorChallenge =
 
 // Answers the password with challenge and each later write with answers in turn,
 // and returns what was sent after the password.
-function fakeSignIn(challenge: TwoFactorChallenge, answers: (() => Response)[]) {
+function fakeSignIn(challenge: TwoFactorChallenge, answers: (() => Response)[], allowKeep = true) {
   const sent: [string, unknown][] = [];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input).replace('/api/v1/admin', '');
       if (path === '/session/oidc') return Response.json({ data: { enabled: false, name: '' } });
-      if (path === '/session/options') return Response.json({ data: { allow_keep_signed_in: true } });
+      if (path === '/session/options') return Response.json({ data: { allow_keep_signed_in: allowKeep } });
       if (init?.method !== 'POST') return new Response(null, { status: 401 });
       if (path === '/session') return Response.json({ data: challenge }, { status: 202 });
       sent.push([path, init.body ? JSON.parse(String(init.body)) : null]);
@@ -259,7 +259,7 @@ test('a passkey is the second step for someone whose method it is', async () => 
     await press('Use your passkey');
     expect(sent).toEqual([
       ['/session/passkey/begin', null],
-      ['/session/passkey/finish', { ...assertion, keep_signed_in: true, trust_browser: true }],
+      ['/session/passkey/finish', { ...assertion, second_step: true, keep_signed_in: true, trust_browser: true }],
     ]);
     expect(device.asked).toEqual([{ publicKey: { challenge: bytes('ask'), rpId: 'localhost', userVerification: 'required' } }]);
     expect(text()).toContain('That passkey did not work. Try again.');
@@ -278,7 +278,51 @@ test('single sign-on asks for the passkey, offers no trust and lets the person s
     expect(box(TRUST)).toBeUndefined();
     await act(async () => box('Keep me signed in')?.querySelector('input')?.click());
     await press('Use your passkey');
-    expect(sent.at(-1)).toEqual(['/session/passkey/finish', { ...assertion, keep_signed_in: true, trust_browser: false }]);
+    expect(sent.at(-1)).toEqual(['/session/passkey/finish', { ...assertion, second_step: true, keep_signed_in: true, trust_browser: false }]);
+  } finally {
+    device.restore();
+  }
+});
+
+test('the passkey step after single sign-on offers no Keep me signed in when the site does not allow it', async () => {
+  const device = fakePasskeys();
+  try {
+    fakeSignIn(challengeFor({}), [], false);
+    await openLogin('/login?sso=two_factor_passkey');
+    expect(text()).toContain('Use your passkey');
+    expect(document.querySelector('[role="checkbox"]')).toBeNull();
+  } finally {
+    device.restore();
+  }
+});
+
+for (const [how, path, account] of [
+  ['the password', '/login', 'a@example.com'],
+  ['single sign-on', '/login?sso=two_factor_passkey', 'the account you chose at single sign-on'],
+] as const) {
+  test(`a passkey of another account after ${how} says which one is needed`, async () => {
+    const device = fakePasskeys();
+    try {
+      fakeSignIn(challengeFor({ method: 'passkey' }), [assertionOptions, refused('this passkey belongs to another account')]);
+      await openLogin(path);
+      if (path === '/login') await enterPassword();
+      await press('Use your passkey');
+      expect(document.querySelector('[role="alert"]')?.textContent).toBe(`That passkey belongs to another account. Use the passkey of ${account}.`);
+    } finally {
+      device.restore();
+    }
+  });
+}
+
+test('a passkey after the sign-in ended goes back to the password', async () => {
+  const device = fakePasskeys();
+  try {
+    fakeSignIn(challengeFor({ method: 'passkey' }), [assertionOptions, refused('unauthorized')]);
+    await openLogin();
+    await enterPassword();
+    await press('Use your passkey');
+    expect(text()).toContain('Your sign-in timed out. Enter your password again.');
+    expect(document.querySelector('#password')).not.toBeNull();
   } finally {
     device.restore();
   }
@@ -309,7 +353,7 @@ test('someone who has to set up a passkey adds one and signs in with it', async 
         },
       ],
       ['/session/passkey/begin', null],
-      ['/session/passkey/finish', { ...assertion, keep_signed_in: false, trust_browser: false }],
+      ['/session/passkey/finish', { ...assertion, second_step: true, keep_signed_in: false, trust_browser: false }],
     ]);
   } finally {
     device.restore();

@@ -55,7 +55,7 @@ The days count from the latest of these times:
 
 Other changes to these rules don't start the days again. Taking a role off the list and saving, then adding it again, does. More or fewer days move the date for everyone who is still waiting.
 
-When a person's days are over, sign-in asks them to set up an authenticator app before they get in, or a passkey if that is all the site counts. A session they opened without a second step during those days ends then too, also when you shorten the days while it is open. One they opened before the role was required keeps the times on the **Security** page and loses the longer ones of **Keep me signed in**. API tokens and connected apps keep working.
+When a person's days are over, sign-in asks them to set up an authenticator app before they get in, or a passkey if that is all the site counts. A sign-in that waits for this set-up ends when the person sets up a second step in another browser. A session they opened without a second step during those days ends then too, also when you shorten the days while it is open. One they opened before the role was required keeps the times on the **Security** page and loses the longer ones of **Keep me signed in**. API tokens and connected apps keep working.
 
 ### Choose what counts as a second step
 
@@ -63,14 +63,16 @@ Under **What counts as a second step**, an administrator turns the authenticator
 
 A person who only has the one you turn off counts as a person without a second step: in the numbers below the roles, in the **Users** filter and at sign-in. If their role needs a second step, they sign in with only their password until the **Days to set it up** are over, counted from when you saved, and then have to set up the other one. If their role doesn't need one, their password alone signs them in from then on. Saving the rules again doesn't start those days again. Their app or passkey stays on their account and counts again if you turn it back on.
 
-- **Authenticator app off:** after the password, sign-in asks for the person's passkey. Recovery codes still work for someone who has them and a passkey.
+When those days are over, a session signed in with that method loses the longer times of [**Keep me signed in**](#stay-signed-in). So does every earlier session from a [trusted browser](#let-people-trust-a-browser), because Sill doesn't record which method the browser was trusted with.
+
+- **Authenticator app off:** after the password, sign-in asks for the person's passkey and refuses one that belongs to another account. Recovery codes still work for someone who has them and a passkey.
 - **Passkey off:** a passkey still signs in, but only in place of the password. A person with an authenticator app then enters its code. A person without one has to set it up when their role needs a second step and their days are over.
 
 You can't turn the authenticator app off on a server without passkeys, or while administrators need a second step and no active administrator has a passkey. If the server's passkeys are turned off later, the authenticator app counts again, so that people can still sign in.
 
 ### Let people trust a browser
 
-**Let people trust a browser for 30 days** is off until an administrator turns it on. The second step after a password then has a **Don't ask again on this browser for 30 days** checkbox, which is off each time. A person who ticks it signs in on that browser with only their password for the next 30 days. Signing in during that time doesn't make it longer.
+**Let people trust a browser for 30 days** is off until an administrator turns it on. The second step after a password then has a **Don't ask again on this browser for 30 days** checkbox, which is off each time. A person who ticks it signs in on that browser with only their password for the next 30 days. Signing in during that time doesn't make it longer. A person can trust 50 browsers; the next one ends the trust in the oldest.
 
 The trust belongs to one person in one browser. A browser remembers it for the last person who ticked the box in it. Single sign-on asks for the second step every time, also on a trusted browser. So do changes that ask for a password or a code, such as resetting someone's two-step verification.
 

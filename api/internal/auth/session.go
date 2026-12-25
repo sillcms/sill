@@ -278,7 +278,7 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 		if upgradedHash != "" {
 			proof.passwordHash = upgradedHash
 		}
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, proof, tokenHash, method, meta, step.state)
+		expiresAt, err := s.insertLoginSession(ctx, tx, u.ID, proof, tokenHash, method, meta, step.state)
 		if err != nil {
 			return LoginResult{}, err
 		}
@@ -337,7 +337,7 @@ func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, userID uuid.UU
 			`+appCounts("$2")+`, tp.passkey_off_since IS NULL, COALESCE(tp.allow_trusted_browsers, false),
 			d.at, COALESCE(d.at <= clock_timestamp(), false)
 		FROM users u LEFT JOIN two_factor_policy tp ON tp.id
-		CROSS JOIN LATERAL (SELECT `+twoFactorDeadline+` AS at) d
+		CROSS JOIN LATERAL (SELECT `+twoFactorDeadline("$2")+` AS at) d
 		WHERE u.id = $1`, userID, s.passkeyRP()).Scan(&appOn, &has, &app, &passkey, &canTrust, &by, &due)
 	verify, setUp := SecondStepPasskey, SecondStepPasskey
 	if app && appOn {
@@ -373,59 +373,69 @@ const (
 
 // usedSecondStep matches a session s whose sign-in used a second step that counts
 // under two_factor_policy tp. A recovery code used after the authenticator app
-// stopped counting went with a passkey.
+// stopped counting went with a passkey. Nothing records which method a browser was
+// trusted with, so a method that stops counting takes every earlier session of one.
 const usedSecondStep = `(CASE WHEN s.method = 'passkey' THEN tp.passkey_off_since IS NULL
-		WHEN s.method IN ('totp', 'recovery_code', 'trusted_browser') THEN COALESCE(s.created_at >= tp.app_off_since, true)
+		WHEN s.method IN ('totp', 'recovery_code') THEN COALESCE(s.created_at >= tp.app_off_since, true)
+		WHEN s.method = 'trusted_browser' THEN COALESCE(s.created_at >= GREATEST(tp.app_off_since, tp.passkey_off_since), true)
 		ELSE false END)`
 
 // keptSession matches a session s that gets the KeepSignedIn limits under
 // session_policy p. It falls back to the site policy as soon as p stops allowing
 // them. So does one that used no second step that counts, once the user's role
 // requires two-step verification and their time to set it up is over: a session
-// kept from before does not put it off for months.
-const keptSession = `(s.keep_signed_in AND p.allow_keep_signed_in AND NOT EXISTS (
+// kept from before does not put it off for months. rp is as in hasSecondStep.
+func keptSession(rp string) string {
+	return `(s.keep_signed_in AND p.allow_keep_signed_in AND NOT EXISTS (
 		SELECT 1 FROM ` + oneTwoFactorPolicy + ` CROSS JOIN users u
-		WHERE tp.id AND u.id = s.user_id AND NOT ` + usedSecondStep + ` AND ` + twoFactorDeadline + ` <= now()))`
+		WHERE tp.id AND u.id = s.user_id AND NOT ` + usedSecondStep + ` AND ` + twoFactorDeadline(rp) + ` <= now()))`
+}
 
 // sessionIdle and sessionAbsolute are the limits of session s under
-// session_policy p, as SQL intervals.
-var (
-	sessionIdle     = sessionLimit("p.idle_seconds", KeepSignedInIdle)
-	sessionAbsolute = sessionLimit("p.absolute_seconds", KeepSignedInLifetime)
-)
+// session_policy p, as SQL intervals. rp is as in hasSecondStep.
+func sessionIdle(rp string) string { return sessionLimit(rp, "p.idle_seconds", KeepSignedInIdle) }
 
-func sessionLimit(policySeconds string, kept time.Duration) string {
+func sessionAbsolute(rp string) string {
+	return sessionLimit(rp, "p.absolute_seconds", KeepSignedInLifetime)
+}
+
+func sessionLimit(rp, policySeconds string, kept time.Duration) string {
 	return fmt.Sprintf(`make_interval(secs => CASE WHEN %s THEN GREATEST(%s, %d) ELSE %s END)`,
-		keptSession, policySeconds, int(kept.Seconds()), policySeconds)
+		keptSession(rp), policySeconds, int(kept.Seconds()), policySeconds)
 }
 
 // expiredSessionWhere matches a session s whose own times are up. To decide
-// whether a session is open, use expiredSession.
-var expiredSessionWhere = `(s.expires_at <= now()
-			OR s.last_seen_at <= now() - ` + sessionIdle + `
-			OR s.created_at + ` + sessionAbsolute + ` <= now())`
+// whether a session is open, use expiredSession. rp is as in hasSecondStep.
+func expiredSessionWhere(rp string) string {
+	return `(s.expires_at <= now()
+			OR s.last_seen_at <= now() - ` + sessionIdle(rp) + `
+			OR s.created_at + ` + sessionAbsolute(rp) + ` <= now())`
+}
 
 // secondStepEnd is when a session s that used no second step ends under the rule
 // in force: expires_at holds the deadline of its sign-in, and fewer days bring it
 // forward. It is null for a session from before the role was required, and for
-// one that a passkey signed in while passkeys counted.
-const secondStepEnd = `(SELECT ` + twoFactorDeadline + ` FROM ` + oneTwoFactorPolicy + ` CROSS JOIN users u
+// one that a passkey signed in while passkeys counted. rp is as in hasSecondStep.
+func secondStepEnd(rp string) string {
+	return `(SELECT ` + twoFactorDeadline(rp) + ` FROM ` + oneTwoFactorPolicy + ` CROSS JOIN users u
 			WHERE tp.id AND u.id = s.user_id AND s.second_factor_state = 'verified'
 				AND (s.method IN ('password', 'oidc') OR s.method = 'passkey' AND s.created_at >= tp.passkey_off_since)
 				AND s.created_at >= (tp.required_since ->> u.role)::timestamptz)`
-
-// expiredSession matches a session s that has ended. While two-step sign-in is
-// off, sign-ins need no second step, so no deadline ends their sessions.
-func (s *Store) expiredSession() string {
-	if s.totpCipher == nil {
-		return expiredSessionWhere
-	}
-	return `(` + expiredSessionWhere + ` OR COALESCE(` + secondStepEnd + ` <= now(), false))`
 }
 
-func deleteExpiredSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+// expiredSession matches a session s that has ended. While two-step sign-in is
+// off, sign-ins need no second step, so no deadline ends their sessions. rp is as
+// in hasSecondStep.
+func (s *Store) expiredSession(rp string) string {
+	if s.totpCipher == nil {
+		return expiredSessionWhere(rp)
+	}
+	return `(` + expiredSessionWhere(rp) + ` OR COALESCE(` + secondStepEnd(rp) + ` <= now(), false))`
+}
+
+func (s *Store) deleteExpiredSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING `+oneSessionPolicy+`
-		WHERE s.user_id = $1 AND `+expiredSessionWhere, userID)
+		WHERE s.user_id = $1 AND `+expiredSessionWhere("$2"), userID, s.passkeyRP())
 	return err
 }
 
@@ -437,7 +447,7 @@ func (s *Store) endExpiredSessions(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM session_policy WHERE id FOR UPDATE`); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING `+oneSessionPolicy+` WHERE `+s.expiredSession())
+	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING `+oneSessionPolicy+` WHERE `+s.expiredSession("$1"), s.passkeyRP())
 	return err
 }
 
@@ -459,7 +469,7 @@ type signInProof struct {
 // committed, that the user is still active and that proof still holds, so a
 // sign-in verified with the old password or a revoked passkey cannot leave a
 // session behind the change's deletes.
-func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof signInProof, tokenHash [32]byte, method string, meta LoginMetadata, state string) (time.Time, error) {
+func (s *Store) insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof signInProof, tokenHash [32]byte, method string, meta LoginMetadata, state string) (time.Time, error) {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
 		return time.Time{}, err
 	}
@@ -499,7 +509,7 @@ func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof 
 	if err != nil {
 		return time.Time{}, err
 	}
-	return expiresAt, deleteExpiredSessions(ctx, tx, userID)
+	return expiresAt, s.deleteExpiredSessions(ctx, tx, userID)
 }
 
 func (s *Store) recordLogin(ctx context.Context, userID *uuid.UUID, email string, success bool, method string, meta LoginMetadata) error {
@@ -532,10 +542,10 @@ func (s *Store) recordLoginTx(ctx context.Context, tx pgx.Tx, userID *uuid.UUID,
 // the restore's fence is lifted no session counts as open: everyone was signed
 // out before it, and the rows a restore brings in belong to the backup. Those
 // are older than the restore and never count, so a pg_restore that commits
-// after its fence was lifted brings no session back.
-func (s *Store) activeSession() string {
+// after its fence was lifted brings no session back. rp is as in hasSecondStep.
+func (s *Store) activeSession(rp string) string {
 	return `
-		NOT ` + s.expiredSession() + `
+		NOT ` + s.expiredSession(rp) + `
 		AND ` + notRestored("s.created_at")
 }
 
@@ -587,7 +597,7 @@ func (s *Store) ResolveSessionPassive(ctx context.Context, plaintext string) (*U
 func (s *Store) ActiveSessionUser(ctx context.Context, sessionID uuid.UUID) (*User, error) {
 	sess, u, _, err := scanSessionUser(s.pool.QueryRow(ctx, `SELECT `+sessionUserCols+`
 		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN `+oneSessionPolicy+`
-		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession(), sessionID))
+		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession("$2"), sessionID, s.passkeyRP()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrInvalidToken
 	}
@@ -604,7 +614,7 @@ func (s *Store) resolveSession(ctx context.Context, plaintext string, touch bool
 	hash := HashToken(plaintext)
 	sess, u, tokenCreatedAt, err := scanSessionUser(s.pool.QueryRow(ctx, `SELECT `+sessionUserCols+`
 		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN `+oneSessionPolicy+`
-		WHERE s.token_hash = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession(), hash[:]))
+		WHERE s.token_hash = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession("$2"), hash[:], s.passkeyRP()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s.resolveGraceToken(ctx, plaintext, hash, touch)
 	}
@@ -642,7 +652,7 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 		JOIN admin_sessions s ON s.id = g.session_id
 		JOIN users u ON u.id = s.user_id
 		CROSS JOIN `+oneSessionPolicy+`
-		WHERE g.token_hash = $1 AND g.expires_at > now() AND s.second_factor_state = 'verified' AND`+s.activeSession(), oldHash[:])
+		WHERE g.token_hash = $1 AND g.expires_at > now() AND s.second_factor_state = 'verified' AND`+s.activeSession("$2"), oldHash[:], s.passkeyRP())
 	var sess Session
 	var u User
 	var role string
@@ -705,7 +715,7 @@ func (s *Store) rotateSession(ctx context.Context, sess *Session, touch bool) (s
 				last_seen_at = CASE WHEN $7 THEN now() ELSE s.last_seen_at END
 			FROM `+oneSessionPolicy+`
 			WHERE s.id = $1 AND s.token_hash = $2
-				AND NOT `+s.expiredSession()+`
+				AND NOT `+s.expiredSession("$8")+`
 				AND s.token_created_at <= now() - make_interval(secs => $6)
 			RETURNING s.id
 		), pruned AS (
@@ -717,7 +727,7 @@ func (s *Store) rotateSession(ctx context.Context, sess *Session, touch bool) (s
 		SELECT $2, id, $4, now() + make_interval(secs => $5) FROM rotated
 		ON CONFLICT (token_hash) DO UPDATE
 		SET session_id = EXCLUDED.session_id, successor = EXCLUDED.successor, expires_at = EXCLUDED.expires_at`,
-		sess.ID, sess.tokenHash[:], newHash[:], sealed, SessionRotationGrace.Seconds(), SessionRotationInterval.Seconds(), touch)
+		sess.ID, sess.tokenHash[:], newHash[:], sealed, SessionRotationGrace.Seconds(), SessionRotationInterval.Seconds(), touch, s.passkeyRP())
 	if err != nil {
 		return "", fmt.Errorf("rotate session: %w", err)
 	}
@@ -730,10 +740,11 @@ func (s *Store) rotateSession(ctx context.Context, sess *Session, touch bool) (s
 
 // sessionEnds is when a session s ends without further activity: the earliest
 // of the times that expiredSession compares. LEAST skips a null secondStepEnd.
-func (s *Store) sessionEnds() string {
-	ends := `s.expires_at, s.last_seen_at + ` + sessionIdle + `, s.created_at + ` + sessionAbsolute
+// rp is as in hasSecondStep.
+func (s *Store) sessionEnds(rp string) string {
+	ends := `s.expires_at, s.last_seen_at + ` + sessionIdle(rp) + `, s.created_at + ` + sessionAbsolute(rp)
 	if s.totpCipher != nil {
-		ends += `, ` + secondStepEnd
+		ends += `, ` + secondStepEnd(rp)
 	}
 	return `LEAST(` + ends + `)`
 }
@@ -744,21 +755,22 @@ func (s *Store) sessionEnds() string {
 func (s *Store) ExtendSession(ctx context.Context, id uuid.UUID) (time.Time, error) {
 	return s.sessionEnd(ctx, `UPDATE admin_sessions s SET last_seen_at = now()
 		FROM `+oneSessionPolicy+`
-		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession()+`
-		RETURNING `+s.sessionEnds(), id)
+		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession("$2")+`
+		RETURNING `+s.sessionEnds("$2"), id)
 }
 
 // SessionEndsAt returns when an open session ends without counting the call
 // as activity.
 func (s *Store) SessionEndsAt(ctx context.Context, id uuid.UUID) (time.Time, error) {
-	return s.sessionEnd(ctx, `SELECT `+s.sessionEnds()+`
+	return s.sessionEnd(ctx, `SELECT `+s.sessionEnds("$2")+`
 		FROM admin_sessions s CROSS JOIN `+oneSessionPolicy+`
-		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession(), id)
+		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession("$2"), id)
 }
 
+// sessionEnd runs query with the session's id as $1 and passkeyRP as $2.
 func (s *Store) sessionEnd(ctx context.Context, query string, id uuid.UUID) (time.Time, error) {
 	var ends time.Time
-	err := s.pool.QueryRow(ctx, query, id).Scan(&ends)
+	err := s.pool.QueryRow(ctx, query, id, s.passkeyRP()).Scan(&ends)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return time.Time{}, ErrInvalidToken
 	}
@@ -780,11 +792,11 @@ func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
 
 // ListSessions returns the user's live sessions, current first.
 func (s *Store) ListSessions(ctx context.Context, userID, currentID uuid.UUID, limit, offset int) ([]SessionInfo, error) {
-	rows, err := s.pool.Query(ctx, `SELECT s.id, s.created_at, s.last_seen_at, s.expires_at, s.ip_address, s.user_agent, s.method, `+keptSession+`
+	rows, err := s.pool.Query(ctx, `SELECT s.id, s.created_at, s.last_seen_at, s.expires_at, s.ip_address, s.user_agent, s.method, `+keptSession("$5")+`
 		FROM admin_sessions s CROSS JOIN `+oneSessionPolicy+`
-		WHERE s.user_id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession()+`
+		WHERE s.user_id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession("$5")+`
 		ORDER BY (s.id = $2) DESC, s.last_seen_at DESC
-		LIMIT $3 OFFSET $4`, userID, currentID, limit, offset)
+		LIMIT $3 OFFSET $4`, userID, currentID, limit, offset, s.passkeyRP())
 	if err != nil {
 		return nil, err
 	}

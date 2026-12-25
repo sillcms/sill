@@ -114,8 +114,8 @@ func TestEveryPlaceAgreesOnWhoHasASecondStep(t *testing.T) {
 				if tt.has(p) {
 					step = SecondFactorVerification
 				}
-				if res := signInForTest(t, tt.store, users[p.name], LoginMetadata{}); res.SecondFactor != step {
-					t.Errorf("%s: sign-in after the deadline needs %q, want %q", p.name, res.SecondFactor, step)
+				if got := s.needs(tt.store, users[p.name]).needs; got != step {
+					t.Errorf("%s: sign-in after the deadline needs %q, want %q", p.name, got, step)
 				}
 			}
 			s.save(TwoFactorPolicyInput{AllowedMethods: bothMethods})
@@ -140,11 +140,15 @@ func TestLosingTheOnlyMethodStartsTheDays(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newTrustSite(t)
 			u := tt.set(s)
-			late := userWithTestPassword(t, s.pool, s.store, "late@example.test", RoleEditor)
+			late := map[string]User{}
+			for _, name := range []string{"nothing", "a passkey of another address"} {
+				late[name] = userWithTestPassword(t, s.pool, s.store, uuid.NewString()+"@example.test", RoleEditor)
+			}
+			s.exec(`UPDATE passkey_credentials SET rp_id = 'old.example' WHERE id = $1`, s.addPasskey(late["a passkey of another address"].ID))
 			s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: new(14)})
 			passTwoStepTime(t, s.pool, 100*day)
-			if res := signInForTest(t, s.store, u, LoginMetadata{}); res.SecondFactor != SecondFactorVerification || res.SecondFactorMethod != tt.stays {
-				t.Fatalf("before the change = %q with %q, want %s", res.SecondFactor, res.SecondFactorMethod, tt.stays)
+			if step := s.needs(s.store, u); step.needs != SecondFactorVerification || step.method != tt.stays {
+				t.Fatalf("before the change = %q with %q, want %s", step.needs, step.method, tt.stays)
 			}
 
 			s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, AllowedMethods: tt.methods})
@@ -158,9 +162,11 @@ func TestLosingTheOnlyMethodStartsTheDays(t *testing.T) {
 				t.Fatalf("deadline = %v, %v; want 14 days from now", profile.TwoFactorDeadline, err)
 			}
 			wantAbout(t, "the time to set another one up", *profile.TwoFactorDeadline, 14*day)
-			// Someone who never had one gets no new days.
-			if res := signInForTest(t, s.store, late, LoginMetadata{}); res.SecondFactor != SecondFactorEnrollment {
-				t.Errorf("somebody who set nothing up in 100 days needs %q, want set-up", res.SecondFactor)
+			// Someone who had none that counted gets no new days.
+			for name, u := range late {
+				if step := s.needs(s.store, u); step.needs != SecondFactorEnrollment {
+					t.Errorf("somebody with %s after 100 days needs %q, want set-up", name, step.needs)
+				}
 			}
 
 			passTwoStepTime(t, s.pool, 10*day)
@@ -169,48 +175,148 @@ func TestLosingTheOnlyMethodStartsTheDays(t *testing.T) {
 			if sessionOpen(t, s.store, res.SessionToken) {
 				t.Error("the session outlived the days")
 			}
-			if res := signInForTest(t, s.store, u, LoginMetadata{}); res.SecondFactor != SecondFactorEnrollment || res.SecondFactorMethod != tt.setUp {
-				t.Errorf("after 15 days, with a save on day 10 = %q with %q, want set-up of %s", res.SecondFactor, res.SecondFactorMethod, tt.setUp)
+			if step := s.needs(s.store, u); step.needs != SecondFactorEnrollment || step.method != tt.setUp {
+				t.Errorf("after 15 days, with a save on day 10 = %q with %q, want set-up of %s", step.needs, step.method, tt.setUp)
 			}
 			s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, AllowedMethods: bothMethods})
-			if res := signInForTest(t, s.store, u, LoginMetadata{}); res.SecondFactor != SecondFactorVerification {
-				t.Errorf("with the method back = %q, want the second step", res.SecondFactor)
+			if step := s.needs(s.store, u); step.needs != SecondFactorVerification {
+				t.Errorf("with the method back = %q, want the second step", step.needs)
 			}
 		})
 	}
 }
 
-// A session from before the change is no longer one with a second step.
+// A session from before the change is no longer one with a second step. A browser
+// may have been trusted with either method.
 func TestAKeptSessionOfAMethodThatStoppedCounting(t *testing.T) {
 	s := newTrustSite(t)
 	s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: new(14)})
 	u, _ := s.person(RoleEditor)
+	s.exec(`UPDATE passkey_credentials SET created_at = now() - interval '200 days' WHERE id = $1`, s.addPasskey(u.ID))
 	passTwoStepTime(t, s.pool, 100*day)
-	for _, method := range []string{"totp", "recovery_code", "trusted_browser"} {
-		res := signInForTest(t, s.store, u, kept)
-		hash := HashToken(res.SessionToken)
-		s.exec(`UPDATE admin_sessions SET second_factor_state = 'verified', method = $2, expires_at = now() + interval '90 days' WHERE token_hash = $1`, hash[:], method)
-		ageSession(t, s.pool, res.SessionToken, 3*day, 2*day)
-		if !sessionOpen(t, s.store, res.SessionToken) {
-			t.Fatalf("%s: the kept session is closed while its method counts", method)
+	for _, tt := range []struct {
+		method string
+		left   []string
+	}{
+		{"totp", passkeyOnly}, {"recovery_code", passkeyOnly}, {"trusted_browser", passkeyOnly},
+		{"passkey", appOnly}, {"trusted_browser", appOnly},
+	} {
+		what := tt.method + " with only " + tt.left[0]
+		id := openTestSession(t, s.pool, u.ID, "verified")
+		s.exec(`UPDATE admin_sessions SET method = $2, keep_signed_in = true, expires_at = now() + interval '90 days' WHERE id = $1`, id, tt.method)
+		ageSession(t, s.pool, testToken(id), 3*day, 2*day)
+		if !sessionOpen(t, s.store, testToken(id)) {
+			t.Fatalf("%s: the kept session is closed while its method counts", what)
 		}
-		s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, AllowedMethods: passkeyOnly})
-		if !sessionOpen(t, s.store, res.SessionToken) {
-			t.Errorf("%s: the kept session ended at once", method)
+		s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, AllowedMethods: tt.left})
+		if !sessionOpen(t, s.store, testToken(id)) {
+			t.Errorf("%s: the kept session ended at once", what)
 		}
-		s.exec(`UPDATE two_factor_policy SET app_off_since = now() - interval '15 days'`)
-		ageSession(t, s.pool, res.SessionToken, 20*day, 2*day)
-		if sessionOpen(t, s.store, res.SessionToken) {
-			t.Errorf("%s: the kept session outlived the days", method)
+		s.exec(`UPDATE two_factor_policy SET app_off_since = app_off_since - interval '15 days', passkey_off_since = passkey_off_since - interval '15 days'`)
+		ageSession(t, s.pool, testToken(id), 20*day, 2*day)
+		if sessionOpen(t, s.store, testToken(id)) {
+			t.Errorf("%s: the kept session outlived the days", what)
 		}
 		s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, AllowedMethods: bothMethods})
 	}
 }
 
+// The rules that hold when a set-up ends decide, not those from when it began.
+func TestFinishingTheSetUpOfAnAppThatStoppedCounting(t *testing.T) {
+	s := newTrustSite(t)
+	u, secret := s.person(RoleEditor)
+	s.exec(`UPDATE user_totp SET enabled = false WHERE user_id = $1`, u.ID)
+	s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: new(14)})
+	passTwoStepTime(t, s.pool, 100*day)
+	s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, AllowedMethods: passkeyOnly})
+	s.addPasskey(u.ID)
+	token := s.trusted(u)
+	open := openTestSession(t, s.pool, u.ID, "verified")
+	if err := s.store.CompleteTwoFactorEnrollment(t.Context(), u.ID, open, currentCode(t, secret)); !errors.Is(err, ErrSecondStepNotCounted) {
+		t.Errorf("a signed-in person finishes the app = %v, want ErrSecondStepNotCounted", err)
+	}
+	s.skips("after the refusal", u, token)
+
+	s.exec(`DELETE FROM passkey_credentials`)
+	for name, finish := range map[string]func(uuid.UUID) error{
+		"on Account security": func(id uuid.UUID) error {
+			return s.store.CompleteTwoFactorEnrollment(t.Context(), u.ID, id, currentCode(t, secret))
+		},
+		"at sign-in": func(id uuid.UUID) error {
+			_, err := s.store.CompleteTwoFactorLogin(t.Context(), testToken(id), currentCode(t, secret), false, LoginMetadata{})
+			return err
+		},
+	} {
+		if err := finish(openTestSession(t, s.pool, u.ID, "pending_enrollment")); !errors.Is(err, ErrSecondStepNotCounted) {
+			t.Errorf("a waiting sign-in finishes the app %s = %v, want ErrSecondStepNotCounted", name, err)
+		}
+		if step := s.needs(s.store, u); step.needs != SecondFactorEnrollment {
+			t.Errorf("then sign-in needs %q, want the set-up", step.needs)
+		}
+	}
+}
+
+// A sign-in that waits for set-up proved only a password.
+func TestAWaitingSignInAddsOnlyTheFirstSecondStep(t *testing.T) {
+	s := newTrustSite(t)
+	s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: new(0)})
+	const unfinishedApp = `UPDATE user_totp SET enabled = false WHERE user_id = $1`
+	const waitingSignIns = `SELECT count(*) FROM admin_sessions WHERE user_id = $1 AND second_factor_state = 'pending_enrollment'`
+	finishApp := func(u User, session uuid.UUID, secret string) error {
+		return s.store.CompleteTwoFactorEnrollment(t.Context(), u.ID, session, currentCode(t, secret))
+	}
+	signInWithApp := func(u User, session uuid.UUID, secret string) error {
+		_, err := s.store.CompleteTwoFactorLogin(t.Context(), testToken(session), currentCode(t, secret), false, LoginMetadata{})
+		return err
+	}
+	for name, finish := range map[string]func(User, uuid.UUID, string) error{"on Account security": finishApp, "at sign-in": signInWithApp} {
+		u, secret := s.person(RoleEditor)
+		s.exec(unfinishedApp, u.ID)
+		waiting := openTestSession(t, s.pool, u.ID, "pending_enrollment")
+		s.addPasskey(u.ID)
+		if err := finish(u, waiting, secret); !errors.Is(err, ErrInvalidToken) {
+			t.Errorf("an app next to a passkey, %s = %v, want ErrInvalidToken", name, err)
+		}
+		if n := s.count(`SELECT count(*) FROM user_totp WHERE user_id = $1 AND enabled`, u.ID); n != 0 {
+			t.Errorf("the app is on, %s", name)
+		}
+
+		u, secret = s.person(RoleEditor)
+		s.exec(unfinishedApp, u.ID)
+		other, _ := s.person(RoleEditor)
+		openTestSession(t, s.pool, other.ID, "pending_enrollment")
+		openTestSession(t, s.pool, u.ID, "pending_enrollment")
+		first := openTestSession(t, s.pool, u.ID, "pending_enrollment")
+		if err := finish(u, first, secret); err != nil {
+			t.Fatalf("the first second step, %s: %v", name, err)
+		}
+		if n := s.count(waitingSignIns+` AND id <> $2`, u.ID, first); n != 0 {
+			t.Errorf("%d other sign-ins still wait for set-up, %s; want 0", n, name)
+		}
+		if n := s.count(waitingSignIns, other.ID); n != 1 {
+			t.Errorf("%d sign-ins of somebody else wait, %s; want 1", n, name)
+		}
+	}
+	u, secret := s.person(RoleEditor)
+	s.exec(unfinishedApp, u.ID)
+	ended := openTestSession(t, s.pool, u.ID, "verified")
+	if err := s.store.DeleteSession(t.Context(), ended); err != nil {
+		t.Fatal(err)
+	}
+	if err := finishApp(u, ended, secret); !errors.Is(err, ErrInvalidToken) {
+		t.Errorf("a session that ended = %v, want ErrInvalidToken", err)
+	}
+}
+
 func TestACodeCountsOnlyWhileItsMethodDoes(t *testing.T) {
 	s := newTrustSite(t)
-	u, enrollment := enrolledUser(t, s.pool, s.store, "codes@example.test", RoleEditor)
-	secret := enrollmentSecret(t, enrollment)
+	u, secret := s.person(RoleEditor)
+	const recoveryCode = "abcdefghijkl"
+	hashes, err := hashRecoveryCodes([]string{recoveryCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.exec(`UPDATE user_totp SET recovery_code_hashes = jsonb_build_array($2::text) WHERE user_id = $1`, u.ID, hashes[0])
 	finish := func(pending, code string, recovery bool) error {
 		_, err := s.store.CompleteTwoFactorLogin(t.Context(), pending, code, recovery, LoginMetadata{TrustBrowser: true})
 		return err
@@ -220,7 +326,7 @@ func TestACodeCountsOnlyWhileItsMethodDoes(t *testing.T) {
 	if err := finish(early, currentCode(t, secret), false); !errors.Is(err, ErrSecondStepNotCounted) {
 		t.Errorf("a code after the app stopped counting = %v, want ErrSecondStepNotCounted", err)
 	}
-	if err := finish(early, enrollment.RecoveryCodes[0], true); !errors.Is(err, ErrSecondStepNotCounted) {
+	if err := finish(early, recoveryCode, true); !errors.Is(err, ErrSecondStepNotCounted) {
 		t.Errorf("a recovery code of somebody without a method = %v, want ErrSecondStepNotCounted", err)
 	}
 	s.addPasskey(u.ID)
@@ -234,7 +340,7 @@ func TestACodeCountsOnlyWhileItsMethodDoes(t *testing.T) {
 	if n := s.count(`SELECT count(*) FROM trusted_browsers`); n != 0 {
 		t.Errorf("%d browsers trusted by a step that does not count, want 0", n)
 	}
-	if err := finish(res.SessionToken, enrollment.RecoveryCodes[0], true); err != nil {
+	if err := finish(res.SessionToken, recoveryCode, true); err != nil {
 		t.Errorf("a recovery code of somebody with a passkey = %v, want success", err)
 	}
 	if _, err := s.store.StartTwoFactorEnrollment(t.Context(), testdb.User(t, s.pool, "editor")); !errors.Is(err, ErrSecondStepNotCounted) {

@@ -25,6 +25,7 @@ import {
   CodeSchema,
   enrollMutation,
   finishSignIn,
+  passkeyOfOtherAccount,
   setupKey,
   signInExpired,
   signInTimedOut,
@@ -104,6 +105,7 @@ function LoginPage() {
       <TwoStep
         key={`${challenge.method} ${challenge.setup_required}`}
         challenge={challenge}
+        account={getValues('email') || 'the account you chose at single sign-on'}
         password={getValues('password')}
         // A passkey starts a new session, which does not know what single
         // sign-on was asked.
@@ -231,6 +233,7 @@ function LoginPage() {
 // or a passkey, which then signs in.
 function TwoStep({
   challenge: { setup_required: setup, method, can_trust_browser: canTrust },
+  account,
   password,
   keepSignedInBox,
   signInWithPasskey,
@@ -239,6 +242,7 @@ function TwoStep({
   onExpired,
 }: {
   challenge: TwoFactorChallenge;
+  account: string;
   password: string;
   keepSignedInBox: ReactNode;
   signInWithPasskey: (trustBrowser: boolean) => Promise<LoginResult>;
@@ -320,6 +324,7 @@ function TwoStep({
         {passkey && (
           <PasskeyStep
             setup={setup}
+            account={account}
             password={password}
             signIn={() => signInWithPasskey(trustBrowser)}
             onResult={onResult}
@@ -422,6 +427,7 @@ function TwoStep({
 
 function PasskeyStep({
   setup,
+  account,
   password,
   signIn,
   onResult,
@@ -429,6 +435,7 @@ function PasskeyStep({
   children,
 }: {
   setup: boolean;
+  account: string;
   password: string;
   signIn: () => Promise<LoginResult>;
   onResult: (result: LoginResult) => void;
@@ -447,13 +454,15 @@ function PasskeyStep({
     onSuccess: () => setAdded(true),
     onError,
   });
-  const use = useMutation({ mutationFn: signIn, gcTime: 0, meta: { errorToast: false }, onSuccess: onResult });
+  const use = useMutation({ mutationFn: signIn, gcTime: 0, meta: { errorToast: false }, onSuccess: onResult, onError });
   const error = adding ? add.error : use.error;
+  // The server doesn't say whose sign-in waits: the page knows what was typed.
+  const message = passkeyOfOtherAccount(error) ? `That passkey belongs to another account. Use the passkey of ${account}.` : securityErrorText(error);
 
   if (!passkeysSupported()) return <AuthError>This browser does not support passkeys. Sign in with one that does.</AuthError>;
   return (
     <>
-      <div role="alert">{error && <AuthError>{securityErrorText(error)}</AuthError>}</div>
+      <div role="alert">{error && <AuthError>{message}</AuthError>}</div>
       {setup && added && <p className="ui-help" role="status">Your passkey is saved. Use it now to sign in.</p>}
       {!adding && children}
       {adding ? (

@@ -281,8 +281,10 @@ func (s *Store) ResealLegacyTwoFactorSecrets(ctx context.Context) (resealed, unr
 
 // CompleteTwoFactorEnrollment enables a started enrollment after the user
 // proves their authenticator can produce its codes. Browsers that they trusted
-// with a passkey before ask for the second step again.
-func (s *Store) CompleteTwoFactorEnrollment(ctx context.Context, userID uuid.UUID, code string) error {
+// with a passkey before ask for the second step again. It returns
+// ErrSecondStepNotCounted when the site's rules stopped counting the app since the
+// start, and ErrInvalidToken as checkSetUp does.
+func (s *Store) CompleteTwoFactorEnrollment(ctx context.Context, userID, sessionID uuid.UUID, code string) error {
 	rec, err := s.totpRecord(ctx, userID)
 	if err != nil {
 		return err
@@ -298,7 +300,7 @@ func (s *Store) CompleteTwoFactorEnrollment(ctx context.Context, userID uuid.UUI
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+		if err := s.lockSetUp(ctx, tx, userID, sessionID, SecondStepApp); err != nil {
 			return err
 		}
 		res, err := tx.Exec(ctx, `UPDATE user_totp SET enabled = true, last_used_step = $3, updated_at = now()
@@ -309,6 +311,9 @@ func (s *Store) CompleteTwoFactorEnrollment(ctx context.Context, userID uuid.UUI
 		}
 		if res.RowsAffected() != 1 {
 			return ErrTwoFactorAlreadyOn
+		}
+		if err := s.endWaitingSignIns(ctx, tx, userID, sessionID); err != nil {
+			return err
 		}
 		return endTrust(ctx, tx, userID)
 	})

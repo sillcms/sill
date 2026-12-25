@@ -27,8 +27,8 @@ func (s *Store) ResolvePendingSecondFactor(ctx context.Context, plaintext string
 		s.ip_address, s.user_agent, s.second_factor_state,
 		u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish
 		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN `+oneSessionPolicy+`
-		WHERE s.token_hash = $1 AND s.second_factor_state IN ('pending_verification', 'pending_enrollment') AND`+s.activeSession(),
-		hash[:]).Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
+		WHERE s.token_hash = $1 AND s.second_factor_state IN ('pending_verification', 'pending_enrollment') AND`+s.activeSession("$2"),
+		hash[:], s.passkeyRP()).Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
 		&sess.IPAddress, &sess.UserAgent, &sess.SecondFactorState,
 		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -116,10 +116,10 @@ func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code stri
 	newHash := HashToken(newToken)
 	oldHash := HashToken(plaintext)
 	res, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (LoginResult, error) {
-		if err := s.lockSecondStep(ctx, tx, u.ID, recovery); err != nil {
-			return LoginResult{}, err
-		}
 		if sess.SecondFactorState == "pending_enrollment" {
+			if err := s.lockSetUp(ctx, tx, u.ID, sess.ID, SecondStepApp); err != nil {
+				return LoginResult{}, err
+			}
 			res, err := tx.Exec(ctx, `UPDATE user_totp SET enabled = true, last_used_step = $3, updated_at = now()
 				WHERE user_id = $1 AND NOT enabled AND secret_ciphertext = $2
 				AND (last_used_step IS NULL OR last_used_step < $3)`, u.ID, rec.secretCiphertext, totpStep)
@@ -129,6 +129,8 @@ func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code stri
 			if res.RowsAffected() != 1 {
 				return LoginResult{}, ErrInvalidTwoFactorCode
 			}
+		} else if err := s.lockSecondStep(ctx, tx, u.ID, recovery); err != nil {
+			return LoginResult{}, err
 		} else if !recovery {
 			res, err := tx.Exec(ctx, `UPDATE user_totp SET last_used_step = $2, updated_at = now()
 				WHERE user_id = $1 AND (last_used_step IS NULL OR last_used_step < $2)`, u.ID, totpStep)
@@ -166,6 +168,9 @@ func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code stri
 			return LoginResult{}, err
 		}
 		if sess.SecondFactorState == "pending_enrollment" {
+			if err := s.endWaitingSignIns(ctx, tx, u.ID, sess.ID); err != nil {
+				return LoginResult{}, err
+			}
 			if err := endTrust(ctx, tx, u.ID); err != nil {
 				return LoginResult{}, err
 			}
@@ -206,4 +211,56 @@ func (s *Store) lockSecondStep(ctx context.Context, tx pgx.Tx, userID uuid.UUID,
 		return ErrSecondStepNotCounted
 	}
 	return nil
+}
+
+// lockSetUp must be the first statement of a transaction in which the user's
+// session sets up method. It takes the locks that useTrustedBrowser describes, but
+// on the user the one that lets no other set-up or sign-in in, so that of two
+// set-ups at once the second sees what the first added. Then it runs checkSetUp.
+func (s *Store) lockSetUp(ctx context.Context, tx pgx.Tx, userID, sessionID uuid.UUID, method string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+		return err
+	}
+	if err := lockPolicies(ctx, tx); err != nil {
+		return err
+	}
+	return s.checkSetUp(ctx, tx, userID, sessionID, method)
+}
+
+// checkSetUp returns ErrInvalidToken when the session has ended, and for one that
+// waits for set-up also when the user has a second step that counts: it proved
+// only a password, so it may add the first one and nothing else. A method that
+// does not count is ErrSecondStepNotCounted, except for a passkey that a signed-in
+// user adds, which also signs in on its own.
+func (s *Store) checkSetUp(ctx context.Context, q rowQuerier, userID, sessionID uuid.UUID, method string) error {
+	counts := `tp.passkey_off_since IS NULL`
+	if method == SecondStepApp {
+		counts = appCounts("$3")
+	}
+	var state string
+	var ok, has bool
+	err := q.QueryRow(ctx, `SELECT s.second_factor_state, `+counts+`, `+hasSecondStep("$3")+`
+		FROM admin_sessions s JOIN users u ON u.id = s.user_id LEFT JOIN two_factor_policy tp ON tp.id
+		WHERE s.id = $1 AND s.user_id = $2 AND s.expires_at > now()`, sessionID, userID, s.passkeyRP()).Scan(&state, &ok, &has)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrInvalidToken
+	case err != nil:
+		return err
+	case state != "verified" && (state != "pending_enrollment" || has):
+		return ErrInvalidToken
+	case !ok && (state != "verified" || method != SecondStepPasskey):
+		return ErrSecondStepNotCounted
+	}
+	return nil
+}
+
+// endWaitingSignIns ends the user's sign-ins that wait for set-up, except
+// keepSessionID, once a set-up under lockSetUp gave the user a second step that
+// counts.
+func (s *Store) endWaitingSignIns(ctx context.Context, tx pgx.Tx, userID, keepSessionID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING users u LEFT JOIN two_factor_policy tp ON tp.id
+		WHERE u.id = $1 AND s.user_id = u.id AND s.id <> $2 AND s.second_factor_state = 'pending_enrollment'
+			AND `+hasSecondStep("$3"), userID, keepSessionID, s.passkeyRP())
+	return err
 }

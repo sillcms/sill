@@ -7,10 +7,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
 	"gocms/api/internal/auth/oidctest"
+	"gocms/api/internal/db"
 	"gocms/api/internal/testdb"
 )
 
@@ -32,6 +34,15 @@ func newTrustSite(t *testing.T) trustSite {
 	}
 	s := trustSite{t, pool, store}
 	s.save(TwoFactorPolicyInput{AllowTrustedBrowsers: new(true)})
+	return s
+}
+
+// next is the same site for a test that follows another one: the rules are as
+// newTrustSite left them, and only the people are still there.
+func (s trustSite) next(t *testing.T) trustSite {
+	t.Helper()
+	s.T = t
+	s.save(TwoFactorPolicyInput{GraceDays: new(0), AllowedMethods: bothMethods, AllowTrustedBrowsers: new(true)})
 	return s
 }
 
@@ -104,6 +115,28 @@ func (s trustSite) person(role Role) (User, string) {
 	return u, secret
 }
 
+// trusted makes a browser of u a trusted one and returns its token.
+func (s trustSite) trusted(u User) string {
+	s.Helper()
+	id := uuid.New()
+	hash := HashToken(testToken(id))
+	s.exec(`INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at) VALUES ($1, $2, $3, now() + interval '30 days')`, id, u.ID, hash[:])
+	return testToken(id)
+}
+
+// needs is what a sign-in of u with the right password needs next. Unlike
+// signInForTest it checks no password, which takes most of a sign-in's time.
+func (s trustSite) needs(store *Store, u User) secondStep {
+	s.Helper()
+	step, err := db.InTx(s.Context(), s.pool, func(tx pgx.Tx) (secondStep, error) {
+		return store.secondFactorState(s.Context(), tx, u.ID, "password")
+	})
+	if err != nil {
+		s.Fatalf("second step of a sign-in: %v", err)
+	}
+	return step
+}
+
 func (s trustSite) asksAgain(what string, u User, token string) {
 	s.Helper()
 	if res := signInForTest(s.T, s.store, u, LoginMetadata{TrustedBrowser: token}); res.SecondFactor != SecondFactorVerification {
@@ -124,10 +157,11 @@ func TestTrustedBrowserSkipsOnlyTheSecondStep(t *testing.T) {
 	s := newTrustSite(t)
 	u, secret := s.person(RoleEditor)
 	other, _ := s.person(RoleEditor)
-	if res := s.pending(u); !res.CanTrustBrowser || res.SecondFactorMethod != SecondStepApp {
-		t.Errorf("challenge = %+v, want an authenticator code and the choice to trust", res)
+	pending := s.pending(u)
+	if !pending.CanTrustBrowser || pending.SecondFactorMethod != SecondStepApp {
+		t.Errorf("challenge = %+v, want an authenticator code and the choice to trust", pending)
 	}
-	plain, err := s.store.CompleteTwoFactorLogin(t.Context(), s.pending(u).SessionToken, currentCode(t, secret), false, LoginMetadata{})
+	plain, err := s.store.CompleteTwoFactorLogin(t.Context(), pending.SessionToken, currentCode(t, secret), false, LoginMetadata{})
 	if err != nil || plain.TrustedBrowserToken != "" {
 		t.Fatalf("without the choice = token %q, %v; want none", plain.TrustedBrowserToken, err)
 	}
@@ -174,7 +208,7 @@ func TestTrustedBrowserSkipsOnlyTheSecondStep(t *testing.T) {
 	if list, err := s.store.ListTrustedBrowsers(t.Context(), u.ID, token, 50, 0); err != nil || len(list) != 0 {
 		t.Errorf("trusted browsers after 30 days = %+v, %v; want none", list, err)
 	}
-	if err := NewCleanupWorker(s.pool, 90*day).Work(t.Context(), &river.Job[CleanupArgs]{}); err != nil {
+	if err := NewCleanupWorker(s.pool, 90*day, "localhost").Work(t.Context(), &river.Job[CleanupArgs]{}); err != nil {
 		t.Fatal(err)
 	}
 	if n := s.count(`SELECT count(*) FROM trusted_browsers`); n != 0 {
@@ -196,72 +230,63 @@ func TestTrustIsOffUntilTheSiteAllowsIt(t *testing.T) {
 
 func TestWhatEndsTrust(t *testing.T) {
 	const newPassword = "another long passphrase"
-	reset := func(s trustSite, u User) error {
-		token, _, err := s.store.CreateResetToken(s.Context(), u.Email)
-		if err != nil {
-			return err
-		}
-		return s.store.ResetPassword(s.Context(), token, newPassword)
+	type person struct {
+		User
+		secret  string
+		session uuid.UUID
 	}
-	session := func(s trustSite, u User) uuid.UUID {
-		s.Helper()
-		var id uuid.UUID
-		if err := s.pool.QueryRow(s.Context(), `SELECT id FROM admin_sessions WHERE user_id = $1 AND second_factor_state = 'verified' ORDER BY created_at DESC LIMIT 1`, u.ID).Scan(&id); err != nil {
-			s.Fatal(err)
-		}
-		return id
-	}
-	policy := func(in TwoFactorPolicyInput) func(trustSite, User) error {
-		return func(s trustSite, _ User) error {
+	policy := func(in TwoFactorPolicyInput) func(trustSite, person) error {
+		return func(s trustSite, _ person) error {
 			_, err := s.store.PutTwoFactorPolicy(s.Context(), in)
 			return err
 		}
 	}
-	setRole := func(role Role) func(trustSite, User) error {
-		return func(s trustSite, u User) error {
+	setRole := func(role Role) func(trustSite, person) error {
+		return func(s trustSite, u person) error {
 			_, err := s.store.UpdateUser(s.Context(), u.ID, UserChange{Role: &role})
 			return err
 		}
 	}
+	const unfinishedApp = `UPDATE user_totp SET enabled = false WHERE user_id = $1`
+	site := newTrustSite(t)
 	for _, tt := range []struct {
 		name string
-		do   func(trustSite, User) error
+		do   func(trustSite, person) error
 		// stays is true for what must leave the trust alone.
 		stays bool
 	}{
-		{"password change", func(s trustSite, u User) error {
-			return s.store.ChangePassword(s.Context(), u.ID, session(s, u), keepTestPassword, newPassword)
+		{"password change", func(s trustSite, u person) error {
+			return s.store.ChangePassword(s.Context(), u.ID, u.session, keepTestPassword, newPassword)
 		}, false},
-		{"password reset", reset, false},
-		{"turning two-step off", func(s trustSite, u User) error { return s.store.DisableTwoFactor(s.Context(), u.ID, session(s, u)) }, false},
-		{"setting the app up next to a passkey", func(s trustSite, u User) error {
-			s.exec(`DELETE FROM user_totp WHERE user_id = $1`, u.ID)
+		{"password reset", func(s trustSite, u person) error {
+			token, _, err := s.store.CreateResetToken(s.Context(), u.Email)
+			if err != nil {
+				return err
+			}
+			return s.store.ResetPassword(s.Context(), token, newPassword)
+		}, false},
+		{"turning two-step off", func(s trustSite, u person) error { return s.store.DisableTwoFactor(s.Context(), u.ID, u.session) }, false},
+		{"setting the app up next to a passkey", func(s trustSite, u person) error {
+			s.exec(unfinishedApp, u.ID)
 			s.addPasskey(u.ID)
-			enrollment, err := s.store.StartTwoFactorEnrollment(s.Context(), u.ID)
-			if err != nil {
-				return err
-			}
-			return s.store.CompleteTwoFactorEnrollment(s.Context(), u.ID, currentCode(s.T, enrollmentSecret(s.T, enrollment)))
+			return s.store.CompleteTwoFactorEnrollment(s.Context(), u.ID, u.session, currentCode(s.T, u.secret))
 		}, false},
-		{"setting the app up at sign-in", func(s trustSite, u User) error {
-			s.exec(`DELETE FROM user_totp WHERE user_id = $1`, u.ID)
-			s.save(TwoFactorPolicyInput{RequiredRoles: []Role{u.Role}})
-			res := signInForTest(s.T, s.store, u, LoginMetadata{})
-			enrollment, err := s.store.StartTwoFactorEnrollment(s.Context(), u.ID)
-			if err != nil {
-				return err
-			}
-			_, err = s.store.CompleteTwoFactorLogin(s.Context(), res.SessionToken, currentCode(s.T, enrollmentSecret(s.T, enrollment)), false, LoginMetadata{})
+		{"setting the app up at sign-in", func(s trustSite, u person) error {
+			s.exec(unfinishedApp, u.ID)
+			waiting := testToken(openTestSession(s.T, s.pool, u.ID, "pending_enrollment"))
+			_, err := s.store.CompleteTwoFactorLogin(s.Context(), waiting, currentCode(s.T, u.secret), false, LoginMetadata{})
 			return err
 		}, false},
-		{"removal from the command line", func(s trustSite, u User) error { return s.store.RemoveTwoFactor(s.Context(), u.ID) }, false},
-		{"reset by an administrator", func(s trustSite, u User) error { return s.store.ResetTwoFactor(s.Context(), u.ID) }, false},
-		{"removing a passkey", func(s trustSite, u User) error {
-			return s.store.DeletePasskey(s.Context(), u.ID, s.addPasskey(u.ID), session(s, u))
+		{"removal from the command line", func(s trustSite, u person) error { return s.store.RemoveTwoFactor(s.Context(), u.ID) }, false},
+		{"reset by an administrator", func(s trustSite, u person) error { return s.store.ResetTwoFactor(s.Context(), u.ID) }, false},
+		{"removing a passkey", func(s trustSite, u person) error {
+			return s.store.DeletePasskey(s.Context(), u.ID, s.addPasskey(u.ID), u.session)
 		}, false},
 		{"another role", setRole(RoleAuthor), false},
-		{"signing out everywhere else", func(s trustSite, u User) error { return s.store.RevokeOtherSessions(s.Context(), u.ID, session(s, u)) }, false},
-		{"deactivation", func(s trustSite, u User) error {
+		{"signing out everywhere else", func(s trustSite, u person) error {
+			return s.store.RevokeOtherSessions(s.Context(), u.ID, u.session)
+		}, false},
+		{"deactivation", func(s trustSite, u person) error {
 			if _, err := s.store.DeactivateUser(s.Context(), u.ID); err != nil {
 				return err
 			}
@@ -269,54 +294,71 @@ func TestWhatEndsTrust(t *testing.T) {
 			return err
 		}, false},
 		{"the site turning the choice off", policy(TwoFactorPolicyInput{AllowTrustedBrowsers: new(false)}), false},
-		{"a method that stops counting", policy(TwoFactorPolicyInput{AllowedMethods: []string{SecondStepApp}}), false},
-		{"removing all", func(s trustSite, u User) error { return s.store.RemoveTrustedBrowsers(s.Context(), u.ID) }, false},
-		{"removing this one", func(s trustSite, u User) error {
+		{"a method that stops counting", policy(TwoFactorPolicyInput{AllowedMethods: appOnly}), false},
+		{"removing all", func(s trustSite, u person) error { return s.store.RemoveTrustedBrowsers(s.Context(), u.ID) }, false},
+		{"removing this one", func(s trustSite, u person) error {
 			list, err := s.store.ListTrustedBrowsers(s.Context(), u.ID, "", 50, 0)
 			if err != nil || len(list) != 1 {
 				s.Fatalf("trusted browsers = %+v, %v; want one", list, err)
 			}
 			return s.store.RemoveTrustedBrowser(s.Context(), u.ID, list[0].ID)
 		}, false},
-		{"a restore from the admin", func(s trustSite, _ User) error {
+		{"a restore from the admin", func(s trustSite, _ person) error {
 			before := uuid.New()
 			s.exec(`INSERT INTO backups (id, kind) VALUES ($1, 'pre_restore')`, before)
 			s.exec(`INSERT INTO restore_drills (id, kind, status, started_at, pre_restore_backup) VALUES ($1, 'restore', 'succeeded', now(), $2)`, uuid.New(), before)
 			return nil
 		}, false},
 
-		{"no more publishing", func(s trustSite, u User) error {
+		{"no more publishing", func(s trustSite, u person) error {
 			_, err := s.store.UpdateUser(s.Context(), u.ID, UserChange{CanPublish: new(false)})
 			return err
 		}, true},
-		{"signing out here", func(s trustSite, u User) error { return s.store.DeleteSession(s.Context(), session(s, u)) }, true},
-		{"signing out one session", func(s trustSite, u User) error { return s.store.RevokeSession(s.Context(), u.ID, session(s, u)) }, true},
+		{"signing out here", func(s trustSite, u person) error { return s.store.DeleteSession(s.Context(), u.session) }, true},
+		{"signing out one session", func(s trustSite, u person) error { return s.store.RevokeSession(s.Context(), u.ID, u.session) }, true},
 		{"new days and roles", policy(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: new(3)}), true},
 		{"the same methods", policy(TwoFactorPolicyInput{AllowedMethods: []string{SecondStepPasskey, SecondStepApp}}), true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			s := newTrustSite(t)
-			u, secret := s.person(RoleEditor)
-			token := s.trust(u, secret).TrustedBrowserToken
-			// The bystander keeps the password too, for the end of the test.
-			const copyPassword = `UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE id = $2) WHERE id = $1`
-			bystander := testdb.User(t, s.pool, "editor")
-			s.exec(copyPassword, bystander, u.ID)
-			s.exec(`INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at) VALUES ($1, $2, '\x01', now() + interval '1 day')`, uuid.New(), bystander)
+			s := site.next(t)
+			var u person
+			u.User, u.secret = s.person(RoleEditor)
+			u.session = openTestSession(t, s.pool, u.ID, "verified")
+			token := s.trusted(u.User)
 			if err := tt.do(s, u); err != nil {
 				t.Fatal(err)
 			}
 			s.save(TwoFactorPolicyInput{AllowTrustedBrowsers: new(true)})
 			if tt.stays {
-				s.skips(tt.name, u, token)
+				s.skips(tt.name, u.User, token)
 				return
 			}
 			// Whatever took the second step or the password away, both are back.
 			s.exec(`INSERT INTO user_totp (user_id, secret_ciphertext, enabled, recovery_code_hashes) VALUES ($1, 'x', true, '[]') ON CONFLICT DO NOTHING`, u.ID)
-			s.exec(copyPassword, u.ID, bystander)
-			s.asksAgain(tt.name, u, token)
+			setTestPassword(t, s.pool, u.ID)
+			s.asksAgain(tt.name, u.User, token)
 		})
 	}
+}
+
+// The list on Account security holds every browser, so nobody can have more.
+func TestTheOldestTrustedBrowserMakesRoom(t *testing.T) {
+	s := newTrustSite(t)
+	u, secret := s.person(RoleEditor)
+	other, _ := s.person(RoleEditor)
+	theirs, oldest, second := s.trusted(other), s.trusted(u), s.trusted(u)
+	s.exec(`INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at)
+		SELECT gen_random_uuid(), $1, sha256(n::text::bytea), now() + interval '30 days' FROM generate_series(3, 50) n`, u.ID)
+	s.skips("the oldest of fifty", u, oldest)
+	newest := s.trust(u, secret).TrustedBrowserToken
+	list, err := s.store.ListTrustedBrowsers(t.Context(), u.ID, newest, 100, 0)
+	if err != nil || len(list) != 50 || !list[0].Current {
+		t.Errorf("%d browsers, %v; want 50 with the new one first", len(list), err)
+	}
+	s.asksAgain("the oldest", u, oldest)
+	s.skips("the second oldest", u, second)
+	s.skips("the newest", u, newest)
+	s.skips("somebody else's", other, theirs)
 }
 
 // Whatever ends the trust while a sign-in waits for it wins, whether the sign-in
@@ -324,7 +366,9 @@ func TestWhatEndsTrust(t *testing.T) {
 func TestEndingTrustWinsOverASignInInFlight(t *testing.T) {
 	const lockUser = `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`
 	const lockRules = `SELECT 1 FROM session_policy WHERE id = $1 FOR UPDATE`
+	const trustedBrowsers = `SELECT count(*) FROM trusted_browsers WHERE user_id = $1`
 	author := RoleAuthor
+	site := newTrustSite(t)
 	for _, tt := range []struct {
 		name, lock string
 		do         func(s trustSite, u User, session uuid.UUID) error
@@ -355,10 +399,18 @@ func TestEndingTrustWinsOverASignInInFlight(t *testing.T) {
 			}
 			return u.ID
 		}
+		// secondStep gives the second step of a sign-in that waits for it.
+		secondStep := func(s trustSite, u User, secret string) func() error {
+			waiting, code := testToken(openTestSession(s.T, s.pool, u.ID, "pending_verification")), currentCode(s.T, secret)
+			return func() error {
+				_, err := s.store.CompleteTwoFactorLogin(s.Context(), waiting, code, false, LoginMetadata{TrustBrowser: true})
+				return err
+			}
+		}
 		t.Run(tt.name+" before a trusted sign-in", func(t *testing.T) {
-			s := newTrustSite(t)
-			u, secret := s.person(RoleEditor)
-			token, session := s.trust(u, secret).TrustedBrowserToken, s.openSession(u)
+			s := site.next(t)
+			u, _ := s.person(RoleEditor)
+			token, session := s.trusted(u), openTestSession(t, s.pool, u.ID, "verified")
 			var res LoginResult
 			errs := testdb.Queue(t, s.pool, tt.lock, id(u), func() error { return tt.do(s, u, session) }, func() (err error) {
 				res, err = s.store.Login(t.Context(), u.Email, keepTestPassword, LoginMetadata{TrustedBrowser: token})
@@ -367,51 +419,35 @@ func TestEndingTrustWinsOverASignInInFlight(t *testing.T) {
 			if errs[0] != nil || !errors.Is(errs[1], tt.signIn) {
 				t.Fatalf("change = %v, sign-in = %v; want nil and %v", errs[0], errs[1], tt.signIn)
 			}
-			if n := s.count(`SELECT count(*) FROM admin_sessions WHERE method = 'trusted_browser'`); n != 0 {
+			if n := s.count(`SELECT count(*) FROM admin_sessions WHERE user_id = $1 AND method = 'trusted_browser'`, u.ID); n != 0 {
 				t.Errorf("the sign-in skipped the second step after the trust ended (%+v)", res)
 			}
 		})
 		t.Run(tt.name+" before a second step", func(t *testing.T) {
-			s := newTrustSite(t)
+			s := site.next(t)
 			u, secret := s.person(RoleEditor)
-			pending, session := s.pending(u).SessionToken, s.openSession(u)
-			code := currentCode(t, secret)
-			errs := testdb.Queue(t, s.pool, tt.lock, id(u), func() error { return tt.do(s, u, session) }, func() error {
-				_, err := s.store.CompleteTwoFactorLogin(t.Context(), pending, code, false, LoginMetadata{TrustBrowser: true})
-				return err
-			})
+			step, session := secondStep(s, u, secret), openTestSession(t, s.pool, u.ID, "verified")
+			errs := testdb.Queue(t, s.pool, tt.lock, id(u), func() error { return tt.do(s, u, session) }, step)
 			if errs[0] != nil || !errors.Is(errs[1], tt.step) {
 				t.Errorf("change = %v, second step = %v; want nil and %v", errs[0], errs[1], tt.step)
 			}
-			if n := s.count(`SELECT count(*) FROM trusted_browsers`); n != 0 {
+			if n := s.count(trustedBrowsers, u.ID); n != 0 {
 				t.Errorf("%d browsers trusted after the change, want 0", n)
 			}
 		})
 		t.Run("a second step before "+tt.name, func(t *testing.T) {
-			s := newTrustSite(t)
+			s := site.next(t)
 			u, secret := s.person(RoleEditor)
-			pending, session := s.pending(u).SessionToken, s.openSession(u)
-			code := currentCode(t, secret)
-			errs := testdb.Queue(t, s.pool, tt.lock, id(u), func() error {
-				_, err := s.store.CompleteTwoFactorLogin(t.Context(), pending, code, false, LoginMetadata{TrustBrowser: true})
-				return err
-			}, func() error { return tt.do(s, u, session) })
+			step, session := secondStep(s, u, secret), openTestSession(t, s.pool, u.ID, "verified")
+			errs := testdb.Queue(t, s.pool, tt.lock, id(u), step, func() error { return tt.do(s, u, session) })
 			if errs[0] != nil || errs[1] != nil {
 				t.Fatalf("second step = %v, change = %v; want both done", errs[0], errs[1])
 			}
-			if n := s.count(`SELECT count(*) FROM trusted_browsers`); n != 0 {
+			if n := s.count(trustedBrowsers, u.ID); n != 0 {
 				t.Errorf("%d browsers trusted after the change, want 0", n)
 			}
 		})
 	}
-}
-
-func (s trustSite) openSession(u User) uuid.UUID {
-	s.Helper()
-	id := uuid.New()
-	s.exec(`INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, second_factor_state, method)
-		VALUES ($1, $2, $3, now() + interval '1 hour', 'verified', 'totp')`, id, u.ID, id[:])
-	return id
 }
 
 // Every operation takes the user, then the rules, then trusted browsers.
@@ -438,6 +474,7 @@ func TestTrustLocksInOneOrder(t *testing.T) {
 		_, err := s.store.PutTwoFactorPolicy(s.Context(), TwoFactorPolicyInput{AllowTrustedBrowsers: new(false)})
 		return err
 	}
+	site := newTrustSite(t)
 	for _, tt := range []struct {
 		name          string
 		op            func(s trustSite, u User, token, secret string) error
@@ -450,10 +487,9 @@ func TestTrustLocksInOneOrder(t *testing.T) {
 		{"turn the choice off: rules, browser", off, lockRules, lockBrowser},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			s := newTrustSite(t)
+			s := site.next(t)
 			u, secret := s.person(RoleEditor)
-			token := s.trust(u, secret).TrustedBrowserToken
-			s.exec(`UPDATE user_totp SET last_used_step = NULL`)
+			token := s.trusted(u)
 			id := func(lock string) any {
 				if lock == lockRules {
 					return true
@@ -527,8 +563,10 @@ func TestSingleSignOnAsksOnATrustedBrowser(t *testing.T) {
 	configureTestTwoFactor(t, store)
 	s := trustSite{t, pool, store}
 	s.save(TwoFactorPolicyInput{AllowTrustedBrowsers: new(true)})
-	u, enrollment := enrolledUser(t, pool, store, "ada@example.test", RoleEditor)
-	token := s.trust(u, enrollmentSecret(t, enrollment)).TrustedBrowserToken
+	u, _ := s.person(RoleEditor)
+	u.Email = "ada@example.test"
+	s.exec(`UPDATE users SET email = $2 WHERE id = $1`, u.ID, u.Email)
+	token := s.trusted(u)
 	s.skips("with the password", u, token)
 	state, start := startOIDC(t, store, "/")
 	p.Issue(start.URL, "code", nil)

@@ -99,7 +99,7 @@ func TestKeepSignedInLimits(t *testing.T) {
 			if got := sessionOpen(t, store, token); got != tt.open {
 				t.Errorf("session open = %v, want %v", got, tt.open)
 			}
-			if err := NewCleanupWorker(pool, 90*day).Work(t.Context(), nil); err != nil {
+			if err := NewCleanupWorker(pool, 90*day, "").Work(t.Context(), nil); err != nil {
 				t.Fatal(err)
 			}
 			hash := HashToken(token)

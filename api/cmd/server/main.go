@@ -136,7 +136,11 @@ func main() {
 	river.AddWorker(workers, analytics.NewSyncWorker(analyticsStore, analytics.NewClient(cfg.AnalyticsAPIURL, cfg.AnalyticsAPIKey)))
 	river.AddWorker(workers, media.NewDeletedSweepWorker(pool))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
-	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
+	var passkeyRP string
+	if cfg.PasskeysEnabled {
+		passkeyRP = cfg.WebAuthnRPID
+	}
+	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention, passkeyRP))
 	webhookSecrets, err := webhooks.NewSecrets(sessionSecret)
 	if err != nil {
 		fatal("webhook secret key", err)
@@ -165,10 +169,6 @@ func main() {
 	river.AddWorker(workers, notifications.NewTokenExpiryWorker(notificationStore))
 	river.AddWorker(workers, auth.NewSignInAlertWorker(pool, notificationStore.NotifySignInAlert))
 	if mailer != nil {
-		var passkeyRP string
-		if cfg.PasskeysEnabled {
-			passkeyRP = cfg.WebAuthnRPID
-		}
 		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, authMailer{emailStore}, cfg.AdminURL))
 		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, authMailer{emailStore}, cfg.AdminURL))
 		river.AddWorker(workers, auth.NewInviteWorker(pool, authMailer{emailStore}, cfg.AdminURL))

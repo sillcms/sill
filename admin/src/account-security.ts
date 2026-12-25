@@ -92,14 +92,14 @@ export function finishPasskeyRegistration(name: string, credential: PasskeyCrede
   }).then((r) => r.data);
 }
 
-// A passkey signs in on its own, so this also ends a sign-in that waits for its
-// second step.
+// A passkey signs in on its own. second_step makes the server refuse one that is
+// not of the person whose sign-in waits.
 export async function signInWithPasskey(keepSignedIn: boolean, trustBrowser: boolean): Promise<LoginResult> {
   const { data: options } = await api<{ data: PasskeyAssertionOptions }>('/session/passkey/begin', { method: 'POST' });
   const credential = await getPasskey(options);
   const { data } = await api<{ data: User | TwoFactorChallenge }>('/session/passkey/finish', {
     method: 'POST',
-    body: JSON.stringify({ ...credential, keep_signed_in: keepSignedIn, trust_browser: trustBrowser }),
+    body: JSON.stringify({ ...credential, second_step: true, keep_signed_in: keepSignedIn, trust_browser: trustBrowser }),
   });
   return loginResult(data);
 }

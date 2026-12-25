@@ -73,7 +73,7 @@ export interface paths {
         };
         /**
          * First-run setup checklist
-         * @description Six steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has an authenticator app or a passkey), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
+         * @description Steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has a second step that counts; left out for a scoped personal token or an OAuth token), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item in the answer is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
          */
         get: operations["getSetupChecklist"];
         put?: never;
@@ -4053,7 +4053,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in with a passkey; sets a verified session cookie
-         * @description A user-verified passkey satisfies the two-step verification requirement while passkeys count as a second step on the site. The request body is the browser's PublicKeyCredential JSON, with keep_signed_in and trust_browser beside it when the person asked for them.
+         * @description A user-verified passkey satisfies the two-step verification requirement while passkeys count as a second step on the site. The request body is the browser's PublicKeyCredential JSON, with keep_signed_in and trust_browser beside it when the person asked for them, and second_step when it completes a sign-in that waits for its second step.
          */
         post: operations["finishPasskeyLogin"];
         delete?: never;
@@ -4590,7 +4590,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Enable the pending authenticator enrollment with a six-digit code */
+        /**
+         * Enable the pending authenticator enrollment with a six-digit code
+         * @description Answers 409 when the policy stopped counting the authenticator app since the start. Ends the user's other sign-ins that wait for a set-up.
+         */
         post: operations["completeTwoFactorEnrollment"];
         delete?: never;
         options?: never;
@@ -4624,7 +4627,7 @@ export interface paths {
         };
         /**
          * List the browsers that skip the signed-in user's second step, newest first
-         * @description Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.
+         * @description A user has at most 50: a new one ends the oldest. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.
          */
         get: operations["listTrustedBrowsers"];
         put?: never;
@@ -16557,6 +16560,8 @@ export interface operations {
                     keep_signed_in?: boolean;
                     /** @description Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false. */
                     trust_browser?: boolean;
+                    /** @description Complete the sign-in whose pending session the cookie holds. A passkey of another account then answers 401 and starts no session, and so does a request without a waiting sign-in. Defaults to false. */
+                    second_step?: boolean;
                 };
             };
         };

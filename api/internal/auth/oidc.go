@@ -622,7 +622,7 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 		if step.needs == SecondFactorEnrollment {
 			return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedTwoFactorSetup}
 		}
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{}, tokenHash, "oidc", meta, step.state)
+		expiresAt, err := s.insertLoginSession(ctx, tx, u.ID, signInProof{}, tokenHash, "oidc", meta, step.state)
 		if errors.Is(err, ErrInvalidCredentials) {
 			return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
 		}
