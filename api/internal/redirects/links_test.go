@@ -83,3 +83,16 @@ func TestLookupDoesNotSlowDownWithThePatterns(t *testing.T) {
 		}
 	}
 }
+
+// "a%2Ehtml" is the file name a.html, which the site adds no slash to, so a rule
+// for "/a.html/" does not apply there.
+func TestOnceReadsAPathAsFollowDoes(t *testing.T) {
+	table := NewTable([]Redirect{{SourcePath: "/a.html/", Target: "/to/", Status: 301}})
+	for _, path := range []string{"/a.html", "/a%2Ehtml", "/a%2ehtml"} {
+		hops, _ := table.Follow(path)
+		r, _, ok := table.Once(path)
+		if ok || len(hops) != 0 {
+			t.Errorf("%s: Once = %q, %v; Follow = %+v; want no rule", path, r.SourcePath, ok, hops)
+		}
+	}
+}

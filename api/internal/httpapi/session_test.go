@@ -609,13 +609,24 @@ func TestSessionPolicyEndpoint(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("get policy = %d %s, want 200", status, body)
 	}
-	if !strings.Contains(string(body), `"idle_timeout_seconds":7200`) {
+	if !strings.Contains(string(body), `"idle_timeout_seconds":7200`) || !strings.Contains(string(body), `"allow_keep_signed_in":true`) {
 		t.Fatalf("default policy body = %s", body)
 	}
-	status, body = request(t, app, http.MethodPut, "/api/v1/admin/security/session-policy", adminToken,
-		`{"idle_timeout_seconds":900,"absolute_lifetime_seconds":3600}`)
-	if status != http.StatusOK || !strings.Contains(string(body), `"absolute_lifetime_seconds":3600`) {
-		t.Fatalf("put policy = %d %s, want 200 with the new lifetime", status, body)
+	for _, tt := range []struct{ field, want string }{
+		{``, `true`},
+		{`,"allow_keep_signed_in":false`, `false`},
+		{``, `false`}, // left out, the switch stays as it is
+	} {
+		status, body = request(t, app, http.MethodPut, "/api/v1/admin/security/session-policy", adminToken,
+			`{"idle_timeout_seconds":900,"absolute_lifetime_seconds":3600`+tt.field+`}`)
+		if status != http.StatusOK || !strings.Contains(string(body), `"absolute_lifetime_seconds":3600,"allow_keep_signed_in":`+tt.want) {
+			t.Fatalf("put policy with %q = %d %s, want 200 with the new lifetime and the switch %s", tt.field, status, body, tt.want)
+		}
+		// A visitor learns whether the checkbox shows and nothing else.
+		status, body = request(t, app, http.MethodGet, "/api/v1/admin/session/options", "", "")
+		if want := `{"data":{"allow_keep_signed_in":` + tt.want + `}}`; status != http.StatusOK || string(body) != want {
+			t.Fatalf("sign-in options = %d %s, want 200 %s", status, body, want)
+		}
 	}
 	status, _ = request(t, app, http.MethodPut, "/api/v1/admin/security/session-policy", adminToken,
 		`{"idle_timeout_seconds":7200,"absolute_lifetime_seconds":3600}`)

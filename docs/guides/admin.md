@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, the live preview, and how an administrator views the admin as another user.
+The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers staying signed in, login history, sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, the live preview, and how an administrator views the admin as another user.
 
 ## Return to the page after sign-in
 
@@ -17,6 +17,34 @@ The admin keeps a `redirect` value only when it is a path on the admin's own ori
 A backslash in the query string or hash is sent as `%5C`, because the API's single sign-on start refuses backslashes.
 
 A single sign-on started with a return target on another origin in `OIDC_RETURN_ORIGINS` returns there when no code is needed. When a code is needed, the callback leaves `redirect` out and the code step ends on `/`.
+
+## Stay signed in
+
+The sign-in page and the dialog that opens when a session ends have a **Keep me signed in** checkbox. It is off each time the page opens, and applies to a password and to single sign-on, through the two-step code when one is needed.
+
+| | Without activity | At the latest |
+| --- | --- | --- |
+| Off | **Sign people out after** on the **Security** page | **Never keep a session longer than** on the same page |
+| On | 30 days | 90 days |
+
+When the **Security** page allows a longer time than the one in the second row, the longer time counts. A shorter time there does not end a kept session. A person whose role requires two-step sign-in still needs the code to sign in. If the role starts to require it later, a kept session that was signed in without a code goes back to the times on the **Security** page.
+
+An administrator can turn this off with **Allow people to stay signed in** on the **Security** page. The checkbox then disappears, and sessions that were kept before go back to the times on that page at once. Turning it on again later does not bring them back. No session that has ended opens again when these times get longer or a role stops requiring two-step sign-in. After an update from a version without the checkbox, the switch is on only where the session times are still the default, 2 hours without activity and 24 hours in all. Where an administrator changed them, shorter or longer, it is off until someone turns it on.
+
+A kept session ends early like any other: at a password change or reset, when the account is deactivated, with **Sign out all other sessions** on the **Sessions** page, or with **Sign out** next to it in the list. Viewing the admin as another user still ends after 30 minutes.
+
+Removing a passkey or an authenticator ends the other sessions signed in that way, kept or not. The session you remove it from stays open. Sill does not record which passkey signed a session in, so removing one passkey ends the sessions of all of them.
+
+Sill does not ask the single sign-on provider again while a session is open. When someone leaves, deactivate their account in Sill as well as at the provider, or a session they kept can stay open for up to 90 days.
+
+## Check who tried to sign in
+
+**Login history** in the account menu lists every sign-in attempt on your account, with the time, the result, the method, the device and the IP address. Filter it by result, method and dates; the totals above the list count everything the filter matches. **Download CSV** saves the same attempts, the newest 10,000 at most, with times in UTC. The server keeps the history for [`SESSION_RETENTION`](../reference/configuration.md), 90 days by default. It does not look up a location for an address.
+
+Five failed sign-ins on your account within 15 minutes open an alert at the top of the page. When **Pause sign-in after failed tries** on the **Security** page is set to fewer than five, that many are enough. Later attempts join the same alert for 24 hours, however far apart they are, and the alert says when one of them succeeded. You get a notification for the alert and a second one when a sign-in succeeds. When the server sends email, both go out by email too. The email about the failed sign-ins follows your email preferences and quiet hours. The one about a sign-in that succeeded after them is always sent, at once, even when you have turned email off, because whoever signed in could have changed those settings.
+
+- If the attempts were yours, choose **It was me**. The alert closes, and five new failures open a new one. A sign-in that succeeded before you chose it is still reported.
+- If they were not, change your password. That signs out every other session.
 
 ## Let a Google Workspace domain sign in
 
@@ -88,5 +116,5 @@ The **View as log** tab on **Users** lists active and past views, newest first, 
 | **Active** | The administrator is still viewing as the user |
 | **Exited** | The administrator chose **Exit** |
 | **Signed out** | The administrator signed out, or their session was removed |
-| **Timed out** | 30 minutes passed |
+| **Timed out** | 30 minutes passed, or the session was idle for longer than the **Security** page allows |
 | **User deactivated** | The user was deactivated, deleted or made an administrator |

@@ -3097,7 +3097,7 @@ export interface paths {
         post?: never;
         /**
          * Reset a user's two-step verification that no server key opens
-         * @description Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. A scoped token answers 403. A caller resetting their own enrollment needs a browser session (an API token answers 403) and must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.
+         * @description Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. The user's sessions signed in with a code or a recovery code, or with no recorded method, end, except the caller's. A scoped token answers 403. A caller resetting their own enrollment needs a browser session (an API token answers 403) and must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.
          */
         delete: operations["resetUserTwoFactor"];
         options?: never;
@@ -3780,6 +3780,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/session/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the sign-in page offers to keep the person signed in */
+        get: operations["getSignInOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/session/oidc": {
         parameters: {
             query?: never;
@@ -3865,7 +3882,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in with a passkey; sets a verified session cookie
-         * @description A user-verified passkey satisfies the two-step verification requirement. The request body is the browser's PublicKeyCredential JSON.
+         * @description A user-verified passkey satisfies the two-step verification requirement. The request body is the browser's PublicKeyCredential JSON, with keep_signed_in beside it when the person asked to stay signed in.
          */
         post: operations["finishPasskeyLogin"];
         delete?: never;
@@ -4024,7 +4041,7 @@ export interface paths {
         get: operations["getMyNotificationPreferences"];
         /**
          * Replace the signed-in user's notification preferences
-         * @description Replaces every preference: an omitted field gets its default, and an event left out of events stays on. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false.
+         * @description Replaces every preference: an omitted field gets its default, and an event left out of events stays on. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false. Neither applies to the email about a sign-in that succeeded after failed tries, which is always sent, at once.
          */
         put: operations["putMyNotificationPreferences"];
         post?: never;
@@ -4202,10 +4219,70 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the signed-in user's login attempts */
+        /** List the signed-in user's login attempts, newest first, with totals for the filter */
         get: operations["listLoginHistory"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/login-history/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export the signed-in user's login attempts as CSV
+         * @description The newest 10,000 attempts the filter matches. Text a client sent that a spreadsheet would run as a formula starts with an apostrophe.
+         */
+        get: operations["exportLoginHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/login-history/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in user's open sign-in alerts, newest first
+         * @description An alert opens after five failed sign-ins on the account within 15 minutes, or after as many as the password policy's lockout_attempts when that is lower. Later attempts join the open alert for 24 hours instead of opening another, and a sign-in that succeeds completes it. The alert also arrives as a notification, and a sign-in that succeeds as a second one, also when the alert was dismissed after that sign-in.
+         */
+        get: operations["listSignInAlerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/login-history/alerts/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say an alert was you; it leaves the list
+         * @description Only for a browser session. Five new failures after this open a new alert.
+         */
+        post: operations["dismissSignInAlert"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4294,7 +4371,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete one of the signed-in user's passkeys after confirming the current password */
+        /**
+         * Delete one of the signed-in user's passkeys after confirming the current password
+         * @description Also ends the user's other sessions that a passkey signed in, and those with no recorded method.
+         */
         delete: operations["deletePasskey"];
         options?: never;
         head?: never;
@@ -4314,7 +4394,10 @@ export interface paths {
         put?: never;
         /** Start authenticator enrollment and return its URI and recovery codes once */
         post: operations["startTwoFactorEnrollment"];
-        /** Turn off two-step verification unless policy requires the user's role to keep it */
+        /**
+         * Turn off two-step verification unless policy requires the user's role to keep it
+         * @description Also ends the user's other sessions that a code or a recovery code signed in, and those with no recorded method.
+         */
         delete: operations["disableTwoFactor"];
         options?: never;
         head?: never;
@@ -4488,7 +4571,7 @@ export interface components {
             block?: number;
             /** @description The address as saved; absent for a reference field */
             href?: string;
-            /** @description The link's text, at most 300 characters */
+            /** @description The link's text, at most 300 characters. One body keeps 256 KiB of link text; the links after that have none */
             text?: string;
             /**
              * @description The status of the entry the link leads to, or: deleted; not_public for an entry visitors cannot open and the caller may not either; no_entry for a site path without an entry, such as a list, a term archive, a file or nothing at all, and for the path of a deleted entry that the caller could not open; external for another site or a mailto address
@@ -6886,6 +6969,13 @@ export interface components {
             last_seen_at: string;
             /** Format: date-time */
             expires_at: string;
+            /**
+             * @description The step that completed the sign-in. Absent for a session that started before this was recorded
+             * @enum {string}
+             */
+            method?: "password" | "totp" | "recovery_code" | "passkey" | "oidc";
+            /** @description True when the person asked to stay signed in and the longer limits apply to this session now */
+            keep_signed_in: boolean;
         };
         LoginHistoryEntry: {
             /** Format: uuid */
@@ -6902,7 +6992,22 @@ export interface components {
              * @description Credential step whose result this entry records
              * @enum {string}
              */
-            method: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey";
+            method: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc";
+        };
+        SignInAlert: {
+            /** Format: uuid */
+            id: string;
+            /** @description Failed sign-ins from first_failed_at to last_failed_at */
+            failed_attempts: number;
+            /** Format: date-time */
+            first_failed_at: string;
+            /** Format: date-time */
+            last_failed_at: string;
+            /**
+             * Format: date-time
+             * @description When a sign-in succeeded after the failures; null when none did
+             */
+            succeeded_at: string | null;
         };
         Passkey: {
             /** Format: uuid */
@@ -7055,7 +7160,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            event: "token.expiring";
+            event: "token.expiring" | "sign_in.suspicious";
             title: string;
             body: string;
             /** @description Admin path the notification points at, such as /tokens; may be empty */
@@ -7172,6 +7277,8 @@ export interface components {
             idle_timeout_seconds: number;
             /** @description Maximum session lifetime in seconds from sign-in */
             absolute_lifetime_seconds: number;
+            /** @description Whether a sign-in may ask for keep_signed_in, which lasts 30 days without activity and 90 days at most even when the lifetimes above are shorter. While false, sessions kept before follow the lifetimes too, also after it is true again. */
+            allow_keep_signed_in: boolean;
             /** Format: date-time */
             updated_at: string;
         };
@@ -7181,6 +7288,12 @@ export interface components {
             idle_timeout_seconds: number;
             /** @description Maximum session lifetime in seconds from sign-in */
             absolute_lifetime_seconds: number;
+            /** @description Whether a sign-in may ask for keep_signed_in. Left out, it stays as it is, so shorter lifetimes alone do not end a kept session. */
+            allow_keep_signed_in?: boolean;
+        };
+        SignInOptions: {
+            /** @description False when the session policy does not let people stay signed in; keep_signed_in is then ignored. */
+            allow_keep_signed_in: boolean;
         };
         PasswordRequirements: {
             /** @description Minimum length in characters required by the active password policy */
@@ -11037,6 +11150,8 @@ export interface operations {
                     /** Format: email */
                     email: string;
                     password: string;
+                    /** @description Keep the person signed in: the session ends after 30 days without activity and after 90 days at the latest, or at the site's session policy where that allows longer. The choice lasts through two-step verification. Ignored while the session policy's allow_keep_signed_in is false. Defaults to false. */
+                    keep_signed_in?: boolean;
                 };
             };
         };
@@ -15583,6 +15698,29 @@ export interface operations {
             };
         };
     };
+    getSignInOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SignInOptions"];
+                    };
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
     getOIDCProvider: {
         parameters: {
             query?: never;
@@ -15611,6 +15749,8 @@ export interface operations {
             query?: {
                 /** @description Where to go after signing in: a path starting with / (not //, no backslash), resolved against ADMIN_URL, or an absolute http(s) URL on ADMIN_URL's origin or OIDC_RETURN_ORIGINS. Defaults to /. */
                 redirect?: string;
+                /** @description true keeps the person signed in, as on POST /api/v1/admin/session. Any other value, a sign-in that accepts an invite, and a navigation whose Sec-Fetch-Site is not same-origin start an ordinary session. */
+                keep_signed_in?: boolean;
             };
             header?: never;
             path?: never;
@@ -15693,7 +15833,10 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PasskeyCredential"];
+                "application/json": components["schemas"]["PasskeyCredential"] & {
+                    /** @description Keep the person signed in, as on POST /api/v1/admin/session. Defaults to false. */
+                    keep_signed_in?: boolean;
+                };
             };
         };
         responses: {
@@ -16455,6 +16598,14 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                /** @description Only attempts that signed in, or only failed ones */
+                result?: "signed_in" | "failed";
+                /** @description Only attempts with this credential step */
+                method?: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc";
+                /** @description Only attempts at or after this time */
+                from?: string;
+                /** @description Only attempts before this time */
+                to?: string;
             };
             header?: never;
             path?: never;
@@ -16470,10 +16621,108 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["LoginHistoryEntry"][];
+                        /** @description Counts for every attempt the filter matches, not only this page */
+                        totals: {
+                            total: number;
+                            signed_in: number;
+                            failed: number;
+                        };
+                        /** @description The most rows GET /api/v1/admin/login-history/export returns */
+                        export_limit: number;
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    exportLoginHistory: {
+        parameters: {
+            query?: {
+                /** @description Only attempts that signed in, or only failed ones */
+                result?: "signed_in" | "failed";
+                /** @description Only attempts with this credential step */
+                method?: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc";
+                /** @description Only attempts at or after this time */
+                from?: string;
+                /** @description Only attempts before this time */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description time,result,method,device,ip_address,user_agent rows under a header row; time is in UTC */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listSignInAlerts: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SignInAlert"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    dismissSignInAlert: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dismissed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

@@ -10,7 +10,7 @@ import { createEntry, type EntryInput, entryKeys } from '../entries';
 import { untitledSlug } from '../entry-list';
 import { typistOf } from '../entry-save';
 import { applyServerErrors } from '../form-errors';
-import { invalidateEntryWrites } from '../nav';
+import { invalidateEntryWrites, siteQuery } from '../nav';
 import { slugify } from '../slug';
 import { Button } from '../ui/Button';
 import { Field, FormAlert, Input } from '../ui/Field';
@@ -19,6 +19,7 @@ import { Card, Page, PageHeader } from '../ui/Page';
 import { samePage, useCreatedEntry } from './created-entry';
 import { CustomFields, RequiredMark } from './CustomFields';
 import { defaultFieldValues, fieldsSchema, missingFields, newFields } from './custom-fields';
+import { entryText, EntryTextContext } from './entry-text';
 import { EntryFormSchema } from './form';
 
 const newEntrySchema = (fields: readonly ContentField[]) =>
@@ -52,6 +53,8 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
   const navigate = useNavigate();
   const { here, sameUser, stillAt, offer } = useCreatedEntry();
   const { data: session } = useQuery(sessionQuery);
+  const { data: site } = useQuery(siteQuery);
+  const text = lang ? entryText(lang, site) : {};
   const [typist] = useState(() => session && typistOf(session));
   const form = useForm<NewEntryValues>({
     resolver: zodResolver(newEntrySchema(openedFields)),
@@ -98,31 +101,33 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
   return (
     <Page className="ed-new">
       <PageHeader title={`New ${openedType.singular}`} sub={<Link to="/entries" search={{ type: openedType.key }}>All {openedType.plural}</Link>} />
-      <FormProvider {...form}>
-        <form noValidate onSubmit={handleSubmit((values) => lang && create.mutate({ values, language: lang }))}>
-          <Card
-            footer={
-              <Button type="submit" variant="primary" disabled={!lang || create.isPending} aria-busy={create.isPending}>
-                {create.isPending ? 'Creating…' : `Create ${openedType.singular}`}
-              </Button>
-            }
-          >
-            <FormAlert errors={errors} />
-            <Field
-              label={
-                <>
-                  Title
-                  <RequiredMark />
-                </>
+      <EntryTextContext.Provider value={text}>
+        <FormProvider {...form}>
+          <form noValidate onSubmit={handleSubmit((values) => lang && create.mutate({ values, language: lang }))}>
+            <Card
+              footer={
+                <Button type="submit" variant="primary" disabled={!lang || create.isPending} aria-busy={create.isPending}>
+                  {create.isPending ? 'Creating…' : `Create ${openedType.singular}`}
+                </Button>
               }
-              error={errors.title?.message}
             >
-              <Input {...register('title')} aria-required disabled={create.isPending} />
-            </Field>
-            <CustomFields fields={openedFields} readOnly={create.isPending} />
-          </Card>
-        </form>
-      </FormProvider>
+              <FormAlert errors={errors} />
+              <Field
+                label={
+                  <>
+                    Title
+                    <RequiredMark />
+                  </>
+                }
+                error={errors.title?.message}
+              >
+                <Input {...text} {...register('title')} aria-required disabled={create.isPending} />
+              </Field>
+              <CustomFields fields={openedFields} readOnly={create.isPending} />
+            </Card>
+          </form>
+        </FormProvider>
+      </EntryTextContext.Provider>
       <Dialog
         open={blocker.status === 'blocked'}
         onOpenChange={(open) => {

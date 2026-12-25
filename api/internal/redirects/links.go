@@ -32,7 +32,7 @@ func (t *Table) Once(path string) (Redirect, string, bool) {
 	if r, target, ok := t.lookupRequest(path); ok {
 		return r, target, true
 	}
-	if slashed, ok := slashRedirect(path); ok {
+	if slashed, ok := slashRedirect(PagePath(path)); ok {
 		return t.lookupRequest(slashed)
 	}
 	return Redirect{}, "", false
