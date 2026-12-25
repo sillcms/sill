@@ -239,6 +239,9 @@ func TestDeletingARoleThatWasReplaced(t *testing.T) {
 	if status, raw := admin(http.MethodDelete, of(seen), ""); status != http.StatusConflict || !strings.Contains(string(raw), "changed since") {
 		t.Errorf("delete with the version of the old role = %d %s, want 409", status, raw)
 	}
+	if status, raw := admin(http.MethodDelete, rolesPath+"/desk?updated_at=", ""); status != http.StatusBadRequest {
+		t.Errorf("delete with an empty updated_at = %d %s, want 400", status, raw)
+	}
 	if status, raw := admin(http.MethodDelete, rolesPath+"/desk?updated_at=yesterday", ""); status != http.StatusBadRequest {
 		t.Errorf("delete with a version that is no time = %d %s, want 400", status, raw)
 	}

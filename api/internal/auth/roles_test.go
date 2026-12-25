@@ -253,7 +253,7 @@ var loaders = map[string][]string{
 	"auth": {
 		"Profile", "ResolveOAuthToken", "ResolvePendingSecondFactor", "ResolveToken", "UpdateRole", "holdRole", "login",
 		"resolveGraceToken", "resolveImpersonation", "scanDirectoryUser", "scanRoleDetails", "scanSessionUser", "scanUser",
-		"IssueToken", "updateUserTx", "DeactivateUser",
+		"IssueToken", "updateUserTx", "DeactivateUser", "SearchPeople",
 		// TestInviteCanPublishFollowsTheRole
 		"lookupInvite", "scanInvite",
 	},
@@ -360,7 +360,12 @@ func TestEveryLoaderCarriesTheCustomRole(t *testing.T) {
 			on := true
 			return directoryUser(store.UpdateUser(ctx, person.ID, UserChange{CanPublish: &on}))
 		},
-		"ListDirectory": func() (*User, error) {
+		"ListDirectory and SearchPeople": func() (*User, error) {
+			people, _, err := store.SearchPeople(ctx, UserFilter{Role: string(role.Key), Limit: 10})
+			must(err)
+			if len(people) == 0 || people[0].Role != role.Key || people[0].RoleName != "Desk" || !people[0].CanEditEntries {
+				t.Errorf("people = %+v, want one in the role who can edit entries", people)
+			}
 			list, _, err := store.ListDirectory(ctx, UserFilter{Q: person.Email, Role: string(role.Key), Limit: 10})
 			return &list[0].User, err
 		},

@@ -77,7 +77,7 @@ func registerRoleRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		var updatedAt *time.Time
-		if raw := c.Query("updated_at"); raw != "" {
+		if raw, sent := c.Queries()["updated_at"]; sent {
 			t, err := time.Parse(time.RFC3339Nano, raw)
 			if err != nil {
 				return fiber.NewError(fiber.StatusBadRequest, "updated_at must be an RFC 3339 time")

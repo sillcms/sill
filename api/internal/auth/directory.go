@@ -406,15 +406,15 @@ func endAccess(ctx context.Context, conn *pgxpool.Conn, id uuid.UUID) (bool, err
 		if !accessEnded {
 			return nil
 		}
-		// One statement each: the order of the deletes in one statement is
-		// not set, and another order than everyone else's can deadlock.
+		// One statement each, sessions first: the order of the deletes in one
+		// statement is not set, and another order than everyone else's can deadlock.
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, id); err != nil {
+			return err
+		}
 		if err := endAppGrantsTx(ctx, tx, []uuid.UUID{id}); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM api_tokens WHERE user_id = $1`, id); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, id)
+		_, err := tx.Exec(ctx, `DELETE FROM api_tokens WHERE user_id = $1`, id)
 		return err
 	})
 	return err == nil && accessEnded, err
