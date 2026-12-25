@@ -123,8 +123,9 @@ export function Popover({
   );
 }
 
-// The place an anchored form follows, measured anew whenever it is positioned.
-export type PopoverAnchor = { getBoundingClientRect: () => DOMRect };
+// The place an anchored form or card follows, measured anew whenever it is
+// positioned. With contextElement that is also when a box around it scrolls.
+export type PopoverAnchor = { getBoundingClientRect: () => DOMRect; contextElement?: Element };
 
 // A small form beside a point on the page that no trigger element marks, such
 // as a field inside the live preview's frame. It is modal: its backdrop covers

@@ -19,8 +19,17 @@ function focusedLink(): HTMLElement | null {
   if (active.matches(LINK)) return linkAt(active);
   const selection = document.getSelection();
   const link = linkAt(selection?.focusNode);
-  // A selection that goes on past the link is not about the link.
-  return link?.textContent.includes(selection?.toString() ?? '') ? link : null;
+  // The selection stays in the text when a button beside it takes the focus.
+  return selection && link && active.contains(link) && selectsOnly(link, selection.getRangeAt(0)) ? link : null;
+}
+
+// Whether no text outside the link is selected. The nodes don't tell: the editor
+// starts a selection of the whole link at the end of the text before it.
+function selectsOnly(link: HTMLElement, range: Range): boolean {
+  const part = range.cloneRange();
+  if (!link.contains(part.startContainer)) part.setStart(link, 0);
+  if (!link.contains(part.endContainer)) part.setEnd(link, link.childNodes.length);
+  return part.toString() === range.toString();
 }
 
 // Calls onLink with the link to show a card for, and with null to close it.
@@ -31,6 +40,7 @@ export function watchLinks(onLink: (link: HTMLElement | null) => void): () => vo
   // The address whose card typing or Escape closed. It stays closed until the
   // pointer and the caret have both left the link.
   let closed: string | null = null;
+  // The link of the open card, and the one of the card once the timer ends.
   let shown: HTMLElement | null = null;
   let next: HTMLElement | null = null;
   let touching = false;
@@ -53,15 +63,23 @@ export function watchLinks(onLink: (link: HTMLElement | null) => void): () => vo
   }
 
   function close() {
-    if (!next) return;
-    closed = next.getAttribute('href');
-    show(null);
+    if (next) closed = next.getAttribute('href');
+    if (next || shown) show(null);
   }
 
   const onPointer = (event: PointerEvent) => {
     touching = event.pointerType === 'touch';
-    // A touch puts the caret in the link, or is a tap that onClick answers.
-    hovered = touching ? null : onCard(event) ? shown : linkAt(event.target);
+    const link = onCard(event) ? shown : linkAt(event.target);
+    // A touch puts the caret in the link, or is a tap that onClick answers. Until
+    // then the card it is on, or whose link it is on, stays as it is.
+    if (!touching) hovered = link;
+    else if (!link || link !== shown) hovered = null;
+    update();
+  };
+  const onLeave = (event: PointerEvent) => {
+    // A touch leaves when the finger lifts, before its click.
+    if (event.pointerType === 'touch') return;
+    hovered = null;
     update();
   };
   // The card lies over the text below the link. A press on it moves it away and
@@ -76,10 +94,10 @@ export function watchLinks(onLink: (link: HTMLElement | null) => void): () => vo
     update();
   };
   // A link in a body that is only read opens on a tap. The first tap shows
-  // where it leads instead.
+  // where it leads instead. The click of a key has detail 0.
   const onClick = (event: MouseEvent) => {
     const link = linkAt(event.target);
-    if (!touching || !link || link === shown || link.closest('[contenteditable="true"]')) return;
+    if (!touching || event.detail === 0 || !link || link === shown || link.closest('[contenteditable="true"]')) return;
     event.preventDefault();
     hovered = link;
     closed = null;
@@ -99,6 +117,7 @@ export function watchLinks(onLink: (link: HTMLElement | null) => void): () => vo
   const { signal } = listeners;
   document.addEventListener('pointerover', onPointer, { signal });
   document.addEventListener('pointerdown', onPointer, { signal });
+  document.documentElement.addEventListener('pointerleave', onLeave, { signal });
   document.addEventListener('mousedown', onPress, { signal });
   document.addEventListener('selectionchange', onFocus, { signal });
   document.addEventListener('focusin', onFocus, { signal });

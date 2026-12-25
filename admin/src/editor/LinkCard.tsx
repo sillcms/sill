@@ -14,6 +14,7 @@ type Card = { href: string; anchor: PopoverAnchor; open: boolean };
 function anchorTo(link: HTMLElement): PopoverAnchor {
   let box = link.getBoundingClientRect();
   return {
+    contextElement: link,
     getBoundingClientRect: () => {
       if (link.isConnected) box = link.getBoundingClientRect();
       return box;

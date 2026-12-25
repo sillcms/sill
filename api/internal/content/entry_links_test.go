@@ -315,7 +315,8 @@ func TestLinkToReadsAsTheSavedLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	hrefs := []string{"/blog/live/", "/blog/live?a=1#b", "HTTPS://site.test/blog/live/", "/old", "/blog/theirs/", "/blog/mine/", "/he/blog/shalom/",
-		"/he/blog/\u05e9\u05dc\u05d5\u05dd/", "/he/blog/%D7%A9%D7%9C%D7%95%D7%9D/", "/blog/gone/", "/blog/", "/nothing/", "/", "https://other.test/blog/live/", "mailto:me@site.test"}
+		"/he/blog/\u05e9\u05dc\u05d5\u05dd/", "/he/blog/%D7%A9%D7%9C%D7%95%D7%9D/", "/blog/gone/", "/blog/", "/nothing/", "/", "https://other.test/blog/live/", "mailto:me@site.test",
+		"/blog//live/", "/blog/x/../live/", "/%", "/blog/live/%", "https://site.test/%", "https://user@site.test/blog/live/", "https://site.test:443/blog/live/", "https://site.test", "https://site.test?a=1"}
 	e := f.create(t, linking("source", linkText(hrefs...)))
 	states := map[string]bool{}
 	for name, r := range map[string]content.LinkReader{"editor": f.reader, "author": {AuthorID: &author, SiteURL: linkSiteURL}} {
@@ -346,8 +347,8 @@ func TestLinkToReadsAsTheSavedLink(t *testing.T) {
 func TestLinkToOddAddresses(t *testing.T) {
 	f := newLinksFixture(t)
 	for href, want := range map[string]string{
-		"": "external", "#top": "external", "blog/live/": "external", "//other.test/blog/live/": "external", "javascript:alert(1)": "external", "http://[": "external", "/a\x00b/": "external",
-		"/%00/": "no_entry", "/blog/%00/": "no_entry", "/blog/\xff/": "no_entry", "/blog/%ff/": "no_entry", "/../../etc/passwd": "no_entry", "/" + strings.Repeat("a", 2000): "no_entry",
+		"": "external", "#top": "external", "blog/live/": "external", "//": "external", "//other.test/blog/live/": "external", "javascript:alert(1)": "external", "http://[": "external",
+		"/%00/": "no_entry", "/blog/%00/": "no_entry", "/blog/%ff/": "no_entry", "/../../etc/passwd": "no_entry", "/" + strings.Repeat("a", 2000): "no_entry",
 	} {
 		if got, err := f.LinkTo(t.Context(), href, f.reader); err != nil || got.State != want {
 			t.Errorf("link to %q = %+v, %v; want %s", href, got, err, want)

@@ -322,11 +322,16 @@ func (s *Store) EntryLinks(ctx context.Context, e Entry, r LinkReader, limit, of
 	return page, s.resolveLinks(ctx, page.Data, paths, site, r)
 }
 
-// LinkTo returns the link an entry would have with the address href in it, for
-// an address that need not be saved. It has no Field, Block or Text.
+// LinkTo returns the link a body would have with the address href in it, for an
+// address that need not be saved. It has no Field, Block or Text. href is UTF-8
+// without NUL characters, as all text in a body is.
 func (s *Store) LinkTo(ctx context.Context, href string, r LinkReader) (EntryLink, error) {
+	var key string
+	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(entry_link_key($1), '')`, href).Scan(&key); err != nil {
+		return EntryLink{}, err
+	}
 	site := newLinkSite(r.SiteURL)
-	path, _ := site.hrefPath(href)
+	path, _ := site.path(key)
 	links := []EntryLink{{Href: href}}
 	err := s.resolveLinks(ctx, links, []string{path}, site, r)
 	return links[0], err

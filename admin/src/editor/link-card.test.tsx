@@ -57,6 +57,8 @@ const entry: Entry = {
   excerpt: '',
 };
 
+const readOnly: Entry = { ...entry, status: 'published' };
+
 // What the server knows of the links the entry was saved with. /new/ is not among them.
 const SAVED: EntryLink[] = [
   { href: '/about/', state: 'published', path: '/about/', entry_id: 'a', title: 'About us', type: 'page', lang: 'en' },
@@ -159,6 +161,24 @@ async function caret(target: Element) {
     document.dispatchEvent(new Event('selectionchange'));
   });
 }
+// Whether the browser goes on to follow a clicked link. A key's click has detail 0.
+async function click(target: Element, detail = 1) {
+  const event = new MouseEvent('click', { bubbles: true, cancelable: true, detail });
+  await act(async () => void target.dispatchEvent(event));
+  return !event.defaultPrevented;
+}
+// The events of a tap in a browser's order. A touch leaves the page when it ends.
+async function tap(target: Element, held = 0) {
+  await pointer('pointerover', target, 'touch');
+  await pointer('pointerdown', target, 'touch');
+  if (held) await wait(held);
+  await pointer('pointerup', target, 'touch');
+  await act(async () => {
+    document.documentElement.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'touch' }));
+    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 1 }));
+  });
+  return click(target);
+}
 async function until(check: () => boolean, what: string) {
   for (let i = 0; i < 150 && !check(); i++) await wait(10);
   if (!check()) throw new Error(`timed out waiting for ${what}; the card: ${JSON.stringify(card())}`);
@@ -210,6 +230,41 @@ test('a press on the card closes it, to reach the text below, and leaves the foc
   expect(document.activeElement).toBe(find('.ProseMirror'));
 });
 
+test('the card closes when the pointer leaves the window', async () => {
+  await mount();
+  await hover(link('about us'));
+  await opened();
+  await act(async () => void document.documentElement.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' })));
+  await until(() => card() === null, 'the card to close');
+});
+
+test('Escape while the card is about to close closes it at once', async () => {
+  await mount();
+  await hover(link('about us'));
+  await opened();
+  await hover(find('#title'));
+  expect((await press('Escape', find('#title'))).defaultPrevented).toBe(true);
+  expect(card()).toBeNull();
+  // The pointer had left the link, so it opens the card again.
+  await hover(link('about us'));
+  await opened();
+});
+
+test('the card follows its link when a box around the text scrolls', async () => {
+  await mount();
+  const box = find('.body-editor');
+  box.style.overflow = 'auto';
+  let top = 100;
+  link('about us').getBoundingClientRect = () => new DOMRect(40, top, 60, 20);
+  await hover(link('about us'));
+  await opened();
+  const place = () => find('.ed-link-card').parentElement?.style.transform;
+  const before = place();
+  top = 60;
+  await act(async () => void box.dispatchEvent(new Event('scroll')));
+  await until(() => place() !== before, 'the card to move');
+});
+
 test('a link that is not saved yet is looked up once', async () => {
   await mount();
   for (let i = 0; i < 2; i++) {
@@ -253,6 +308,38 @@ test('the caret opens the card and a screen reader hears it; Escape closes it an
   await caret(link('the plan'));
   await opened();
   expect(card()?.[0]).toBe('The plan Draft');
+});
+
+test('the card closes when the focus moves to a button beside the text', async () => {
+  await mount();
+  await caret(link('about us'));
+  await opened();
+  // The selection stays in the link when a button takes the focus.
+  const button = find('.body-editor').appendChild(document.createElement('button'));
+  await act(async () => button.focus());
+  await until(() => card() === null, 'the card to close');
+});
+
+test('a selection opens the card when it has text of the link only', async () => {
+  await mount({ ...entry, body: [linked('/about/', 'us and us', 'k1')] });
+  const inside = link('us and us').firstChild;
+  const before = link('us and us').closest('p')?.firstElementChild?.firstChild;
+  if (!before || !inside) throw new Error('no text around the link');
+  const select = async (from: number, to: number) => {
+    await act(async () => {
+      find('.ProseMirror').focus();
+      document.getSelection()?.setBaseAndExtent(before, from, inside, to);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    await wait(600);
+    return document.getSelection()?.toString();
+  };
+  // The link has this text too, further on.
+  expect(await select(4, 2)).toBe(' us');
+  expect(card()).toBeNull();
+  // The whole link, as the editor selects it after a double click.
+  expect(await select(5, 9)).toBe('us and us');
+  expect(card()?.[0]).toBe('About us Published');
 });
 
 test('typing in a link closes the card and asks nothing', async () => {
@@ -306,17 +393,44 @@ test('on a phone a tap puts the caret in the link, and where the text can only b
   expect(card()?.[0]).toBe('About us Published');
   await unmount();
 
-  await mount({ ...entry, status: 'published' }, 'contributor');
-  const tap = async () => {
-    await pointer('pointerdown', link('about us'), 'touch');
-    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
-    await act(async () => void link('about us').dispatchEvent(click));
-    return click.defaultPrevented;
-  };
+  await mount(readOnly, 'contributor');
   expect(find('.ProseMirror').getAttribute('contenteditable')).toBe('false');
-  expect(await tap()).toBe(true);
+  expect(await tap(link('about us'))).toBe(false);
   await opened();
   expect(card()?.[0]).toBe('About us Published');
+});
+
+// Safari on a phone does not focus a link that is tapped, so neither does this.
+test('where the text can only be read the second tap follows the link, however long it takes', async () => {
+  await mount(readOnly, 'contributor');
+  expect(await tap(link('about us'), 300)).toBe(false);
+  await opened();
+  expect(await tap(link('about us'), 300)).toBe(true);
+  expect(card()).not.toBeNull();
+
+  expect(await tap(link('the plan'), 300)).toBe(false);
+  await until(() => card()?.[0] === 'The plan Draft', 'the second card');
+  await tap(document.body);
+  await until(() => card() === null, 'the card to close');
+});
+
+test('where the text can only be read a tap on the card closes it at once', async () => {
+  await mount(readOnly, 'contributor');
+  await tap(link('about us'));
+  await opened();
+  await tap(find('.ed-link-card'));
+  expect(card()).toBeNull();
+});
+
+test('Enter follows a link of a text that can only be read, after a touch too', async () => {
+  await mount(readOnly, 'contributor');
+  await tap(find('.ProseMirror p'));
+  await act(async () => link('about us').focus());
+  expect(await click(link('about us'), 0)).toBe(true);
+  await opened();
+  await press('Escape', link('about us'));
+  expect(card()).toBeNull();
+  expect(await click(link('about us'), 0)).toBe(true);
 });
 
 test('in a right-to-left entry the card starts at the right edge of the link', async () => {
