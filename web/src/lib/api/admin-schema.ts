@@ -6992,9 +6992,9 @@ export interface components {
             event: "entry.published" | "entry.updated" | "entry.unpublished" | "entry.deleted" | "webhook.test";
             status: components["schemas"]["WebhookDeliveryStatus"];
             attempts: number;
-            /** @description Of the last attempt; null when no response arrived */
+            /** @description Of the last attempt, or of the one that arrived while status is delivered, as are error, duration_ms, last_attempt_at and response_body; null when no response arrived */
             status_code: number | null;
-            /** @description Why the last attempt failed, empty when it did not; a fixed text for a caller without webhooks:manage */
+            /** @description Why the last attempt failed, empty when it did not and while status is delivered; a fixed text for a caller without webhooks:manage */
             error: string;
             duration_ms: number | null;
             /** Format: date-time */

@@ -519,10 +519,15 @@ func importedHTMLBlockV1(b map[string]any) *blockProblem {
 	return nil
 }
 
-// ValidLinkHref reports whether href may be served as a link target: a site
-// path or an absolute http(s) URL, as redirects.ValidTarget allows, or a
-// mailto: or tel: address. These are the targets the public renderers link to;
-// any other scheme (javascript:, data:, vbscript:) is refused.
+// linkHrefRule says in an error what ValidLinkHref accepts.
+const linkHrefRule = "href must be a site path, an absolute http(s) URL, or a mailto: or tel: address"
+
+// ValidLinkHref reports whether href may be a link target, in a text, on a
+// button or on a card or logo: a site path or an absolute http(s) URL, as
+// redirects.ValidTarget allows, or a mailto: or tel: address. These are the
+// targets the public renderers link to; any other scheme (javascript:, data:,
+// vbscript:) is refused. A redirect takes only what ValidTarget allows, and an
+// image only what ValidImageSrc does.
 func ValidLinkHref(href string) bool {
 	if redirects.ValidTarget(href) {
 		return true
@@ -589,8 +594,8 @@ func buttonBlockV1(b map[string]any) *blockProblem {
 	if text, ok := b["text"].(string); !ok || strings.TrimSpace(text) == "" {
 		return &blockProblem{".text", "button text is required"}
 	}
-	if href, ok := b["href"].(string); !ok || !redirects.ValidTarget(href) {
-		return &blockProblem{".href", "button href must be a site path or an absolute http(s) URL"}
+	if href, ok := b["href"].(string); !ok || !ValidLinkHref(href) {
+		return &blockProblem{".href", "button " + linkHrefRule}
 	}
 	return nil
 }

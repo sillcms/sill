@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
-
-	"gocms/api/internal/redirects"
 )
 
 // SectionTypePrefix starts the _type of every page section block.
@@ -538,8 +536,8 @@ func optionalHref(obj map[string]any, at string) *blockProblem {
 	if !present {
 		return nil
 	}
-	if href, ok := raw.(string); !ok || !redirects.ValidTarget(href) {
-		return &blockProblem{at + ".href", "href must be a site path or an absolute http(s) URL"}
+	if href, ok := raw.(string); !ok || !ValidLinkHref(href) {
+		return &blockProblem{at + ".href", linkHrefRule}
 	}
 	return nil
 }

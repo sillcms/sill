@@ -8,7 +8,7 @@ import { type Global, type GlobalValueLanguage, globalsQuery, pickableGlobals, p
 import { activeBlockType } from '../pt/blocks';
 import { fromEditor, MARK, NODE, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
-import { countUnsafeLinks, safeHref } from '../pt/href';
+import { countUnsafeLinks, LINK_RULE, safeHref } from '../pt/href';
 import type { ReviewThread, ThreadAnchor } from '../review';
 import { Button } from '../ui/Button';
 import { Dialog, Tooltip } from '../ui/Overlay';
@@ -494,7 +494,7 @@ function LinkForm({ initial, onApply }: { initial: string; onApply: (href: strin
         const value = href.trim();
         const safe = value ? safeHref(value) : '';
         if (safe === null) {
-          setError('Use a site path like /about/, an http(s) address, mailto: or tel:.');
+          setError(LINK_RULE);
           return;
         }
         onApply(safe);
