@@ -78,6 +78,10 @@ func TestSendTellsARefusedSenderFromOtherRefusals(t *testing.T) {
 		{"Amazon SES with a sender's name", ".", "554 Message rejected: Email address is not verified. The following identities failed the check in region EU-WEST-1: Content Team <news@example.com>", to, true, "smtp mail from: 554"},
 		{"Zoho", "RCPT", "553 Relaying disallowed as news@example.com", to, true, "smtp mail from: 553"},
 		{"Zoho after the message", ".", "553 Relaying disallowed as news@example.com", to, true, "smtp mail from: 553"},
+		{"Zoho without the domain", "MAIL", "553 Relaying disallowed. Invalid Domain", to, true, "smtp mail from: 553"},
+		{"QQ Mail", "MAIL", "501 mail from address must be same as authorization user", to, true, "smtp mail from: 501"},
+		{"SparkPost", ".", "550 5.7.1 Unconfigured Sending Domain <example.com>", to, true, "smtp mail from: 550 5.7.1"},
+		{"DMARC that calls the mail unauthenticated", ".", "550 5.7.26 Unauthenticated email from example.com is not accepted due to domain's DMARC policy", to, true, "smtp mail from: 550 5.7.26"},
 		{"SendGrid", ".", "403 You are not authorized to send from that email address", to, true, "smtp mail from: 403"},
 		{"Postfix with a table of recipients", "RCPT", "550 5.1.0 <news@example.com>: Sender address rejected: User unknown in local recipient table", to, true, "smtp mail from: 550 5.1.0"},
 		{"Postfix without a sign-in", "RCPT", "553 5.7.1 <news@example.com>: Sender address rejected: not logged in", to, true, "smtp mail from: 553 5.7.1"},
@@ -132,6 +136,14 @@ func TestSendTellsARefusedSenderFromOtherRefusals(t *testing.T) {
 				t.Errorf("error = %q, want %q", err, tc.err)
 			}
 		})
+	}
+}
+
+func TestSpamFromADomainWithAPolicyWordInItsNameIsNoRefusedSender(t *testing.T) {
+	for _, msg := range []string{"5.7.1 Message from domain unverified.example.com rejected as spam", "5.7.1 The domain unverified.example.com is not verified and sends spam"} {
+		if senderRefused(stepDataEnd, &textproto.Error{Code: 554, Msg: msg}, "news@unverified.example.com", "ana@example.org") {
+			t.Errorf("%q counts as a refused sender", msg)
+		}
 	}
 }
 

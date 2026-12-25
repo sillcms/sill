@@ -57,13 +57,16 @@ var (
 	// otherCode is that code for the recipient's address or mailbox, the mail
 	// system, the network or the content.
 	otherCode = regexp.MustCompile(`^5\.(?:1\.(?:[1-6]|10)|2\.[1-4]|[346]\.\d+)$`)
-	// forbiddenSender is how Exchange Online, SendGrid, Amazon SES and Zoho say that
-	// the account may not send from the address. SendGrid does so with a 403.
+	// forbiddenSender is how Exchange Online, SendGrid, Amazon SES, Zoho, QQ Mail and
+	// SparkPost say that the account may not send from the address. SendGrid does so
+	// with a 403.
 	// https://github.com/MicrosoftDocs/SupportArticles-docs/blob/main/Exchange/ExchangeOnline/email-delivery/fix-issues-with-printers-scanners-and-lob-applications-that-send-email-using-off.md
 	// https://github.com/sendgrid/docs/blob/develop/content/docs/for-developers/sending-email/smtp-errors-and-troubleshooting.md
 	// https://docs.aws.amazon.com/ses/latest/dg/troubleshoot-smtp.html
 	// https://github.com/wger-project/docker/issues/35 (Zoho)
-	forbiddenSender = regexp.MustCompile(`(?i)\bpermissions to send as this sender\b|\bnot authorized to send from that email address\b|\bemail address is not verified\b|\brelaying disallowed as\b`)
+	// https://github.com/umputun/remark42/issues/1735 (QQ Mail)
+	// https://github.com/SparkPost/support-docs/blob/main/content/docs/faq/error-messages-smtp.md
+	forbiddenSender = regexp.MustCompile(`(?i)\bpermissions to send as this sender\b|\bnot authorized to send from that email address\b|\bemail address is not verified\b|\brelaying disallowed(?: as\b|[.,] invalid domain\b)|\bmust be (?:the )?same as authorization user\b|\bunconfigured sending domain\b`)
 	// rejectedSender is how Postfix and Exim start or end such an answer. The rest
 	// can speak of anything, such as a "recipient table" or "not logged in".
 	// https://github.com/vdukhovni/postfix/blob/master/postfix/src/smtpd/smtpd_check.c
@@ -72,8 +75,9 @@ var (
 	senderWords    = regexp.MustCompile(`(?i)\b(?:sender|from) (?:address|domain|identity)\b`)
 	domainWords    = regexp.MustCompile(`(?i)\b(?:not |un)verified\b|\bnot allowed to send\b|\bdmarc\b`)
 	recipientWords = regexp.MustCompile(`(?i)\b(?:recipient|mailbox|user unknown|unknown user|no such user)\b`)
-	// clientWords are about the server that connects, which can have the domain's name.
-	clientWords = regexp.MustCompile(`(?i)\b(?:client|host|helo|ehlo)\b`)
+	// notDomain are words about the server that connects, which can have the domain's
+	// name, or about the content. A DMARC refusal can say "unauthenticated".
+	notDomain = regexp.MustCompile(`(?i)\b(?:client|host|helo|ehlo|content|spam|virus|malware|phishing)\b`)
 	// otherWords are about the sign-in, the client or the content.
 	otherWords = regexp.MustCompile(`(?i)\b(?:auth|(?:un)?authenticat\w*|authorization|log(?:ged)?[ -]?in|password|credentials?|client|host|helo|ehlo|tls|connection|relay\w*|ip|\d{1,3}(?:\.\d{1,3}){3}|content|spam|virus|malware|phishing)\b`)
 )
@@ -120,7 +124,7 @@ func senderRefused(step string, reply *textproto.Error, from, to string) bool {
 		return false
 	}
 	// The recipient was accepted, so a domain by itself is the sender's.
-	if afterRcpt && domainWords.MatchString(reply.Msg) && !clientWords.MatchString(rest) && names(reply.Msg, domain) {
+	if afterRcpt && domainWords.MatchString(rest) && !notDomain.MatchString(rest) && names(reply.Msg, domain) {
 		return true
 	}
 	if otherWords.MatchString(rest) {
