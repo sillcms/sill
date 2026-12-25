@@ -20,6 +20,10 @@ email is on.
 Reading and changing the email settings needs the `settings:manage` capability, which only
 administrators have. An API token needs the `settings:manage` scope as well.
 
+A token with chosen scopes can't save the sender, not even with `settings:manage`: mail that can't be
+delivered, password reset links included, can come back to that address. Use the admin or a token
+without scopes. Such a token can still change the switches and check the domain.
+
 ## Set the sender
 
 On the **Sender** tab:
@@ -30,6 +34,9 @@ On the **Sender** tab:
 | Address | The address in `MAIL_FROM` |
 | Reply-to address | Answers go to the sender address |
 | DKIM selector | The domain check leaves out DKIM |
+
+A name in a script such as Chinese, or full of emoji, takes more room in a mail than its character
+count. Sill refuses a name that would not fit and asks for a shorter one.
 
 Your mail server must be allowed to send for the address. Many providers refuse an address they don't
 know, and the mail then shows up under [Not delivered](#see-what-was-not-delivered).

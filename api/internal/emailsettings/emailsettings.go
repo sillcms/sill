@@ -185,6 +185,10 @@ func (s *Store) Put(ctx context.Context, in Settings) (Overview, error) {
 		return Overview{}, err
 	}
 	in.SenderName = strings.TrimSpace(in.SenderName)
+	// SMTP allows 998 bytes on a line, and the From header is not folded.
+	if from := s.sender(in); in.SenderName != "" && len("From: "+from.String()) > 998 {
+		return Overview{}, ValidationError{Msg: "sender_name is too long once encoded for mail; use a shorter name", Field: "sender_name"}
+	}
 	var check *DomainCheck
 	if err := s.pool.QueryRow(ctx, `
 		INSERT INTO email_settings (id, sender_name, sender_address, reply_to, dkim_selector)

@@ -2353,7 +2353,7 @@ export interface paths {
         get: operations["getEmailSettings"];
         /**
          * Save the email sender
-         * @description Replaces the sender name, sender address, reply address and DKIM selector; a field left out is emptied. An empty sender name or address uses the one in MAIL_FROM. Line breaks are refused. Needs settings:manage (administrators).
+         * @description Replaces the sender name, sender address, reply address and DKIM selector; a field left out is emptied. An empty sender name or address uses the one in MAIL_FROM. Line breaks, and a sender name too long for a mail header once encoded, are refused with 422. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
          */
         put: operations["putEmailSettings"];
         post?: never;

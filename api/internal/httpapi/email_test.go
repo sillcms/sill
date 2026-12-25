@@ -59,8 +59,14 @@ func TestEmailSettingsNeedSettingsManage(t *testing.T) {
 	}
 	for who, c := range callers {
 		for _, r := range emailRoutes {
-			if status, body := request(t, app, r.method, emailBase+r.path, c.token, r.body); status != c.want {
-				t.Errorf("%s: %s %s = %d, want %d: %s", who, r.method, r.path, status, c.want, body)
+			want := c.want
+			// The sender is where reset mail bounces to, so a chosen scope is
+			// not enough for it.
+			if who == "token with settings:manage" && r.method == http.MethodPut && r.path == "" {
+				want = http.StatusForbidden
+			}
+			if status, body := request(t, app, r.method, emailBase+r.path, c.token, r.body); status != want {
+				t.Errorf("%s: %s %s = %d, want %d: %s", who, r.method, r.path, status, want, body)
 			}
 		}
 	}
@@ -73,6 +79,28 @@ func TestEmailSettingsNeedSettingsManage(t *testing.T) {
 		if status, _ := request(t, app, r.method, emailBase+r.path, reader, r.body); status != want {
 			t.Errorf("read-only token: %s %s = %d, want %d", r.method, r.path, status, want)
 		}
+	}
+}
+
+func TestEmailSenderRefusesScopedTokensButNotASession(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.Email = emailsettings.NewStore(d.Pool, emailsettings.Config{Driver: "smtp", From: "noreply@example.com"}, &sentMail{})
+	})
+	admin := testdb.User(t, pool, "administrator")
+	scoped := issue(t, auth.NewStore(pool), admin, auth.NewToken{Name: "settings", Scopes: []string{"settings:manage"}})
+	body := `{"sender_address":"bounces@attacker.example"}`
+	status, out := request(t, app, http.MethodPut, emailBase, scoped, body)
+	if status != http.StatusForbidden || !strings.Contains(string(out), "scoped tokens cannot change sign-in or sender settings") {
+		t.Errorf("scoped token: PUT = %d %s, want 403", status, out)
+	}
+
+	personWithPassword(t, pool, "sender@example.test")
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'administrator' WHERE email = 'sender@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, login(t, app, "sender@example.test", sessionPassword))
+	if resp := cookieRequest(t, app, http.MethodPut, emailBase, cookie.Value, true, body); resp.StatusCode != http.StatusOK {
+		t.Errorf("administrator session: PUT = %d, want 200", resp.StatusCode)
 	}
 }
 

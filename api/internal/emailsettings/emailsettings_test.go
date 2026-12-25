@@ -62,6 +62,24 @@ func TestPutRefusesHeaderInjectionAndBadAddresses(t *testing.T) {
 	}
 }
 
+// SMTP allows 998 bytes on a line, and an encoded name is several times as long
+// as the name.
+func TestPutRefusesASenderNameTooLongForAMailHeader(t *testing.T) {
+	s := NewStore(testdb.Open(t), testConfig, nil)
+	for _, name := range []string{strings.Repeat("信", 100), strings.Repeat("📬", 100)} {
+		_, err := s.Put(t.Context(), Settings{SenderName: name})
+		var ve ValidationError
+		if !errors.As(err, &ve) || ve.Field != "sender_name" || !strings.Contains(ve.Msg, "too long once encoded") {
+			t.Errorf("Put(100 x %q) = %v, want a ValidationError on sender_name", []rune(name)[0], err)
+		}
+	}
+	for _, name := range []string{strings.Repeat("é", 100), strings.Repeat("信", 50)} {
+		if _, err := s.Put(t.Context(), Settings{SenderName: name}); err != nil {
+			t.Errorf("Put(%d x %q) = %v, want it saved", len([]rune(name)), []rune(name)[0], err)
+		}
+	}
+}
+
 func TestSendUsesTheSavedSenderAndFallsBackToTheEnvironment(t *testing.T) {
 	mailer := &recordingMailer{}
 	s := NewStore(testdb.Open(t), testConfig, mailer)

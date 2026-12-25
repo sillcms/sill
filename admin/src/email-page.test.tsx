@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { z } from 'zod';
 import { type Profile, sessionQuery } from './api';
 import type { EmailFailure, EmailMail, EmailSettings } from './email';
 import { routeTree } from './routeTree.gen';
@@ -39,8 +40,10 @@ const mails: EmailMail[] = [
   { key: 'invite.renewal_requested', name: 'New invite requested', description: 'An answer.', always: false, enabled: false },
 ];
 
+const EventsBody = z.object({ events: z.record(z.string(), z.boolean()) });
+
 type Call = { method: string; path: string; body: unknown };
-type Answers = { settings?: EmailSettings; failures?: EmailFailure[]; put?: () => Response; test?: () => Response; events?: () => Response; list?: () => Response };
+type Answers = { settings?: EmailSettings; failures?: EmailFailure[]; put?: () => Response; test?: () => Response; events?: (on: Record<string, boolean>) => Response | Promise<Response>; list?: () => Response; mailList?: () => Response };
 
 function fakeApi(answers: Answers = {}) {
   let saved = answers.settings ?? settings;
@@ -56,8 +59,8 @@ function fakeApi(answers: Answers = {}) {
         if (answers.put) return answers.put();
         saved = { ...saved, ...(typeof body === 'object' ? body : {}) };
         return Response.json({ data: saved });
-      case 'GET /integrations/email/events': return Response.json({ data: mails });
-      case 'PUT /integrations/email/events': return answers.events?.() ?? Response.json({ data: mails });
+      case 'GET /integrations/email/events': return answers.mailList?.() ?? Response.json({ data: mails });
+      case 'PUT /integrations/email/events': return answers.events?.(EventsBody.parse(body).events) ?? Response.json({ data: mails });
       case 'GET /integrations/email/previews':
         return Response.json({ data: [{ key: 'password_reset', name: 'Password reset', lang: 'en', subject: 'Reset your password', text: '<b>Open</b> this link' }] });
       case 'GET /integrations/email/failures': return answers.list?.() ?? Response.json({ data: answers.failures ?? [] });
@@ -191,6 +194,30 @@ test('a switch sends every switch, and a failed save puts it back', async () => 
   await until(() => api.sent('PUT', '/integrations/email/events').length === 1, 'the save');
   expect(api.sent('PUT', '/integrations/email/events')[0]?.body).toEqual({ events: { 'token.expiring': false, 'invite.renewal_requested': false } });
   await until(() => first() === 'true', 'the switch to go back');
+  await page.unmount();
+});
+
+test('a change made while another is being saved survives a failed first save', async () => {
+  let saved = mails.map((m) => ({ ...m, enabled: true }));
+  const first: { fail?: () => void } = {};
+  const api = fakeApi({
+    mailList: () => Response.json({ data: saved }),
+    events: (on) => {
+      if (!first.fail) return new Promise((resolve) => { first.fail = () => resolve(Response.json({ detail: 'no' }, { status: 500 })); });
+      saved = saved.map((m) => ({ ...m, enabled: m.always || on[m.key] !== false }));
+      return Response.json({ data: saved });
+    },
+  });
+  const page = await mount('/integrations/email?view=mails');
+  await until(() => document.querySelectorAll('[role="switch"]').length === 2, 'the switches');
+  const states = () => [...document.querySelectorAll('[role="switch"]')].map((s) => s.getAttribute('aria-checked')).join();
+  await click(find('label', 'Send mail: API token expires soon'));
+  await until(() => first.fail !== undefined, 'the first save');
+  await click(find('label', 'Send mail: New invite requested'));
+  await act(async () => first.fail?.());
+  await until(() => api.sent('PUT', '/integrations/email/events').length === 2, 'the second save');
+  expect(api.sent('PUT', '/integrations/email/events')[1]?.body).toEqual({ events: { 'token.expiring': true, 'invite.renewal_requested': false } });
+  await until(() => states() === 'true,false', 'the switches to show what is saved');
   await page.unmount();
 });
 

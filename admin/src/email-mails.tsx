@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { errorText, type Profile } from './api';
-import { EMAIL_FAILURES_SHOWN, emailFailuresQuery, emailKeys, type EmailMail, emailMailsQuery, emailPreviewsQuery, type EmailSettings, saveEmailEvents, senderLine, sendTestEmail } from './email';
+import { EMAIL_FAILURES_SHOWN, emailFailuresQuery, emailKeys, type EmailMail, emailMailsQuery, emailPreviewsQuery, type EmailSettings, getEmailMails, saveEmailEvents, senderLine, sendTestEmail } from './email';
 import { formatDateTime } from './format';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -15,18 +15,23 @@ export function MailsPanel({ settings, profile }: { settings: EmailSettings; pro
   const mails = useQuery(emailMailsQuery);
   const [preview, setPreview] = useState<EmailMail | null>(null);
   const setMails = (change: (list: EmailMail[]) => EmailMail[]) => client.setQueryData(emailMailsQuery.queryKey, (list) => list && change(list));
+  const saving = ['email-events'];
   const toggle = useMutation({
-    // One save at a time: each sends every switch, as the earlier ones left them.
+    mutationKey: saving,
+    // One save at a time: a save replaces every switch.
     scope: { id: 'email-events' },
-    mutationFn: (_: { key: string; on: boolean }) => {
-      const list = client.getQueryData(emailMailsQuery.queryKey) ?? [];
-      return saveEmailEvents(Object.fromEntries(list.filter((m) => !m.always).map((m) => [m.key, m.enabled])));
+    // The others are sent as the server has them now: the cache also holds changes
+    // that are still waiting, and loses them when a failed save refetches it.
+    mutationFn: async ({ key, on }: { key: string; on: boolean }) => {
+      const list = await getEmailMails();
+      return saveEmailEvents({ ...Object.fromEntries(list.filter((m) => !m.always).map((m) => [m.key, m.enabled])), [key]: on });
     },
     onMutate: async ({ key, on }) => {
       await client.cancelQueries({ queryKey: emailKeys.mails() });
       setMails((list) => list.map((m) => (m.key === key ? { ...m, enabled: on } : m)));
     },
-    onError: () => client.invalidateQueries({ queryKey: emailKeys.mails() }),
+    // Only after the last save: an earlier answer lacks the changes still waiting.
+    onSettled: () => (client.isMutating({ mutationKey: saving }) === 1 ? client.invalidateQueries({ queryKey: emailKeys.mails() }) : undefined),
     meta: { errorMessage: 'Could not save this switch.' },
   });
   if (mails.isPending) return <p role="status" className="pg-note">Loading the mails…</p>;

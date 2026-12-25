@@ -21,7 +21,7 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, o)
 	})
-	adm.Put("/integrations/email", manage, func(c fiber.Ctx) error {
+	adm.Put("/integrations/email", manage, refuseScopedSettings, func(c fiber.Ctx) error {
 		in, err := bindBody[emailsettings.Settings](c)
 		if err != nil {
 			return err
