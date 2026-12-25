@@ -11,39 +11,48 @@ import (
 
 // writeMarkdown writes a stored body so that readMarkdown gives back its
 // blocks. A block that Markdown has no form for, or that would read back as
-// something else, becomes a comment with its JSON. sizes holds the images the
-// media library knows; only the size of another image is written beside it.
-func writeMarkdown(body json.RawMessage, sizes map[string]mdSize) (string, error) {
+// something else, becomes a comment with its JSON, and so does one whose links
+// would take the linkedBytes of the body over MaxBodyBytes. sizes holds the
+// images the media library knows; only the size of another image is written
+// beside it. A text over limit bytes gives ErrMarkdownZipTooLarge.
+func writeMarkdown(body json.RawMessage, sizes map[string]mdSize, limit int) (string, error) {
 	var stored []json.RawMessage
 	if err := json.Unmarshal(body, &stored); err != nil {
 		return "", fmt.Errorf("decode stored body: %w", err)
 	}
-	blocks := make([]mdBlock, len(stored))
+	blocks, budget := make([]mdBlock, len(stored)), MaxBodyBytes
 	for i, raw := range stored {
-		blocks[i] = markdownBlock(raw)
+		blocks[i] = markdownBlock(raw, &budget)
 	}
-	var parts []string
+	var out strings.Builder
 	for i := 0; i < len(blocks); {
 		end := i
 		for end < len(blocks) && blocks[end].listItem != "" {
 			end++
 		}
+		var parts []string
 		if end > i {
-			parts = append(parts, writeListItems(blocks[i:end], stored[i:end])...)
+			parts = writeListItems(blocks[i:end], stored[i:end])
 			i = end
-			continue
+		} else {
+			part, ok := writeMarkdownBlock(blocks[i], sizes)
+			if !ok {
+				part = storedBlockComment(stored[i])
+			}
+			parts = []string{part}
+			i++
 		}
-		part, ok := writeMarkdownBlock(blocks[i], sizes)
-		if !ok {
-			part = storedBlockComment(stored[i])
+		for _, part := range parts {
+			if out.Len() > 0 {
+				out.WriteString("\n")
+			}
+			if out.Len()+len(part)+1 > limit {
+				return "", ErrMarkdownZipTooLarge
+			}
+			out.WriteString(part + "\n")
 		}
-		parts = append(parts, part)
-		i++
 	}
-	if len(parts) == 0 {
-		return "", nil
-	}
-	return strings.Join(parts, "\n\n") + "\n", nil
+	return out.String(), nil
 }
 
 // storedBlockComment is an HTML comment that nothing in the block can end.

@@ -67,28 +67,39 @@ type mdBody struct {
 
 const (
 	// mdMaxDepth is the deepest nesting of quotes and lists that is read as
-	// such. A list level counts twice, once for the list and once for its item.
-	// Reading a line takes time in proportion to it.
-	mdMaxDepth = 24
+	// such: a list as deep as a body can have, in a quote. A list level counts
+	// twice, once for the list and once for its item. Reading a line takes time
+	// in proportion to it.
+	mdMaxDepth = 2 * MaxListLevel
 	// mdMaxMarkers is the most characters that can start or end formatting in
 	// one paragraph. The parser may read the rest of the paragraph once for each
 	// of them, so without a limit a file of 1 MB could take minutes. Formatting
-	// inside other formatting can be as many levels deep: a long run of * is one
-	// marker but many levels, and inline calls itself for each.
+	// inside other formatting can be as many levels deep, because inline calls
+	// itself for each.
 	mdMaxMarkers = 1000
+	// mdRunMarker is how many characters of one run of *, _ or ` count as one
+	// marker. A run opens a level of formatting for every two of them, and the
+	// parser can go through all levels again for each link around them.
+	mdRunMarker = 10
 	// mdMaxLines is the most lines in one paragraph. For every line that a link's
 	// text or title runs over, the parser goes through all lines after it.
 	mdMaxLines = 5000
-	// mdMaxWork bounds markers times lines times lines, summed over the
-	// paragraphs of a file: a link's title that runs over many lines can be read
-	// once for each marker. A paragraph under mdWorkLines lines counts as that
-	// many in one of the factors, so that many short paragraphs add up too.
-	mdMaxWork   = 1_000_000_000
-	mdWorkLines = 100
+	// mdMaxWork bounds what the markers of a file can cost together, in steps of
+	// about a nanosecond. For one marker the parser can read the paragraph twice,
+	// or go through its lines once for each line, as for a link's title. In a
+	// short paragraph a marker costs up to mdMarkerWork: a link's label can be
+	// 999 bytes, and the levels of formatting around it are gone through again.
+	mdMaxWork    = 1_000_000_000
+	mdMarkerWork = 5000
+	// mdMaxRead is the most bytes that are read out of one file: every text, and
+	// an address each time a link or image names it and again for each piece of
+	// text in the link. The file itself can hold an address once for all of them.
+	mdMaxRead = 2 * MaxBodyBytes
 
 	mdCrowdedProblem = "the paragraph has too much formatting to read; split it"
 	mdLongProblem    = "the paragraph has too many lines to read; split it"
-	mdHeavyProblem   = "the file has too much formatting in long paragraphs to read; split them"
+	mdHeavyProblem   = "the file has too much formatting to read; split its long paragraphs or the file"
+	mdLargeProblem   = "the file is too large to read with the address of every link and image written out; split it or use shorter addresses"
 )
 
 // mdOutline reads only the block structure of a text, in linear time, and
@@ -132,7 +143,8 @@ var mdLineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 // of the file it comes from. It stops soon after MaxBodyBlocks blocks, more
 // than a save accepts.
 func readMarkdown(source []byte, firstLine int) (mdBody, error) {
-	r := mdReader{source: source, firstLine: firstLine}
+	budget := mdMaxRead
+	r := mdReader{source: source, firstLine: firstLine, budget: &budget}
 	if at, problem := mdCrowded(mdOutline.Parse(text.NewReader(source)), source); problem != "" {
 		return mdBody{}, r.refuse(at, problem)
 	}
@@ -149,13 +161,14 @@ func mdCrowded(doc ast.Node, source []byte) (at int, problem string) {
 		if !entering || n.Type() != ast.TypeBlock || n.IsRaw() {
 			return ast.WalkContinue, nil
 		}
-		markers := 0
+		markers, size := 0, 0
 		lines := n.Lines()
 		for i := range lines.Len() {
 			segment := lines.At(i)
 			markers += mdMarkers(segment.Value(source))
+			size += segment.Len()
 		}
-		work += int64(markers) * int64(lines.Len()) * int64(max(lines.Len(), mdWorkLines))
+		work += int64(markers) * int64(max(lines.Len()*lines.Len(), 2*size, mdMarkerWork))
 		switch {
 		case markers > mdMaxMarkers:
 			problem = mdCrowdedProblem
@@ -181,11 +194,11 @@ func mdMarkers(line []byte) int {
 		case '[', ']', '<':
 			n++
 		case '*', '_', '`':
-			// A run of one of these counts once, as the parser reads it.
-			n++
+			start := i
 			for i+1 < len(line) && line[i+1] == line[i] {
 				i++
 			}
+			n += 1 + (i-start)/mdRunMarker
 		}
 	}
 	return n
@@ -206,6 +219,8 @@ type mdReader struct {
 	split bool
 	// depth is how many calls of inline are open.
 	depth int
+	// budget is what is left of mdMaxRead. Every reader made for a file shares it.
+	budget *int
 }
 
 type mdPiece struct {
@@ -216,6 +231,13 @@ type mdPiece struct {
 func (r *mdReader) refuse(at int, problem string) error {
 	line := r.firstLine + bytes.Count(r.source[:at], []byte("\n"))
 	return ValidationError{Msg: fmt.Sprintf("line %d: %s", line, problem), Field: "body"}
+}
+
+// spend takes n bytes that are about to be read from the budget. ok is false
+// when it has fewer left, which makes inline refuse the file.
+func (r *mdReader) spend(n int) (ok bool) {
+	*r.budget -= n
+	return *r.budget >= 0
 }
 
 func (r *mdReader) add(b mdBlock) { r.body.blocks = append(r.body.blocks, b) }
@@ -343,11 +365,22 @@ func (r *mdReader) text(s string, marks mdMarks) {
 			*d.flag(&marks) = true
 		}
 	}
-	if last := len(r.spans) - 1; last >= 0 && r.spans[last].mdMarks == marks {
+	last := len(r.spans) - 1
+	if last < 0 || r.spans[last].mdMarks != marks {
+		if r.spend(len(marks.href) + len(s)) {
+			r.spans = append(r.spans, mdPiece{[]byte(s), marks})
+		}
+	} else if r.spend(len(s)) {
 		r.spans[last].text = append(r.spans[last].text, s...)
-		return
 	}
-	r.spans = append(r.spans, mdPiece{[]byte(s), marks})
+}
+
+// address resolves the address of a link or image.
+func (r *mdReader) address(raw []byte) string {
+	if !r.spend(len(raw)) {
+		return ""
+	}
+	return mdUnescape(raw)
 }
 
 func (r *mdReader) inline(parent ast.Node, marks mdMarks) {
@@ -382,7 +415,7 @@ func (r *mdReader) inline(parent ast.Node, marks mdMarks) {
 			marks.em = marks.em || n.Level == 1
 			r.inline(n, marks)
 		case *ast.Link:
-			r.inline(n, r.linked(marks, mdUnescape(n.Destination)))
+			r.inline(n, r.linked(marks, r.address(n.Destination)))
 		case *ast.AutoLink:
 			href := string(n.URL(r.source))
 			if n.AutoLinkType == ast.AutoLinkEmail {
@@ -393,6 +426,9 @@ func (r *mdReader) inline(parent ast.Node, marks mdMarks) {
 			r.image(n, marks)
 		case *ast.RawHTML:
 			r.tag(string(n.Segments.Value(r.source)), marks)
+		}
+		if r.err == nil && *r.budget < 0 {
+			r.err = r.refuse(parent.Pos(), mdLargeProblem)
 		}
 	}
 }
@@ -419,7 +455,10 @@ var mdImageSize = regexp.MustCompile(`^([1-9][0-9]{0,5})x([1-9][0-9]{0,5})$`)
 // image adds an image from the media library as a block of its own, which cuts
 // the text around it in two. Any other image leaves a link to it.
 func (r *mdReader) image(n *ast.Image, marks mdMarks) {
-	src, alt := mdUnescape(n.Destination), r.plain(n)
+	src, alt := r.address(n.Destination), r.plain(n)
+	if !r.spend(len(n.Title)) {
+		return
+	}
 	if !ValidImageSrc(src) {
 		r.body.lostImages++
 		if marks.href == "" && ValidLinkHref(src) {
@@ -450,7 +489,7 @@ func (r *mdReader) image(n *ast.Image, marks mdMarks) {
 
 // plain is the text in n without its formatting.
 func (r *mdReader) plain(n ast.Node) string {
-	inner := mdReader{source: r.source, firstLine: r.firstLine, depth: r.depth}
+	inner := mdReader{source: r.source, firstLine: r.firstLine, depth: r.depth, budget: r.budget}
 	inner.begin(mdBlock{})
 	inner.inline(n, mdMarks{})
 	r.err = inner.err
@@ -714,13 +753,19 @@ var mdDecorators = []mdDecorator{
 }
 
 // markdownBlock reads a stored block, as mdRaw when it holds anything Markdown
-// has no form for.
-func markdownBlock(raw json.RawMessage) mdBlock {
+// has no form for. It takes the linkedBytes of the block from budget, and reads
+// a block with more than that as mdRaw too.
+func markdownBlock(raw json.RawMessage, budget *int) mdBlock {
 	kept := mdBlock{kind: mdRaw, raw: raw}
 	var b map[string]any
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return kept
 	}
+	linked := linkedBytes(b)
+	if linked > *budget {
+		return kept
+	}
+	*budget -= linked
 	typ, _ := b["_type"].(string)
 	if blockProblemOf(typ, b) != nil {
 		return kept
