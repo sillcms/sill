@@ -5,7 +5,7 @@ export function OutlinePanel({
   onSelect,
 }: {
   headings: readonly OutlineHeading[];
-  onSelect: (pos: number) => void;
+  onSelect: (heading: OutlineHeading) => void;
 }) {
   return (
     <section className="panel" aria-labelledby="outline-title">
@@ -15,10 +15,10 @@ export function OutlinePanel({
       ) : (
         <ol className="outline">
           {headings.map((h) => (
-            <li key={h.pos} className={`outline-item outline-depth-${h.depth}${h.skipped ? ' outline-skipped' : ''}`}>
-              <button type="button" className="outline-button" onClick={() => onSelect(h.pos)}>
+            <li key={`${h.pos} ${h.section?.field ?? ''} ${h.section?.nth ?? ''}`} className={`outline-item outline-depth-${h.depth}${h.skipped ? ' outline-skipped' : ''}`}>
+              <button type="button" className="outline-button" onClick={() => onSelect(h)}>
                 <span className="outline-level">H{h.level}</span>{' '}
-                <span className="outline-text">{h.text || 'Untitled heading'}</span>
+                <bdi className="outline-text">{h.text || 'Untitled heading'}</bdi>
                 {h.skipped && (
                   <>
                     {' '}

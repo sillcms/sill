@@ -75,6 +75,7 @@ import { useDrawnSections } from './section-thumbs';
 import { SharePreviewDialog } from './ShareLink';
 import { AddToReleaseDialog } from './AddToRelease';
 import { type PanelTab, SidePanel } from './SidePanel';
+import { WritingBrief } from './WritingBrief';
 import {
   afterWrite,
   CHANGED_ELSEWHERE,
@@ -276,7 +277,8 @@ export function EntryEditor({
         if (lockRef.current.readOnly) {
           if (!lockRef.current.editor || !values.translation_status) return null;
           // Only the translation status goes through, so the rest is sent as stored.
-          return { input: { ...toInput(entryRef.current, values), seo: entryRef.current.seo, fields: {} }, sent: values };
+          const { seo, focus_keyword = '' } = entryRef.current;
+          return { input: { ...toInput(entryRef.current, values), seo, focus_keyword, fields: {} }, sent: values };
         }
         if (autosave && !EntryFormSchema.safeParse(values).success) return null;
         return { input: toInput(entryRef.current, values), sent: values };
@@ -964,6 +966,7 @@ export function EntryEditor({
               </section>
             )}
             {readOnly && editor && <p className="ed-muted ed-note">{SAVE_REFUSED}</p>}
+            {!readOnly && <WritingBrief text={site.data?.writing_brief} />}
             <ScheduledChange
               entry={entry}
               timeZone={timeZone}
@@ -1157,7 +1160,11 @@ export function EntryEditor({
           body={body}
           dirty={isDirty}
           outline={outline}
-          onOutlineSelect={(pos) => bodyEditorRef.current?.focusAt(pos)}
+          onOutlineSelect={(heading) => {
+            // The phone sheet covers the body.
+            flushSync(() => setSheet(false));
+            bodyEditorRef.current?.focusHeading(heading);
+          }}
           onRestored={(fresh) => reload(fresh)}
           activeThread={activeThread}
           onThreadSelect={selectThread}

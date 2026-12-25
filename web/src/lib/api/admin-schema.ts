@@ -5117,6 +5117,8 @@ export interface components {
             cover_media_id?: string;
             /** @description Short summary for lists and previews; empty when not set. */
             excerpt: string;
+            /** @description The search phrase the editors write the entry for; absent when there is none. Public routes, previews and webhooks never have it, and a write answers without it to a token that lacks entries:read. */
+            focus_keyword?: string;
             /** @description Admin reads only, present when the entry has a cover image. */
             cover?: {
                 /** Format: uuid */
@@ -5268,6 +5270,8 @@ export interface components {
             cover_media_id?: string | null;
             /** @description Omitted keeps the current excerpt; an empty string clears it. */
             excerpt?: string;
+            /** @description The search phrase the editors write the entry for, seen only in the admin. Omitted keeps the current one; an empty string clears it. A change to a published entry goes to its working draft. Setting it needs a caller with entries:read. */
+            focus_keyword?: string;
             /**
              * Format: uuid
              * @description Assigns the entry to this user. Omitted keeps the current author (the creator, on create). Naming anyone other than the current author needs entries:edit_any, otherwise the request is refused with 403. Takes effect at once, also on a published entry.
@@ -5546,6 +5550,8 @@ export interface components {
             fields?: {
                 [key: string]: string | number | boolean | string[] | null;
             };
+            /** @description The version's focus keyword; absent when it had none, and in the list of revisions. */
+            focus_keyword?: string;
             /** Format: uuid */
             author_id?: string;
             /** Format: date-time */
@@ -6290,6 +6296,8 @@ export interface components {
             site_url: string;
             /** @description The site's scheduling zone, an IANA time zone name */
             timezone: string;
+            /** @description The site's writing brief; absent when it is empty or the caller may not edit entries */
+            writing_brief?: string;
             /** @description Every active language, the default language first */
             languages: {
                 code: string;
@@ -6607,6 +6615,8 @@ export interface components {
             scheduled_publishing: boolean;
             /** @description When true, no entry or working draft goes live without an approved review of its current version, whether the admin, the API, the scheduler or an MCP agent publishes it */
             require_approval: boolean;
+            /** @description Notes on voice and context the entry editor shows to people who can edit entries; empty shows nothing. No public route has it */
+            writing_brief: string;
             /**
              * @description Saved rendering mode override; null follows the server environment
              * @enum {string|null}
@@ -6657,6 +6667,8 @@ export interface components {
             scheduled_publishing?: boolean;
             /** @description Missing keeps the current value */
             require_approval?: boolean;
+            /** @description Plain text; line breaks are kept. Missing keeps the current value, and an empty string clears it */
+            writing_brief?: string;
             /**
              * @description live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it
              * @enum {string|null}

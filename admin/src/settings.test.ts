@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { createFormControl, type UseFormSetError } from 'react-hook-form';
 import { ApiError } from './api';
 import { applyServerErrors } from './form-errors';
-import { type SettingsFormValues, type SiteSettings, settingsFormValues, settingsChanged, settingsInput, settingsSavedMessage, settingsServerFields } from './settings';
+import { SettingsFormSchema, type SettingsFormValues, type SiteSettings, settingsFormValues, settingsChanged, settingsInput, settingsSavedMessage, settingsServerFields } from './settings';
 
 function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
   return {
@@ -17,6 +17,7 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
     robots_txt: '',
     scheduled_publishing: true,
     require_approval: false,
+    writing_brief: '',
     render_mode: null,
     effective_render_mode: 'live',
     language_fallback: { post: 'hide', page: 'hide' },
@@ -91,6 +92,7 @@ describe('settingsInput', () => {
         robots_txt: 'User-agent: *\nDisallow:',
         scheduled_publishing: false,
         require_approval: true,
+        writing_brief: 'Say we.\nNo jargon.',
         maintenance_mode: true,
         render_mode: 'live',
         language_fallback: { post: 'default', page: 'hide' },
@@ -112,6 +114,7 @@ describe('settingsInput', () => {
       robots_txt: 'User-agent: *\nDisallow:',
       scheduled_publishing: false,
       require_approval: true,
+      writing_brief: 'Say we.\nNo jargon.',
       render_mode: 'live',
       language_fallback: { post: 'default', page: 'hide' },
       languages: { en: { site_name: 'Example', tagline: 'Tag', description: 'Desc', home_entry_id: null } },
@@ -160,4 +163,10 @@ test('only a save against older settings asks for a reload, not one the busy ser
   expect(settingsChanged(new ApiError(409, 'changed', undefined, [], { code: 'conflict' }))).toBe(true);
   expect(settingsChanged(new ApiError(409, 'busy', undefined, [], { code: 'busy' }))).toBe(false);
   expect(settingsChanged(new ApiError(422, 'invalid'))).toBe(false);
+});
+
+test('the writing brief takes 2,000 characters, counted as the server counts them', () => {
+  const form = settingsFormValues(settings(), []);
+  expect(SettingsFormSchema.safeParse({ ...form, writing_brief: `${'🍞'.repeat(2000)}\n` }).success).toBe(true);
+  expect(SettingsFormSchema.safeParse({ ...form, writing_brief: 'a'.repeat(2001) }).success).toBe(false);
 });

@@ -3,7 +3,7 @@ export const settingsSections = [
   { id: 'languages', label: 'Languages', to: '/settings/languages', description: 'The languages your site serves and which one comes first.' },
   { id: 'globals', label: 'Globals', to: '/settings/globals', description: 'Site-wide fields such as the phone, address and footer text, per language.' },
   { id: 'seo', label: 'SEO defaults', to: '/settings/seo', description: 'What search engines and share cards see when an entry leaves a field empty.' },
-  { id: 'editorial', label: 'Editorial', to: '/settings/editorial', description: 'How drafts are reviewed before they go live.' },
+  { id: 'editorial', label: 'Editorial', to: '/settings/editorial', description: 'How entries are written, and how drafts are reviewed before they go live.' },
   { id: 'publishing', label: 'Publishing', to: '/settings/publishing', description: 'Scheduling, rendering and language fallback.' },
   { id: 'agents', label: 'Agents', to: '/settings/agents', description: 'How AI assistants and search engines find and read your site.' },
 ] as const;
@@ -12,7 +12,7 @@ export type SettingsSection = Exclude<typeof settingsSections[number]['id'], 'la
 
 export function settingSection(key: string): typeof settingsSections[number]['id'] {
   if (key === 'default_language') return 'languages';
-  if (key === 'require_approval') return 'editorial';
+  if (key === 'require_approval' || key === 'writing_brief') return 'editorial';
   if (key === 'scheduled_publishing' || key === 'render_mode' || key.startsWith('language_fallback')) return 'publishing';
   if (key === 'description' || key.endsWith('.description') || key.startsWith('seo_templates') ||
     key === 'default_share_image_id' || key.endsWith('_site_verification') || key === 'robots_txt') return 'seo';

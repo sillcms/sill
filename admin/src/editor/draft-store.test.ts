@@ -13,6 +13,7 @@ const values: EntryFormValues = {
   seo: { title: '', description: '', canonical: '', robots: '', og_image: '', ai_usage: { search: 'follow', ai_input: 'follow', ai_train: 'follow' } },
   translation_status: '',
   cover_media_id: null,
+  focus_keyword: '',
   fields: {},
 };
 const u1 = { id: 'u1', impersonation: null };
@@ -215,4 +216,18 @@ test('a copy kept before the form had custom fields is still offered', () => {
   s.setItem(draftKey('u1', 'e1', 'p1-1'), JSON.stringify({ savedAt: now, base: before, values: { ...before, title: 'My title' } }));
   const draft = readDraft(s, 'u1', 'e1', now);
   expect(draft && planRestore(values, draft, [field('venue', 'text')])?.lines).toEqual(['Title: “Saved title” → “My title”']);
+});
+
+test('a kept focus keyword is offered, and a copy kept before the form had one leaves the stored one alone', () => {
+  const s = storage();
+  saveDraft(s, 'u1', 'e1', kept({ ...values, focus_keyword: 'bread' }), now);
+  const draft = readDraft(s, 'u1', 'e1', now);
+  if (!draft) throw new Error('no kept draft');
+  expect(planRestore(values, draft, [])).toMatchObject({ lines: ['Focus keyword changed'], replaceNewer: { focus_keyword: 'bread' } });
+
+  const { focus_keyword: _, ...before } = values;
+  s.setItem(draftKey('u1', 'e2', 'p1-1'), JSON.stringify({ savedAt: now, base: before, values: { ...before, title: 'Mine' } }));
+  const old = readDraft(s, 'u1', 'e2', now);
+  if (!old) throw new Error('no kept draft');
+  expect(planRestore({ ...values, focus_keyword: 'stored' }, old, [])?.replaceNewer).toEqual({ title: 'Mine' });
 });

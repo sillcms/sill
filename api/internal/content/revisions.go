@@ -25,9 +25,11 @@ type Revision struct {
 	SEO     json.RawMessage `json:"seo,omitempty"`
 	// Fields holds the custom fields the entry's type declares today, set with
 	// Body and SEO.
-	Fields    json.RawMessage `json:"fields,omitempty"`
-	AuthorID  *uuid.UUID      `json:"author_id,omitempty"`
-	CreatedAt time.Time       `json:"created_at"`
+	Fields json.RawMessage `json:"fields,omitempty"`
+	// FocusKeyword is set with Body too.
+	FocusKeyword string     `json:"focus_keyword,omitempty"`
+	AuthorID     *uuid.UUID `json:"author_id,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
 	// AuthorName, Note and ActorType describe the save that replaced this
 	// version: who made it, what they said it changed, and whether they
 	// worked through an API token or OAuth app ("agent") or not ("person").
@@ -143,6 +145,7 @@ func (s *Store) GetRevision(ctx context.Context, entryID, revisionID uuid.UUID) 
 	}
 	carried, err := s.carryFields(r.fieldsType, typ, r.fields)
 	r.Fields, _ = s.visibleFields(typ, carried)
+	r.FocusKeyword = FocusKeyword(carried)
 	return r, err
 }
 
@@ -165,5 +168,6 @@ func (s *Store) RestoreRevision(ctx context.Context, entryID, revisionID uuid.UU
 	}
 	group := current.TranslationGroup
 	return s.Update(ctx, entryID, Input{Type: current.Type, Slug: r.Slug, Lang: current.Lang,
-		TranslationGroup: &group, Title: r.Title, Body: r.Body, SEO: r.SEO, Fields: fields, restore: true}, editor)
+		TranslationGroup: &group, Title: r.Title, Body: r.Body, SEO: r.SEO, Fields: fields,
+		FocusKeyword: &r.FocusKeyword, restore: true}, editor)
 }

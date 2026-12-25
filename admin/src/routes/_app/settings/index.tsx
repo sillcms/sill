@@ -3,7 +3,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient, useSuspenseQue
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router';
 import { Save } from 'lucide-react';
 import { useId, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { errorText, sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
 import { MediaPicker } from '../../../editor/MediaPicker';
@@ -22,6 +22,7 @@ import {
   settingsQuery,
   settingsServerFields,
   type SiteSettings,
+  WRITING_BRIEF_MAX,
 } from '../../../settings';
 import { SettingsLayout } from '../../../settings-layout';
 import { type SettingsSection, settingSection, settingsSections } from '../../../settings-sections';
@@ -101,6 +102,7 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
     resolver: zodResolver(SettingsFormSchema),
     defaultValues: settingsFormValues(settings, codes),
   });
+  const brief = useWatch({ control, name: 'writing_brief' });
 
   const save = useMutation({
     mutationFn: (values: SettingsFormValues) => saveSettings(settingsInput(values, readUpdatedAt)),
@@ -334,7 +336,17 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
 
       </>}
 
-      {section === 'editorial' && (
+      {section === 'editorial' && <>
+        <Card title="Writing brief" description="Voice, audience and words to use or avoid. It shows, folded, above every entry a person can edit, and never on the site.">
+          <Field
+            label="Brief"
+            description="Leave it empty to show nothing."
+            error={errors.writing_brief?.message}
+            count={{ length: [...brief.trim()].length, max: WRITING_BRIEF_MAX }}
+          >
+            <Textarea dir="auto" autoComplete="off" rows={8} {...register('writing_brief')} />
+          </Field>
+        </Card>
         <Card title="Review before publishing" description="Turning approval on does not change entries that are already live.">
           <Controller
             control={control}
@@ -349,7 +361,7 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
             )}
           />
         </Card>
-      )}
+      </>}
 
       {section === 'publishing' && <Card title="Scheduling and rendering">
         <Controller

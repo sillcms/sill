@@ -86,9 +86,13 @@ type Entry struct {
 	Excerpt           string          `json:"excerpt"`
 	// Fields holds the custom fields the entry's type declares, by key. It is
 	// set on admin reads and exports only.
-	Fields      json.RawMessage `json:"fields,omitempty"`
-	PublishedAt *time.Time      `json:"published_at,omitempty"`
-	PublishAt   *time.Time      `json:"publish_at,omitempty"`
+	Fields json.RawMessage `json:"fields,omitempty"`
+	// FocusKeyword is the search phrase the editors write the entry for. Like
+	// Fields it is set on admin reads and exports only, and no public response
+	// has it.
+	FocusKeyword string     `json:"focus_keyword,omitempty"`
+	PublishedAt  *time.Time `json:"published_at,omitempty"`
+	PublishAt    *time.Time `json:"publish_at,omitempty"`
 	// TrashedAt is when the entry went into the trash, and PurgeAt when the
 	// trash purge deletes it for good; both are nil outside the trash.
 	TrashedAt *time.Time `json:"trashed_at,omitempty"`
@@ -246,6 +250,8 @@ type Input struct {
 	// Fields holds custom fields by key. A field left out keeps its stored
 	// value, or takes its default when it has none, and null clears it.
 	Fields json.RawMessage `json:"fields,omitempty"`
+	// FocusKeyword keeps the stored value when omitted, and "" clears it.
+	FocusKeyword *string `json:"focus_keyword,omitempty"`
 	// fields is what resolveFieldsTx made of Fields, as the row stores it, and
 	// restore is set by RestoreRevision; see fieldsBase.
 	fields  json.RawMessage
@@ -1351,6 +1357,11 @@ func (in *Input) validate() error {
 		return ValidationError{Msg: fmt.Sprintf("revision_note must be at most %d characters", MaxRevisionNote), Field: "revision_note"}
 	case in.RevisionNote != nil && !validText(*in.RevisionNote):
 		return ValidationError{Msg: "revision_note must be valid text", Field: "revision_note"}
+	}
+	if in.FocusKeyword != nil {
+		if err := checkFocusKeyword(*in.FocusKeyword); err != nil {
+			return err
+		}
 	}
 	// A JSON null body is stored as an empty one: the renderers iterate the
 	// body as an array.
