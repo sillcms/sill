@@ -32,9 +32,9 @@ type Message struct {
 	Text    string
 }
 
-// sendTimeout bounds a whole SMTP conversation when the caller's context
+// SendTimeout bounds a whole SMTP conversation when the caller's context
 // has no earlier deadline.
-const sendTimeout = 30 * time.Second
+const SendTimeout = 30 * time.Second
 
 // SMTP sends mail through one SMTP server. With ImplicitTLS it speaks TLS
 // from the first byte (usually port 465); otherwise it requires STARTTLS,
@@ -84,7 +84,7 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 		return fmt.Errorf("smtp address: %w", err)
 	}
 	step := func(name string, err error) error { return failed(name, err, from.Address, m.To) }
-	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	ctx, cancel := context.WithTimeout(ctx, SendTimeout)
 	defer cancel()
 	var conn net.Conn
 	if s.ImplicitTLS {

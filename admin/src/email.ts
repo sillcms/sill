@@ -79,8 +79,8 @@ export const emailFailuresQuery = queryOptions({
   queryFn: async ({ signal }) => (await api<{ data: EmailFailure[] }>(`/integrations/email/failures?limit=${EMAIL_FAILURES_SHOWN}`, { signal })).data,
 });
 
-export function saveSender(values: SenderValues) {
-  return api<{ data: EmailSettings }>('/integrations/email', { method: 'PUT', body: JSON.stringify(values) }).then((r) => r.data);
+export function saveSender(input: SenderValues & Pick<EmailSettings, 'updated_at'>) {
+  return api<{ data: EmailSettings }>('/integrations/email', { method: 'PUT', body: JSON.stringify(input) }).then((r) => r.data);
 }
 
 export function saveEmailEvents(events: Record<string, boolean>) {

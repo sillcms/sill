@@ -2353,7 +2353,7 @@ export interface paths {
         get: operations["getEmailSettings"];
         /**
          * Save the email sender
-         * @description Replaces the sender name, sender address, reply address and DKIM selector; a field left out is emptied. An empty sender name or address uses the one in MAIL_FROM. Line breaks, and a sender name too long for a mail header once encoded, are refused with 422. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         * @description Replaces the sender name, sender address, reply address and DKIM selector; a field left out is emptied. An empty sender name or address uses the one in MAIL_FROM. Line breaks, and a sender name too long for a mail header once encoded, are refused with 422. Send the updated_at from the last read to refuse the save with 409 when the sender was saved since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
          */
         put: operations["putEmailSettings"];
         post?: never;
@@ -4988,6 +4988,11 @@ export interface components {
             reply_to?: string;
             /** @description Name of the DKIM key, such as s1; empty leaves DKIM unchecked */
             dkim_selector?: string;
+            /**
+             * Format: date-time
+             * @description updated_at from the settings this save was made against; the save fails with 409 if the sender was saved since. Missing or null skips the check
+             */
+            updated_at?: string | null;
         };
         EmailSettings: {
             /** @description Name in the From header; empty uses the one in MAIL_FROM */
@@ -5011,6 +5016,11 @@ export interface components {
             domain_check: components["schemas"]["EmailDomainCheck"] | null;
             /** @description The mail server's last refusal of sender_address. Null when it has taken a mail from that address since, when another address was saved, and when the server sends no mail */
             sender_refusal: components["schemas"]["EmailSenderRefusal"] | null;
+            /**
+             * Format: date-time
+             * @description When the sender, reply address or DKIM selector were last saved; 1970-01-01T00:00:00Z when they never were. A switch or a domain check leaves it as it is
+             */
+            updated_at: string;
         };
         EmailSenderRefusal: {
             /**
@@ -12951,6 +12961,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

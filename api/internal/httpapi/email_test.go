@@ -104,6 +104,39 @@ func TestEmailSenderRefusesScopedTokensButNotASession(t *testing.T) {
 	}
 }
 
+func TestEmailSenderSaveFromAnOlderReadIsAConflict(t *testing.T) {
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		d.Email = emailsettings.NewStore(d.Pool, emailsettings.Config{Driver: "smtp", From: "noreply@example.com"}, &sentMail{})
+	})
+	read := func(out []byte) (o struct {
+		Data struct {
+			SenderName string `json:"sender_name"`
+			UpdatedAt  string `json:"updated_at"`
+		} `json:"data"`
+	}) {
+		t.Helper()
+		if err := json.Unmarshal(out, &o); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return o
+	}
+	_, out := request(t, app, http.MethodGet, emailBase, adminToken, "")
+	opened := read(out).Data.UpdatedAt
+	if opened == "" {
+		t.Fatalf("GET names no version: %s", out)
+	}
+	if status, out := request(t, app, http.MethodPut, emailBase, adminToken, `{"sender_name":"News","updated_at":"`+opened+`"}`); status != http.StatusOK || read(out).Data.UpdatedAt == opened {
+		t.Fatalf("first save = %d %s, want 200 with a new version", status, out)
+	}
+	status, out := request(t, app, http.MethodPut, emailBase, adminToken, `{"reply_to":"desk@example.com","updated_at":"`+opened+`"}`)
+	if status != http.StatusConflict || !strings.Contains(string(out), `"code":"conflict"`) || !strings.Contains(string(out), "email settings changed since they were read") {
+		t.Errorf("save from the older read = %d %s, want 409", status, out)
+	}
+	if _, out := request(t, app, http.MethodGet, emailBase, adminToken, ""); read(out).Data.SenderName != "News" {
+		t.Errorf("after the refused save: %s, want the name kept", out)
+	}
+}
+
 func TestEmailTestGoesToTheCallerOnlyAndIsLimited(t *testing.T) {
 	mail := &sentMail{}
 	app, pool := newApp(t, func(d *httpapi.Deps) {
@@ -186,7 +219,7 @@ func TestEmailOffAndSecretsStayOut(t *testing.T) {
 	}
 	want := map[string]any{
 		"driver": nil, "default_name": "", "default_address": "", "sender_name": "", "sender_address": "",
-		"reply_to": "", "dkim_selector": "", "domain_check": nil,
+		"reply_to": "", "dkim_selector": "", "domain_check": nil, "updated_at": "1970-01-01T00:00:00Z",
 		// A time and an SMTP code when set.
 		"sender_refusal": nil,
 	}

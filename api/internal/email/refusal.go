@@ -53,9 +53,33 @@ var (
 	// enhancedCode is the status code of RFC 3463 that can start an answer.
 	enhancedCode = regexp.MustCompile(`^[245]\.\d{1,3}\.\d{1,3}\b`)
 	// badSender is that code for a bad sender address: its form or its domain.
-	badSender   = regexp.MustCompile(`^[45]\.1\.[78]$`)
-	senderWords = regexp.MustCompile(`(?i)\b(?:sender|from) (?:address|domain|identity)\b`)
-	otherWords  = regexp.MustCompile(`(?i)\b(?:auth\w*|log(?:ged)?[ -]?in|password|credentials?|client|host|helo|ehlo|tls|connection|ip)\b`)
+	badSender = regexp.MustCompile(`^[45]\.1\.[78]$`)
+	// otherCode is that code for the recipient's address or mailbox, the mail
+	// system, the network or the content.
+	otherCode = regexp.MustCompile(`^5\.(?:1\.(?:[1-6]|10)|2\.[1-4]|[346]\.\d+)$`)
+	// forbiddenSender is how Exchange Online, SendGrid, Amazon SES, Zoho, QQ Mail and
+	// SparkPost say that the account may not send from the address. SendGrid does so
+	// with a 403.
+	// https://github.com/MicrosoftDocs/SupportArticles-docs/blob/main/Exchange/ExchangeOnline/email-delivery/fix-issues-with-printers-scanners-and-lob-applications-that-send-email-using-off.md
+	// https://github.com/sendgrid/docs/blob/develop/content/docs/for-developers/sending-email/smtp-errors-and-troubleshooting.md
+	// https://docs.aws.amazon.com/ses/latest/dg/troubleshoot-smtp.html
+	// https://github.com/wger-project/docker/issues/35 (Zoho)
+	// https://github.com/umputun/remark42/issues/1735 (QQ Mail)
+	// https://github.com/SparkPost/support-docs/blob/main/content/docs/faq/error-messages-smtp.md
+	forbiddenSender = regexp.MustCompile(`(?i)\bpermissions to send as this sender\b|\bnot authorized to send from that email address\b|\bemail address is not verified\b|\brelaying disallowed(?: as\b|[.,] invalid domain\b)|\bmust be (?:the )?same as authorization user\b|\bunconfigured sending domain\b`)
+	// rejectedSender is how Postfix and Exim start or end such an answer. The rest
+	// can speak of anything, such as a "recipient table" or "not logged in".
+	// https://github.com/vdukhovni/postfix/blob/master/postfix/src/smtpd/smtpd_check.c
+	// https://github.com/Exim/exim/blob/master/src/src/acl.c
+	rejectedSender = regexp.MustCompile(`(?i)\bsender address rejected:|\bsender verify failed\b`)
+	senderWords    = regexp.MustCompile(`(?i)\b(?:sender|from) (?:address|domain|identity)\b`)
+	domainWords    = regexp.MustCompile(`(?i)\b(?:not |un)verified\b|\bnot allowed to send\b|\bdmarc\b`)
+	recipientWords = regexp.MustCompile(`(?i)\b(?:recipient|mailbox|user unknown|unknown user|no such user)\b`)
+	// notDomain are words about the server that connects, which can have the domain's
+	// name, or about the content. A DMARC refusal can say "unauthenticated".
+	notDomain = regexp.MustCompile(`(?i)\b(?:client|host|helo|ehlo|content|spam|virus|malware|phishing)\b`)
+	// otherWords are about the sign-in, the client or the content.
+	otherWords = regexp.MustCompile(`(?i)\b(?:auth|(?:un)?authenticat\w*|authorization|log(?:ged)?[ -]?in|password|credentials?|client|host|helo|ehlo|tls|connection|relay\w*|ip|\d{1,3}(?:\.\d{1,3}){3}|content|spam|virus|malware|phishing)\b`)
 )
 
 func senderRefused(step string, reply *textproto.Error, from, to string) bool {
@@ -63,16 +87,13 @@ func senderRefused(step string, reply *textproto.Error, from, to string) bool {
 	if step != stepMail && step != stepRcpt && !afterRcpt {
 		return false
 	}
-	if badSender.MatchString(enhancedCode.FindString(reply.Msg)) {
+	// net/smtp also returns a success that is not the one it expects.
+	if reply.Code < 400 {
+		return false
+	}
+	code := enhancedCode.FindString(reply.Msg)
+	if badSender.MatchString(code) {
 		return true
-	}
-	// A 4xx answer asks to try later, which the job queue does.
-	if reply.Code < 500 {
-		return false
-	}
-	switch reply.Code {
-	case 530, 534, 535, 538: // about the sign-in
-		return false
 	}
 	// Someone can get mail at the address that sends it. An answer with that
 	// address alone does not say which of the two it means.
@@ -80,16 +101,40 @@ func senderRefused(step string, reply *textproto.Error, from, to string) bool {
 	if !same && names(reply.Msg, to) {
 		return false
 	}
+	if forbiddenSender.MatchString(reply.Msg) {
+		return true
+	}
+	// Any other 4xx answer asks to try later, which the job queue does.
+	if reply.Code < 500 {
+		return false
+	}
+	switch reply.Code {
+	case 530, 534, 535, 538: // about the sign-in
+		return false
+	}
+	if rejectedSender.MatchString(reply.Msg) {
+		return true
+	}
+	// The words below can be part of the sender's own address.
+	address := strings.ToLower(from)
+	domain := address[strings.LastIndexByte(address, '@')+1:]
+	rest := strings.NewReplacer(address, " ", domain, " ").Replace(strings.ToLower(reply.Msg))
+	// At MAIL FROM the server knows no recipient yet.
+	if step != stepMail && (otherCode.MatchString(code) || recipientWords.MatchString(rest)) {
+		return false
+	}
+	// The recipient was accepted, so a domain by itself is the sender's.
+	if afterRcpt && domainWords.MatchString(rest) && !notDomain.MatchString(rest) && names(reply.Msg, domain) {
+		return true
+	}
+	if otherWords.MatchString(rest) {
+		return false
+	}
 	if senderWords.MatchString(reply.Msg) || !same && names(reply.Msg, from) {
 		return true
 	}
-	if afterRcpt {
-		// The recipient was accepted, so a domain by itself is the sender's.
-		return names(reply.Msg, from[strings.LastIndexByte(from, '@')+1:])
-	}
 	// RFC 5321 gives these two codes for an address that MAIL FROM may not use.
-	// Some servers turn the client down with them too, and say so.
-	return step == stepMail && (reply.Code == 550 || reply.Code == 553) && !otherWords.MatchString(reply.Msg)
+	return step == stepMail && (reply.Code == 550 || reply.Code == 553)
 }
 
 // names reports whether text has word by itself, not inside a longer address or

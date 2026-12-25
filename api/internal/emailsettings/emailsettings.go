@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 	"gocms/api/internal/email"
 	"gocms/api/internal/notifications"
 )
@@ -36,6 +37,9 @@ type ValidationError struct {
 
 func (e ValidationError) Error() string           { return e.Msg }
 func (e ValidationError) ValidationField() string { return e.Field }
+
+// ErrStale refuses a save of settings that were saved again after the caller read them.
+var ErrStale = db.Conflict("email settings changed since they were read; reload them and save again")
 
 // Mailer delivers one message.
 type Mailer interface {
@@ -73,11 +77,15 @@ func NewStore(pool *pgxpool.Pool, cfg Config, mailer Mailer) *Store {
 // Settings are the saved choices. An empty SenderName or SenderAddress means
 // the one from the environment, an empty ReplyTo no Reply-To header, and an
 // empty DKIMSelector that DKIM is not checked.
+//
+// UpdatedAt is when they were last saved, 1970-01-01 when they never were. A
+// save takes the one its caller read, or nil to skip the check for a newer save.
 type Settings struct {
-	SenderName    string `json:"sender_name"`
-	SenderAddress string `json:"sender_address"`
-	ReplyTo       string `json:"reply_to"`
-	DKIMSelector  string `json:"dkim_selector"`
+	SenderName    string     `json:"sender_name"`
+	SenderAddress string     `json:"sender_address"`
+	ReplyTo       string     `json:"reply_to"`
+	DKIMSelector  string     `json:"dkim_selector"`
+	UpdatedAt     *time.Time `json:"updated_at"`
 }
 
 // Overview is the settings with what they rest on. Driver is nil when the
@@ -172,16 +180,22 @@ func (s *Store) ownAddress(in Settings) bool {
 	return in.SenderAddress != "" && !strings.EqualFold(in.SenderAddress, s.fallback.Address)
 }
 
-const rowColumns = `sender_name, sender_address, reply_to, dkim_selector, domain_check, sender_refused_at, sender_refused_code`
+// rowColumns are the columns of a row. Only Put moves updated_at: a switch and a
+// domain check leave an open sender form current, and when they create the row
+// they set it to 'epoch'.
+const rowColumns = `sender_name, sender_address, reply_to, dkim_selector, updated_at, domain_check, sender_refused_at, sender_refused_code`
 
 func (r *row) scan(from pgx.Row) error {
-	return from.Scan(&r.SenderName, &r.SenderAddress, &r.ReplyTo, &r.DKIMSelector, &r.check, &r.refusedAt, &r.refusedCode)
+	return from.Scan(&r.SenderName, &r.SenderAddress, &r.ReplyTo, &r.DKIMSelector, &r.UpdatedAt, &r.check, &r.refusedAt, &r.refusedCode)
 }
 
 func (s *Store) load(ctx context.Context) (row, error) {
 	var r row
 	err := r.scan(s.pool.QueryRow(ctx, `SELECT `+rowColumns+` FROM email_settings`))
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row{Settings: Settings{UpdatedAt: new(time.Unix(0, 0).UTC())}}, nil
+	}
+	if err != nil {
 		return row{}, fmt.Errorf("load email settings: %w", err)
 	}
 	return r, nil
@@ -210,7 +224,8 @@ func (s *Store) Get(ctx context.Context) (Overview, error) {
 }
 
 // Put replaces the settings. It returns a ValidationError for a value that
-// could add a header or that no mail server takes.
+// could add a header or that no mail server takes, and ErrStale when they were
+// saved after in.UpdatedAt.
 func (s *Store) Put(ctx context.Context, in Settings) (Overview, error) {
 	if err := in.validate(); err != nil {
 		return Overview{}, err
@@ -225,22 +240,37 @@ func (s *Store) Put(ctx context.Context, in Settings) (Overview, error) {
 		}
 	}
 	var saved row
-	if err := saved.scan(s.pool.QueryRow(ctx, `
+	// The condition is part of the write, so of two saves made against the same
+	// read only one passes.
+	err := saved.scan(s.pool.QueryRow(ctx, `
 		INSERT INTO email_settings (id, sender_name, sender_address, reply_to, dkim_selector)
 		VALUES (true, $1, $2, $3, $4)
 		ON CONFLICT (id) DO UPDATE SET sender_name = EXCLUDED.sender_name, sender_address = EXCLUDED.sender_address,
 			reply_to = EXCLUDED.reply_to, dkim_selector = EXCLUDED.dkim_selector, updated_at = now(),
 			sender_refused_at = CASE WHEN email_settings.sender_address = EXCLUDED.sender_address THEN email_settings.sender_refused_at END,
 			sender_refused_code = CASE WHEN email_settings.sender_address = EXCLUDED.sender_address THEN email_settings.sender_refused_code END
-		RETURNING `+rowColumns, in.SenderName, in.SenderAddress, in.ReplyTo, in.DKIMSelector)); err != nil {
+		WHERE $5::timestamptz IS NULL OR email_settings.updated_at = $5
+		RETURNING `+rowColumns, in.SenderName, in.SenderAddress, in.ReplyTo, in.DKIMSelector, in.UpdatedAt))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Overview{}, ErrStale
+	}
+	if err != nil {
 		return Overview{}, fmt.Errorf("save email settings: %w", err)
 	}
 	return s.overview(saved), nil
 }
 
+const (
+	// noteTimeout bounds a write of what the mail server thinks of the sender. A
+	// mail that went out must not go out again because its job ended there.
+	noteTimeout = 3 * time.Second
+	// jobSpare is the time a mail's job keeps to record that the mail went out.
+	jobSpare = 5 * time.Second
+)
+
 // Send delivers m from the saved sender, and once more from MAIL_FROM when the
-// mail server refuses that sender. It returns auth.ErrEmailDeliveryUnavailable
-// when the server sends no mail.
+// mail server refuses that sender and ctx leaves time for a whole second try. It
+// returns auth.ErrEmailDeliveryUnavailable when the server sends no mail.
 func (s *Store) Send(ctx context.Context, m email.Message) error {
 	if s.mailer == nil {
 		return auth.ErrEmailDeliveryUnavailable
@@ -251,32 +281,44 @@ func (s *Store) Send(ctx context.Context, m email.Message) error {
 	}
 	m = s.address(r.Settings, m)
 	err = s.mailer.Send(ctx, m)
+	answered := time.Now()
 	if err == nil {
-		s.senderAccepted(ctx, r)
+		s.senderAccepted(ctx, r.SenderAddress, answered)
 		return nil
 	}
 	refusal, ok := errors.AsType[*email.Refusal](err)
 	if !ok || !refusal.Sender || !s.ownAddress(r.Settings) {
 		return err
 	}
-	// The mail matters more than the note about it, so a note that cannot be
-	// saved is only logged, here and in senderAccepted.
-	if _, err := s.pool.Exec(ctx, `UPDATE email_settings SET sender_refused_at = now(), sender_refused_code = $2
-		WHERE sender_address = $1`, r.SenderAddress, refusal.Code); err != nil {
-		slog.WarnContext(ctx, "sender refusal not saved", "event", "email.sender_refusal_not_saved", "err", err)
+	s.senderRefused(ctx, r.SenderAddress, answered, refusal.Code)
+	// A try that is cut off may have delivered the mail, and the job would send it
+	// again. A refusal is certain, so the job can start over.
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < email.SendTimeout+jobSpare {
+		return err
 	}
 	m.From = s.fallback.String()
 	return s.mailer.Send(ctx, m)
 }
 
-// senderAccepted ends the refusal in r after the mail server took a mail from its
-// sender. A refusal that came after r was read stays.
-func (s *Store) senderAccepted(ctx context.Context, r row) {
-	if r.refusedAt == nil {
-		return
+// senderRefused notes that the mail server refused address at a time. The mail
+// matters more than the note, so a note that cannot be saved is only logged, here
+// and in senderAccepted.
+func (s *Store) senderRefused(ctx context.Context, address string, at time.Time, code int) {
+	ctx, cancel := context.WithTimeout(ctx, noteTimeout)
+	defer cancel()
+	if _, err := s.pool.Exec(ctx, `UPDATE email_settings SET sender_refused_at = $2, sender_refused_code = $3
+		WHERE sender_address = $1`, address, at, code); err != nil {
+		slog.WarnContext(ctx, "sender refusal not saved", "event", "email.sender_refusal_not_saved", "err", err)
 	}
+}
+
+// senderAccepted ends the refusal of address after the mail server took a mail
+// from it at a time. A refusal that came later stays.
+func (s *Store) senderAccepted(ctx context.Context, address string, at time.Time) {
+	ctx, cancel := context.WithTimeout(ctx, noteTimeout)
+	defer cancel()
 	if _, err := s.pool.Exec(ctx, `UPDATE email_settings SET sender_refused_at = NULL, sender_refused_code = NULL
-		WHERE sender_address = $1 AND sender_refused_at <= $2`, r.SenderAddress, *r.refusedAt); err != nil {
+		WHERE sender_address = $1 AND sender_refused_at <= $2`, address, at); err != nil {
 		slog.WarnContext(ctx, "sender refusal not cleared", "event", "email.sender_refusal_not_cleared", "err", err)
 	}
 }
@@ -371,8 +413,8 @@ func (s *Store) PutEvents(ctx context.Context, on map[string]bool) ([]Mail, erro
 		}
 	}
 	if err := s.pool.QueryRow(ctx, `
-		INSERT INTO email_settings (id, events_off) VALUES (true, $1)
-		ON CONFLICT (id) DO UPDATE SET updated_at = now(),
+		INSERT INTO email_settings (id, events_off, updated_at) VALUES (true, $1, 'epoch')
+		ON CONFLICT (id) DO UPDATE SET
 			events_off = ARRAY(SELECT e FROM unnest(email_settings.events_off) AS e WHERE e <> ALL ($2::text[])) || EXCLUDED.events_off
 		RETURNING events_off`, off, named).Scan(&off); err != nil {
 		return nil, fmt.Errorf("save email events: %w", err)
@@ -429,12 +471,12 @@ func (s *Store) SendTest(ctx context.Context, key, to string) (TestResult, error
 	}
 	m := s.address(r.Settings, all[i].sample)
 	m.To, m.Subject = to, "[Test] "+m.Subject
-	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	sendCtx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
-	if err := s.mailer.Send(ctx, m); err != nil {
+	if err := s.mailer.Send(sendCtx, m); err != nil {
 		return TestResult{To: to, Reason: email.Reason(err.Error())}, nil
 	}
-	s.senderAccepted(ctx, r)
+	s.senderAccepted(ctx, r.SenderAddress, time.Now())
 	return TestResult{Sent: true, To: to}, nil
 }
 

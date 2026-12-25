@@ -43,6 +43,10 @@ know. Sill then [uses `MAIL_FROM`](#when-the-mail-server-refuses-the-sender).
 
 The change applies to the next mail that goes out, including mail that is already queued.
 
+If someone else saved the sender after you opened the page, or you did in another tab, Sill refuses
+your save, so that it doesn't undo theirs. What you typed stays in the form. **Reload settings** puts
+the saved values in its place.
+
 ### Use an administrator's mailbox
 
 Mail that can't be delivered comes back to the sender address, because Sill gives the mail server the
@@ -57,13 +61,20 @@ for the address in `MAIL_FROM`.
 If the mail server refuses the saved address, Sill tries that mail once more with the name and address
 in `MAIL_FROM`. The reply-to address stays. The Email page then says **Sender refused**, with the time
 of the last refusal and the mail server's reply code. The message goes away when the mail server takes
-a mail from the saved address, or when you save another address.
+a mail from the saved address, a test included, or when you save another address.
 
-Only an answer about the sender counts: one that names the address or its domain, or that has the
-status code for a bad sender (`x.1.7` or `x.1.8`), and a `550` or `553` right after Sill gives the
-address. When the mail server refuses the recipient or the sign-in, blocks your server or asks to try
-again later, Sill doesn't change the sender. It tries the mail again later and lists it under
+When the mail server took more than about 25 seconds to refuse, there isn't enough time left for a
+second try. Sill then tries the mail again later.
+
+Only an answer about the sender counts: one that names the address, calls its domain not verified,
+says that you may not send from the address, or has the status code for a bad sender (`x.1.7` or
+`x.1.8`), and a `550` or `553` right after Sill gives the address. When the mail server refuses the
+recipient, the sign-in or the content, blocks your server or asks to try again later, Sill doesn't
+change the sender. It tries the mail again later and lists it under
 [Not delivered](#see-what-was-not-delivered).
+
+Some providers take every mail and refuse the sender afterwards. Postmark, for example, lists such a
+mail as a bounce. Sill can't see that, so look in your provider's log.
 
 **Send me a test** never uses `MAIL_FROM` in place of a saved address, so it shows whether the mail
 server takes that address.

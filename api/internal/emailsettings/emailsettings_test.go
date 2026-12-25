@@ -3,6 +3,7 @@ package emailsettings
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	netmail "net/mail"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 	"gocms/api/internal/email"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/testdb"
@@ -58,7 +60,7 @@ func TestPutRefusesHeaderInjectionAndBadAddresses(t *testing.T) {
 			t.Errorf("Put(%+v) = %v, want a ValidationError on %s", tc.in, err, tc.field)
 		}
 	}
-	if o, err := s.Get(t.Context()); err != nil || o.Settings != (Settings{}) {
+	if o, err := s.Get(t.Context()); err != nil || o.Settings != (Settings{UpdatedAt: o.UpdatedAt}) {
 		t.Errorf("a refused save left %+v, %v", o.Settings, err)
 	}
 }
@@ -94,6 +96,71 @@ func TestPutRefusesAnAddressTooLongBesideTheConfiguredName(t *testing.T) {
 	for _, in := range []Settings{long, {SenderAddress: "news@example.com"}, {}} {
 		if _, err := s.Put(t.Context(), in); err != nil {
 			t.Errorf("Put(%+v) = %v, want it saved", in, err)
+		}
+	}
+}
+
+func TestPutRefusesASaveFromAnOlderRead(t *testing.T) {
+	s := NewStore(testdb.Open(t), testConfig, nil)
+	s.LookupTXT = (&zone{}).lookup
+	first, err := s.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Neither a switch nor a domain check makes an open sender form stale, also
+	// when it creates the row.
+	if _, err := s.PutEvents(t.Context(), map[string]bool{notifications.EventTokenExpiring: false}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CheckDomain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.Put(t.Context(), Settings{SenderName: "News", UpdatedAt: first.UpdatedAt})
+	if err != nil || saved.SenderName != "News" {
+		t.Fatalf("first save = %+v, %v", saved.Settings, err)
+	}
+	if _, err := s.Put(t.Context(), Settings{ReplyTo: "desk@example.com", UpdatedAt: first.UpdatedAt}); !errors.Is(err, ErrStale) || !errors.Is(err, db.ErrConflict) {
+		t.Errorf("a save from the older read = %v, want ErrStale", err)
+	}
+	if o, err := s.Get(t.Context()); err != nil || o.SenderName != "News" || o.ReplyTo != "" {
+		t.Errorf("after the refused save: %+v, %v, want the newer save kept", o.Settings, err)
+	}
+	if o, err := s.Put(t.Context(), Settings{SenderName: "News", ReplyTo: "desk@example.com", UpdatedAt: saved.UpdatedAt}); err != nil || o.ReplyTo != "desk@example.com" {
+		t.Errorf("a save from the latest read = %+v, %v", o.Settings, err)
+	}
+	if _, err := s.Put(t.Context(), Settings{SenderName: "Desk"}); err != nil {
+		t.Errorf("a save that names no read = %v, want it saved", err)
+	}
+	if list, err := s.Mails(t.Context()); err != nil || !slices.ContainsFunc(list, func(m Mail) bool { return m.Key == notifications.EventTokenExpiring && !m.Enabled }) {
+		t.Errorf("the sender saves turned a switch back on: %+v, %v", list, err)
+	}
+}
+
+func TestOnlyOneOfTwoSavesFromTheSameReadPasses(t *testing.T) {
+	s := NewStore(testdb.Open(t), testConfig, nil)
+	for _, round := range []string{"first save ever", "later save"} {
+		read, err := s.Get(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		errs := make([]error, 8)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Go(func() {
+				_, errs[i] = s.Put(t.Context(), Settings{SenderName: fmt.Sprintf("%s %d", round, i), UpdatedAt: read.UpdatedAt})
+			})
+		}
+		wg.Wait()
+		passed := 0
+		for _, err := range errs {
+			if err == nil {
+				passed++
+			} else if !errors.Is(err, ErrStale) {
+				t.Errorf("%s: %v, want ErrStale", round, err)
+			}
+		}
+		if passed != 1 {
+			t.Errorf("%s: %d of %d saves passed, want 1", round, passed, len(errs))
 		}
 	}
 }
