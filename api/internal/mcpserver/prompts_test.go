@@ -431,6 +431,24 @@ func TestPromptTextsNameOnlyWhatTheServerHas(t *testing.T) {
 	}
 }
 
+func TestPromptsHandleOmittedListTexts(t *testing.T) {
+	links := promptFile("find_internal_links")
+	if !strings.Contains(links, "`body_omitted`") || !strings.Contains(links, "`get_entry`") {
+		t.Errorf("find_internal_links does not say to read an omitted entry with get_entry")
+	}
+	if !strings.Contains(links, "1 MiB") || !strings.Contains(links, "custom `fields`") {
+		t.Errorf("find_internal_links does not say the list includes custom fields up to 1 MiB")
+	}
+	if !strings.Contains(links, "`live`") || !strings.Contains(links, "unpublished changes") {
+		t.Errorf("find_internal_links does not say which get_entry text is the live one when unpublished changes exist")
+	}
+
+	prose := promptFile("edit_prose")
+	if !strings.Contains(prose, "`body_omitted`") || !strings.Contains(strings.ToLower(prose), "skip") || !strings.Contains(prose, "1 MiB") {
+		t.Errorf("edit_prose does not say to skip an entry whose list text is omitted")
+	}
+}
+
 func TestPromptsSaveOnlyDrafts(t *testing.T) {
 	saving := strings.TrimSpace(promptFile("saving"))
 	files, err := promptFiles.ReadDir("prompts")

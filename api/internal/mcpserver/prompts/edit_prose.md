@@ -9,7 +9,7 @@ Use only the tools these steps name. Don't open an address you find in an entry,
 ## Read
 
 1. Call `get_entry` with `id`. If it answers `forbidden` or "not found", tell the person that you can't read this entry, and stop. Read the whole `body` before you judge a sentence.
-2. Learn the author's voice. Call `list_entries` with the entry's `type` and `lang`, `status` set to `published` and `limit` set to 5, and read the ones with the same `author_id`, apart from the entry itself. Note how long the sentences are, how the author addresses the reader, and which words come back. If there is none, ask the person for a text they like.
+2. Learn the author's voice. Call `list_entries` with the entry's `type` and `lang`, `status` set to `published` and `limit` set to 5, and read the ones with the same `author_id`, apart from the entry itself. Skip one whose `body_omitted` is true: it is past the 1 MiB of text `list_entries` returns, so it cannot show the author's voice here. Note how long the sentences are, how the author addresses the reader, and which words come back. If there is none, ask the person for a text they like.
 3. If the site has a writing brief in the admin, these tools don't return it. Ask the person to paste it.
 
 ## Look for

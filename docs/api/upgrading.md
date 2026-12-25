@@ -11,6 +11,7 @@ Sill has no tagged release yet, so these notes are for anyone who runs an earlie
 | start WordPress imports with a scoped token | The import no longer creates author accounts. It lists the authors in `account_follow_up`; an import that an administrator starts creates them. |
 | retry create requests with `Idempotency-Key` | A key used before the upgrade answers `422` for the rest of its 24 hours. Check whether the first request created the item before you send it with a new key. |
 | send large requests | A route that takes no file accepts 3 MiB. An entry body can have 2 MiB of JSON, and as much again in the addresses of its links, counted once for every piece of text in a link. Its texts can insert 1,000 globals. The `seo` object can have 64 KiB. A larger stored entry stays published, but can't be saved until it is smaller. |
+| read entry texts with MCP `list_entries` | Read an entry whose answer has `body_omitted` true with `get_entry`. `list_entries` includes bodies and custom fields up to 1 MiB in list order; the first entry whose text does not fit, and the entries after it, carry no `body` or `fields`. |
 | scheduled entries with `sill entries import` | Schedule them again in the admin. An entry without a recorded scheduler goes back to draft when it is due. |
 | sign in with OpenID Connect | The issuer needs `https`, unless it runs on the same machine. The token and key addresses of a provider on another host can't be on the server itself. |
 | have a query or a fragment in `SITE_URL` | Remove it, or the API does not start. |

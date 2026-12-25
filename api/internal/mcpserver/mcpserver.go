@@ -52,9 +52,9 @@ func (d Deps) taxonomyKeys() []string {
 // NewHandler returns the authenticated Streamable HTTP handler mounted at /mcp.
 func NewHandler(d Deps) http.Handler {
 	server := newServer(d)
-	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+	streamable := refuseSubscriptionsListen(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server
-	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: d.MaxBodyBytes})
+	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: d.MaxBodyBytes}))
 
 	verifier := func(ctx context.Context, plaintext string, _ *http.Request) (*auth.TokenInfo, error) {
 		u, tok, err := d.Auth.ResolveToken(ctx, plaintext)
@@ -78,6 +78,19 @@ func NewHandler(d Deps) http.Handler {
 	return auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(streamable)
 }
 
+// refuseSubscriptionsListen answers before the transport opens the stream the
+// protocol requires for a listen call. A valid call is of the protocol version
+// whose Mcp-Method header names the method, so no request body is read here.
+func refuseSubscriptionsListen(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Mcp-Method") == "subscriptions/listen" {
+			http.Error(w, "subscriptions/listen is not supported", http.StatusNotFound)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func newServer(d Deps) *mcp.Server {
 	server, _, _ := newMCPServer(d)
 	return server
@@ -86,6 +99,13 @@ func newServer(d Deps) *mcp.Server {
 func newMCPServer(d Deps) (*mcp.Server, []toolMetadata, []*mcp.Prompt) {
 	server := mcp.NewServer(&mcp.Implementation{Name: implementationName, Version: implementationVersion}, &mcp.ServerOptions{
 		Instructions: "Manage Sill content with the caller's admin API capabilities.",
+		// The capabilities are explicit so listChanged is off. Logging stays as
+		// the server already offered it; the MCP deprecation does not remove it yet.
+		Capabilities: &mcp.ServerCapabilities{
+			Logging: &mcp.LoggingCapabilities{}, //nolint:staticcheck // see above
+			Tools:   &mcp.ToolCapabilities{},
+			Prompts: &mcp.PromptCapabilities{},
+		},
 	})
 	tools := registerTools(server, d)
 	return server, tools, registerPrompts(server, tools)

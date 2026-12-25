@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
 
+	"gocms/api/internal/content"
 	"gocms/api/internal/menus"
 )
 
@@ -54,4 +56,56 @@ func outputSchema[T any]() *jsonschema.Schema {
 		s.Defs = map[string]*jsonschema.Schema{"menu_item": item}
 	}
 	return s
+}
+
+// outputSchemaFor describes one tool's output. list_entries needs descriptions
+// the shared entry type cannot carry, because only that list limits texts.
+func outputSchemaFor[Out any](name string) *jsonschema.Schema {
+	schema := outputSchema[Out]()
+	if name == "list_entries" {
+		describeListEntryTextLimit(schema)
+		return schema
+	}
+	var out Out
+	if _, ok := any(out).(content.Entry); ok {
+		requireEntryBody(schema)
+	}
+	return schema
+}
+
+// requireEntryBody restores what a single-entry read guarantees: list_entries
+// is the only output whose Entry type can leave a body out.
+func requireEntryBody(schema *jsonschema.Schema) {
+	data := schema.Properties["data"]
+	if data == nil || data.Properties["body"] == nil {
+		panic("MCP entry output schema has no body")
+	}
+	if slices.Contains(data.Required, "body") {
+		return
+	}
+	at := slices.Index(data.Required, "title")
+	if at < 0 {
+		data.Required = append(data.Required, "body")
+		return
+	}
+	data.Required = slices.Insert(data.Required, at+1, "body")
+}
+
+func describeListEntryTextLimit(schema *jsonschema.Schema) {
+	data := schema.Properties["data"]
+	if data == nil || data.Items == nil {
+		panic("MCP list_entries output schema has no entry items")
+	}
+	entry := data.Items
+	if body := entry.Properties["body"]; body != nil {
+		body.Description = "Portable Text blocks. list_entries leaves body out when body_omitted is true."
+	}
+	if fields := entry.Properties["fields"]; fields != nil {
+		fields.Description = "Custom field values by key. list_entries leaves fields out when body_omitted is true."
+	}
+	omitted := entry.Properties["body_omitted"]
+	if omitted == nil {
+		panic("MCP list_entries output schema has no body_omitted")
+	}
+	omitted.Description = "True when the entry's text no longer fits within the list's 1 MiB total in list order, or comes after such an entry. Body and custom fields are left out; get_entry returns the full entry."
 }
