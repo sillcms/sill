@@ -37,10 +37,13 @@ import (
 	"gocms/api/internal/storage"
 )
 
-// Listener limits. The read timeout covers headers and body, so a client that
-// trickles a request cannot hold a connection and its buffer indefinitely.
+// readTimeout covers headers and body, so a client that trickles a request cannot
+// hold a connection and its buffer indefinitely. A variable so that tests can
+// shorten it.
+var readTimeout = 15 * time.Second
+
+// The other listener limits.
 const (
-	readTimeout  = 15 * time.Second
 	writeTimeout = 2 * time.Minute
 	idleTimeout  = 60 * time.Second
 	bodyLimit    = 1 << 20

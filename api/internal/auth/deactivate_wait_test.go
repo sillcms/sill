@@ -88,6 +88,7 @@ func TestDeactivationEndsAccessBeforeItWaits(t *testing.T) {
 
 // A save that names the user holds up deleting them, not the end of their access.
 func TestDeletionEndsAccessBeforeItWaits(t *testing.T) {
+	auth.LeaveLockTimeout(t, time.Second)
 	pool := testdb.Open(t)
 	store, id := userWithToken(t, pool, "author")
 	open(t, pool, `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, id)
@@ -109,6 +110,7 @@ func TestDeletionEndsAccessBeforeItWaits(t *testing.T) {
 // An administrator's access stays until the last-administrator check can run,
 // so a busy answer must not say it ended.
 func TestBusyDeletionOfAnAdministratorDoesNotClaimAccessEnded(t *testing.T) {
+	auth.LeaveLockTimeout(t, time.Second)
 	pool := testdb.Open(t)
 	testdb.User(t, pool, "administrator")
 	store, id := userWithToken(t, pool, "administrator")
@@ -202,11 +204,12 @@ func TestDeactivationWaitsForAPromotion(t *testing.T) {
 }
 
 func TestDeactivationGivesUpOnALockedAdministrator(t *testing.T) {
+	auth.LeaveLockTimeout(t, time.Second)
 	pool := testdb.Open(t)
 	testdb.User(t, pool, "administrator")
 	store, id := userWithToken(t, pool, "administrator")
 	open(t, pool, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, id)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if _, err := store.DeactivateUser(ctx, id); !errors.Is(err, db.ErrConflict) {
 		t.Fatalf("deactivate a locked administrator = %v, want a conflict", err)
@@ -217,10 +220,11 @@ func TestDeactivationGivesUpOnALockedAdministrator(t *testing.T) {
 }
 
 func TestDeactivationGivesUpOnALockedToken(t *testing.T) {
+	auth.LeaveLockTimeout(t, time.Second)
 	pool := testdb.Open(t)
 	store, id := userWithToken(t, pool, "author")
 	open(t, pool, `SELECT 1 FROM api_tokens WHERE user_id = $1 FOR UPDATE`, id)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if _, err := store.DeactivateUser(ctx, id); !errors.Is(err, db.ErrConflict) {
 		t.Fatalf("deactivate a user whose token is locked = %v, want a conflict", err)
