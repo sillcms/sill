@@ -136,7 +136,23 @@ func main() {
 	river.AddWorker(workers, media.NewDeletedSweepWorker(pool))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
-	river.AddWorker(workers, webhooks.NewWorker(pool, signer, cfg.WebhookAllowPrivate))
+	webhookSecrets, err := webhooks.NewSecrets(sessionSecret)
+	if err != nil {
+		fatal("webhook secret key", err)
+	}
+	// The key generated for development ends with the process, so secrets stored
+	// before sealing existed stay as they are until a key is set.
+	if cfg.SessionEncryptionKey != "" {
+		sealed, err := webhookSecrets.SealStored(ctx, pool)
+		if err != nil {
+			fatal("webhook secret seal", err)
+		}
+		if sealed > 0 {
+			slog.Info("webhook secrets sealed", "event", "webhook.secrets_sealed", "count", sealed)
+		}
+	}
+	river.AddWorker(workers, webhooks.NewWorker(pool, signer, webhookSecrets, cfg.WebhookAllowPrivate))
+	river.AddWorker(workers, webhooks.NewCleanupWorker(pool))
 	exportDriver, err := storage.NewLocal(cfg.ExportDir)
 	if err != nil {
 		fatal("export storage", err)
@@ -156,7 +172,7 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), webhooks.CleanupPeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault: {MaxWorkers: 2},
@@ -431,7 +447,7 @@ func main() {
 		Menus:              menuStore,
 		Globals:            globals.NewStore(pool, notifier),
 		Terms:              termStore,
-		Webhooks:           webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
+		Webhooks:           webhooks.NewStore(pool, jobs, webhookSecrets, cfg.WebhookAllowPrivate),
 		Previews:           previewStore,
 		TrustedProxies:     trustedProxies,
 		PublicSearchRate:   cfg.PublicSearchRate,

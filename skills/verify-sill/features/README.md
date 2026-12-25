@@ -70,7 +70,8 @@ These admin routes have no feature file. Add one before relying on the map for t
 - `admin/src/routes/_app/calendar.tsx` (publishing calendar)
 - `admin/src/routes/_app/releases/**` (releases list and release detail)
 - `admin/src/routes/_app/integrations.tsx` (integration directory)
-- `admin/src/routes/_app/tools.tsx` (backups, exports, WordPress imports and webhooks)
+- `admin/src/routes/_app/integrations_.webhooks.tsx` (webhook endpoints and their delivery log)
+- `admin/src/routes/_app/tools.tsx` (backups, exports and WordPress imports)
 - `admin/src/routes/_app/board.tsx` (editorial board)
 - `admin/src/routes/_app/security.tsx`
 - `admin/src/routes/_app/settings/index.tsx`

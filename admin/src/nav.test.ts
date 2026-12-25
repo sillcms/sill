@@ -202,6 +202,10 @@ describe('crumbs', () => {
     ]);
   });
 
+  test('the webhooks page links back to Integrations', () => {
+    expect(crumbs(groups, '/integrations/webhooks', undefined)).toEqual([{ label: 'Integrations', to: '/integrations' }, { label: 'Webhooks' }]);
+  });
+
   test('an entry editor links back to the list of its type', () => {
     expect(crumbs(groups, '/entries/abc', 'post')).toEqual([{ label: 'Posts', to: '/entries?type=post' }, { label: 'Edit' }]);
     expect(crumbs(groups, '/entries/abc', 'page')).toEqual([{ label: 'Pages', to: '/entries?type=page' }, { label: 'Edit' }]);

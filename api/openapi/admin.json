@@ -11829,7 +11829,8 @@
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
-        }
+        },
+        "description": "Oldest first. Needs webhooks:manage or integrations:read. Without webhooks:manage, url shows only the scheme and host."
       },
       "post": {
         "operationId": "createWebhook",
@@ -11849,7 +11850,76 @@
         },
         "responses": {
           "201": {
-            "description": "Created",
+            "description": "Created; a secret the server made is returned only here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/WebhookWithSecret"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "description": "The server makes the signing secret and returns it once, unless the request brings its own. A retry with the same Idempotency-Key gets 409 instead of a second endpoint."
+      }
+    },
+    "/api/v1/admin/webhooks/{id}": {
+      "put": {
+        "operationId": "updateWebhook",
+        "summary": "Replace a webhook endpoint's settings",
+        "description": "Deliveries that are already queued or waiting go to the new address, so while there are any, a new address needs entries:read and entries:edit_any besides webhooks:manage. 403 without them, and nothing changes. The secret changes only through rotate-secret.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookChanges"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
@@ -11860,6 +11930,370 @@
                   "properties": {
                     "data": {
                       "$ref": "#/components/schemas/Webhook"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWebhook",
+        "summary": "Delete a webhook endpoint",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "description": "Its queued deliveries are not sent and its log goes with it."
+      }
+    },
+    "/api/v1/admin/webhooks/{id}/enable": {
+      "post": {
+        "operationId": "enableWebhook",
+        "summary": "Turn a webhook endpoint on",
+        "description": "Queues the events that waited while it was off, oldest first, or drops them. An endpoint that is on already is left as it is.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "send_waiting": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Webhook"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/webhooks/{id}/disable": {
+      "post": {
+        "operationId": "disableWebhook",
+        "summary": "Turn a webhook endpoint off",
+        "description": "Its events wait until it is back on.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Webhook"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/webhooks/{id}/rotate-secret": {
+      "post": {
+        "operationId": "rotateWebhookSecret",
+        "summary": "Give a webhook endpoint a new signing secret",
+        "description": "The replaced secret keeps signing the usual headers for 24 hours; until then X-CMS-Timestamp-Signature-Next carries the new secret's signature. Rotating again within that time replaces only the new secret. A retry with the same Idempotency-Key gets 409 instead of a second rotation.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK; the new secret is returned only here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/WebhookWithSecret"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/webhooks/{id}/previous-secret": {
+      "delete": {
+        "operationId": "endPreviousWebhookSecret",
+        "summary": "Stop signing with a webhook endpoint's replaced secret",
+        "description": "From the next delivery on, only the secret of the last rotation signs. Does nothing when no replaced secret signs any more.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/webhooks/{id}/test": {
+      "post": {
+        "operationId": "testWebhook",
+        "summary": "Send a test event to a webhook endpoint",
+        "description": "Queues one webhook.test delivery, also when the endpoint is off, and answers before it is sent: read the delivery for the result. It is not retried and does not count as a failure of the endpoint.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/WebhookDelivery"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/webhooks/deliveries": {
+      "get": {
+        "operationId": "listWebhookDeliveries",
+        "summary": "List webhook deliveries",
+        "description": "Newest first. The log keeps 30 days and the newest 5,000 deliveries of each endpoint. Needs webhooks:manage or integrations:read.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "endpoint_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/WebhookDeliveryStatus"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WebhookDelivery"
+                      }
                     }
                   }
                 }
@@ -11881,35 +12315,111 @@
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ]
+        }
       }
     },
-    "/api/v1/admin/webhooks/{id}": {
-      "delete": {
-        "operationId": "deleteWebhook",
-        "summary": "Delete a webhook endpoint",
+    "/api/v1/admin/webhooks/deliveries/{id}": {
+      "get": {
+        "operationId": "getWebhookDelivery",
+        "summary": "Read a webhook delivery with its payload and response",
+        "description": "Needs webhooks:manage or integrations:read. payload is null without entries:read and entries:edit_any; response_body also needs webhooks:manage.",
         "tags": [
           "webhooks"
         ],
         "parameters": [
           {
-            "$ref": "#/components/parameters/Id"
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "responses": {
-          "204": {
-            "description": "Done"
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/WebhookDeliveryDetail"
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/webhooks/deliveries/{id}/retry": {
+      "post": {
+        "operationId": "retryWebhookDelivery",
+        "summary": "Send a finished webhook delivery again",
+        "description": "Same payload and X-CMS-Delivery, to the address the endpoint has now. Needs entries:read and entries:edit_any besides webhooks:manage. 409 while the delivery is still queued or waiting, or its endpoint is off.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/WebhookDelivery"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -18029,7 +18539,8 @@
         "type": "object",
         "required": [
           "items",
-          "counts"
+          "counts",
+          "webhooks"
         ],
         "properties": {
           "items": {
@@ -18058,6 +18569,22 @@
                 "type": "integer"
               },
               "total": {
+                "type": "integer"
+              }
+            }
+          },
+          "webhooks": {
+            "type": "object",
+            "description": "Outgoing webhook endpoints, and how many of them are off",
+            "required": [
+              "endpoints",
+              "off"
+            ],
+            "properties": {
+              "endpoints": {
+                "type": "integer"
+              },
+              "off": {
                 "type": "integer"
               }
             }
@@ -21773,21 +22300,32 @@
         "type": "object",
         "required": [
           "id",
+          "name",
           "url",
           "events",
+          "languages",
+          "enabled",
+          "disabled_at",
+          "disabled_reason",
+          "waiting",
           "created_at",
           "last_status",
           "last_error",
-          "last_delivery_at"
+          "last_delivery_at",
+          "last_duration_ms",
+          "previous_secret_expires_at"
         ],
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid"
           },
+          "name": {
+            "type": "string"
+          },
           "url": {
             "type": "string",
-            "format": "uri"
+            "description": "Only the scheme and host, such as https://hooks.example.com/…, for a caller without webhooks:manage"
           },
           "events": {
             "type": "array",
@@ -21801,6 +22339,36 @@
               ]
             }
           },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Empty means every language"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "disabled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "disabled_reason": {
+            "type": "string",
+            "enum": [
+              "",
+              "manual",
+              "failures"
+            ],
+            "description": "failures: the server turned it off after 10 failed attempts in a row over at least an hour"
+          },
+          "waiting": {
+            "type": "integer",
+            "description": "Events held back while the endpoint is off"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -21810,10 +22378,11 @@
               "integer",
               "null"
             ],
-            "description": "HTTP status of the last delivery, null before the first"
+            "description": "HTTP status of the last attempt, null before the first and when no response arrived"
           },
           "last_error": {
-            "type": "string"
+            "type": "string",
+            "description": "Why the last attempt failed, empty when it did not; a fixed text for a caller without webhooks:manage"
           },
           "last_delivery_at": {
             "type": [
@@ -21821,20 +22390,55 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "last_duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "previous_secret_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Set while the secret before the last rotation still signs"
           }
         }
       },
-      "WebhookInput": {
+      "WebhookWithSecret": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Webhook"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "secret": {
+                "type": "string",
+                "description": "The secret the server just made; never returned again"
+              }
+            }
+          }
+        ]
+      },
+      "WebhookChanges": {
         "type": "object",
         "required": [
           "url",
-          "events",
-          "secret"
+          "events"
         ],
         "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
           "url": {
             "type": "string",
-            "format": "uri"
+            "format": "uri",
+            "maxLength": 2000,
+            "description": "Absolute https address of a public host, without credentials"
           },
           "events": {
             "type": "array",
@@ -21849,13 +22453,144 @@
             },
             "minItems": 1
           },
-          "secret": {
-            "type": "string",
-            "description": "Signs each delivery; never returned",
-            "minLength": 16,
-            "maxLength": 256
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Codes of the site's languages; empty or left out means every language"
           }
         }
+      },
+      "WebhookInput": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WebhookChanges"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "secret": {
+                "type": "string",
+                "description": "Leave out to let the server make one. A secret given here is never returned.",
+                "minLength": 16,
+                "maxLength": 256
+              }
+            }
+          }
+        ]
+      },
+      "WebhookDeliveryStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "waiting",
+          "delivered",
+          "failed",
+          "dropped"
+        ],
+        "description": "pending: queued or between attempts; waiting: held back while the endpoint is off; dropped: waited, and was left out when the endpoint went back on"
+      },
+      "WebhookDelivery": {
+        "type": "object",
+        "required": [
+          "id",
+          "endpoint_id",
+          "event",
+          "status",
+          "attempts",
+          "status_code",
+          "error",
+          "duration_ms",
+          "last_attempt_at",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The X-CMS-Delivery of every attempt"
+          },
+          "endpoint_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "entry.published",
+              "entry.updated",
+              "entry.unpublished",
+              "entry.deleted",
+              "webhook.test"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/WebhookDeliveryStatus"
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "status_code": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Of the last attempt; null when no response arrived"
+          },
+          "error": {
+            "type": "string",
+            "description": "Why the last attempt failed, empty when it did not; a fixed text for a caller without webhooks:manage"
+          },
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_attempt_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "WebhookDeliveryDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WebhookDelivery"
+          },
+          {
+            "type": "object",
+            "required": [
+              "payload",
+              "response_body"
+            ],
+            "properties": {
+              "payload": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": true,
+                "description": "The JSON body that was sent"
+              },
+              "response_body": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The start of the last response, at most 4 KB, as text"
+              }
+            }
+          }
+        ]
       },
       "SeoTypeTemplates": {
         "type": "object",

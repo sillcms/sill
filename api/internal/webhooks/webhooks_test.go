@@ -52,13 +52,27 @@ func insertOnlyClient(t *testing.T, pool *pgxpool.Pool) *river.Client[pgx.Tx] {
 	return jobs
 }
 
+func testSecrets(t *testing.T) *Secrets {
+	t.Helper()
+	secrets, err := NewSecrets("test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return secrets
+}
+
+func testStore(t *testing.T, pool *pgxpool.Pool, allowPrivate bool) *Store {
+	t.Helper()
+	return NewStore(pool, insertOnlyClient(t, pool), testSecrets(t), allowPrivate)
+}
+
 func createEndpoint(t *testing.T, store *Store, url string, events ...string) Endpoint {
 	t.Helper()
-	e, err := store.Create(t.Context(), Input{URL: url, Events: events, Secret: testSecret})
+	e, err := store.Create(t.Context(), Input{Changes: Changes{URL: url, Events: events}, Secret: testSecret})
 	if err != nil {
 		t.Fatalf("create endpoint: %v", err)
 	}
-	return e
+	return e.Endpoint
 }
 
 type queued struct {
@@ -101,35 +115,35 @@ var nonPublicHosts = []string{
 }
 
 func TestCreateRefusesNonPublicHosts(t *testing.T) {
-	store := NewStore(testdb.Open(t), false)
+	store := testStore(t, testdb.Open(t), false)
 	for _, host := range nonPublicHosts {
-		_, err := store.Create(t.Context(), Input{URL: "https://" + host + "/in", Events: []string{content.EventPublished}, Secret: testSecret})
+		_, err := store.Create(t.Context(), Input{Changes: Changes{URL: "https://" + host + "/in", Events: []string{content.EventPublished}}, Secret: testSecret})
 		verr, ok := errors.AsType[ValidationError](err)
 		if !ok || verr.Field != "url" {
 			t.Errorf("Create with host %s error = %v, want a url ValidationError", host, err)
 		}
 	}
 	for _, host := range []string{"8.8.8.8", "8.8.8.8.", "[2606:4700::1111]", "hooks.example.test", "1password.com", "123.example.test", "0x1.example.test", "1-2-3-4.example.test"} {
-		if _, err := store.Create(t.Context(), Input{URL: "https://" + host + "/in", Events: []string{content.EventPublished}, Secret: testSecret}); err != nil {
+		if _, err := store.Create(t.Context(), Input{Changes: Changes{URL: "https://" + host + "/in", Events: []string{content.EventPublished}}, Secret: testSecret}); err != nil {
 			t.Errorf("Create with public host %s = %v, want nil", host, err)
 		}
 	}
 
-	dev := NewStore(testdb.Open(t), true)
-	if _, err := dev.Create(t.Context(), Input{URL: "https://127.0.0.1:8443/in", Events: []string{content.EventPublished}, Secret: testSecret}); err != nil {
+	dev := testStore(t, testdb.Open(t), true)
+	if _, err := dev.Create(t.Context(), Input{Changes: Changes{URL: "https://127.0.0.1:8443/in", Events: []string{content.EventPublished}}, Secret: testSecret}); err != nil {
 		t.Errorf("Create on loopback with private addresses allowed = %v, want nil", err)
 	}
 }
 
 func TestCreateValidates(t *testing.T) {
-	store := NewStore(testdb.Open(t), false)
+	store := testStore(t, testdb.Open(t), false)
 	bad := []Input{
-		{URL: "http://hooks.example.test/in", Events: []string{content.EventPublished}, Secret: testSecret},
-		{URL: "https://user:pw@hooks.example.test/in", Events: []string{content.EventPublished}, Secret: testSecret},
-		{URL: "/relative", Events: []string{content.EventPublished}, Secret: testSecret},
-		{URL: "https://hooks.example.test/in", Events: nil, Secret: testSecret},
-		{URL: "https://hooks.example.test/in", Events: []string{"entry.created"}, Secret: testSecret},
-		{URL: "https://hooks.example.test/in", Events: []string{content.EventPublished}, Secret: "short"},
+		{Changes: Changes{URL: "http://hooks.example.test/in", Events: []string{content.EventPublished}}, Secret: testSecret},
+		{Changes: Changes{URL: "https://user:pw@hooks.example.test/in", Events: []string{content.EventPublished}}, Secret: testSecret},
+		{Changes: Changes{URL: "/relative", Events: []string{content.EventPublished}}, Secret: testSecret},
+		{Changes: Changes{URL: "https://hooks.example.test/in", Events: nil}, Secret: testSecret},
+		{Changes: Changes{URL: "https://hooks.example.test/in", Events: []string{"entry.created"}}, Secret: testSecret},
+		{Changes: Changes{URL: "https://hooks.example.test/in", Events: []string{content.EventPublished}}, Secret: "short"},
 	}
 	for _, in := range bad {
 		var verr ValidationError
@@ -162,7 +176,7 @@ func TestCreateValidates(t *testing.T) {
 func TestContentWritesQueueDeliveriesInTheirTransaction(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
-	store := NewStore(pool, false)
+	store := testStore(t, pool, false)
 	lifecycle := createEndpoint(t, store, "https://a.example.test/hook", content.EventPublished, content.EventDeleted)
 	updates := createEndpoint(t, store, "https://b.example.test/hook", content.EventUpdated)
 	notifier := NewNotifier(insertOnlyClient(t, pool), "https://site.example.test/")
@@ -274,15 +288,15 @@ func testJob(id int64, endpoint uuid.UUID) *river.Job[DeliverArgs] {
 	}
 }
 
-type lastOutcome struct {
+type endpointOutcome struct {
 	status *int
 	err    string
 	at     *time.Time
 }
 
-func outcome(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) lastOutcome {
+func lastOutcome(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) endpointOutcome {
 	t.Helper()
-	var o lastOutcome
+	var o endpointOutcome
 	if err := pool.QueryRow(t.Context(), `SELECT last_status, last_error, last_delivery_at FROM webhook_endpoints WHERE id = $1`, id).
 		Scan(&o.status, &o.err, &o.at); err != nil {
 		t.Fatal(err)
@@ -300,7 +314,7 @@ func hmacHex(secret string, parts ...string) string {
 
 func TestDeliveryHasNoURLForATypeWithoutPages(t *testing.T) {
 	pool := testdb.Open(t)
-	createEndpoint(t, NewStore(pool, false), "https://a.example.test/hook", content.EventPublished)
+	createEndpoint(t, testStore(t, pool, false), "https://a.example.test/hook", content.EventPublished)
 	declare := func(key, pattern string) model.Type {
 		return model.Type{Key: key, Label: key + "s", Singular: key, Plural: key + "s", Icon: "mic", URLPattern: pattern, ListColumns: []string{"title"}}
 	}
@@ -338,7 +352,7 @@ func TestDeliveryHasNoURLForATypeWithoutPages(t *testing.T) {
 
 func TestDeliveryOfAHomepageHasTheLanguageRootAsURL(t *testing.T) {
 	pool := testdb.Open(t)
-	createEndpoint(t, NewStore(pool, false), "https://a.example.test/hook", Events...)
+	createEndpoint(t, testStore(t, pool, false), "https://a.example.test/hook", Events...)
 	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +401,7 @@ func TestDeliveryOfAHomepageHasTheLanguageRootAsURL(t *testing.T) {
 
 func TestDeliveryInASwitchedOffLanguageNeverNamesTheSiteHomepage(t *testing.T) {
 	pool := testdb.Open(t)
-	createEndpoint(t, NewStore(pool, false), "https://a.example.test/hook", Events...)
+	createEndpoint(t, testStore(t, pool, false), "https://a.example.test/hook", Events...)
 	testdb.RemoveLanguages(t, pool, "de")
 	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, active) VALUES ('de', 'de', false)`); err != nil {
 		t.Fatal(err)
@@ -433,7 +447,7 @@ func TestDeliveryInASwitchedOffLanguageNeverNamesTheSiteHomepage(t *testing.T) {
 func TestDeliverySignsLikeTheDeployHook(t *testing.T) {
 	pool := testdb.Open(t)
 	recv := newReceiver(t, http.StatusNoContent)
-	endpoint := createEndpoint(t, NewStore(pool, true), recv.srv.URL+"/hook", content.EventPublished)
+	endpoint := createEndpoint(t, testStore(t, pool, true), recv.srv.URL+"/hook", content.EventPublished)
 	seed := make([]byte, ed25519.SeedSize)
 	key, err := botauth.ParseKey(base64.StdEncoding.EncodeToString(seed))
 	if err != nil {
@@ -443,7 +457,7 @@ func TestDeliverySignsLikeTheDeployHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &Worker{pool: pool, http: recv.srv.Client(), signer: signer}
+	w := &Worker{pool: pool, http: recv.srv.Client(), signer: signer, secrets: testSecrets(t)}
 
 	job := testJob(42, endpoint.ID)
 	if err := w.Work(t.Context(), job); err != nil {
@@ -468,7 +482,7 @@ func TestDeliverySignsLikeTheDeployHook(t *testing.T) {
 	if !strings.Contains(h.Get("Signature-Agent"), "cms.example.test") || h.Get("Signature") == "" {
 		t.Errorf("Web Bot Auth headers missing: agent %q", h.Get("Signature-Agent"))
 	}
-	if o := outcome(t, pool, endpoint.ID); o.status == nil || *o.status != http.StatusNoContent || o.err != "" || o.at == nil {
+	if o := lastOutcome(t, pool, endpoint.ID); o.status == nil || *o.status != http.StatusNoContent || o.err != "" || o.at == nil {
 		t.Errorf("recorded outcome = %+v, want 204 with no error", o)
 	}
 }
@@ -476,8 +490,8 @@ func TestDeliverySignsLikeTheDeployHook(t *testing.T) {
 func TestDeliveryRefusesPrivateAddresses(t *testing.T) {
 	pool := testdb.Open(t)
 	recv := newReceiver(t, http.StatusOK)
-	endpoint := createEndpoint(t, NewStore(pool, true), recv.srv.URL+"/hook", content.EventPublished)
-	w := NewWorker(pool, nil, false)
+	endpoint := createEndpoint(t, testStore(t, pool, true), recv.srv.URL+"/hook", content.EventPublished)
+	w := NewWorker(pool, nil, testSecrets(t), false)
 
 	err := w.Work(t.Context(), testJob(1, endpoint.ID))
 	if err == nil || !strings.Contains(err.Error(), "non-public address") {
@@ -486,7 +500,7 @@ func TestDeliveryRefusesPrivateAddresses(t *testing.T) {
 	if n := recv.hits.Load(); n != 0 {
 		t.Errorf("receiver on loopback got %d requests, want 0", n)
 	}
-	o := outcome(t, pool, endpoint.ID)
+	o := lastOutcome(t, pool, endpoint.ID)
 	if o.status != nil || !strings.Contains(o.err, "non-public address") || strings.Contains(o.err, recv.srv.URL) {
 		t.Errorf("recorded outcome = %+v, want no status and a refusal without the URL", o)
 	}
@@ -496,9 +510,9 @@ func TestDeliveryRefusesNameResolvingToPrivateAddress(t *testing.T) {
 	pool := testdb.Open(t)
 	recv := newReceiver(t, http.StatusOK)
 	_, port, _ := strings.Cut(strings.TrimPrefix(recv.srv.URL, "https://"), ":")
-	endpoint := createEndpoint(t, NewStore(pool, true), "https://localhost:"+port+"/hook", content.EventPublished)
+	endpoint := createEndpoint(t, testStore(t, pool, true), "https://localhost:"+port+"/hook", content.EventPublished)
 
-	err := NewWorker(pool, nil, false).Work(t.Context(), testJob(1, endpoint.ID))
+	err := NewWorker(pool, nil, testSecrets(t), false).Work(t.Context(), testJob(1, endpoint.ID))
 	if err == nil || !strings.Contains(err.Error(), "non-public address") {
 		t.Fatalf("Work to localhost = %v, want a non-public address refusal", err)
 	}
@@ -510,11 +524,11 @@ func TestDeliveryRefusesNameResolvingToPrivateAddress(t *testing.T) {
 func TestDeliveryAllowsPrivateAddressesWhenConfigured(t *testing.T) {
 	pool := testdb.Open(t)
 	recv := newReceiver(t, http.StatusOK)
-	endpoint := createEndpoint(t, NewStore(pool, true), recv.srv.URL+"/hook", content.EventPublished)
+	endpoint := createEndpoint(t, testStore(t, pool, true), recv.srv.URL+"/hook", content.EventPublished)
 
 	// The test server's certificate is self-signed, so the handshake fails
 	// after the dial; what matters is that the dial was not refused.
-	err := NewWorker(pool, nil, true).Work(t.Context(), testJob(1, endpoint.ID))
+	err := NewWorker(pool, nil, testSecrets(t), true).Work(t.Context(), testJob(1, endpoint.ID))
 	if err == nil || strings.Contains(err.Error(), "non-public address") {
 		t.Fatalf("Work to %s = %v, want a TLS failure, not a non-public address refusal", recv.srv.URL, err)
 	}
@@ -522,7 +536,7 @@ func TestDeliveryAllowsPrivateAddressesWhenConfigured(t *testing.T) {
 
 func TestDeliveryForRemovedEndpointIsDropped(t *testing.T) {
 	pool := testdb.Open(t)
-	w := NewWorker(pool, nil, false)
+	w := NewWorker(pool, nil, testSecrets(t), false)
 	if err := w.Work(t.Context(), testJob(1, uuid.New())); err != nil {
 		t.Fatalf("Work for a removed endpoint = %v, want nil so River does not retry", err)
 	}
@@ -532,10 +546,10 @@ func TestFailedDeliveryIsRetriedByRiver(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	recv := newReceiver(t, http.StatusInternalServerError, http.StatusOK)
-	endpoint := createEndpoint(t, NewStore(pool, true), recv.srv.URL+"/hook", content.EventPublished)
+	endpoint := createEndpoint(t, testStore(t, pool, true), recv.srv.URL+"/hook", content.EventPublished)
 
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &Worker{pool: pool, http: recv.srv.Client()})
+	river.AddWorker(workers, &Worker{pool: pool, http: recv.srv.Client(), secrets: testSecrets(t)})
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Queues:            map[string]river.QueueConfig{"webhooks": {MaxWorkers: 1}},
 		Workers:           workers,
@@ -576,7 +590,7 @@ func TestFailedDeliveryIsRetriedByRiver(t *testing.T) {
 		case ev := <-completed:
 			if ev.Kind == river.EventKindJobFailed {
 				sawFailure = true
-				if o := outcome(t, pool, endpoint.ID); o.status == nil || *o.status != http.StatusInternalServerError ||
+				if o := lastOutcome(t, pool, endpoint.ID); o.status == nil || *o.status != http.StatusInternalServerError ||
 					!strings.Contains(o.err, "500") {
 					t.Errorf("outcome after failed attempt = %+v, want 500", o)
 				}
@@ -586,7 +600,7 @@ func TestFailedDeliveryIsRetriedByRiver(t *testing.T) {
 				t.Fatalf("completed on attempt %d after %d requests (failure seen %v), want a retry after one failure",
 					ev.Job.Attempt, recv.hits.Load(), sawFailure)
 			}
-			if o := outcome(t, pool, endpoint.ID); o.status == nil || *o.status != http.StatusOK || o.err != "" {
+			if o := lastOutcome(t, pool, endpoint.ID); o.status == nil || *o.status != http.StatusOK || o.err != "" {
 				t.Errorf("outcome after retry = %+v, want 200 with no error", o)
 			}
 			return
@@ -599,7 +613,7 @@ func TestFailedDeliveryIsRetriedByRiver(t *testing.T) {
 func TestScheduledPublishQueuesDeliveries(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
-	endpoint := createEndpoint(t, NewStore(pool, false), "https://a.example.test/hook", content.EventPublished)
+	endpoint := createEndpoint(t, testStore(t, pool, false), "https://a.example.test/hook", content.EventPublished)
 	id := uuid.New()
 	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, title, status, publish_at, scheduled_by)
 		VALUES ($1, 'page', 'about', 'en', $1, 'About', 'scheduled', now() - interval '1 minute', $2)`, id, testdb.User(t, pool, "editor")); err != nil {

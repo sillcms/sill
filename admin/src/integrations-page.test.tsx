@@ -77,7 +77,7 @@ function fakeApi(start: AnalyticsConnection, opts: { lastVisitAt?: string; rejec
     if (url.pathname === '/api/v1/admin/integrations/analytics/status') {
       return Response.json({ data: { connected: saved.provider !== null, provider: saved.provider, api_key_set: false, last_visit_at: saved.provider ? (opts.lastVisitAt ?? null) : null } });
     }
-    if (url.pathname === '/api/v1/admin/integrations') return Response.json({ data: { items: [], counts: { total: 0, connected: 0, attention: 0, not_connected: 0 } } });
+    if (url.pathname === '/api/v1/admin/integrations') return Response.json({ data: { items: [], counts: { total: 0, connected: 0, attention: 0, not_connected: 0 }, webhooks: { endpoints: 2, off: 1 } } });
     return Response.json({ detail: 'not found' }, { status: 404 });
   };
   globalThis.fetch = Object.assign(fetch, { preconnect: realFetch.preconnect });

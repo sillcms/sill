@@ -210,6 +210,7 @@ export function crumbs(groups: readonly NavGroup[], pathname: string, type: unkn
   if (section === 'entries' && rest[1] === 'review') {
     return [{ label, to }, { label: here || 'Edit', to: `/entries/${rest[0]}` }, { label: 'Review' }];
   }
+  if (section === 'integrations') return [{ label, to }, { label: 'Webhooks' }];
   return [{ label, to }, { label: here || 'Edit' }];
 }
 

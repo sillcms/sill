@@ -12,6 +12,7 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/media"
 	"gocms/api/internal/settings"
+	"gocms/api/internal/webhooks"
 )
 
 type problemDetails struct {
@@ -127,6 +128,8 @@ func mapError(err error) errorMapping {
 	switch {
 	case errors.Is(err, content.ErrForbidden), errors.Is(err, media.ErrForbidden):
 		return errorMapping{status: fiber.StatusForbidden, detail: "forbidden", code: "forbidden"}
+	case errors.Is(err, webhooks.ErrAddressHeld):
+		return errorMapping{status: fiber.StatusForbidden, detail: err.Error(), code: "forbidden"}
 	case errors.Is(err, content.ErrApprovalRequired):
 		return errorMapping{status: fiber.StatusConflict, detail: err.Error(), code: "approval_required"}
 	case errors.Is(err, settings.ErrBusy):

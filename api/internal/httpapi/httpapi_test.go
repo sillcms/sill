@@ -60,6 +60,10 @@ func newAppWithPool(t *testing.T, pool *pgxpool.Pool, opts ...func(*httpapi.Deps
 		t.Fatalf("create admin token: %v", err)
 	}
 	adminToken = plaintext
+	webhookSecrets, err := webhooks.NewSecrets("test session encryption key")
+	if err != nil {
+		t.Fatalf("webhook secrets: %v", err)
+	}
 	contentModel, err := types.Model()
 	if err != nil {
 		t.Fatalf("content model: %v", err)
@@ -76,7 +80,7 @@ func newAppWithPool(t *testing.T, pool *pgxpool.Pool, opts ...func(*httpapi.Deps
 		Menus:        menus.NewStore(pool, &testdb.Notifier{}),
 		Globals:      globals.NewStore(pool, &testdb.Notifier{}),
 		Terms:        terms.NewStore(pool, &testdb.Notifier{}),
-		Webhooks:     webhooks.NewStore(pool, false),
+		Webhooks:     webhooks.NewStore(pool, jobs, webhookSecrets, false),
 		Previews:     previews.NewStore(pool),
 		Integrations: integrations.NewStore(pool),
 		Settings:     settingsStore,

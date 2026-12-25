@@ -277,8 +277,7 @@
   .ops-page .ui-btn,
   .ops-page .ui-check-label,
   .ops-page .ui-opt,
-  .ui-dlg:has(.ops-confirm, .ops-restore, #create-webhook) .ui-btn,
-  .ui-dlg:has(#create-webhook) .ui-check-label {
+  .ui-dlg:has(.ops-confirm, .ops-restore) .ui-btn {
     min-height: 44px;
   }
   .ops-result {

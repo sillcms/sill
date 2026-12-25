@@ -67,9 +67,16 @@ type Counts struct {
 	Total        int `json:"total"`
 }
 
+// Webhooks counts the outgoing webhook endpoints and those switched off.
+type Webhooks struct {
+	Endpoints int `json:"endpoints"`
+	Off       int `json:"off"`
+}
+
 type Directory struct {
-	Items  []Integration `json:"items"`
-	Counts Counts        `json:"counts"`
+	Items    []Integration `json:"items"`
+	Counts   Counts        `json:"counts"`
+	Webhooks Webhooks      `json:"webhooks"`
 }
 
 // Filter narrows Directory's items. Empty fields match everything.
@@ -113,6 +120,10 @@ func (s *Store) Directory(ctx context.Context, f Filter) (Directory, error) {
 	}
 
 	d := Directory{Items: []Integration{}}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*), count(disabled_at) FROM webhook_endpoints`).
+		Scan(&d.Webhooks.Endpoints, &d.Webhooks.Off); err != nil {
+		return Directory{}, err
+	}
 	for _, p := range Providers {
 		item := Integration{Provider: p, Status: StatusNotConnected}
 		if i := slices.IndexFunc(stored, func(i Integration) bool { return i.Key == p.Key }); i >= 0 {

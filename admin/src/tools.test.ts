@@ -50,5 +50,5 @@ test('restore sends the confirmation phrase and never bypasses compatibility che
 
 test('each tools panel follows its own capability', () => {
   expect(toolSections(holder('editor'))).toEqual([]);
-  expect(toolSections(holder('administrator')).map((section) => section.value)).toEqual(['backups', 'exports', 'wordpress', 'webhooks']);
+  expect(toolSections(holder('administrator')).map((section) => section.value)).toEqual(['backups', 'exports', 'wordpress']);
 });

@@ -285,7 +285,8 @@ func TestRestoreKeepsTheApprovalRuleAndTheWebhooks(t *testing.T) {
 	db := site{t, pool}
 	addWebhook := func(url string) {
 		t.Helper()
-		db.exec(`INSERT INTO webhook_endpoints (id, url, events, secret) VALUES ($1, $2, '{entry.published}', 'secret')`, uuid.New(), url)
+		db.exec(`WITH added AS (INSERT INTO webhook_endpoints (id, url, events, secret) VALUES ($1, $2, '{entry.published}', 'secret') RETURNING id)
+			INSERT INTO webhook_deliveries (id, endpoint_id, event, payload) SELECT nextval('river_job_id_seq'), id, 'to ' || $2, '{}' FROM added`, uuid.New(), url)
 	}
 	admin := db.user("administrator")
 	addWebhook("https://removed.example")
@@ -298,6 +299,9 @@ func TestRestoreKeepsTheApprovalRuleAndTheWebhooks(t *testing.T) {
 
 	if got, want := db.texts(`SELECT url FROM webhook_endpoints`), []string{"https://added.example"}; !slices.Equal(got, want) {
 		t.Errorf("webhooks after the restore = %v, want the ones from just before it, %v", got, want)
+	}
+	if got, want := db.texts(`SELECT event FROM webhook_deliveries`), []string{"to https://added.example"}; !slices.Equal(got, want) {
+		t.Errorf("webhook deliveries after the restore = %v, want the ones from just before it, %v", got, want)
 	}
 	if got, want := db.texts(`SELECT robots_txt || ', approval ' || require_approval FROM site_settings`), []string{"in the backup, approval true"}; !slices.Equal(got, want) {
 		t.Errorf("settings after the restore = %v, want %v", got, want)

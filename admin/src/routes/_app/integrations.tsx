@@ -27,8 +27,9 @@ function IntegrationsPage() {
   const counts = directory.data?.counts;
   const count = (value: number | undefined) => value === undefined ? '' : ` (${value})`;
   return <Page label="Integrations" className="integration-page">
-    <PageHeader title="Integrations" sub="Connect analytics and see the connection status of the services your site uses." actions={<>{can(profile, 'webhooks:manage') && <Link className="ui-btn" to="/tools" search={{ view: 'webhooks', page: 1 }}>Manage webhooks</Link>}<Button disabled={directory.isFetching} onClick={() => void directory.refetch()}><RefreshCw size={14} aria-hidden />Refresh directory</Button></>} />
+    <PageHeader title="Integrations" sub="Connect analytics and see the connection status of the services your site uses." actions={<Button disabled={directory.isFetching} onClick={() => void directory.refetch()}><RefreshCw size={14} aria-hidden />Refresh directory</Button>} />
     <AnalyticsCard profile={profile} />
+    {directory.data && <WebhooksCard {...directory.data.webhooks} manage={can(profile, 'webhooks:manage')} />}
     <Toolbar>
       <Segmented label="Connection status" value={filters.status ?? 'all'} onValueChange={(status) => void navigate({ search: { ...filters, status: status === 'connected' || status === 'attention' || status === 'not_connected' ? status : undefined } })} options={[
         { value: 'all', label: `All${count(counts?.total)}` }, { value: 'connected', label: `Connected${count(counts?.connected)}` },
@@ -48,4 +49,14 @@ function IntegrationsPage() {
       </section>;
     })}
   </Page>;
+}
+
+function WebhooksCard({ endpoints, off, manage }: { endpoints: number; off: number; manage: boolean }) {
+  return <section className="integration-category" aria-labelledby="category-webhooks">
+    <h2 id="category-webhooks">Webhooks</h2>
+    <ul><li className="integration-row">
+      <div className="integration-copy"><h3>Outgoing webhooks</h3><p>Tell your other services when an entry goes live, changes or is taken down.</p><p className="integration-summary">{endpoints === 0 ? 'No endpoints.' : `${endpoints} ${endpoints === 1 ? 'endpoint' : 'endpoints'}`}</p></div>
+      <div className="integration-status">{off > 0 ? <Badge tone="warn">{off} turned off</Badge> : endpoints > 0 && <Badge tone="ok">All on</Badge>}<Link className="ui-btn" to="/integrations/webhooks" search={{ view: 'endpoints', page: 1 }}>{manage ? 'Manage webhooks' : 'View webhooks'}</Link></div>
+    </li></ul>
+  </section>;
 }

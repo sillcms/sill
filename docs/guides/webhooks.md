@@ -1,8 +1,9 @@
 # Outgoing webhooks
 
 The CMS can POST a small JSON message to your own services whenever a public entry changes: a
-search indexer, a newsletter tool, a chat notification. Administrators register endpoints through the
-admin API; every delivery is signed, retried, and its last result is kept on the endpoint.
+search indexer, a newsletter tool, a chat notification. Administrators manage the endpoints under
+**Integrations > Webhooks** or through the admin API. Every delivery is signed, retried and listed in
+a log.
 
 ## Events
 
@@ -12,27 +13,118 @@ admin API; every delivery is signed, retried, and its last result is kept on the
 | `entry.updated` | A published entry stays published and its title, body, SEO, slug, type or language changes |
 | `entry.unpublished` | A published entry moves to draft, scheduled, private or trash |
 | `entry.deleted` | A published entry is deleted |
+| `webhook.test` | An administrator sends a test event. Endpoints don't subscribe to it |
 
 Changes to entries that were never public send nothing, so drafts stay private.
 
-## Registering an endpoint
+## Who can do what
 
-Endpoints need the `webhooks:manage` capability, which only administrators have.
+Adding, changing and testing endpoints and sending deliveries again need the `webhooks:manage`
+capability, which only administrators have. Editors, through `integrations:read`, see the endpoints
+and the delivery log, but not the signing secret, the part of an address after the host, the text of
+an error, or the body of a receiver's answer.
+
+An API token needs the `entries:read` and `entries:edit_any` scopes too, the same ones that show the
+payload in the log, for two actions that send a stored payload to the address the endpoint has now:
+
+- Send a delivery again.
+- Change the address of an endpoint while deliveries are queued or waiting for it. Without the two
+  scopes the API answers `403` and changes nothing.
+
+With `webhooks:manage` alone, a token can still add and delete endpoints, change everything else about
+them, turn them off and on, and change the address when nothing is queued or waiting.
+
+## Add an endpoint
+
+In the admin, open **Integrations > Webhooks** and select **Add endpoint**. Sill makes the signing
+secret and shows it once, so save it in the receiving service before you close the dialog.
+
+With the API:
 
 ```sh
 curl -X POST https://cms.example.com/api/v1/admin/webhooks \
   -H "Authorization: Bearer $CMS_TOKEN" -H "Content-Type: application/json" \
-  -d '{"url":"https://hooks.example.com/cms","events":["entry.published","entry.deleted"],"secret":"a-long-random-secret"}'
+  -d '{"name":"Search index","url":"https://hooks.example.com/cms","events":["entry.published","entry.deleted"],"languages":["en"]}'
 ```
 
-- `url` must be an absolute `https://` URL without credentials.
-- `events` is any non-empty subset of the four events above.
-- `secret` is 16 to 256 characters. It signs every delivery and is never returned by the API.
+- `name` is optional, up to 100 characters.
+- `url` must be an absolute `https://` URL without credentials, on a public address.
+- `events` is any non-empty subset of the four entry events above.
+- `languages` limits the endpoint to entries in these languages. Leave it out or empty for every
+  language.
+- `secret` is only for a secret you already have, 16 to 256 characters. Without it, the response
+  carries the one Sill made.
 
-`GET /api/v1/admin/webhooks` lists endpoints (`limit` defaults to 50, at most 100) with
-`last_status`, `last_error` and `last_delivery_at`. `last_status` is `null` when the last attempt got
-no HTTP response. `DELETE /api/v1/admin/webhooks/:id` removes an endpoint; deliveries already queued
-for it are dropped. To change an endpoint, delete it and register it again.
+No later response carries the secret. The database holds it encrypted with a key derived from
+`SESSION_ENCRYPTION_KEY`.
+
+`PUT /api/v1/admin/webhooks/:id` replaces the name, URL, events and languages. Deliveries that are
+already queued or waiting go to the new URL, so a token needs [two more scopes](#who-can-do-what) to
+change it while there are any. `DELETE` removes the endpoint and its delivery log, and
+drops what was queued for it.
+
+## Turn an endpoint off and on
+
+While an endpoint is off, its events wait. When you turn it on, choose whether to send the waiting
+events, oldest first, or to drop them. Dropping also stops the retries of earlier events. Dropped
+events stay in the log as **Not sent**. The limits of the delivery log apply to waiting events too: one
+that the log deletes is not sent.
+
+Sill turns an endpoint off by itself after 10 failed attempts in a row that span at least an hour.
+The Webhooks page then shows **Off after failures**, and Integrations shows how many endpoints are
+off. A successful delivery starts the count again; test events don't count.
+
+## Change the signing secret
+
+**Change the signing secret** (`POST /api/v1/admin/webhooks/:id/rotate-secret`) makes a new secret
+and shows it once. For the next 24 hours:
+
+- `X-CMS-Timestamp-Signature` and `X-CMS-Signature` are still made with the old secret, so the
+  receiver keeps working.
+- `X-CMS-Timestamp-Signature-Next` has the timestamp signature made with the new secret.
+
+After that, the first two headers are made with the new secret and the third is gone. To change over
+without a failed delivery, give the receiver the new secret within the 24 hours and let it accept a
+request when either timestamp header matches a secret it knows.
+
+If you change the secret again within the 24 hours, only the new secret is replaced. The old one signs
+for another 24 hours.
+
+If someone else may know the old secret, don't wait for the 24 hours. Change the secret, give the
+receiver the new one, then select **Stop using the old secret**
+(`DELETE /api/v1/admin/webhooks/:id/previous-secret`). From the next delivery on, only the new secret
+signs. Deliveries that the receiver refuses in between are retried like any other.
+
+After a change of `SESSION_ENCRYPTION_KEY`, Sill can't read the stored secrets and sends nothing.
+Change the secret of each endpoint; the new one then signs at once, without the 24 hours.
+
+## Send a test event
+
+**Send a test event** (`POST /api/v1/admin/webhooks/:id/test`) sends one signed `webhook.test` request
+and shows the answer. The body has only `event` and `timestamp`. A test is tried once and also goes to
+an endpoint that is off.
+
+## The delivery log
+
+The **Deliveries** tab (`GET /api/v1/admin/webhooks/deliveries`) lists each event per endpoint, newest
+first, with its result, status code, duration and number of tries. Filter it by endpoint or result.
+
+| Result | `status` | Meaning |
+| --- | --- | --- |
+| Queued or retrying | `pending` | Not sent yet, or it failed and will be tried again |
+| Waiting | `waiting` | The endpoint is off |
+| Delivered | `delivered` | The receiver answered 2xx |
+| Failed | `failed` | The last attempt failed |
+| Not sent | `dropped` | It waited, and was left out when the endpoint was turned on |
+
+Open a delivery to see the payload and the start of the receiver's answer. Sill keeps the first 4 KB
+of the answer, with the signing secret replaced by `[secret]` when the receiver repeats it.
+**Send again** sends a finished delivery once more with the same `X-CMS-Delivery` and body. The
+endpoint must be on.
+
+An hourly job deletes deliveries older than 30 days and, for each endpoint, all but the newest 5,000.
+Deliveries that are still queued stay, whatever their number, until they are 30 days old. A delivery
+that is deleted from the log is not sent any more.
 
 ## The request
 
@@ -55,8 +147,12 @@ is where the entry used to be. It is the language root for the entry chosen as i
 in Settings, and empty for an entry whose content type has no pages. Choosing another homepage changes
 the address of both entries but sends no event. An entry in a language that is switched off has its
 own address under that language's URL prefix, also when it is chosen as homepage. `timestamp` is when
-the change was made. `X-CMS-Delivery` is the same on every retry of one delivery, so receivers can
-ignore duplicates.
+the change was made.
+
+Deliveries can arrive more than once and out of order: several are sent at the same time, and a failed
+one is tried again later. `X-CMS-Delivery` is the same each time one delivery is sent, so a receiver can
+skip a repeat. To skip an older change that arrives late, compare `timestamp` with the last one you
+handled for the same `entry_id`.
 
 ## Verifying a delivery
 
@@ -85,6 +181,7 @@ When `CMS_SIGNING_KEY` is set, deliveries also carry a Web Bot Auth signature (`
   server restarts first.
 - Any response other than 2xx, a timeout or a connection error is retried with River's backoff
   (attempt⁴ seconds plus jitter), up to 10 attempts over about five hours.
+- An attempt that starts while the endpoint is off is held back as **Waiting** and does not count.
 - One attempt may take at most 10 seconds. Redirects are not followed: a 3xx counts as a failure.
 - The URL must resolve to a public address. Saving an endpoint whose host is a non-public IP
   address or `localhost` returns 422 on `url`. Loopback, private, link-local, CGNAT and other
@@ -93,3 +190,13 @@ When `CMS_SIGNING_KEY` is set, deliveries also carry a Web Bot Auth signature (`
   For local development against a receiver on your own machine, set
   `WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true` with `APP_ENV=development`. The server refuses to start
   with it set while `APP_ENV` is `production`.
+
+## Upgrade from a release without the delivery log
+
+The first start of the new release encrypts the signing secrets that were stored as plain text.
+Receivers notice nothing. A server of the older release cannot read them any more and signs with an
+empty secret, so stop the old servers before you start the new one. If you go back to the older
+release, register the endpoints again.
+
+Database backups made before the upgrade still hold the secrets as plain text. If other people can
+read those backups, change the secret of each endpoint after the upgrade.
