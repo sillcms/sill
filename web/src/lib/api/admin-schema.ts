@@ -392,6 +392,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List where an entry links to
+         * @description The links in the entry's body in reading order, then those in its reference and URL fields. For a published entry with a working draft they are the draft's. A link by path, or by an address on the site's own host, leads to the entry at that path, or to the one that one redirect leads to. Other addresses are listed and never fetched. Requires entries:read and read access to the entry.
+         */
+        get: operations["listEntryLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the entries and menus that link to an entry
+         * @description Menus first, then entries by title. The live version of an entry and its working draft both count, entries in the trash and the entry's links to itself do not. The list has only what the caller may open; restricted_entries and restricted_menus count the rest. Requires entries:read and read access to the entry; menus are listed for a caller with menus:manage.
+         */
+        get: operations["listEntryReferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/translations": {
         parameters: {
             query?: never;
@@ -597,7 +637,7 @@ export interface paths {
         put?: never;
         /**
          * Download several entries as Markdown files in a zip
-         * @description Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the files together are over 64 MiB. At most 6 a minute per user.
+         * @description Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the entries together are over 32 MiB before compression. At most 6 a minute per user.
          */
         post: operations["exportEntriesMarkdown"];
         delete?: never;
@@ -1744,7 +1784,7 @@ export interface paths {
         };
         /**
          * Page cache hit rate, this period against the one before
-         * @description Counts the page requests that the page cache answered (`hits`) and those that had to be rendered (`misses`), summed over every server process and kept across restarts. A period is whole hours, the running one included. Counts are written once a minute. Requests that are never cached, such as files, redirects and pages that are not found, are left out, and so are pages a CDN in front of the site answers itself. Send `hours` or `days`, not both. Requires entries:read.
+         * @description Counts the page requests that the page cache answered (`hits`) and those that had to be rendered (`misses`), summed over every server process and kept across restarts. A period is whole hours, the running one included. Counts are written once a minute. Requests that are never cached, such as files, redirects and pages that are not found, are left out, and so are pages a CDN in front of the site answers itself. Send `hours` or `days`, not both. Requires entries:read. Without integrations:read, `hits` and `misses` are left out and `hit_rate` is rounded to whole percents.
          */
         get: operations["getCacheStats"];
         put?: never;
@@ -4431,6 +4471,69 @@ export interface components {
             /** @description Custom fields in form order. The fields every entry has (title, slug, body, excerpt, cover, seo) are not listed. */
             fields: components["schemas"]["ContentField"][];
         };
+        EntryLinkPage: {
+            data: components["schemas"]["EntryLink"][];
+            total: number;
+            complete: components["schemas"]["LinkIndexComplete"];
+        };
+        /** @description false after an upgrade, until the background job has indexed the entries saved before it. The list can miss links until then. */
+        LinkIndexComplete: boolean;
+        EntryLink: {
+            /** @description body, or the key of the custom field that holds the link */
+            field: string;
+            /** @description For a link in the body, the index in body of the top-level block that holds it */
+            block?: number;
+            /** @description The address as saved; absent for a reference field */
+            href?: string;
+            /** @description The link's text, at most 300 characters */
+            text?: string;
+            /**
+             * @description The status of the entry the link leads to, or: deleted; not_public for an entry visitors cannot open and the caller may not either; no_entry for a site path without an entry, such as a list, a term archive, a file or nothing at all, and for the path of a deleted entry that the caller could not open; external for another site or a mailto address
+             * @enum {string}
+             */
+            state: "published" | "scheduled" | "draft" | "private" | "trash" | "deleted" | "not_public" | "no_entry" | "external";
+            /** @description The entry's address on the site, the last one it had when it is deleted. Absent when its type has no pages */
+            path?: string;
+            /** Format: uuid */
+            entry_id?: string;
+            title?: string;
+            type?: string;
+            lang?: string;
+            /**
+             * Format: date-time
+             * @description When the entry was deleted; absent for one deleted before Sill recorded this
+             */
+            deleted_at?: string;
+            /** @description true for an entry the caller may not open. What names it is left out; path is there only while visitors can open it */
+            restricted?: boolean;
+        };
+        ReferencePage: {
+            data: components["schemas"]["Reference"][];
+            /** @description The entries and menus the caller may open */
+            total: number;
+            /** @description How many more entries link here that the caller may not open */
+            restricted_entries: number;
+            /** @description How many more menus link here that the caller may not open */
+            restricted_menus: number;
+            complete: components["schemas"]["LinkIndexComplete"];
+        };
+        Reference: {
+            /** @enum {string} */
+            kind: "entry" | "menu";
+            /** Format: uuid */
+            id: string;
+            /** @description The entry's title or the menu's name */
+            title: string;
+            lang: string;
+            /** @description The entry's content type */
+            type?: string;
+            /** @enum {string} */
+            status?: "draft" | "scheduled" | "published" | "private";
+            /** @description The menu's location */
+            location?: string;
+            /** @description true when the link is only in the entry's unpublished changes */
+            draft_only?: boolean;
+        };
         /** @description What the admin shows of an entry that a reference field links to. */
         LinkedEntry: {
             title?: string;
@@ -5184,6 +5287,8 @@ export interface components {
             categories?: components["schemas"]["TermSummary"][];
             /** @description Admin entry list and detail only, the note left on the latest save; absent when that save had none. */
             revision_note?: string;
+            /** @description Admin entry list and detail only, why the scheduler could not publish the entry at publish_at and made it a draft: the site serves that address itself. Absent once the entry has another address or a new publish time. */
+            schedule_failure_reason?: string;
             /** @description Admin entry list and detail only, who last changed the entry; absent for entries nobody has changed since this was recorded. */
             updated_by?: {
                 /**
@@ -7112,9 +7217,11 @@ export interface components {
             page_cache: "on" | "off" | "static";
         };
         CacheHitPeriod: {
-            hits: number;
-            misses: number;
-            /** @description Hits divided by hits and misses, 0 to 1, or null when there were none */
+            /** @description Only for callers with integrations:read */
+            hits?: number;
+            /** @description Only for callers with integrations:read */
+            misses?: number;
+            /** @description Hits divided by hits and misses, 0 to 1, or null when there were none. Rounded to whole percents without integrations:read. */
             hit_rate: number | null;
         };
         CacheStatus: {
@@ -8285,6 +8392,68 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["Release"][];
                     };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEntryLinks: {
+        parameters: {
+            query?: {
+                /** @description Page size; larger values are clamped to 100 */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryLinkPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEntryReferences: {
+        parameters: {
+            query?: {
+                /** @description Page size; larger values are clamped to 100 */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferencePage"];
                 };
             };
             400: components["responses"]["BadRequest"];

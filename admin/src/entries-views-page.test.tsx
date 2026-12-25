@@ -578,6 +578,20 @@ test('a reference column shows titles, and a deleted one as missing', async () =
   await page.unmount();
 });
 
+test('the Revision note column keeps the last note apart from why the scheduler did not publish', async () => {
+  const reason = 'slug would take over a content list or a language home page';
+  backend({
+    rows: [
+      { id: 'e1', type: 'post', slug: 'prices', title: 'Prices', status: 'draft', revision_note: 'New prices', schedule_failure_reason: reason, updated_at: '2026-01-01T00:00:00Z' },
+    ],
+  });
+  const { host, unmount } = await mount('/entries');
+  await settle(() => host.querySelector('td.el-note') !== null);
+  const lines = [...(host.querySelector('td.el-note')?.childNodes ?? [])].map((n) => n.textContent);
+  expect(lines).toEqual(['New prices', `Scheduler: not published, ${reason}`]);
+  await unmount();
+});
+
 test('an address with a type nobody declared opens the list', async () => {
   backend({ rows: [] });
   const page = await mount('/entries?type=constructor');

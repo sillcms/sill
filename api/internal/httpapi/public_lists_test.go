@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 )
 
@@ -132,4 +133,27 @@ func TestPublicListTimeoutIsServiceUnavailable(t *testing.T) {
 		}
 	}
 	wg.Wait()
+}
+
+func TestTermListCursorTimeoutIsServiceUnavailable(t *testing.T) {
+	_, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	path := "/api/public/v1/terms?lang=" + lang + "&cursor=" + encodeTermCursor(terms.PublicCursor{Taxonomy: "tag", Name: "slow", ID: uuid.New()})
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `LOCK TABLE terms IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := appOn(pool).Test(httptest.NewRequest(http.MethodGet, path, nil), fiber.TestConfig{Timeout: 6 * time.Second})
+	if err != nil {
+		t.Fatalf("GET %s under a held lock: %v, want the time limit to answer first", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" {
+		t.Errorf("GET %s under a held lock = %d Retry-After %q %s, want 503 with Retry-After", path, resp.StatusCode, resp.Header.Get("Retry-After"), raw)
+	}
 }

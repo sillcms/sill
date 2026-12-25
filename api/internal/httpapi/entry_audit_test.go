@@ -16,7 +16,7 @@ import (
 
 // auditKeys are the actor fields only the admin may see.
 var auditKeys = []string{"created_by", "updated_by", "published_by", "scheduled_by",
-	"draft_updated_by", "draft_scheduled_by", "revision_count", "revision_note", "author_name", "actor_type",
+	"draft_updated_by", "draft_scheduled_by", "revision_count", "revision_note", "schedule_failure_reason", "author_name", "actor_type",
 	"reviewer_id", "reviewer_name", "review_submitted_by", "can_decide_review", "can_withdraw_review"}
 
 func TestEntryAuditOnAdminReadsOnly(t *testing.T) {

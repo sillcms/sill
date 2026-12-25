@@ -230,6 +230,80 @@ func TestWorkingDraftAtAReservedAddressIsRefused(t *testing.T) {
 	}
 }
 
+// scheduleNotes is what the entry list or detail says about a schedule that stopped.
+type scheduleNotes struct {
+	RevisionNote string `json:"revision_note"`
+	Reason       string `json:"schedule_failure_reason"`
+	UpdatedBy    struct {
+		Name string `json:"name"`
+	} `json:"updated_by"`
+}
+
+func TestStoppedScheduleKeepsTheEditorsNote(t *testing.T) {
+	const reason = "slug would take over a content list or a language home page"
+	app, pool := germanSwitchedOff(t)
+	editor := tokenFor(t, pool, "editor")
+	usePrefix := func(prefix string) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), `UPDATE languages SET url_prefix = $1 WHERE code = 'de'`, prefix); err != nil {
+			t.Fatal(err)
+		}
+	}
+	due := func() uuid.UUID {
+		t.Helper()
+		usePrefix("deutsch")
+		status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", editor,
+			map[string]any{"type": "page", "slug": "de", "lang": "en", "title": "Prices", "revision_note": "New prices"})
+		if status != http.StatusCreated {
+			t.Fatalf("create = %d %s", status, raw)
+		}
+		id := decodeData[content.Entry](t, raw).ID
+		setStatus(t, app, editor, id, map[string]any{"status": "scheduled", "publish_at": time.Now().Add(time.Hour)})
+		if _, err := pool.Exec(t.Context(), `UPDATE entries SET publish_at = now() - interval '1 minute' WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	want := func(when string, id uuid.UUID, note, reason string) {
+		t.Helper()
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries/"+id.String(), editor, nil)
+		if status != http.StatusOK {
+			t.Fatalf("detail = %d %s", status, raw)
+		}
+		detail := decodeData[scheduleNotes](t, raw)
+		status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries", editor, nil)
+		list := decodeData[[]scheduleNotes](t, raw)
+		if status != http.StatusOK || len(list) != 1 {
+			t.Fatalf("list = %d %s, want one entry", status, raw)
+		}
+		for where, got := range map[string]scheduleNotes{"detail": detail, "list": list[0]} {
+			if got.RevisionNote != note || got.Reason != reason || got.UpdatedBy.Name == "" {
+				t.Errorf("%s: %s = %+v, want note %q and reason %q", when, where, got, note, reason)
+			}
+		}
+	}
+
+	id := due()
+	want("while it is scheduled", id, "New prices", "")
+	usePrefix("de")
+	workScheduler(t, pool)
+	want("after the scheduler stopped it", id, "New prices", reason)
+	if status, raw := putEntry(t, app, pool, id, editor,
+		map[string]any{"type": "page", "slug": "prices", "lang": "en", "title": "Prices", "revision_note": "New address"}); status != http.StatusOK {
+		t.Fatalf("save under a free address: %d %s", status, raw)
+	}
+	want("under a free address", id, "New address", "")
+	if _, err := pool.Exec(t.Context(), `DELETE FROM entries WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	published := due()
+	workScheduler(t, pool)
+	setStatus(t, app, editor, published, map[string]any{"status": "draft"})
+	usePrefix("de")
+	want("an entry the scheduler did publish", published, "New prices", "")
+}
+
 func TestMoveIntoASwitchedOffLanguageLeavesNoRedirect(t *testing.T) {
 	for _, role := range []string{"author", "editor"} {
 		t.Run(role, func(t *testing.T) {
@@ -330,13 +404,6 @@ func TestEntryThatIsNotLiveCannotTakeAReservedAddress(t *testing.T) {
 				t.Fatal(err)
 			}
 			workScheduler(t, pool)
-			var note string
-			if err := pool.QueryRow(t.Context(), `SELECT revision_note FROM entries WHERE id = $1`, id).Scan(&note); err != nil {
-				t.Fatal(err)
-			}
-			if note != "Not published: "+reason {
-				t.Errorf("revision note = %q, want the reason", note)
-			}
 		}, "draft"},
 		{"bulk publish", draft, func(t *testing.T, id uuid.UUID) {
 			raw := must(t, http.StatusOK, "entries/bulk", map[string]any{"ids": []uuid.UUID{id}, "action": "status", "status": "published"})

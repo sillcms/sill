@@ -39,6 +39,7 @@ import { SAVE_REFUSED, StaleVersionError, supportsVersions, typistOf } from '../
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
 import { TRASH_NOTICE } from '../entry-list';
+import { TrashDialog } from '../entry-references';
 import { formatTime } from '../format';
 import { shellKeys, siteQuery } from '../nav';
 import { focusModeWriter, preferencesQuery } from '../preferences';
@@ -161,6 +162,7 @@ export function EntryEditor({
   const [outline, setOutline] = useState<OutlineHeading[]>([]);
   const [scheduling, setScheduling] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [trashing, setTrashing] = useState(false);
   const [panelOpen, setPanelOpen] = useState(() => !embedded && (openSeo || localStorage.getItem(PANEL_KEY) !== 'closed'));
   const [sheet, setSheet] = useState(() => openSeo && window.matchMedia(PHONE).matches);
   const [tab, setTab] = useState<PanelTab>('seo');
@@ -808,7 +810,7 @@ export function EntryEditor({
       {publisher && entry.status !== 'trash' && (
         <>
           <MenuSeparator />
-          <MenuItem icon={<Trash2 size={16} />} danger onClick={() => publish.mutate({ status: 'trash' })} disabled={publish.isPending}>
+          <MenuItem icon={<Trash2 size={16} />} danger onClick={() => setTrashing(true)} disabled={publish.isPending}>
             Move to trash
           </MenuItem>
         </>
@@ -1256,6 +1258,16 @@ export function EntryEditor({
             </Button>
           </>
         }
+      />
+
+      <TrashDialog
+        open={trashing}
+        entries={[entry]}
+        onCancel={() => setTrashing(false)}
+        onConfirm={() => {
+          setTrashing(false);
+          publish.mutate({ status: 'trash' });
+        }}
       />
 
       <Dialog

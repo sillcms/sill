@@ -57,6 +57,7 @@ import {
 } from '../../../entry-list';
 import { exportErrorText, ImportMarkdown, saveFile } from '../../../entry-markdown';
 import { fieldText, type FieldTextContext } from '../../../entry-field-text';
+import { TrashDialog } from '../../../entry-references';
 import { EntryViewsMenu } from '../../../entry-views-menu';
 import {
   type ColumnScope,
@@ -263,6 +264,8 @@ function EntriesPage() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const defaultApplied = useRef(false);
   const [quickEdit, setQuickEdit] = useState<Entry | undefined>();
+  // What the trash dialog asks about. It keeps the entries while it closes.
+  const [trashing, setTrashing] = useState<{ open: boolean; bulk: boolean; entries: Entry[] }>({ open: false, bulk: false, entries: [] });
   const now = new Date();
 
   // Opening a view puts only its id in the address; the view supplies the
@@ -378,6 +381,25 @@ function EntriesPage() {
     }
   }
 
+  function changeStatus(entry: Entry, status: Exclude<EntryStatus, 'scheduled'>) {
+    if (status === 'trash') setTrashing({ open: true, bulk: false, entries: [entry] });
+    else statusChange.mutate({ id: entry.id, status });
+  }
+
+  function askBulkTrash() {
+    const entries = pickedRows.filter((e) => e.status !== 'trash');
+    // Those already in the trash lose nothing by it.
+    if (entries.length === 0) void bulkTrash();
+    else setTrashing({ open: true, bulk: true, entries });
+  }
+
+  function confirmTrash() {
+    setTrashing((now) => ({ ...now, open: false }));
+    // The selection as it is by then, so an entry that left the list meanwhile stays as it is.
+    if (trashing.bulk) void bulkTrash();
+    else for (const entry of trashing.entries) statusChange.mutate({ id: entry.id, status: 'trash' });
+  }
+
   function select(entries: readonly Pick<Entry, 'id'>[], on: boolean) {
     const ids = new Set(entries.map((e) => e.id));
     setSelected(on ? [...new Set([...selected, ...ids])] : selected.filter((id) => !ids.has(id)));
@@ -474,7 +496,7 @@ function EntriesPage() {
           {canTag && <BulkAddTag lang={selectionLanguage(selected, Object.fromEntries(rows.map((e) => [e.id, e.lang])))} disabled={bulkBusy} onPick={(tag) => void bulkTag(tag)} />}
           {canReassign && <BulkChangeAuthor disabled={bulkBusy} onPick={(person) => void bulkAuthor(person)} />}
           {canSetStatus && (
-            <Button size="sm" variant="danger" disabled={bulkBusy} onClick={() => void bulkTrash()}>
+            <Button size="sm" variant="danger" disabled={bulkBusy} onClick={askBulkTrash}>
               Move to trash
             </Button>
           )}
@@ -505,7 +527,7 @@ function EntriesPage() {
           context={context}
           profile={session.data}
           busy={statusChange.isPending || duplicate.isPending}
-          onStatus={(entry, status) => statusChange.mutate({ id: entry.id, status })}
+          onStatus={changeStatus}
           onDuplicate={(entry) => duplicate.mutate(entry.id)}
           onDownload={(entry) => download.mutate(entry.id)}
           onQuickEdit={setQuickEdit}
@@ -595,7 +617,7 @@ function EntriesPage() {
                       canSetStatus={session.data !== undefined && canPublish(entry, session.data)}
                       busy={statusChange.isPending || duplicate.isPending}
                       onQuickEdit={() => setQuickEdit(entry)}
-                      onStatus={(status) => statusChange.mutate({ id: entry.id, status })}
+                      onStatus={(status) => changeStatus(entry, status)}
                       onDuplicate={() => duplicate.mutate(entry.id)}
                       onDownload={() => download.mutate(entry.id)}
                     />
@@ -623,6 +645,12 @@ function EntriesPage() {
       {quickEdit && (
         <QuickEditDrawer entry={quickEdit} open profile={session.data} onOpenChange={(open) => { if (!open) setQuickEdit(undefined); }} />
       )}
+      <TrashDialog
+        open={trashing.open}
+        entries={trashing.entries}
+        onCancel={() => setTrashing((now) => ({ ...now, open: false }))}
+        onConfirm={confirmTrash}
+      />
     </section>
   );
 }
@@ -1127,7 +1155,12 @@ function Cell({ column, entry, now }: { column: BuiltInColumn; entry: Entry; now
         </td>
       );
     case 'note':
-      return <td className="el-note">{entry.revision_note ?? ''}</td>;
+      return (
+        <td className="el-note">
+          {entry.revision_note}
+          {entry.schedule_failure_reason && <div>Scheduler: not published, {entry.schedule_failure_reason}</div>}
+        </td>
+      );
     case 'author':
       return (
         <td>

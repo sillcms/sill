@@ -1449,6 +1449,112 @@
         }
       }
     },
+    "/api/v1/admin/entries/{id}/links": {
+      "get": {
+        "operationId": "listEntryLinks",
+        "summary": "List where an entry links to",
+        "tags": [
+          "entries"
+        ],
+        "description": "The links in the entry's body in reading order, then those in its reference and URL fields. For a published entry with a working draft they are the draft's. A link by path, or by an address on the site's own host, leads to the entry at that path, or to the one that one redirect leads to. Other addresses are listed and never fetched. Requires entries:read and read access to the entry.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+            "description": "Page size; larger values are clamped to 100"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {"type": "integer", "minimum": 0, "default": 0}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryLinkPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/entries/{id}/references": {
+      "get": {
+        "operationId": "listEntryReferences",
+        "summary": "List the entries and menus that link to an entry",
+        "tags": [
+          "entries"
+        ],
+        "description": "Menus first, then entries by title. The live version of an entry and its working draft both count, entries in the trash and the entry's links to itself do not. The list has only what the caller may open; restricted_entries and restricted_menus count the rest. Requires entries:read and read access to the entry; menus are listed for a caller with menus:manage.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+            "description": "Page size; larger values are clamped to 100"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {"type": "integer", "minimum": 0, "default": 0}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferencePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/entries/{id}/translations": {
       "get": {
         "operationId": "listEntryTranslations",
@@ -2015,7 +2121,7 @@
         "tags": [
           "entries"
         ],
-        "description": "Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the files together are over 64 MiB. At most 6 a minute per user.",
+        "description": "Needs entries:read; a read-only API token gets 403, as for every POST. The zip has one <slug>.md for each entry the caller may read; a slug used twice gets -2, -3 and so on. Other ids, unknown ones included, are left out, listed in skipped.txt and counted in the X-Skipped-Count header. 413 when the entries together are over 32 MiB before compression. At most 6 a minute per user.",
         "requestBody": {
           "required": true,
           "content": {
@@ -6637,7 +6743,7 @@
       "get": {
         "operationId": "getCacheStats",
         "summary": "Page cache hit rate, this period against the one before",
-        "description": "Counts the page requests that the page cache answered (`hits`) and those that had to be rendered (`misses`), summed over every server process and kept across restarts. A period is whole hours, the running one included. Counts are written once a minute. Requests that are never cached, such as files, redirects and pages that are not found, are left out, and so are pages a CDN in front of the site answers itself. Send `hours` or `days`, not both. Requires entries:read.",
+        "description": "Counts the page requests that the page cache answered (`hits`) and those that had to be rendered (`misses`), summed over every server process and kept across restarts. A period is whole hours, the running one included. Counts are written once a minute. Requests that are never cached, such as files, redirects and pages that are not found, are left out, and so are pages a CDN in front of the site answers itself. Send `hours` or `days`, not both. Requires entries:read. Without integrations:read, `hits` and `misses` are left out and `hit_rate` is rounded to whole percents.",
         "tags": [
           "meta"
         ],
@@ -16645,6 +16751,66 @@
           }
         }
       },
+      "EntryLinkPage": {
+        "type": "object",
+        "required": ["data", "total", "complete"],
+        "properties": {
+          "data": {"type": "array", "items": {"$ref": "#/components/schemas/EntryLink"}},
+          "total": {"type": "integer"},
+          "complete": {"$ref": "#/components/schemas/LinkIndexComplete"}
+        }
+      },
+      "LinkIndexComplete": {
+        "type": "boolean",
+        "description": "false after an upgrade, until the background job has indexed the entries saved before it. The list can miss links until then."
+      },
+      "EntryLink": {
+        "type": "object",
+        "required": ["field", "state"],
+        "properties": {
+          "field": {"type": "string", "description": "body, or the key of the custom field that holds the link"},
+          "block": {"type": "integer", "minimum": 0, "description": "For a link in the body, the index in body of the top-level block that holds it"},
+          "href": {"type": "string", "description": "The address as saved; absent for a reference field"},
+          "text": {"type": "string", "description": "The link's text, at most 300 characters"},
+          "state": {
+            "type": "string",
+            "enum": ["published", "scheduled", "draft", "private", "trash", "deleted", "not_public", "no_entry", "external"],
+            "description": "The status of the entry the link leads to, or: deleted; not_public for an entry visitors cannot open and the caller may not either; no_entry for a site path without an entry, such as a list, a term archive, a file or nothing at all, and for the path of a deleted entry that the caller could not open; external for another site or a mailto address"
+          },
+          "path": {"type": "string", "description": "The entry's address on the site, the last one it had when it is deleted. Absent when its type has no pages"},
+          "entry_id": {"type": "string", "format": "uuid"},
+          "title": {"type": "string"},
+          "type": {"type": "string"},
+          "lang": {"type": "string"},
+          "deleted_at": {"type": "string", "format": "date-time", "description": "When the entry was deleted; absent for one deleted before Sill recorded this"},
+          "restricted": {"type": "boolean", "description": "true for an entry the caller may not open. What names it is left out; path is there only while visitors can open it"}
+        }
+      },
+      "ReferencePage": {
+        "type": "object",
+        "required": ["data", "total", "restricted_entries", "restricted_menus", "complete"],
+        "properties": {
+          "data": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}},
+          "total": {"type": "integer", "description": "The entries and menus the caller may open"},
+          "restricted_entries": {"type": "integer", "description": "How many more entries link here that the caller may not open"},
+          "restricted_menus": {"type": "integer", "description": "How many more menus link here that the caller may not open"},
+          "complete": {"$ref": "#/components/schemas/LinkIndexComplete"}
+        }
+      },
+      "Reference": {
+        "type": "object",
+        "required": ["kind", "id", "title", "lang"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["entry", "menu"]},
+          "id": {"type": "string", "format": "uuid"},
+          "title": {"type": "string", "description": "The entry's title or the menu's name"},
+          "lang": {"type": "string"},
+          "type": {"type": "string", "description": "The entry's content type"},
+          "status": {"type": "string", "enum": ["draft", "scheduled", "published", "private"]},
+          "location": {"type": "string", "description": "The menu's location"},
+          "draft_only": {"type": "boolean", "description": "true when the link is only in the entry's unpublished changes"}
+        }
+      },
       "LinkedEntry": {
         "type": "object",
         "description": "What the admin shows of an entry that a reference field links to.",
@@ -18949,6 +19115,10 @@
           "revision_note": {
             "type": "string",
             "description": "Admin entry list and detail only, the note left on the latest save; absent when that save had none."
+          },
+          "schedule_failure_reason": {
+            "type": "string",
+            "description": "Admin entry list and detail only, why the scheduler could not publish the entry at publish_at and made it a draft: the site serves that address itself. Absent once the entry has another address or a new publish time."
           },
           "updated_by": {
             "type": "object",
@@ -24180,23 +24350,23 @@
       "CacheHitPeriod": {
         "type": "object",
         "required": [
-          "hits",
-          "misses",
           "hit_rate"
         ],
         "properties": {
           "hits": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Only for callers with integrations:read"
           },
           "misses": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Only for callers with integrations:read"
           },
           "hit_rate": {
             "type": [
               "number",
               "null"
             ],
-            "description": "Hits divided by hits and misses, 0 to 1, or null when there were none"
+            "description": "Hits divided by hits and misses, 0 to 1, or null when there were none. Rounded to whole percents without integrations:read."
           }
         }
       },

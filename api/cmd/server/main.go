@@ -59,7 +59,8 @@ func main() {
 	if err != nil {
 		fatal("logging setup", err)
 	}
-	defer flushLogs()
+	logTime := logFlushTime
+	defer func() { flushLogs(logTime) }()
 	cfg, err := config.Load()
 	if err != nil {
 		fatal("config", err)
@@ -93,7 +94,6 @@ func main() {
 	if err != nil {
 		fatal("database", err)
 	}
-	defer pool.Close()
 	if err := db.Migrate(ctx, pool); err != nil {
 		fatal("migrate", err)
 	}
@@ -172,7 +172,7 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), webhooks.CleanupPeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault:   {MaxWorkers: 2},
@@ -218,6 +218,7 @@ func main() {
 		fatal("media fields", err)
 	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
+	river.AddWorker(workers, content.NewLinkIndexWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
 	termStore := terms.NewStore(pool, notifier).WithModel(contentModel)
@@ -306,7 +307,6 @@ func main() {
 	if err != nil {
 		fatal("page cache", err)
 	}
-	defer func() { _ = cacheStore.Close() }()
 	var purgeGate *sitecache.PurgeGate
 	var cachePing health.Check
 	if redisStore, ok := cacheStore.(*sitecache.RedisStore); ok {
@@ -501,13 +501,18 @@ func main() {
 	go func() {
 		defer close(shutdownDone)
 		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		closeAdminEvents := func(context.Context) error {
-			adminEventsHub.Close()
-			return nil
-		}
-		stopThenForget(shutdown, stopHeartbeat, closeAdminEvents, app.ShutdownWithContext, siteApp.ShutdownWithContext, jobs.Stop, stopSignedBots, stopCacheHits)
+		logTime = shutDown(defaultShutdown, shutdownSteps{
+			adminEvents: adminEventsHub.Close,
+			api:         app.ShutdownWithContext,
+			site:        siteApp.ShutdownWithContext,
+			counts:      []stopFunc{stopSignedBots, stopCacheHits},
+			jobs:        jobs.Stop,
+			heartbeat:   stopHeartbeat,
+			storage: func() {
+				_ = cacheStore.Close()
+				pool.Close()
+			},
+		})
 	}()
 
 	go func() {
@@ -546,8 +551,13 @@ func publishModelOnListen(ctx context.Context, app *fiber.App, store *content.St
 
 var shutdownLogs = func(context.Context) error { return nil }
 
-func flushLogs() {
-	if err := shutdownLogs(context.Background()); err != nil {
+// logFlushTime bounds the last log flush when no shutdown limits it further.
+const logFlushTime = 5 * time.Second
+
+func flushLogs(limit time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	if err := shutdownLogs(ctx); err != nil {
 		slog.Error("log shutdown", "err", err)
 	}
 }
@@ -555,7 +565,7 @@ func flushLogs() {
 // os.Exit skips deferred calls, so the OTLP batch is flushed here first.
 func fatal(msg string, err error) {
 	slog.Error(msg, "err", err)
-	flushLogs()
+	flushLogs(logFlushTime)
 	exit(1)
 }
 
