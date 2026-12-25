@@ -37,7 +37,10 @@ var (
 	ErrPasskeyDuplicate    = errors.New("passkey already registered")
 	ErrPasskeyNotFound     = db.NotFound("passkey not found")
 	ErrPasskeyCloned       = errors.New("passkey refused: possible cloned authenticator")
-	ErrPasskeyLoginLimited = errors.New("too many passkey attempts")
+	// ErrPasskeyNeedsPassword refuses a passkey on its own that a password change
+	// or reset kept (see revokeSignIns).
+	ErrPasskeyNeedsPassword = errors.New("passkey needs the new password first")
+	ErrPasskeyLoginLimited  = errors.New("too many passkey attempts")
 )
 
 type passkeyCeremonies struct {
@@ -576,7 +579,8 @@ func (s *Store) DeletePasskey(ctx context.Context, userID, passkeyID, keepSessio
 // A user-verified passkey is itself the second factor, so nothing is missing
 // while passkeys count as one, and then it trusts the browser when meta asks for
 // it. It returns ErrInvalidCredentials when passkeyID was deleted since
-// FinishPasskeyLogin, for example by a password reset.
+// FinishPasskeyLogin, for example by a password reset, and
+// ErrPasskeyNeedsPassword when one kept it and meta names no sign-in that waits.
 func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid.UUID, meta LoginMetadata) (LoginResult, error) {
 	meta = cleanLoginMetadata(meta)
 	u, err := scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, userID))
@@ -597,6 +601,17 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 		expiresAt, err := s.insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, "passkey", meta, step.state)
 		if err != nil {
 			return LoginResult{}, err
+		}
+		// The reset deleted every sign-in that waited, so one that exists by now
+		// began with the new password.
+		tag, err := tx.Exec(ctx, `UPDATE passkey_credentials SET needs_password = false
+			WHERE id = $1 AND (NOT needs_password OR EXISTS (SELECT 1 FROM admin_sessions
+				WHERE id = $2 AND user_id = $3 AND second_factor_state = 'pending_verification'))`, passkeyID, meta.WaitingSession, u.ID)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		if tag.RowsAffected() == 0 {
+			return LoginResult{}, ErrPasskeyNeedsPassword
 		}
 		res := step.result(plaintext, u, expiresAt)
 		if step.state != "verified" {

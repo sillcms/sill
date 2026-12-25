@@ -44,6 +44,11 @@ type rowQuerier interface {
 // way back in. It ends the trust of the user's browsers too. With the identity
 // gone no provider manages the user's email, so they may change it themselves.
 //
+// Passkeys stay when they are the second step that the next sign-in asks for.
+// Without them a reset link alone would open the account. Each then needs the new
+// password once (see CompletePasskeyLogin), because someone who knew the old one
+// may have added it.
+//
 // It locks the user's row first. Every path that issues one of these
 // credentials takes a share lock on that row (holdSignIns), so issuance and
 // revocation run one after the other: a revocation waits for an issuance in
@@ -56,12 +61,22 @@ func (s *Store) revokeSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID) 
 	if err := keepDays(ctx, tx, s.passkeyRP(), userID); err != nil {
 		return err
 	}
+	keep, err := s.passkeyIsAskedFor(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM passkey_credentials
+		WHERE user_id = $1 AND NOT ($2 AND rp_id = $3 AND NOT clone_warning)`, userID, keep, s.passkeyRP()); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE passkey_credentials SET needs_password = true WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
 	for _, table := range []string{
 		"oauth_authorization_codes",
 		"oauth_access_tokens",
 		"oauth_refresh_tokens",
 		"api_tokens",
-		"passkey_credentials",
 		"user_identities",
 		"password_reset_tokens",
 		"email_changes",
@@ -73,7 +88,7 @@ func (s *Store) revokeSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID) 
 	if err := endTrust(ctx, tx, userID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `UPDATE users SET email_managed_by = NULL WHERE id = $1 AND email_managed_by IS NOT NULL`, userID)
+	_, err = tx.Exec(ctx, `UPDATE users SET email_managed_by = NULL WHERE id = $1 AND email_managed_by IS NOT NULL`, userID)
 	return err
 }
 
