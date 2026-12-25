@@ -264,6 +264,8 @@ cmd_up() {
     cd "$stack"
     export APP_ENV=development DATABASE_URL="$database_url" LISTEN_ADDR="127.0.0.1:${api_url##*:}"
     export SITE_LISTEN_ADDR="127.0.0.1:${site_url##*:}" RENDER_ORIGIN_URL="$renderer_url" SITE_URL="$site_url"
+    # The front door proxies /api/public/ to this address.
+    export CMS_API_URL="$api_url"
     export ADMIN_URL="$admin_url" MEDIA_DRIVER=local MEDIA_DIR="$stack/media" BACKUP_DIR="$stack/backups"
     export EXPORT_DIR="$stack/exports" PUBLISHERS=cache PAGE_CACHE=memory DEPLOY_DEBOUNCE=1s LOG_FORMAT=text
     export TWO_FACTOR_ENABLED=true PASSKEYS_ENABLED=true WEBAUTHN_RP_ID=localhost WEBAUTHN_ORIGINS="$admin_url"

@@ -74,9 +74,8 @@ export function TwoFactorPolicyCard({ policy, unavailable }: { policy: TwoFactor
         }
         footer={
           <>
-            <Button disabled={!isDirty || save.isPending} onClick={() => reset()}>Discard</Button>
-            {/* Not natively disabled while it saves: that drops the keyboard focus. */}
-            <Button type="submit" variant="primary" disabled={!isDirty || unavailable} aria-disabled={save.isPending || undefined}>
+            <Button busy={save.isPending} disabled={!isDirty} onClick={() => reset()}>Discard</Button>
+            <Button type="submit" variant="primary" busy={save.isPending} disabled={!isDirty || unavailable}>
               {save.isPending ? 'Saving…' : 'Save'}
             </Button>
           </>

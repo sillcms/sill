@@ -262,7 +262,8 @@ function RedirectList({ search, onEdit }: { search: Search; onEdit: (t: FormTarg
       <PrevNext
         label={data ? rangeText(search.page, PAGE_SIZE, total) : `Page ${search.page}`}
         prevDisabled={search.page === 1}
-        nextDisabled={isPlaceholderData || !data || search.page * PAGE_SIZE >= total}
+        busy={isPlaceholderData}
+        nextDisabled={!data || search.page * PAGE_SIZE >= total}
         {...pager}
       />
 
@@ -283,7 +284,7 @@ function RedirectList({ search, onEdit }: { search: Search; onEdit: (t: FormTarg
             <DialogClose>
               <Button>Cancel</Button>
             </DialogClose>
-            <Button variant="danger" disabled={remove.isPending} onClick={() => deleting && remove.mutate(deleting)}>
+            <Button variant="danger" busy={remove.isPending} onClick={() => deleting && remove.mutate(deleting)}>
               Delete
             </Button>
           </>
@@ -330,7 +331,7 @@ function NotFoundList({ search, onCreate }: { search: Search; onCreate: (path: s
           </Checkbox>
         </div>
         <span className="pg-grow" />
-        <Button size="sm" disabled={markSeen.isPending} onClick={() => setConfirm('seen')}>
+        <Button size="sm" busy={markSeen.isPending} onClick={() => setConfirm('seen')}>
           Mark all as seen
         </Button>
       </Toolbar>
@@ -413,7 +414,8 @@ function NotFoundList({ search, onCreate }: { search: Search; onCreate: (path: s
       <PrevNext
         label={`Page ${search.page}`}
         prevDisabled={search.page === 1}
-        nextDisabled={isPlaceholderData || rows.length < PAGE_SIZE}
+        busy={isPlaceholderData}
+        nextDisabled={rows.length < PAGE_SIZE}
         {...pager}
       />
 
@@ -438,7 +440,7 @@ function NotFoundList({ search, onCreate }: { search: Search; onCreate: (path: s
             </DialogClose>
             <Button
               variant="primary"
-              disabled={ignore.isPending || markSeen.isPending}
+              busy={ignore.isPending || markSeen.isPending}
               onClick={() => confirm && (confirm === 'seen' ? markSeen.mutate() : ignore.mutate(confirm.ignore))}
             >
               {confirm === 'seen' ? 'Mark all as seen' : 'Ignore'}
@@ -510,7 +512,7 @@ function RedirectForm({ target, onDone }: { target: FormTarget; onDone: () => vo
         ) : (
           <>
             <Button onClick={requestClose}>Cancel</Button>
-            <Button type="submit" form={formId} variant="primary" disabled={save.isPending}>
+            <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
               {save.isPending ? 'Saving…' : 'Save'}
             </Button>
           </>

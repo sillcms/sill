@@ -161,7 +161,7 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
   return (
     <form id={formId} className="pg st-form" aria-label="Site settings" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
       <PageAction>
-        <Button type="submit" form={formId} variant="primary" className="st-save" aria-label="Save changes" disabled={save.isPending || !isDirty}>
+        <Button type="submit" form={formId} variant="primary" className="st-save" aria-label="Save changes" busy={save.isPending} disabled={!isDirty}>
           <Save size={16} aria-hidden /><span>{save.isPending ? 'Saving…' : 'Save changes'}</span>
         </Button>
       </PageAction>
@@ -173,7 +173,7 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
               values.
             </p>
             <div className="pg-row">
-              <Button size="sm" disabled={reloading} onClick={() => void reloadSettings()}>
+              <Button size="sm" busy={reloading} onClick={() => void reloadSettings()}>
                 {reloading ? 'Reloading…' : 'Reload settings'}
               </Button>
             </div>

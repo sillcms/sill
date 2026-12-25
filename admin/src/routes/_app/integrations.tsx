@@ -28,7 +28,7 @@ function IntegrationsPage() {
   const counts = directory.data?.counts;
   const count = (value: number | undefined) => value === undefined ? '' : ` (${value})`;
   return <Page label="Integrations" className="integration-page">
-    <PageHeader title="Integrations" sub="Connect analytics and see the connection status of the services your site uses." actions={<Button disabled={directory.isFetching} onClick={() => void directory.refetch()}><RefreshCw size={14} aria-hidden />Refresh directory</Button>} />
+    <PageHeader title="Integrations" sub="Connect analytics and see the connection status of the services your site uses." actions={<Button busy={directory.isFetching} onClick={() => void directory.refetch()}><RefreshCw size={14} aria-hidden />Refresh directory</Button>} />
     <AnalyticsCard profile={profile} />
     {directory.data && <WebhooksCard {...directory.data.webhooks} manage={can(profile, 'webhooks:manage')} />}
     {can(profile, 'settings:manage') && <EmailCard />}

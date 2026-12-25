@@ -17,6 +17,7 @@ describe('safeHref', () => {
   ])
     test(`keeps ${ok}`, () => expect(safeHref(ok)).toBe(ok));
 
+  test('takes the spaces out of a phone number, which the site refuses', () => expect(safeHref('tel:+1 555 0100')).toBe('tel:+15550100'));
   test('trims surrounding spaces', () => expect(safeHref('  /about/ ')).toBe('/about/'));
 
   for (const bad of [

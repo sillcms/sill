@@ -26,6 +26,7 @@ Sill has no tagged release yet, so these notes are for anyone who runs an earlie
 | have `PAGE_CACHE_TTL` in the API's environment, as every copy of the older `.env.example` does | Nothing, if you want to keep that one lifetime for every page. Remove the line to get the new [lifetime of each kind of page](../guides/caching-and-publishing.md#cache-lifetimes), such as one hour for entries. |
 | save the site settings with a script that sends back what it read | Remove `cache_lifetime_default_seconds` before you send them, as you do with the other read-only fields. `PUT /api/v1/admin/settings` answers `422` to it. |
 | have a CDN that Sill purges by tag, and no `PAGE_CACHE_TTL` | The CDN keeps entry pages for one hour instead of one minute. Purges remove what a publish changes, but not what a new theme or renderer changes: after you deploy one, use **Clear cached pages** in **Publishing**. |
+| have several hundred thousand links in your entries | Upgrade while nobody edits. While migration 154 goes through the links, a save on a server that still runs waits, and after 10 seconds it answers `500`. Nothing saved before is lost, and saving again works. |
 | run several API servers | Each opens up to 20 database connections. Set `pool_max_conns` in `DATABASE_URL` when that is more than the database allows. |
 
 ## Removed `/api/v1/public` and `PUBLIC_TOKEN`

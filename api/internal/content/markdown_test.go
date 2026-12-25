@@ -233,7 +233,7 @@ func FuzzReadMarkdown(f *testing.F) {
 		body.sizeImages(map[string]mdSize{"/media/a.png": {3, 4}})
 		for _, b := range body.blocks {
 			for _, s := range b.spans {
-				if s.href != "" && !markdownHref(s.href) {
+				if s.href != "" && !ValidLinkHref(s.href) {
 					t.Fatalf("kept link %q", s.href)
 				}
 			}

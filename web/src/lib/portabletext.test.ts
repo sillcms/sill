@@ -22,6 +22,16 @@ test("escapes HTML text and link hrefs", () => {
   expect(html).toBe('<p><a href="https://example.test/?a=1&amp;b=2">&lt;b&gt;&amp;&quot;&#39;</a></p>');
 });
 
+test("links to a phone number", () => {
+  const html = toHTML([
+    textBlock("call", {
+      children: [{ _type: "span", text: "call", marks: ["phone"] }],
+      markDefs: [{ _key: "phone", _type: "link", href: "tel:+15550100" }],
+    }),
+  ]);
+  expect(html).toBe('<p><a href="tel:+15550100">call</a></p>');
+});
+
 test("neutralises javascript links", () => {
   const html = toHTML([
     textBlock("click", {

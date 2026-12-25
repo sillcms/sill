@@ -110,13 +110,14 @@ test('the trash waits for the check, and stays possible when the check fails', a
   backend({ contact: [null] });
   await mount(dialog([contact]));
   expect(text()).toContain('Checking what links to it…');
-  expect(button('Move to trash').disabled).toBe(true);
+  expect(button('Move to trash').getAttribute('aria-disabled')).toBe('true');
   await unmount();
 
   backend({ contact: [500, answer([page('home', 'Home')])] });
   await mount(dialog([contact]));
   await until(() => text().includes('Could not check what links to it'), 'the failed check');
   expect(text()).not.toContain('No entry or menu links to it');
+  expect(button('Move to trash').hasAttribute('aria-disabled')).toBe(false);
   expect(button('Move to trash').disabled).toBe(false);
   await act(async () => button('Check again').click());
   await until(() => text().includes('1 entry links to it'), 'the second check');

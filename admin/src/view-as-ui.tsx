@@ -53,7 +53,7 @@ export function ViewAsDialog({ user, onDone }: { user: { id: string; name: strin
       footer={
         <>
           <Button onClick={onDone}>Cancel</Button>
-          <Button type="submit" form={formId} variant="primary" disabled={start.isPending}>
+          <Button type="submit" form={formId} variant="primary" busy={start.isPending}>
             {start.isPending ? 'Switching…' : `View as ${user.name}`}
           </Button>
         </>

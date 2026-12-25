@@ -256,7 +256,7 @@ function EnrollmentPanel({
           <Input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...register('code')} />
         </Field>
         <div className="pg-row">
-          <Button type="submit" variant="primary" disabled={verify.isPending}>
+          <Button type="submit" variant="primary" busy={verify.isPending}>
             Verify and turn on
           </Button>
           <Button onClick={onCancel}>Cancel</Button>
@@ -404,7 +404,7 @@ function ProofDialog<T>({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" form={formId} variant="primary" disabled={proofMutation.isPending}>
+          <Button type="submit" form={formId} variant="primary" busy={proofMutation.isPending}>
             Continue
           </Button>
         </>
@@ -637,7 +637,7 @@ function PasskeyNameDialog({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" form={formId} variant="primary" disabled={save.isPending}>
+          <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
             {submitLabel}
           </Button>
         </>

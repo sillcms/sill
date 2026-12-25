@@ -509,7 +509,7 @@ function Notifications() {
         <div className="shell-nt-h">
           <span>Notifications</span>
           {unread > 0 && (
-            <Button size="sm" variant="ghost" onClick={() => markRead.mutate()} disabled={markRead.isPending}>
+            <Button size="sm" variant="ghost" onClick={() => markRead.mutate()} busy={markRead.isPending}>
               Mark all read
             </Button>
           )}

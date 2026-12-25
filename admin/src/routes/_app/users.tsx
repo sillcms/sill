@@ -347,7 +347,7 @@ function UsersPage() {
                           <Menu
                             label={`Actions for ${user.name}`}
                             trigger={
-                              <IconButton label={`Actions for ${user.name}`} disabled={userAction.isPending || resetLink.isPending || publishOn.isPending}>
+                              <IconButton label={`Actions for ${user.name}`} busy={userAction.isPending || resetLink.isPending || publishOn.isPending}>
                                 <MoreHorizontal size={16} className="ui-icon" aria-hidden />
                               </IconButton>
                             }
@@ -400,7 +400,8 @@ function UsersPage() {
           <PrevNext
             label={`Page ${page}`}
             prevDisabled={page === 1}
-            nextDisabled={isPlaceholderData || !directory || page * USERS_PAGE_SIZE >= directory.total}
+            busy={isPlaceholderData}
+            nextDisabled={!directory || page * USERS_PAGE_SIZE >= directory.total}
             onPrev={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page - 1 }) })}
             onNext={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page + 1 }) })}
           />
@@ -452,7 +453,8 @@ function UsersPage() {
           <PrevNext
             label={`Page ${page}`}
             prevDisabled={page === 1}
-            nextDisabled={invites.isPlaceholderData || !invites.data || page * INVITES_PAGE_SIZE >= invites.data.total}
+            busy={invites.isPlaceholderData}
+            nextDisabled={!invites.data || page * INVITES_PAGE_SIZE >= invites.data.total}
             onPrev={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page - 1 }) })}
             onNext={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page + 1 }) })}
           />
@@ -477,7 +479,8 @@ function UsersPage() {
           <PrevNext
             label={`Page ${page}`}
             prevDisabled={page === 1}
-            nextDisabled={viewAsLog.isPlaceholderData || !viewAsLog.data || viewAsLog.data.length < IMPERSONATIONS_PAGE_SIZE}
+            busy={viewAsLog.isPlaceholderData}
+            nextDisabled={!viewAsLog.data || viewAsLog.data.length < IMPERSONATIONS_PAGE_SIZE}
             onPrev={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page - 1 }) })}
             onNext={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page + 1 }) })}
           />
@@ -507,7 +510,7 @@ function UsersPage() {
             </DialogClose>
             <Button
               variant="primary"
-              disabled={roleChange.isPending}
+              busy={roleChange.isPending}
               onClick={() => pending && roleChange.mutate({ id: pending.user.id, role: pending.role })}
             >
               Change role
@@ -546,8 +549,7 @@ function UsersPage() {
             <Button onClick={closeConfirm}>Cancel</Button>
             <Button
               variant={confirm?.kind === 'reactivate' ? 'primary' : 'danger'}
-              // Not natively disabled while it works: that drops the keyboard focus.
-              aria-disabled={userAction.isPending || undefined}
+              busy={userAction.isPending}
               type={needsPassword ? 'submit' : 'button'}
               form={needsPassword ? 'reset-two-factor' : undefined}
               onClick={needsPassword ? undefined : runConfirmedAction}

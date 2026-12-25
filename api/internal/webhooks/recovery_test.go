@@ -8,9 +8,11 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -102,28 +104,61 @@ func TestCleanUpLeavesADeliveryThatIsQueuedAgainMeanwhile(t *testing.T) {
 	}
 }
 
-func TestAnAttemptLeavesTheStatusToANewerJob(t *testing.T) {
-	for name, answer := range map[string]int{"failed": http.StatusInternalServerError, "delivered": http.StatusOK} {
-		t.Run(name, func(t *testing.T) {
+func TestOnlyAnArrivedAttemptOverridesANewerJob(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answer  int
+		dropped bool
+		want    string
+	}{
+		{"failed", http.StatusInternalServerError, false, StatusPending},
+		{"failed after a drop", http.StatusInternalServerError, true, StatusDropped},
+		{"arrived", http.StatusOK, false, StatusDelivered},
+		{"arrived after a drop", http.StatusOK, true, StatusDelivered},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			pool := testdb.Open(t)
 			store := testStore(t, pool, true)
+			var id uuid.UUID
 			var jobs []*river.Job[DeliverArgs]
+			var requests atomic.Int32
 			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if err := pgx.BeginFunc(context.Background(), pool, func(tx pgx.Tx) error {
-					return insertJobs(context.Background(), tx, insertOnlyClient(t, pool), []DeliverArgs{jobs[0].Args})
-				}); err != nil {
-					t.Error(err)
+				if requests.Add(1) == 1 {
+					if err := pgx.BeginFunc(context.Background(), pool, func(tx pgx.Tx) error {
+						return insertJobs(context.Background(), tx, insertOnlyClient(t, pool), []DeliverArgs{jobs[0].Args})
+					}); err != nil {
+						t.Error(err)
+					}
+					if tc.dropped {
+						dropEvents(t, store, id)
+					}
 				}
-				w.WriteHeader(answer)
+				w.WriteHeader(tc.answer)
 			}))
 			t.Cleanup(srv.Close)
-			createEndpoint(t, store, srv.URL, content.EventPublished)
+			id = createEndpoint(t, store, srv.URL, content.EventPublished).ID
 			event(t, pool, content.EventPublished, content.Entry{Slug: "hello", Lang: "en"})
 			jobs = takeJobs(t, pool)
 			jobs[0].Attempt = jobs[0].MaxAttempts
-			work(t, &Worker{pool: pool, http: srv.Client(), secrets: testSecrets(t)}, jobs)
-			if got := logged(t, store, Filter{})[0]; got.Status != StatusPending || got.Attempts != 1 {
-				t.Errorf("delivery = %s after %d attempts, want it pending after 1", got.Status, got.Attempts)
+			w := &Worker{pool: pool, http: srv.Client(), secrets: testSecrets(t)}
+			work(t, w, jobs)
+			if got := logged(t, store, Filter{})[0]; got.Status != tc.want || got.Attempts != 1 {
+				t.Errorf("delivery = %s after %d attempts, want it %s after 1", got.Status, got.Attempts, tc.want)
+			}
+			if tc.want != StatusDelivered {
+				return
+			}
+			newer := takeJobs(t, pool)
+			work(t, w, newer)
+			if requests.Load() != 1 {
+				t.Errorf("receiver got %d requests, want none from the newer job", requests.Load())
+			}
+			// The newer job may have been sending when the answer came.
+			if err := w.record(t.Context(), newer[0].ID, newer[0].Args, outcome{at: time.Now(), sendErr: errors.New("webhook returned 500"), last: true}); err != nil {
+				t.Fatal(err)
+			}
+			if got := logged(t, store, Filter{})[0]; got.Status != StatusDelivered {
+				t.Errorf("delivery = %s after the newer job failed, want it still delivered", got.Status)
 			}
 		})
 	}
@@ -148,7 +183,7 @@ func TestAnAttemptSeesAJobQueuedWhileItWaits(t *testing.T) {
 			return err
 		}
 		go func() {
-			recorded <- w.record(context.WithoutCancel(t.Context()), job.ID, job.Args, outcome{at: time.Now()})
+			recorded <- w.record(context.WithoutCancel(t.Context()), job.ID, job.Args, outcome{at: time.Now(), sendErr: errors.New("webhook returned 500"), last: true})
 		}()
 		return waitForALock(t.Context(), pool, recorded)
 	}); err != nil {

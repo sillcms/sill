@@ -57,8 +57,8 @@ export function SessionPolicyCard({ policy }: { policy: SessionPolicy }) {
       description="How long people stay signed in. Closing the browser does not sign out."
       footer={
         <>
-          <Button disabled={!dirty || save.isPending} onClick={() => { setForm(initial); setFormError(''); }}>Discard</Button>
-          <Button variant="primary" disabled={!dirty || save.isPending} onClick={submit}>
+          <Button busy={save.isPending} disabled={!dirty} onClick={() => { setForm(initial); setFormError(''); }}>Discard</Button>
+          <Button variant="primary" busy={save.isPending} disabled={!dirty} onClick={submit}>
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         </>

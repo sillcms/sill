@@ -471,8 +471,8 @@ here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
 The schemas are versioned on the server. When a block shape changes, the older version stays registered and a block
 that matches any version is accepted, so a body saved under an older shape can still be saved back.
 
-Public entry responses serve only link targets the site can follow: a site path, an absolute http(s) URL or a
-`mailto:` address. A `markDefs` entry with any other `href` (such as `javascript:` or `data:`) is left out, along with
+Public entry responses serve only link targets the site can follow: a site path, an absolute http(s) URL, or a
+`mailto:` or `tel:` address. A `markDefs` entry with any other `href` (such as `javascript:` or `data:`) is left out, along with
 its key in the spans' `marks`, so the text stays without the link; a `button` with such an `href` is left out.
 
 An invalid block is a `422` validation problem. Its `errors` entry has `field` `body`, `path` locating the value (for
@@ -680,6 +680,8 @@ when their role would also let them edit the entry already in that group.
 | `external` | Another site, or an address such as `mailto:`. It is listed and never fetched |
 
 A link by path, or by an address on the host of `SITE_URL`, leads to the entry at that path, in any spelling the site reads as the same address, such as `/blog/%68ello/` for `/blog/hello/`. When a redirect rule answers there, it leads to the entry at the redirect's target; a second redirect is not followed. An entry the caller may not open has `restricted: true` and no name, and its `path` only while visitors can open it: a published entry in a switched-off language reads `not_public`. For a caller who may open only their own entries, a deleted entry of someone else in a reference field has just the state and the date, and a link by path to one reads `no_entry`.
+
+A path on this site of more than 2,048 characters, not counting the query and fragment, is longer than the address of any entry. No entry or redirect is looked up for it: the link is listed without a target, as `no_entry`, and doesn't count in the references below.
 
 `GET /entries/link-target?href=<address>` answers for one address that need not be saved, such as one just typed in the editor. `data` has what `/links` says of a link in the body with that address, `state` included, without `field`, `block` and `text`. The same rules decide what the caller sees, and another site is never fetched.
 

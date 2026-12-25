@@ -1,12 +1,14 @@
 package content
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -95,6 +97,13 @@ type ReferencePage struct {
 	Complete          bool        `json:"complete"`
 }
 
+// maxLinkPath is how many characters the path of a link to this site can have,
+// without its query, for the lists to look up where it leads. Every entry has a
+// far shorter address.
+const maxLinkPath = 2048
+
+func overMaxLinkPath(path string) bool { return utf8.RuneCountInString(path) > maxLinkPath }
+
 // linkSite turns link keys, the entry_link_key values, into paths on this site.
 type linkSite struct{ prefix string }
 
@@ -141,7 +150,8 @@ func (l linkSite) hrefPath(href string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	path := linkPath("/" + strings.TrimPrefix(u.EscapedPath(), "/"))
+	// As it was written, so that it is as long as in a key.
+	path := "/" + strings.TrimPrefix(cmp.Or(u.RawPath, u.EscapedPath()), "/")
 	switch {
 	case u.Host != "":
 		return l.path("//" + strings.ToLower(u.Host) + path)
@@ -326,8 +336,9 @@ func (s *Store) EntryLinks(ctx context.Context, e Entry, r LinkReader, limit, of
 		return page, err
 	}
 	site := newLinkSite(r.SiteURL)
-	rows, err := s.pool.Query(ctx, `SELECT block, href, key, link_text FROM entry_links
-		WHERE entry_id = $1 AND in_draft = $2 ORDER BY position LIMIT $3 OFFSET $4`, e.ID, e.HasDraft, limit, offset)
+	// A longer key is cut one character past the limit, which shows it is over.
+	rows, err := s.pool.Query(ctx, `SELECT block, href, left(key, $5), link_text FROM entry_links
+		WHERE entry_id = $1 AND in_draft = $2 ORDER BY position LIMIT $3 OFFSET $4`, e.ID, e.HasDraft, limit, offset, len(site.prefix)+maxLinkPath+1)
 	if err != nil {
 		return page, err
 	}
@@ -401,7 +412,8 @@ func (s *Store) fieldLinks(e Entry) []EntryLink {
 }
 
 // resolveLinks fills in where links lead. paths holds the site path of each,
-// empty for a link to another site or to an entry by id.
+// empty for a link to another site or to an entry by id. One over maxLinkPath
+// leads to no entry.
 func (s *Store) resolveLinks(ctx context.Context, links []EntryLink, paths []string, site linkSite, r LinkReader) error {
 	langs, err := redirects.AllLanguages(ctx, s.pool)
 	if err != nil {
@@ -421,7 +433,7 @@ func (s *Store) resolveLinks(ctx context.Context, links []EntryLink, paths []str
 	if err != nil {
 		return err
 	}
-	byPath, err := s.targetsAt(s.reads(ctx), site, rules, slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return p == "" }), langs)
+	byPath, err := s.targetsAt(s.reads(ctx), site, rules, slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return p == "" || overMaxLinkPath(p) }), langs)
 	if err != nil {
 		return err
 	}
@@ -599,7 +611,10 @@ func (s *Store) keysTo(read linkRead, e Entry, site linkSite, urls fieldLookup) 
 	// The keys that can lead to e, by their path on this site. The query reads
 	// them in the order of the index on md5(key), so they arrive while it runs, and
 	// leaves out a key that follows itself. Two keys with one md5 can alternate, and
-	// then come more than once, which adds no reference.
+	// then come more than once, which adds no reference. It also leaves out a path
+	// over maxLinkPath, with "<>" because PostgreSQL expects that to keep nearly
+	// every row. It expects "<=" to drop most, and then sorts instead of using the
+	// index.
 	candidates := map[string][]string{}
 	var key string
 	collect := func() error {
@@ -627,7 +642,9 @@ func (s *Store) keysTo(read linkRead, e Entry, site linkSite, urls fieldLookup) 
 			SELECT key FROM entry_links
 			UNION ALL SELECT key FROM (`+urlFieldsSQL+`) addresses
 			UNION ALL SELECT entry_link_key(url) FROM menu_items WHERE kind = 'url'
-		) k WHERE left(key, 2) <> '//' OR starts_with(key, $4)) ordered WHERE key IS DISTINCT FROM previous`, urls.types, urls.keys, urls.current, site.prefix); err != nil {
+		) k WHERE (left(key, 2) <> '//' OR starts_with(key, $4))
+			AND least(length(key) - CASE WHEN left(key, 2) = '//' THEN length($4) ELSE 0 END, $5) <> $5
+		) ordered WHERE key IS DISTINCT FROM previous`, urls.types, urls.keys, urls.current, site.prefix, maxLinkPath+1); err != nil {
 		return nil, err
 	}
 	targets, err := s.targetsAt(read, site, rules, slices.Collect(maps.Keys(candidates)), langs)

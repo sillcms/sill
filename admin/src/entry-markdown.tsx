@@ -47,7 +47,7 @@ export function ImportMarkdown({ editing }: { editing: boolean }) {
   });
   return (
     <>
-      <Button size="sm" disabled={load.isPending} onClick={() => input.current?.click()}>
+      <Button size="sm" busy={load.isPending} onClick={() => input.current?.click()}>
         <Upload size={14} className="ui-icon" aria-hidden />
         {load.isPending ? 'Importing…' : 'Import Markdown'}
       </Button>
