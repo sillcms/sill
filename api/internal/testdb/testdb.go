@@ -20,8 +20,8 @@ import (
 // fails so a missing database cannot silently skip every permission test.
 func Open(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
 		if missingURLFails(os.Getenv("CI")) {
 			t.Fatal("TEST_DATABASE_URL is not set but CI is set: database tests must not skip in CI; set TEST_DATABASE_URL")
 		}
@@ -30,7 +30,8 @@ func Open(t *testing.T) *pgxpool.Pool {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	pool, err := db.Open(ctx, url)
+	// No test survives a crash of PostgreSQL, so none has to wait for the disk.
+	pool, err := db.Open(ctx, withParam(t, databaseURL, "synchronous_commit", "off"))
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
 	}
@@ -47,19 +48,24 @@ func Open(t *testing.T) *pgxpool.Pool {
 // it does not migrate or reset the database again.
 func OpenWithParam(t *testing.T, pool *pgxpool.Pool, name, value string) *pgxpool.Pool {
 	t.Helper()
-	u, err := url.Parse(pool.Config().ConnString())
+	changed, err := db.Open(t.Context(), withParam(t, pool.Config().ConnString(), name, value))
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	t.Cleanup(changed.Close)
+	return changed
+}
+
+func withParam(t *testing.T, databaseURL, name, value string) string {
+	t.Helper()
+	u, err := url.Parse(databaseURL)
 	if err != nil {
 		t.Fatal("parse test database URL")
 	}
 	q := u.Query()
 	q.Set(name, value)
 	u.RawQuery = q.Encode()
-	changed, err := db.Open(t.Context(), u.String())
-	if err != nil {
-		t.Fatalf("open test database: %v", err)
-	}
-	t.Cleanup(changed.Close)
-	return changed
+	return u.String()
 }
 
 // missingURLFails reports whether a missing TEST_DATABASE_URL is an error for
@@ -68,6 +74,50 @@ func missingURLFails(ci string) bool {
 	return ci != ""
 }
 
+// emptyTables leaves the listed tables, and every table that refers to them, as
+// TRUNCATE ... RESTART IDENTITY CASCADE does. It deletes the few rows of a test
+// instead, because a TRUNCATE writes new files for each table and index, empty
+// ones too, and that took half the time of a test. As a replica the session
+// runs no triggers or foreign key checks, so the order of the tables is free;
+// that setting needs a superuser, which the test databases' user is.
+const emptyTables = `DO $$
+DECLARE
+	t record;
+	used boolean;
+BEGIN
+	SET LOCAL session_replication_role = replica;
+	FOR t IN
+		WITH RECURSIVE reached(id) AS (
+			SELECT unnest(ARRAY[
+				'release_entries', 'releases', 'entry_revisions', 'entries', 'preview_links', 'terms',
+				'entry_terms', 'deploys', 'deploy_hook_settings', 'river_job', 'users', 'redirects',
+				'redirect_hit_days', 'signed_bots', 'signed_bot_flushes', 'not_found_log',
+				'not_found_events', 'pending_publish_tags', 'pending_publish_changes', 'purge_generations',
+				'published_content_model', 'media', 'media_folders', 'menus', 'menu_items',
+				'site_settings', 'webhook_endpoints', 'webhook_deliveries', 'idempotency_keys',
+				'session_policy', 'password_policy', 'two_factor_policy', 'user_preferences',
+				'email_changes', 'integrations', 'analytics_daily', 'analytics_top_pages',
+				'analytics_sync', 'backups', 'restore_drills', 'oidc_policy', 'oidc_sign_in_states',
+				'cache_clear_state', 'cache_hit_hours', 'trash_restore_marker', 'deleted_entries',
+				'entry_link_index', 'media_field_keys', 'wordpress_import_runs',
+				'wordpress_import_checkpoints', 'wordpress_import_map'
+			]::regclass[])::oid
+			UNION
+			SELECT c.conrelid FROM pg_constraint c JOIN reached r ON c.confrelid = r.id WHERE c.contype = 'f'
+		)
+		SELECT id::regclass AS name FROM reached
+	LOOP
+		EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s)', t.name) INTO used;
+		IF used THEN
+			EXECUTE format('DELETE FROM %s', t.name);
+		END IF;
+	END LOOP;
+	PERFORM setval(s.seqrelid, s.seqstart, false)
+		FROM pg_sequence s JOIN pg_depend d ON d.objid = s.seqrelid
+		WHERE d.classid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')
+		AND d.refobjid <> 'goose_db_version'::regclass;
+END $$`
+
 // Reset removes rows written by a test and returns singleton rows to their
 // initial values. river_job is included so queued deploys cannot leak from one
 // test into another.
@@ -75,8 +125,8 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if _, err := pool.Exec(ctx, `TRUNCATE release_entries, releases, entry_revisions, entries, preview_links, terms, entry_terms, deploys, deploy_hook_settings, river_job, users, redirects, redirect_hit_days, signed_bots, signed_bot_flushes, not_found_log, not_found_events, pending_publish_tags, pending_publish_changes, purge_generations, published_content_model, media, media_folders, menus, menu_items, site_settings, webhook_endpoints, webhook_deliveries, idempotency_keys, session_policy, password_policy, two_factor_policy, user_preferences, email_changes, integrations, analytics_daily, analytics_top_pages, analytics_sync, backups, restore_drills, oidc_policy, oidc_sign_in_states, cache_clear_state, cache_hit_hours, trash_restore_marker, deleted_entries, entry_link_index, media_field_keys, wordpress_import_runs, wordpress_import_checkpoints, wordpress_import_map RESTART IDENTITY CASCADE`); err != nil {
-		t.Fatalf("truncate test tables: %v", err)
+	if _, err := pool.Exec(ctx, emptyTables); err != nil {
+		t.Fatalf("empty test tables: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO session_policy (id) VALUES (true)`); err != nil {
 		t.Fatalf("reset session_policy: %v", err)
