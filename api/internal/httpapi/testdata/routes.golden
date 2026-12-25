@@ -109,6 +109,8 @@ GET /api/v1/admin/entries/links 2
 GET /api/v1/admin/entries/:id 2
 GET /api/v1/admin/entries/:id/translations 2
 GET /api/v1/admin/entries/:id/releases 2
+GET /api/v1/admin/entries/:id/links 2
+GET /api/v1/admin/entries/:id/references 2
 GET /api/v1/admin/entries/:id/export 3
 GET /api/v1/admin/releases 2
 GET /api/v1/admin/releases/:id 2

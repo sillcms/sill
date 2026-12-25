@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/model"
 )
 
 // TestResult is what a visitor to Path gets from the redirect table.
@@ -217,7 +218,11 @@ func entryAtPath(ctx context.Context, q pgx.Tx, path string) (*TargetEntry, erro
 // no declared type's entry can have. A path without its trailing
 // slash still names the entry, because the site adds the slash with a redirect.
 func EntryRefAtPath(path string, langs []Language) (EntryRef, bool) {
-	m := declaredPathModel()
+	return EntryRefAtPathForModel(path, langs, declaredPathModel())
+}
+
+// EntryRefAtPathForModel is EntryRefAtPath for a model a test or store was given.
+func EntryRefAtPathForModel(path string, langs []Language, m *model.Model) (EntryRef, bool) {
 	if !strings.HasSuffix(path, "/") {
 		path += "/"
 	}

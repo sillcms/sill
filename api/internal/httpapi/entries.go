@@ -87,6 +87,10 @@ func assignableEntryID(c fiber.Ctx, d Deps) (uuid.UUID, error) {
 // bytes for a request line and headers.
 const maxLinkIDs = 50
 
+func linkReader(u *auth.User, d Deps) content.LinkReader {
+	return content.LinkReader{AuthorID: ownEntriesOnly(u), Menus: u.Has(auth.CapMenusManage), SiteURL: d.SiteURL}
+}
+
 func registerEntryRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/entries", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)
@@ -275,6 +279,52 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, list)
+	})
+	adm.Get("/entries/:id/links", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		e, err := d.Store.GetForEdit(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		if !auth.CanAccessEntry(u, e.AuthorID) {
+			return fiber.NewError(fiber.StatusForbidden, "forbidden")
+		}
+		page, err := d.Store.EntryLinks(c.Context(), e, linkReader(u, d), limit, offset)
+		if err != nil {
+			return err
+		}
+		return c.JSON(page)
+	})
+	adm.Get("/entries/:id/references", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		e, err := d.Store.Get(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		if !auth.CanAccessEntry(u, e.AuthorID) {
+			return fiber.NewError(fiber.StatusForbidden, "forbidden")
+		}
+		page, err := d.Store.EntryReferences(c.Context(), e, linkReader(u, d), limit, offset)
+		if err != nil {
+			return err
+		}
+		return c.JSON(page)
 	})
 	// Creates, copies, imports, saves and autosaves share one count per user,
 	// with the MCP tools that write.

@@ -446,6 +446,19 @@ func (f FieldDef) IDs(v Values) []uuid.UUID {
 	return out
 }
 
+// URL returns the address v holds for f, a URL field, or "".
+func (f FieldDef) URL(v Values) string {
+	raw, ok := f.stored(v)
+	if !ok {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
 // blank reports an empty value: text of nothing but spaces, or an empty list.
 func blank(value any) bool {
 	switch v := value.(type) {

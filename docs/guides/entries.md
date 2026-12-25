@@ -1,6 +1,6 @@
 # Entries list
 
-The entries list shows posts and pages in the admin. This page covers choosing its columns, saving a set of filters as a named view that you can reopen, share or open by default, and moving entries as Markdown files.
+The entries list shows posts and pages in the admin. This page covers choosing its columns, saving a set of filters as a named view that you can reopen, share or open by default, seeing what links to an entry, and moving entries as Markdown files.
 
 ## Choose columns
 
@@ -50,6 +50,14 @@ Administrators can choose **Share with everyone** when they save a view. Everyon
 | Save, overwrite, rename and delete shared views | No | Yes |
 
 The admin never lists another user's personal views, not even for administrators. An administrator who [views the admin as that user](admin.md#view-the-admin-as-another-user) does see them. A user can have at most 50 personal views, and the site at most 100 shared views.
+
+## See what links to an entry
+
+In the editor, **Referenced by** under the entry's details counts the entries and menus that link to the entry. Open it to see them by name. It counts links in text, buttons, page sections, and reference and URL fields. A link by path or by the site's full address counts, and so does one that a single redirect sends to the entry. A link that is only in an entry's unpublished changes says so. Links from entries in the trash don't count.
+
+**Move to trash** in the editor, in a row's actions menu and in the bulk bar asks first, and names what links to the entries you are about to remove. You can restore an entry for 30 days.
+
+You see the names of entries and menus you may open, and only the number of the others. After the upgrade that adds this, Sill goes through the entries saved before it in the background. Until that is done, both places say that more may link here.
 
 ## Move entries as Markdown files
 
