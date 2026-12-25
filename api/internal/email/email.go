@@ -25,12 +25,18 @@ import (
 
 // Message is one plain-text email to one recipient. An empty From leaves the
 // sender to the driver; an empty ReplyTo sends no such header.
+//
+// Key names the mail in mailtexts, and Values are what its placeholders stand
+// for. With them the email settings put an administrator's own text in the place
+// of Subject and Text, which hold the built-in one. The drivers read neither.
 type Message struct {
 	To      string
 	From    string
 	ReplyTo string
 	Subject string
 	Text    string
+	Key     string
+	Values  map[string]string
 }
 
 // SendTimeout bounds a whole SMTP conversation when the caller's context
@@ -211,7 +217,10 @@ func Format(from string, m Message, now time.Time) ([]byte, error) {
 	if m.ReplyTo != "" {
 		fmt.Fprintf(&b, "Reply-To: %s\r\n", m.ReplyTo)
 	}
-	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", m.Subject))
+	// Encode puts a long subject on one line, which can pass the 998 bytes that
+	// SMTP allows. A header may go on after a line break and a space.
+	subject := strings.ReplaceAll(mime.QEncoding.Encode("utf-8", m.Subject), "?= =?", "?=\r\n =?")
+	fmt.Fprintf(&b, "Subject: %s\r\n", subject)
 	fmt.Fprintf(&b, "Date: %s\r\n", now.Format(time.RFC1123Z))
 	fmt.Fprintf(&b, "Message-ID: <%s@%s>\r\n", hex.EncodeToString(id), domain)
 	b.WriteString("MIME-Version: 1.0\r\n")

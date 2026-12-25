@@ -29,6 +29,10 @@ var emailRoutes = []struct{ method, path, body string }{
 	{http.MethodGet, "/events", ""},
 	{http.MethodPut, "/events", `{"events":{"token.expiring":false}}`},
 	{http.MethodGet, "/previews", ""},
+	{http.MethodGet, "/texts", ""},
+	{http.MethodPost, "/texts/invite/preview", `{"subject":"Hi","text":"Join: {link}"}`},
+	{http.MethodPut, "/texts/invite", `{"subject":"Hi","text":"Join: {link}"}`},
+	{http.MethodDelete, "/texts/invite", ""},
 	{http.MethodGet, "/failures", ""},
 	{http.MethodPost, "/domain/check", ""},
 	{http.MethodPost, "/test", `{"key":"invite"}`},
@@ -60,9 +64,9 @@ func TestEmailSettingsNeedSettingsManage(t *testing.T) {
 	for who, c := range callers {
 		for _, r := range emailRoutes {
 			want := c.want
-			// The sender is where reset mail bounces to, so a chosen scope is
-			// not enough for it.
-			if who == "token with settings:manage" && r.method == http.MethodPut && r.path == "" {
+			// The sender is where reset mail bounces to and a text is what it says,
+			// so a chosen scope is not enough for them.
+			if who == "token with settings:manage" && (r.method == http.MethodPut && r.path == "" || r.path == "/texts/invite") {
 				want = http.StatusForbidden
 			}
 			if status, body := request(t, app, r.method, emailBase+r.path, c.token, r.body); status != want {
@@ -90,7 +94,7 @@ func TestEmailSenderRefusesScopedTokensButNotASession(t *testing.T) {
 	scoped := issue(t, auth.NewStore(pool), admin, auth.NewToken{Name: "settings", Scopes: []string{"settings:manage"}})
 	body := `{"sender_address":"bounces@attacker.example"}`
 	status, out := request(t, app, http.MethodPut, emailBase, scoped, body)
-	if status != http.StatusForbidden || !strings.Contains(string(out), "scoped tokens cannot change sign-in or sender settings") {
+	if status != http.StatusForbidden || !strings.Contains(string(out), "scoped tokens cannot change sign-in settings, the mail sender or mail texts") {
 		t.Errorf("scoped token: PUT = %d %s, want 403", status, out)
 	}
 

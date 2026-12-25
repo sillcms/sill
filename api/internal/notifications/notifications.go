@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -27,6 +28,7 @@ import (
 	"gocms/api/internal/adminevents"
 	"gocms/api/internal/db"
 	"gocms/api/internal/email"
+	"gocms/api/internal/mailtexts"
 )
 
 // EventTokenExpiring tells a user that one of their API tokens expires
@@ -93,6 +95,21 @@ type New struct {
 	// ignorePreferences sends the email even when the user has turned email off,
 	// and during their quiet hours.
 	ignorePreferences bool
+	// mailKey and values are those of the email in mailtexts, but for its link.
+	mailKey string
+	values  mailtexts.Values
+}
+
+// fromMail words the notification of event as its email, without the link: the
+// admin shows link on its own.
+func fromMail(m *mailtexts.Mail, event, link string, values mailtexts.Values) New {
+	title, text := m.BuiltIn(values)
+	return New{Event: event, Title: title, Body: strings.TrimSpace(text), Link: link, mailKey: m.Key, values: values}
+}
+
+// InviteRenewal tells an inviter that invitee asked for a new invite.
+func InviteRenewal(invitee string) New {
+	return fromMail(mailtexts.InviteRenewal, EventInviteRenewal, "/users?tab=invites", mailtexts.Values{"invitee": invitee})
 }
 
 type jobInserter interface {
@@ -170,7 +187,10 @@ func (n New) message(adminURL string) email.Message {
 	if n.Link != "" {
 		text += "\n\n" + adminURL + n.Link
 	}
-	return email.Message{Subject: n.Title, Text: text}
+	values := mailtexts.Values{}
+	maps.Copy(values, n.values)
+	values["link"] = adminURL + n.Link
+	return email.Message{Subject: n.Title, Text: text, Key: n.mailKey, Values: values}
 }
 
 // queueEmail queues the email for notification id when the site sends mail for
@@ -182,8 +202,8 @@ func (s *Store) queueEmail(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID,
 		return err
 	}
 	tag, err := tx.Exec(ctx, `
-		INSERT INTO email_outbox (id, user_id, notification_id, to_address, subject, body)
-		SELECT $1, u.id, $2, u.email, $3, $4
+		INSERT INTO email_outbox (id, user_id, notification_id, to_address, subject, body, mail_key, mail_values)
+		SELECT $1, u.id, $2, u.email, $3, $4, $8, $9
 		FROM users u
 		LEFT JOIN notification_preferences p ON p.user_id = u.id
 		WHERE u.id = $5 AND u.deactivated_at IS NULL
@@ -191,7 +211,7 @@ func (s *Store) queueEmail(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID,
 				AND COALESCE((p.email_events ->> $6)::boolean, true)
 				AND NOT EXISTS (SELECT 1 FROM email_settings WHERE $6 = ANY(events_off)))
 		ON CONFLICT (notification_id) DO NOTHING`,
-		outboxID, id, m.Subject, m.Text, userID, n.Event, n.ignorePreferences)
+		outboxID, id, m.Subject, m.Text, userID, n.Event, n.ignorePreferences, m.Key, m.Values)
 	if err != nil {
 		return fmt.Errorf("queue notification email: %w", err)
 	}

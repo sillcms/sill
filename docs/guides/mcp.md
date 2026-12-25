@@ -45,7 +45,7 @@ Every tool applies the same capability check and entry ownership rule as its adm
 
 | Tool | Capability | Effect |
 | --- | --- | --- |
-| `list_entries` | `entries:read` | Lists entries; optional `type`, `lang`, `status` and `limit` filters |
+| `list_entries` | `entries:read` | Lists entries; optional `type`, `lang`, `status`, `limit` and `offset` filters. Entry bodies and custom fields are included up to 1 MiB in list order. The first entry whose text does not fit, and every entry after it, has no `body` or `fields` and has `body_omitted` true; `get_entry` reads it whole |
 | `search_entries` | `entries:read` | Full-text search over titles and bodies, best match first, in any status but trash. `query` is required; optional `lang`, `mode` (only `keyword` for now) and `limit` (default 20, max 100). Each result has `id`, `title`, `lang`, `status`, a short `snippet` and `rank` |
 | `get_entry` | `entries:read` | Reads one entry |
 | `list_terms` | `terms:manage` | Lists the terms of the site's taxonomies: categories, tags and any other the site declares. Optional `taxonomy`, `lang`, `limit` and `offset` |
@@ -66,7 +66,7 @@ Every tool applies the same capability check and entry ownership rule as its adm
 | `delete_entry` | `entries:delete_own` | Deletes an entry and its public pages |
 | `delete_redirect` | `redirects:manage` | Deletes a redirect rule |
 
-Read-only tools carry the MCP `ReadOnlyHint` annotation. `delete_entry` and `delete_redirect` carry `DestructiveHint`. Tool errors use the same safe messages as the admin API; internal errors are logged on the server and returned only as `internal error`.
+Read-only tools carry the MCP `ReadOnlyHint` annotation. `delete_entry` and `delete_redirect` carry `DestructiveHint`. Tool errors use the same safe messages as the admin API; internal errors are logged on the server and returned only as `internal error`. The tool and prompt lists do not change while the server runs, so it offers no list-change subscriptions and refuses `subscriptions/listen`.
 
 ## Ready-made tasks
 
@@ -110,7 +110,7 @@ Each text is a Markdown file in `api/internal/mcpserver/prompts/`, named after i
 
 ## Structured output
 
-Every tool declares an `outputSchema` in `tools/list` and returns its result as `structuredContent`. The result is always an object with one `data` field: the entry, menu, redirect or list the tool read or changed, or `{"deleted": true}` from a delete. Ids are UUID strings; entries carry `id`, `slug`, `status`, `version` and `translation_group`. A list with no results is `null`. The same JSON is also sent as a text block, so clients that predate structured output read the same shape.
+Every tool declares an `outputSchema` in `tools/list` and returns its result as `structuredContent`. The result is always an object with one `data` field: the entry, menu, redirect or list the tool read or changed, or `{"deleted": true}` from a delete. Ids are UUID strings; entries carry `id`, `slug`, `status`, `version` and `translation_group`. In `list_entries` an entry with `body_omitted` true has no `body` or `fields`; read it with `get_entry`. A list with no results is `null`. The same JSON is also sent as a text block, so clients that predate structured output read the same shape.
 
 The schemas are what a code-mode client turns into typed function declarations, so an agent can write one script that chains calls instead of calling tools one turn at a time. This script, using the [TypeScript MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk), removes a `Draft: ` prefix from English post titles. It reads each entry's `version` and passes it back as `expected_version`, so an entry someone else edited in the meantime is refused instead of overwritten:
 

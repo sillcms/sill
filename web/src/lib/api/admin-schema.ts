@@ -2399,11 +2399,75 @@ export interface paths {
         };
         /**
          * Mail previews
-         * @description Each mail with made-up data, written by the code that sends it. Every mail is plain text and in English, the language of the admin. Needs settings:manage (administrators).
+         * @description Each mail with made-up data and the text it is sent with now, edited or built-in, written by the code that sends it. Every mail is plain text, and the built-in texts are in English, the language of the admin. Needs settings:manage (administrators).
          */
         get: operations["listEmailPreviews"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mail texts
+         * @description The subject and text of every mail as they are stored, with the placeholders that the mail has. A mail without an edited text has the built-in one. Needs settings:manage (administrators).
+         */
+        get: operations["listEmailTexts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/texts/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit a mail's text
+         * @description Replaces the subject and text of one mail. Mail that is queued already goes out with the new text too. An unknown placeholder, a missing required one, a brace outside a placeholder, a link or a placeholder with links in it without a space or line break on both sides, a subject of several lines and a subject or text that is too long answer 422. Send the updated_at from the last read to refuse the save with 409 when the text was saved or restored since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         */
+        put: operations["putEmailText"];
+        post?: never;
+        /**
+         * Restore a mail's built-in text
+         * @description Removes the edited text of one mail and answers with the built-in one, which the mail has again. Restoring a mail that was never edited changes nothing. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         */
+        delete: operations["restoreEmailText"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/texts/{key}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview an unsaved mail text
+         * @description Fills in a subject and text with made-up values, as the mail would be sent, and saves nothing. It refuses the same texts as the save. Needs settings:manage (administrators).
+         */
+        post: operations["previewEmailText"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5148,10 +5212,51 @@ export interface components {
         EmailPreview: {
             key: string;
             name: string;
-            /** @description Language code of the mail */
+            /** @description Language code of the built-in text; empty for an edited text, which can be in any language */
             lang: string;
             subject: string;
             text: string;
+        };
+        EmailText: {
+            key: string;
+            name: string;
+            description: string;
+            /** @description With placeholders, such as {link} */
+            subject: string;
+            /** @description With placeholders, such as {link} */
+            text: string;
+            /** @description Whether an administrator edited it; false for the built-in text */
+            edited: boolean;
+            /** @description Why the edited text can't be sent, after an update of Sill that changed the placeholders. The mail then goes out with the built-in text. Null when there is no problem */
+            problem: string | null;
+            placeholders: components["schemas"]["EmailPlaceholder"][];
+            /**
+             * Format: date-time
+             * @description When the text was last edited; 1970-01-01T00:00:00Z for the built-in one
+             */
+            updated_at: string;
+        };
+        EmailPlaceholder: {
+            /** @description Name without the braces */
+            name: string;
+            description: string;
+            /** @description The made-up value in previews and tests */
+            sample: string;
+            /** @description Whether the text must have it */
+            required: boolean;
+            /** @description Whether the subject can't have it */
+            text_only: boolean;
+        };
+        EmailTextInput: {
+            /** @description One line with the placeholders of the mail */
+            subject: string;
+            /** @description Plain text with the placeholders of the mail */
+            text: string;
+            /**
+             * Format: date-time
+             * @description updated_at from the text this save was made against; the save fails with 409 if the text was saved or restored since. Missing or null skips the check. A preview ignores it
+             */
+            updated_at?: string | null;
         };
         EmailTestInput: {
             /** @description Key of the preview to send */
@@ -13179,6 +13284,136 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEmailTexts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailText"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putEmailText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key of the mail, such as password_reset */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailTextInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailText"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    restoreEmailText: {
+        parameters: {
+            query?: {
+                /** @description updated_at from the last read; the restore fails with 409 if the text was saved or restored since. Without it, that is not checked */
+                updated_at?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Key of the mail, such as password_reset */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailText"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    previewEmailText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key of the mail, such as password_reset */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailTextInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailPreview"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { errorText, type Profile } from './api';
-import { EMAIL_FAILURES_SHOWN, emailFailuresQuery, emailKeys, type EmailMail, emailMailsQuery, emailPreviewsQuery, type EmailSettings, saveEmailEvents, senderLine, sendTestEmail } from './email';
+import { EMAIL_FAILURES_SHOWN, emailFailuresQuery, emailKeys, type EmailMail, emailMailsQuery, emailPreviewsQuery, type EmailSettings, type EmailText, emailTextsQuery, saveEmailEvents, senderLine, sendTestEmail } from './email';
 import { formatDateTime } from './format';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -13,6 +14,7 @@ import { Table } from './ui/Table';
 export function MailsPanel({ settings, profile }: { settings: EmailSettings; profile: Profile }) {
   const client = useQueryClient();
   const mails = useQuery(emailMailsQuery);
+  const texts = useQuery(emailTextsQuery);
   const [preview, setPreview] = useState<EmailMail | null>(null);
   const setMails = (change: (list: EmailMail[]) => EmailMail[]) => client.setQueryData(emailMailsQuery.queryKey, (list) => list && change(list));
   const saving = ['email-events'];
@@ -35,10 +37,14 @@ export function MailsPanel({ settings, profile }: { settings: EmailSettings; pro
     <ul className="email-mails">
       {mails.data.filter((m) => m.always === always).map((m) => (
         <li key={m.key}>
-          <div className="email-mail-text"><h3>{m.name}</h3><p>{m.description}</p></div>
+          <div className="email-mail-text">
+            <div className="email-record-h"><h3>{m.name}</h3><TextState text={texts.data?.find((t) => t.key === m.key)} /></div>
+            <p>{m.description}</p>
+          </div>
           <div className="email-mail-actions">
             {!always && <Switch checked={m.enabled} onCheckedChange={(on) => toggle.mutate({ key: m.key, on })}><span className="ui-sr">Send mail: {m.name}</span></Switch>}
             <Button size="sm" aria-label={`Preview ${m.name}`} onClick={() => setPreview(m)}>Preview</Button>
+            <Link className="ui-btn ui-btn-sm" to="/integrations/email" search={{ view: 'mails', mail: m.key }} aria-label={`Edit the text of ${m.name}`}>Edit text</Link>
           </div>
         </li>
       ))}
@@ -51,6 +57,11 @@ export function MailsPanel({ settings, profile }: { settings: EmailSettings; pro
       {preview && <PreviewDialog key={preview.key} mail={preview} settings={settings} to={profile.email} onClose={() => setPreview(null)} />}
     </div>
   );
+}
+
+export function TextState({ text }: { text: EmailText | undefined }) {
+  if (!text?.edited) return null;
+  return text.problem ? <Badge tone="warn">Edited, not used</Badge> : <Badge tone="info">Edited</Badge>;
 }
 
 const languageName = (code: string) => new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
@@ -82,13 +93,13 @@ function PreviewDialog({ mail, settings, to, onClose }: { mail: EmailMail; setti
     >
       <div className="email-preview">
         {previews.isPending ? <p role="status">Loading the preview…</p> : previews.isError ? <LoadError what="the preview" onRetry={() => void previews.refetch()} /> : shown.map((p) => (
-          <article key={p.lang} aria-label={`${mail.name}, ${languageName(p.lang)}`}>
+          <article key={p.lang} aria-label={p.lang ? `${mail.name}, ${languageName(p.lang)}` : mail.name}>
             <dl className="pg-dl">
               <div className="pg-dl-row"><dt>From</dt><dd><bdi>{senderLine(settings) || 'No sender yet'}</bdi></dd></div>
-              <div className="pg-dl-row"><dt>Subject</dt><dd lang={p.lang}>{p.subject}</dd></div>
-              <div className="pg-dl-row"><dt>Language</dt><dd>{languageName(p.lang)}</dd></div>
+              <div className="pg-dl-row"><dt>Subject</dt><dd dir="auto" lang={p.lang || undefined}>{p.subject}</dd></div>
+              {p.lang && <div className="pg-dl-row"><dt>Language</dt><dd>{languageName(p.lang)}</dd></div>}
             </dl>
-            <pre lang={p.lang} dir="auto" tabIndex={0} aria-label="Text of the mail">{p.text}</pre>
+            <pre lang={p.lang || undefined} dir="auto" tabIndex={0} aria-label="Text of the mail">{p.text}</pre>
           </article>
         ))}
         <div role="status" className="pg-note">

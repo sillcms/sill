@@ -104,13 +104,13 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 	additive := &mcp.ToolAnnotations{DestructiveHint: boolPtr(false)}
 	destructive := &mcp.ToolAnnotations{DestructiveHint: boolPtr(true)}
 
-	addTool(server, d.Writes, &tools, "list_entries", "List entries visible to the caller. Does not change the public site.", listEntriesSchema, readOnly,
+	addTool(server, d.Writes, &tools, "list_entries", "List entries visible to the caller. Entry bodies and custom fields are included up to 1 MiB in list order. The first entry whose text does not fit, and every entry after it, has body_omitted true instead of body and fields; get_entry returns it whole. Does not change the public site.", listEntriesSchema, readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, in listEntriesInput) ([]content.Entry, error) {
 			u, err := requireCapability(req, auth.CapEntriesRead)
 			if err != nil {
 				return nil, err
 			}
-			f := content.ListFilter{Type: in.Type, Lang: in.Lang, Status: in.Status, Q: in.Q, Limit: clampLimit(in.Limit), Offset: max(in.Offset, 0)}
+			f := content.ListFilter{Type: in.Type, Lang: in.Lang, Status: in.Status, Q: in.Q, Limit: clampLimit(in.Limit), Offset: max(in.Offset, 0), TextBytes: 1 << 20}
 			if in.Group != "" {
 				group, err := parseUUID(in.Group)
 				if err != nil {
@@ -412,7 +412,7 @@ func addTool[In, Out any](server *mcp.Server, writes *auth.RateLimiter, tools *[
 		Name:         name,
 		Description:  description,
 		InputSchema:  inputSchema,
-		OutputSchema: outputSchema[Out](),
+		OutputSchema: outputSchemaFor[Out](name),
 		Annotations:  annotations,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, toolOutput[Out], error) {
 		if annotations == nil || !annotations.ReadOnlyHint {

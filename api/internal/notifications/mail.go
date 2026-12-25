@@ -50,20 +50,21 @@ func NewMailWorker(pool *pgxpool.Pool, mailer Mailer) *MailWorker {
 // IgnorePreferences overrides all three.
 func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	var (
-		status, to, subject, body string
-		enabled                   bool
-		start, end                *int16
-		tz                        string
+		status     string
+		m          email.Message
+		enabled    bool
+		start, end *int16
+		tz         string
 	)
 	err := w.pool.QueryRow(ctx, `
-		SELECT o.status, o.to_address, o.subject, o.body,
+		SELECT o.status, o.to_address, o.subject, o.body, o.mail_key, o.mail_values,
 			COALESCE(p.email_enabled, true) AND NOT EXISTS (
 				SELECT 1 FROM email_settings e JOIN notifications n ON n.event = ANY(e.events_off)
 				WHERE n.id = o.notification_id),
 			p.quiet_start, p.quiet_end, COALESCE(p.time_zone, 'UTC')
 		FROM email_outbox o
 		LEFT JOIN notification_preferences p ON p.user_id = o.user_id
-		WHERE o.id = $1`, job.Args.OutboxID).Scan(&status, &to, &subject, &body, &enabled, &start, &end, &tz)
+		WHERE o.id = $1`, job.Args.OutboxID).Scan(&status, &m.To, &m.Subject, &m.Text, &m.Key, &m.Values, &enabled, &start, &end, &tz)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -79,7 +80,7 @@ func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	if wait := quietFor(w.now(), start, end, tz); wait > 0 && !job.Args.IgnorePreferences {
 		return river.JobSnooze(wait)
 	}
-	if err := w.mailer.Send(ctx, email.Message{To: to, Subject: subject, Text: body}); err != nil {
+	if err := w.mailer.Send(ctx, m); err != nil {
 		if job.Attempt >= job.MaxAttempts {
 			if ferr := w.finish(ctx, job.Args.OutboxID, "failed", err.Error()); ferr != nil {
 				return errors.Join(err, ferr)

@@ -54,7 +54,55 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Get("/integrations/email/previews", manage, func(c fiber.Ctx) error {
-		return sendData(c, fiber.StatusOK, d.Email.Previews())
+		list, err := d.Email.Previews(c.Context())
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, list)
+	})
+	adm.Get("/integrations/email/texts", manage, func(c fiber.Ctx) error {
+		list, err := d.Email.Texts(c.Context())
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, list)
+	})
+	adm.Put("/integrations/email/texts/:key", manage, refuseScopedSettings, func(c fiber.Ctx) error {
+		in, err := bindBody[emailsettings.TextInput](c)
+		if err != nil {
+			return err
+		}
+		t, err := d.Email.PutText(c.Context(), c.Params("key"), in)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, t)
+	})
+	adm.Delete("/integrations/email/texts/:key", manage, refuseScopedSettings, func(c fiber.Ctx) error {
+		var readAt *time.Time
+		if v := c.Query("updated_at"); v != "" {
+			at, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				return fiber.NewError(fiber.StatusBadRequest, "updated_at must be an RFC 3339 time")
+			}
+			readAt = &at
+		}
+		t, err := d.Email.RestoreText(c.Context(), c.Params("key"), readAt)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, t)
+	})
+	adm.Post("/integrations/email/texts/:key/preview", manage, func(c fiber.Ctx) error {
+		in, err := bindBody[emailsettings.TextInput](c)
+		if err != nil {
+			return err
+		}
+		p, err := d.Email.PreviewText(c.Params("key"), in)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, p)
 	})
 	adm.Get("/integrations/email/failures", manage, func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)

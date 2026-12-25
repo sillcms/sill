@@ -1,9 +1,10 @@
 // Package emailsettings keeps what an administrator may set about the site's
-// mail: the sender, which notifications send mail, and the last check of the
-// sender's domain. How mail is delivered (host, user, password) is server
+// mail: the sender, the texts, which notifications send mail, and the last check
+// of the sender's domain. How mail is delivered (host, user, password) is server
 // configuration and never reaches this package. A Store is also the mailer of
-// every mail worker: it puts the saved sender on a message and passes it on, and
-// when the mail server refuses that sender it sends the mail with MAIL_FROM.
+// every mail worker: it puts the saved sender and the edited text on a message
+// and passes it on, and when the mail server refuses that sender it sends the
+// mail with MAIL_FROM.
 package emailsettings
 
 import (
@@ -11,11 +12,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	netmail "net/mail"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -26,6 +29,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/email"
+	"gocms/api/internal/mailtexts"
 	"gocms/api/internal/notifications"
 )
 
@@ -62,6 +66,8 @@ type Store struct {
 	mailer   Mailer
 	// LookupTXT asks DNS for a name's TXT records. Tests replace it.
 	LookupTXT func(ctx context.Context, name string) ([]string, error)
+	// unusable has the edited texts that this process logged as unusable.
+	unusable sync.Map
 }
 
 // NewStore sends through mailer, which is nil when the server sends no mail.
@@ -268,9 +274,10 @@ const (
 	jobSpare = 5 * time.Second
 )
 
-// Send delivers m from the saved sender, and once more from MAIL_FROM when the
-// mail server refuses that sender and ctx leaves time for a whole second try. It
-// returns auth.ErrEmailDeliveryUnavailable when the server sends no mail.
+// Send delivers m from the saved sender with the text that is saved now, and once
+// more from MAIL_FROM when the mail server refuses that sender and ctx leaves time
+// for a whole second try. It returns auth.ErrEmailDeliveryUnavailable when the
+// server sends no mail.
 func (s *Store) Send(ctx context.Context, m email.Message) error {
 	if s.mailer == nil {
 		return auth.ErrEmailDeliveryUnavailable
@@ -279,6 +286,11 @@ func (s *Store) Send(ctx context.Context, m email.Message) error {
 	if err != nil {
 		return err
 	}
+	texts, err := s.savedTexts(ctx, m.Key)
+	if err != nil {
+		return err
+	}
+	m, _ = s.worded(ctx, m, texts)
 	m = s.address(r.Settings, m)
 	err = s.mailer.Send(ctx, m)
 	answered := time.Now()
@@ -339,43 +351,6 @@ type Mail struct {
 	Enabled     bool   `json:"enabled"`
 }
 
-const (
-	keyPasswordReset     = "password_reset"
-	keyInvite            = "invite"
-	keyEmailChange       = "email_change"
-	keyEmailChangeNotice = "email_change_notice"
-	keyTwoFactorReminder = "two_factor_reminder"
-	keyTwoFactorReset    = "two_factor_reset"
-	// keySignedIn is the sign-in alert that ignores a person's own choices. It
-	// shares its event with the alert about failed sign-ins alone.
-	keySignedIn = "sign_in.after_failures"
-)
-
-type catalogEntry struct {
-	key, name, description string
-	sample                 email.Message
-}
-
-// catalog lists every mail in display order, each with a sample.
-func (s *Store) catalog(now time.Time) []catalogEntry {
-	account := auth.Samples(s.cfg.AdminURL, now)
-	events := notifications.Samples(s.cfg.AdminURL, now)
-	message := func(m auth.Mail) email.Message { return email.Message{Subject: m.Subject, Text: m.Text} }
-	return []catalogEntry{
-		{keyPasswordReset, "Password reset", "The link to set a new password, asked for on the sign-in page or sent by an administrator.", message(account.PasswordReset)},
-		{keyInvite, "Invitation", "The link to join the admin.", message(account.Invite)},
-		{keyEmailChange, "Confirm a new address", "The link that confirms a new sign-in address. It goes to the new address.", message(account.EmailChange)},
-		{keyEmailChangeNotice, "Address about to change", "Tells the old address that someone asked to change it.", message(account.EmailChangeNotice)},
-		{keyTwoFactorReminder, "Two-step reminder", "Asks someone to set up two-step verification, sent by an administrator from the users list.", message(account.TwoFactorReminder)},
-		{keyTwoFactorReset, "Two-step verification reset", "Tells someone that an administrator removed their authenticator app and passkeys.", message(account.TwoFactorReset)},
-		{notifications.EventSignInAlert, "Failed sign-ins", "Tells someone about several failed sign-ins in a row on their account, unless they turned their own email off.", events.FailedSignIns},
-		{keySignedIn, "Sign-in after failed tries", "Tells someone that a sign-in worked after several failed ones, also when they turned their own email off.", events.SignedInAfterFailures},
-		{notifications.EventTokenExpiring, "API token expires soon", "Reminds the owner of an API token a week before it expires.", events.TokenExpiring},
-		{notifications.EventInviteRenewal, "New invite requested", "Tells whoever sent an invite that it expired and that the invitee asked for a new one.", events.InviteRenewal},
-		{notifications.EventDraftsDigest, "Drafts left by agents", "Lists the drafts that agents left for review, every day at 08:00 in the site’s time zone. It goes only to people who turned it on for themselves.", events.DraftsDigest},
-	}
-}
-
 // Mails lists every kind of mail and whether the site sends it.
 func (s *Store) Mails(ctx context.Context) ([]Mail, error) {
 	var off []string
@@ -383,16 +358,16 @@ func (s *Store) Mails(ctx context.Context) ([]Mail, error) {
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("load email events: %w", err)
 	}
-	return s.mails(off), nil
+	return mails(off), nil
 }
 
-func (s *Store) mails(off []string) []Mail {
+func mails(off []string) []Mail {
 	var list []Mail
-	for _, e := range s.catalog(time.Now()) {
-		always := !slices.Contains(notifications.SiteEvents, e.key)
+	for _, m := range mailtexts.All() {
+		always := !slices.Contains(notifications.SiteEvents, m.Key)
 		list = append(list, Mail{
-			Key: e.key, Name: e.name, Description: e.description,
-			Always: always, Enabled: always || !slices.Contains(off, e.key),
+			Key: m.Key, Name: m.Name, Description: m.Description,
+			Always: always, Enabled: always || !slices.Contains(off, m.Key),
 		})
 	}
 	return list
@@ -402,7 +377,7 @@ func (s *Store) mails(off []string) []Mail {
 // key that is no event, or is always sent, is a ValidationError.
 func (s *Store) PutEvents(ctx context.Context, on map[string]bool) ([]Mail, error) {
 	named, off := []string{}, []string{}
-	for _, m := range s.mails(nil) {
+	for _, m := range mails(nil) {
 		enabled, sent := on[m.Key]
 		if m.Always && sent {
 			return nil, ValidationError{Msg: fmt.Sprintf("%s mail is always sent and has no switch", m.Key), Field: "events"}
@@ -424,13 +399,14 @@ func (s *Store) PutEvents(ctx context.Context, on map[string]bool) ([]Mail, erro
 		RETURNING events_off`, off, named).Scan(&off); err != nil {
 		return nil, fmt.Errorf("save email events: %w", err)
 	}
-	return s.mails(off), nil
+	return mails(off), nil
 }
 
-// Language is the language of every mail, and of the admin itself.
+// Language is the language of every built-in text, and of the admin itself.
 const Language = "en"
 
-// Preview is one mail as it is sent, with made-up data.
+// Preview is one mail as it is sent, with made-up data. Lang is empty for an
+// edited text, which can be in any language.
 type Preview struct {
 	Key     string `json:"key"`
 	Name    string `json:"name"`
@@ -439,12 +415,30 @@ type Preview struct {
 	Text    string `json:"text"`
 }
 
-func (s *Store) Previews() []Preview {
-	var list []Preview
-	for _, e := range s.catalog(time.Now()) {
-		list = append(list, Preview{Key: e.key, Name: e.name, Lang: Language, Subject: e.sample.Subject, Text: e.sample.Text})
+// Previews writes every mail with the text it is sent with now.
+func (s *Store) Previews(ctx context.Context) ([]Preview, error) {
+	texts, err := s.savedTexts(ctx, "")
+	if err != nil {
+		return nil, err
 	}
-	return list
+	var list []Preview
+	for _, mail := range mailtexts.All() {
+		p := Preview{Key: mail.Key, Name: mail.Name, Lang: Language}
+		m, edited := s.worded(ctx, s.sample(mail), texts)
+		if edited {
+			p.Lang = ""
+		}
+		p.Subject, p.Text = m.Subject, m.Text
+		list = append(list, p)
+	}
+	return list, nil
+}
+
+// sample is mail with made-up values and its built-in text.
+func (s *Store) sample(mail *mailtexts.Mail) email.Message {
+	values := mail.Samples(s.cfg.AdminURL)
+	subject, text := mail.BuiltIn(values)
+	return email.Message{Subject: subject, Text: text, Key: mail.Key, Values: values}
 }
 
 // testTimeout keeps the person who asked for a test from waiting out the longer
@@ -465,16 +459,20 @@ func (s *Store) SendTest(ctx context.Context, key, to string) (TestResult, error
 	if s.mailer == nil {
 		return TestResult{}, auth.ErrEmailDeliveryUnavailable
 	}
-	all := s.catalog(time.Now())
-	i := slices.IndexFunc(all, func(e catalogEntry) bool { return e.key == key })
-	if i < 0 {
+	mail := mailtexts.Find(key)
+	if mail == nil {
 		return TestResult{}, ValidationError{Msg: "key must name one of the mails in the previews", Field: "key"}
 	}
 	r, err := s.load(ctx)
 	if err != nil {
 		return TestResult{}, err
 	}
-	m := s.address(r.Settings, all[i].sample)
+	texts, err := s.savedTexts(ctx, key)
+	if err != nil {
+		return TestResult{}, err
+	}
+	m, _ := s.worded(ctx, s.sample(mail), texts)
+	m = s.address(r.Settings, m)
 	m.To, m.Subject = to, "[Test] "+m.Subject
 	sendCtx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
@@ -495,22 +493,22 @@ type Failure struct {
 	Retrying bool      `json:"retrying"`
 }
 
+// mailJobs has the kind of every job that sends mail with the key of its mail. The
+// job of a notification sends the mail of its event.
+var mailJobs = map[string]string{
+	auth.PasswordResetMailArgs{}.Kind():     mailtexts.PasswordReset.Key,
+	auth.InviteMailArgs{}.Kind():            mailtexts.Invite.Key,
+	auth.EmailChangeMailArgs{}.Kind():       mailtexts.EmailChange.Key,
+	auth.TwoFactorReminderMailArgs{}.Kind(): mailtexts.TwoFactorReminder.Key,
+	auth.TwoFactorResetMailArgs{}.Kind():    mailtexts.TwoFactorReset.Key,
+	notifications.MailArgs{}.Kind():         "notification",
+	notifications.DigestMailArgs{}.Kind():   mailtexts.DraftsDigest.Key,
+}
+
 // Failures reads the failed mails from the job queue, newest first. The queue
 // drops a job a week after its last attempt.
 func (s *Store) Failures(ctx context.Context, limit, offset int) ([]Failure, error) {
-	kinds := map[string]string{
-		auth.PasswordResetMailArgs{}.Kind():     keyPasswordReset,
-		auth.InviteMailArgs{}.Kind():            keyInvite,
-		auth.EmailChangeMailArgs{}.Kind():       keyEmailChange,
-		auth.TwoFactorReminderMailArgs{}.Kind(): keyTwoFactorReminder,
-		auth.TwoFactorResetMailArgs{}.Kind():    keyTwoFactorReset,
-		notifications.MailArgs{}.Kind():         "notification",
-		notifications.DigestMailArgs{}.Kind():   notifications.EventDraftsDigest,
-	}
-	jobKinds := make([]string, 0, len(kinds))
-	for k := range kinds {
-		jobKinds = append(jobKinds, k)
-	}
+	jobKinds := slices.Collect(maps.Keys(mailJobs))
 	rows, err := s.pool.Query(ctx, `
 		SELECT j.kind, COALESCE(j.args ->> 'notice_to', '') <> '',
 			COALESCE((j.args ->> 'ignore_preferences')::boolean, false), COALESCE(n.event, ''),
@@ -527,7 +525,7 @@ func (s *Store) Failures(ctx context.Context, limit, offset int) ([]Failure, err
 		return nil, fmt.Errorf("list failed mail: %w", err)
 	}
 	names := map[string]string{"notification": "Notification"}
-	for _, m := range s.mails(nil) {
+	for _, m := range mails(nil) {
 		names[m.Key] = m.Name
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Failure, error) {
@@ -537,12 +535,12 @@ func (s *Store) Failures(ctx context.Context, limit, offset int) ([]Failure, err
 		if err := row.Scan(&kind, &notice, &ignoresPreferences, &event, &errText, &f.FailedAt, &f.Retrying); err != nil {
 			return Failure{}, err
 		}
-		f.Kind = kinds[kind]
+		f.Kind = mailJobs[kind]
 		switch {
 		case notice:
-			f.Kind = keyEmailChangeNotice
+			f.Kind = mailtexts.EmailChangeNotice.Key
 		case event == notifications.EventSignInAlert && ignoresPreferences:
-			f.Kind = keySignedIn
+			f.Kind = mailtexts.SignedInAfterFailures.Key
 		case names[event] != "":
 			f.Kind = event
 		}

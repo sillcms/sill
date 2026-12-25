@@ -2,8 +2,11 @@ package email
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"mime"
 	"net"
+	"net/mail"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +33,26 @@ func TestFormat(t *testing.T) {
 	}
 	if !strings.Contains(got, "@example.test>\r\n") || !strings.Contains(got, "Message-ID: <") {
 		t.Errorf("message lacks a Message-ID on the sender's domain:\n%s", got)
+	}
+}
+
+func TestFormatFoldsALongSubject(t *testing.T) {
+	subject := strings.Repeat("信😀", 125)
+	raw, err := Format("noreply@example.test", Message{To: "ana@example.test", Subject: subject, Text: "Hi"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(string(raw), "\r\n") {
+		if len(line) > 998 {
+			t.Errorf("a line has %d bytes, SMTP allows 998", len(line))
+		}
+	}
+	m, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := new(mime.WordDecoder).DecodeHeader(m.Header.Get("Subject")); err != nil || got != subject {
+		t.Errorf("a mail program reads the subject %q, %v", got, err)
 	}
 }
 
