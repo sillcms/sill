@@ -109,17 +109,19 @@ func senderRefused(step string, reply *textproto.Error, from, to string) bool {
 	if rejectedSender.MatchString(reply.Msg) {
 		return true
 	}
+	// The words below can be part of the sender's own address.
+	address := strings.ToLower(from)
+	domain := address[strings.LastIndexByte(address, '@')+1:]
+	rest := strings.NewReplacer(address, " ", domain, " ").Replace(strings.ToLower(reply.Msg))
 	// At MAIL FROM the server knows no recipient yet.
-	if step != stepMail && (otherCode.MatchString(code) || recipientWords.MatchString(reply.Msg)) {
+	if step != stepMail && (otherCode.MatchString(code) || recipientWords.MatchString(rest)) {
 		return false
 	}
 	// The recipient was accepted, so a domain by itself is the sender's.
-	domain := strings.ToLower(from[strings.LastIndexByte(from, '@')+1:])
-	rest := strings.ReplaceAll(strings.ToLower(reply.Msg), domain, "")
 	if afterRcpt && domainWords.MatchString(reply.Msg) && !clientWords.MatchString(rest) && names(reply.Msg, domain) {
 		return true
 	}
-	if otherWords.MatchString(reply.Msg) {
+	if otherWords.MatchString(rest) {
 		return false
 	}
 	if senderWords.MatchString(reply.Msg) || !same && names(reply.Msg, from) {

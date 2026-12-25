@@ -130,13 +130,27 @@ func TestSendTellsARefusedSenderFromOtherRefusals(t *testing.T) {
 	}
 }
 
-func TestARefusedDomainCanHaveAClientWordInItsName(t *testing.T) {
-	for _, msg := range []string{"5.7.1 Domain host.example.com is not verified", "5.7.1 Domain Host.Example.com is not verified"} {
-		if !senderRefused(stepDataEnd, &textproto.Error{Code: 550, Msg: msg}, "news@host.example.com", "ana@example.org") {
-			t.Errorf("%q does not count as a refused sender", msg)
+// The words that rule a refused sender out can be part of its own address.
+func TestARefusedSenderCanHaveAnyWordInItsAddress(t *testing.T) {
+	const to = "ana@example.org"
+	for _, from := range []string{"news@host.example.com", "noreply@auth.example.com", "login@example.com", "Content@Example.com", "mailbox@spam.example.com"} {
+		domain := from[strings.LastIndexByte(from, '@')+1:]
+		for _, tc := range []struct {
+			step, msg string
+			sender    bool
+		}{
+			{stepRcpt, "5.7.1 <" + from + "> is not allowed", true},
+			{stepRcpt, "5.7.1 <" + strings.ToUpper(from) + "> is not allowed", true},
+			{stepDataEnd, "Message rejected: Email address is not verified. The following identities failed the check in region EU-WEST-1: " + from, true},
+			{stepDataEnd, "5.7.1 Domain " + domain + " is not verified", true},
+			{stepDataEnd, "5.7.1 Client host [" + domain + "] not verified", false},
+			{stepRcpt, "5.7.1 Client host blocked, sender " + from, false},
+			{stepRcpt, "5.7.1 Recipient does not accept mail from " + from, false},
+			{stepDataEnd, "5.7.1 Message from " + from + " looks like spam", false},
+		} {
+			if got := senderRefused(tc.step, &textproto.Error{Code: 550, Msg: tc.msg}, from, to); got != tc.sender {
+				t.Errorf("%q counts as a refused sender: %v, want %v", tc.msg, got, tc.sender)
+			}
 		}
-	}
-	if senderRefused(stepDataEnd, &textproto.Error{Code: 550, Msg: "5.7.1 Client host [host.example.com] not verified"}, "news@host.example.com", "ana@example.org") {
-		t.Error("an unverified client counts as a refused sender")
 	}
 }
