@@ -150,6 +150,32 @@ func TestPasswordResetRemovesPasskeysThatSignInDoesNotAskFor(t *testing.T) {
 	}
 }
 
+// The site stopped counting passkeys while the sign-in waited, so the passkey
+// didn't finish it.
+func TestAKeptPasskeyThatDidNotFinishTheSignInStillNeedsThePassword(t *testing.T) {
+	app, pool, store := twoStepApp(t, func(d *httpapi.Deps) { d.PasskeysEnabled = true })
+	email := uuid.NewString() + "@example.test"
+	personWithPassword(t, pool, email)
+	key := registerPasskeyForTest(t, app, sessionCookie(t, login(t, app, email, sessionPassword)).Value, "Laptop")
+	putTwoStepPolicy(t, app, `{"required_roles":["editor"],"grace_days":0}`)
+	resetPassword(t, store, email)
+	resp, body := passwordSignIn(t, app, email, changedPassword, nil)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("new password = %d %s, want 202", resp.StatusCode, body)
+	}
+	putTwoStepPolicy(t, app, `{"required_roles":["editor"],"allowed_methods":["totp"]}`)
+	if _, err := pool.Exec(t.Context(), `UPDATE two_factor_policy SET passkey_off_since = now() - interval '1 day'`); err != nil {
+		t.Fatal(err)
+	}
+	if resp, body := passkeySignIn(t, app, key, `,"second_step":true`, sessionCookie(t, resp)); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("passkey that no longer counts = %d %s, want 202", resp.StatusCode, body)
+	}
+	putTwoStepPolicy(t, app, `{"required_roles":["editor"],"allowed_methods":["totp","passkey"]}`)
+	if resp, body := passkeySignIn(t, app, key, ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("passkey alone = %d %s, want 401", resp.StatusCode, body)
+	}
+}
+
 // The passkey was checked just before the reset, and the sign-in it finishes
 // began with the old password.
 func TestAPasskeyCheckedBeforeTheResetOpensNothingAfterIt(t *testing.T) {

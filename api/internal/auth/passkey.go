@@ -603,12 +603,12 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 			return LoginResult{}, err
 		}
 		// The reset deleted every sign-in that waited, so one that exists by now
-		// began after it, with the new password or with single sign-on. Only the
-		// password lets the passkey sign in alone again.
-		tag, err := tx.Exec(ctx, `UPDATE passkey_credentials k SET needs_password = k.needs_password AND w.method <> 'password'
+		// began after it, with the new password or with single sign-on. Only a
+		// finished sign-in with the password lets the passkey sign in alone again.
+		tag, err := tx.Exec(ctx, `UPDATE passkey_credentials k SET needs_password = k.needs_password AND NOT ($4 AND w.method = 'password')
 			FROM (SELECT (SELECT method FROM admin_sessions
 				WHERE id = $2 AND user_id = $3 AND second_factor_state = 'pending_verification') AS method) w
-			WHERE k.id = $1 AND (NOT k.needs_password OR w.method IS NOT NULL)`, passkeyID, meta.WaitingSession, u.ID)
+			WHERE k.id = $1 AND (NOT k.needs_password OR w.method IS NOT NULL)`, passkeyID, meta.WaitingSession, u.ID, step.state == "verified")
 		if err != nil {
 			return LoginResult{}, err
 		}
