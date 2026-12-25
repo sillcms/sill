@@ -256,9 +256,9 @@ func notFoundCSV(list []redirects.NotFound) ([]byte, error) {
 	_ = w.Write([]string{"path", "hits", "hits_30d", "first_seen", "last_seen", "referrer", "bot", "ignored_at", "seen_at"})
 	for _, nf := range list {
 		_ = w.Write([]string{
-			nf.Path, strconv.FormatInt(nf.Hits, 10), strconv.FormatInt(nf.Hits30d, 10),
+			csvPlainText(nf.Path), strconv.FormatInt(nf.Hits, 10), strconv.FormatInt(nf.Hits30d, 10),
 			nf.FirstSeen.UTC().Format(time.RFC3339), nf.LastSeen.UTC().Format(time.RFC3339),
-			nf.Referrer, strconv.FormatBool(nf.Bot), csvTime(nf.IgnoredAt), csvTime(nf.SeenAt),
+			csvPlainText(nf.Referrer), strconv.FormatBool(nf.Bot), csvTime(nf.IgnoredAt), csvTime(nf.SeenAt),
 		})
 	}
 	w.Flush()

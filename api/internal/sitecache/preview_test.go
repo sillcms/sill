@@ -2,6 +2,7 @@ package sitecache
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -125,17 +126,29 @@ func TestPreviewTokenStaysOutOfRequestLogs(t *testing.T) {
 		_, _ = w.Write([]byte("<h1>Draft</h1>"))
 	}))
 	t.Cleanup(server.Close)
-	app, err := NewApp(Config{Origin: server.URL, Timeout: time.Second, LogRequests: true})
-	if err != nil {
-		t.Fatalf("NewApp: %v", err)
-	}
-
-	request(t, app, http.MethodGet, "/preview/"+testPreviewToken+"/", nil)
-	if strings.Contains(logs.String(), testPreviewToken) {
-		t.Fatalf("token in logs: %s", logs.String())
-	}
-	if !strings.Contains(logs.String(), `"path":"/preview/[redacted]/"`) {
-		t.Fatalf("no redacted request record: %s", logs.String())
+	outputDir, _ := staticSite(t, staticFixtureFiles())
+	for _, static := range []bool{false, true} {
+		app, err := NewApp(Config{
+			Origin: server.URL, Timeout: time.Second, LogRequests: true, StaticDir: outputDir,
+			SiteBehavior: func(context.Context) (SiteBehavior, error) { return SiteBehavior{Static: static}, nil },
+		})
+		if err != nil {
+			t.Fatalf("NewApp: %v", err)
+		}
+		for _, path := range []string{
+			"/preview/" + testPreviewToken + "/", "/PREVIEW/" + testPreviewToken, "/preview%2F" + testPreviewToken + "/", "/previe%77/" + testPreviewToken + "/",
+			"/%50review%5c" + testPreviewToken + "/section/a", "//preview//" + testPreviewToken + "/", "/a/%2e%2e/pre%09view/" + testPreviewToken + "/",
+			"/preview/" + testPreviewToken + "%/",
+		} {
+			logs.Reset()
+			rawRequest(t, app, http.MethodGet, path, nil)
+			if strings.Contains(strings.ToLower(logs.String()), strings.ToLower(testPreviewToken)) {
+				t.Errorf("static %v, %s: token in logs: %s", static, path, logs.String())
+			}
+			if !strings.Contains(logs.String(), `"path":"/preview/[redacted]/"`) {
+				t.Errorf("static %v, %s: no redacted request record: %s", static, path, logs.String())
+			}
+		}
 	}
 }
 
