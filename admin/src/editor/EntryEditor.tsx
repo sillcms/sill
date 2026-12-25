@@ -95,6 +95,7 @@ import {
   saveStateText,
   statusWriteEndsReview,
 } from './view';
+import { entryText, EntryTextContext } from './entry-text';
 import './editor.css';
 
 const PHONE = '(max-width: 767px)';
@@ -134,6 +135,7 @@ export function EntryEditor({
   const session = useQuery(sessionQuery);
   const preferences = useSuspenseQuery(preferencesQuery);
   const site = useQuery(siteQuery);
+  const text = entryText(entry.lang, site.data);
   const publisher = session.data ? canPublish(entry, session.data) : false;
   // The one rule behind every control that changes the entry: where the API
   // would refuse the write, the editor is read-only.
@@ -816,6 +818,7 @@ export function EntryEditor({
 
   return (
     <FormProvider {...form}>
+    <EntryTextContext.Provider value={text}>
       <PageSlot name="lead">
         <div className="ed-phone-lead">
           <Link to="/entries" search={{ type: entry.type }} className="ui-ib" aria-label={`Back to ${noun.many}`}>
@@ -977,6 +980,7 @@ export function EntryEditor({
             <textarea
               id="title"
               className="ed-title"
+              {...text}
               rows={1}
               placeholder="Title"
               aria-label="Title"
@@ -1025,7 +1029,7 @@ export function EntryEditor({
               key={restoredBody?.count ?? 0}
               ref={bodyEditorRef}
               initial={restoredBody?.body ?? (entry.body as EntryFormValues['body'])}
-              language={{ code: entry.lang, direction: site.data?.languages.find((language) => language.code === entry.lang)?.direction }}
+              language={{ code: entry.lang, direction: text.dir }}
               defaultLanguage={site.data?.languages[0]}
               labelledBy="body-label"
               onChange={(next) => setValue('body', next, { shouldDirty: true })}
@@ -1309,6 +1313,7 @@ export function EntryEditor({
       >
         <p>{saving ? 'A save is still running.' : 'You have changes that are not saved yet.'}</p>
       </Dialog>
+    </EntryTextContext.Provider>
     </FormProvider>
   );
 }

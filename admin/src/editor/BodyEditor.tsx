@@ -20,6 +20,7 @@ import type { HistoryStep } from './liveEditProtocol';
 import type { DrawnSections } from './section-thumbs';
 import { buildOutline, type OutlineHeading, putCursor } from './outline';
 import { AddSectionButton, createSectionHosts, type InsertPlace, InsertSectionDialog, type LiveEditCommand, SectionLayer, type SectionLayerHandle } from './SectionEditor';
+import { EntryTextContext } from './entry-text';
 
 export type BodyEditorHandle = {
   // Puts the cursor in a heading of the outline and scrolls it into view.
@@ -115,6 +116,8 @@ export function BodyEditor({
   // Where the new section goes, while the section picker is open.
   const [insertAt, setInsertAt] = useState<InsertPlace | null>(null);
 
+  const text = { lang: language.code, dir: language.direction };
+
   // useEditor hands each event to the options of the latest render, so these
   // callbacks see the current props and block menu without refs.
   const editor = useEditor({
@@ -122,7 +125,7 @@ export function BodyEditor({
     content: toEditor(initial),
     editable,
     editorProps: {
-      attributes: { 'aria-labelledby': labelledBy, 'aria-multiline': 'true', role: 'textbox', class: 'pt-editor' },
+      attributes: { 'aria-labelledby': labelledBy, 'aria-multiline': 'true', role: 'textbox', class: 'pt-editor', ...(text.dir && { dir: text.dir }), lang: language.code },
       handleKeyDown: (view, event) => {
         if (isCommentKey(event)) {
           event.preventDefault();
@@ -250,8 +253,10 @@ export function BodyEditor({
   const indentable = state.listItem !== null;
 
   return (
+    <EntryTextContext.Provider value={text}>
     <div
       className="body-editor"
+      data-dir={language.direction}
       ref={wrapRef}
       onFocus={(e) => {
         const key = e.target instanceof Element ? e.target.closest<HTMLElement>('.sec-host')?.dataset.key : undefined;
@@ -395,6 +400,7 @@ export function BodyEditor({
         />
       )}
     </div>
+    </EntryTextContext.Provider>
   );
 }
 

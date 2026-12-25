@@ -27,6 +27,7 @@ import { Button } from '../ui/Button';
 import { Field } from '../ui/Field';
 import type { FieldValues } from './custom-fields';
 import { FieldRenderer } from './FieldRenderer';
+import { type EntryText, EntryTextContext, entryText } from './entry-text';
 import './custom-fields.css';
 
 const ICONS: Record<ContentField['kind'], LucideIcon> = {
@@ -79,6 +80,7 @@ export function EntryCustomFields({
         readOnly={readOnly}
         onReveal={onReveal}
         lockShared={locked}
+        sharedText={source && entryText(source.lang, site.data)}
         sharedNote={
           source && (
             <>
@@ -116,12 +118,15 @@ export function CustomFields({
   readOnly = false,
   lockShared = false,
   sharedNote,
+  sharedText,
   onReveal,
 }: {
   fields: readonly ContentField[];
   readOnly?: boolean;
   lockShared?: boolean;
   sharedNote?: ReactNode;
+  // The language of a shared value that another entry holds.
+  sharedText?: EntryText | undefined;
   // Opens the panel the rows are in, before focus moves to one of them.
   onReveal?: () => void;
 }) {
@@ -130,7 +135,13 @@ export function CustomFields({
     <div className="ed-cfs" id="entry-custom-fields">
       {fields.map((field) => {
         const locked = lockShared && !field.translatable;
-        return <Row key={field.key} field={field} disabled={readOnly || locked} note={locked ? sharedNote : undefined} onReveal={onReveal} />;
+        const row = <Row key={field.key} field={field} disabled={readOnly || locked} note={locked ? sharedNote : undefined} onReveal={onReveal} />;
+        if (field.translatable || !sharedText) return row;
+        return (
+          <EntryTextContext.Provider key={field.key} value={sharedText}>
+            {row}
+          </EntryTextContext.Provider>
+        );
       })}
     </div>
   );
