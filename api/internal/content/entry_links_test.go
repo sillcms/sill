@@ -1083,6 +1083,30 @@ func TestReferencesByLongAddresses(t *testing.T) {
 	}
 }
 
+// Two addresses can have one md5, so the references compare the addresses too.
+// An md5 that is the same for every address stands in for such a pair.
+func TestReferencesByAddressesWithOneMD5(t *testing.T) {
+	f := newLinksFixture(t)
+	target, _ := publishedEntry(t, f.Store, f.editor, "target")
+	other, _ := publishedEntry(t, f.Store, f.editor, "other")
+	if _, err := f.pool.Exec(t.Context(), `CREATE SCHEMA one_md5; CREATE FUNCTION one_md5.md5(text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $$ SELECT 'same' $$`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := f.pool.Exec(context.WithoutCancel(t.Context()), `DROP SCHEMA one_md5 CASCADE`); err != nil {
+			t.Error(err)
+		}
+	})
+	var want []uuid.UUID
+	for i, href := range []string{"/blog/target/", "/blog/x/../target/", "https://site.test/blog/target"} {
+		want = append(want, f.create(t, linking(fmt.Sprintf("same-%d", i), linkText(href))).ID)
+	}
+	elsewhere := f.create(t, linking("elsewhere", linkText("/blog/other/")))
+	f.Store = content.NewStore(testdb.OpenWithParam(t, f.pool, "search_path", "one_md5,pg_catalog,public"), &testdb.Notifier{})
+	f.wantFrom(t, "target", target.ID, want...)
+	f.wantFrom(t, "other", other.ID, elsewhere.ID)
+}
+
 func TestReferencesHaveATimeLimit(t *testing.T) {
 	f := newLinksFixture(t)
 	target, _ := publishedEntry(t, f.Store, f.editor, "target")
