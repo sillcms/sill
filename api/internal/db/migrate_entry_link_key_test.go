@@ -18,6 +18,10 @@ func TestMigration152RekeysLinks(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	t.Cleanup(func() {
+		// Without this, Migrate leaves the functions of 149 in place.
+		if _, err := pool.Exec(context.Background(), `DELETE FROM goose_db_version WHERE version_id = 152`); err != nil {
+			t.Errorf("forget migration 152: %v", err)
+		}
 		if err := db.Migrate(context.Background(), pool); err != nil {
 			t.Errorf("restore migrations: %v", err)
 		}
@@ -58,8 +62,8 @@ func TestMigration152RekeysLinks(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT string_agg(indexdef, ';') FROM pg_indexes WHERE tablename = 'entry_links' AND indexname LIKE 'entry_links_key%'`).Scan(&indexes); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasSuffix(indexes, "USING hash (key)") || strings.Contains(indexes, ";") {
-			t.Errorf("indexes after the %s = %s, want one hash index on key", run, indexes)
+		if !strings.HasSuffix(indexes, "USING btree (md5(key))") || strings.Contains(indexes, ";") {
+			t.Errorf("indexes after the %s = %s, want one index on md5(key)", run, indexes)
 		}
 	}
 }

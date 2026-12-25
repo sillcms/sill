@@ -1,7 +1,7 @@
 -- +goose Up
--- The index covers the whole key, by its hash, because addresses can be longer
--- than an index row may be.
-CREATE INDEX IF NOT EXISTS entry_links_key_hash ON entry_links USING hash (key);
+-- The index holds the md5 of the whole key, because addresses can be longer than
+-- an index row may be. A hash index gets slow when many links have one address.
+CREATE INDEX IF NOT EXISTS entry_links_key_md5 ON entry_links (md5(key));
 DROP INDEX IF EXISTS entry_links_key;
 
 -- entry_link_slashes writes path as a browser sends it, with a backslash as a
@@ -13,9 +13,9 @@ DROP INDEX IF EXISTS entry_links_key;
 CREATE OR REPLACE FUNCTION entry_link_slashes(path text) RETURNS text
 LANGUAGE sql IMMUTABLE AS $$
     -- The front door leaves escaped tabs and line breaks out of a segment.
-    SELECT CASE WHEN regexp_replace(p, '%0[9AaDd]', '', 'g') ~* '/(\.|%2e){2}(/|$)' THEN p
+    SELECT CASE WHEN p ~* '/(\.|%2e){2}(/|$)' THEN p
         ELSE regexp_replace(p, '(/|%2[Ff]|%5[Cc])+', '/', 'g') END
-    FROM (SELECT replace(path, '\', '/') AS p) AS sent
+    FROM (SELECT regexp_replace(replace(path, '\', '/'), '%0[9AaDd]', '', 'g') AS p) AS sent
 $$;
 -- +goose StatementEnd
 

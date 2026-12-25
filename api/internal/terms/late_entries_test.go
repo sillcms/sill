@@ -100,6 +100,67 @@ func TestDeletingATermWhileItsChildIsRenamed(t *testing.T) {
 	}
 }
 
+// A term can become a child while a write that removes its parent waits for its
+// locks. A rename of the child then holds it and adds a redirect, and neither
+// write may fail.
+func TestAChildAddedWhileATermWriteWaits(t *testing.T) {
+	for name, write := range map[string]func(context.Context, *terms.Store, uuid.UUID, uuid.UUID) error{
+		"merge": func(ctx context.Context, s *terms.Store, id, into uuid.UUID) error {
+			_, err := s.Merge(ctx, id, into, true)
+			return err
+		},
+		"delete": func(ctx context.Context, s *terms.Store, id, _ uuid.UUID) error { return s.Delete(ctx, id, true) },
+		"bulk delete": func(ctx context.Context, s *terms.Store, id, into uuid.UUID) error {
+			return s.BulkDelete(ctx, []uuid.UUID{id, into}, true)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := testdb.Open(t)
+			ctx := t.Context()
+			notify := &testdb.Notifier{}
+			store := terms.NewStore(pool, notify)
+			held := createTerm(t, store, validInput(uniqueSlug("held"), "en")).ID
+			id := createTerm(t, store, validInput(uniqueSlug("gone"), "en")).ID
+			child := createTerm(t, store, validInput(uniqueSlug("child"), "en")).ID
+			if name == "delete" {
+				held = id
+			}
+			before := len(notify.Calls())
+
+			holder := begin(t, pool)
+			exec(t, holder, `SELECT FROM terms WHERE id = $1 FOR NO KEY UPDATE`, held)
+			done := make(chan error, 1)
+			go func() { done <- write(ctx, store, id, held) }()
+			waitForBlocked(t, pool, holder)
+
+			move := begin(t, pool)
+			exec(t, move, `UPDATE terms SET parent_id = $1 WHERE id = $2`, id, child)
+			if err := move.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			rename := begin(t, pool)
+			exec(t, rename, `SELECT FROM terms WHERE id = $1 FOR UPDATE`, child)
+			if err := holder.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			waitForBlocked(t, pool, rename)
+			if _, err := rename.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status)
+				VALUES ($1, '/category/old/', '/category/new/', 301)`, uuid.New()); err != nil {
+				t.Errorf("the rename: %v", err)
+			} else if err := rename.Commit(ctx); err != nil {
+				t.Errorf("the rename: %v", err)
+			}
+			_ = rename.Rollback(ctx)
+			if err := <-done; err != nil {
+				t.Errorf("the %s: %v", name, err)
+			}
+			if got := len(notify.Calls()) - before; got != 1 {
+				t.Errorf("the %s queued %d publishes, want 1", name, got)
+			}
+		})
+	}
+}
+
 func begin(t *testing.T, pool *pgxpool.Pool) pgx.Tx {
 	t.Helper()
 	tx, err := pool.Begin(t.Context())

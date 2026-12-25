@@ -68,6 +68,9 @@ func (s *Store) merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 		if err != nil {
 			return MergeResult{}, err
 		}
+		if err := lockLateChildrenTx(ctx, tx, []uuid.UUID{id}); err != nil {
+			return MergeResult{}, err
+		}
 		if err := lockLateEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
 			return MergeResult{}, err
 		}
@@ -175,7 +178,7 @@ func lockTaggedEntriesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error 
 const taggedEntriesSQL = `SELECT 1 FROM entries WHERE id IN (SELECT entry_id FROM entry_terms WHERE term_id = ANY($1)
 	UNION SELECT entry_id FROM entry_draft_terms WHERE term_id = ANY($1)) ORDER BY id FOR NO KEY UPDATE`
 
-var errTaggedLate = errors.New("another write holds an entry that just got the term")
+var errTaggedLate = errors.New("another write holds an entry or child term that just got the term")
 
 // lockLateEntriesTx locks the entries that got one of ids after
 // lockTaggedEntriesTx read them. The caller holds those terms, so no entry can
@@ -189,8 +192,20 @@ func lockLateEntriesTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
 	return err
 }
 
+// lockLateChildrenTx locks the terms that became children of ids after the
+// caller's lock query began, which that query does not return. The caller holds
+// ids, so no term can become their child from here on. It does not wait, as
+// lockLateEntriesTx does not.
+func lockLateChildrenTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM terms WHERE parent_id = ANY($1) ORDER BY id FOR UPDATE NOWAIT`, ids)
+	if db.IsLockTimeout(err) {
+		return errTaggedLate
+	}
+	return err
+}
+
 // retryTaggedLate runs write, a whole transaction, again while it ends with
-// errTaggedLate. The next run waits for that entry before it locks the terms.
+// errTaggedLate. The next run waits for that row before it goes on.
 // Nothing a write does outlives its rolled back transaction.
 func retryTaggedLate(write func() error) error {
 	for try := 1; ; try++ {
@@ -203,8 +218,10 @@ func retryTaggedLate(write func() error) error {
 // lockWithChildrenTx locks ids and their child terms, which deleting them
 // changes, so that a delete holds no redirects while it waits for a child.
 func lockWithChildrenTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
-	_, err := tx.Exec(ctx, `SELECT 1 FROM terms WHERE id = ANY($1) OR parent_id = ANY($1) ORDER BY id FOR UPDATE`, ids)
-	return err
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM terms WHERE id = ANY($1) OR parent_id = ANY($1) ORDER BY id FOR UPDATE`, ids); err != nil {
+		return err
+	}
+	return lockLateChildrenTx(ctx, tx, ids)
 }
 
 // recordMoveTx records redirects from from's archive address to to's, owned by

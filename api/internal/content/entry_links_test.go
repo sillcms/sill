@@ -922,6 +922,18 @@ func (l *queryLog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.Trace
 
 func (l *queryLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// A query under a time limit goes out in a batch.
+func (l *queryLog) TraceBatchStart(ctx context.Context, conn *pgx.Conn, b pgx.TraceBatchStartData) context.Context {
+	for _, q := range b.Batch.QueuedQueries {
+		l.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: q.SQL, Args: q.Arguments})
+	}
+	return ctx
+}
+
+func (l *queryLog) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+
+func (l *queryLog) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
 // logQueries makes f use a pool that logs its look-ups of addresses.
 func (f *linksFixture) logQueries(t *testing.T) *queryLog {
 	t.Helper()
@@ -1024,6 +1036,29 @@ func TestReferencesHaveATimeLimit(t *testing.T) {
 	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
 	// Only the query that finds the references reads the menus.
 	if _, err := tx.Exec(t.Context(), `LOCK TABLE menus IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*content.ListTimeout)
+	defer cancel()
+	if _, err := f.EntryReferences(ctx, e, f.reader, 50, 0); !errors.Is(err, db.ErrTimeout) {
+		t.Errorf("references under a held lock: %v, want db.ErrTimeout", err)
+	}
+}
+
+func TestReferencesTimeLimitCoversTheAddresses(t *testing.T) {
+	f := newLinksFixture(t)
+	target, _ := publishedEntry(t, f.Store, f.editor, "target")
+	e, err := f.Get(t.Context(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	// The addresses are read with the redirects, before the references.
+	if _, err := tx.Exec(t.Context(), `LOCK TABLE redirects IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*content.ListTimeout)

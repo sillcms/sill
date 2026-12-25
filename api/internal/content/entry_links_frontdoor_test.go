@@ -48,10 +48,12 @@ func TestLinksReadDotSegmentsAsTheFrontDoor(t *testing.T) {
 		return rendered
 	}
 	leads := 0
-	for i, path := range []string{
+	paths := []string{
 		"/blog/%2F/../target/", "/blog/%5C/../target/", "/blog/%2F../target/", "/blog/%5C..%2Ftarget/",
 		"/blog//../target/", "/x/%2F../blog/y/../target/", "/blog/x%2Fy/%2E%2E/target/", "/blog/%2F/%2F/../../target/",
-	} {
+		"/blog/%09%2F../target/", "/blog/%09/..%2Ftarget/",
+	}
+	for i, path := range paths {
 		e := f.create(t, linking("door-"+string(rune('a'+i)), linkText(path)))
 		page := visit(path)
 		if page == "" {
@@ -64,7 +66,7 @@ func TestLinksReadDotSegmentsAsTheFrontDoor(t *testing.T) {
 			leads++
 		}
 	}
-	if leads == 0 || leads == 8 {
-		t.Errorf("%d of 8 addresses lead to the target, want some of each", leads)
+	if leads == 0 || leads == len(paths) {
+		t.Errorf("%d of %d addresses lead to the target, want some of each", leads, len(paths))
 	}
 }

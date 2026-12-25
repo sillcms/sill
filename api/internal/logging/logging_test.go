@@ -475,12 +475,14 @@ func TestPathHidesPreviewTokensInEverySpelling(t *testing.T) {
 		// The site counts an empty segment when it resolves "..", and redirects
 		// to joined slashes, so what follows "preview" stays hidden after "..".
 		"/preview/%2F../lp_1/", "/preview/%5C../lp_1/", "/preview/%09/..%2Flp_1/", "/preview/%09%2F../lp_1/%FF%2F../", "/preview/../about/",
+		// After "..", anything that follows any "preview" segment is hidden.
+		"/x%2Fy/%2E%2E/preview/lp_1/", "/x%2Fy/../preview/lp_1/", "/x%5Cy/%2E%2E/preview/lp_1/", "/a/preview/lp_1/../",
 	} {
 		if got := Path(path); got != "/preview/[redacted]/" {
 			t.Errorf("Path(%q) = %q, want the token replaced", path, got)
 		}
 	}
-	for _, path := range []string{"/", "/preview/", "/preview/..", "/a/preview/lp_1/../", "/previews/lp_1/", "/blog/preview/lp_1/", "/About//%D7%A9/", "/50%/", "/%", "/%2", "/%zz/", ""} {
+	for _, path := range []string{"/", "/preview/", "/preview/..", "/previews/lp_1/", "/blog/preview/lp_1/", "/About//%D7%A9/", "/50%/", "/%", "/%2", "/%zz/", ""} {
 		if got := Path(path); got != path {
 			t.Errorf("Path(%q) = %q, want it unchanged", path, got)
 		}

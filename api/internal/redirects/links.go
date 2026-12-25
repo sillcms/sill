@@ -9,7 +9,15 @@ import (
 // Rules returns a table of every rule. The rules carry only what matching and
 // following one needs.
 func Rules(ctx context.Context, q Querier) (*Table, error) {
-	rows, err := q.Query(ctx, `SELECT source_path, target, status, only_when_missing FROM redirects`)
+	return ReadRules(q.Query(ctx, RulesSQL))
+}
+
+// RulesSQL is the query Rules runs, and ReadRules reads its rows, for a caller
+// that runs it under a time limit.
+const RulesSQL = `SELECT source_path, target, status, only_when_missing FROM redirects`
+
+// ReadRules returns the table of the redirects in rows.
+func ReadRules(rows pgx.Rows, err error) (*Table, error) {
 	if err != nil {
 		return nil, err
 	}
