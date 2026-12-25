@@ -1011,6 +1011,7 @@ function TextField({
 }
 
 function SectionFields({ block, editable, set }: { block: Json; editable: boolean; set: Patch }) {
+  const entryText = useEntryText();
   const text = (key: string, label: string, opts: { long?: boolean; required?: boolean } = {}) => (
     <TextField label={label} field={key} value={block[key]} editable={editable} onChange={(v) => set({ [key]: v })} {...opts} />
   );
@@ -1051,7 +1052,8 @@ function SectionFields({ block, editable, set }: { block: Json; editable: boolea
           {editable && (
             <ColumnCount columns={columns} onChange={(next) => set({ columns: next })} />
           )}
-          <div className="sec-columns" data-count={columns.length}>
+          {/* The columns run as the page shows them; each one goes back to the admin's direction. */}
+          <div className="sec-columns" data-count={columns.length} dir={entryText.dir}>
             {columns.map((c, i) => (
               <BlocksField
                 key={i}
@@ -1600,7 +1602,7 @@ function BlocksField({
     if (editor && editor.isEditable !== editable) editor.setEditable(editable, false);
   }, [editor, editable]);
   return (
-    <div className="sec-blocks" data-field={field}>
+    <div className="sec-blocks" data-field={field} {...ADMIN_TEXT}>
       <span id={`${id}-label`} className="ui-label">
         {label}
       </span>

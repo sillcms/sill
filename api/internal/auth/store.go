@@ -70,8 +70,9 @@ type Store struct {
 	// stops any token older than it from authenticating.
 	MaxTokenLifetime time.Duration
 	// AdminURL is the admin's address, where invite links point.
-	AdminURL  string
-	emailJobs JobInserter
+	AdminURL   string
+	emailJobs  JobInserter
+	signInJobs JobInserter
 }
 
 func NewStore(pool *pgxpool.Pool) *Store {

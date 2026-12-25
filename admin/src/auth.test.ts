@@ -25,13 +25,13 @@ describe('login', () => {
   test('a 200 signs the user in', async () => {
     const user = { id: 'u1', email: 'a@example.com', name: 'A', role: 'admin' };
     fakeFetch(200, { data: user });
-    expect(await login('a@example.com', 'pw')).toEqual({ user });
+    expect(await login('a@example.com', 'pw', false)).toEqual({ user });
   });
 
   test('a 202 asks for the second step instead of treating the challenge as a user', async () => {
     const challenge: TwoFactorChallenge = { two_factor_required: true, setup_required: false };
     fakeFetch(202, { data: challenge });
-    expect(await login('a@example.com', 'pw')).toEqual({ challenge });
+    expect(await login('a@example.com', 'pw', false)).toEqual({ challenge });
   });
 });
 

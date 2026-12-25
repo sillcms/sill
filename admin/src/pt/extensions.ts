@@ -2,6 +2,7 @@ import { type Extensions, Mark, mergeAttributes, Node, type NodeViewRenderer } f
 import StarterKit from '@tiptap/starter-kit';
 import { MARK, NODE } from './convert';
 import { safeHref } from './href';
+import { PtListNumbers } from './list-numbers';
 
 // Attributes that only carry stored data for the converter: never rendered as
 // HTML attributes, and not copied to the new block when Enter splits one.
@@ -223,6 +224,7 @@ const PtCode = Mark.create({
 export function ptExtensions(sectionView: NodeViewRenderer | null = null): Extensions {
   return [
     PtText,
+    PtListNumbers,
     PtImage,
     PtRaw,
     PtSection.configure({ view: sectionView }),

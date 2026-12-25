@@ -6,7 +6,7 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError, checkSessionExpiry, errorText, login, logout, sessionQuery } from './api';
 import { leaveAfterSignOut } from './auth';
-import { AuthError, PasswordInput } from './auth-ui';
+import { AuthError, KeepSignedIn, PasswordInput } from './auth-ui';
 import { announcement, CheckBackoff, countdown, noteEnded, noteStayed, noteWarningClosed, pageOwner, phase, readShared, sessionState, warningRemaining } from './session-expiry';
 import { browserStorage, clearAllDrafts, pruneDrafts } from './editor/draft-store';
 import { typistOf } from './entry-save';
@@ -232,6 +232,7 @@ function ExpiryWarning({ remainingMs }: { remainingMs: number }) {
 const SignInSchema = z.object({
   email: z.email('Enter your email address.'),
   password: z.string().min(1, 'Enter your password.'),
+  keepSignedIn: z.boolean(),
 });
 type SignInForm = z.infer<typeof SignInSchema>;
 
@@ -247,10 +248,12 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
     register,
     handleSubmit,
     reset,
+    setValue,
+    watch,
     formState: { errors },
-  } = useForm<SignInForm>({ resolver: zodResolver(SignInSchema), defaultValues: { email: '', password: '' } });
+  } = useForm<SignInForm>({ resolver: zodResolver(SignInSchema), defaultValues: { email: '', password: '', keepSignedIn: false } });
   const signIn = useMutation({
-    mutationFn: (values: SignInForm) => login(values.email, values.password),
+    mutationFn: (values: SignInForm) => login(values.email, values.password, values.keepSignedIn),
     gcTime: 0,
     meta: { errorToast: false },
     onSuccess: async (result): Promise<void> => {
@@ -326,6 +329,7 @@ function SignInDialog({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
             />
             {errors.password && <AuthError id="session-password-error">{errors.password.message}</AuthError>}
           </div>
+          <KeepSignedIn checked={watch('keepSignedIn')} onCheckedChange={(checked) => setValue('keepSignedIn', checked)} />
           <div className="session-signin-actions">
             <Link to="/login" target="_blank" className="ui-btn ui-btn-ghost">
               Use the sign-in page in a new tab

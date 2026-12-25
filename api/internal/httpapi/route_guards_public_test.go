@@ -15,6 +15,7 @@ var publicAdminRoutes = map[string]string{
 	"GET /api/v1/admin/session/oidc":                "tells the sign-in page whether single sign-on is on",
 	"GET /api/v1/admin/session/oidc/callback":       "the identity provider redirects here before a session exists",
 	"GET /api/v1/admin/session/oidc/start":          "starts single sign-on before a session exists",
+	"GET /api/v1/admin/session/options":             "tells the sign-in page whether to offer Keep me signed in",
 	"POST /api/v1/admin/session/passkey/begin":      "starts a passkey sign-in before a session exists",
 }
 

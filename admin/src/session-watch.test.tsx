@@ -28,9 +28,12 @@ let ticks: (() => void)[] = [];
 let asked: string[] = [];
 let sent: Request[] = [];
 let answer: () => Response | Promise<Response> = () => new Response(null, { status: 503 });
+// What the sign-in dialog hears about Keep me signed in, beside the answers above.
+let allowKeep = true;
 const cleanups: (() => Promise<void>)[] = [];
 
 beforeEach(() => {
+  allowKeep = true;
   now = t0;
   setSystemTime(now);
   ticks = [];
@@ -53,6 +56,7 @@ beforeEach(() => {
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/session/options')) return Response.json({ data: { allow_keep_signed_in: allowKeep } });
       asked.push(url.pathname.replace('/api/v1/admin', ''));
       sent.push(new Request(url, init));
       return answer();
@@ -644,6 +648,39 @@ test('a failed sign-in check shows its own error, not an older password error', 
   }
   expect(dialog()?.textContent).toContain('Could not reach the server.');
   expect(dialog()?.textContent).not.toContain('The password is wrong.');
+});
+
+test('the session-ended dialog can keep the next session', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1');
+  await act(async () => sessionState.end());
+  const checkbox = () => dialog()?.querySelector<HTMLElement>('[role="checkbox"]');
+  for (let i = 0; i < 20 && !checkbox(); i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  answer = () => Response.json({ detail: 'The password is wrong.' }, { status: 401 });
+  const box = checkbox();
+  expect(box?.getAttribute('aria-checked')).toBe('false');
+  // Base UI toggles through its hidden checkbox in the test DOM.
+  await act(async () => box?.closest('label')?.querySelector('input')?.click());
+  await act(async () => {
+    for (const [id, value] of [['session-email', 'u1@example.com'], ['session-password', 'pw']]) {
+      const el = document.querySelector<HTMLInputElement>(`#${id}`);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, value);
+      el?.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Sign in')?.click();
+  });
+  expect(dialog()?.textContent).toContain('The password is wrong.');
+  expect(await sent.at(-1)?.json()).toEqual({ email: 'u1@example.com', password: 'pw', keep_signed_in: true });
+});
+
+test('the session-ended dialog does not offer to keep the next session while the policy does not allow it', async () => {
+  recordExpiry(iso(t0 + 60 * minute));
+  await mount('u1');
+  allowKeep = false;
+  await act(async () => sessionState.end());
+  for (let i = 0; i < 20; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(dialog()?.querySelector('#session-password')).not.toBeNull();
+  expect(dialog()?.querySelector('[role="checkbox"]')).toBeNull();
 });
 
 test('Stay closes the warning even when the session request cannot reach the server', async () => {

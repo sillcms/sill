@@ -85,8 +85,8 @@ export function TrashDialog({ open, entries, onCancel, onConfirm }: { open: bool
   const indexing = checks.some((c) => c.data?.complete === false);
   const linked = entries.flatMap((entry, i) => {
     const page = checks[i]?.data;
-    const from = page && linkedFrom(page, ids);
-    return from && isLinked(from) ? [{ entry, from }] : [];
+    const from = page && linkedFrom(page, ids.filter((id) => id !== entry.id));
+    return from && (isLinked(from) || from.checked) ? [{ entry, from }] : [];
   });
   const only = entries.length === 1 ? entries[0] : undefined;
   return (
@@ -127,9 +127,15 @@ export function TrashDialog({ open, entries, onCancel, onConfirm }: { open: bool
           {linked.map(({ entry, from }) => (
             <section key={entry.id} className="rf-group" aria-label={`What links to ${entry.title || 'Untitled'}`}>
               <h3 className="rf-h">
-                {countText(from.all)} {from.all.entries + from.all.menus === 1 ? 'links' : 'link'} to {only ? 'it' : `“${entry.title || 'Untitled'}”`}
+                {isLinked(from) ? `${from.checked ? 'At least ' : ''}${countText(from.all)} ${from.all.entries + from.all.menus === 1 ? 'links' : 'link'}` : 'More may link'} to{' '}
+                {only ? 'it' : `“${entry.title || 'Untitled'}”`}
               </h3>
               <ReferenceList from={from} max={only ? 10 : 3} />
+              {from.checked && (
+                <p className="rf-note">
+                  Only the first {from.checked.rows} of {from.checked.of} were checked against your selection.
+                </p>
+              )}
             </section>
           ))}
           {linked.length === 0 && failed.length === 0 && !indexing && <p className="rf-note">No {only ? '' : 'other '}entry or menu links to {only ? 'it' : 'them'}.</p>}

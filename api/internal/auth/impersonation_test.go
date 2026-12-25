@@ -85,7 +85,7 @@ func TestImpersonationSwitchesAndReturns(t *testing.T) {
 		t.Fatalf("ActiveSessionUser = %v, %v, want the editor", active, err)
 	}
 
-	history, err := store.ListLoginHistory(ctx, editor.ID, 50, 0)
+	history, err := store.ListLoginHistory(ctx, editor.ID, auth.LoginHistoryFilter{}, 50, 0)
 	if err != nil || len(history) != 0 {
 		t.Fatalf("editor login history = %v, %v, want none", history, err)
 	}
