@@ -23,7 +23,7 @@ func unpurgedControl(staleIfError time.Duration) string {
 }
 
 // purgedEntryControl is the header of an entry page while a CDN is purged by tag.
-const purgedEntryControl = "public, s-maxage=3600, stale-while-revalidate=86400, stale-if-error=604800"
+const purgedEntryControl = "public, s-maxage=3600, stale-while-revalidate=600, stale-if-error=604800"
 
 const searchKind = "/search/?q=hello"
 
@@ -145,15 +145,15 @@ func TestEachKindHasItsOwnLifetime(t *testing.T) {
 	}{
 		{"/", 5 * time.Minute, "public, s-maxage=300, stale-while-revalidate=600" + week, "public, s-maxage=60, stale-while-revalidate=600" + week},
 		{"/de/", 5 * time.Minute, "public, s-maxage=300, stale-while-revalidate=600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
-		{"/hello/", time.Hour, "public, s-maxage=3600, stale-while-revalidate=86400" + week, "public, s-maxage=60, stale-while-revalidate=600" + week},
-		{"/hello.md", time.Hour, "public, s-maxage=3600, stale-while-revalidate=86400" + week, "public, s-maxage=60, stale-while-revalidate=600" + week},
-		{"/blog/", 10 * time.Minute, "public, s-maxage=600, stale-while-revalidate=3600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
-		{"/blog/page/2/", 10 * time.Minute, "public, s-maxage=600, stale-while-revalidate=3600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
-		{"/category/news/", 10 * time.Minute, "public, s-maxage=600, stale-while-revalidate=3600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
+		{"/hello/", time.Hour, "public, s-maxage=3600, stale-while-revalidate=600" + week, "public, s-maxage=60, stale-while-revalidate=600" + week},
+		{"/hello.md", time.Hour, "public, s-maxage=3600, stale-while-revalidate=600" + week, "public, s-maxage=60, stale-while-revalidate=600" + week},
+		{"/blog/", 10 * time.Minute, "public, s-maxage=600, stale-while-revalidate=600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
+		{"/blog/page/2/", 10 * time.Minute, "public, s-maxage=600, stale-while-revalidate=600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
+		{"/category/news/", 10 * time.Minute, "public, s-maxage=600, stale-while-revalidate=600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
 		{"/rss-en.xml", 5 * time.Minute, "public, s-maxage=300, stale-while-revalidate=600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
-		{"/sitemap-en.xml", time.Hour, "public, s-maxage=3600, stale-while-revalidate=86400" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
-		{"/llms.txt", time.Hour, "public, s-maxage=3600, stale-while-revalidate=86400" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
-		{"/AGENTS.md", time.Hour, "public, s-maxage=3600, stale-while-revalidate=86400" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
+		{"/sitemap-en.xml", time.Hour, "public, s-maxage=3600, stale-while-revalidate=600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
+		{"/llms.txt", time.Hour, "public, s-maxage=3600, stale-while-revalidate=600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
+		{"/AGENTS.md", time.Hour, "public, s-maxage=3600, stale-while-revalidate=600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
 		{"/robots.txt", 5 * time.Minute, "public, s-maxage=300, stale-while-revalidate=600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
 		{"/custom/", time.Minute, "public, s-maxage=60, stale-while-revalidate=600" + day, "public, s-maxage=60, stale-while-revalidate=600" + day},
 		{searchKind, time.Minute, "no-store", "no-store"},
@@ -185,7 +185,7 @@ func TestCDNGetsLongLifetimesOnlyWhilePublishesPurgeItByTag(t *testing.T) {
 	}{
 		{"purged by tag", SiteBehavior{}, tagPurgedCDN, purgedEntryControl},
 		{"no purge", SiteBehavior{}, func(*Config) {}, short},
-		{"purged by address", SiteBehavior{}, func(c *Config) { c.CDNPurgesByURL = true }, short},
+		{"purged by address", SiteBehavior{}, func(c *Config) { tagPurgedCDN(c); c.CDNPurgesByURL = true }, short},
 		{"purging turned off in the admin", SiteBehavior{CDNPurgeOff: true}, tagPurgedCDN, short},
 		{"a saved lifetime without a purge", SiteBehavior{CacheLifetimes: cachelifetime.Seconds{cachelifetime.Entries: 7200}}, func(*Config) {}, short},
 		{"PAGE_CACHE_TTL without a purge", SiteBehavior{}, func(c *Config) { c.PageTTL = 30 * time.Minute },
@@ -242,8 +242,8 @@ func TestSavedLifetimeAppliesFromTheNextRequest(t *testing.T) {
 		own    time.Duration
 		header string
 	}{
-		"/hello/":                        {2 * time.Minute, "public, s-maxage=120, stale-while-revalidate=2880, stale-if-error=604800"},
-		"/blog/":                         {10 * time.Minute, "public, s-maxage=600, stale-while-revalidate=3600, stale-if-error=86400"},
+		"/hello/":                        {2 * time.Minute, "public, s-maxage=120, stale-while-revalidate=20, stale-if-error=604800"},
+		"/blog/":                         {10 * time.Minute, "public, s-maxage=600, stale-while-revalidate=600, stale-if-error=86400"},
 		"/api/public/v1/entries?lang=en": {10 * time.Minute, "public, max-age=60, s-maxage=600, stale-while-revalidate=300"},
 		searchKind:                       {5 * time.Minute, "no-store"},
 	} {
@@ -284,7 +284,7 @@ func TestPageCacheTTLStaysTheLifetimeOfEveryPage(t *testing.T) {
 		"/rss-en.xml":     {90 * time.Second, "public, s-maxage=90, stale-while-revalidate=600, stale-if-error=86400"},
 		"/sitemap-en.xml": {90 * time.Second, "public, s-maxage=90, stale-while-revalidate=600, stale-if-error=86400"},
 		"/custom/":        {90 * time.Second, "public, s-maxage=90, stale-while-revalidate=600, stale-if-error=86400"},
-		"/blog/":          {20 * time.Minute, "public, s-maxage=1200, stale-while-revalidate=3600, stale-if-error=86400"},
+		"/blog/":          {20 * time.Minute, "public, s-maxage=1200, stale-while-revalidate=600, stale-if-error=86400"},
 	} {
 		door.checkOwnCopy(path, want.own)
 		if _, header, _ := door.get(path); header.Get("Cache-Control") != want.header {
@@ -349,6 +349,67 @@ func TestResizedImageOutlivesARendererBuild(t *testing.T) {
 	request(t, app, http.MethodGet, "/hello/", nil)
 	if _, _, again := request(t, app, http.MethodGet, image, nil); string(again) != string(first) {
 		t.Errorf("image after a new renderer build = %q, want the cached %q", again, first)
+	}
+}
+
+// The renderer purges the answer's tags before it answers, as a publish that
+// lands in the middle of a render does.
+func TestAnswerPurgedWhileItRenderedIsNotKept(t *testing.T) {
+	redis := func() (Store, *PurgeGate) {
+		store := newRedisStore(newFakeRedis())
+		store.purgeGate.trust(0)
+		return store, store.purgeGate
+	}
+	memory := func() (Store, *PurgeGate) { return NewMemoryStore(1 << 20), nil }
+	const image = "/_image/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85"
+	for _, tc := range []struct {
+		path, contentType, tags, purge string
+		open                           func() (Store, *PurgeGate)
+	}{
+		{"/hello/", "text/html", "entry:one, site", "entry:one", memory},
+		{"/hello/", "text/html", "entry:one, site", "entry:one", redis},
+		{"/api/public/v1/entries?lang=en", "application/json", "", publicAPITag, memory},
+		{"/api/public/v1/entries?lang=en", "application/json", "", publicAPITag, redis},
+		{searchKind, "text/html", "site", publicAPITag, memory},
+		{image, "image/webp", "", "media:0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10", memory},
+	} {
+		store, gate := tc.open()
+		t.Run(fmt.Sprintf("%s %T", tc.path, store), func(t *testing.T) {
+			var renders atomic.Int64
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if renders.Add(1) == 1 {
+					if err := store.PurgeTags(context.Background(), []string{tc.purge}); err != nil {
+						t.Errorf("purge: %v", err)
+					}
+				}
+				w.Header().Set("Content-Type", tc.contentType)
+				w.Header().Set("CDN-Cache-Control", "max-age=3600")
+				if tc.tags != "" {
+					w.Header().Set("X-Cache-Tags", tc.tags)
+				}
+				_, _ = fmt.Fprintf(w, "render %d", renders.Load())
+			}))
+			t.Cleanup(origin.Close)
+			app, err := NewApp(Config{
+				Origin: origin.URL, APIOrigin: origin.URL, Cache: store, PurgeGate: gate, Timeout: time.Second, CDNTagHeader: "Cache-Tag",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, header, body := request(t, app, http.MethodGet, tc.path, nil)
+			if string(body) != "render 1" || header.Get("Cache-Control") != "no-store" {
+				t.Errorf("%q with Cache-Control %q, want the first render and no-store", body, header.Get("Cache-Control"))
+			}
+			for _, name := range []string{"Cache-Tag", "CDN-Cache-Control"} {
+				if got := header.Get(name); got != "" {
+					t.Errorf("%s = %q, want none", name, got)
+				}
+			}
+			_, header, body = request(t, app, http.MethodGet, tc.path, nil)
+			if string(body) != "render 2" || header.Get("Cache-Tag") == "" {
+				t.Errorf("next request got %q with Cache-Tag %q, want a second render with its tags", body, header.Get("Cache-Tag"))
+			}
+		})
 	}
 }
 

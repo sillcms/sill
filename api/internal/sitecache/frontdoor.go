@@ -834,7 +834,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if resp.status == http.StatusOK && isCacheableRepresentation(resp.header) && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		entry.Tags = append(entry.Tags, addressTags(path, cacheKey)...)
-		d.store(c, cacheKey, entry)
+		entry = d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 	// A tagged permanent redirect (a configured home's own address) is cached and
@@ -843,7 +843,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		entry := d.entryFromResponse(resp)
 		entry.Status = resp.status
 		entry.Tags = append(entry.Tags, addressTags(path, cacheKey)...)
-		d.store(c, cacheKey, entry)
+		entry = d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 	// A stylesheet or a page that is not found is never stored, so it could not
@@ -985,7 +985,7 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		if tag := mediaTag(c.Query("href")); tag != "" {
 			entry.Tags = append(entry.Tags, tag)
 		}
-		d.store(c, key, entry)
+		entry = d.store(c, key, entry)
 		return d.writeImageEntry(c, entry, cacheControl, method == http.MethodHead)
 	}
 	if tag := mediaTag(c.Query("href")); tag != "" {
@@ -1223,6 +1223,9 @@ func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 		d.setCacheControl(c, d.responseKind(c, c.Path(), entry), staleIfError)
 	}
 	d.setCDNTags(c, entry.Tags)
+	if entry.Purged {
+		d.keepOutOfCaches(c)
+	}
 	if entry.Status != 0 {
 		return c.SendStatus(entry.Status)
 	}
@@ -1241,6 +1244,9 @@ func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, cacheControl strin
 	copyHeaders(c, entry.Header)
 	c.Set(fiber.HeaderCacheControl, cacheControl)
 	d.setCDNTags(c, entry.Tags)
+	if entry.Purged {
+		d.keepOutOfCaches(c)
+	}
 	c.Set(fiber.HeaderETag, entry.ETag)
 	if matchesETag(c.Get(fiber.HeaderIfNoneMatch), entry.ETag) {
 		c.Response().Header.Del(fiber.HeaderContentLength)

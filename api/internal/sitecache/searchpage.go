@@ -83,7 +83,7 @@ func (d *frontDoor) handleSearchPage(c fiber.Ctx, method string) error {
 	if resp.status == http.StatusOK && isCacheableRepresentation(resp.header) && searchPageShareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		entry.Tags = append(entry.Tags, publicAPITag)
-		d.store(c, cacheKey, entry)
+		entry = d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, head)
 	}
 	return writeOriginResponse(c, resp, head)

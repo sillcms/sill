@@ -66,7 +66,10 @@ func applyPrivate(ctx *fasthttp.RequestCtx, cdnTagHeader string) {
 	if marked, _ := ctx.UserValue(privateRequestKey).(bool); !marked {
 		return
 	}
-	header := &ctx.Response.Header
+	replaceCacheHeaders(&ctx.Response.Header, cdnTagHeader, privateCacheControl)
+}
+
+func replaceCacheHeaders(header *fasthttp.ResponseHeader, cdnTagHeader, cacheControl string) {
 	for _, name := range edgeCacheHeaders {
 		header.Del(name)
 	}
@@ -74,7 +77,13 @@ func applyPrivate(ctx *fasthttp.RequestCtx, cdnTagHeader string) {
 		header.Del(cdnTagHeader)
 	}
 	header.Del(fiber.HeaderCacheControl)
-	header.Set(fiber.HeaderCacheControl, privateCacheControl)
+	header.Set(fiber.HeaderCacheControl, cacheControl)
+}
+
+// keepOutOfCaches tells browsers and CDNs not to keep an answer that a purge
+// overtook while it rendered.
+func (d *frontDoor) keepOutOfCaches(c fiber.Ctx) {
+	replaceCacheHeaders(&c.Response().Header, d.cdnTagHeader, "no-store")
 }
 
 // hasCredentials reports whether the request carries an Authorization header
@@ -129,14 +138,23 @@ func privateRequest(c fiber.Ctx) bool {
 }
 
 // store writes entry to the page cache unless the request is private, so a
-// response to a signed-in or token request is never served to a visitor.
-func (d *frontDoor) store(c fiber.Ctx, key string, entry Entry) {
+// response to a signed-in or token request is never served to a visitor. It
+// returns entry, with Purged set when a purge overtook its render.
+func (d *frontDoor) store(c fiber.Ctx, key string, entry Entry) Entry {
 	if privateRequest(c) {
-		return
+		return entry
 	}
 	if entry.ExpiresAt.IsZero() {
 		own, _ := d.lifetimes(c, d.responseKind(c, key, entry))
 		entry.ExpiresAt = entry.StoredAt.Add(own.Fresh)
 	}
-	_ = d.cache.Set(requestContext(c), key, entry)
+	if err := d.cache.Set(requestContext(c), key, entry); err != nil {
+		return entry
+	}
+	// Reading it back asks the store which purges came since the render started.
+	// A copy from a later generation is another request's, stored after a purge.
+	if kept, ok, err := d.cache.Get(requestContext(c), key); err == nil && ok {
+		entry.Purged = kept.Purged || kept.Generation > entry.Generation
+	}
+	return entry
 }

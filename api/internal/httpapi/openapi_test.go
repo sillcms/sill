@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"gocms/api/internal/cachelifetime"
 	"gocms/api/internal/httpapi"
 	"gocms/api/openapi"
 )
@@ -83,5 +85,32 @@ func TestAdminOpenAPIIsServed(t *testing.T) {
 	var doc map[string]any
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&doc) != nil || doc["openapi"] != "3.1.0" {
 		t.Fatalf("GET /api/v1/openapi.json status = %d, openapi = %v", resp.StatusCode, doc["openapi"])
+	}
+}
+
+// PAGE_CACHE_TTL has no upper limit, and the settings API returns it as the
+// default lifetime of every page kind.
+func TestOpenAPIAllowsEveryDefaultCacheLifetime(t *testing.T) {
+	var doc struct {
+		Components struct {
+			Schemas struct {
+				CacheLifetimes struct {
+					Properties map[cachelifetime.Kind]struct {
+						Maximum *int `json:"maximum"`
+					} `json:"properties"`
+				} `json:"CacheLifetimes"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(openapi.Admin, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for kind, seconds := range cachelifetime.Defaults(48 * time.Hour) {
+		property, ok := doc.Components.Schemas.CacheLifetimes.Properties[kind]
+		if !ok {
+			t.Errorf("CacheLifetimes has no %s", kind)
+		} else if property.Maximum != nil && seconds > *property.Maximum {
+			t.Errorf("with PAGE_CACHE_TTL=48h the default of %s is %d, over the maximum %d", kind, seconds, *property.Maximum)
+		}
 	}
 }

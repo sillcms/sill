@@ -121,7 +121,14 @@ Every public write bumps the purge generations of its tags in PostgreSQL in the 
 transaction, and those rows are the durable copy of the invalidation. With both drivers the purge
 listener compares them with the broadcasts it heard, once a minute and each time it connects, and applies
 every purge it missed. A broadcast that is lost, for example because the connection died without an
-error, therefore leaves an old page for about a minute at most, however long its lifetime is.
+error, therefore leaves an old page in Sill's own cache for about a minute at most, however long its
+lifetime is. In that minute the API server can hand a CDN the old page again. If the CDN was purged before
+that, it keeps the page until its [lifetime](#what-a-cdn-keeps) runs out, or until you use **Clear cached
+pages** in **Publishing**.
+
+An API server that can't reach PostgreSQL can't find a purge it missed. With `PAGE_CACHE=memory` it keeps
+serving its copies until their lifetime runs out or it connects again. With Redis it serves no copy as
+fresh from the moment it notices the lost connection.
 
 Redis holds only the reconciled copy. When the purge listener starts, reconnects its PostgreSQL LISTEN connection or sees a Redis
 call fail, it closes that instance's shared-cache hits, reads the durable generations and applies
@@ -490,11 +497,11 @@ Each kind of response has its own lifetime. An administrator (`settings:manage`)
 | Kind | What it covers | Default lifetime | `stale-while-revalidate` |
 |---|---|---|---|
 | `home` | the home page of each language | 5 minutes | 10 minutes |
-| `entries` | entry pages and their markdown mirrors | 1 hour | 1 day |
-| `archives` | lists of entries, term archives and their numbered pages | 10 minutes | 1 hour |
+| `entries` | entry pages and their markdown mirrors | 1 hour | 10 minutes |
+| `archives` | lists of entries, term archives and their numbered pages | 10 minutes | 10 minutes |
 | `search` | the search page and the public API's search | 1 minute | none; browsers and CDNs get `no-store` |
 | `feeds` | RSS feeds | 5 minutes | 10 minutes |
-| `sitemaps` | sitemaps, `llms.txt`, `llms-full.txt`, `sitemap.md` and `AGENTS.md` | 1 hour | 1 day |
+| `sitemaps` | sitemaps, `llms.txt`, `llms-full.txt`, `sitemap.md` and `AGENTS.md` | 1 hour | 10 minutes |
 | `public_api` | the public API, search left out | 1 minute | 5 minutes |
 | `robots` | `robots.txt` | 5 minutes | 10 minutes |
 | `redirects` | managed redirects (`301`, `302`, `307`) and the redirects the renderer makes | 5 minutes | none |
@@ -504,7 +511,12 @@ Each kind of response has its own lifetime. An administrator (`settings:manage`)
 - `0` renders the page for every request and sends `Cache-Control: public, max-age=0, must-revalidate`.
   The last copy is still kept for a renderer failure.
 - A lifetime below the default shortens `stale-while-revalidate` in proportion; a longer one leaves it
-  as it is.
+  as it is. It is never over 10 minutes, because some browsers follow it for their own copy.
+- When a purge reaches a copy that is still being rendered, the visitor who asked for it gets it with
+  `Cache-Control: no-store` and without CDN tags, and the next request renders the page again.
+- A stored lifetime that is not a whole number, which only a change made directly in the database can
+  leave, counts as not set. The API logs `settings.cache_lifetimes_invalid`, and the next save in
+  **Settings > Cache** replaces it.
 - A page without the `site` tag, such as one a custom theme adds without `X-Cache-Tags`, has no setting.
   It stays at one minute, because no publish purges it.
 - Resized images, `/_astro/` files and media keep their own lifetimes. Private answers, previews, errors
@@ -535,8 +547,13 @@ cannot remove an old page there, so the `s-maxage` is one minute at most, with a
 minutes at most. Purging by URL counts as such a case, because it [can't list every address](#purging-by-url).
 A longer `PAGE_CACHE_TTL` raises the limit to its own value.
 
-Turning CDN purging off shortens only the answers sent after that. A copy the CDN has already keeps its old
-lifetime, so clear the cache first.
+Turning CDN purging off shortens only the answers sent after that, on every API server at once. A copy the
+CDN has already keeps its old lifetime, so use **Clear cached pages** first and wait until that publish has
+finished: one that starts after the switch skips the CDN.
+
+A publish tries a CDN purge up to five times. If every try fails, the CDN keeps an old page for the
+`s-maxage` above and up to 10 minutes more while it fetches the new one: an hour or more for an entry page.
+The history in **Publishing** shows that publish as failed, and you can retry it there.
 
 ## Redirects in memory
 

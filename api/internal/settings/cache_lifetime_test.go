@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -62,18 +63,21 @@ func TestCacheLifetimesRoundTrip(t *testing.T) {
 func TestCacheLifetimeLimits(t *testing.T) {
 	store := NewStore(testdb.Open(t), &testdb.Notifier{})
 	for _, tc := range []struct {
+		name    string
 		kind    cachelifetime.Kind
-		seconds int
+		seconds *int
 	}{
-		{cachelifetime.Entries, -1},
-		{cachelifetime.Search, 86401},
-		{"media", 60},
-		{cachelifetime.Unpurgeable, 60},
+		{"below zero", cachelifetime.Entries, new(-1)},
+		{"over a day", cachelifetime.Search, new(86401)},
+		{"unknown kind", "media", new(60)},
+		{"unknown kind set to null", "posts", nil},
+		{"kind without a setting", cachelifetime.Unpurgeable, new(60)},
+		{"kind without a setting, set to null", cachelifetime.Unpurgeable, nil},
 	} {
-		_, err := store.Put(t.Context(), uuid.Nil, Input{CacheLifetimeSeconds: map[cachelifetime.Kind]*int{tc.kind: &tc.seconds}})
+		_, err := store.Put(t.Context(), uuid.Nil, Input{CacheLifetimeSeconds: map[cachelifetime.Kind]*int{tc.kind: tc.seconds}})
 		var v ValidationError
 		if want := "cache_lifetime_seconds." + string(tc.kind); !errors.As(err, &v) || v.Field != want {
-			t.Errorf("%s = %d: %v, want a validation error on %s", tc.kind, tc.seconds, err, want)
+			t.Errorf("%s: %v, want a validation error on %s", tc.name, err, want)
 		}
 	}
 	if got, err := store.Get(t.Context()); err != nil || len(got.CacheLifetimeSeconds) != 0 {
@@ -124,7 +128,8 @@ func TestPublicSettingsTellTheFrontDoorAboutLanguagesAndPurging(t *testing.T) {
 	if _, err := store.Put(t.Context(), uuid.Nil, Input{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE site_settings SET cdn_purge_enabled = false`); err != nil {
+	store.CDNTest = func(context.Context) error { return nil }
+	if _, err := store.SetCDNPurge(t.Context(), uuid.New(), false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE languages SET active = false WHERE code = 'de'`); err != nil {
@@ -136,31 +141,35 @@ func TestPublicSettingsTellTheFrontDoorAboutLanguagesAndPurging(t *testing.T) {
 	}
 }
 
-// Two servers read a saved lifetime from their own snapshot, also when the
-// broadcast about the save reaches neither.
-func TestEveryServerFollowsASavedLifetime(t *testing.T) {
-	pool := testdb.Open(t)
-	store := NewStore(pool, &testdb.Notifier{})
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+// startServers returns the settings snapshot of n servers, each with a purge
+// listener of its own on channel.
+func startServers(ctx context.Context, t *testing.T, n int, store *Store, channel string, checkInterval time.Duration) []*Cache {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
+	var servers sync.WaitGroup
+	t.Cleanup(func() { cancel(); servers.Wait() })
 	var caches []*Cache
-	for range 2 {
+	for range n {
 		cache, err := NewCache(ctx, store)
 		if err != nil {
 			t.Fatal(err)
 		}
 		listener := &sitecache.NotifyListener{
-			Pool: pool, Store: sitecache.NewMemoryStore(1 << 20), Settings: cache, CheckInterval: 20 * time.Millisecond,
-			Channel: "settings_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12],
+			Pool: store.pool, Store: sitecache.NewMemoryStore(1 << 20), Settings: cache, CheckInterval: checkInterval, Channel: channel,
 		}
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			_ = listener.Run(ctx)
-		}()
-		t.Cleanup(func() { cancel(); <-done })
+		servers.Go(func() { _ = listener.Run(ctx) })
 		caches = append(caches, cache)
 	}
+	return caches
+}
+
+// Two servers read a saved lifetime from their own snapshot, also when the
+// broadcast about the save reaches neither.
+func TestEveryServerFollowsASavedLifetime(t *testing.T) {
+	store := NewStore(testdb.Open(t), &testdb.Notifier{})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	caches := startServers(ctx, t, 2, store, "settings_test_"+strings.ReplaceAll(uuid.NewString(), "-", "")[:12], 20*time.Millisecond)
 	if _, err := store.Put(ctx, uuid.Nil, Input{CacheLifetimeSeconds: map[cachelifetime.Kind]*int{cachelifetime.Entries: new(120)}}); err != nil {
 		t.Fatal(err)
 	}
@@ -174,5 +183,84 @@ func TestEveryServerFollowsASavedLifetime(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+	}
+}
+
+// The switch purges nothing, so without a message of its own a server would
+// give a CDN that is no longer purged the long lifetimes until its next reload.
+func TestEveryServerFollowsTheCDNPurgeSwitchAtOnce(t *testing.T) {
+	store := NewStore(testdb.Open(t), &testdb.Notifier{})
+	store.CDNTest = func(context.Context) error { return nil }
+	ctx := t.Context()
+	caches := startServers(ctx, t, 2, store, "", time.Hour)
+	const listening = `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query = 'LISTEN "sitecache_purge"'`
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var n int
+		if err := store.pool.QueryRow(ctx, listening).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == len(caches) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d servers listen", n, len(caches))
+		}
+	}
+	for _, on := range []bool{false, true} {
+		if _, err := store.SetCDNPurge(ctx, uuid.New(), on); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for i, cache := range caches {
+			for {
+				if public, err := cache.Public(ctx); err == nil && public.CDNPurgeOff == !on {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("purging switched to %v: server %d still has the old setting", on, i+1)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	}
+}
+
+// Only hand-written SQL or a database restored from another version can store
+// such a value. The server has to start with it, and the settings screen has to
+// load and replace it.
+func TestUnreadableStoredLifetimeFallsBackToTheDefault(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+	logs := captureLogs(t)
+	for _, value := range []string{`"1h"`, `1.5`, `99999999999999999999`, `null`} {
+		t.Run(value, func(t *testing.T) {
+			if _, err := pool.Exec(ctx, `INSERT INTO site_settings (id, cache_lifetime_seconds) VALUES (true, $1)
+				ON CONFLICT (id) DO UPDATE SET cache_lifetime_seconds = EXCLUDED.cache_lifetime_seconds`,
+				`{"entries": `+value+`, "feeds": 60}`); err != nil {
+				t.Fatal(err)
+			}
+			want := cachelifetime.Seconds{cachelifetime.Feeds: 60}
+			cache, err := NewCache(ctx, store)
+			if err != nil {
+				t.Fatalf("start: %v", err)
+			}
+			if public, _ := cache.Public(ctx); !maps.Equal(public.CacheLifetimes, want) {
+				t.Errorf("the front door reads %v, want %v", public.CacheLifetimes, want)
+			}
+			if got, err := store.Get(ctx); err != nil || !maps.Equal(got.CacheLifetimeSeconds, want) {
+				t.Errorf("get = %v, %v, want %v", got.CacheLifetimeSeconds, err, want)
+			}
+			if _, err := store.Put(ctx, uuid.Nil, Input{}); err != nil {
+				t.Errorf("saving another setting: %v", err)
+			}
+			got, err := store.Put(ctx, uuid.Nil, Input{CacheLifetimeSeconds: map[cachelifetime.Kind]*int{cachelifetime.Entries: new(120)}})
+			if want := (cachelifetime.Seconds{cachelifetime.Entries: 120}); err != nil || !maps.Equal(got.CacheLifetimeSeconds, want) {
+				t.Errorf("repair = %v, %v, want %v", got.CacheLifetimeSeconds, err, want)
+			}
+		})
+	}
+	if n := strings.Count(logs.String(), "event=settings.cache_lifetimes_invalid"); n != 1 {
+		t.Errorf("%d warnings, want one for the whole process:\n%s", n, logs.String())
 	}
 }

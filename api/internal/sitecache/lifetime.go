@@ -73,7 +73,7 @@ func (d *frontDoor) isLanguageRoot(c fiber.Ctx, path string) bool {
 func (d *frontDoor) lifetimes(c fiber.Ctx, kind cachelifetime.Kind) (own, cdn cachelifetime.Lifetime) {
 	b, ok := d.behavior(c)
 	own = cachelifetime.For(kind, b.CacheLifetimes, d.pageTTL)
-	if d.cdnTagHeader != "" && !b.CDNPurgeOff && (ok || d.siteBehavior == nil) {
+	if d.cdnTagHeader != "" && !d.cdnPurgesByURL && !b.CDNPurgeOff && (ok || d.siteBehavior == nil) {
 		return own, own
 	}
 	return own, own.ForUnpurgedCDN(d.pageTTL)

@@ -4,7 +4,10 @@
 package cachelifetime
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 )
@@ -32,6 +35,11 @@ const (
 // Max is the longest lifetime a setting may have.
 const Max = 24 * time.Hour
 
+// maxStale is the longest stale time a kind may have, also behind a CDN that is
+// purged by tag: a browser can follow stale-while-revalidate for its own copy,
+// and no purge reaches a browser.
+const maxStale = 10 * time.Minute
+
 // Lifetime says how long a copy is fresh, and for how much longer a CDN may
 // show it while it fetches a new one.
 type Lifetime struct {
@@ -40,7 +48,7 @@ type Lifetime struct {
 
 // UnpurgedCDN is the longest lifetime sent to a CDN that Sill cannot purge by
 // tag: a change shows there only when the copy runs out.
-var UnpurgedCDN = Lifetime{Fresh: time.Minute, Stale: 10 * time.Minute}
+var UnpurgedCDN = Lifetime{Fresh: time.Minute, Stale: maxStale}
 
 type row struct {
 	kind Kind
@@ -50,14 +58,14 @@ type row struct {
 }
 
 var table = []row{
-	{Home, Lifetime{5 * time.Minute, 10 * time.Minute}, true},
-	{Entries, Lifetime{time.Hour, 24 * time.Hour}, true},
-	{Archives, Lifetime{10 * time.Minute, time.Hour}, true},
+	{Home, Lifetime{5 * time.Minute, maxStale}, true},
+	{Entries, Lifetime{time.Hour, maxStale}, true},
+	{Archives, Lifetime{10 * time.Minute, maxStale}, true},
 	{Search, Lifetime{time.Minute, 5 * time.Minute}, false},
-	{Feeds, Lifetime{5 * time.Minute, 10 * time.Minute}, true},
-	{Sitemaps, Lifetime{time.Hour, 24 * time.Hour}, true},
+	{Feeds, Lifetime{5 * time.Minute, maxStale}, true},
+	{Sitemaps, Lifetime{time.Hour, maxStale}, true},
 	{PublicAPI, Lifetime{time.Minute, 5 * time.Minute}, false},
-	{Robots, Lifetime{5 * time.Minute, 10 * time.Minute}, true},
+	{Robots, Lifetime{5 * time.Minute, maxStale}, true},
 	{Redirects, Lifetime{Fresh: 5 * time.Minute}, false},
 	{Unpurgeable, UnpurgedCDN, true},
 }
@@ -72,6 +80,27 @@ func find(kind Kind) row {
 
 // Seconds holds one lifetime per kind in seconds, as settings store them.
 type Seconds map[Kind]int
+
+// Decode reads the lifetimes settings store. A kind whose value is null or not a
+// whole number is left out, so it has its default; the error names the ones that
+// are not a number, and the readable ones are returned beside it.
+func Decode(raw []byte) (Seconds, error) {
+	out := Seconds{}
+	var stored map[Kind]json.RawMessage
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return out, err
+	}
+	var errs []error
+	for _, kind := range slices.Sorted(maps.Keys(stored)) {
+		var seconds *int
+		if err := json.Unmarshal(stored[kind], &seconds); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", kind, err))
+		} else if seconds != nil {
+			out[kind] = *seconds
+		}
+	}
+	return out, errors.Join(errs...)
+}
 
 // Check reports whether a setting may give kind this many seconds.
 func Check(kind Kind, seconds int) error {

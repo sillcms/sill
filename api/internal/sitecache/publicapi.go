@@ -221,7 +221,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 		entry := d.entryFromResponse(resp)
 		http.Header(entry.Header).Del(fiber.HeaderXRequestID)
 		entry.Tags = []string{publicAPITag}
-		d.store(c, cacheKey, entry)
+		entry = d.store(c, cacheKey, entry)
 		return d.writePublicAPIEntry(c, entry, method == http.MethodHead)
 	}
 	return writePublicAPIOriginResponse(c, resp, method == http.MethodHead)
@@ -261,6 +261,9 @@ func (d *frontDoor) writePublicAPIEntry(c fiber.Ctx, entry Entry, head bool) err
 	header.Del(fiber.HeaderXRequestID)
 	copyHeaders(c, header)
 	d.setCacheControl(c, cachelifetime.PublicAPI, 0)
+	if entry.Purged {
+		d.keepOutOfCaches(c)
+	}
 	c.Set(fiber.HeaderETag, entry.ETag)
 	setPublicAPIHeaders(c)
 	if matchesETag(c.Get(fiber.HeaderIfNoneMatch), entry.ETag) {

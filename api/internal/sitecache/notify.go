@@ -18,7 +18,7 @@ import (
 )
 
 // NotifyChannel carries cache purge broadcasts to every front-door instance.
-const NotifyChannel = "sitecache_purge"
+const NotifyChannel = deploy.PurgeChannel
 
 const maxNotifyPayloadBytes = 7000 // PostgreSQL's hard limit is 8000 bytes.
 
@@ -188,10 +188,8 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 	// Notifications sent while the connection was down are lost, so settings
 	// reload after every reconnect. The first connect needs none: the cache
 	// was loaded at startup.
-	if l.listened && l.Settings != nil {
-		if err := reloadWithRetry(ctx, l.Settings); err != nil && !errors.Is(err, context.Canceled) && l.OnError != nil {
-			l.OnError(err)
-		}
+	if l.listened {
+		l.reloadSettings(ctx)
 	}
 	l.listened = true
 	if durable {
@@ -231,6 +229,10 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 				}
 				return err
 			}
+			if notification.Payload == deploy.SettingsChanged {
+				l.reloadSettings(ctx)
+				continue
+			}
 			if err := json.Unmarshal([]byte(notification.Payload), &message); err != nil {
 				continue // a malformed payload is not a reason to stop invalidating content
 			}
@@ -241,11 +243,7 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 		}
 		// Settings reload before the purge: a page rendered between the two
 		// would otherwise be cached with the old settings.
-		if l.Settings != nil {
-			if err := reloadWithRetry(ctx, l.Settings); err != nil && !errors.Is(err, context.Canceled) && l.OnError != nil {
-				l.OnError(err)
-			}
-		}
+		l.reloadSettings(ctx)
 		if durable && message.Generation > 0 {
 			err = l.purgeDurableWithRetry(ctx, applier, message.Tags, message.Generation)
 		} else {
@@ -259,6 +257,15 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 				l.OnError(err)
 			}
 		}
+	}
+}
+
+func (l *NotifyListener) reloadSettings(ctx context.Context) {
+	if l.Settings == nil {
+		return
+	}
+	if err := reloadWithRetry(ctx, l.Settings); err != nil && !errors.Is(err, context.Canceled) && l.OnError != nil {
+		l.OnError(err)
 	}
 }
 

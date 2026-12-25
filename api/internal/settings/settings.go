@@ -352,13 +352,12 @@ func (in *Input) normalize() error {
 	}
 	for _, kind := range slices.Sorted(maps.Keys(in.CacheLifetimeSeconds)) {
 		seconds := in.CacheLifetimeSeconds[kind]
-		if seconds == nil {
-			delete(in.CacheLifetimeSeconds, kind)
-			continue
-		}
-		if err := cachelifetime.Check(kind, *seconds); err != nil {
+		if err := cachelifetime.Check(kind, deref(seconds)); err != nil {
 			field := "cache_lifetime_seconds." + string(kind)
 			return ValidationError{Msg: field + ": " + err.Error(), Field: field}
+		}
+		if seconds == nil {
+			delete(in.CacheLifetimeSeconds, kind)
 		}
 	}
 	if in.AgentSettings != nil {
@@ -462,8 +461,10 @@ type Store struct {
 	pool   *pgxpool.Pool
 	notify deploy.PublicChangeNotifier
 	model  *model.Model
-	// agentSettingsWarned keeps a corrupted out-of-band value from logging on every read.
-	agentSettingsWarned sync.Once
+	// agentSettingsWarned and cacheLifetimesWarned keep a corrupted out-of-band
+	// value from logging on every read.
+	agentSettingsWarned  sync.Once
+	cacheLifetimesWarned sync.Once
 	// DefaultRenderMode applies while render_mode has never been saved; empty
 	// means RenderLive.
 	DefaultRenderMode string
@@ -521,7 +522,7 @@ type querier interface {
 func get(ctx context.Context, q querier) (Settings, error) {
 	out := Settings{Languages: map[string]LanguageSettings{}}
 	var google, bing *string
-	var rawAgents []byte
+	var rawAgents, rawLifetimes []byte
 	err := q.QueryRow(ctx, `SELECT
 			COALESCE((SELECT code FROM languages WHERE is_default), ''),
 			s.google_site_verification, s.bing_site_verification, COALESCE(s.timezone, $1),
@@ -548,7 +549,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			&out.SEOTemplates.Post.Noindex, &out.SEOTemplates.Page.Noindex,
 			&out.DefaultShareImageID,
 			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.RequireApproval, &out.WritingBrief, &out.RenderMode,
-			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &rawAgents, &out.CacheLifetimeSeconds, &out.UpdatedAt)
+			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &rawAgents, &rawLifetimes, &out.UpdatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -557,6 +558,8 @@ func get(ctx context.Context, q querier) (Settings, error) {
 		out.AgentSettings.AICrawlers = map[string]string{}
 		out.AgentSettingsUnreadable = true
 	}
+	// The same holds here; Public logs what cannot be read.
+	out.CacheLifetimeSeconds, _ = cachelifetime.Decode(rawLifetimes)
 	out.GoogleSiteVerification = deref(google)
 	out.BingSiteVerification = deref(bing)
 	rows, err := q.Query(ctx, `SELECT lang, site_name, tagline, description, home_entry_id FROM site_language_settings ORDER BY lang`)
@@ -575,11 +578,13 @@ func get(ctx context.Context, q querier) (Settings, error) {
 	return out, rows.Err()
 }
 
-func deref(s *string) string {
-	if s == nil {
-		return ""
+// deref returns the value v points to, or the zero value for nil.
+func deref[T any](v *T) T {
+	if v == nil {
+		var zero T
+		return zero
 	}
-	return *s
+	return *v
 }
 
 func nullable(s string) *string {
@@ -807,7 +812,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	var google, bing *string
 	var shareKey, renderMode *string
 	var analyticsProvider, analyticsSiteID *string
-	var rawAgents []byte
+	var rawAgents, rawLifetimes []byte
 	t := &out.SEOTemplates
 	err := s.pool.QueryRow(ctx, `SELECT s.google_site_verification, s.bing_site_verification,
 			s.seo_title_template, s.seo_description_template, s.seo_category_title_template, s.seo_category_description_template,
@@ -824,7 +829,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey,
 		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &renderMode,
 		&out.LanguageFallback.Post, &out.LanguageFallback.Page,
-		&analyticsProvider, &analyticsSiteID, &rawAgents, &out.CacheLifetimes, &out.CDNPurgeOff)
+		&analyticsProvider, &analyticsSiteID, &rawAgents, &rawLifetimes, &out.CDNPurgeOff)
 	if errors.Is(err, pgx.ErrNoRows) {
 		out.LanguageFallback = LanguageFallback{Post: FallbackHide, Page: FallbackHide}
 		out.AgentSettings = &AgentSettings{AICrawlers: map[string]string{}}
@@ -839,6 +844,12 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 			})
 		} else {
 			out.AgentSettings = &agents
+		}
+		if out.CacheLifetimes, err = cachelifetime.Decode(rawLifetimes); err != nil {
+			s.cacheLifetimesWarned.Do(func() {
+				logging.FromContext(ctx).WarnContext(ctx, "stored cache lifetimes unreadable; those kinds use their default",
+					"event", "settings.cache_lifetimes_invalid", "err", err)
+			})
 		}
 	}
 	out.RenderMode = s.renderMode(renderMode)

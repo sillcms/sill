@@ -6810,7 +6810,7 @@ export interface components {
             writing_brief: string;
             /** @description The saved lifetimes. A kind it leaves out has the one in cache_lifetime_default_seconds */
             cache_lifetime_seconds: components["schemas"]["CacheLifetimes"];
-            /** @description Read-only. The lifetime of every kind while none is saved for it: PAGE_CACHE_TTL for pages when the server sets it, else Sill's own */
+            /** @description Read-only. The lifetime of every kind while none is saved for it: PAGE_CACHE_TTL for pages when the server sets it, which can be over the 86400 a save allows, else Sill's own */
             cache_lifetime_default_seconds: components["schemas"]["CacheLifetimes"];
             /**
              * @description Saved rendering mode override; null follows the server environment

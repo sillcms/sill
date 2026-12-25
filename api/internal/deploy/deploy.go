@@ -322,6 +322,24 @@ func RecordTagsTx(ctx context.Context, tx pgx.Tx, tags []string) error {
 	return nil
 }
 
+// PurgeChannel is the PostgreSQL channel on which every API process hears page
+// cache purges and SettingsChanged.
+const PurgeChannel = "sitecache_purge"
+
+// SettingsChanged is the message on PurgeChannel that makes a process reload its
+// settings without a purge.
+const SettingsChanged = "settings"
+
+// ReloadSettingsTx makes every API process reload its settings when tx commits.
+// It is for a setting that changes how the front door answers but no page; a
+// write that changes a page calls the notifier, whose purge reloads them too.
+func ReloadSettingsTx(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, PurgeChannel, SettingsChanged); err != nil {
+		return fmt.Errorf("announce changed settings: %w", err)
+	}
+	return nil
+}
+
 // ReadPurgeGenerations returns the durable generation of every purged tag.
 func ReadPurgeGenerations(ctx context.Context, pool *pgxpool.Pool) ([]PurgeGeneration, error) {
 	rows, err := pool.Query(ctx, `SELECT tag, generation FROM purge_generations`)

@@ -197,7 +197,9 @@ func addressPurgeSummary(paths []string) string {
 }
 
 // SetCDNPurge turns CDN purging on or off. It calls no deploy notifier: the
-// flag changes no page, only whether later publishes reach the CDN. Pages that
+// flag changes no page, only whether later publishes reach the CDN. Every API
+// process reloads its settings, because the front door tells a CDN that is not
+// purged to keep its copies for a shorter time. Pages that
 // changed while purging was off stay cached at the CDN until they expire or the
 // cache is cleared. updated_at is left alone so an open settings form does not
 // go stale.
@@ -205,8 +207,14 @@ func (s *Store) SetCDNPurge(ctx context.Context, actor uuid.UUID, on bool) (Cach
 	if s.CDNTest == nil {
 		return CacheStatus{}, ErrCDNNotConfigured
 	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO site_settings (id, cdn_purge_enabled) VALUES (true, $1)
-		ON CONFLICT (id) DO UPDATE SET cdn_purge_enabled = EXCLUDED.cdn_purge_enabled`, on); err != nil {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, cdn_purge_enabled) VALUES (true, $1)
+			ON CONFLICT (id) DO UPDATE SET cdn_purge_enabled = EXCLUDED.cdn_purge_enabled`, on); err != nil {
+			return err
+		}
+		return deploy.ReloadSettingsTx(ctx, tx)
+	})
+	if err != nil {
 		return CacheStatus{}, fmt.Errorf("set cdn purge: %w", err)
 	}
 	logging.FromContext(ctx).InfoContext(ctx, "cdn purge toggled", "event", "cache.cdn_purge_toggled", "enabled", on, "actor_id", actor)

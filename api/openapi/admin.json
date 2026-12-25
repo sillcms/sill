@@ -23385,7 +23385,7 @@
           },
           "cache_lifetime_default_seconds": {
             "$ref": "#/components/schemas/CacheLifetimes",
-            "description": "Read-only. The lifetime of every kind while none is saved for it: PAGE_CACHE_TTL for pages when the server sets it, else Sill's own"
+            "description": "Read-only. The lifetime of every kind while none is saved for it: PAGE_CACHE_TTL for pages when the server sets it, which can be over the 86400 a save allows, else Sill's own"
           },
           "render_mode": {
             "type": [
@@ -23636,55 +23636,46 @@
           "home": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 86400,
             "description": "The home page of each language"
           },
           "entries": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 86400,
             "description": "Entry pages and their Markdown copies"
           },
           "archives": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 86400,
             "description": "Lists of entries, category and tag pages, and their numbered pages"
           },
           "search": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 86400,
             "description": "Results of the search page and of the public API's search"
           },
           "feeds": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 86400,
             "description": "RSS feeds"
           },
           "sitemaps": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 86400,
             "description": "Sitemaps, llms.txt, llms-full.txt, sitemap.md and AGENTS.md"
           },
           "public_api": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 86400,
             "description": "Answers of the public API, search left out"
           },
           "robots": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 86400,
             "description": "robots.txt"
           },
           "redirects": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 86400,
             "description": "Redirects"
           }
         }
