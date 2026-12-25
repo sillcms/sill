@@ -75,7 +75,7 @@ func NewHandler(d Deps) http.Handler {
 			Extra:      map[string]any{"user": u},
 		}, nil
 	}
-	return auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(streamable)
+	return auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(oneCall(streamable))
 }
 
 func newServer(d Deps) *mcp.Server {

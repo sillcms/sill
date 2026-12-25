@@ -4,6 +4,8 @@ Connect Claude Code, Codex or another MCP client to the CMS content tools. The s
 
 The endpoint is private. Do not expose the admin API port on the public internet; the public front door does not serve `/mcp`. Use a token whose role has only the capabilities the agent needs.
 
+Send one call per request. A request with a list of calls, which only protocol version 2025-03-26 allows, gets `400`.
+
 ## Get a token
 
 Create a user with `sill user create` as shown in the [README](../../README.md), or create a token for an existing user with `POST /api/v1/admin/tokens`. The plaintext `cms_...` token is shown once.
