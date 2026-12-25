@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -29,6 +30,12 @@ func TestPrefixIsOfOneBaseOnly(t *testing.T) {
 	}
 	if base := long + "_p_x"; strings.HasPrefix(base, prefix(base)) {
 		t.Errorf("-clean of %s would drop %s itself", base, base)
+	}
+}
+
+func TestPrefixKeepsCharactersWhole(t *testing.T) {
+	if got := prefix(strings.Repeat("a", 29) + "é"); !utf8.ValidString(got) {
+		t.Errorf("prefix = %q, want valid UTF-8", got)
 	}
 }
 

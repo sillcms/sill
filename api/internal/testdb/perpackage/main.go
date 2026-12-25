@@ -103,7 +103,8 @@ func databaseName(base, dir string) string {
 // survive databaseName cutting the name to length. The checksum keeps apart
 // bases that are alike as far as they are kept, so that -clean drops only its own.
 func prefix(base string) string {
-	return fmt.Sprintf("%s%s%08x_", base[:min(len(base), 30)], marker, crc32.ChecksumIEEE([]byte(base)))
+	kept := strings.ToValidUTF8(base[:min(len(base), 30)], "") // the cut can split a character
+	return fmt.Sprintf("%s%s%08x_", kept, marker, crc32.ChecksumIEEE([]byte(base)))
 }
 
 // mayCreateSQL asks what PostgreSQL asks before CREATE DATABASE.
