@@ -70,7 +70,7 @@ func TestAPathWithExtraSlashesRedirectsToThePage(t *testing.T) {
 		`/\evil.example/`:                "/evil.example/",
 		"/%2Fevil.example/":              "/evil.example/",
 		"/%5C%5Cevil.example/":           "/evil.example/",
-		"//%09/evil.example/":            "/%09/evil.example/",
+		"//%09/evil.example/":            "/evil.example/",
 		"//evil.example%2F..%2F..//?//a": "/evil.example/../../?//a",
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {

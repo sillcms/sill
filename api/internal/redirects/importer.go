@@ -55,14 +55,16 @@ func (s *Store) Import(ctx context.Context, rows []Input, createdBy *uuid.UUID, 
 		}
 		taken := make(map[string]bool, len(list))
 		for _, r := range list {
-			taken[r.SourcePath] = true
+			source, _ := encodePath(r.SourcePath)
+			taken[source] = true
 		}
 		results := make([]RowResult, len(rows))
 		created := 0
 		for i, in := range rows {
 			res := RowResult{Row: i + 1, SourcePath: in.SourcePath, Target: in.Target, Status: in.Status, Result: RowReady}
+			source, _ := encodePath(in.SourcePath)
 			err := in.validate()
-			if err == nil && taken[in.SourcePath] {
+			if err == nil && taken[source] {
 				res.Result = RowExists
 			} else if err == nil {
 				err = checkLoop(list, uuid.Nil, in)
@@ -74,7 +76,7 @@ func (s *Store) Import(ctx context.Context, rows []Input, createdBy *uuid.UUID, 
 				return nil, err
 			}
 			if res.Result == RowReady {
-				taken[in.SourcePath] = true
+				taken[source] = true
 				list = append(list, Redirect{SourcePath: in.SourcePath, Target: in.Target, Status: in.Status})
 				if !dryRun {
 					id, err := db.NewID()
