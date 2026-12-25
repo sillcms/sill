@@ -2,6 +2,8 @@ package emailsettings
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"net"
 	"strings"
 	"sync"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
 
 	"gocms/api/internal/email"
 	"gocms/api/internal/testdb"
@@ -16,6 +19,7 @@ import (
 
 // mailServer is an SMTP server that takes any number of mails. It answers MAIL
 // FROM and RCPT TO with what refuse holds for the address, and accepts the rest.
+// With an entry for ".", it hangs up when it has the message.
 type mailServer struct {
 	mu     sync.Mutex
 	refuse map[string]string
@@ -54,7 +58,7 @@ func (s *mailServer) session(conn net.Conn) {
 		line := lines.Text()
 		_, address, _ := strings.Cut(strings.TrimSuffix(line, ">"), ":<")
 		s.mu.Lock()
-		answer := s.refuse[address]
+		answer, hangUp := s.refuse[address], s.refuse["."] != ""
 		if strings.HasPrefix(line, "MAIL FROM") {
 			s.asked = append(s.asked, address)
 		}
@@ -63,6 +67,8 @@ func (s *mailServer) session(conn net.Conn) {
 		}
 		s.mu.Unlock()
 		switch {
+		case inData && line == "." && hangUp:
+			return
 		case inData && line == ".":
 			inData = false
 			write("250 queued")
@@ -178,6 +184,7 @@ func TestOnlyARefusedSenderIsTriedAgain(t *testing.T) {
 		{"sign-in", "news@example.com", "530 5.7.0 Authentication required"},
 		{"connection", "news@example.com", "550 5.7.1 Client host [192.0.2.1] blocked"},
 		{"later", "news@example.com", "451 4.3.0 Try again later"},
+		{"no answer to the message", ".", "hang up"},
 	} {
 		server.refuses(tc.address, tc.answer)
 		if err := s.Send(t.Context(), resetMail); err == nil {
@@ -226,6 +233,95 @@ func TestATestMailIsNeverSentFromMailFrom(t *testing.T) {
 	}
 	if r := refusal(t, s); r != nil {
 		t.Errorf("refusal = %+v after a test from the saved sender, want none", r)
+	}
+}
+
+// A second try that is cut off may have been delivered, and the job then sends
+// the mail again.
+func TestASecondTryStartsOnlyWithTimeForAWholeOne(t *testing.T) {
+	s, server, _ := newRefusalTest(t)
+	server.refuses("news@example.com", "553 5.7.1 <news@example.com>: Sender address rejected: not owned by user")
+	for _, tc := range []struct {
+		name  string
+		left  time.Duration
+		tries int
+	}{
+		{"a job that has just started", river.JobTimeoutDefault, 2},
+		{"after a slow first refusal", email.SendTimeout, 1},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), tc.left)
+		err := s.Send(ctx, resetMail)
+		cancel()
+		if refused, ok := errors.AsType[*email.Refusal](err); (tc.tries == 1) != (ok && refused.Sender) {
+			t.Errorf("%s: Send = %v", tc.name, err)
+		}
+		if asked, took := server.next(); len(asked) != tc.tries || len(took) != tc.tries-1 {
+			t.Errorf("%s: tried %v and got %d mails through, want %d tries", tc.name, asked, len(took), tc.tries)
+		}
+		if refusal(t, s) == nil {
+			t.Errorf("%s: no refusal", tc.name)
+		}
+	}
+}
+
+// during runs a step while its mail is on its way, then lets the server take it.
+type during struct{ step func() }
+
+func (d during) Send(context.Context, email.Message) error {
+	d.step()
+	return nil
+}
+
+func TestAnAcceptedMailEndsARefusalFromWhileItWasOnItsWay(t *testing.T) {
+	s, _, pool := newRefusalTest(t)
+	refusedAt := func(offset string) func() {
+		return func() {
+			if _, err := pool.Exec(t.Context(), `UPDATE email_settings SET sender_refused_at = now() + $1::interval, sender_refused_code = 553`, offset); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	send := map[string]func(*Store) error{
+		"test": func(s *Store) error { _, err := s.SendTest(t.Context(), "invite", "me@example.com"); return err },
+		"mail": func(s *Store) error { return s.Send(t.Context(), resetMail) },
+	}
+	for what, send := range send {
+		for _, tc := range []struct {
+			offset string
+			stays  bool
+		}{
+			{"-1 second", false},
+			{"1 minute", true}, // later than the answer to this mail
+		} {
+			if err := send(NewStore(pool, testConfig, during{refusedAt(tc.offset)})); err != nil {
+				t.Fatal(err)
+			}
+			if r := refusal(t, s); (r != nil) != tc.stays {
+				t.Errorf("%s, refused %s from its answer: refusal = %+v, stays should be %v", what, tc.offset, r, tc.stays)
+			}
+		}
+	}
+}
+
+func TestALockedRowDoesNotHoldUpAMailThatWentOut(t *testing.T) {
+	s, server, pool := newRefusalTest(t)
+	server.refuses("news@example.com", "550 no")
+	if err := s.Send(t.Context(), resetMail); err != nil || refusal(t, s) == nil {
+		t.Fatalf("Send = %v, want a refusal to end", err)
+	}
+	server.refuses("news@example.com", "")
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := tx.Exec(t.Context(), `SELECT FROM email_settings FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*noteTimeout)
+	defer cancel()
+	if err := s.Send(ctx, resetMail); err != nil || ctx.Err() != nil {
+		t.Errorf("Send = %v, job %v, want it done in time", err, ctx.Err())
 	}
 }
 

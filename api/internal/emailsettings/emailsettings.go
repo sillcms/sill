@@ -260,9 +260,17 @@ func (s *Store) Put(ctx context.Context, in Settings) (Overview, error) {
 	return s.overview(saved), nil
 }
 
+const (
+	// noteTimeout bounds a write of what the mail server thinks of the sender. A
+	// mail that went out must not go out again because its job ended there.
+	noteTimeout = 3 * time.Second
+	// jobSpare is the time a mail's job keeps to record that the mail went out.
+	jobSpare = 5 * time.Second
+)
+
 // Send delivers m from the saved sender, and once more from MAIL_FROM when the
-// mail server refuses that sender. It returns auth.ErrEmailDeliveryUnavailable
-// when the server sends no mail.
+// mail server refuses that sender and ctx leaves time for a whole second try. It
+// returns auth.ErrEmailDeliveryUnavailable when the server sends no mail.
 func (s *Store) Send(ctx context.Context, m email.Message) error {
 	if s.mailer == nil {
 		return auth.ErrEmailDeliveryUnavailable
@@ -273,32 +281,44 @@ func (s *Store) Send(ctx context.Context, m email.Message) error {
 	}
 	m = s.address(r.Settings, m)
 	err = s.mailer.Send(ctx, m)
+	answered := time.Now()
 	if err == nil {
-		s.senderAccepted(ctx, r)
+		s.senderAccepted(ctx, r.SenderAddress, answered)
 		return nil
 	}
 	refusal, ok := errors.AsType[*email.Refusal](err)
 	if !ok || !refusal.Sender || !s.ownAddress(r.Settings) {
 		return err
 	}
-	// The mail matters more than the note about it, so a note that cannot be
-	// saved is only logged, here and in senderAccepted.
-	if _, err := s.pool.Exec(ctx, `UPDATE email_settings SET sender_refused_at = now(), sender_refused_code = $2
-		WHERE sender_address = $1`, r.SenderAddress, refusal.Code); err != nil {
-		slog.WarnContext(ctx, "sender refusal not saved", "event", "email.sender_refusal_not_saved", "err", err)
+	s.senderRefused(ctx, r.SenderAddress, answered, refusal.Code)
+	// A try that is cut off may have delivered the mail, and the job would send it
+	// again. A refusal is certain, so the job can start over.
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < email.SendTimeout+jobSpare {
+		return err
 	}
 	m.From = s.fallback.String()
 	return s.mailer.Send(ctx, m)
 }
 
-// senderAccepted ends the refusal in r after the mail server took a mail from its
-// sender. A refusal that came after r was read stays.
-func (s *Store) senderAccepted(ctx context.Context, r row) {
-	if r.refusedAt == nil {
-		return
+// senderRefused notes that the mail server refused address at a time. The mail
+// matters more than the note, so a note that cannot be saved is only logged, here
+// and in senderAccepted.
+func (s *Store) senderRefused(ctx context.Context, address string, at time.Time, code int) {
+	ctx, cancel := context.WithTimeout(ctx, noteTimeout)
+	defer cancel()
+	if _, err := s.pool.Exec(ctx, `UPDATE email_settings SET sender_refused_at = $2, sender_refused_code = $3
+		WHERE sender_address = $1`, address, at, code); err != nil {
+		slog.WarnContext(ctx, "sender refusal not saved", "event", "email.sender_refusal_not_saved", "err", err)
 	}
+}
+
+// senderAccepted ends the refusal of address after the mail server took a mail
+// from it at a time. A refusal that came later stays.
+func (s *Store) senderAccepted(ctx context.Context, address string, at time.Time) {
+	ctx, cancel := context.WithTimeout(ctx, noteTimeout)
+	defer cancel()
 	if _, err := s.pool.Exec(ctx, `UPDATE email_settings SET sender_refused_at = NULL, sender_refused_code = NULL
-		WHERE sender_address = $1 AND sender_refused_at <= $2`, r.SenderAddress, *r.refusedAt); err != nil {
+		WHERE sender_address = $1 AND sender_refused_at <= $2`, address, at); err != nil {
 		slog.WarnContext(ctx, "sender refusal not cleared", "event", "email.sender_refusal_not_cleared", "err", err)
 	}
 }
@@ -451,12 +471,12 @@ func (s *Store) SendTest(ctx context.Context, key, to string) (TestResult, error
 	}
 	m := s.address(r.Settings, all[i].sample)
 	m.To, m.Subject = to, "[Test] "+m.Subject
-	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	sendCtx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
-	if err := s.mailer.Send(ctx, m); err != nil {
+	if err := s.mailer.Send(sendCtx, m); err != nil {
 		return TestResult{To: to, Reason: email.Reason(err.Error())}, nil
 	}
-	s.senderAccepted(ctx, r)
+	s.senderAccepted(ctx, r.SenderAddress, time.Now())
 	return TestResult{Sent: true, To: to}, nil
 }
 

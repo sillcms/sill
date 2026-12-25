@@ -77,7 +77,7 @@ export function SenderForm({ settings }: { settings: EmailSettings }) {
         <Field label="Name" description={fallback(settings.default_name)} error={errors.sender_name?.message}>
           <Input autoComplete="off" maxLength={100} placeholder={settings.default_name} {...register('sender_name')} />
         </Field>
-        <Field label="Address" description={fallback(settings.default_address)} error={errors.sender_address?.message}>
+        <Field label="Address" description={<>{fallback(settings.default_address)} Mail that can’t be delivered comes back to the address, so use a mailbox that only administrators read.</>} error={errors.sender_address?.message}>
           <Input type="email" autoComplete="off" maxLength={254} placeholder={settings.default_address} {...register('sender_address')} />
         </Field>
         <Field label="Reply-to address" description="Where answers go. Leave empty to send them to the sender." error={errors.reply_to?.message}>

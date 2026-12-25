@@ -171,6 +171,16 @@ test('saving the sender sends every field, and a refusal lands on its field', as
   await page.unmount();
 });
 
+test('the address field says where undeliverable mail goes, also to a screen reader', async () => {
+  fakeApi();
+  const page = await mount('/integrations/email');
+  await until(() => document.querySelector('input[name="sender_address"]') !== null, 'the form');
+  const described = document.querySelector('input[name="sender_address"]')?.getAttribute('aria-describedby') ?? '';
+  const spoken = described.split(' ').map((id) => document.getElementById(id)?.textContent).join(' ');
+  expect(spoken).toBe('Leave empty to use noreply@env.example from the server’s configuration. Mail that can’t be delivered comes back to the address, so use a mailbox that only administrators read.');
+  await page.unmount();
+});
+
 test('a save from an older tab is refused, keeps what was typed, and can be made after a reload', async () => {
   const SavedSender = z.object({ sender_name: z.string(), reply_to: z.string(), updated_at: z.string() });
   let stored = settings;
