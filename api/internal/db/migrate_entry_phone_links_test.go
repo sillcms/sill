@@ -64,3 +64,18 @@ func TestMigration157ListsPhoneLinks(t *testing.T) {
 		}
 	}
 }
+
+// An old server may save two entries in one transaction during an upgrade. It
+// locks them by id; these two are stored the other way round.
+func TestMigration157LocksEntriesByID(t *testing.T) {
+	pool := testdb.Open(t)
+	low, high := uuid.MustParse("00000000-0000-4000-8000-000000000001"), uuid.MustParse("ffffffff-0000-4000-8000-000000000001")
+	for _, id := range []uuid.UUID{high, low} {
+		if _, err := pool.Exec(t.Context(), insertLinkingPage, id, []string{"tel:+15550100"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forget(t, pool, 157)
+	const lock = `SELECT 1 FROM entries WHERE id = $1 FOR NO KEY UPDATE`
+	testdb.LocksInOrder(t, pool, func() error { return db.Migrate(t.Context(), pool) }, lock, low, lock, high)
+}
