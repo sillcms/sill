@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -167,7 +168,7 @@ func (s *digestSite) work(args DigestMailArgs, attempt int) error {
 func (s *digestSite) workWith(mailer Mailer, args DigestMailArgs, attempt int) error {
 	s.Helper()
 	w := NewDigestMailWorker(s.pool, content.NewStore(s.pool, deploy.NotifierFunc(deploy.RecordTagsTx)), mailer, "https://admin.example.test")
-	w.now = func(context.Context) (time.Time, error) { return s.now, nil }
+	w.now = func(context.Context, pgx.Tx) (time.Time, error) { return s.now, nil }
 	return w.Work(s.Context(), &river.Job[DigestMailArgs]{JobRow: &rivertype.JobRow{Attempt: attempt, MaxAttempts: 10}, Args: args})
 }
 
@@ -314,7 +315,7 @@ func TestTwoServersSendOneDigest(t *testing.T) {
 	}
 	mails := make(countingMailer, 8)
 	send := NewDigestMailWorker(s.pool, content.NewStore(s.pool, deploy.NotifierFunc(deploy.RecordTagsTx)), mails, "https://admin.example.test")
-	send.now = func(context.Context) (time.Time, error) { return s.now, nil }
+	send.now = func(context.Context, pgx.Tx) (time.Time, error) { return s.now, nil }
 	atOnce(func() error {
 		return send.Work(t.Context(), &river.Job[DigestMailArgs]{JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 10}, Args: jobs[0]})
 	})
@@ -348,6 +349,7 @@ func TestDigestCountsByTheClockOfTheDatabase(t *testing.T) {
 	if err := slow.QueryRow(t.Context(), `SELECT now()`).Scan(&now); err != nil {
 		t.Fatal(err)
 	}
+	s.now = now
 	s.draft(s.writer, "Before the mail", "Claude", now.Add(-time.Hour))
 	job := s.queue()[0]
 	w := NewDigestMailWorker(slow, content.NewStore(slow, deploy.NotifierFunc(deploy.RecordTagsTx)), s.mailer, "https://admin.example.test")
@@ -359,10 +361,42 @@ func TestDigestCountsByTheClockOfTheDatabase(t *testing.T) {
 	}
 	s.exec(`DELETE FROM river_job`)
 	s.draft(s.writer, "Just after the mail", "Claude", now.Add(time.Second))
-	s.now = now.Add(24 * time.Hour)
+	s.now = s.now.Add(24 * time.Hour)
 	mails := s.day()
 	if len(mails) != 1 || !strings.Contains(mails[0].Text, "Just after") || strings.Contains(mails[0].Text, "Before") {
 		t.Errorf("%d mails the next day, want 1 with the draft saved just after the mail: %+v", len(mails), mails)
+	}
+}
+
+// A save has the time at which it began, also when it ends after the mail.
+func TestDigestListsADraftWhoseSaveEndsAfterTheMail(t *testing.T) {
+	s := newDigestSite(t)
+	s.person(auth.RoleEditor, true)
+	slow := s.draft(s.writer, "Saved slowly", "", s.now)
+	save, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = save.Rollback(context.Background()) }()
+	var began time.Time
+	if err := save.QueryRow(t.Context(), `SELECT now()`).Scan(&began); err != nil {
+		t.Fatal(err)
+	}
+	s.draft(s.writer, "Before the mail", "Claude", began.Add(-time.Hour))
+	s.now = began.Add(5 * time.Minute)
+	if mails := s.day(); len(mails) != 1 || strings.Contains(mails[0].Text, "Saved slowly") {
+		t.Fatalf("while the save runs = %+v, want a mail without it", mails)
+	}
+	if _, err := save.Exec(t.Context(), `UPDATE entries SET updated_by_agent = 'Claude', updated_at = now() WHERE id = $1`, slow); err != nil {
+		t.Fatal(err)
+	}
+	if err := save.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.now = s.now.Add(24 * time.Hour)
+	mails := s.day()
+	if len(mails) != 1 || !strings.Contains(mails[0].Text, "Saved slowly") || strings.Contains(mails[0].Text, "Before") {
+		t.Errorf("%d mails the next day, want 1 with the draft whose save ended after the mail: %+v", len(mails), mails)
 	}
 }
 
@@ -485,6 +519,35 @@ func TestDigestStopsForWhoeverMayNoLongerGetIt(t *testing.T) {
 			s.now = s.now.Add(24 * time.Hour)
 			if mails := s.day(); len(mails) != 0 {
 				t.Errorf("the next day it was sent: %+v", mails)
+			}
+		})
+	}
+}
+
+// A change that ends while the worker looks at the person still counts.
+func TestDigestSeesAChangeThatEndsBeforeItIsClaimed(t *testing.T) {
+	const newAddress = "new-address@example.test"
+	for name, tc := range map[string]struct{ change, to string }{
+		"role lowered":              {`UPDATE users SET role = 'author' WHERE id = $1`, ""},
+		"account deactivated":       {`UPDATE users SET deactivated_at = now() WHERE id = $1`, ""},
+		"address changed":           {`UPDATE users SET email = '` + newAddress + `' WHERE id = $1`, newAddress},
+		"turned off by the person":  {`UPDATE notification_preferences SET email_events = '{}' WHERE user_id = $1`, ""},
+		"person's email turned off": {`UPDATE notification_preferences SET email_enabled = false WHERE user_id = $1`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newDigestSite(t)
+			editor := s.person(auth.RoleEditor, true)
+			s.draft(s.writer, "Someone else's draft", "Claude", s.now.Add(-time.Hour))
+			job := s.queue()[0]
+			if err := testdb.ChangeDuring(t, s.pool, func() error { return s.work(job, 1) }, tc.change, editor.ID); err != nil {
+				t.Fatal(err)
+			}
+			var to string
+			if len(s.mailer.sent) > 0 {
+				to = s.mailer.sent[0].To
+			}
+			if to != tc.to {
+				t.Errorf("the mail went to %q, want %q", to, tc.to)
 			}
 		})
 	}

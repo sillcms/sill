@@ -25,12 +25,12 @@ type AgentDraft struct {
 // them all. They come from u's own entry list, so u gets none that it leaves
 // out. A nil since has no lower bound. A draft that was approved, or sent back
 // and not changed since, waits for no review.
-func (s *Store) AgentDrafts(ctx context.Context, u *auth.User, since *time.Time, until time.Time, limit int) ([]AgentDraft, int, error) {
+func (s *Store) AgentDrafts(ctx context.Context, tx pgx.Tx, u *auth.User, since *time.Time, until time.Time, limit int) ([]AgentDraft, int, error) {
 	if !u.Has(auth.CapEntriesRead) {
 		return nil, 0, nil
 	}
 	f := ListFilter{AuthorID: auth.OwnEntriesOnly(u), Status: "draft", UpdatedFrom: since, UpdatedTo: &until}
-	rows, err := s.pool.Query(ctx, `SELECT id, title, type, updated_by_agent, count(*) OVER ()
+	rows, err := tx.Query(ctx, `SELECT id, title, type, updated_by_agent, count(*) OVER ()
 		FROM entries
 		WHERE `+listMatches+` AND updated_by_agent <> '' AND `+reviewStateSQL+` <> 'approved'
 			AND NOT EXISTS (SELECT 1 FROM entry_reviews r WHERE r.entry_id = entries.id

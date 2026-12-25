@@ -145,7 +145,8 @@ who had it off just before.
 
 The mail goes out at 08:00 in the time zone of the site's settings, or within the next five minutes.
 After a server was down at that hour, it goes out once when the server is back. In someone's quiet
-hours it waits until those end. When they turn it on after 08:00, the first mail comes the next day.
+hours it waits until those end. When they turn it on in the first minutes after 08:00, the first mail
+can still come that morning. Later in the day, it comes the next day.
 
 It lists the title, content type and agent of each draft, with a link to it in the admin:
 
@@ -154,6 +155,8 @@ It lists the title, content type and agent of each draft, with a link to it in t
   the home page count the same way.
 - The first mail has every such draft that waits. Later ones have those left or changed since the last
   mail.
+- A draft saved less than a minute before the mail comes in the next one. When a backup or another long
+  database transaction is running at that moment, so do all drafts saved since it began.
 - People see the drafts that their entries list shows them. Authors and contributors get only their
   own.
 - An approved draft is left out. So is one with changes requested, until the agent changes it again.
@@ -163,9 +166,9 @@ It lists the title, content type and agent of each draft, with a link to it in t
 Changes that an agent saves to an entry that is already live are not in the list, because Sill doesn't
 record who left those.
 
-Sill looks at a person's role, account and choice when it sends the mail. It puts a space inside a web
-or mail address in a title or in the name of an agent (`example. com`), so that the only links in the
-mail are its own.
+Sill looks at a person's role, account and choice right before it sends the mail. It puts a space inside
+a web or mail address in a title or in the name of an agent (`example. com`), so that the only links in
+the mail are its own.
 
 If the mail server takes the mail but its answer gets lost, Sill can't know whether the mail arrived.
 It doesn't send that one again, and lists its drafts in the next day's mail.
