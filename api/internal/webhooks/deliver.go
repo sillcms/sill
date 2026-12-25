@@ -312,8 +312,9 @@ func loggable(text string, to target) string {
 }
 
 // record writes the attempt to the log and, except for a test, to the endpoint,
-// which it switches off when it keeps failing. As in claim, the delivery's status
-// belongs to the newest open job for it.
+// which it switches off when it keeps failing. A success marks the delivery as
+// delivered whatever else is queued for it, and a newer job then sends nothing.
+// After a failure the status belongs to the newest open job, as in claim.
 func (w *Worker) record(ctx context.Context, job int64, args DeliverArgs, out outcome) error {
 	ctx = context.WithoutCancel(ctx)
 	status, detail := StatusDelivered, ""
@@ -351,9 +352,9 @@ func (w *Worker) record(ctx context.Context, job int64, args DeliverArgs, out ou
 		}
 		// The delivery may have been dropped, or deleted, during the attempt. A
 		// failure then leaves it so; a success is what the receiver has seen.
-		_, err := tx.Exec(ctx, `UPDATE webhook_deliveries SET status = CASE WHEN (status = 'pending' OR $2 = 'delivered')
+		_, err := tx.Exec(ctx, `UPDATE webhook_deliveries SET status = CASE WHEN $2 = 'delivered' OR (status = 'pending'
 					AND NOT EXISTS (SELECT 1 FROM river_job WHERE kind = 'webhook_delivery' AND finalized_at IS NULL AND id > $8
-						AND args @> jsonb_build_object('delivery_id', $1::bigint)) THEN $2 ELSE status END,
+						AND args @> jsonb_build_object('delivery_id', $1::bigint))) THEN $2 ELSE status END,
 				attempts = attempts + 1, status_code = $3, error = $4, response_body = $5, duration_ms = $6, last_attempt_at = $7
 			WHERE id = $1`,
 			args.DeliveryID, status, out.status, detail, out.body, out.duration.Milliseconds(), out.at, job)

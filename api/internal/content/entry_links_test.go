@@ -1107,6 +1107,67 @@ func TestReferencesByAddressesWithOneMD5(t *testing.T) {
 	f.wantFrom(t, "other", other.ID, elsewhere.ID)
 }
 
+func TestAPathOverTheLimitLeadsToNoEntry(t *testing.T) {
+	f := newLinksFixture(t)
+	post := model.Type{Key: "post", Label: "post", Singular: "post", Plural: "posts", Icon: "box", URLPattern: "/blog/{slug}", ListColumns: []string{"title"}, Fields: []model.Field{model.URL("page")}}
+	m, err := model.New(post)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Store = content.NewStore(f.pool, &testdb.Notifier{}).WithModel(m)
+	target, _ := publishedEntry(t, f.Store, f.editor, "target")
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO redirects (id, source_path, target, status) VALUES (gen_random_uuid(), '/old/*', '/blog/target/', 301)`); err != nil {
+		t.Fatal(err)
+	}
+	// path has the given number of characters.
+	path := func(chars int, start, letter, end string) string {
+		return start + strings.Repeat(letter, chars-utf8.RuneCountInString(start+end)) + end
+	}
+	const up = "/../target/"
+	for _, tc := range []struct{ name, href, state string }{
+		{"at the limit", path(2048, "/blog/", "a", up), "published"},
+		{"over it", path(2049, "/blog/", "a", up), "no_entry"},
+		{"far over it", path(9000, "/blog/", "a", up), "no_entry"},
+		{"at the limit with the host", linkSiteURL + path(2048, "/blog/", "a", up), "published"},
+		{"over it with the host", linkSiteURL + path(2049, "/blog/", "a", up), "no_entry"},
+		{"more bytes than characters", linkSiteURL + path(2048, "/blog/", "\u05e9", up), "published"},
+		{"a long query", "/blog/target/?q=" + strings.Repeat("a", 3000), "published"},
+		{"a redirect at the limit", path(2048, "/old/", "a", "/"), "published"},
+		{"a redirect over it", path(2049, "/old/", "a", "/"), "no_entry"},
+		{"another site", "https://other.test" + path(2049, "/blog/", "a", up), "external"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var want []uuid.UUID
+			inBody := f.create(t, linking("body", linkText(tc.href)))
+			sources := []content.Entry{inBody}
+			if strings.HasPrefix(tc.href, "https:") {
+				in := validInput("field", "en")
+				in.Fields = json.RawMessage(fmt.Sprintf(`{"page":%q}`, tc.href))
+				sources = append(sources, f.create(t, in))
+			}
+			for _, e := range sources {
+				page := f.links(t, e.ID)
+				if len(page.Data) != 1 {
+					t.Fatalf("links = %+v, want one", page)
+				}
+				got := page.Data[0]
+				if got.State != tc.state || got.Href != tc.href || (got.EntryID != nil) != (tc.state == "published") || (got.Path != "") != (tc.state == "published") {
+					t.Errorf("link in %q reads %s to %q with %d characters of %d, want %s", got.Field, got.State, got.Path, len(got.Href), len(tc.href), tc.state)
+				}
+				if tc.state == "published" {
+					want = append(want, e.ID)
+				}
+			}
+			f.wantFrom(t, "target", target.ID, want...)
+			for _, e := range sources {
+				if err := f.Delete(t.Context(), e.ID, f.editor); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestReferencesHaveATimeLimit(t *testing.T) {
 	f := newLinksFixture(t)
 	target, _ := publishedEntry(t, f.Store, f.editor, "target")
