@@ -96,3 +96,17 @@ func TestOnceReadsAPathAsFollowDoes(t *testing.T) {
 		}
 	}
 }
+
+// The site can redirect twice before a rule applies: to the path with its
+// slashes joined, and from there to the trailing slash.
+func TestOnceFollowsEachOfTheSitesOwnRedirects(t *testing.T) {
+	table := NewTable([]Redirect{{SourcePath: "/old/moved/", Target: "/to/", Status: 301}})
+	for _, path := range []string{"/old//moved", "/old%2Fmoved", "/x/../old/%09/moved", "/old/%2F../old//moved"} {
+		if hops, _ := table.Follow(path); len(hops) != 3 || hops[2].Rule.Target != "/to/" {
+			t.Fatalf("%s: Follow = %+v, want the rule after two of the site's redirects", path, hops)
+		}
+		if _, target, ok := table.Once(path); !ok || target != "/to/" {
+			t.Errorf("%s: Once = %q, %v; want /to/", path, target, ok)
+		}
+	}
+}
