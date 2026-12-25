@@ -293,6 +293,66 @@ func TestLinkStates(t *testing.T) {
 	}
 }
 
+// An address looked up before it is saved reads as the link does once it is,
+// for a reader who may open every entry and for one who may open only their own.
+func TestLinkToReadsAsTheSavedLink(t *testing.T) {
+	f := newLinksFixture(t)
+	author := testdb.User(t, f.pool, "author")
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('he', 'he') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	publishedEntry(t, f.Store, f.editor, "live")
+	f.create(t, validInput("theirs", "en"))
+	linkedPost(t, f.pool, "mine", "draft", author)
+	f.create(t, validInput("shalom", "he"))
+	gone := f.create(t, validInput("gone", "en"))
+	if err := f.Delete(t.Context(), gone.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO redirects (id, source_path, target, status) VALUES (gen_random_uuid(), '/old', '/blog/live/', 301)`); err != nil {
+		t.Fatal(err)
+	}
+	hrefs := []string{"/blog/live/", "/blog/live?a=1#b", "HTTPS://site.test/blog/live/", "/old", "/blog/theirs/", "/blog/mine/", "/he/blog/shalom/",
+		"/he/blog/\u05e9\u05dc\u05d5\u05dd/", "/he/blog/%D7%A9%D7%9C%D7%95%D7%9D/", "/blog/gone/", "/blog/", "/nothing/", "/", "https://other.test/blog/live/", "mailto:me@site.test"}
+	e := f.create(t, linking("source", linkText(hrefs...)))
+	states := map[string]bool{}
+	for name, r := range map[string]content.LinkReader{"editor": f.reader, "author": {AuthorID: &author, SiteURL: linkSiteURL}} {
+		page, err := f.EntryLinks(t.Context(), e, r, 50, 0)
+		if err != nil || len(page.Data) != len(hrefs) {
+			t.Fatalf("links = %+v, %v; want %d", page, err, len(hrefs))
+		}
+		for i, want := range page.Data {
+			got, err := f.LinkTo(t.Context(), hrefs[i], r)
+			if err != nil {
+				t.Fatalf("%s: link to %s: %v", name, hrefs[i], err)
+			}
+			want.Field, want.Block, want.Text = "", nil, ""
+			if a, b := asJSON(t, got), asJSON(t, want); a != b {
+				t.Errorf("%s: link to %s = %s, saved it is %s", name, hrefs[i], a, b)
+			}
+			states[name+" "+got.State] = true
+		}
+	}
+	for _, want := range []string{"editor published", "editor draft", "editor deleted", "editor no_entry", "editor external",
+		"author published", "author draft", "author not_public", "author no_entry", "author external"} {
+		if !states[want] {
+			t.Errorf("no link read %s, got %v", want, states)
+		}
+	}
+}
+
+func TestLinkToOddAddresses(t *testing.T) {
+	f := newLinksFixture(t)
+	for href, want := range map[string]string{
+		"": "external", "#top": "external", "blog/live/": "external", "//other.test/blog/live/": "external", "javascript:alert(1)": "external", "http://[": "external", "/a\x00b/": "external",
+		"/%00/": "no_entry", "/blog/%00/": "no_entry", "/blog/\xff/": "no_entry", "/blog/%ff/": "no_entry", "/../../etc/passwd": "no_entry", "/" + strings.Repeat("a", 2000): "no_entry",
+	} {
+		if got, err := f.LinkTo(t.Context(), href, f.reader); err != nil || got.State != want {
+			t.Errorf("link to %q = %+v, %v; want %s", href, got, err, want)
+		}
+	}
+}
+
 func asJSON(t *testing.T, v any) string {
 	t.Helper()
 	raw, err := json.Marshal(v)

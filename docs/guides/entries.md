@@ -51,6 +51,16 @@ Administrators can choose **Share with everyone** when they save a view. Everyon
 
 The admin never lists another user's personal views, not even for administrators. An administrator who [views the admin as that user](admin.md#view-the-admin-as-another-user) does see them. A user can have at most 50 personal views, and the site at most 100 shared views.
 
+## See where a link leads
+
+In the editor, rest the pointer on a link in the text, or move the cursor into it. On a phone, tap it. A card opens with the title, status and address of the entry the link leads to, also through one redirect.
+
+- **No entry at this address** means that visitors get "not found", unless the address is a list, a category or tag page, a file or a redirect.
+- A link to another site shows its address only. Sill never opens the other site.
+- For an entry you may not open, the card doesn't show the title.
+
+The card also works for a link you haven't saved yet. It closes when you type, press Escape or press the card, and when you leave the link.
+
 ## See what links to an entry
 
 In the editor, **Referenced by** under the entry's details counts the entries and menus that link to the entry. Open it to see them by name. It counts links in text, buttons, page sections, and reference and URL fields. A link by path or by the site's full address counts, and so does one that a single redirect sends to the entry. A link that is only in an entry's unpublished changes says so. Links from entries in the trash don't count.

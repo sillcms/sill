@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -108,6 +109,47 @@ func TestEntryLinksAndReferences(t *testing.T) {
 	} {
 		if status, raw := request(t, app, http.MethodGet, tc.path, tc.token, ""); status != tc.want || strings.Contains(string(raw), "more-") {
 			t.Errorf("%s = %d %s, want %d", tc.name, status, raw, tc.want)
+		}
+	}
+}
+
+func TestLinkTarget(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.SiteURL = "https://site.test" })
+	mine, other := testdb.User(t, pool, "author"), testdb.User(t, pool, "author")
+	id := entryLinkingTo(t, pool, "open", other)
+	secret := entryLinkingTo(t, pool, "secret-plan", other)
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET status = 'draft' WHERE id = $1`, secret); err != nil {
+		t.Fatal(err)
+	}
+	author, _, err := auth.NewStore(pool).CreateToken(t.Context(), mine, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownOnly := issue(t, auth.NewStore(pool), testdb.User(t, pool, "administrator"), auth.NewToken{Name: "reader", Scopes: []string{string(auth.CapEntriesRead)}})
+	noRead := issue(t, auth.NewStore(pool), testdb.User(t, pool, "editor"), auth.NewToken{Name: "writer", Scopes: []string{string(auth.CapEntriesEditAny)}})
+	const path = "/api/v1/admin/entries/link-target?href="
+	notPublic := `{"data":{"href":"/blog/secret-plan/","state":"not_public","restricted":true}}`
+	for _, tc := range []struct {
+		name, query, token string
+		status             int
+		want               string
+	}{
+		{"an entry", "/blog/open/", adminToken, http.StatusOK, `{"data":{"href":"/blog/open/","state":"published","path":"/blog/open/","entry_id":"` + id.String() + `","title":"open","type":"post","lang":"en"}}`},
+		{"the site's own host", url.QueryEscape("https://site.test/blog/open/?a=1"), adminToken, http.StatusOK, `"state":"published"`},
+		{"another site", url.QueryEscape("https://other.test/blog/open/"), adminToken, http.StatusOK, `{"data":{"href":"https://other.test/blog/open/","state":"external"}}`},
+		{"no entry", "/nothing/", adminToken, http.StatusOK, `{"data":{"href":"/nothing/","state":"no_entry"}}`},
+		{"another's published entry for an author", "/blog/open/", author, http.StatusOK, `{"data":{"href":"/blog/open/","state":"published","path":"/blog/open/","restricted":true}}`},
+		{"another's draft for an author", "/blog/secret-plan/", author, http.StatusOK, notPublic},
+		{"another's draft for a token without entries:edit_any", "/blog/secret-plan/", ownOnly, http.StatusOK, notPublic},
+		{"without a session", "/blog/open/", "", http.StatusUnauthorized, ""},
+		{"a token without entries:read", "/blog/open/", noRead, http.StatusForbidden, ""},
+		{"no address", "", adminToken, http.StatusUnprocessableEntity, `"href"`},
+		{"the longest address", "/" + strings.Repeat("a", 2047), adminToken, http.StatusOK, `"state":"no_entry"`},
+		{"a longer address", "/" + strings.Repeat("a", 2048), adminToken, http.StatusUnprocessableEntity, `"href"`},
+	} {
+		status, raw := request(t, app, http.MethodGet, path+tc.query, tc.token, "")
+		if status != tc.status || !strings.Contains(string(raw), tc.want) {
+			t.Errorf("%s = %d %s, want %d %s", tc.name, status, raw, tc.status, tc.want)
 		}
 	}
 }

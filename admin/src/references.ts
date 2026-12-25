@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api, storedIdSegment } from './api';
 import { type Entry, entryKeys } from './entries';
@@ -17,6 +17,37 @@ export const referencesQuery = (entry: Pick<Entry, 'id' | 'slug'>) =>
     staleTime: 0,
     refetchOnMount: 'always',
   });
+
+export type EntryLinkPage = components['schemas']['EntryLinkPage'];
+export type EntryLink = components['schemas']['EntryLink'];
+
+// Under the lists, which every write to an entry reads again: it can change
+// where a link leads.
+const linkKeys = [...entryKeys.lists(), 'links'] as const;
+const LINKS_FRESH = 60_000;
+
+const entryLinksQuery = (id: string) =>
+  queryOptions({
+    queryKey: [...linkKeys, 'saved', id] as const,
+    queryFn: ({ signal }) => api<EntryLinkPage>(`/entries/${storedIdSegment(id)}/links?limit=100`, { signal }),
+    staleTime: LINKS_FRESH,
+  });
+
+const linkTargetQuery = (href: string) =>
+  queryOptions({
+    queryKey: [...linkKeys, 'target', href] as const,
+    queryFn: async ({ signal }) => (await api<{ data: EntryLink }>(`/entries/link-target?${new URLSearchParams({ href })}`, { signal })).data,
+    staleTime: LINKS_FRESH,
+  });
+
+// Where the address of a link in an entry leads. One request answers for the
+// entry's saved links; an address that is not among them is asked for by itself.
+export function useLinkTarget(entryId: string, href: string) {
+  const links = useQuery(entryLinksQuery(entryId));
+  const saved = links.data?.data.find((link) => link.href === href);
+  const typed = useQuery({ ...linkTargetQuery(href), enabled: !links.isFetching && !saved });
+  return { target: saved ?? typed.data, failed: !saved && typed.isError };
+}
 
 export type LinkCount = { entries: number; menus: number };
 

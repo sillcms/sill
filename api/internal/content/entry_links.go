@@ -41,7 +41,7 @@ type LinkReader struct {
 // is the status of the entry the link leads to, or one of the Link constants.
 // Path is that entry's address, its last one when it is deleted.
 type EntryLink struct {
-	Field     string     `json:"field"`
+	Field     string     `json:"field,omitempty"`
 	Block     *int       `json:"block,omitempty"`
 	Href      string     `json:"href,omitempty"`
 	Text      string     `json:"text,omitempty"`
@@ -297,6 +297,16 @@ func (s *Store) EntryLinks(ctx context.Context, e Entry, r LinkReader, limit, of
 		page.Data, paths = append(page.Data, l), append(paths, path)
 	}
 	return page, s.resolveLinks(ctx, page.Data, paths, site, r)
+}
+
+// LinkTo returns the link an entry would have with the address href in it, for
+// an address that need not be saved. It has no Field, Block or Text.
+func (s *Store) LinkTo(ctx context.Context, href string, r LinkReader) (EntryLink, error) {
+	site := newLinkSite(r.SiteURL)
+	path, _ := site.hrefPath(href)
+	links := []EntryLink{{Href: href}}
+	err := s.resolveLinks(ctx, links, []string{path}, site, r)
+	return links[0], err
 }
 
 // fieldLinks lists the links in e's custom fields in the order its type
