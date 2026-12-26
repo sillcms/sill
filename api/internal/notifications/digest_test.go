@@ -605,6 +605,10 @@ func TestDigestReadsTheClockAfterWaitingForThePersonsLocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = hold.Rollback(context.Background()) }()
+	var holdPID int
+	if err := hold.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&holdPID); err != nil {
+		t.Fatalf("name the locking session: %v", err)
+	}
 	if _, err := hold.Exec(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, editor.ID); err != nil {
 		t.Fatalf("lock the account: %v", err)
 	}
@@ -630,7 +634,7 @@ func TestDigestReadsTheClockAfterWaitingForThePersonsLocks(t *testing.T) {
 	for {
 		var waiting int
 		if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).Scan(&waiting); err != nil {
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND $1 = ANY (pg_blocking_pids(pid))`, holdPID).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting > 0 {

@@ -96,10 +96,13 @@ type ReferencePage struct {
 	Complete          bool        `json:"complete"`
 }
 
+// MaxLinkHref is how many characters a link address in an entry can have.
+const MaxLinkHref = 2048
+
 // maxLinkPath is how many characters the path of a link to this site can have,
 // without its query, for the lists to look up where it leads. Every entry has a
 // far shorter address.
-const maxLinkPath = 2048
+const maxLinkPath = MaxLinkHref
 
 func overMaxLinkPath(path string) bool { return utf8.RuneCountInString(path) > maxLinkPath }
 
