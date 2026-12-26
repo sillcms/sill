@@ -107,13 +107,17 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
       if (person.email) emailById.set(person.id, person.email);
     }
   }
-  const labelPerson = (person: { id: string; name: string }): PersonLabel => {
-    if (!repeated.has(person.name)) return { name: person.name };
-    const email = mayManageUsers ? emailById.get(person.id) : undefined;
-    // The first characters of an id are its creation time, which people from one
-    // import share. The last ones are random.
-    return { name: person.name, addition: email ?? person.id.slice(-8) };
-  };
+  // The first characters of an id are its creation time, which people from one
+  // import share. The last ones are random.
+  const additionFor = (id: string) => emailById.get(id) ?? id.slice(-8);
+  const additions = new Set(shown.filter((person) => repeated.has(person.name)).map((person) => additionFor(person.id).toLowerCase()));
+  // A typed name can hold another person's email. It gets its own addition too,
+  // so the two differ as plain text and not only in style.
+  const copiesAddition = (name: string) => [...additions].some((addition) => name.toLowerCase().includes(addition));
+  const labelPerson = (person: { id: string; name: string }): PersonLabel =>
+    repeated.has(person.name) || copiesAddition(person.name)
+      ? { name: person.name, addition: additionFor(person.id) }
+      : { name: person.name };
   const personItem = (person: { id: string; name: string }) => {
     const label = labelPerson(person);
     return { value: person.id, label: label.name, meta: label.addition };

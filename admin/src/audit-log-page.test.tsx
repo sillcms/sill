@@ -227,9 +227,8 @@ test('a user manager tells same-named people apart by email in rows and the pick
   ]);
 });
 
-test('a typed name cannot copy the email shown beside a repeated name', async () => {
+for (const copycatName of ['Ada (ada-one@example.test)', 'Ada ada-one@example.test', 'Ada ADA-ONE@example.test']) test(`the typed name "${copycatName}" reads differently from the real person`, async () => {
   const copycatId = '3f35b7a6-5f0a-4f31-bd01-2e4a6b8c9d0e';
-  const copycatName = 'Ada (ada-one@example.test)';
   const copycatRows: AuditLogRow[] = [
     row,
     { ...row, id: '4bd58d13-c18e-4c06-90e8-67421dbb3f9d', actor: { id: twinId, name: 'Ada' } },
@@ -248,14 +247,14 @@ test('a typed name cannot copy the email shown beside a repeated name', async ()
   expect(cells[0]?.firstChild?.textContent).toBe('Ada');
   expect(cells[0]?.querySelector('.pg-mut')?.textContent).toBe('ada-one@example.test');
   expect(cells[0]?.textContent).toBe('Ada ada-one@example.test');
-  expect(cells[2]?.querySelector('.pg-mut')).toBeNull();
-  expect(cells[2]?.textContent).toBe(copycatName);
+  expect(cells[2]?.querySelector('.pg-mut')?.textContent).toBe('copycat@example.test');
+  expect(cells[2]?.textContent).toBe(`${copycatName} copycat@example.test`);
 
   const options = await pickerOptions();
   const real = options.find((option) => option.meta === 'ada-one@example.test');
   expect(real?.label).toBe('Ada');
-  const copycat = options.find((option) => option.text === copycatName);
-  expect(copycat?.meta).toBeNull();
+  const copycat = options.find((option) => option.label === copycatName);
+  expect(copycat?.meta).toBe('copycat@example.test');
 });
 
 test('a repeated name in the rows gets its email from the people directory', async () => {
