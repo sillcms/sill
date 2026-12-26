@@ -73,7 +73,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Themes in the admin:** **Settings → Theme** chooses the site's theme and its options, such as an accent colour and a logo, beside a preview of your own pages. Visitors keep the saved theme until you save. While nothing is chosen, `SITE_THEME` decides as before. See [Themes](docs/guides/themes.md).
 - **Custom roles:** administrators make roles of their own under **Users → Roles**, from nothing or as a copy, and use them for people, invites, single sign-on and two-step rules. Users, settings, backups and similar permissions stay with administrators. The four built-in roles don't change.
 - **Returned mail:** Resend and Mailgun can report mail that came back or was marked as spam. **Integrations → Email** lists it, and the address gets no notifications until an administrator takes the mark off; password resets and invitations still go out. It is off until `RESEND_WEBHOOK_SECRET` or `MAILGUN_WEBHOOK_SIGNING_KEY` is set. See [Email](docs/guides/email.md#marked-addresses).
-- **Audit log:** Sill records who changed what through the admin, API tokens, connected apps and MCP: one row for each successful write, without the values that were saved. `GET /api/v1/admin/audit-log` lists it for administrators, with filters, and `/export` gives a CSV file. Rows stay for `AUDIT_LOG_DAYS`, 365 days by default, and a restore from the admin keeps them. See [Read the audit log](docs/guides/admin.md#read-the-audit-log).
+- **Audit log:** Sill records who changed what through the admin, API tokens, connected apps and MCP: one row for each successful write, without the values that were saved. `GET /api/v1/admin/audit-log` lists it for administrators, with filters, and `/export` gives a CSV file. In the admin it is **Settings → Audit log**, newest first, with filters by person, action, object and date. Rows stay for `AUDIT_LOG_DAYS`, 365 days by default, and a restore from the admin keeps them. See [Read the audit log](docs/guides/admin.md#read-the-audit-log).
 
 ### Changed
 
@@ -218,11 +218,13 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - The section styles in the page editor match a newly saved theme at once. Until now they could be up to 15 seconds behind.
 - A theme preview sends addresses that are not pages, such as files and API paths, to the same place by link and by redirect.
 - A site that goes back from live to static no longer shows the build from before it went live. The renderer serves the pages until a new build is ready.
+- A switch between live and static that is saved while a publish starts is published right after it. Until now it could be lost until the next change.
+- A visitor's request gets its page, headers and error page from one static build, also when that build is taken out of service at that moment.
 
 ### Security
 
 - A session signed in on a trusted browser asks for the password and the second step again before a change that gives lasting access: users, invitations, roles, API tokens, app approvals, passwords, email addresses, sign-in rules, WordPress imports and backup downloads. The proof lasts ten minutes. The API answers `403` with the code `second_step_required`.
-- A restore from the admin keeps the login history and the list of view-as sessions, so failed attempts still count after it.
+- A restore from the admin keeps the login history, the sign-in alerts and the list of view-as sessions, so failed attempts still count after it. A view-as session that was open is recorded as ended.
 - The CSV export of the not-found log writes text that a spreadsheet would run as a formula as plain text.
 - The request log hides the token of a preview link however its address is written.
 - Withdrawing an app's access, or revoking all of a user's tokens, also ends a sign-in or refresh that is under way and codes that were not used yet. Lowering a user's role ends those codes too.
