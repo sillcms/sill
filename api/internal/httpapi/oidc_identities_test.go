@@ -313,9 +313,9 @@ func TestConnectedIdentityNeedsThePassword(t *testing.T) {
 	}
 }
 
-// Past the limit the callback answers without looking up the state, so it can't
-// know that this one is a connect.
-func TestConnectedIdentityCallbackPastTheLimitReadsNoState(t *testing.T) {
+// Past the limit the callback leaves the state usable; another client under
+// the limit connects with it.
+func TestConnectedIdentityCallbackPastTheLimitLeavesTheStateUsable(t *testing.T) {
 	trusted, err := sitecache.ParseTrustedProxies([]string{"0.0.0.0/32"}) // app.Test connects from 0.0.0.0
 	if err != nil {
 		t.Fatal(err)
