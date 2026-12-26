@@ -48,6 +48,7 @@ type Store struct {
 	retention Retention
 	now       func() time.Time
 	syncDir   func(string) error
+	slowTable string // used up the time of an earlier run; the job runs one at a time
 
 	afterFirstBatch func()
 	afterRename     func() error
@@ -281,6 +282,12 @@ func (s *Store) archiveExpired(ctx context.Context, conn *pgxpool.Conn, now time
 			if state.done {
 				continue
 			}
+			// The table that used up an earlier run waits for the others, so a day
+			// that never fits cannot keep them from being archived.
+			if state.table.name == s.slowTable && !allDone(states, i) {
+				progress = true
+				continue
+			}
 			if ctx.Err() != nil {
 				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 					deadline = true
@@ -312,14 +319,16 @@ func (s *Store) archiveExpired(ctx context.Context, conn *pgxpool.Conn, now time
 				deadline = true
 				break
 			}
-			// One day may use half of the time that is left. Otherwise a day that
-			// never fits would keep the other tables from being archived, on every run.
+			// Between batches, a day stops once it used half of the time that was left.
 			var stop time.Time
 			if deadline, ok := ctx.Deadline(); ok {
 				stop = time.Now().Add(time.Until(deadline) / 2)
 			}
 			if err := state.table.archiveDay(ctx, s, conn, day, stop); err != nil {
 				errs = append(errs, fmt.Errorf("archive %s rows for %s: %w", state.table.name, day.Format("2006-01-02"), err))
+				if ctx.Err() != nil {
+					s.slowTable = state.table.name
+				}
 			}
 			state.after = day.AddDate(0, 0, 1)
 			progress = true
@@ -334,6 +343,16 @@ func (s *Store) archiveExpired(ctx context.Context, conn *pgxpool.Conn, now time
 			return errors.Join(errs...)
 		}
 	}
+}
+
+// allDone reports whether every table but the one at index is done.
+func allDone(states []tableState, index int) bool {
+	for i := range states {
+		if i != index && !states[i].done {
+			return false
+		}
+	}
+	return true
 }
 
 type rowCursor struct {

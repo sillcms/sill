@@ -1177,6 +1177,40 @@ func TestADayThatIsTooLargeDoesNotStarveTheOtherTables(t *testing.T) {
 	}
 }
 
+func TestATableThatUsedUpTheRunGoesLastInTheNextOne(t *testing.T) {
+	ctx := context.Background()
+	store, pool, now := testStore(t, 0)
+	insertOldRows(t, ctx, pool, oldDay(now))
+	run := func() error {
+		runCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		// The audit log never finishes; its temporary file shows that it is its turn.
+		store.afterFirstBatch = func() {
+			writing, err := filepath.Glob(filepath.Join(store.dir, "audit_log", "*", ".part-*.tmp"))
+			if err != nil {
+				t.Error(err)
+			}
+			if len(writing) > 0 {
+				<-runCtx.Done()
+			}
+		}
+		return store.Run(runCtx)
+	}
+	for range 2 {
+		if err := run(); err == nil {
+			t.Fatal("run succeeded, want the audit log to use up its time")
+		}
+	}
+	if got := countRows(t, ctx, pool, "audit_log"); got != 1 {
+		t.Errorf("audit rows = %d, want the row kept", got)
+	}
+	for _, table := range []string{"login_history", "redirect_hit_days", "not_found_events"} {
+		if got := countRows(t, ctx, pool, table); got != 0 {
+			t.Errorf("%s rows = %d, want them archived in the second run", table, got)
+		}
+	}
+}
+
 func TestALinkedPartIsNotTheArchive(t *testing.T) {
 	ctx := context.Background()
 	store, pool, now := testStore(t, 0)
