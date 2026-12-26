@@ -23,11 +23,14 @@ type User struct {
 	CreatedAt time.Time           `json:"created_at"`
 	UpdatedAt time.Time           `json:"updated_at"`
 	Scopes    map[Capability]bool `json:"-"`
+	// custom holds the capabilities of a role that is not built in. ScanRole
+	// fills it from a RoleColumn; without them the user holds nothing.
+	custom map[Capability]bool
 	// ReadOnly is set for a token whose access is read: it may only make
 	// requests that change nothing.
 	ReadOnly bool `json:"-"`
-	// PublishingWithdrawn takes both publish capabilities from an author or
-	// editor whose role would otherwise grant them.
+	// PublishingWithdrawn takes both publish capabilities from someone whose role
+	// would otherwise grant them. An administrator always has them.
 	PublishingWithdrawn bool `json:"-"`
 	// Agent names the API token or OAuth app a request authenticated with; it
 	// is empty for a person signed in to the admin.
@@ -105,14 +108,13 @@ func (s *Store) EnableSessionRotation(secret string) error {
 // maxNameBytes is the longest user name, in bytes.
 const maxNameBytes = 200
 
-const userCols = `id, email, name, role, created_at, updated_at, NOT can_publish`
+var userCols = `id, email, name, ` + RoleColumn("users.role") + `, created_at, updated_at, NOT can_publish`
+
 const tokenCols = `id, user_id, name, token_prefix, token_last4, access, scopes, last_used_at, expires_at, created_at`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	var role string
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)
-	u.Role = Role(role)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, u.ScanRole(), &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -148,16 +150,21 @@ func collectTokens(rows pgx.Rows, err error) ([]Token, error) {
 func (s *Store) CreateUser(ctx context.Context, email, name string, role Role) (User, error) {
 	email = normalizeEmail(email)
 	name = strings.TrimSpace(name)
-	if err := validateUserInput(email, name, role); err != nil {
+	if err := validateUserInput(email, name); err != nil {
 		return User{}, err
 	}
 	id, err := db.NewID()
 	if err != nil {
 		return User{}, err
 	}
-	u, err := scanUser(s.pool.QueryRow(ctx, `INSERT INTO users (id, email, name, role)
-		VALUES ($1, $2, $3, $4) RETURNING `+userCols, id, email, name, string(role)))
-	return u, mapErr(err)
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (User, error) {
+		if _, err := holdRole(ctx, tx, role, "role"); err != nil {
+			return User{}, err
+		}
+		u, err := scanUser(tx.QueryRow(ctx, `INSERT INTO users (id, email, name, role)
+			VALUES ($1, $2, $3, $4) RETURNING `+userCols, id, email, name, string(role)))
+		return u, mapErr(err)
+	})
 }
 
 func (s *Store) ListUsers(ctx context.Context, limit, offset int) ([]User, error) {
@@ -177,27 +184,12 @@ func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (Us
 	})
 }
 
-func roleRank(role Role) int {
-	switch role {
-	case RoleAdministrator:
-		return 4
-	case RoleEditor:
-		return 3
-	case RoleAuthor:
-		return 2
-	case RoleContributor:
-		return 1
-	default:
-		return 0
-	}
-}
-
 // DeleteUser removes a user and what is theirs alone. Like DeactivateUser it
 // ends their access first and is a conflict when another write keeps them or an
 // entry that names them locked. The last active administrator cannot be deleted.
 func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 	return s.afterEndingAccess(ctx, id, func(tx pgx.Tx) error {
-		work, err := lockScheduledWorkTx(ctx, tx, id, true)
+		work, err := lockScheduledWorkTx(ctx, tx, []uuid.UUID{id}, true)
 		if err != nil {
 			return err
 		}
@@ -320,7 +312,7 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	row := s.pool.QueryRow(ctx, `WITH t AS (
 		SELECT t.token_hash,
 			t.id, t.user_id, t.name, t.token_prefix, t.token_last4, t.access, t.scopes, t.last_used_at, t.expires_at, t.created_at,
-			u.id AS uid, u.email, u.name AS uname, u.role, u.created_at AS ucreated, u.updated_at AS uupdated,
+			u.id AS uid, u.email, u.name AS uname, `+RoleColumn("u.role")+` AS role, u.created_at AS ucreated, u.updated_at AS uupdated,
 			NOT u.can_publish AS withdrawn
 		FROM api_tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = $1 AND u.deactivated_at IS NULL
@@ -337,17 +329,16 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	var storedHash []byte
 	var tok Token
 	var u User
-	var role, access string
+	var access string
 	err := row.Scan(&storedHash,
 		&tok.ID, &tok.UserID, &tok.Name, &tok.Prefix, &tok.Last4, &access, &tok.Scopes, &tok.LastUsedAt, &tok.ExpiresAt, &tok.CreatedAt,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)
+		&u.ID, &u.Email, &u.Name, u.ScanRole(), &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrInvalidToken
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	u.Role = Role(role)
 	if subtle.ConstantTimeCompare(storedHash, hash[:]) != 1 {
 		return nil, nil, ErrInvalidToken
 	}
@@ -389,15 +380,13 @@ func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
-func validateUserInput(email, name string, role Role) error {
+func validateUserInput(email, name string) error {
 	addr, err := mail.ParseAddress(email)
 	switch {
 	case err != nil || addr.Address != email || len(email) > 320:
 		return ValidationError{Msg: "email must be a valid email address", Field: "email"}
 	case name == "" || len(name) > maxNameBytes:
 		return ValidationError{Msg: "name is required (at most 200 characters)", Field: "name"}
-	case !role.Valid():
-		return ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
 	}
 	return nil
 }

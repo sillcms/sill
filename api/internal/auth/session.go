@@ -212,13 +212,11 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 	meta = cleanLoginMetadata(meta)
 	var hash *string
 	var u User
-	var role string
 	err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, password_hash FROM users WHERE email = $1`,
-		email).Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &hash)
+		email).Scan(&u.ID, &u.Email, &u.Name, u.ScanRole(), &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &hash)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return LoginResult{}, err
 	}
-	u.Role = Role(role)
 	locked, err := lockedOut(ctx, s.pool, email, meta.ClientKey)
 	if err != nil {
 		return LoginResult{}, err
@@ -566,23 +564,21 @@ func notRestored(createdAt string) string {
 			WHERE r.pre_restore_backup IS NOT NULL AND (r.fenced OR r.started_at >= ` + createdAt + `))`
 }
 
-const sessionUserCols = `s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at,
+var sessionUserCols = `s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at,
 		s.ip_address, s.user_agent, s.token_created_at, s.token_hash,
-		u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish,
+		u.id, u.email, u.name, ` + RoleColumn("u.role") + `, u.created_at, u.updated_at, NOT u.can_publish,
 		(SELECT i.id FROM impersonations i WHERE i.session_id = s.id AND i.ended_at IS NULL),
 		s.last_seen_at <= now() - make_interval(secs => p.idle_seconds)`
 
 func scanSessionUser(row pgx.Row) (Session, User, time.Time, error) {
 	var sess Session
 	var u User
-	var role string
 	var tokenCreatedAt time.Time
 	var tokenHash []byte
 	err := row.Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
 		&sess.IPAddress, &sess.UserAgent, &tokenCreatedAt, &tokenHash,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sess.impersonationID, &sess.idlePastPolicy)
+		&u.ID, &u.Email, &u.Name, u.ScanRole(), &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sess.impersonationID, &sess.idlePastPolicy)
 	copy(sess.tokenHash[:], tokenHash)
-	u.Role = Role(role)
 	return sess, u, tokenCreatedAt, err
 }
 
@@ -665,12 +661,11 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 		WHERE g.token_hash = $1 AND g.expires_at > now() AND s.second_factor_state = 'verified' AND`+s.activeSession("$2"), oldHash[:], s.passkeyRP())
 	var sess Session
 	var u User
-	var role string
 	var tokenCreatedAt time.Time
 	var tokenHash []byte
 	err := row.Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
 		&sess.IPAddress, &sess.UserAgent, &tokenCreatedAt, &tokenHash,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sess.impersonationID, &sess.idlePastPolicy, &sealed)
+		&u.ID, &u.Email, &u.Name, u.ScanRole(), &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sess.impersonationID, &sess.idlePastPolicy, &sealed)
 	copy(sess.tokenHash[:], tokenHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrInvalidToken
@@ -678,7 +673,6 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 	if err != nil {
 		return nil, nil, err
 	}
-	u.Role = Role(role)
 	sess.grace = true
 	if s.sessionSealer == nil {
 		return nil, nil, ErrInvalidToken

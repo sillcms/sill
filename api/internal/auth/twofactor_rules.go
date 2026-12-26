@@ -101,12 +101,11 @@ type RoleSecondSteps struct {
 
 // secondStepCounts returns every role, also one that nobody has.
 func (s *Store) secondStepCounts(ctx context.Context) ([]RoleSecondSteps, error) {
-	rows, err := s.pool.Query(ctx, `SELECT r.role, count(u.id) FILTER (WHERE `+hasSecondStep("$2")+`), count(u.id) FILTER (WHERE NOT `+hasSecondStep("$2")+`)
-		FROM unnest($1::text[]) WITH ORDINALITY AS r (role, position)
-		LEFT JOIN users u ON u.role = r.role AND u.deactivated_at IS NULL
+	rows, err := s.pool.Query(ctx, `SELECT r.key, count(u.id) FILTER (WHERE `+hasSecondStep("$1")+`), count(u.id) FILTER (WHERE NOT `+hasSecondStep("$1")+`)
+		FROM roles r
+		LEFT JOIN users u ON u.role = r.key AND u.deactivated_at IS NULL
 		LEFT JOIN `+oneTwoFactorPolicy+` ON tp.id
-		GROUP BY r.role, r.position ORDER BY r.position`,
-		[]string{string(RoleAdministrator), string(RoleEditor), string(RoleAuthor), string(RoleContributor)}, s.passkeyRP())
+		GROUP BY r.key ORDER BY `+roleOrder, s.passkeyRP())
 	if err != nil {
 		return nil, fmt.Errorf("count second steps: %w", err)
 	}

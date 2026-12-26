@@ -1,11 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { applyServerErrors } from './form-errors';
 import { formatDate } from './format';
+import { publishingFor, publishingIsWithdrawable, roleKeys, roleLabel, roleOptions, rolesQuery } from './roles';
 import { showToast } from './toast';
 import { Badge } from './ui/Badge';
 import { Button, IconButton } from './ui/Button';
@@ -24,17 +25,12 @@ import {
   INVITE_STATUS,
   inviteKeys,
   newInviteLink,
-  publishingFor,
-  publishingIsFixed,
   resendInvite,
   resendQueuedMessage,
   revokeInvite,
-  ROLE_NAMES,
-  ROLES,
   suggestMailDomain,
 } from './users';
 
-const ROLE_OPTIONS = ROLE_NAMES.map((r) => ({ value: r, label: ROLES[r].label }));
 const EXPIRY_OPTIONS = INVITE_EXPIRY_DAYS.map((d) => ({ value: String(d), label: d === 1 ? '1 day' : `${d} days` }));
 
 export function invitedBy(invite: Invite, meId: string): string {
@@ -73,7 +69,7 @@ function LinkDialog({ link, onClose }: { link: string | null; onClose: () => voi
 
 const InviteSchema = z.object({
   email: z.string().trim().pipe(z.email('Enter an email address.')),
-  role: z.enum(['administrator', 'editor', 'author', 'contributor']),
+  role: z.string().min(1),
   can_publish: z.boolean(),
   note: z.string().max(1000, 'Enter at most 1000 characters.'),
   expires_in_days: z.number().int().min(1).max(30),
@@ -116,13 +112,15 @@ function InviteForm({ onDone, onManualLink }: { onDone: () => void; onManualLink
   });
   const email = watch('email');
   const delivery = watch('delivery');
-  const role = watch('role');
+  const roles = useQuery(rolesQuery);
+  const role = roles.data?.data.find((r) => r.key === watch('role'));
   const suggestion = suggestMailDomain(email);
   const send = useMutation({
     mutationFn: ({ delivery: how, ...values }: InviteValues) => createInvite({ ...values, send_email: how === 'email' }),
     meta: { errorToast: false },
     onSuccess: (invite) => {
       void queryClient.invalidateQueries({ queryKey: inviteKeys.lists() });
+      void queryClient.invalidateQueries({ queryKey: roleKeys.all });
       if (invite.link) {
         copyLink(invite.link, onManualLink);
       } else {
@@ -178,15 +176,14 @@ function InviteForm({ onDone, onManualLink }: { onDone: () => void; onManualLink
           render={({ field }) => (
             <Select
               label="Role"
-              options={ROLE_OPTIONS}
+              options={roleOptions(roles.data?.data, field.value)}
               value={field.value}
               onValueChange={(v) => {
-                const next = ROLE_NAMES.find((r) => r === v);
-                if (!next) return;
-                field.onChange(next);
+                field.onChange(v);
+                const next = roles.data?.data.find((r) => r.key === v);
                 setValue('can_publish', publishingFor(next, getValues('can_publish')), { shouldValidate: true });
               }}
-              description={errors.role?.message ?? ROLES[field.value].description}
+              description={errors.role?.message ?? role?.description}
             />
           )}
         />
@@ -195,7 +192,7 @@ function InviteForm({ onDone, onManualLink }: { onDone: () => void; onManualLink
           name="can_publish"
           render={({ field }) => (
             <div>
-              <Switch checked={field.value} onCheckedChange={field.onChange} disabled={publishingIsFixed(role)}>
+              <Switch checked={field.value} onCheckedChange={field.onChange} disabled={!publishingIsWithdrawable(role)}>
                 Can publish
               </Switch>
               {errors.can_publish?.message && (
@@ -254,7 +251,11 @@ export function InvitesTable({
   const [confirm, setConfirm] = useState<Pending>(null);
   const [manualLink, setManualLink] = useState<string | null>(null);
   const now = new Date();
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: inviteKeys.lists() });
+  const roles = useQuery(rolesQuery).data?.data;
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: inviteKeys.lists() });
+    void queryClient.invalidateQueries({ queryKey: roleKeys.all });
+  };
   const resend = useMutation({
     mutationFn: (invite: Invite) => resendInvite(invite.id),
     onSuccess: (invite) => {
@@ -303,7 +304,7 @@ export function InvitesTable({
               <tr key={invite.id}>
                 <td className="iv-email">{invite.email}</td>
                 <td data-label="Role">
-                  {ROLES[invite.role].label}
+                  {roleLabel(roles, invite.role)}
                   {invite.can_publish && <span className="pg-sub">Can publish</span>}
                 </td>
                 <td data-label="Invited by">{invitedBy(invite, meId)}</td>

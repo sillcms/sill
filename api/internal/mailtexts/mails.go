@@ -25,7 +25,7 @@ var (
 		Placeholders: []Placeholder{
 			{Name: "link", Description: "The address to join the admin", Sample: sampleAdmin + "/accept-invite#token=example", Required: true, Link: true},
 			{Name: "inviter", Description: "The name of whoever sent the invitation", Sample: "Alex Example"},
-			{Name: "role", Description: "The role that the person gets, such as “an editor”", Sample: "an editor"},
+			{Name: "role", Description: "The role that the person gets, such as “an editor”, or the name of a custom role", Sample: "an editor"},
 			{Name: "note", Description: "The note of whoever sent the invitation. It can be empty", Sample: "Welcome to the team!", TextOnly: true},
 			{Name: "expires", Description: "When the link stops working", Sample: "8 January 2030 at 09:30 UTC"},
 		},

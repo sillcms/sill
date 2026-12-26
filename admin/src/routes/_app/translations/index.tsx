@@ -61,14 +61,14 @@ function TranslationsPage() {
     <Page className="tl-page">
       <PageHeader title="Translations" sub="Track each language and find translations that need attention." />
       {!allowed ? (
-        <p role="alert" className="pg-alert">The translation overview is for editors and administrators. Open an entry to see its translations.</p>
+        <p role="alert" className="pg-alert">Your role cannot see the translation overview. Open an entry to see its translations.</p>
       ) : summary.isPending ? (
         <div className="pg-tbl" aria-busy="true">
           <Table label="Loading translation progress"><tbody><SkeletonRows cols={3} rows={3} /></tbody></Table>
         </div>
       ) : summary.isError ? (
         summary.error instanceof ApiError && summary.error.status === 403 ? (
-          <p role="alert" className="pg-alert">The translation overview is for editors and administrators. Open an entry to see its translations.</p>
+          <p role="alert" className="pg-alert">Your role cannot see the translation overview. Open an entry to see its translations.</p>
         ) : <LoadError what="translation progress" onRetry={() => void summary.refetch()} />
       ) : summary.data.length === 0 ? (
         <EmptyState title="No active languages">Enable languages in Settings before translating content.</EmptyState>
@@ -81,6 +81,7 @@ function TranslationOverview({ summary }: { summary: LanguageProgress[] }) {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
+  const { data: me } = useQuery(sessionQuery);
   const overview = useQuery({ ...translationOverviewQuery(search), placeholderData: keepPreviousData });
   const { data: model } = useQuery(contentModelQuery);
   const types = (model?.types ?? []).map((type) => ({ value: type.key, label: type.label }));
@@ -116,7 +117,7 @@ function TranslationOverview({ summary }: { summary: LanguageProgress[] }) {
     return (
       <div className="tl-cell-missing">
         {badge}
-        {sourceId && <Button size="sm" busy={create.isPending || overview.isPlaceholderData}
+        {sourceId && can(me, 'entries:create') && <Button size="sm" busy={create.isPending || overview.isPlaceholderData}
           aria-label={`Translate into ${translation.name}`}
           onClick={() => create.mutate({ id: sourceId, lang: translation.lang, group: group.translation_group })}>
           <Plus size={14} aria-hidden />Translate

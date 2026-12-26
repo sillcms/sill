@@ -95,10 +95,10 @@ func envOr(key, fallback string) string {
 }
 
 func createUser(args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("sill user create", "usage: sill user create --email <email> --name <name> --role <administrator|editor|author|contributor>", stderr)
+	flags := newFlagSet("sill user create", "usage: sill user create --email <email> --name <name> --role <administrator|editor|author|contributor|key of a custom role>", stderr)
 	email := flags.String("email", "", "user email")
 	name := flags.String("name", "", "display name")
-	roleName := flags.String("role", "", "administrator, editor, author or contributor")
+	roleName := flags.String("role", "", "administrator, editor, author, contributor or the key of a custom role")
 	if err := parseFlags(flags, args); err != nil {
 		return err
 	}
@@ -179,7 +179,7 @@ func listUsers(args []string, stdout, stderr io.Writer) error {
 }
 
 func setUserRole(args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("sill user set-role", "usage: sill user set-role <email> <administrator|editor|author|contributor>", stderr)
+	flags := newFlagSet("sill user set-role", "usage: sill user set-role <email> <administrator|editor|author|contributor|key of a custom role>", stderr)
 	if err := parseFlags(flags, args); err != nil {
 		return err
 	}

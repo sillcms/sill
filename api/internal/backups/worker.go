@@ -26,6 +26,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"gocms/api/internal/adminevents"
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/storage"
@@ -550,6 +551,19 @@ var revokeTokensSQL string
 //go:embed keep_accounts.sql
 var keepAccountsSQL string
 
+// builtInCapabilities fills the table that keep_accounts.sql compares roles by.
+// The names come from the code, never from a request.
+func builtInCapabilities() string {
+	var rows []string
+	for role, held := range auth.RoleCapabilities {
+		for capability := range held {
+			rows = append(rows, "('"+string(role)+"', '"+string(capability)+"')")
+		}
+	}
+	return "CREATE TEMP TABLE built_in_capabilities (role text, capability text) ON COMMIT DROP;\n" +
+		"INSERT INTO pg_temp.built_in_capabilities VALUES " + strings.Join(rows, ", ") + ";\n"
+}
+
 // keptAdministrator matches the warning of keep_accounts.sql.
 var keptAdministrator = regexp.MustCompile(`kept administrator ([0-9a-f-]{36})`)
 
@@ -739,7 +753,7 @@ func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID,
 	dump.Stderr = &dumpErr
 	script, err := dump.StdoutPipe()
 	if err == nil {
-		_, err = io.WriteString(in, holdRun+lockTables+keepAccountsSQL+revokeTokensSQL+keepValidTokens)
+		_, err = io.WriteString(in, holdRun+lockTables+builtInCapabilities()+keepAccountsSQL+revokeTokensSQL+keepValidTokens)
 	}
 	if err == nil {
 		err = dump.Start()

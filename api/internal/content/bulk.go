@@ -133,23 +133,25 @@ func checkAuthor(ctx context.Context, q interface {
 	if id == nil {
 		return ValidationError{Msg: "author_id is required", Field: "author_id"}
 	}
-	var role string
+	var author auth.User
 	var active bool
-	err := q.QueryRow(ctx, `SELECT role, deactivated_at IS NULL FROM users WHERE id = $1 `+lock, *id).Scan(&role, &active)
+	err := q.QueryRow(ctx, `SELECT `+auth.RoleColumn("users.role")+`, deactivated_at IS NULL FROM users WHERE id = $1 `+lock, *id).
+		Scan(author.ScanRole(), &active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errUnknownAuthor
 	}
 	if err != nil {
 		return err
 	}
-	if !active || !(&auth.User{Role: auth.Role(role)}).Has(auth.CapEntriesEditOwn) {
+	if !active || !author.Has(auth.CapEntriesEditOwn) {
 		return ValidationError{Msg: "author_id must name an active user who may edit entries", Field: "author_id"}
 	}
 	return nil
 }
 
 func (s *Store) setAuthor(ctx context.Context, id, authorID uuid.UUID, u *auth.User) error {
-	_, err := s.write(ctx, id, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
+	allowed := func(before Entry) bool { return auth.CanSetAuthor(u, before.AuthorID, &authorID) }
+	_, err := s.write(ctx, id, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
 		if err := CheckSaveTx(ctx, tx, id, u); err != nil {
 			return Entry{}, err
 		}

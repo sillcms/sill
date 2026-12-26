@@ -3175,6 +3175,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the roles of the site with what each may do and how many people have it
+         * @description The built-in roles first, then the custom ones by name. There are at most 100 roles, so the list has no pages.
+         */
+        get: operations["listRoles"];
+        put?: never;
+        /**
+         * Create a custom role, from nothing or as a copy
+         * @description The key is made from the label once and never changes. A capability that is for administrators only, or one without those it requires, is a 422. A scoped or OAuth token gets 403 for a capability that it does not have itself. 409 when another role has the label, 422 when the site has 100 roles.
+         */
+        post: operations["createRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/roles/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a role */
+        get: operations["getRole"];
+        /**
+         * Replace the label, description and capabilities of a custom role
+         * @description The people who have the role, and their tokens, hold the new capabilities from their next request. When the role loses a capability, the access of every app that its people connected ends. When it loses publishing, every schedule that its people made stops, as when one person loses it. A built-in role is a 409, and so is an updated_at that is not the current one. A scoped or OAuth token gets 403 when it adds a capability that it does not have itself.
+         */
+        put: operations["updateRole"];
+        post?: never;
+        /**
+         * Delete a custom role that nobody has
+         * @description 409 for a built-in role, while a person, an invitation that was neither used nor revoked, or the single sign-on default uses the role, and for an updated_at that is not the current one. The role also leaves the list of those that need two-step verification.
+         */
+        delete: operations["deleteRole"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -3215,7 +3264,7 @@ export interface paths {
         head?: never;
         /**
          * Change a user's role, publishing permission or both in one save
-         * @description A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. When the change takes away the right to publish an entry, every schedule they made for it stops, and so does every schedule of an entry they wrote: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. A scoped or OAuth token gets 403.
+         * @description A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a role that cannot publish, such as contributor, or off for an administrator. When the change takes away the right to publish an entry, every schedule they made for it stops, and so does every schedule of an entry they wrote: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. A scoped or OAuth token gets 403.
          */
         patch: operations["updateUser"];
         trace?: never;
@@ -6712,9 +6761,60 @@ export interface components {
             live: components["schemas"]["Deploy"] | null;
             latest_failed: components["schemas"]["Deploy"] | null;
         };
-        /** @enum {string} */
-        Role: "contributor" | "author" | "editor" | "administrator";
+        /** @description Key of a role: administrator, editor, author, contributor or that of a custom role. GET /api/v1/admin/roles lists them. */
+        Role: string;
+        RoleCapability: {
+            capability: string;
+            /** @description What a role must hold as well; a save without them is a 422 */
+            requires: string[];
+            /** @description Every custom role holds it, whether a save names it or not */
+            always: boolean;
+        };
+        RoleDetails: {
+            key: components["schemas"]["Role"];
+            label: string;
+            description: string;
+            /** @description Can be copied, but not changed or deleted */
+            built_in: boolean;
+            /** @description Sorted */
+            capabilities: string[];
+            /**
+             * Format: int64
+             * @description Accounts with the role, deactivated ones included
+             */
+            people: number;
+            /**
+             * Format: int64
+             * @description Invitations with the role that were neither used nor revoked, expired ones included
+             */
+            open_invites: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        RoleInput: {
+            /** @description Unique, whatever the case */
+            label: string;
+            description?: string;
+            /** @description Added to what every custom role holds: entries:read, tokens:manage_own and preferences:manage_own */
+            capabilities: string[];
+            /**
+             * Format: date-time
+             * @description The updated_at that was read. When it is sent and the role changed since, the save is a 409
+             */
+            updated_at?: string;
+        };
+        NewRole: {
+            /** @description Unique, whatever the case */
+            label: string;
+            description?: string;
+            /** @description Added to what every custom role holds: entries:read, tokens:manage_own and preferences:manage_own */
+            capabilities?: string[];
+            /** @description Role to take the capabilities and the description from, where the request leaves them out. Capabilities that are for administrators only are not copied, and a role that has them gives no description. Without copy_of, capabilities is required */
+            copy_of?: components["schemas"]["Role"];
+        };
         DirectoryUser: components["schemas"]["User"] & {
+            /** @description Whether the user's role may edit entries, which an author needs */
+            can_edit_entries: boolean;
             /** @description Whether the user can publish now: their role allows it and publishing was not withdrawn */
             can_publish: boolean;
             /** Format: date-time */
@@ -6734,6 +6834,10 @@ export interface components {
             id: string;
             name: string;
             role: components["schemas"]["Role"];
+            /** @description What the site calls the role */
+            role_name: string;
+            /** @description Whether the user's role may edit entries, which an author needs */
+            can_edit_entries: boolean;
         };
         User: {
             /** Format: uuid */
@@ -6748,6 +6852,8 @@ export interface components {
             updated_at: string;
         };
         Profile: components["schemas"]["User"] & {
+            /** @description What the site calls the role */
+            role_name?: string;
             display_name: string;
             /** @description IANA time zone; empty means the browser's */
             time_zone: string;
@@ -6757,7 +6863,7 @@ export interface components {
             can_publish: boolean;
             /** @description The caller's effective capabilities, sorted: the role's, narrowed by the token's scopes and by withdrawn publishing. A token scoped to entries:read lists only that. */
             capabilities: string[];
-            /** @description True when the caller may edit their own entries after they leave draft: entries:edit_any, or entries:edit_own as any role but contributor. Contributors may edit only their own drafts. Follows token scopes. */
+            /** @description True when the caller may edit their own entries after they leave draft: entries:edit_any, or entries:edit_own with a role that can publish its own entries. With another role they may edit only their own drafts. Follows token scopes, and withdrawn publishing does not change it. */
             edits_own_published: boolean;
             /** Format: uuid */
             avatar_media_id: string | null;
@@ -6980,7 +7086,9 @@ export interface components {
             /** Format: uuid */
             id: string;
             email: string;
+            /** @description Empty when the role was deleted after the invite was used or revoked */
             role: components["schemas"]["Role"];
+            /** @description Whether the person can publish once they accept: the role allows it and it was not switched off */
             can_publish: boolean;
             note: string;
             /** Format: uuid */
@@ -7036,6 +7144,9 @@ export interface components {
         InviteDetails: {
             email: string;
             role: components["schemas"]["Role"];
+            /** @description What the site calls the role */
+            role_name: string;
+            /** @description Whether the person can publish once they accept: the role allows it and it was not switched off */
             can_publish: boolean;
             invited_by_name: string;
             /** Format: date-time */
@@ -7610,11 +7721,8 @@ export interface components {
         OIDCPolicyInput: {
             /** @description Email domains that may sign in; empty allows any. */
             allowed_domains: string[];
-            /**
-             * @description Role of accounts created at their first sign-in.
-             * @enum {string}
-             */
-            default_role: "editor" | "author" | "contributor";
+            /** @description Role of accounts created at their first sign-in: any but administrator. */
+            default_role: components["schemas"]["Role"];
             /** @description Only existing accounts may sign in; none are created. */
             invite_only: boolean;
             /** @description A verified provider email may sign in to an existing account with that email, except an administrator's. Turn on only for a provider that owns the domain's mailboxes. */
@@ -7625,11 +7733,8 @@ export interface components {
             provider: string;
             /** @description Email domains that may sign in; empty allows any. */
             allowed_domains: string[];
-            /**
-             * @description Role of accounts created at their first sign-in.
-             * @enum {string}
-             */
-            default_role: "editor" | "author" | "contributor";
+            /** @description Role of accounts created at their first sign-in: any but administrator. */
+            default_role: components["schemas"]["Role"];
             /** @description Only existing accounts may sign in; none are created. */
             invite_only: boolean;
             /** @description A verified provider email may sign in to an existing account with that email, except an administrator's. Turn on only for a provider that owns the domain's mailboxes. */
@@ -7638,7 +7743,7 @@ export interface components {
             updated_at: string;
         };
         TwoFactorPolicy: {
-            required_roles: ("administrator" | "editor" | "author" | "contributor")[];
+            required_roles: components["schemas"]["Role"][];
             /** @description Days a person may still sign in without a second step, counted from when their role was first required, from when they got the role or from when a method they had set up stopped counting, whichever is latest. 0 asks at the next sign-in. */
             grace_days: number;
             /** @description The second steps that count: an authenticator app (totp), a passkey, or both. Absent for a scoped or OAuth token. */
@@ -7655,7 +7760,7 @@ export interface components {
             updated_at: string;
         };
         TwoFactorPolicyInput: {
-            required_roles: ("administrator" | "editor" | "author" | "contributor")[];
+            required_roles: components["schemas"]["Role"][];
             /** @description Stays as it is when left out */
             grace_days?: number;
             /** @description The second steps that count: an authenticator app (totp), a passkey, or both. Stays as it is when left out. Passkeys alone are refused while the server has none, and while administrators need a second step and no active administrator has a passkey. */
@@ -9408,7 +9513,7 @@ export interface operations {
                     term_id?: string;
                     /**
                      * Format: uuid
-                     * @description With action set_author: an active user who may edit entries.
+                     * @description With action set_author: an active user who may edit entries. For each entry the caller needs the right that they would gain by it.
                      */
                     author_id?: string;
                 };
@@ -14942,11 +15047,166 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RoleDetails"][];
+                        /** @description Every capability that a custom role may hold */
+                        assignable: components["schemas"]["RoleCapability"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createRole: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body or from another credential returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRole"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RoleDetails"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: components["schemas"]["Role"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RoleDetails"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: components["schemas"]["Role"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RoleDetails"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteRole: {
+        parameters: {
+            query?: {
+                /** @description The updated_at of the role as it was read. When it is set and the role changed since, the answer is 409 */
+                updated_at?: string;
+            };
+            header?: never;
+            path: {
+                key: components["schemas"]["Role"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listUsers: {
         parameters: {
             query?: {
                 /** @description Case-insensitive substring of the name or email (name only in the people search) */
                 q?: string;
+                /** @description The key of a role. A role that doesn't exist gives an empty list. */
                 role?: components["schemas"]["Role"];
                 /** @description Directory only; omit for both */
                 status?: "active" | "deactivated";

@@ -232,6 +232,20 @@ func TestDigestListsOnlyWhatAPersonMaySee(t *testing.T) {
 	}
 }
 
+func TestDigestFollowsACustomRole(t *testing.T) {
+	s := newDigestSite(t)
+	role, err := auth.NewStore(s.pool).CreateRole(t.Context(), &auth.User{Role: auth.RoleAdministrator},
+		auth.RoleInput{Label: "Desk", Capabilities: []auth.Capability{auth.CapEntriesEditOwn, auth.CapEntriesEditAny}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := s.person(role.Key, true)
+	s.draft(s.writer, "Someone else's draft", "Claude", s.now.Add(-time.Hour))
+	if mails := s.day(); len(mails) != 1 || mails[0].To != reader.Email || !strings.Contains(mails[0].Text, "Someone else's draft") {
+		t.Errorf("mails = %+v, want one with the draft that this role may edit", mails)
+	}
+}
+
 func TestDigestGoesOutOnceADay(t *testing.T) {
 	s := newDigestSite(t)
 	late := s.now

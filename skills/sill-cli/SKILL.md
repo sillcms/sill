@@ -52,9 +52,9 @@ Never print `DATABASE_URL` in chat or copy it into a commit, issue or pull reque
 
 ## User commands
 
-### `sill user create --email <email> --name <name> --role <administrator|editor|author|contributor>`
+### `sill user create --email <email> --name <name> --role <administrator|editor|author|contributor|key of a custom role>`
 
-Creates one user and a bootstrap API token that acts with that user's role capabilities. All three flags are required; the command takes no positional arguments. Choose the least powerful role that can do the work.
+Creates one user and a bootstrap API token that acts with that user's role capabilities. All three flags are required; the command takes no positional arguments. Choose the least powerful role that can do the work. The key of a custom role is the `key` in `GET /api/v1/admin/roles`; administrators make these roles in the admin.
 
 The output contains `user_id`, `email`, `token`, and a warning that the token is not shown again. Treat the output as secret material.
 
@@ -84,7 +84,7 @@ The command has no flags and requires exactly one file argument. The file carrie
 
 Standard output is `imported <n> users`. Standard error lists skipped existing users, skipped unmappable roles and imported users who need a reset. Read those lists before deciding the migration is complete.
 
-### `sill user set-role <email> <administrator|editor|author|contributor>`
+### `sill user set-role <email> <administrator|editor|author|contributor|key of a custom role>`
 
 Changes one existing user's role immediately. Both positional arguments are required; there are no flags and no dry-run form. The output prints the user's id, email and new role. Use `users list` first.
 

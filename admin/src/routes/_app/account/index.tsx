@@ -26,7 +26,6 @@ import { Badge } from '../../../ui/Badge';
 import { Button } from '../../../ui/Button';
 import { Field, FormAlert, Input } from '../../../ui/Field';
 import { Dialog } from '../../../ui/Overlay';
-import { ROLES } from '../../../users';
 import '../../../account.css';
 import '../../../editor/editor.css';
 
@@ -97,7 +96,7 @@ function AccountPage() {
       <aside className="account-aside" aria-label="Profile preferences">
         <section className="account-section">
           <h2>Profile photo</h2>
-          <div className="account-identity"><Avatar name={profile.name} {...(profile.avatar_url ? { src: profile.avatar_url } : {})} size="xl" /><div><strong><bdi>{profile.display_name || profile.name}</bdi></strong><Badge>{ROLES[profile.role].label}</Badge></div></div>
+          <div className="account-identity"><Avatar name={profile.name} {...(profile.avatar_url ? { src: profile.avatar_url } : {})} size="xl" /><div><strong><bdi>{profile.display_name || profile.name}</bdi></strong><Badge>{profile.role_name ?? profile.role}</Badge></div></div>
           <div className="account-actions">
             {can(profile, 'media:upload') && <Button busy={photo.isPending || isSubmitting} onClick={() => setPicking(true)}>Choose photo</Button>}
             {profile.avatar_media_id && <Button busy={photo.isPending || isSubmitting} onClick={() => photo.mutate(null)}>Remove photo</Button>}

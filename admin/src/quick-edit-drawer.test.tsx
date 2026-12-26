@@ -65,16 +65,16 @@ async function settle(done: () => boolean) {
   expect(done()).toBe(true);
 }
 
-async function renderDrawer(direction: 'ltr' | 'rtl' = 'ltr') {
+async function renderDrawer(direction: 'ltr' | 'rtl' = 'ltr', profile = admin, edited = entry) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(entryKeys.detail('e1'), entry);
+  client.setQueryData(entryKeys.detail('e1'), edited);
   client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
   client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [{ code: 'en', name: 'English', direction }] });
   const root = createRootRoute();
   const page = createRoute({
     getParentRoute: () => root,
     path: '/',
-    component: () => <QuickEditDrawer entry={entry} open profile={admin} onOpenChange={() => {}} />,
+    component: () => <QuickEditDrawer entry={edited} open profile={profile} onOpenChange={() => {}} />,
   });
   const router = createRouter({ routeTree: root.addChildren([page]), history: createMemoryHistory({ initialEntries: ['/'] }) });
   await router.load();
@@ -125,7 +125,7 @@ test('an author found by search stays shown after the picker closes', async () =
     async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost');
       if (url.pathname.endsWith('/users')) {
-        const found = url.searchParams.get('q') ? [{ id: 'u9', name: 'Grace Hopper' }] : [{ id: 'u2', name: 'Ada' }];
+        const found = url.searchParams.get('q') ? [{ id: 'u9', name: 'Grace Hopper', can_edit_entries: true }] : [{ id: 'u2', name: 'Ada', can_edit_entries: true }];
         return Response.json({ data: found });
       }
       if (url.pathname.endsWith('/entries/e1')) return Response.json({ data: entry });
@@ -151,6 +151,32 @@ test('an author found by search stays shown after the picker closes', async () =
     await settle(() => option() !== undefined);
     await act(async () => option()?.click());
     await settle(() => trigger()?.textContent?.includes('Grace Hopper') ?? false);
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});
+
+test('the authors to choose from leave out a user whom the API would refuse', async () => {
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL) =>
+      Response.json({
+        data: String(input).includes('/users')
+          ? [{ id: 'u1', name: 'Me', can_edit_entries: true }, { id: 'u4', name: 'Reader', can_edit_entries: false }, { id: 'u3', name: 'Ada', can_edit_entries: true }]
+          : [],
+      }),
+    { preconnect: realFetch.preconnect },
+  );
+  const { mounted } = await renderDrawer(
+    'ltr',
+    { ...admin, role: 'desk', capabilities: ['entries:read', 'entries:edit_own', 'entries:edit_any', 'entries:publish_own'] },
+    { ...entry, author_id: 'u2', author: { id: 'u2', name: 'Grace' } },
+  );
+  try {
+    await settle(() => document.querySelector('.qe-author') !== null);
+    await act(async () => document.querySelector<HTMLButtonElement>('.qe-author')?.click());
+    const people = () => [...document.querySelectorAll('.el-tag-pop li .el-person')].map((p) => p.lastChild?.textContent);
+    await settle(() => people().includes('Ada'));
+    expect(people()).toEqual(['Grace', 'Ada']);
   } finally {
     await act(async () => mounted.unmount());
   }

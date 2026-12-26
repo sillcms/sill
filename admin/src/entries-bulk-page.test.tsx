@@ -266,7 +266,7 @@ test('Change author offers nobody from an earlier search while the next one is o
       const url = new URL(String(input), 'http://localhost');
       if (!url.pathname.endsWith('/users')) return server(input, init);
       if (url.searchParams.get('q') === 'zed') await found.promise;
-      return Response.json({ data: [url.searchParams.get('q') === 'zed' ? { id: 'u9', name: 'Zed' } : { id: 'u2', name: 'Ada' }] });
+      return Response.json({ data: [url.searchParams.get('q') === 'zed' ? { id: 'u9', name: 'Zed', can_edit_entries: true } : { id: 'u2', name: 'Ada', can_edit_entries: true }] });
     },
     { preconnect: realFetch.preconnect },
   );
@@ -291,6 +291,39 @@ test('Change author offers nobody from an earlier search while the next one is o
   }
 });
 
+test('Change author offers only people who can take over a selected entry', async () => {
+  backend('editor', [...mine, theirs]);
+  const server = globalThis.fetch;
+  const capabilities = ['entries:read', 'entries:edit_own', 'entries:edit_any', 'entries:publish_own'];
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const { pathname } = new URL(String(input), 'http://localhost');
+      if (pathname.endsWith('/session')) return Response.json({ data: { ...profile('editor'), capabilities } });
+      if (pathname.endsWith('/users')) return Response.json({
+        data: [{ id: 'u1', name: 'Me', can_edit_entries: true }, { id: 'u3', name: 'Ada', can_edit_entries: true }, { id: 'u4', name: 'Reader', can_edit_entries: false }],
+      });
+      return server(input, init);
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const page = await mount();
+  const people = () => [...document.querySelectorAll('.el-tag-pop li')].map((li) => li.querySelector('.el-person')?.lastChild?.textContent);
+  try {
+    await until(() => rowBox('Summer menu') !== undefined, 'the list');
+    await click(rowBox('Summer menu'));
+    await click(button('Change author…'));
+    await until(() => people().length > 0, 'the people');
+    expect(people()).toEqual(['Ada']);
+    // The user's own entry is theirs already, and the colleague's one stays out of their reach.
+    await click(rowBox('Winter menu'));
+    if (people().length === 0) await click(button('Change author…'));
+    await until(() => people().length > 0, 'the people');
+    expect(people()).toEqual(['Ada']);
+  } finally {
+    await page.unmount();
+  }
+});
+
 async function menuOf(title: string): Promise<string[]> {
   await click([...document.querySelectorAll<HTMLElement>('button')].find((b) => b.getAttribute('aria-label') === `Actions for ${title}`));
   const items = () => [...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent?.trim() ?? '');
@@ -310,6 +343,32 @@ test('the row menu offers the trash and its undo only where the API allows a sta
     try {
       await until(() => rowBox(row.title) !== undefined, 'the list');
       expect([row.title, (await menuOf(row.title)).includes(item)]).toEqual([row.title, offered]);
+    } finally {
+      await page.unmount();
+      document.body.innerHTML = '';
+    }
+  }
+});
+
+test('the row menu offers a copy only to people who may create entries', async () => {
+  for (const [capabilities, offered] of [
+    [['entries:read', 'entries:edit_own', 'entries:edit_any', 'entries:create'], true],
+    [['entries:read', 'entries:edit_own', 'entries:edit_any'], false],
+  ] as const) {
+    backend('desk', mine);
+    const answer = globalThis.fetch;
+    globalThis.fetch = Object.assign(
+      async (input: string | URL | Request, init?: RequestInit) =>
+        String(input).endsWith('/session') ? Response.json({ data: { ...profile('desk'), capabilities } }) : answer(input, init),
+      { preconnect: realFetch.preconnect },
+    );
+    const page = await mount();
+    try {
+      await until(() => rowBox('Winter menu') !== undefined, 'the list');
+      await click([...document.querySelectorAll<HTMLElement>('button')].find((b) => b.getAttribute('aria-label') === 'Actions for Winter menu'));
+      const items = () => [...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent?.trim() ?? '');
+      await until(() => items().length > 0, 'the menu');
+      expect([capabilities.length, items().includes('Duplicate')]).toEqual([capabilities.length, offered]);
     } finally {
       await page.unmount();
       document.body.innerHTML = '';

@@ -17,10 +17,11 @@ type Beginner interface {
 // directly; InTx is that call for a write that returns a value.
 //
 // Transactions lock rows in one order, so that two of them never wait for each
-// other: releases, languages (redirects.LockAddressesTx), entries, working
-// drafts, media, terms, users. Within a table, rows are locked by id, and a write
-// that touches several entries locks them all before the first change, FOR NO KEY
-// UPDATE: a row that only names an entry, such as a menu item, need not wait.
+// other: scheduling (auth.LockSchedulingTx), releases, languages
+// (redirects.LockAddressesTx), entries, working drafts, media, terms, users.
+// Within a table, rows are locked by id, and a write that touches several entries
+// locks them all before the first change, FOR NO KEY UPDATE: a row that only
+// names an entry, such as a menu item, need not wait.
 // A foreign key counts: writing a row that names a user locks that user. A write
 // that needs only some of these skips the others but keeps the order.
 func InTx[T any](ctx context.Context, b Beginner, fn func(pgx.Tx) (T, error)) (T, error) {

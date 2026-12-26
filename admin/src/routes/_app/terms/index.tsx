@@ -96,7 +96,7 @@ function TermsPage() {
     <Page>
       <PageHeader title={title} />
       <p className="pg-alert" role="alert">
-        Only editors and administrators can manage {title.toLowerCase()}.
+        Your role cannot manage {title.toLowerCase()}.
       </p>
     </Page>
   );

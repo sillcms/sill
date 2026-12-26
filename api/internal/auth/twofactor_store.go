@@ -609,9 +609,6 @@ func (s *Store) PutTwoFactorPolicy(ctx context.Context, in TwoFactorPolicyInput)
 	seen := map[Role]bool{}
 	values := make([]string, 0, len(in.RequiredRoles))
 	for _, role := range in.RequiredRoles {
-		if !role.Valid() {
-			return TwoFactorPolicy{}, ValidationError{Msg: "required_roles entries must be administrator, editor, author or contributor", Field: "required_roles"}
-		}
 		if !seen[role] {
 			seen[role] = true
 			values = append(values, string(role))
@@ -631,6 +628,14 @@ func (s *Store) PutTwoFactorPolicy(ctx context.Context, in TwoFactorPolicyInput)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.endExpiredSessions(ctx, tx); err != nil {
 			return err
+		}
+		// Held, so that a role deleted at the same time is not left on the list.
+		held, err := tx.Exec(ctx, `SELECT 1 FROM roles WHERE key = ANY ($1) ORDER BY key FOR SHARE`, values)
+		if err != nil {
+			return err
+		}
+		if held.RowsAffected() != int64(len(values)) {
+			return ValidationError{Msg: "required_roles entries must be roles of this site", Field: "required_roles"}
 		}
 		before, _, err := scanTwoFactorPolicy(tx.QueryRow(ctx, `SELECT `+twoFactorPolicyCols+` FROM two_factor_policy WHERE id`))
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {

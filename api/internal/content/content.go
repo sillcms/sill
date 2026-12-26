@@ -853,7 +853,7 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		return e, err
 	}
 	manageRedirects := editor == nil || editor.Has(auth.CapRedirectsManage)
-	return s.write(ctx, id, editor, false, nil, manageRedirects, func(tx pgx.Tx) (Entry, error) {
+	return s.writeAfter(ctx, id, editor, false, nil, manageRedirects, lockScheduling(ctx, editor, in.PublishAt != nil), func(tx pgx.Tx) (Entry, error) {
 		if err := CheckSaveTx(ctx, tx, id, editor); err != nil {
 			return Entry{}, err
 		}
@@ -989,7 +989,7 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 	if u != nil {
 		userID = &u.ID
 	}
-	return s.write(ctx, id, u, false, mayPublish(u), false, func(tx pgx.Tx) (Entry, error) {
+	return s.writeAfter(ctx, id, u, false, mayPublish(u), false, lockScheduling(ctx, u, status == "scheduled"), func(tx pgx.Tx) (Entry, error) {
 		// write holds the row locked, so this is the status the change starts from.
 		var was string
 		if err := tx.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1`, id).Scan(&was); err != nil {
@@ -1079,6 +1079,14 @@ func mayPublish(u *auth.User) func(before Entry) bool {
 	return func(before Entry) bool { return u == nil || auth.CanPublishEntry(u, before.AuthorID) }
 }
 
+// lockScheduling is the first step of a write that may schedule an entry.
+func lockScheduling(ctx context.Context, u *auth.User, schedules bool) func(pgx.Tx) error {
+	if !schedules {
+		return nil
+	}
+	return func(tx pgx.Tx) error { return auth.LockSchedulingTx(ctx, tx, u) }
+}
+
 // write runs a change in a transaction and, when the entry was or now is
 // public, records the change and queues a deploy in that same transaction.
 // allowed, when set, is checked against the locked row, because what a caller
@@ -1087,7 +1095,18 @@ func mayPublish(u *auth.User) func(before Entry) bool {
 // without a user, is recorded on translations a source change flags.
 func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
+	return s.writeAfter(ctx, id, editor, deleted, allowed, manageRedirects, nil, fn)
+}
+
+// writeAfter is write with first, when set, run before anything is locked.
+func (s *Store) writeAfter(ctx context.Context, id uuid.UUID, editor *auth.User, deleted bool, allowed func(before Entry) bool,
+	manageRedirects bool, first func(pgx.Tx) error, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if first != nil {
+			if err := first(tx); err != nil {
+				return Entry{}, err
+			}
+		}
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return Entry{}, err
 		}
@@ -1606,10 +1625,10 @@ func (e Entry) fieldsBase(in Input, editor *auth.User) fieldsBase {
 	return base
 }
 
-// checkReassign refuses a change of author unless the editor may edit any
-// entry. A nil editor is an internal caller.
+// checkReassign refuses a change of author that auth.CanSetAuthor does not allow
+// the editor. A nil editor is an internal caller.
 func checkReassign(before Entry, in Input, editor *auth.User) error {
-	if in.AuthorID == nil || sameID(before.AuthorID, in.AuthorID) || editor == nil || editor.Has(auth.CapEntriesEditAny) {
+	if in.AuthorID == nil || sameID(before.AuthorID, in.AuthorID) || editor == nil || auth.CanSetAuthor(editor, before.AuthorID, in.AuthorID) {
 		return nil
 	}
 	return ErrForbidden
