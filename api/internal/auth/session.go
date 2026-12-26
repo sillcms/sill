@@ -266,7 +266,7 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 		}
 		method := "password"
 		if step.needs == SecondFactorVerification {
-			trusted, err := useTrustedBrowser(ctx, tx, u.ID, meta.TrustedBrowser)
+			trusted, err := s.useTrustedBrowser(ctx, tx, u.ID, meta.TrustedBrowser)
 			if err != nil {
 				return LoginResult{}, err
 			}
@@ -471,7 +471,7 @@ type signInProof struct {
 // insertLoginSession must run before a sign-in's transaction takes any other
 // lock, apart from one on the same user row (a password hash upgrade,
 // secondFactorState, or single sign-on finding or linking the account) and those
-// of useTrustedBrowser. It takes a share lock on the user's row, which waits out
+// of Store.useTrustedBrowser. It takes a share lock on the user's row, which waits out
 // a password change, reset or deactivation in flight (see revokeSignIns and
 // DeactivateUser). A later statement then checks, against what that change
 // committed, that the user is still active and that proof still holds, so a

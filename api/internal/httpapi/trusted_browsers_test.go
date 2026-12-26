@@ -181,12 +181,12 @@ func TestAWrongPasswordTellsNothingAboutTrust(t *testing.T) {
 			t.Fatalf("answer %s: %v", body, err)
 		}
 		delete(problem, "request_id")
-		var names []string
-		for name := range resp.Header {
-			names = append(names, name)
+		headers := resp.Header.Clone()
+		// These differ between any two answers; the test compares every other value.
+		for _, name := range []string{"Date", "Ratelimit-Remaining", "X-Request-Id"} {
+			headers.Del(name)
 		}
-		slices.Sort(names)
-		out, err := json.Marshal([]any{resp.StatusCode, problem, names, resp.Header.Values("Set-Cookie")})
+		out, err := json.Marshal([]any{resp.StatusCode, problem, headers})
 		if err != nil {
 			t.Fatal(err)
 		}

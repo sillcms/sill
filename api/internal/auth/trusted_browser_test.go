@@ -381,9 +381,39 @@ func TestTwoSignInsKeepTheLimitOfTrustedBrowsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := make(chan error, 1)
-	go func() { second <- pgx.BeginFunc(t.Context(), s.pool, trust) }()
-	for deadline := time.Now().Add(5 * time.Second); len(second) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if s.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) > 0 {
+	started := make(chan uint32, 1)
+	go func() {
+		conn, err := s.pool.Acquire(t.Context())
+		if err != nil {
+			second <- err
+			return
+		}
+		defer conn.Release()
+		tx, err := conn.Begin(t.Context())
+		if err != nil {
+			second <- err
+			return
+		}
+		started <- conn.Conn().PgConn().PID()
+		if err := trust(tx); err == nil {
+			err = tx.Commit(t.Context())
+		} else {
+			_ = tx.Rollback(t.Context())
+		}
+		second <- err
+	}()
+	firstPID, secondPID := first.Conn().PgConn().PID(), <-started
+	waited := false
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var blocks bool
+		if err := s.pool.QueryRow(t.Context(), `SELECT $2 = ANY (pg_blocking_pids($1::int))`, secondPID, firstPID).Scan(&blocks); err != nil {
+			t.Fatal(err)
+		}
+		if blocks {
+			waited = true
+			break
+		}
+		if len(second) != 0 {
 			break
 		}
 	}
@@ -393,9 +423,27 @@ func TestTwoSignInsKeepTheLimitOfTrustedBrowsers(t *testing.T) {
 	if err := <-second; err != nil {
 		t.Fatal(err)
 	}
+	if !waited {
+		t.Fatal("the second sign-in never waited for the first")
+	}
 	if n := s.count(`SELECT count(*) FROM trusted_browsers WHERE user_id = $1`, u.ID); n != 50 {
 		t.Errorf("%d trusted browsers, want 50", n)
 	}
+}
+
+// A trusted sign-in touches expired sessions before the browser it uses, the
+// order of a sign-in that trusts a new browser.
+func TestATrustedSignInDeletesExpiredSessionsFirst(t *testing.T) {
+	s := newTrustSite(t)
+	u, _ := s.person(RoleEditor)
+	token := s.trusted(u)
+	expired := openTestSession(t, s.pool, u.ID, "verified")
+	s.exec(`UPDATE admin_sessions SET expires_at = now() - interval '1 hour' WHERE id = $1`, expired)
+	testdb.LocksInOrder(t, s.pool, func() error {
+		_, err := s.store.Login(t.Context(), u.Email, keepTestPassword, LoginMetadata{TrustedBrowser: token})
+		return err
+	}, `SELECT 1 FROM admin_sessions WHERE id = $1 FOR UPDATE`, expired,
+		`SELECT 1 FROM trusted_browsers WHERE user_id = $1 FOR UPDATE`, u.ID)
 }
 
 // Whatever ends the trust while a sign-in waits for it wins, whether the sign-in
