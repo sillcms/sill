@@ -107,12 +107,20 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
       if (person.email) emailById.set(person.id, person.email);
     }
   }
-  const labelPerson = (person: { id: string; name: string }) => {
-    if (!repeated.has(person.name)) return person.name;
-    const email = mayManageUsers ? emailById.get(person.id) : undefined;
-    // The first characters of an id are its creation time, which people from one
-    // import share. The last ones are random.
-    return `${person.name} (${email ?? person.id.slice(-8)})`;
+  // The first characters of an id are its creation time, which people from one
+  // import share. The last ones are random.
+  const additionFor = (id: string) => emailById.get(id) ?? id.slice(-8);
+  const additions = new Set(shown.filter((person) => repeated.has(person.name)).map((person) => additionFor(person.id).toLowerCase()));
+  // A typed name can hold another person's email. It gets its own addition too,
+  // so the two differ as plain text and not only in style.
+  const copiesAddition = (name: string) => [...additions].some((addition) => name.toLowerCase().includes(addition));
+  const labelPerson = (person: { id: string; name: string }): PersonLabel =>
+    repeated.has(person.name) || copiesAddition(person.name)
+      ? { name: person.name, addition: additionFor(person.id) }
+      : { name: person.name };
+  const personItem = (person: { id: string; name: string }) => {
+    const label = labelPerson(person);
+    return { value: person.id, label: label.name, meta: label.addition };
   };
   const personInRows = rowPeople.find((person) => person.id === search.user);
   const chosen = pickerPeople.find((person) => person.id === search.user);
@@ -120,10 +128,10 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
     ? { id: search.user, name: chosen?.name ?? personInRows?.name ?? 'Selected person' }
     : undefined;
   const personItems = [
-    ...(selectedPerson ? [{ value: selectedPerson.id, label: labelPerson(selectedPerson) }] : []),
+    ...(selectedPerson ? [personItem(selectedPerson)] : []),
     ...pickerPeople
       .filter((person) => person.id !== selectedPerson?.id)
-      .map((person) => ({ value: person.id, label: labelPerson(person) })),
+      .map(personItem),
   ];
   const actionOptions = Object.keys(ACTION_WORDS).sort().map((action) => ({ value: action, label: actionWords(action) }));
   if (search.action && !actionOptions.some((option) => option.value === search.action)) {
@@ -219,19 +227,36 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
   );
 }
 
-function personName(person: { id: string; name: string } | null, namesHidden: boolean, labelPerson: (person: { id: string; name: string }) => string): string {
-  return person ? labelPerson(person) : namesHidden ? 'Hidden' : 'Deleted user';
+type PersonLabel = { name: string; addition?: string | undefined };
+type LabelPerson = (person: { id: string; name: string }) => PersonLabel;
+
+function personLabel(person: { id: string; name: string } | null, namesHidden: boolean, labelPerson: LabelPerson): PersonLabel {
+  return person ? labelPerson(person) : { name: namesHidden ? 'Hidden' : 'Deleted user' };
 }
 
-function AuditRow({ row, namesHidden, labelPerson }: { row: AuditLogRow; namesHidden: boolean; labelPerson: (person: { id: string; name: string }) => string }) {
-  const writer = row.impersonated ? personName(row.impersonator, namesHidden, labelPerson) : personName(row.actor, namesHidden, labelPerson);
-  const viewedAs = row.impersonated ? `As ${row.actor ? labelPerson(row.actor) : 'somebody'}` : undefined;
+function PersonText({ person }: { person: PersonLabel }) {
+  return (
+    <>
+      {person.name}
+      {person.addition !== undefined && (
+        <>
+          {' '}
+          <span className="pg-mut">{person.addition}</span>
+        </>
+      )}
+    </>
+  );
+}
+
+function AuditRow({ row, namesHidden, labelPerson }: { row: AuditLogRow; namesHidden: boolean; labelPerson: LabelPerson }) {
+  const writer = row.impersonated ? personLabel(row.impersonator, namesHidden, labelPerson) : personLabel(row.actor, namesHidden, labelPerson);
+  const viewedAs = row.impersonated ? (row.actor ? labelPerson(row.actor) : { name: 'somebody' }) : undefined;
   return (
     <tr>
       <td><time dateTime={row.created_at}>{formatDateTime(row.created_at)}</time></td>
       <td data-label="Who">
-        {writer}
-        {viewedAs && <span className="pg-sub">{viewedAs}</span>}
+        <PersonText person={writer} />
+        {viewedAs && <span className="pg-sub">As <PersonText person={viewedAs} /></span>}
       </td>
       <td data-label="What happened">{actionWords(row.action)}</td>
       <td data-label="Object"><AuditObject row={row} /></td>

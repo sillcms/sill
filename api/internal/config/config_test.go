@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -177,6 +179,75 @@ func TestLoadReadsBackupSettings(t *testing.T) {
 	t.Setenv("BACKUP_INTERVAL", "5m")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load accepted a BACKUP_INTERVAL under an hour")
+	}
+}
+
+func TestLoadReadsLogArchiveSettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.LogArchiveDir != "" || cfg.LogArchiveDays != 0 {
+		t.Fatalf("log archive defaults = %q %d, want off and forever", cfg.LogArchiveDir, cfg.LogArchiveDays)
+	}
+	t.Setenv("LOG_ARCHIVE_DIR", "./data/log-archive")
+	t.Setenv("LOG_ARCHIVE_DAYS", "90")
+	cfg, err = Load()
+	if err != nil || cfg.LogArchiveDir != "./data/log-archive" || cfg.LogArchiveDays != 90 {
+		t.Fatalf("log archive settings = %q %d, err %v", cfg.LogArchiveDir, cfg.LogArchiveDays, err)
+	}
+	for _, bad := range []string{"-1", "soon", "36501", "144115188075855871"} {
+		t.Setenv("LOG_ARCHIVE_DAYS", bad)
+		if _, err := Load(); err == nil {
+			t.Fatalf("Load accepted LOG_ARCHIVE_DAYS=%s", bad)
+		}
+	}
+}
+
+func TestLoadRefusesLogArchiveDirInsideAServedDirectory(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, dir := range []string{"./data/media", "./data/media/logs", "./data/MEDIA/logs", "./data/site/logs", "../web/logs", "./data"} {
+		t.Setenv("LOG_ARCHIVE_DIR", dir)
+		if _, err := Load(); err == nil {
+			t.Fatalf("Load accepted LOG_ARCHIVE_DIR=%s", dir)
+		}
+	}
+	t.Setenv("LOG_ARCHIVE_DIR", "./data/media-log-archives")
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load refused a sibling of MEDIA_DIR: %v", err)
+	}
+}
+
+func TestLoadResolvesSymlinksOfTheLogArchiveDir(t *testing.T) {
+	root := t.TempDir()
+	at := func(p string) string { return filepath.Join(root, p) }
+	if err := os.MkdirAll(at("media"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"to-media": "media", "dangling": "missing"} {
+		if err := os.Symlink(at(target), at(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, tc := range []struct {
+		name, media, archive string
+		refused              bool
+	}{
+		{name: "archive is a link into media", media: "media", archive: "to-media", refused: true},
+		{name: "archive is below a link into media", media: "media", archive: "to-media/logs", refused: true},
+		{name: "media is a link", media: "to-media", archive: "media/logs", refused: true},
+		{name: "link to a missing target", media: "media", archive: "dangling/logs", refused: true},
+		{name: "separate and not created yet", media: "media", archive: "private/logs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MEDIA_DIR", at(tc.media))
+			t.Setenv("LOG_ARCHIVE_DIR", at(tc.archive))
+			if _, err := Load(); (err != nil) != tc.refused {
+				t.Fatalf("Load err = %v, want refused %v", err, tc.refused)
+			}
+		})
 	}
 }
 
