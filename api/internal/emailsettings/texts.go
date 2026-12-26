@@ -76,8 +76,10 @@ type savedText struct {
 func savedTexts(ctx context.Context, q interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }, key string) (map[string]savedText, error) {
-	rows, err := q.Query(ctx, `SELECT t.key, t.subject, t.text, t.updated_at, t.edited, u.name, u.email
-		FROM email_texts t LEFT JOIN users u ON u.id = t.updated_by WHERE $1 IN ('', t.key)`, key)
+	// A saved text always has a subject. A server from before the edited column
+	// can still save one during an upgrade: it leaves edited and the author alone.
+	rows, err := q.Query(ctx, `SELECT t.key, t.subject, t.text, t.updated_at, t.subject <> '', u.name, u.email
+		FROM email_texts t LEFT JOIN users u ON u.id = t.updated_by AND t.edited = (t.subject <> '') WHERE $1 IN ('', t.key)`, key)
 	if err != nil {
 		return nil, fmt.Errorf("load mail texts: %w", err)
 	}
@@ -219,7 +221,7 @@ func (s *Store) RestoreText(ctx context.Context, key string, readAt *time.Time, 
 		var at time.Time
 		// The lock comes first: a save that commits while this waits is then the row
 		// that gets compared.
-		err := tx.QueryRow(ctx, `SELECT edited, updated_at FROM email_texts WHERE key = $1 FOR UPDATE`, key).Scan(&edited, &at)
+		err := tx.QueryRow(ctx, `SELECT subject <> '', updated_at FROM email_texts WHERE key = $1 FOR UPDATE`, key).Scan(&edited, &at)
 		missing := errors.Is(err, pgx.ErrNoRows)
 		if missing {
 			at, err = never, nil

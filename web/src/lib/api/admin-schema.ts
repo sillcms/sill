@@ -5312,7 +5312,7 @@ export interface components {
              * @description When the sender, reply address or DKIM selector were last saved; 1970-01-01T00:00:00Z when they never were. A switch or a domain check leaves it as it is
              */
             updated_at: string;
-            /** @description Name of the user who last saved the sender, reply address or DKIM selector; null when nobody did or the user was deleted */
+            /** @description Name of the user who last saved the sender, reply address or DKIM selector. Null when nobody did, when the user was deleted, for a save from before Sill recorded this, and for callers with neither users:manage nor entries:read */
             updated_by_name: string | null;
             /** @description Email address of the user who last saved the sender, reply address or DKIM selector. Null when nobody did or the user was deleted, and for callers without users:manage */
             updated_by_email: string | null;
@@ -5390,7 +5390,7 @@ export interface components {
              * @description When the text was last edited or restored; 1970-01-01T00:00:00Z when neither happened
              */
             updated_at: string;
-            /** @description Name of the user who last edited or restored the text; null when nobody did or the user was deleted */
+            /** @description Name of the user who last edited or restored the text. Null when nobody did, when the user was deleted, for an edit from before Sill recorded this, and for callers with neither users:manage nor entries:read */
             updated_by_name: string | null;
             /** @description Email address of the user who last edited or restored the text. Null when nobody did or the user was deleted, and for callers without users:manage */
             updated_by_email: string | null;
