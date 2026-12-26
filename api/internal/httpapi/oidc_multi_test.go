@@ -210,4 +210,27 @@ func TestOIDCCallbackAtTheWrongProviderKeepsTheSignIn(t *testing.T) {
 	if c := responseCookie(resp, auth.OIDCBindingCookieName); c == nil || c.Value != "" {
 		t.Errorf("binding cookie after its own callback = %v, want it cleared", c)
 	}
+	if loc := resp.Header.Get("Location"); resp.StatusCode != fiber.StatusSeeOther || loc != "https://admin.example.test/media" {
+		t.Errorf("own callback = %d %q, want the return target", resp.StatusCode, loc)
+	}
+	if session := responseCookie(resp, auth.SessionCookieName); session == nil || session.Value == "" {
+		t.Error("own callback set no session cookie")
+	}
+}
+
+// Past the rate limit nobody looks at the state, so the binding stays too.
+func TestOIDCRateLimitedCallbackKeepsTheBinding(t *testing.T) {
+	app, _, _, _ := oidcTwoProviderApp(t)
+	cookie := &http.Cookie{Name: auth.OIDCBindingCookieName, Value: "binding"}
+	for range 40 {
+		resp := oidcGet(t, app, "/api/v1/admin/session/oidc/callback/team?code=x&state=y", cookie)
+		if resp.Header.Get("Location") != "https://admin.example.test/login?sso=rate_limited" {
+			continue
+		}
+		if c := responseCookie(resp, auth.OIDCBindingCookieName); c != nil {
+			t.Fatalf("the limited callback changed the binding cookie: %v", c)
+		}
+		return
+	}
+	t.Fatal("no callback was rate limited")
 }

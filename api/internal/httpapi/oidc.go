@@ -75,9 +75,9 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 		if !limited {
 			connecting, otherProvider = d.Auth.OIDCStateKind(c.Context(), providerKey, c.Query("state"))
 		}
-		// A sign-in started at another provider can still finish there, so it
-		// keeps its binding.
-		if !otherProvider {
+		// A sign-in started at another provider can still finish there, and past
+		// the limit nothing was looked up, so both keep the binding.
+		if !limited && !otherProvider {
 			c.Cookie(&fiber.Cookie{
 				Name:     auth.OIDCBindingCookieName,
 				Path:     oidcCookiePath,
