@@ -82,10 +82,11 @@ export function disableTwoFactor(proof: TwoFactorProof) {
   });
 }
 
-export function beginPasskeyRegistration(proof: TwoFactorProof) {
+export function beginPasskeyRegistration(proof: TwoFactorProof, signal?: AbortSignal) {
   return api<{ data: PasskeyCreationOptions }>('/security/passkeys/register/begin', {
     method: 'POST',
     body: JSON.stringify(proof),
+    ...(signal && { signal }),
   }).then((r) => r.data);
 }
 
@@ -243,8 +244,9 @@ async function getPasskey({ publicKey }: PasskeyAssertionOptions, signal?: Abort
   };
 }
 
-export async function createPasskey(options: PasskeyCreationOptions): Promise<PasskeyCredential> {
-  const credential = await navigator.credentials.create({ publicKey: creationOptionsFromJSON(options) });
+export async function createPasskey(options: PasskeyCreationOptions, signal?: AbortSignal): Promise<PasskeyCredential> {
+  signal?.throwIfAborted();
+  const credential = await navigator.credentials.create({ ...(signal && { signal }), publicKey: creationOptionsFromJSON(options) });
   if (!(credential instanceof PublicKeyCredential) || credential.type !== 'public-key') {
     throw new Error('The browser did not create a passkey.');
   }

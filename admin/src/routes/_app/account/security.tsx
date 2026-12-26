@@ -377,7 +377,8 @@ function ProofDialog<T>({
   title: string;
   description: string;
   allowCode?: boolean;
-  submit: (proof: TwoFactorProof) => Promise<T>;
+  // signal aborts when the dialog closes.
+  submit: (proof: TwoFactorProof, signal: AbortSignal) => Promise<T>;
   onSuccess: (result: T) => void;
   onClose: () => void;
 }) {
@@ -406,8 +407,16 @@ function ProofDialog<T>({
     passkeyProof.reset();
     onSuccess(result);
   };
+  // A dialog that closes takes its prompt along, so a passkey that answers late
+  // can't make a change that nobody sees any more.
+  const running = useRef<AbortController>(null);
+  useEffect(() => () => running.current?.abort(), []);
+  const closing = () => {
+    running.current = new AbortController();
+    return running.current.signal;
+  };
   const proofMutation = useMutation({
-    mutationFn: submit,
+    mutationFn: (proof: TwoFactorProof) => submit(proof, closing()),
     gcTime: 0,
     meta: { errorToast: false },
     onError: (err, proof) => {
@@ -420,16 +429,11 @@ function ProofDialog<T>({
       showError(err);
     },
   });
-  // A dialog that closes takes its prompt along, so a passkey that answers late
-  // can't make a change that nobody sees any more.
-  const passkeyPrompt = useRef<AbortController>(null);
-  useEffect(() => () => passkeyPrompt.current?.abort(), []);
   const passkeyProof = useMutation({
     mutationFn: async () => {
-      const prompt = new AbortController();
-      passkeyPrompt.current = prompt;
-      const credential = await getPasskeyProof(prompt.signal);
-      return submit({ password: trustedPassword, passkey: credential });
+      const signal = closing();
+      const credential = await getPasskeyProof(signal);
+      return submit({ password: trustedPassword, passkey: credential }, signal);
     },
     gcTime: 0,
     meta: { errorToast: false },
@@ -600,9 +604,9 @@ function PasskeysCard({ passkeys, secondStep }: { passkeys: Passkey[] | null; se
         <ProofDialog
           title="Add a passkey"
           description="Enter your password, then follow your browser's passkey prompt."
-          submit={async (proof) => {
-            const options = await beginPasskeyRegistration(proof);
-            return createPasskey(options);
+          submit={async (proof, signal) => {
+            const options = await beginPasskeyRegistration(proof, signal);
+            return createPasskey(options, signal);
           }}
           onSuccess={(credential) => {
             setAdding(false);

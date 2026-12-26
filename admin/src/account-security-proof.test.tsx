@@ -9,7 +9,7 @@ import { passkeysQuery, type TwoFactorStatus, twoFactorStatusQuery } from './acc
 import { type Profile, sessionQuery } from './api';
 import { Route as AccountSecurityRoute } from './routes/_app/account/security';
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
-import { assertion, assertionOptions, fakePasskeys } from './test-passkeys';
+import { assertion, assertionOptions, creationOptions, fakePasskeys } from './test-passkeys';
 
 const realFetch = globalThis.fetch;
 let unmount: (() => Promise<void>) | undefined;
@@ -151,7 +151,7 @@ test('the second proof can be a passkey', async () => {
 test('a passkey that answers after the dialog was cancelled changes nothing', async () => {
   const device = fakePasskeys();
   try {
-    let answer = () => {};
+    let answer: (() => void) | undefined;
     const get = navigator.credentials.get.bind(navigator.credentials);
     navigator.credentials.get = async (options) => {
       await new Promise<void>((resolve) => { answer = resolve; });
@@ -164,10 +164,47 @@ test('a passkey that answers after the dialog was cancelled changes nothing', as
     await press('Continue');
     await press('Use a passkey instead');
     await press('Use a passkey');
+    if (!answer) throw new Error('the passkey prompt did not start');
+    const late = answer;
     await press('Cancel');
-    await act(async () => answer());
+    await act(async () => late());
     await settle();
     expect(sent.filter(([path]) => path === '/security/two-factor/recovery-codes')).toHaveLength(1);
+  } finally {
+    device.restore();
+  }
+});
+
+test('cancelling Add a passkey keeps a late answer of the server from opening the prompt', async () => {
+  const device = fakePasskeys();
+  try {
+    let created = 0;
+    const create = navigator.credentials.create.bind(navigator.credentials);
+    navigator.credentials.create = async (options) => {
+      created++;
+      return create(options);
+    };
+    fakeRecoveryCodes([]);
+    const answered = globalThis.fetch;
+    let answer: (() => void) | undefined;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!String(input).endsWith('/register/begin')) return answered(input, init);
+        await new Promise<void>((resolve) => { answer = resolve; });
+        return creationOptions();
+      },
+      { preconnect: realFetch.preconnect },
+    );
+    await openSecurity();
+    await press('Add a passkey');
+    await act(async () => type('input[type="password"]', 'pw'));
+    await press('Continue');
+    if (!answer) throw new Error('the registration did not start');
+    const late = answer;
+    await press('Cancel');
+    await act(async () => late());
+    await settle();
+    expect(created).toBe(0);
   } finally {
     device.restore();
   }
