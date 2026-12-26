@@ -42,6 +42,8 @@ afterEach(async () => {
 const admin = profileFor('administrator');
 const entryId = '6f5f8073-90f4-4c38-a5d6-c5f24dbd3d49';
 const personId = '5ab9848d-ff10-4f5f-a40f-cd0c9a1c3684';
+const twinId = '7c19f2a4-4c8b-4f7e-9c11-7ef35c83f001';
+const uniquePersonId = '9f8e7d6c-5b4a-4c3d-8e2f-1a2b3c4d5e6f';
 const row: AuditLogRow = {
   id: '04e54a2f-5e42-4039-b244-4dc574b895c6',
   actor: { id: personId, name: 'Ada' },
@@ -60,16 +62,17 @@ const row: AuditLogRow = {
 };
 
 const auditPage = (data: AuditLogRow[], nextCursor = '') => Response.json({ data, next_cursor: nextCursor, export_limit: 10_000 });
-const peoplePage = Response.json({ data: [{ id: personId, name: 'Ada' }], total: 1 });
+const peopleAnswer = (people: Array<{ id: string; name: string; email?: string }>) => Response.json({ data: people, total: people.length });
+const peoplePage = peopleAnswer([{ id: personId, name: 'Ada' }]);
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
 
-async function open(path: string, answer: (path: string, method: string) => Response | Promise<Response> | undefined, user: Profile = admin) {
+async function open(path: string, answer: (path: string, method: string, url: URL) => Response | Promise<Response> | undefined, user: Profile = admin) {
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://admin.test');
       const request = new Request(url, init);
       asked.push(request);
-      return await answer(url.pathname.replace('/api/v1/admin', ''), request.method) ?? Response.json({ detail: 'not found' }, { status: 404 });
+      return await answer(url.pathname.replace('/api/v1/admin', ''), request.method, url) ?? Response.json({ detail: 'not found' }, { status: 404 });
     },
     { preconnect: realFetch.preconnect },
   );
@@ -106,6 +109,23 @@ const answerRows = (rows: AuditLogRow[], nextCursor = '') => (path: string) => {
   if (path === '/users') return peoplePage;
   return undefined;
 };
+
+const sameNameRows: AuditLogRow[] = [
+  row,
+  { ...row, id: '4bd58d13-c18e-4c06-90e8-67421dbb3f9d', actor: { id: twinId, name: 'Ada' } },
+  { ...row, id: 'a594b157-df38-4fc6-949f-a9a1cbf45ef5', actor: { id: uniquePersonId, name: 'Unique' } },
+  { ...row, id: 'c8d1c94e-5c06-4df0-96bb-97309f5f76c7', actor: { id: uniquePersonId, name: 'Unique' } },
+];
+
+async function pickerOptions(): Promise<string[]> {
+  const input = document.querySelector<HTMLInputElement>('input[placeholder="Person"]');
+  await act(async () => {
+    input?.focus();
+    input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  });
+  await settle();
+  return [...document.querySelectorAll('[role="option"]')].map((option) => option.textContent ?? '');
+}
 
 test('days in the filter run from local midnight to the midnight after the last day', () => {
   const query = auditLogParams({ from: '2026-12-01', to: '2026-12-03' });
@@ -169,6 +189,75 @@ test('rows use plain words, link their object, name the writer and the token, an
   expect(host.querySelector(`a[href="/entries/${entryId}"]`)?.textContent).toBe('About');
   const cells = [...host.querySelectorAll('tbody tr')].map((tr) => tr.textContent);
   expect(cells[1]).toContain('3');
+});
+
+test('a user manager tells same-named people apart by email in rows and the picker', async () => {
+  const people = [
+    { id: personId, name: 'Ada', email: 'ada-one@example.test' },
+    { id: twinId, name: 'Ada', email: 'ada-two@example.test' },
+    { id: uniquePersonId, name: 'Unique', email: 'unique@example.test' },
+  ];
+  const { host } = await open('/settings/audit-log', (path) => {
+    if (path === '/audit-log') return auditPage(sameNameRows);
+    if (path === '/users') return peopleAnswer(people);
+    return undefined;
+  });
+  const who = [...host.querySelectorAll('tbody tr td:nth-child(2)')].map((cell) => cell.textContent?.trim());
+  expect(who[0]).toBe('Ada (ada-one@example.test)');
+  expect(who[1]).toBe('Ada (ada-two@example.test)');
+  expect(who[2]).toBe('Unique');
+  expect(who[3]).toBe('Unique');
+
+  const options = await pickerOptions();
+  expect(options).toContain('Ada (ada-one@example.test)');
+  expect(options).toContain('Ada (ada-two@example.test)');
+  expect(options).toContain('Unique');
+  expect(options.some((text) => text.includes('unique@example.test'))).toBe(false);
+});
+
+test('a repeated name in the rows gets its email from the people directory', async () => {
+  const { host } = await open('/settings/audit-log', (path, _method, url) => {
+    if (path === '/audit-log') return auditPage(sameNameRows);
+    if (path === '/users' && url.searchParams.get('q') === 'Ada') {
+      return peopleAnswer([
+        { id: personId, name: 'Ada', email: 'ada-one@example.test' },
+        { id: twinId, name: 'Ada', email: 'ada-two@example.test' },
+      ]);
+    }
+    if (path === '/users') return peopleAnswer([]);
+    return undefined;
+  });
+  await settle();
+  const who = [...host.querySelectorAll('tbody tr td:nth-child(2)')].map((cell) => cell.textContent?.trim());
+  expect(who[0]).toBe('Ada (ada-one@example.test)');
+  expect(who[1]).toBe('Ada (ada-two@example.test)');
+  expect(who[2]).toBe('Unique');
+});
+
+test('a reader without users:manage tells same-named people apart by a short id and sees no email', async () => {
+  const scoped = { ...admin, capabilities: ['audit:read', 'entries:read'] };
+  const people = [
+    { id: personId, name: 'Ada' },
+    { id: twinId, name: 'Ada' },
+    { id: uniquePersonId, name: 'Unique' },
+  ];
+  const { host } = await open('/settings/audit-log', (path) => {
+    if (path === '/audit-log') return auditPage(sameNameRows);
+    if (path === '/users') return peopleAnswer(people);
+    return undefined;
+  }, scoped);
+  const who = [...host.querySelectorAll('tbody tr td:nth-child(2)')].map((cell) => cell.textContent?.trim());
+  expect(who[0]).toBe('Ada (5ab9848d)');
+  expect(who[1]).toBe('Ada (7c19f2a4)');
+  expect(who[2]).toBe('Unique');
+  expect(who[3]).toBe('Unique');
+
+  const options = await pickerOptions();
+  expect(options).toContain('Ada (5ab9848d)');
+  expect(options).toContain('Ada (7c19f2a4)');
+  expect(options).toContain('Unique');
+  expect(document.body.textContent).not.toContain('ada-one@example.test');
+  expect(document.body.textContent).not.toContain('ada-two@example.test');
 });
 
 test('delete and bulk rows do not link the object they name', async () => {

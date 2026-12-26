@@ -19195,7 +19195,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description time,actor,impersonator,impersonated,via,token_id,token_name,action,object_kind,object_id,object_name,changes rows under a header row; time is in UTC */
+            /** @description time,actor,impersonator,impersonated,via,token_id,token_name,action,object_kind,object_id,object_name,changes,actor_id,impersonator_id rows under a header row; time is in UTC */
             200: {
                 headers: {
                     [name: string]: unknown;

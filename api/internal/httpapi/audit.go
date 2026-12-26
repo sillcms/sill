@@ -242,21 +242,24 @@ func auditFilter(c fiber.Ctx) (audit.Filter, error) {
 func auditCSV(rows []audit.Row) ([]byte, error) {
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
-	out := [][]string{{"time", "actor", "impersonator", "impersonated", "via", "token_id", "token_name", "action", "object_kind", "object_id", "object_name", "changes"}}
+	out := [][]string{{"time", "actor", "impersonator", "impersonated", "via", "token_id", "token_name", "action", "object_kind", "object_id", "object_name", "changes", "actor_id", "impersonator_id"}}
 	for _, row := range rows {
 		actor, impersonator := "", ""
+		actorID, impersonatorID := "", ""
 		if row.Actor != nil {
 			actor = row.Actor.Name
+			actorID = row.Actor.ID.String()
 		}
 		if row.Impersonator != nil {
 			impersonator = row.Impersonator.Name
+			impersonatorID = row.Impersonator.ID.String()
 		}
 		tokenID := ""
 		if row.TokenID != nil {
 			tokenID = row.TokenID.String()
 		}
 		cells := []string{row.CreatedAt.UTC().Format(time.RFC3339), actor, impersonator, strconv.FormatBool(row.Impersonated), row.Via, tokenID, row.TokenName,
-			row.Action, row.ObjectKind, row.ObjectID, row.ObjectName, jsonNumber(row.Changes)}
+			row.Action, row.ObjectKind, row.ObjectID, row.ObjectName, jsonNumber(row.Changes), actorID, impersonatorID}
 		for i := range cells {
 			cells[i] = csvText(cells[i])
 		}
