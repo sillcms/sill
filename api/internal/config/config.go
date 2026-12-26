@@ -747,7 +747,7 @@ func getenv(k, def string) string {
 // CheckExportDir creates the directory export files are written to
 // (EXPORT_DIR/objectPrefix), the local media directory and, with the static
 // publisher, the static output directory, then refuses an export directory
-// that overlaps either of the other two: the front door serves both to
+// that overlaps either of the other two or WEB_DIR: they are served to
 // anyone, and exports can hold drafts and private entries. Symlinks are
 // resolved for the comparison, so creating the directories first is what
 // makes a link to a missing target resolvable or an error. Without the static
@@ -764,6 +764,15 @@ func (c Config) CheckExportDir(objectPrefix string) error {
 	}
 	if c.MediaDriver == "local" {
 		public = append(public, struct{ name, dir string }{"MEDIA_DIR", c.MediaDir})
+	}
+	if c.WebDir != "" {
+		web, err := locate("WEB_DIR", c.WebDir)
+		if err != nil {
+			return err
+		}
+		if objects.within(web) || web.within(objects) {
+			return errors.New("EXPORT_DIR must not overlap WEB_DIR, which is served publicly")
+		}
 	}
 	for _, p := range public {
 		dir, err := createdDir(p.name, p.dir)
@@ -797,8 +806,8 @@ func (c Config) servedDirs() ([]location, error) {
 	return out, nil
 }
 
-// location is where a directory setting leads: the directory itself, then each
-// directory above it as the setting names it, all with symlinks resolved.
+// location is where a directory setting leads: the directory itself with every
+// symlink resolved, then each directory and link passed on the way there.
 type location []string
 
 // locate finds the directory of the named setting, which may not exist yet.
@@ -807,19 +816,32 @@ func locate(name, dir string) (location, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	var l location
-	for {
-		real, err := resolvedPath(path)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
-		}
-		l = append(l, real)
-		parent := filepath.Dir(path)
-		if parent == path {
-			return l, nil
-		}
-		path = parent
+	// This refuses link loops, so the walk below ends.
+	real, err := resolvedPath(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
+	const sep = string(filepath.Separator)
+	l := location{real}
+	at := filepath.VolumeName(path) + sep
+	rest := strings.Split(strings.TrimPrefix(path, at), sep)
+	for len(rest) > 0 {
+		next := filepath.Join(at, rest[0])
+		rest = rest[1:]
+		l = append(l, next)
+		target, err := os.Readlink(next)
+		if err != nil {
+			// Not a link, or not created yet.
+			at = next
+			continue
+		}
+		if filepath.IsAbs(target) {
+			at = filepath.VolumeName(target) + sep
+			target = strings.TrimPrefix(target, at)
+		}
+		rest = append(strings.Split(target, sep), rest...)
+	}
+	return l, nil
 }
 
 func createdDir(name, dir string) (location, error) {

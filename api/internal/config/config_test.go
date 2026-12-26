@@ -228,7 +228,7 @@ func TestLoadResolvesSymlinksOfTheLogArchiveDir(t *testing.T) {
 	if err := os.MkdirAll(at("private"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for link, target := range map[string]string{"to-media": "media", "dangling": "missing", "media/out": "private"} {
+	for link, target := range map[string]string{"to-media": "media", "dangling": "missing", "media/out": "private", "alias": "media/out"} {
 		if err := os.Symlink(at(target), at(link)); err != nil {
 			t.Fatal(err)
 		}
@@ -243,6 +243,8 @@ func TestLoadResolvesSymlinksOfTheLogArchiveDir(t *testing.T) {
 		{name: "media is a link", media: "to-media", archive: "media/logs", refused: true},
 		{name: "link to a missing target", media: "media", archive: "dangling/logs", refused: true},
 		{name: "archive is a link out of media", media: "media", archive: "media/out", refused: true},
+		{name: "a link that leads through media", media: "media", archive: "alias", refused: true},
+		{name: "below a link that leads through media", media: "media", archive: "alias/below", refused: true},
 		{name: "separate and not created yet", media: "media", archive: "private/logs"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -278,7 +280,7 @@ func TestLoadResolvesSymlinksOfTheBackupDir(t *testing.T) {
 	if err := os.MkdirAll(at("private"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for link, target := range map[string]string{"to-media": "media", "dangling": "missing", "media/out": "private"} {
+	for link, target := range map[string]string{"to-media": "media", "dangling": "missing", "media/out": "private", "alias": "media/out"} {
 		if err := os.Symlink(at(target), at(link)); err != nil {
 			t.Fatal(err)
 		}
@@ -293,6 +295,8 @@ func TestLoadResolvesSymlinksOfTheBackupDir(t *testing.T) {
 		{name: "media is a link", media: "to-media", backups: "media/backups", refused: true},
 		{name: "link to a missing target", media: "media", backups: "dangling/backups", refused: true},
 		{name: "backups are a link out of media", media: "media", backups: "media/out", refused: true},
+		{name: "a link that leads through media", media: "media", backups: "alias", refused: true},
+		{name: "below a link that leads through media", media: "media", backups: "alias/below", refused: true},
 		{name: "backups are below a link out of media", media: "media", backups: "media/out/backups", refused: true},
 		{name: "media is a link and backups a link out of it", media: "to-media", backups: "media/out", refused: true},
 		{name: "separate and not created yet", media: "media", backups: "private/backups"},

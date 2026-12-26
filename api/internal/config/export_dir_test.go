@@ -61,6 +61,29 @@ func TestCheckExportDirRejectsOverlapWithPublicDirs(t *testing.T) {
 	}
 }
 
+func TestCheckExportDirRefusesALinkThroughMediaAndTheWebDir(t *testing.T) {
+	root := t.TempDir()
+	at := func(p string) string { return filepath.Join(root, p) }
+	for _, dir := range []string{"media", "private", "web"} {
+		if err := os.Mkdir(at(dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The relative target is resolved from the directory the link is in.
+	for link, target := range map[string]string{"media/out": "../private", "alias": at("media/out")} {
+		if err := os.Symlink(target, at(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for export, want := range map[string]string{"alias": "MEDIA_DIR", "web/private": "WEB_DIR", "private": ""} {
+		c := Config{MediaDriver: "local", MediaDir: at("media"), StaticOutputDir: at("site"), WebDir: at("web"), ExportDir: at(export)}
+		err := c.CheckExportDir("exports")
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), "overlap "+want)) {
+			t.Errorf("CheckExportDir with EXPORT_DIR=%s err = %v, want refusal %q", export, err, want)
+		}
+	}
+}
+
 // The stock image runs as an unprivileged user that may not be able to create
 // the default static output directory, which only the static publisher needs.
 func TestCheckExportDirSkipsMissingStaticDirWithoutStaticPublisher(t *testing.T) {
