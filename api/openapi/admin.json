@@ -9163,7 +9163,7 @@
       "get": {
         "operationId": "listEmailFailures",
         "summary": "Mail that was not delivered",
-        "description": "Mails whose last attempt failed, newest first, from the job queue, which keeps them for a week. The reason is a fixed text with at most the mail server's reply code; no address appears. A mail that a server took and returned later is not listed. Needs settings:manage (administrators).",
+        "description": "Mails whose last attempt failed, and mails that another server returned later, newest first. A mail leaves the list a week after its last attempt or its return. For a failed mail the reason is a fixed text with at most the mail server's reply code, and address is null. For a returned mail the reason is what the mail provider gave, at most 300 characters without links, and address is the recipient. For a token without users:manage, a returned mail has a null address and an empty reason. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
@@ -9205,6 +9205,169 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/marks": {
+      "get": {
+        "operationId": "listEmailMarks",
+        "summary": "Addresses that get no notification mail",
+        "description": "Addresses that returned a mail for good or whose owner marked a mail as spam, as a mail provider reported it, newest first. Notifications are not sent to them; password resets, invitations and other mail about access still are. For a token without users:manage, address is null and reason empty, and the address filter answers 403. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "address",
+            "in": "query",
+            "description": "Only the mark of this address, in upper or lower case. Needs users:manage as well",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EmailMark"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/marks/{id}": {
+      "delete": {
+        "operationId": "removeEmailMark",
+        "summary": "Take the mark off an address",
+        "description": "Notifications go to the address again. A later report marks it again, with another id, so removing a mark that a newer report has replaced answers 404. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The mark is off"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/webhooks/{provider}": {
+      "post": {
+        "operationId": "reportReturnedMail",
+        "summary": "Webhook for a mail provider's reports",
+        "description": "Resend or Mailgun reports here that a mail came back for good or was marked as spam. The caller needs no account: the request has to carry the provider's own signature, made with the secret in the server's environment and at most five minutes old. Resend signs in the svix-id, svix-timestamp and svix-signature headers, Mailgun in the signature object of the body. An accepted report answers 200, also when it is a repeat, is about an address Sill has not mailed or says nothing that matters here. 401 for a missing, wrong or old signature. 404 for an unknown provider and for one without a secret. 413 for a body over 64 KB. 300 requests per client in a minute.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "description": "The provider that sends the report",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "resend",
+                "mailgun"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "The event as the provider documents it"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The report was taken",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -12164,7 +12327,7 @@
       "get": {
         "operationId": "listUsers",
         "summary": "List users",
-        "description": "Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status and second_step are ignored.",
+        "description": "Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status and second_step are ignored. can_edit_entries filters both answers before limit and offset.",
         "tags": [
           "users"
         ],
@@ -12208,6 +12371,14 @@
               ]
             },
             "description": "Directory only: just the users without an authenticator app or passkey. A scoped or OAuth token with users:manage gets 403"
+          },
+          {
+            "name": "can_edit_entries",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Only users whose role may edit entries (true) or only those whose role may not (false), applied before the page cut"
           },
           {
             "$ref": "#/components/parameters/Limit"
@@ -19016,6 +19187,7 @@
           "default_address",
           "domain_check",
           "sender_refusal",
+          "webhooks",
           "updated_at"
         ],
         "properties": {
@@ -19080,6 +19252,13 @@
               }
             ],
             "description": "The mail server's last refusal of sender_address. Null when it has taken a mail from that address since, when another address was saved, and when the server sends no mail"
+          },
+          "webhooks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailWebhook"
+            },
+            "description": "Every mail provider that can report returned mail"
           },
           "updated_at": {
             "type": "string",
@@ -19403,6 +19582,76 @@
           }
         }
       },
+      "EmailMark": {
+        "type": "object",
+        "required": [
+          "id",
+          "address",
+          "kind",
+          "reason",
+          "marked_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "In lower case; null for a token without users:manage"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "returned",
+              "spam"
+            ],
+            "description": "returned: a mail came back for good. spam: the owner of the address marked a mail as spam"
+          },
+          "reason": {
+            "type": "string",
+            "description": "What the provider gave as the reason, as plain text; empty when it gave none, a week after marked_at, and for a token without users:manage",
+            "maxLength": 300
+          },
+          "marked_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EmailWebhook": {
+        "type": "object",
+        "required": [
+          "provider",
+          "name",
+          "url",
+          "secret_set"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "resend",
+              "mailgun"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Address to enter at the provider"
+          },
+          "secret_set": {
+            "type": "boolean",
+            "description": "Whether the server's environment has the provider's signing secret. Without it the webhook answers 404"
+          }
+        }
+      },
       "EmailFailure": {
         "type": "object",
         "required": [
@@ -19410,12 +19659,14 @@
           "name",
           "reason",
           "failed_at",
-          "retrying"
+          "retrying",
+            "returned",
+            "address"
         ],
         "properties": {
           "kind": {
             "type": "string",
-            "description": "Key of the mail, or notification when the event is no longer known"
+            "description": "Key of the mail, notification when the event is no longer known, or test for a returned test"
           },
           "name": {
             "type": "string"
@@ -19430,6 +19681,17 @@
           "retrying": {
             "type": "boolean",
             "description": "Whether Sill tries again by itself"
+          },
+          "returned": {
+            "type": "boolean",
+            "description": "Whether another server returned the mail after the mail server took it"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Recipient of a returned mail; null for the others, and for a token without users:manage"
           }
         }
       },
@@ -21187,14 +21449,14 @@
           },
           "body": {
             "$ref": "#/components/schemas/Body",
-            "description": "The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. The addresses of its links may take up 2 MiB, counted for every piece of text in a link, and its texts may insert 1,000 globals. A body stored before these limits still loads"
+            "description": "The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. The addresses of its links may take up 2 MiB, counted for every piece of text in a link, and one link address may have at most 2,048 characters; its texts may insert 1,000 globals. A longer link address the entry already holds can be saved unchanged, and sill entries import keeps it. A body stored before these limits still loads"
           },
           "seo": {
             "$ref": "#/components/schemas/Seo"
           },
           "fields": {
             "type": "object",
-            "description": "Custom field values by field key. Omitted keeps them all; a key left out keeps its value, or takes the field's default when it has none; null clears it. A value the field does not take, a required field without a value and a key the type does not declare are refused with 422 on fields.<key>. At most 256 KiB together. A change to a published entry goes to its working draft. A field that is not translatable is changed on the entry its translations follow. An admin-only field needs a caller with entries:read. When type changes, only values of fields both types declare are kept, and an admin-only one only where the new type's field is admin-only too.",
+            "description": "Custom field values by field key. Omitted keeps them all; a key left out keeps its value, or takes the field's default when it has none; null clears it. A value the field does not take, a required field without a value and a key the type does not declare are refused with 422 on fields.<key>. So is a URL field whose address has more than 2,048 characters, unless the entry already holds that address unchanged; sill entries import keeps longer addresses. At most 256 KiB together. A change to a published entry goes to its working draft. A field that is not translatable is changed on the entry its translations follow. An admin-only field needs a caller with entries:read. When type changes, only values of fields both types declare are kept, and an admin-only one only where the new type's field is admin-only too.",
             "additionalProperties": {
               "type": [
                 "string",
@@ -23558,6 +23820,18 @@
                 "type": "boolean",
                 "description": "Whether the user has set up an authenticator app or a passkey. Left out for a scoped or OAuth token"
               },
+              "email_mark": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "returned",
+                  "spam",
+                  null
+                ],
+                "description": "Why the address gets no notification mail: a mail to it came back for good, or its owner marked one as spam. Null when it does"
+              },
               "two_factor_unreadable": {
                 "type": "boolean",
                 "description": "No configured server key opens the user's two-step verification secret, so their codes fail until an administrator resets it"
@@ -23568,6 +23842,7 @@
               "can_publish",
               "deactivated_at",
               "last_active_at",
+              "email_mark",
               "two_factor_unreadable"
             ]
           }

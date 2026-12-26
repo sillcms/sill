@@ -94,6 +94,7 @@ GET /api/v1/admin/integrations/email/events 2
 GET /api/v1/admin/integrations/email/previews 2
 GET /api/v1/admin/integrations/email/texts 2
 GET /api/v1/admin/integrations/email/failures 2
+GET /api/v1/admin/integrations/email/marks 2
 GET /api/v1/admin/analytics/summary 2
 GET /api/v1/admin/analytics/top-pages 2
 GET /api/v1/admin/seo-check 3
@@ -183,6 +184,7 @@ POST /api/v1/admin/invite/request 1
 POST /api/v1/admin/invite/sso 1
 POST /api/v1/admin/invite/accept 1
 POST /api/v1/admin/email-change/confirm 1
+POST /api/v1/admin/integrations/email/webhooks/:provider 2
 POST /api/v1/admin/security/two-factor 1
 POST /api/v1/admin/security/two-factor/verify 1
 POST /api/v1/admin/security/two-factor/recovery-codes 1
@@ -342,6 +344,7 @@ DELETE /api/v1/admin/menus/:id 2
 DELETE /api/v1/admin/globals/:id 2
 DELETE /api/v1/admin/terms/:id 2
 DELETE /api/v1/admin/integrations/email/texts/:key 3
+DELETE /api/v1/admin/integrations/email/marks/:id 3
 DELETE /api/v1/admin/backups/:id 2
 DELETE /api/v1/admin/webhooks/:id 2
 DELETE /api/v1/admin/webhooks/:id/previous-secret 2

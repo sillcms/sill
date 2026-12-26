@@ -16,7 +16,7 @@ import { byteLength, canQuickEdit, quickEditInput, QuickEditSchema, type QuickEd
 import { showToast } from './toast';
 import { changeEntryTerms, createTerm, entryTermsKey, entryTermsQuery, everyTermQuery, newTermInput, type Term, termKeys, withChanges } from './terms';
 import { translationKeys } from './translations';
-import { peopleQuery, type Person } from './users';
+import { authorPeopleQuery, type Person } from './users';
 import { Avatar } from './ui/Avatar';
 import { Button, IconButton, Pressable } from './ui/Button';
 import { Combobox } from './ui/Combobox';
@@ -362,7 +362,7 @@ function AuthorField({
   // Kept because closing the picker clears the search, and the unfiltered
   // list may not include the person found by it.
   const [picked, setPicked] = useState<Person>();
-  const people = useQuery({ ...peopleQuery(q.trim()), enabled: editable && open, placeholderData: keepPreviousData });
+  const people = useQuery({ ...authorPeopleQuery(q.trim()), enabled: editable && open, placeholderData: keepPreviousData });
   const current = entry.author;
   const selected =
     value === current?.id || !value ? current : picked?.id === value ? picked : people.data?.find((p) => p.id === value);

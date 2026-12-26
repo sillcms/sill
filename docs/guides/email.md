@@ -2,8 +2,8 @@
 
 Sill sends mail to the people who work on a site: password resets, invitations and notifications. The
 server's environment says how mail is delivered. **Integrations > Email** in the admin sets who it
-comes from, what each mail says and which notifications send mail, and shows whether it arrives at your
-mail server.
+comes from, what each mail says and which notifications send mail, and shows which mail was not
+delivered.
 
 ## Turn email on
 
@@ -24,8 +24,10 @@ administrators have. An API token needs the `settings:manage` scope as well.
 A token with chosen scopes can't save the sender or the text of a mail, not even with
 `settings:manage`. Mail that can't be delivered, password reset links included, can come back to the
 sender address, and people act on what a password reset or a sign-in alert tells them. Use the admin or
-a token without scopes. A token with chosen scopes can still change the switches, check the domain and
-read the texts. An administrator who is viewing the admin as someone else can't change any of it.
+a token without scopes. Such a token can't take a [mark](#marked-addresses) off an address either. It can
+still change the switches, check the domain and read the texts, the marks and the mail that was not
+delivered. Without `users:manage`, it doesn't get the addresses in them, nor the provider's reasons, which
+can repeat an address. An administrator who is viewing the admin as someone else can't change any of it.
 
 ## Set the sender
 
@@ -77,7 +79,7 @@ change the sender. It tries the mail again later and lists it under
 [Not delivered](#see-what-was-not-delivered).
 
 Some providers take every mail and refuse the sender afterwards. Postmark, for example, lists such a
-mail as a bounce. Sill can't see that, so look in your provider's log.
+mail as a bounce. Sill doesn't change the sender then, so look in your provider's log.
 
 **Send me a test** never uses `MAIL_FROM` in place of a saved address, so it shows whether the mail
 server takes that address.
@@ -125,9 +127,10 @@ The **Mails** tab lists every mail Sill can send. Three have a switch:
 A switch counts for the whole site. When it is off, the notification still appears in the admin, and
 mail that is queued but not sent yet is dropped. When it is on, a person's own notification preferences
 still count. The list of agents' drafts goes only to people who turned it on, and has no notification in
-the admin.
+the admin. None of the three goes to a [marked address](#marked-addresses).
 
-Mail that people need to sign in, or that is about the safety of their account, is always sent:
+Mail that people need to sign in, or that is about the safety of their account, is always sent, also to
+a marked address:
 
 - Password reset
 - Invitation
@@ -259,11 +262,19 @@ refuses the test, the page shows the reason, also when it refuses the sender.
 
 ## See what was not delivered
 
-The **Not delivered** tab lists the last 20 mails that your mail server didn't take, with the kind of
-mail, a short reason, the time of the last try and whether Sill tries again. It names no recipient.
-Sill removes a mail from the list a week after the last try. Tests are not listed.
+The **Not delivered** tab lists the last 20 mails that were not delivered, with the kind of mail, a short
+reason, the time and one of these states:
 
-The number after a reason is the mail server's reply code:
+| State | Meaning |
+| --- | --- |
+| Trying again | Your mail server didn't take the mail. Sill tries again by itself |
+| Given up | Your mail server didn't take the mail, and Sill has stopped trying |
+| Returned | Your mail server took the mail, and it came back for good. Sill learns of this only from [a provider that reports it](#learn-of-returned-mail) |
+
+A mail leaves the list after a week. The list shows the address of a returned mail and no other. A test
+is in it only when it was returned.
+
+For mail that your mail server didn't take, the number after the reason is the server's reply code:
 
 | Reason | What to check |
 | --- | --- |
@@ -277,6 +288,65 @@ The number after a reason is the mail server's reply code:
 Sill keeps the reply code but not the mail server's own words, neither here nor in its log, because
 they can repeat the recipient or a link from the mail. Your mail server's log has them.
 
-Sill doesn't process bounces. When your mail server takes a mail and another server returns it later,
-the list stays empty, and the answer goes to the sender address. Look for it in
-[that mailbox](#use-an-administrators-mailbox) or in your mail provider's own log.
+## Learn of returned mail
+
+A mail server can take a mail and find out later that nobody can deliver it. The answer then goes to
+[the sender address](#use-an-administrators-mailbox), and Sill doesn't read that mailbox. If you send
+through Resend or Mailgun, the provider can report returned mail to a webhook of Sill:
+
+1. In Sill, open **Integrations > Email > Not delivered**. Under **Returned mail**, copy the webhook
+   address of your provider. It starts with `ADMIN_URL`, and the provider must be able to reach it from
+   the internet.
+2. At the provider, add a webhook with that address and choose its events:
+
+   | Provider | Events |
+   | --- | --- |
+   | Resend | `email.bounced`, `email.complained` and `email.suppressed` |
+   | Mailgun | Permanent failures and spam complaints, for the domain that you send from |
+
+3. Put the provider's secret in the server's environment and restart the server:
+
+   | Provider | Variable | Value |
+   | --- | --- | --- |
+   | Resend | `RESEND_WEBHOOK_SECRET` | The signing secret of this webhook. It starts with `whsec_` |
+   | Mailgun | `MAILGUN_WEBHOOK_SIGNING_KEY` | The HTTP webhook signing key of your Mailgun account, not an API key |
+
+The page then shows **Secret set** next to the provider. Neither the admin nor the API shows the secret.
+Without it, the webhook answers `404`.
+
+A mail that comes back from then on is listed as **Returned**, with the reason that the provider gives.
+Sill cuts a long reason off and takes links and codes out of it, because it can quote the mail. A report
+of a delay or another temporary failure changes nothing.
+
+Sill refuses a report that has no valid signature or was signed more than five minutes ago. If it
+refuses every report, check the secret and the clock of the server.
+
+While a secret is set, Sill keeps the address, kind and time of every mail it sends for 30 days, without
+the subject or the text. It keeps a mail that came back at least until the mail leaves the list. A
+report's reason is emptied a week after the report came, on the marked address too. Once the record of the mail is gone too, Sill
+keeps only the report's id (the provider's name and its id for the report), for good, so that the same
+report sent again changes nothing. It
+ignores a report about any other mail, so other programs can use the same provider account. There is
+one exception: when Resend reports a mail of another program to someone whom Sill mailed too, Sill takes the report for its own latest mail to that person.
+
+### Marked addresses
+
+Sill marks the address when a mail comes back for good, or when the person marks a mail from the site as
+spam and the provider reports it. A marked address no longer gets the
+[mails that have a switch](#choose-which-notifications-send-mail). The notifications still appear in the
+admin, and mail without a switch, such as a password reset or an invitation, still goes out.
+
+Administrators see the marks with their reasons under **Marked addresses** on the **Not delivered** tab,
+and next to the person under **Users**, with a link to the mark. A mark has no time limit. It ends when:
+
+- an administrator chooses **Take the mark off**. Do that once the mailbox works again. If a newer report
+  has come in since you opened the page, Sill keeps the mark and shows the new reason;
+- the person confirms a new address, unless another account has the old one or an open request to change
+  to it. That also removes a mark that the new address had;
+- the person's account is deleted, unless another account has the address or an open request to change
+  to it. An expired request doesn't count. The record of the mails sent there still ends after 30 days,
+  as above.
+
+Mail that was held back because of a mark isn't sent afterwards. Drafts that wait are in the first daily
+list after the mark is gone. Your provider can have its own list of addresses that it doesn't send to.
+Take the address off that list too, or the next mail comes back and marks it again.

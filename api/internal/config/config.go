@@ -108,8 +108,12 @@ type Config struct {
 	SMTPPassword logging.Secret
 	SMTPTLS      string
 	MailFrom     string
-	AdminURL     string
-	OIDC         OIDC
+	// The secrets that sign a mail provider's reports about returned mail. Without
+	// one, that provider's webhook answers 404.
+	ResendWebhookSecret logging.Secret
+	MailgunWebhookKey   logging.Secret
+	AdminURL            string
+	OIDC                OIDC
 
 	// SiteAISearch, SiteAIInput and SiteAITrain are the AI usage policy the
 	// renderer applies while agent_settings stores no value; the admin shows them.
@@ -219,7 +223,11 @@ func Load() (Config, error) {
 		SMTPPassword:       logging.Secret(os.Getenv("SMTP_PASSWORD")),
 		SMTPTLS:            getenv("SMTP_TLS", "starttls"),
 		MailFrom:           os.Getenv("MAIL_FROM"),
-		AdminURL:           getenv("ADMIN_URL", "http://localhost:5173"),
+
+		ResendWebhookSecret: logging.Secret(strings.TrimSpace(os.Getenv("RESEND_WEBHOOK_SECRET"))),
+		MailgunWebhookKey:   logging.Secret(strings.TrimSpace(os.Getenv("MAILGUN_WEBHOOK_SIGNING_KEY"))),
+
+		AdminURL: getenv("ADMIN_URL", "http://localhost:5173"),
 	}
 	if u, err := url.Parse(c.AnalyticsAPIURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return c, errors.New("ANALYTICS_API_URL must be an http or https URL")
@@ -593,6 +601,14 @@ func Load() (Config, error) {
 		if c.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
 			return c, fmt.Errorf("ADMIN_URL is required when MAIL_DRIVER=%s in production", c.MailDriver)
 		}
+	}
+	if c.ResendWebhookSecret != "" {
+		if _, err := email.ResendKey(c.ResendWebhookSecret); err != nil {
+			return c, fmt.Errorf("RESEND_WEBHOOK_SECRET %w", err)
+		}
+	}
+	if c.MailgunWebhookKey != "" && len(c.MailgunWebhookKey) < 16 {
+		return c, errors.New("MAILGUN_WEBHOOK_SIGNING_KEY must be the HTTP webhook signing key of your Mailgun account, at least 16 characters")
 	}
 	adminURL, err := url.Parse(c.AdminURL)
 	if err != nil || adminURL.Host == "" || (adminURL.Scheme != "http" && adminURL.Scheme != "https") || adminURL.User != nil || adminURL.RawQuery != "" || adminURL.Fragment != "" {

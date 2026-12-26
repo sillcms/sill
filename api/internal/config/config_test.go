@@ -25,6 +25,9 @@ func TestConfigNeverMarshalsSecrets(t *testing.T) {
 		"MEDIA_S3_SECRET_ACCESS_KEY": "s3-secret-value",
 		"SMTP_PASSWORD":              "smtp-password-value",
 		"OIDC_CLIENT_SECRET":         "oidc-secret-value",
+
+		"RESEND_WEBHOOK_SECRET":       "whsec_cmVzZW5kLXdlYmhvb2stc2VjcmV0",
+		"MAILGUN_WEBHOOK_SIGNING_KEY": "mailgun-signing-key-value",
 	}
 	for name, value := range secrets {
 		t.Setenv(name, value)
@@ -36,7 +39,7 @@ func TestConfigNeverMarshalsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.DatabaseURL == "" || cfg.OIDC.ClientSecret == "" || cfg.SMTPPassword == "" {
+	if cfg.DatabaseURL == "" || cfg.OIDC.ClientSecret == "" || cfg.SMTPPassword == "" || cfg.ResendWebhookSecret == "" || cfg.MailgunWebhookKey == "" {
 		t.Fatal("secrets did not load, the test would prove nothing")
 	}
 
@@ -814,5 +817,25 @@ func TestLoadRejectsInvalidCDNPurgeSettings(t *testing.T) {
 				t.Fatalf("Load succeeded with %v", env)
 			}
 		})
+	}
+}
+
+// Anybody could sign reports with an empty or guessable secret.
+func TestLoadRefusesAWeakMailWebhookSecret(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/test")
+	for name, weak := range map[string][]string{
+		"RESEND_WEBHOOK_SECRET":       {"whsec_", "whsec_c2hvcnQ=", "whsec_not base64", "cmVzZW5kLXdlYmhvb2stc2VjcmV0"},
+		"MAILGUN_WEBHOOK_SIGNING_KEY": {"short"},
+	} {
+		for _, value := range weak {
+			t.Setenv(name, value)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), name) || value != "whsec_" && strings.Contains(err.Error(), value) {
+				t.Errorf("Load with %s=%q = %v, want an error that names the variable and not its value", name, value, err)
+			}
+		}
+		t.Setenv(name, " ")
+		if cfg, err := Load(); err != nil || cfg.ResendWebhookSecret != "" || cfg.MailgunWebhookKey != "" {
+			t.Errorf("Load with an empty %s = %v, want no secret", name, err)
+		}
 	}
 }

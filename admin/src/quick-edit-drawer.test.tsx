@@ -157,13 +157,17 @@ test('an author found by search stays shown after the picker closes', async () =
 });
 
 test('the authors to choose from leave out a user whom the API would refuse', async () => {
+  const userRequests: URL[] = [];
   globalThis.fetch = Object.assign(
-    async (input: RequestInfo | URL) =>
-      Response.json({
-        data: String(input).includes('/users')
+    async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/users')) userRequests.push(url);
+      return Response.json({
+        data: url.pathname.endsWith('/users')
           ? [{ id: 'u1', name: 'Me', can_edit_entries: true }, { id: 'u4', name: 'Reader', can_edit_entries: false }, { id: 'u3', name: 'Ada', can_edit_entries: true }]
           : [],
-      }),
+      });
+    },
     { preconnect: realFetch.preconnect },
   );
   const { mounted } = await renderDrawer(
@@ -177,6 +181,7 @@ test('the authors to choose from leave out a user whom the API would refuse', as
     const people = () => [...document.querySelectorAll('.el-tag-pop li .el-person')].map((p) => p.lastChild?.textContent);
     await settle(() => people().includes('Ada'));
     expect(people()).toEqual(['Grace', 'Ada']);
+    expect(userRequests.some((url) => url.searchParams.get('can_edit_entries') === 'true')).toBe(true);
   } finally {
     await act(async () => mounted.unmount());
   }

@@ -8,7 +8,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { z } from 'zod';
 import { type Profile, sessionQuery } from './api';
-import { TextSchema, type EmailFailure, type EmailMail, type EmailSettings, type EmailText } from './email';
+import { TextSchema, type EmailFailure, type EmailMail, type EmailMark, type EmailSettings, type EmailText } from './email';
 import { routeTree } from './routeTree.gen';
 
 class SilentEventSource {
@@ -33,6 +33,10 @@ function profile(role: Profile['role']): Profile {
 
 const settings: EmailSettings = {
   driver: 'smtp', default_name: 'Sill', default_address: 'noreply@env.example', sender_name: '', sender_address: '', reply_to: '', dkim_selector: '', domain_check: null, sender_refusal: null, updated_at: '1970-01-01T00:00:00Z',
+  webhooks: [
+    { provider: 'resend', name: 'Resend', url: 'https://admin.example.test/api/v1/admin/integrations/email/webhooks/resend', secret_set: true },
+    { provider: 'mailgun', name: 'Mailgun', url: 'https://admin.example.test/api/v1/admin/integrations/email/webhooks/mailgun', secret_set: false },
+  ],
 };
 const mails: EmailMail[] = [
   { key: 'password_reset', name: 'Password reset', description: 'The link.', always: true, enabled: true },
@@ -85,11 +89,12 @@ function textsApi() {
 const EventsBody = z.object({ events: z.record(z.string(), z.boolean()) });
 
 type Call = { method: string; path: string; body: unknown };
-type Answers = { settings?: EmailSettings; now?: () => EmailSettings; failures?: EmailFailure[]; put?: (values: unknown) => Response | Promise<Response>; test?: () => Response; events?: (on: Record<string, boolean>) => Response | Promise<Response>; list?: () => Response; mailList?: () => Response; texts?: ReturnType<typeof textsApi> };
+type Answers = { settings?: EmailSettings; now?: () => EmailSettings; failures?: EmailFailure[]; marks?: EmailMark[]; unmark?: () => Response; put?: (values: unknown) => Response | Promise<Response>; test?: () => Response; events?: (on: Record<string, boolean>) => Response | Promise<Response>; list?: () => Response; mailList?: () => Response; texts?: ReturnType<typeof textsApi> };
 
 function fakeApi(answers: Answers = {}) {
   let saved = answers.settings ?? settings;
   const texts = answers.texts ?? textsApi();
+  let marks = answers.marks ?? [];
   const calls: Call[] = [];
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
@@ -98,6 +103,10 @@ function fakeApi(answers: Answers = {}) {
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ method, path, body });
     if (path.startsWith('/integrations/email/texts')) return texts.answer(method, path, url.searchParams, body);
+    if (method === 'DELETE' && path.startsWith('/integrations/email/marks/')) {
+      marks = marks.filter((m) => !path.endsWith(`/${m.id}`));
+      return answers.unmark?.() ?? new Response(null, { status: 204 });
+    }
     switch (`${method} ${path}`) {
       case 'GET /integrations/email': return Response.json({ data: answers.now?.() ?? saved });
       case 'PUT /integrations/email':
@@ -109,6 +118,11 @@ function fakeApi(answers: Answers = {}) {
       case 'GET /integrations/email/previews':
         return Response.json({ data: [{ key: 'password_reset', name: 'Password reset', lang: 'en', subject: 'Reset your password', text: '<b>Open</b> this link' }] });
       case 'GET /integrations/email/failures': return answers.list?.() ?? Response.json({ data: answers.failures ?? [] });
+      case 'GET /integrations/email/marks': {
+        const [address, offset, limit] = ['address', 'offset', 'limit'].map((name) => url.searchParams.get(name));
+        const found = address ? marks.filter((m) => m.address === address.toLowerCase()) : marks;
+        return Response.json({ data: found.slice(Number(offset), Number(offset) + Number(limit)) });
+      }
       case 'POST /integrations/email/test': return answers.test?.() ?? Response.json({ data: { sent: true, to: 'me@example.com', reason: '' } });
       case 'POST /integrations/email/domain/check': {
         const domain_check = { domain: 'env.example', selector: '', checked_at: '2026-12-24T10:00:00Z', records: [
@@ -378,8 +392,8 @@ test('an answer that asks to try later is not called permanent', async () => {
 
 test('failed mail is listed with its reason, and an empty list says so', async () => {
   fakeApi({ failures: [
-    { kind: 'invite', name: 'Invitation', reason: 'The mail server refused the recipient (550)', failed_at: '2026-12-24T10:00:00Z', retrying: false },
-    { kind: 'token.expiring', name: 'API token expires soon', reason: 'Could not connect to the mail server', failed_at: '2026-12-24T09:00:00Z', retrying: true },
+    { kind: 'invite', name: 'Invitation', reason: 'The mail server refused the recipient (550)', failed_at: '2026-12-24T10:00:00Z', retrying: false, returned: false, address: null },
+    { kind: 'token.expiring', name: 'API token expires soon', reason: 'Could not connect to the mail server', failed_at: '2026-12-24T09:00:00Z', retrying: true, returned: false, address: null },
   ] });
   let page = await mount('/integrations/email?view=failures');
   await until(() => text().includes('The mail server refused the recipient (550)'), 'the failures');
@@ -390,6 +404,106 @@ test('failed mail is listed with its reason, and an empty list says so', async (
   fakeApi();
   page = await mount('/integrations/email?view=failures');
   await until(() => text().includes('No failed mail'), 'the empty state');
+  await page.unmount();
+});
+
+test('a returned mail is listed with its address, and the reason stays plain text', async () => {
+  fakeApi({ failures: [{ kind: 'invite', name: 'Invitation', reason: '550 <b>No such user</b>', failed_at: '2026-12-24T10:00:00Z', retrying: false, returned: true, address: 'bea@example.com' }] });
+  const page = await mount('/integrations/email?view=failures');
+  await until(() => text().includes('550 <b>No such user</b>'), 'the returned mail');
+  const row = document.querySelector('table[aria-label="Failed mail"] tbody tr')?.textContent;
+  expect(row).toContain('bea@example.com');
+  expect(row).toContain('Returned');
+  expect(row).not.toContain('Given up');
+  await page.unmount();
+});
+
+const marked: EmailMark[] = [
+  { id: 'm1', address: 'bea@example.com', kind: 'returned', reason: '550 <i>unknown</i>', marked_at: '2026-12-24T10:00:00Z' },
+  { id: 'm2', address: 'cem@example.com', kind: 'spam', reason: '', marked_at: '2026-12-23T10:00:00Z' },
+];
+const markOf = (address: string) => [...document.querySelectorAll('.email-mails li')].find((li) => li.querySelector('h3')?.textContent === address)?.textContent;
+
+test('marked addresses say why, and a mark can be taken off', async () => {
+  const api = fakeApi({ marks: marked });
+  const page = await mount('/integrations/email?view=failures');
+  await until(() => markOf('bea@example.com') !== undefined, 'the marks');
+  expect(markOf('bea@example.com')).toContain('Mail came back');
+  expect(markOf('bea@example.com')).toContain('550 <i>unknown</i>');
+  expect(markOf('cem@example.com')).toContain('Marked mail as spam');
+  await click(find('button', 'Take the mark off bea@example.com'));
+  await until(() => markOf('bea@example.com') === undefined, 'the end of the mark');
+  expect(markOf('cem@example.com')).toBeDefined();
+  expect(api.sent('DELETE', '/integrations/email/marks/m1')).toHaveLength(1);
+  await click(find('button', 'Take the mark off cem@example.com'));
+  await until(() => text().includes('No marked address'), 'the empty state');
+  await page.unmount();
+});
+
+test('every marked address can be reached: page by page, or from a link to one', async () => {
+  const many: EmailMark[] = Array.from({ length: 21 }, (_, i) => ({ id: `m${i}`, address: `p${i}@example.com`, kind: 'returned', reason: '', marked_at: '2026-12-24T10:00:00Z' }));
+  const api = fakeApi({ marks: many });
+  let page = await mount('/integrations/email?view=failures');
+  await until(() => markOf('p19@example.com') !== undefined, 'the first page');
+  expect(markOf('p20@example.com')).toBeUndefined();
+  await click(find('button', 'Next'));
+  await until(() => markOf('p20@example.com') !== undefined, 'the second page');
+  expect(markOf('p19@example.com')).toBeUndefined();
+  await click(find('button', 'Take the mark off p20@example.com'));
+  await until(() => text().includes('No marked address on this page'), 'the emptied page');
+  await click(find('button', 'Previous'));
+  await until(() => markOf('p0@example.com') !== undefined, 'the first page again');
+  await until(() => document.querySelector('nav[aria-label="Pagination"]') === null, 'a list of one page');
+  await page.unmount();
+  document.body.innerHTML = '';
+
+  page = await mount('/integrations/email?view=failures&address=P7%40example.com&page=2');
+  await until(() => markOf('p7@example.com') !== undefined, 'the one address');
+  expect(document.querySelectorAll('.email-mails li')).toHaveLength(1);
+  await click(find('button', 'Take the mark off p7@example.com'));
+  await until(() => text().includes('P7@example.com is not marked'), 'the end of the mark');
+  await click(find('a', 'Show all marked addresses'));
+  await until(() => markOf('p8@example.com') !== undefined, 'the whole list');
+  expect(api.sent('DELETE', '/integrations/email/marks/m7')).toHaveLength(1);
+  await page.unmount();
+});
+
+test('a mark that somebody else took off leaves the list too', async () => {
+  fakeApi({ marks: marked, unmark: () => Response.json({ detail: 'marked address not found' }, { status: 404 }) });
+  const page = await mount('/integrations/email?view=failures');
+  await until(() => markOf('bea@example.com') !== undefined, 'the marks');
+  await click(find('button', 'Take the mark off bea@example.com'));
+  await until(() => markOf('bea@example.com') === undefined, 'the fresh list');
+  await page.unmount();
+});
+
+test('Refresh reads the marks again as well as the mail', async () => {
+  const api = fakeApi();
+  const page = await mount('/integrations/email?view=failures');
+  await until(() => text().includes('No marked address'), 'the marks');
+  await click(find('button', 'Refresh'));
+  await until(() => api.sent('GET', '/integrations/email/marks').length === 2, 'the second read of the marks');
+  expect(api.sent('GET', '/integrations/email/failures')).toHaveLength(2);
+  await page.unmount();
+});
+
+test('each provider shows its webhook address, and which setting is missing', async () => {
+  const unset = settings.webhooks.map((w) => ({ ...w, secret_set: false }));
+  fakeApi();
+  let page = await mount('/integrations/email?view=failures');
+  const provider = (name: string) => [...document.querySelectorAll('.email-records li')].find((li) => li.querySelector('h3')?.textContent === name)?.textContent;
+  await until(() => provider('Resend') !== undefined, 'the webhooks');
+  expect(provider('Resend')).toContain('Secret set');
+  expect(provider('Resend')).toContain('https://admin.example.test/api/v1/admin/integrations/email/webhooks/resend');
+  expect(provider('Resend')).not.toContain('RESEND_WEBHOOK_SECRET');
+  expect(provider('Mailgun')).toContain('No secret');
+  expect(provider('Mailgun')).toContain('MAILGUN_WEBHOOK_SIGNING_KEY');
+  expect(text()).not.toContain('is listed only when your mail provider reports it');
+  await page.unmount();
+  document.body.innerHTML = '';
+  fakeApi({ settings: { ...settings, webhooks: unset } });
+  page = await mount('/integrations/email?view=failures');
+  await until(() => text().includes('is listed only when your mail provider reports it'), 'the hint about returned mail');
   await page.unmount();
 });
 

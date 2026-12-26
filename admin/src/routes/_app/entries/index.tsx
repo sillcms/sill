@@ -79,7 +79,7 @@ import { type AdminTerm, everyTermQuery, selectionLanguage } from '../../../term
 import { showToast } from '../../../toast';
 import { QuickEditDrawer } from '../../../QuickEdit';
 import { canQuickEdit } from '../../../quick-edit';
-import { peopleQuery, type Person } from '../../../users';
+import { authorPeopleQuery, type Person } from '../../../users';
 import { AgentName, Avatar } from '../../../ui/Avatar';
 import { FilterPill } from '../../../ui/Badge';
 import { Button, IconButton } from '../../../ui/Button';
@@ -738,7 +738,7 @@ function BulkChangeAuthor({
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const people = useQuery({ ...peopleQuery(q.trim()), enabled: open });
+  const people = useQuery({ ...authorPeopleQuery(q.trim()), enabled: open });
   const options = (people.data ?? []).filter(mayPick);
 
   return (

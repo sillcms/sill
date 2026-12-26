@@ -64,6 +64,8 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SMTP_TLS` | `starttls` | `starttls` upgrades the connection with STARTTLS (usually port 587) and refuses to send when the server does not offer it, unless `SMTP_HOST` is a loopback address such as `localhost`; `tls` speaks TLS from the start (usually port 465) |
 | `SMTP_USERNAME` | empty | SMTP user name; empty skips authentication |
 | `SMTP_PASSWORD` | empty | SMTP password |
+| `RESEND_WEBHOOK_SECRET` | empty | Signing secret of the Resend webhook that [reports returned mail](../guides/email.md#learn-of-returned-mail). It starts with `whsec_`; the server refuses to start with another form. While it is empty, the webhook answers `404` |
+| `MAILGUN_WEBHOOK_SIGNING_KEY` | empty | HTTP webhook signing key of the Mailgun account, for the same reports from Mailgun, at least 16 characters. While it is empty, the webhook answers `404` |
 | `ADMIN_URL` | `http://localhost:5173`; required when `MAIL_DRIVER` is set and `APP_ENV=production` | Absolute `http(s)` URL of the admin app, used for links in email |
 | `WEBHOOK_ALLOW_PRIVATE_ADDRESSES` | `false` | Lets outgoing webhooks use loopback, private, link-local and other non-public addresses, when saving an endpoint and when delivering. For local development only: the server refuses to start when it is `true` and `APP_ENV` is `production` (the default) |
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |

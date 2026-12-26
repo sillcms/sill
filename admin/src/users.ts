@@ -19,16 +19,23 @@ export const userKeys = {
   list: (page: number) => [...userKeys.lists(), { page }] as const,
 };
 
-// People an entry can be given to: active users, matched by name.
-export const peopleQuery = (q: string) =>
+const peopleSearch = (q: string, canEditEntries: boolean) =>
   queryOptions({
-    queryKey: [...userKeys.all, 'people', { q }] as const,
+    queryKey: [...userKeys.all, 'people', { q, canEditEntries }] as const,
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({ status: 'active', limit: '8' });
       if (q) params.set('q', q);
+      if (canEditEntries) params.set('can_edit_entries', 'true');
       return (await api<{ data: Person[] }>(`/users?${params}`, { signal })).data;
     },
   });
+
+// People who can be asked for a review: active users, matched by name.
+export const peopleQuery = (q: string) => peopleSearch(q, false);
+
+// People an entry can be given to. The server applies the same rule before
+// the page cut, so a full page of matches comes back.
+export const authorPeopleQuery = (q: string) => peopleSearch(q, true);
 
 export const tokenKeys = {
   all: ['tokens'] as const,

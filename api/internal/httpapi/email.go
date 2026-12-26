@@ -7,8 +7,32 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/email"
 	"gocms/api/internal/emailsettings"
 )
+
+// registerMailReportRoute takes the reports of mail providers about returned mail.
+// A provider has no account here: its signature is what the caller has to show, so
+// every refusal is the same and says nothing about the reason, and an accepted
+// report says nothing about whether the address is known.
+func registerMailReportRoute(app *fiber.App, d Deps) {
+	limit := limitBy(newRateLimiter(300), byClient(d), "too many reports; try again in a minute")
+	app.Post(emailsettings.WebhookPath+":provider", limit, func(c fiber.Ctx) error {
+		// BodyRaw, because the signature is over the bytes as they were sent and Body
+		// unpacks a compressed one to any size.
+		err := d.Email.TakeReport(c.Context(), c.Params("provider"), func(name string) string { return c.Get(name) }, c.BodyRaw())
+		switch {
+		case errors.Is(err, email.ErrReportRefused):
+			return fiber.NewError(fiber.StatusUnauthorized, "the request was refused")
+		case errors.Is(err, email.ErrReportUnreadable):
+			return fiber.NewError(fiber.StatusBadRequest, "the report could not be read")
+		case err != nil:
+			return err
+		}
+		// Mailgun sends a report again after any answer but 200.
+		return c.SendStatus(fiber.StatusOK)
+	})
+}
 
 // registerEmailRoutes serves the site's mail settings. No answer carries the
 // mail server's host, user or password.
@@ -113,7 +137,42 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if !seesAddresses(c) {
+			for i, f := range list {
+				list[i] = f.WithoutAddress()
+			}
+		}
 		return sendData(c, fiber.StatusOK, list)
+	})
+	adm.Get("/integrations/email/marks", manage, func(c fiber.Ctx) error {
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		address, sees := c.Query("address"), seesAddresses(c)
+		if address != "" && !sees {
+			return fiber.NewError(fiber.StatusForbidden, "filtering by address needs users:manage")
+		}
+		list, err := d.Email.Marks(c.Context(), address, limit, offset)
+		if err != nil {
+			return err
+		}
+		if !sees {
+			for i, m := range list {
+				list[i] = m.WithoutAddress()
+			}
+		}
+		return sendData(c, fiber.StatusOK, list)
+	})
+	adm.Delete("/integrations/email/marks/:id", manage, refuseScopedSettings, func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		if err := d.Email.RemoveMark(c.Context(), id); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
 	})
 	limitChecks := limitBy(auth.NewRateLimiter(10, 10*time.Minute), byUser, "too many domain checks; try again in a few minutes")
 	adm.Post("/integrations/email/domain/check", manage, limitChecks, func(c fiber.Ctx) error {
@@ -143,4 +202,11 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, result)
 	})
+}
+
+// seesAddresses reports whether the caller may see people's email addresses, as in
+// the users list.
+func seesAddresses(c fiber.Ctx) bool {
+	u, _ := auth.UserFromContext(c)
+	return u.Has(auth.CapUsersManage)
 }

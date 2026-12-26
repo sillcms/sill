@@ -413,6 +413,39 @@ func TestRestoreKeepsTheEmailSettings(t *testing.T) {
 	}
 }
 
+// The job queue, which has the mails that were refused, survives a restore. So does
+// what is known about mails that came back.
+func TestRestoreKeepsReturnedMailAndMarks(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	kept := func() []string {
+		t.Helper()
+		return db.texts(`SELECT to_jsonb(m)::text FROM sent_mails m UNION ALL SELECT to_jsonb(r)::text FROM mail_reports r
+			UNION ALL SELECT to_jsonb(a)::text FROM marked_addresses a ORDER BY 1`)
+	}
+	add := func(address string) {
+		t.Helper()
+		db.exec(`INSERT INTO sent_mails (message_id, mail_key, to_address) VALUES ('id of ' || $1, 'invite', $1)`, address)
+		db.exec(`INSERT INTO mail_reports (id, message_id, kind, reason) VALUES ('report on ' || $1, 'id of ' || $1, 'returned', 'No such user')`, address)
+		db.exec(`INSERT INTO marked_addresses (id, address, kind, reason) VALUES (gen_random_uuid(), $1, 'returned', 'No such user')`, address)
+	}
+	admin := db.user("administrator")
+	add("removed@example.com")
+	backupID := backUp(t, s, pool)
+	db.exec(`DELETE FROM mail_reports`)
+	db.exec(`DELETE FROM sent_mails`)
+	db.exec(`DELETE FROM marked_addresses`)
+	add("added@example.com")
+	before := kept()
+	if len(before) != 3 {
+		t.Fatalf("before the restore: %v, want a mail, a report and a mark", before)
+	}
+	restoreAs(t, s, pool, admin, backupID)
+	if after := kept(); !slices.Equal(after, before) {
+		t.Errorf("returned mail after the restore = %v, want what was there just before it, %v", after, before)
+	}
+}
+
 // The daily mail about agents' drafts must not go out a second time because the
 // backup is from before it.
 func TestRestoreKeepsWhichDailyMailsWentOut(t *testing.T) {

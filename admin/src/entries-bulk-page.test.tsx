@@ -295,13 +295,17 @@ test('Change author offers only people who can take over a selected entry', asyn
   backend('editor', [...mine, theirs]);
   const server = globalThis.fetch;
   const capabilities = ['entries:read', 'entries:edit_own', 'entries:edit_any', 'entries:publish_own'];
+  const userRequests: URL[] = [];
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      const { pathname } = new URL(String(input), 'http://localhost');
-      if (pathname.endsWith('/session')) return Response.json({ data: { ...profile('editor'), capabilities } });
-      if (pathname.endsWith('/users')) return Response.json({
-        data: [{ id: 'u1', name: 'Me', can_edit_entries: true }, { id: 'u3', name: 'Ada', can_edit_entries: true }, { id: 'u4', name: 'Reader', can_edit_entries: false }],
-      });
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/session')) return Response.json({ data: { ...profile('editor'), capabilities } });
+      if (url.pathname.endsWith('/users')) {
+        userRequests.push(url);
+        return Response.json({
+          data: [{ id: 'u1', name: 'Me', can_edit_entries: true }, { id: 'u3', name: 'Ada', can_edit_entries: true }, { id: 'u4', name: 'Reader', can_edit_entries: false }],
+        });
+      }
       return server(input, init);
     },
     { preconnect: realFetch.preconnect },
@@ -314,6 +318,7 @@ test('Change author offers only people who can take over a selected entry', asyn
     await click(button('Change author…'));
     await until(() => people().length > 0, 'the people');
     expect(people()).toEqual(['Ada']);
+    expect(userRequests.some((url) => url.searchParams.get('can_edit_entries') === 'true')).toBe(true);
     // The user's own entry is theirs already, and the colleague's one stays out of their reach.
     await click(rowBox('Winter menu'));
     if (people().length === 0) await click(button('Change author…'));

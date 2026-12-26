@@ -16,6 +16,7 @@ Administrators see every user with their role and start date, and change a role 
 - `users-denied` shows `Only administrators can manage users.` to editors and authors.
 - `users-two-factor-reset` offers `Reset two-step verification…` in the row menu of anyone else with a second step. It asks for your own password; a wrong one keeps the dialog open with `Wrong password`. A user whose two-step secret no server key opens is marked `Two-step codes stopped working`, and only then does your own row offer it too.
 - `users-two-step-missing` filters the list to people without a second step, and offers `Send two-step reminder` in their row menu once in 24 hours.
+- `users-email-mark` says in `Status` that mail to the address came back or was marked as spam, with a link to that mark on the email screen. To see it, follow `Returned mail` in [email.md](email.md) for a mail to `editor@verify.test`, such as the two-step reminder.
 - `users-signed-out` sends a signed-out visitor to `/login?redirect=…`.
 
 ## How to get to it (user POV)

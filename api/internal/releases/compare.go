@@ -167,6 +167,9 @@ func (s *Store) Use(ctx context.Context, releaseID, entryID uuid.UUID, use strin
 		return Release{}, ValidationError{Msg: `use must be "latest" or "pinned"`, Field: "use"}
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := auth.LockSchedulingTx(ctx, tx, u); err != nil {
+			return err
+		}
 		var status string
 		err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR NO KEY UPDATE`, releaseID).Scan(&status)
 		if errors.Is(err, pgx.ErrNoRows) {

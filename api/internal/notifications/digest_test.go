@@ -605,6 +605,10 @@ func TestDigestReadsTheClockAfterWaitingForThePersonsLocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = hold.Rollback(context.Background()) }()
+	var holdPID int
+	if err := hold.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&holdPID); err != nil {
+		t.Fatalf("name the locking session: %v", err)
+	}
 	if _, err := hold.Exec(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, editor.ID); err != nil {
 		t.Fatalf("lock the account: %v", err)
 	}
@@ -630,7 +634,7 @@ func TestDigestReadsTheClockAfterWaitingForThePersonsLocks(t *testing.T) {
 	for {
 		var waiting int
 		if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).Scan(&waiting); err != nil {
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND $1 = ANY (pg_blocking_pids(pid))`, holdPID).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting > 0 {
@@ -708,6 +712,22 @@ func TestDigestIsNotSentTwiceAfterATryThatMayHaveWorked(t *testing.T) {
 	s.mailer.err = errors.New("smtp rcpt: 550")
 	if err := s.work(job, 10); err == nil || s.state(editor) != "failed" {
 		t.Errorf("the last try = %v, state %s, want failed", err, s.state(editor))
+	}
+}
+
+func TestDigestToAMarkedAddressIsSkippedAndItsDraftsStayForTheNextOne(t *testing.T) {
+	s := newDigestSite(t)
+	editor := s.person(auth.RoleEditor, true)
+	s.draft(s.writer, "Waiting", "Claude", s.now.Add(-time.Hour))
+	s.mailer.err = email.ErrAddressMarked
+	if err := s.work(s.queue()[0], 1); err != nil || s.state(editor) != "skipped" {
+		t.Fatalf("a mail to a marked address = %v, state %s, want it skipped without a retry", err, s.state(editor))
+	}
+	s.mailer.err = nil
+	s.exec(`DELETE FROM river_job`)
+	s.now = s.now.Add(24 * time.Hour)
+	if mails := s.day(); len(mails) != 1 || !strings.Contains(mails[0].Text, "Waiting") {
+		t.Fatalf("the day after the mark is gone = %+v, want the drafts that waited", mails)
 	}
 }
 

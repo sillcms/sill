@@ -8,6 +8,7 @@ DELETE /api/v1/admin/entries/:id/review none=401 administrator=passed author=pas
 DELETE /api/v1/admin/entry-views/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/globals/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/impersonation none=401 administrator=403 author=403 contributor=403 editor=403
+DELETE /api/v1/admin/integrations/email/marks/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/integrations/email/texts/:key none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/invites/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
@@ -91,6 +92,7 @@ GET /api/v1/admin/integrations/analytics/status none=401 administrator=passed au
 GET /api/v1/admin/integrations/email none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/integrations/email/events none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/integrations/email/failures none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/integrations/email/marks none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/integrations/email/previews none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/integrations/email/texts none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/invites none=401 administrator=passed author=403 contributor=403 editor=403
@@ -209,6 +211,7 @@ POST /api/v1/admin/imports/wordpress/wxr none=401 administrator=passed author=40
 POST /api/v1/admin/integrations/email/domain/check none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/integrations/email/test none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/integrations/email/texts/:key/preview none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/integrations/email/webhooks/:provider none=passed administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/invite/accept none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/invite/lookup none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/invite/request none=403 administrator=403 author=403 contributor=403 editor=403

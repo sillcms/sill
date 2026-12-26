@@ -35,7 +35,7 @@ func TestScheduledChangeAPI(t *testing.T) {
 		t.Fatalf("scheduled response = %+v, want publish_at %v at version %d", scheduled, first, saved.Version+1)
 	}
 
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries?scheduled_change=true", editor, nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries?scheduled_change=true&q="+e.Slug, editor, nil)
 	if status != http.StatusOK {
 		t.Fatalf("list scheduled changes: %d %s", status, raw)
 	}
@@ -43,7 +43,7 @@ func TestScheduledChangeAPI(t *testing.T) {
 	if len(list) != 1 || list[0].ID != e.ID || list[0].DraftPublishAt == nil {
 		t.Fatalf("scheduled-change list = %+v, want only the scheduled entry", list)
 	}
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries?scheduled_change=false", editor, nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries?scheduled_change=false&q="+e.Slug, editor, nil)
 	if status != http.StatusOK {
 		t.Fatalf("list unscheduled entries: %d %s", status, raw)
 	}

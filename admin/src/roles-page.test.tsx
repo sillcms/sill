@@ -35,6 +35,7 @@ function person(name: string, role: string): DirectoryUser {
     last_active_at: null,
     has_second_step: false,
     two_factor_unreadable: false,
+    email_mark: null,
   };
 }
 

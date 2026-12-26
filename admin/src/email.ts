@@ -12,13 +12,19 @@ export type EmailPreview = components['schemas']['EmailPreview'];
 export type EmailFailure = components['schemas']['EmailFailure'];
 export type EmailTestResult = components['schemas']['EmailTestResult'];
 export type EmailText = components['schemas']['EmailText'];
+export type EmailMark = components['schemas']['EmailMark'];
+export type EmailWebhook = components['schemas']['EmailWebhook'];
 
 export const EmailSearch = z.object({
   view: z.enum(['sender', 'mails', 'failures']).default('sender').catch('sender'),
   // Key of the mail whose text is open, on the mails tab.
   mail: z.string().optional().catch(undefined),
+  // Page of the marked addresses, or the one address to show, on the failures tab.
+  page: z.number().int().positive().optional().catch(undefined),
+  address: z.string().optional().catch(undefined),
 });
 export type EmailView = z.infer<typeof EmailSearch>['view'];
+export type MarkFilters = { page: number; address: string | undefined };
 
 const address = z.string().trim().max(254, 'Use at most 254 characters.')
   .refine((value) => value === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value), 'Enter one address, such as news@example.com.');
@@ -69,6 +75,18 @@ export const RECORD_STATUS = {
 } satisfies Record<EmailDomainRecord['status'], { label: string; tone: BadgeTone }>;
 
 export const EMAIL_FAILURES_SHOWN = 20;
+export const EMAIL_MARKS_PAGE_SIZE = 20;
+
+export const MARK_REASON = {
+  returned: 'Mail came back',
+  spam: 'Marked mail as spam',
+} satisfies Record<EmailMark['kind'], string>;
+
+// What to choose at each provider, and which setting of the server takes its secret.
+export const WEBHOOK_SETUP = {
+  resend: { variable: 'RESEND_WEBHOOK_SECRET', secret: 'the signing secret of the webhook', events: 'email.bounced, email.complained and email.suppressed' },
+  mailgun: { variable: 'MAILGUN_WEBHOOK_SIGNING_KEY', secret: 'the HTTP webhook signing key of your account', events: 'permanent failures and spam complaints' },
+} satisfies Record<EmailWebhook['provider'], { variable: string; secret: string; events: string }>;
 
 export const emailKeys = {
   all: ['email'] as const,
@@ -78,6 +96,8 @@ export const emailKeys = {
   texts: () => [...emailKeys.all, 'texts'] as const,
   textPreview: (key: string, values: TextValues) => [...emailKeys.all, 'text-preview', key, values] as const,
   failures: () => [...emailKeys.all, 'failures'] as const,
+  marks: () => [...emailKeys.all, 'marks'] as const,
+  markList: (filters: MarkFilters) => [...emailKeys.marks(), filters] as const,
 };
 
 export const emailSettingsQuery = queryOptions({
@@ -107,6 +127,21 @@ export const emailFailuresQuery = queryOptions({
   queryKey: emailKeys.failures(),
   queryFn: async ({ signal }) => (await api<{ data: EmailFailure[] }>(`/integrations/email/failures?limit=${EMAIL_FAILURES_SHOWN}`, { signal })).data,
 });
+
+// One more than a page, which tells whether there is a next one.
+export const emailMarksQuery = ({ page, address }: MarkFilters) => queryOptions({
+  queryKey: emailKeys.markList({ page, address }),
+  queryFn: async ({ signal }) => {
+    const params = new URLSearchParams({ limit: String(EMAIL_MARKS_PAGE_SIZE + 1), offset: String((page - 1) * EMAIL_MARKS_PAGE_SIZE) });
+    if (address) params.set('address', address);
+    return (await api<{ data: EmailMark[] }>(`/integrations/email/marks?${params}`, { signal })).data;
+  },
+  placeholderData: keepPreviousData,
+});
+
+export function removeEmailMark(id: string) {
+  return api<void>(`/integrations/email/marks/${id}`, { method: 'DELETE' });
+}
 
 export function saveSender(input: SenderValues & Pick<EmailSettings, 'updated_at'>) {
   return api<{ data: EmailSettings }>('/integrations/email', { method: 'PUT', body: JSON.stringify(input) }).then((r) => r.data);

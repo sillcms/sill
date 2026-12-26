@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -23,6 +24,13 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		f := auth.UserFilter{Q: c.Query("q"), Role: c.Query("role"), Status: c.Query("status"), SecondStep: c.Query("second_step"), Limit: limit, Offset: offset}
+		if raw := c.Query("can_edit_entries"); raw != "" {
+			canEdit, err := strconv.ParseBool(raw)
+			if err != nil {
+				return auth.ValidationError{Msg: "can_edit_entries must be true or false", Field: "can_edit_entries"}
+			}
+			f.CanEditEntries = &canEdit
+		}
 		u, _ := auth.UserFromContext(c)
 		if !u.Has(auth.CapUsersManage) {
 			people, total, err := d.Auth.SearchPeople(c.Context(), f)
@@ -397,11 +405,11 @@ func refuseScopedToken(c fiber.Ctx) error {
 }
 
 // refuseScopedSettings guards the routes that decide how people sign in, where
-// reset mail bounces to and what it says. They protect every account and not only
-// what the token's scopes cover.
+// reset mail bounces to, what it says and which addresses get mail again after it
+// came back. They protect every account and not only what the token's scopes cover.
 func refuseScopedSettings(c fiber.Ctx) error {
 	if u, _ := auth.UserFromContext(c); u.Scopes != nil {
-		return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot change sign-in settings, the mail sender or mail texts")
+		return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot change sign-in settings, the mail sender, mail texts or marked addresses")
 	}
 	return c.Next()
 }

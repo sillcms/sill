@@ -6,6 +6,7 @@ package mailtexts
 var (
 	PasswordReset = add(Mail{
 		Key: "password_reset", Name: "Password reset",
+		Group:       Access,
 		Description: "The link to set a new password, asked for on the sign-in page or sent by an administrator.",
 		Subject:     "Reset your password",
 		Text: "{reason}\n\n{link}\n\n" +
@@ -18,6 +19,7 @@ var (
 	})
 	Invite = add(Mail{
 		Key: "invite", Name: "Invitation",
+		Group:       Access,
 		Description: "The link to join the admin.",
 		Subject:     "You are invited to join the admin",
 		Text: "{inviter} invited you to join the site's admin as {role}.\n\n{note}\n\n" +
@@ -32,6 +34,7 @@ var (
 	})
 	EmailChange = add(Mail{
 		Key: "email_change", Name: "Confirm a new address",
+		Group:       Access,
 		Description: "The link that confirms a new sign-in address. It goes to the new address.",
 		Subject:     "Confirm your new sign-in email",
 		Text: "Open this link to make {new_email} your sign-in email:\n\n{link}\n\n" +
@@ -44,6 +47,7 @@ var (
 	})
 	EmailChangeNotice = add(Mail{
 		Key: "email_change_notice", Name: "Address about to change",
+		Group:       Access,
 		Description: "Tells the old address that someone asked to change it.",
 		Subject:     "Your sign-in email is about to change",
 		Text: "Someone signed in to your account asked to change its email address to {new_email}.\n\n" +
@@ -55,6 +59,7 @@ var (
 	})
 	TwoFactorReminder = add(Mail{
 		Key: "two_factor_reminder", Name: "Two-step reminder",
+		Group:       Access,
 		Description: "Asks someone to set up two-step verification, sent by an administrator from the users list.",
 		Subject:     "Set up two-step verification",
 		Text: "An administrator asks you to set up two-step verification for your account. " +
@@ -68,6 +73,7 @@ var (
 	})
 	TwoFactorReset = add(Mail{
 		Key: "two_factor_reset", Name: "Two-step verification reset",
+		Group:       Access,
 		Description: "Tells someone that an administrator removed their authenticator app and passkeys.",
 		Subject:     "Your two-step verification was reset",
 		Text: "An administrator removed the authenticator app, recovery codes and passkeys from your account " +
@@ -80,6 +86,7 @@ var (
 	})
 	FailedSignIns = add(Mail{
 		Key: "sign_in.suspicious", Name: "Failed sign-ins",
+		Group:       Access,
 		Description: "Tells someone about several failed sign-ins in a row on their account, unless they turned their own email off.",
 		Subject:     "{count} failed sign-ins on your account",
 		Text: "Someone got the sign-in to your account wrong several times in a row. " +
@@ -93,6 +100,7 @@ var (
 	// with FailedSignIns.
 	SignedInAfterFailures = add(Mail{
 		Key: "sign_in.after_failures", Name: "Sign-in after failed tries",
+		Group:       Access,
 		Description: "Tells someone that a sign-in worked after several failed ones, also when they turned their own email off.",
 		Subject:     "Someone signed in to your account after {count} failed tries",
 		Text:        "If it was not you, change your password now. That signs out every other device.\n\n{link}",
@@ -103,6 +111,7 @@ var (
 	})
 	TokenExpiring = add(Mail{
 		Key: "token.expiring", Name: "API token expires soon",
+		Group:       Notice,
 		Description: "Reminds the owner of an API token a week before it expires.",
 		Subject:     `Your API token "{token}" expires soon`,
 		Text:        `Your API token "{token}" expires on {expires}. Create a new token before then if you still need one.` + "\n\n{link}",
@@ -114,6 +123,7 @@ var (
 	})
 	InviteRenewal = add(Mail{
 		Key: "invite.renewal_requested", Name: "New invite requested",
+		Group:       Notice,
 		Description: "Tells whoever sent an invite that it expired and that the invitee asked for a new one.",
 		Subject:     "New invite requested",
 		Text:        "{invitee} asked for a new invite because theirs has expired.\n\n{link}",
@@ -124,6 +134,7 @@ var (
 	})
 	DraftsDigest = add(Mail{
 		Key: "drafts.digest", Name: "Drafts left by agents",
+		Group:       Notice,
 		Description: "Lists the drafts that agents left for review, every day at 08:00 in the site’s time zone. It goes only to people who turned it on for themselves.",
 		Subject:     "{summary}",
 		Text: "{intro}\n\n{drafts}\n\nYou get this mail because you turned it on. " +

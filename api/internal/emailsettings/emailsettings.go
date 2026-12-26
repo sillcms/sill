@@ -4,7 +4,8 @@
 // configuration and never reaches this package. A Store is also the mailer of
 // every mail worker: it puts the saved sender and the edited text on a message
 // and passes it on, and when the mail server refuses that sender it sends the
-// mail with MAIL_FROM.
+// mail with MAIL_FROM. It takes the reports of mail providers about mail that came
+// back, and keeps notifications from the addresses they are about.
 package emailsettings
 
 import (
@@ -29,6 +30,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/email"
+	"gocms/api/internal/logging"
 	"gocms/api/internal/mailtexts"
 	"gocms/api/internal/notifications"
 )
@@ -57,6 +59,9 @@ type Config struct {
 	// From is MAIL_FROM, the sender while none is saved or the saved one is refused.
 	From     string
 	AdminURL string
+	// WebhookSecrets has the signing secret of each provider that reports returned
+	// mail, by the provider's key. It never leaves the server.
+	WebhookSecrets map[string]logging.Secret
 }
 
 type Store struct {
@@ -97,7 +102,8 @@ type Settings struct {
 // Overview is the settings with what they rest on. Driver is nil when the
 // server sends no mail. DomainCheck is nil until the current domain and
 // selector have been checked. SenderRefusal is nil unless the mail server's last
-// answer about the saved address was a refusal.
+// answer about the saved address was a refusal. Webhooks has every provider that
+// can report returned mail.
 type Overview struct {
 	Settings
 	Driver         *string        `json:"driver"`
@@ -105,6 +111,7 @@ type Overview struct {
 	DefaultAddress string         `json:"default_address"`
 	DomainCheck    *DomainCheck   `json:"domain_check"`
 	SenderRefusal  *SenderRefusal `json:"sender_refusal"`
+	Webhooks       []Webhook      `json:"webhooks"`
 }
 
 // SenderRefusal is when the mail server last refused the saved sender address
@@ -208,7 +215,7 @@ func (s *Store) load(ctx context.Context) (row, error) {
 }
 
 func (s *Store) overview(r row) Overview {
-	o := Overview{Settings: r.Settings, DefaultName: s.fallback.Name, DefaultAddress: s.fallback.Address}
+	o := Overview{Settings: r.Settings, DefaultName: s.fallback.Name, DefaultAddress: s.fallback.Address, Webhooks: s.webhooks()}
 	if s.cfg.Driver != "" {
 		o.Driver = &s.cfg.Driver
 	}
@@ -277,10 +284,16 @@ const (
 // Send delivers m from the saved sender with the text that is saved now, and once
 // more from MAIL_FROM when the mail server refuses that sender and ctx leaves time
 // for a whole second try. It returns auth.ErrEmailDeliveryUnavailable when the
-// server sends no mail.
+// server sends no mail, and email.ErrAddressMarked for a notification to a marked
+// address.
 func (s *Store) Send(ctx context.Context, m email.Message) error {
 	if s.mailer == nil {
 		return auth.ErrEmailDeliveryUnavailable
+	}
+	if marked, err := s.withheld(ctx, m); err != nil {
+		return err
+	} else if marked {
+		return email.ErrAddressMarked
 	}
 	r, err := s.load(ctx)
 	if err != nil {
@@ -292,7 +305,7 @@ func (s *Store) Send(ctx context.Context, m email.Message) error {
 	}
 	m, _ = s.worded(ctx, m, texts)
 	m = s.address(r.Settings, m)
-	err = s.mailer.Send(ctx, m)
+	err = s.deliver(ctx, m)
 	answered := time.Now()
 	if err == nil {
 		s.senderAccepted(ctx, r.SenderAddress, answered)
@@ -309,7 +322,7 @@ func (s *Store) Send(ctx context.Context, m email.Message) error {
 		return err
 	}
 	m.From = s.fallback.String()
-	return s.mailer.Send(ctx, m)
+	return s.deliver(ctx, m)
 }
 
 // senderRefused notes that the mail server refused address at a time. The mail
@@ -473,24 +486,38 @@ func (s *Store) SendTest(ctx context.Context, key, to string) (TestResult, error
 	}
 	m, _ := s.worded(ctx, s.sample(mail), texts)
 	m = s.address(r.Settings, m)
-	m.To, m.Subject = to, "[Test] "+m.Subject
+	m.To, m.Subject, m.Key = to, "[Test] "+m.Subject, testMail
 	sendCtx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
-	if err := s.mailer.Send(sendCtx, m); err != nil {
+	if err := s.deliver(sendCtx, m); err != nil {
 		return TestResult{To: to, Reason: email.Reason(err.Error())}, nil
 	}
 	s.senderAccepted(ctx, r.SenderAddress, time.Now())
 	return TestResult{Sent: true, To: to}, nil
 }
 
-// Failure is a mail whose last attempt failed. Kind and Name are those of its
-// Mail. Retrying is true while Sill still tries again by itself.
+// Failure is a mail that did not arrive: its last attempt failed, or it is
+// Returned, because another server gave it back after the mail server took it.
+// Kind and Name are those of its Mail. Retrying is true while Sill still tries
+// again by itself. Address is nil but for a returned mail, whose Reason is the
+// words of the provider.
 type Failure struct {
 	Kind     string    `json:"kind"`
 	Name     string    `json:"name"`
 	Reason   string    `json:"reason"`
 	FailedAt time.Time `json:"failed_at"`
 	Retrying bool      `json:"retrying"`
+	Returned bool      `json:"returned"`
+	Address  *string   `json:"address"`
+}
+
+// WithoutAddress is f for a reader who may not see people's addresses. The reason
+// of a returned mail goes too, because a provider often repeats the address in it.
+func (f Failure) WithoutAddress() Failure {
+	if f.Returned {
+		f.Address, f.Reason = nil, ""
+	}
+	return f
 }
 
 // mailJobs has the kind of every job that sends mail with the key of its mail. The
@@ -505,26 +532,30 @@ var mailJobs = map[string]string{
 	notifications.DigestMailArgs{}.Kind():   mailtexts.DraftsDigest.Key,
 }
 
-// Failures reads the failed mails from the job queue, newest first. The queue
-// drops a job a week after its last attempt.
+// Failures lists the failed mails of the job queue and the returned ones, newest
+// first. The queue drops a job a week after its last attempt.
 func (s *Store) Failures(ctx context.Context, limit, offset int) ([]Failure, error) {
 	jobKinds := slices.Collect(maps.Keys(mailJobs))
 	rows, err := s.pool.Query(ctx, `
-		SELECT j.kind, COALESCE(j.args ->> 'notice_to', '') <> '',
+		SELECT j.kind AS kind, COALESCE(j.args ->> 'notice_to', '') <> '',
 			COALESCE((j.args ->> 'ignore_preferences')::boolean, false), COALESCE(n.event, ''),
 			COALESCE(j.errors[cardinality(j.errors)] ->> 'error', ''),
 			COALESCE((j.errors[cardinality(j.errors)] ->> 'at')::timestamptz, j.finalized_at, j.created_at) AS failed_at,
-			j.state = 'retryable'
+			j.state = 'retryable', NULL, j.id::text AS id
 		FROM river_job j
 		LEFT JOIN email_outbox o ON o.id = (j.args ->> 'outbox_id')::uuid
 		LEFT JOIN notifications n ON n.id = o.notification_id
 		WHERE j.kind = ANY($1) AND j.state IN ('discarded', 'retryable')
-		ORDER BY failed_at DESC, j.id DESC
-		LIMIT $2 OFFSET $3`, jobKinds, limit, offset)
+		UNION ALL
+		SELECT m.mail_key, false, false, '', r.reason, r.received_at, false, m.to_address, r.id
+		FROM mail_reports r JOIN sent_mails m USING (message_id)
+		WHERE r.kind = 'returned' AND r.received_at > now() - make_interval(secs => $4)
+		ORDER BY failed_at DESC, id DESC
+		LIMIT $2 OFFSET $3`, jobKinds, limit, offset, returnedShown.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("list failed mail: %w", err)
 	}
-	names := map[string]string{"notification": "Notification"}
+	names := map[string]string{"notification": "Notification", testMail: "Test"}
 	for _, m := range mails(nil) {
 		names[m.Key] = m.Name
 	}
@@ -532,8 +563,16 @@ func (s *Store) Failures(ctx context.Context, limit, offset int) ([]Failure, err
 		var f Failure
 		var notice, ignoresPreferences bool
 		var kind, event, errText string
-		if err := row.Scan(&kind, &notice, &ignoresPreferences, &event, &errText, &f.FailedAt, &f.Retrying); err != nil {
+		if err := row.Scan(&kind, &notice, &ignoresPreferences, &event, &errText, &f.FailedAt, &f.Retrying, &f.Address, nil); err != nil {
 			return Failure{}, err
+		}
+		if f.Address != nil {
+			f.Returned, f.Kind, f.Reason = true, kind, errText
+			if names[kind] == "" {
+				f.Kind = "notification"
+			}
+			f.Name = names[f.Kind]
+			return f, nil
 		}
 		f.Kind = mailJobs[kind]
 		switch {
