@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
@@ -34,7 +35,16 @@ type StaticPublisher struct {
 	// Active reports whether the site is in static mode; when it is set and
 	// reports false, a publish builds nothing and takes the last build out of
 	// service.
-	Active func(context.Context) (bool, error)
+	Active ModeReader
+}
+
+// ModeReader reports whether the site is in static mode. It reads through q, so a
+// caller inside a transaction needs no second connection.
+type ModeReader func(ctx context.Context, q RowQuerier) (bool, error)
+
+// RowQuerier is the pool or a transaction.
+type RowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 func (p *StaticPublisher) buildTimeout() time.Duration {
@@ -58,7 +68,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		if event.static != nil {
 			active, err = event.static.active, event.static.err
 		} else {
-			active, err = p.Active(ctx)
+			active, err = p.Active(ctx, p.Pool)
 		}
 		if err != nil {
 			return fmt.Errorf("static build: read render mode: %w", err)
@@ -153,7 +163,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 
 	if p.Active != nil {
 		// The site can have gone live during the build.
-		active, err := p.Active(ctx)
+		active, err := p.Active(ctx, p.Pool)
 		if err != nil {
 			_ = os.RemoveAll(buildDir)
 			return fmt.Errorf("static build: read render mode: %w", err)
@@ -198,7 +208,7 @@ func (p *StaticPublisher) retireIfLive(ctx context.Context, outputDir string) er
 		return fmt.Errorf("static build lock: %w", err)
 	}
 	defer db.CloseSession(lock)
-	active, err := p.Active(ctx)
+	active, err := p.Active(ctx, p.Pool)
 	if err != nil {
 		return fmt.Errorf("static build: read render mode: %w", err)
 	}

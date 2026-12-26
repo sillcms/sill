@@ -17,7 +17,7 @@ import (
 	"gocms/api/internal/storage"
 )
 
-func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive func(context.Context) (bool, error), hookStore *deploy.HookStore) []deploy.Publisher {
+func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.ModeReader, hookStore *deploy.HookStore) []deploy.Publisher {
 	publishers := make([]deploy.Publisher, 0, len(cfg.Publishers)+1)
 	// The redirect cache is invalidated by cache-purge notifications even when
 	// page caching is off or the cache publisher is not configured.
@@ -50,7 +50,7 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive func(cont
 
 // cdnPublisher purges the same tags the front door's own cache drops, or the
 // URLs of the pages carrying them. A static publish rebuilds every page.
-func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(context.Context) (bool, error)) deploy.Publisher {
+func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.ModeReader) deploy.Publisher {
 	cdn := deploy.NewCDNPurgePublisher(cdnPurgeSettings(cfg, pool))
 	static := slices.Contains(cfg.Publishers, "static")
 	urls := cfg.CDNPurgeMode == "urls"
@@ -90,7 +90,7 @@ func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(conte
 			// unreadable mode purges site too: a wider purge is only slower.
 			active := true
 			if staticActive != nil {
-				a, err := staticActive(ctx)
+				a, err := staticActive(ctx, pool)
 				active = a || err != nil
 			}
 			if active {

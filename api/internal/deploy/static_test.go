@@ -101,7 +101,7 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 `)
 	static := false
 	publisher := staticTestPublisher(pool, outputDir, webDir, script)
-	publisher.Active = func(context.Context) (bool, error) { return static, nil }
+	publisher.Active = func(context.Context, deploy.RowQuerier) (bool, error) { return static, nil }
 
 	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
 		t.Fatalf("Publish in live mode: %v", err)
@@ -129,7 +129,7 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 `)
 	static := true
 	publisher := staticTestPublisher(pool, outputDir, webDir, script)
-	publisher.Active = func(context.Context) (bool, error) { return static, nil }
+	publisher.Active = func(context.Context, deploy.RowQuerier) (bool, error) { return static, nil }
 	publish := func() {
 		t.Helper()
 		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
@@ -160,7 +160,7 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 	static = false
 	publish()
 	reads := 0
-	publisher.Active = func(context.Context) (bool, error) { reads++; return reads == 1, nil }
+	publisher.Active = func(context.Context, deploy.RowQuerier) (bool, error) { reads++; return reads == 1, nil }
 	publish()
 	noCurrent("after a build that ended in live mode")
 }
@@ -182,7 +182,7 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 	before := currentStaticBuild(t, outputDir)
 
 	reads := 0
-	publisher.Active = func(context.Context) (bool, error) { reads++; return reads > 1, nil }
+	publisher.Active = func(context.Context, deploy.RowQuerier) (bool, error) { reads++; return reads > 1, nil }
 	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestStaticPublisherRetiresTheBuildThatWasFinishingDuringTheSwitchToLive(t *
 		}
 	}()
 	publisher := staticTestPublisher(pool, outputDir, t.TempDir(), "")
-	publisher.Active = func(context.Context) (bool, error) { return false, nil }
+	publisher.Active = func(context.Context, deploy.RowQuerier) (bool, error) { return false, nil }
 	published := make(chan error, 1)
 	go func() { published <- publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}) }()
 	for waiting := false; !waiting; {

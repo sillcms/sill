@@ -28,12 +28,12 @@ import (
 
 // purgedTags publishes entry:1 through the last publisher and returns the tags
 // the CDN endpoint received.
-func purgedTags(t *testing.T, publishers []string, staticActive func(context.Context) (bool, error)) []string {
+func purgedTags(t *testing.T, publishers []string, staticActive deploy.ModeReader) []string {
 	t.Helper()
 	return purgedTagsFor(t, publishers, staticActive, deploy.PublishEvent{Tags: []string{"entry:1"}})
 }
 
-func purgedTagsFor(t *testing.T, publishers []string, staticActive func(context.Context) (bool, error), event deploy.PublishEvent) []string {
+func purgedTagsFor(t *testing.T, publishers []string, staticActive deploy.ModeReader, event deploy.PublishEvent) []string {
 	t.Helper()
 	var got []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +68,7 @@ func TestCDNPublisherPurgesPublicAPIWithChangedTags(t *testing.T) {
 func TestCDNPublisherPurgesPathTagsAndFallbackForAddressPurge(t *testing.T) {
 	path := deploy.PathTag("/about")
 	want := []string{"every-publish", path}
-	staticMode := func(context.Context) (bool, error) { return true, nil }
+	staticMode := func(context.Context, deploy.RowQuerier) (bool, error) { return true, nil }
 	event := deploy.PublishEvent{AddressPurge: true, Tags: []string{path}}
 	if got := purgedTagsFor(t, []string{"cache", "cdn"}, nil, event); !slices.Equal(got, want) {
 		t.Fatalf("live: purged tags = %v, want %v", got, want)
@@ -85,12 +85,12 @@ func TestCDNPublisherRunsAfterStaticAndPurgesSiteInStaticMode(t *testing.T) {
 	}
 	cases := []struct {
 		name   string
-		active func(context.Context) (bool, error)
+		active deploy.ModeReader
 		want   []string
 	}{
-		{"static", func(context.Context) (bool, error) { return true, nil }, []string{"entry:1", "every-publish", "public-api", "site"}},
-		{"live", func(context.Context) (bool, error) { return false, nil }, []string{"entry:1", "every-publish", "public-api"}},
-		{"unreadable mode", func(context.Context) (bool, error) { return false, errors.New("db down") }, []string{"entry:1", "every-publish", "public-api", "site"}},
+		{"static", func(context.Context, deploy.RowQuerier) (bool, error) { return true, nil }, []string{"entry:1", "every-publish", "public-api", "site"}},
+		{"live", func(context.Context, deploy.RowQuerier) (bool, error) { return false, nil }, []string{"entry:1", "every-publish", "public-api"}},
+		{"unreadable mode", func(context.Context, deploy.RowQuerier) (bool, error) { return false, errors.New("db down") }, []string{"entry:1", "every-publish", "public-api", "site"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

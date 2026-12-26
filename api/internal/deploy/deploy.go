@@ -515,7 +515,7 @@ func (w *Worker) Timeout(*river.Job[StaticDeployArgs]) time.Duration {
 }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) error {
-	mode, buildsStatic := w.readStaticMode(ctx)
+	mode, buildsStatic := w.readStaticMode(ctx, w.pool)
 	if buildsStatic {
 		lock, err := db.LockSession(ctx, w.pool, staticBuildLockKey)
 		if err != nil {
@@ -725,7 +725,10 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 		}
 		// A switch saved since Work read the mode has its change in the pending
 		// work. A run in the old mode would collect it and build nothing.
-		if _, builds := w.readStaticMode(ctx); builds != buildsStatic {
+		// The read uses tx: saves that wait for the lock can hold the rest of the pool.
+		if mode, builds := w.readStaticMode(ctx, tx); mode != nil && mode.err != nil {
+			return fmt.Errorf("read render mode: %w", mode.err)
+		} else if builds != buildsStatic {
 			return errModeChanged
 		}
 		if err := w.checkModelTx(ctx, tx, buildsStatic); err != nil {
@@ -1150,11 +1153,11 @@ func pendingWork(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
 	return count != 0, nil
 }
 
-// readStaticMode reads the render mode once for a run and reports whether the
+// readStaticMode reads the render mode through q and reports whether a
 // run builds the static site: a static publisher is configured and the site is
 // in static mode. The mode is nil when no static publisher reads one. A failed
 // read counts as no build; the static publisher then fails the deploy itself.
-func (w *Worker) readStaticMode(ctx context.Context) (*staticMode, bool) {
+func (w *Worker) readStaticMode(ctx context.Context, q RowQuerier) (*staticMode, bool) {
 	var mode *staticMode
 	builds := false
 	for _, p := range w.publishers {
@@ -1167,7 +1170,7 @@ func (w *Worker) readStaticMode(ctx context.Context) (*staticMode, bool) {
 			continue
 		}
 		if mode == nil {
-			active, err := sp.Active(ctx)
+			active, err := sp.Active(ctx, q)
 			mode = &staticMode{active: active, err: err}
 		}
 		if mode.err == nil && mode.active {

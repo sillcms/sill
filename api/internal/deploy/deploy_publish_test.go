@@ -525,16 +525,37 @@ func TestPendingSinceSurvivesRewritesAndFailedDeploys(t *testing.T) {
 	}
 }
 
+// Saves that wait for the pending work can hold every other connection.
+func TestStartRunNeedsNoSecondConnection(t *testing.T) {
+	cfg := testPool(t).Config()
+	cfg.MinConns, cfg.MaxConns = 0, 1
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	static := &StaticPublisher{Active: func(ctx context.Context, q RowQuerier) (bool, error) {
+		var on bool
+		err := q.QueryRow(ctx, `SELECT false`).Scan(&on)
+		return on, err
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if _, err := NewWorker(pool, Settings{}, static).startRun(ctx, staticJob(time.Now().UnixNano(), "manual"), false); err != nil {
+		t.Errorf("start a run on a pool of one connection: %v", err)
+	}
+}
+
 func TestWorkerRecordsStaticBuilds(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
 	mode := func(static bool) *StaticPublisher {
-		return &StaticPublisher{Pool: pool, OutputDir: t.TempDir(), Active: func(context.Context) (bool, error) { return static, nil }}
+		return &StaticPublisher{Pool: pool, OutputDir: t.TempDir(), Active: func(context.Context, RowQuerier) (bool, error) { return static, nil }}
 	}
-	if _, builds := NewWorker(pool, Settings{}, mode(true)).readStaticMode(ctx); !builds {
+	if _, builds := NewWorker(pool, Settings{}, mode(true)).readStaticMode(ctx, pool); !builds {
 		t.Fatal("readStaticMode = no build for a static publisher in static mode")
 	}
-	if _, builds := NewWorker(pool, Settings{}, PublisherFunc(func(context.Context, PublishEvent) error { return nil })).readStaticMode(ctx); builds {
+	if _, builds := NewWorker(pool, Settings{}, PublisherFunc(func(context.Context, PublishEvent) error { return nil })).readStaticMode(ctx, pool); builds {
 		t.Fatal("readStaticMode = build with no static publisher")
 	}
 	// Server mode: the static publisher builds nothing and the deploy succeeds.
@@ -563,7 +584,7 @@ func TestWorkerRecordsStaticBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reads atomic.Int32
-	flips := &StaticPublisher{Active: func(context.Context) (bool, error) { return reads.Add(1) > 1, nil }}
+	flips := &StaticPublisher{Active: func(context.Context, RowQuerier) (bool, error) { return reads.Add(1) > 1, nil }}
 	err := NewWorker(pool, Settings{}, flips).Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "manual"}})
 	var snooze *river.JobSnoozeError
 	if !errors.As(err, &snooze) {
@@ -576,6 +597,24 @@ func TestWorkerRecordsStaticBuilds(t *testing.T) {
 	}
 	if waiting != 1 || deploys != 0 {
 		t.Errorf("%d changes waiting and %d deploys recorded, want 1 and 0", waiting, deploys)
+	}
+	// The same switch, and the read that would see it fails.
+	reads.Store(0)
+	unreadable := errors.New("the database is out of connections")
+	flips.Active = func(context.Context, RowQuerier) (bool, error) {
+		if reads.Add(1) > 1 {
+			return false, unreadable
+		}
+		return false, nil
+	}
+	if err := NewWorker(pool, Settings{}, flips).Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "manual"}}); !errors.Is(err, unreadable) {
+		t.Errorf("deploy with an unreadable mode = %v, want %v", err, unreadable)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pending_publish_tags WHERE tag = 'mode-flip'`).Scan(&waiting); err != nil {
+		t.Fatal(err)
+	}
+	if waiting != 1 {
+		t.Errorf("%d changes waiting after a failed read, want 1", waiting)
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM pending_publish_tags WHERE tag = 'mode-flip'`); err != nil {
 		t.Fatal(err)
@@ -629,7 +668,7 @@ func TestStaticBuildWaitsForAServerWithThePublishedModel(t *testing.T) {
 	builds := 0
 	building := errors.New("the static build ran")
 	work := func(hash string, static bool) error {
-		mode := &StaticPublisher{Active: func(context.Context) (bool, error) { return static, nil }}
+		mode := &StaticPublisher{Active: func(context.Context, RowQuerier) (bool, error) { return static, nil }}
 		runs := PublisherFunc(func(context.Context, PublishEvent) error { builds++; return building })
 		return NewWorker(pool, Settings{}, runs, mode).WithModel(hash).Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "manual"}})
 	}
