@@ -8,16 +8,16 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "@astrojs/node": "11.1.15",
-    "astro": "^7.4.12",
+    "@astrojs/node": "11.2.1",
+    "astro": "^7.5.2",
     "entities": "8.0.0",
-    "pagefind": "1.5.0"
+    "pagefind": "1.6.0"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
-    "@types/bun": "1.4",
-    "@types/node": "^26.6.11",
-    "axe-core": "4.13.0",
+    "@types/bun": "1.5",
+    "@types/node": "^26.6.12",
+    "axe-core": "4.14.1",
     "openapi-typescript": "7.13.0",
     "typescript": "^6.0.2"
   },
