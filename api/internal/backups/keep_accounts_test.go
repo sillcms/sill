@@ -3,6 +3,7 @@ package backups
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1077,11 +1078,13 @@ func TestCommandForAPointInTimeRecovery(t *testing.T) {
 func TestRestoreKeepsTheRecordsOfWhoDidWhat(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	db := site{t, pool}
+	admin := db.user("administrator")
 	records := func() []string {
 		t.Helper()
 		return db.texts(`SELECT (to_jsonb(a) - 'user_id' - 'impersonator_id')::text FROM audit_log a
 			UNION ALL SELECT (to_jsonb(h) - 'user_id')::text FROM login_history h
-			UNION ALL SELECT (to_jsonb(i) - 'session_id')::text FROM impersonations i ORDER BY 1`)
+			UNION ALL SELECT (to_jsonb(i) - 'session_id' - 'ended_at' - 'end_cause')::text FROM impersonations i
+			UNION ALL SELECT to_jsonb(a)::text FROM sign_in_alerts a WHERE user_id = $1 ORDER BY 1`, admin)
 	}
 	add := func(who uuid.UUID, name string) {
 		t.Helper()
@@ -1091,28 +1094,46 @@ func TestRestoreKeepsTheRecordsOfWhoDidWhat(t *testing.T) {
 				VALUES (gen_random_uuid(), sha256($2::text::bytea), $1, now() + interval '1 day') RETURNING id)
 			INSERT INTO impersonations (id, administrator_id, administrator_name, target_id, target_name, reason, session_id)
 			SELECT gen_random_uuid(), $1, $2, $1, $2, 'help', id FROM s`, who, name)
+		db.exec(`INSERT INTO sign_in_alerts (id, user_id, first_failed_at, last_failed_at) VALUES (gen_random_uuid(), $1, now(), now())`, who)
 	}
-	admin := db.user("administrator")
 	add(admin, "expired since")
 	backupID := backUp(t, s, pool)
 	db.exec(`DELETE FROM audit_log`)
 	db.exec(`DELETE FROM login_history`)
 	db.exec(`DELETE FROM impersonations`)
+	db.exec(`DELETE FROM sign_in_alerts`)
 	later := db.user("editor")
 	add(admin, "by the administrator")
 	add(later, "by somebody the backup does not have")
+	long := db.user("author")
+	add(long, "left open")
+	db.exec(`UPDATE impersonations SET started_at = now() - interval '1 day' WHERE administrator_id = $1`, long)
 	before := records()
-	if len(before) != 6 {
-		t.Fatalf("before the restore: %v, want 6 records", before)
+	if len(before) != 10 {
+		t.Fatalf("before the restore: %v, want 10 records", before)
 	}
 	restoreAs(t, s, pool, admin, backupID)
 	if after := records(); !slices.Equal(after, before) {
 		t.Errorf("records after the restore = %v, want the ones from just before it, %v", after, before)
 	}
-	want := []string{admin.String(), admin.String(), admin.String(), "nobody", "nobody", "nobody"}
-	if got := db.texts(`SELECT coalesce(user_id::text, 'nobody') FROM audit_log
-		UNION ALL SELECT coalesce(impersonator_id::text, 'nobody') FROM audit_log
-		UNION ALL SELECT coalesce(user_id::text, 'nobody') FROM login_history ORDER BY 1`); !slices.Equal(got, want) {
-		t.Errorf("people of the records = %v, want %v", got, want)
+	want := []string{
+		"left open: nobody", "left open: nobody by nobody",
+		"by somebody the backup does not have: nobody", "by somebody the backup does not have: nobody by nobody",
+		fmt.Sprintf("by the administrator: %s", admin), fmt.Sprintf("by the administrator: %s by %s", admin, admin),
+	}
+	slices.Sort(want)
+	got := db.texts(`SELECT format('%s: %s by %s', object_name, coalesce(user_id::text, 'nobody'), coalesce(impersonator_id::text, 'nobody')) FROM audit_log
+		UNION ALL SELECT format('%s: %s', email, coalesce(user_id::text, 'nobody')) FROM login_history`)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("people of the records = %q, want %q", got, want)
+	}
+	if got := db.texts(`SELECT user_id::text FROM sign_in_alerts`); !slices.Equal(got, []string{admin.String()}) {
+		t.Errorf("alerts after the restore are for %v, want one for %s", got, admin)
+	}
+	wantViews := []string{"by somebody the backup does not have: sign_out", "by the administrator: sign_out", "left open: timeout"}
+	if got := db.texts(`SELECT administrator_name || ': ' || end_cause FROM impersonations
+		WHERE session_id IS NULL AND ended_at BETWEEN started_at AND started_at + make_interval(secs => $1) ORDER BY 1`, auth.ImpersonationLimit.Seconds()); !slices.Equal(got, wantViews) {
+		t.Errorf("ended view-as sessions = %q, want %q", got, wantViews)
 	}
 }

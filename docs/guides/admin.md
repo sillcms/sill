@@ -241,4 +241,4 @@ The audit log records every successful write to the admin API and each approval 
 
 Only administrators read the log, over the API: `GET /api/v1/admin/audit-log` lists rows newest first, filtered by person, action, object kind, object and time, and `GET /api/v1/admin/audit-log/export` downloads the newest 10,000 rows a filter matches as CSV. [The API reference](../reference/api.md) describes both. The admin has no screen for it yet.
 
-The daily cleanup deletes rows older than [`AUDIT_LOG_DAYS`](../reference/configuration.md), 365 days by default. A row stays when its user is deleted, without who wrote it. Rows about that person, such as a change of their role, keep their name until the cleanup. [Restoring a backup](backups.md) takes nothing out of the log.
+The daily cleanup deletes rows older than [`AUDIT_LOG_DAYS`](../reference/configuration.md), 365 days by default. A row stays when its user is deleted, without who wrote it. Rows about that person, such as a change of their role, keep their name until the cleanup. [Restoring a backup](backups.md) from the admin takes nothing out of the log; `scripts/restore.sh` puts back the log of the dump.

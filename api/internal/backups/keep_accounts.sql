@@ -4,8 +4,8 @@
 -- webhooks with their delivery log, the email settings, whose sender gets the
 -- mail that could not be delivered, the edited mail texts, the mails that came
 -- back with the marks on their addresses, which daily mails have gone out, who
--- wants them, and the records of who did what: the audit log, the sign-ins and the
--- view-as sessions.
+-- wants them, and the records of who did what: the audit log, the sign-ins with
+-- their alerts and the view-as sessions.
 -- The sill command writes past the fence. With the tables locked by now, a change
 -- it makes from here on waits and then goes into the restored tables.
 -- pg_temp.keep_accounts() puts the copies in the restored tables and compares
@@ -17,7 +17,7 @@ DECLARE
 BEGIN
 	FOREACH name IN ARRAY ARRAY['users', 'roles', 'user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities',
 		'two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings', 'email_texts', 'sent_mails', 'mail_reports', 'marked_addresses', 'draft_digests', 'notification_preferences', 'site_settings',
-		'audit_log', 'login_history', 'impersonations'] LOOP
+		'audit_log', 'login_history', 'sign_in_alerts', 'impersonations'] LOOP
 		EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I', name || '_before', name);
 	END LOOP;
 END $$;
@@ -133,7 +133,7 @@ BEGIN
 	UPDATE users u SET email_managed_by = NULL, password_hash = NULL, password_changed_at = NULL
 		WHERE NOT EXISTS (SELECT FROM pg_temp.users_before b WHERE b.id = u.id);
 	-- With the digests of the backup, a person could get a second mail for a day.
-	FOREACH name IN ARRAY ARRAY['user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities', 'draft_digests'] LOOP
+	FOREACH name IN ARRAY ARRAY['user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities', 'draft_digests', 'sign_in_alerts'] LOOP
 		EXECUTE format('DELETE FROM %I', name);
 		EXECUTE format('INSERT INTO %I SELECT b.* FROM pg_temp.%I b JOIN users u ON u.id = b.user_id', name, name || '_before');
 	END LOOP;
@@ -153,8 +153,13 @@ BEGIN
 			OR b.impersonator_id IS NOT NULL AND NOT EXISTS (SELECT FROM users u WHERE u.id = b.impersonator_id);
 	UPDATE pg_temp.login_history_before b SET user_id = NULL
 		WHERE b.user_id IS NOT NULL AND NOT EXISTS (SELECT FROM users u WHERE u.id = b.user_id);
-	-- The restore signs everyone out.
+	-- The restore signs everyone out, which ends the open view-as sessions. The 30
+	-- minutes are auth.ImpersonationLimit.
 	UPDATE pg_temp.impersonations_before SET session_id = NULL;
+	UPDATE pg_temp.impersonations_before SET
+			ended_at = LEAST(clock_timestamp(), started_at + interval '30 minutes'),
+			end_cause = CASE WHEN started_at + interval '30 minutes' <= clock_timestamp() THEN 'timeout' ELSE 'sign_out' END
+		WHERE ended_at IS NULL;
 	FOREACH name IN ARRAY ARRAY['two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings', 'email_texts', 'sent_mails', 'mail_reports', 'marked_addresses',
 		'audit_log', 'login_history', 'impersonations'] LOOP
 		EXECUTE format('DELETE FROM %I', name);
