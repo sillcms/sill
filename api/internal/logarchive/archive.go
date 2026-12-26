@@ -4,8 +4,11 @@ package logarchive
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -404,7 +407,7 @@ func archiveOneDay[T any](ctx context.Context, s *Store, db txBeginner, spec tab
 			}
 		}()
 
-		written, err := writeRows(ctx, s, tx, spec, day, stop, tmp)
+		written, writtenSum, err := writeRows(ctx, s, tx, spec, day, stop, tmp)
 		if err != nil {
 			return err
 		}
@@ -418,12 +421,15 @@ func archiveOneDay[T any](ctx context.Context, s *Store, db txBeginner, spec tab
 		if written == 0 {
 			return nil
 		}
-		count, err := parquetRowCount[T](tmpName)
+		count, readSum, err := readBack[T](tmpName)
 		if err != nil {
 			return fmt.Errorf("read back %s archive file: %w", spec.name, err)
 		}
 		if count != written {
 			return fmt.Errorf("%s archive file holds %d rows after %d were written", spec.name, count, written)
+		}
+		if !bytes.Equal(readSum, writtenSum) {
+			return fmt.Errorf("%s archive file does not hold the rows that were written", spec.name)
 		}
 		parts, nextPart, err := archiveParts(dir)
 		if err != nil {
@@ -515,30 +521,34 @@ func newWriter[T any](w io.Writer) *parquet.GenericWriter[T] {
 	)
 }
 
-func writeRows[T any](ctx context.Context, s *Store, tx pgx.Tx, spec tableSpec[T], day, stop time.Time, file *os.File) (written int64, err error) {
+func writeRows[T any](ctx context.Context, s *Store, tx pgx.Tx, spec tableSpec[T], day, stop time.Time, file *os.File) (written int64, sum []byte, err error) {
 	writer := newWriter[T](file)
 	defer func() {
 		if closeErr := writer.Close(); err == nil && closeErr != nil {
 			err = fmt.Errorf("write %s archive file: %w", spec.name, closeErr)
 		}
 	}()
+	digest := sha256.New()
 	var cursor rowCursor
 	first := true
 	for {
 		if err := limitStatement(ctx, tx, stop); err != nil {
-			return written, fmt.Errorf("read %s rows for %s: %w", spec.name, day.Format("2006-01-02"), err)
+			return written, nil, fmt.Errorf("read %s rows for %s: %w", spec.name, day.Format("2006-01-02"), err)
 		}
 		rows, err := spec.scanBatch(ctx, tx, day, cursor, batchSize)
 		if err != nil {
-			return written, fmt.Errorf("read %s rows for %s: %w", spec.name, day.Format("2006-01-02"), err)
+			return written, nil, fmt.Errorf("read %s rows for %s: %w", spec.name, day.Format("2006-01-02"), err)
 		}
 		if len(rows) > 0 {
 			n, err := writer.Write(rows)
 			if err != nil {
-				return written, fmt.Errorf("write %s archive file: %w", spec.name, err)
+				return written, nil, fmt.Errorf("write %s archive file: %w", spec.name, err)
 			}
 			if n != len(rows) {
-				return written, fmt.Errorf("write %s archive file: wrote %d of %d rows", spec.name, n, len(rows))
+				return written, nil, fmt.Errorf("write %s archive file: wrote %d of %d rows", spec.name, n, len(rows))
+			}
+			if err := addRows(digest, rows); err != nil {
+				return written, nil, err
 			}
 			written += int64(n)
 			cursor = spec.key(rows[len(rows)-1])
@@ -548,15 +558,27 @@ func writeRows[T any](ctx context.Context, s *Store, tx pgx.Tx, spec tableSpec[T
 		}
 		first = false
 		if len(rows) < batchSize {
-			return written, nil
+			return written, digest.Sum(nil), nil
 		}
 	}
 }
 
-func parquetRowCount[T any](path string) (count int64, err error) {
+// addRows adds the values of rows to a digest, which tells whether the rows read
+// back from a file are the ones written to it.
+func addRows[T any](digest hash.Hash, rows []T) error {
+	encoder := json.NewEncoder(digest)
+	for _, row := range rows {
+		if err := encoder.Encode(row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func readBack[T any](path string) (count int64, sum []byte, err error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer func() { _ = file.Close() }()
 	reader := parquet.NewGenericReader[T](file)
@@ -565,18 +587,23 @@ func parquetRowCount[T any](path string) (count int64, err error) {
 			err = closeErr
 		}
 	}()
+	digest := sha256.New()
 	rows := make([]T, batchSize)
 	for {
+		clear(rows)
 		n, readErr := reader.Read(rows)
 		count += int64(n)
+		if err := addRows(digest, rows[:n]); err != nil {
+			return 0, nil, err
+		}
 		if errors.Is(readErr, io.EOF) {
-			return count, nil
+			return count, digest.Sum(nil), nil
 		}
 		if readErr != nil {
-			return 0, readErr
+			return 0, nil, readErr
 		}
 		if n == 0 {
-			return 0, errors.New("parquet reader made no progress")
+			return 0, nil, errors.New("parquet reader made no progress")
 		}
 	}
 }

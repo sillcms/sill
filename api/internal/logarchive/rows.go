@@ -38,16 +38,18 @@ type loginRow struct {
 	CreatedAt time.Time `parquet:"created_at,timestamp(microsecond:utc)"`
 }
 
+// Day counts from 1970-01-01, as Parquet dates do. The library writes a wrong
+// date for a time.Time.
 type hitRow struct {
-	RedirectID string    `parquet:"redirect_id"`
-	Day        time.Time `parquet:"day,date"`
-	Hits       int64     `parquet:"hits"`
+	RedirectID string `parquet:"redirect_id"`
+	Day        int32  `parquet:"day,date"`
+	Hits       int64  `parquet:"hits"`
 }
 
 type notFoundRow struct {
-	Path string    `parquet:"path"`
-	Day  time.Time `parquet:"day,date"`
-	Hits int64     `parquet:"hits"`
+	Path string `parquet:"path"`
+	Day  int32  `parquet:"day,date"`
+	Hits int64  `parquet:"hits"`
 }
 
 func uuidText(id uuid.UUID) string { return id.String() }
@@ -73,6 +75,7 @@ func scanAuditRows(rows pgx.Rows) ([]auditRow, error) {
 		out.ImpersonatorID = uuidPtrText(impersonatorID)
 		out.TokenID = uuidPtrText(tokenID)
 		out.DraftID = uuidPtrText(draftID)
+		out.CreatedAt, out.UpdatedAt = out.CreatedAt.UTC(), out.UpdatedAt.UTC()
 		return out, err
 	})
 }
@@ -85,6 +88,7 @@ func scanLoginRows(rows pgx.Rows) ([]loginRow, error) {
 		err := row.Scan(&id, &userID, &out.Email, &out.Success, &out.Method, &out.CreatedAt)
 		out.ID = uuidText(id)
 		out.UserID = uuidPtrText(userID)
+		out.CreatedAt = out.CreatedAt.UTC()
 		return out, err
 	})
 }
@@ -159,11 +163,11 @@ var redirectHitsSpec = tableSpec[hitRow]{
 	nextDay:  `SELECT day FROM redirect_hit_days WHERE day >= $1 ORDER BY day ASC LIMIT 1`,
 	key:      func(r hitRow) rowCursor { return rowCursor{key: r.RedirectID, valid: true} },
 	scanBatch: func(ctx context.Context, tx pgx.Tx, day time.Time, after rowCursor, limit int) ([]hitRow, error) {
-		query := `SELECT redirect_id, day, hits FROM redirect_hit_days
+		query := `SELECT redirect_id, day - DATE '1970-01-01', hits FROM redirect_hit_days
 			WHERE day = $1::date ORDER BY redirect_id ASC LIMIT $2`
 		args := []any{day, limit}
 		if after.valid {
-			query = `SELECT redirect_id, day, hits FROM redirect_hit_days
+			query = `SELECT redirect_id, day - DATE '1970-01-01', hits FROM redirect_hit_days
 				WHERE day = $1::date AND redirect_id > $2::uuid ORDER BY redirect_id ASC LIMIT $3`
 			args = []any{day, after.key, limit}
 		}
@@ -191,11 +195,11 @@ var notFoundSpec = tableSpec[notFoundRow]{
 	nextDay:  `SELECT day FROM not_found_events WHERE day >= $1 ORDER BY day ASC LIMIT 1`,
 	key:      func(r notFoundRow) rowCursor { return rowCursor{key: r.Path, valid: true} },
 	scanBatch: func(ctx context.Context, tx pgx.Tx, day time.Time, after rowCursor, limit int) ([]notFoundRow, error) {
-		query := `SELECT path, day, hits FROM not_found_events
+		query := `SELECT path, day - DATE '1970-01-01', hits FROM not_found_events
 			WHERE day = $1::date ORDER BY path ASC LIMIT $2`
 		args := []any{day, limit}
 		if after.valid {
-			query = `SELECT path, day, hits FROM not_found_events
+			query = `SELECT path, day - DATE '1970-01-01', hits FROM not_found_events
 				WHERE day = $1::date AND path > $2 ORDER BY path ASC LIMIT $3`
 			args = []any{day, after.key, limit}
 		}

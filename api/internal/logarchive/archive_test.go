@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/parquet-go/parquet-go"
 	"github.com/parquet-go/parquet-go/format"
@@ -136,11 +137,11 @@ func TestRunArchivesExpiredRowsAndKeepsRecentRows(t *testing.T) {
 		}
 	}
 	auditRows := readRows[auditRow](t, archivePath(store, "audit_log", day))
-	if len(auditRows) != 1 || auditRows[0].ID != auditID.String() || auditRows[0].Action != "entries.save" || auditRows[0].Changes != 2 {
+	if len(auditRows) != 1 || auditRows[0].ID != auditID.String() || auditRows[0].Action != "entries.save" || auditRows[0].Changes != 2 || !auditRows[0].CreatedAt.Equal(day.Add(13*time.Hour)) {
 		t.Fatalf("audit archive rows = %+v", auditRows)
 	}
 	logins := readRows[loginRow](t, archivePath(store, "login_history", day))
-	if len(logins) != 1 || logins[0].ID != loginID.String() || logins[0].Email != "person@example.test" || logins[0].Method != "password" || logins[0].Success != 1 {
+	if len(logins) != 1 || logins[0].ID != loginID.String() || logins[0].Email != "person@example.test" || logins[0].Method != "password" || logins[0].Success != 1 || !logins[0].CreatedAt.Equal(day.Add(13*time.Hour)) {
 		t.Fatalf("login archive rows = %+v", logins)
 	}
 	fields := schemaFields(t, archivePath(store, "login_history", day))
@@ -151,12 +152,13 @@ func TestRunArchivesExpiredRowsAndKeepsRecentRows(t *testing.T) {
 			}
 		}
 	}
+	// 2026-01-29 is day 20482 after 1970-01-01.
 	hits := readRows[hitRow](t, archivePath(store, "redirect_hit_days", day))
-	if len(hits) != 1 || hits[0].RedirectID != redirectID.String() || hits[0].Hits != 7 {
+	if len(hits) != 1 || hits[0].RedirectID != redirectID.String() || hits[0].Hits != 7 || hits[0].Day != 20482 {
 		t.Fatalf("redirect hit archive rows = %+v", hits)
 	}
 	events := readRows[notFoundRow](t, archivePath(store, "not_found_events", day))
-	if len(events) != 1 || events[0].Path != path || events[0].Hits != 3 {
+	if len(events) != 1 || events[0].Path != path || events[0].Hits != 3 || events[0].Day != 20482 {
 		t.Fatalf("not-found archive rows = %+v", events)
 	}
 
@@ -882,12 +884,12 @@ func TestTheSameRowsGiveTheSameBytes(t *testing.T) {
 			return loginRow{ID: "other", UserID: &id, Success: 1}
 		})
 		sameBytes(t, n, func(i int) hitRow {
-			return hitRow{RedirectID: strconv.Itoa(i), Day: at, Hits: int64(i)}
+			return hitRow{RedirectID: strconv.Itoa(i), Day: int32(i), Hits: int64(i)}
 		}, func(i int) hitRow {
 			return hitRow{RedirectID: "other", Hits: -1}
 		})
 		sameBytes(t, n, func(i int) notFoundRow {
-			return notFoundRow{Path: "/" + strconv.Itoa(i), Day: at, Hits: int64(i)}
+			return notFoundRow{Path: "/" + strconv.Itoa(i), Day: int32(i), Hits: int64(i)}
 		}, func(i int) notFoundRow {
 			return notFoundRow{Path: "other", Hits: -1}
 		})
@@ -1057,6 +1059,33 @@ func TestRunWithOnePooledConnectionArchives(t *testing.T) {
 	}
 	if got := countRows(t, ctx, pool, "audit_log"); got != 0 {
 		t.Fatalf("audit rows = %d, want 0", got)
+	}
+}
+
+func TestRowsStayWhenTheFileHoldsOtherValues(t *testing.T) {
+	// The column holds microseconds, so a nanosecond does not come back.
+	type wrongRow struct {
+		At time.Time `parquet:"at,timestamp(microsecond:utc)"`
+	}
+	ctx := context.Background()
+	store, pool, now := testStore(t, 0)
+	deleted := false
+	err := archiveOneDay(ctx, store, pool, tableSpec[wrongRow]{
+		name: "redirect_hit_days",
+		key:  func(wrongRow) rowCursor { return rowCursor{} },
+		scanBatch: func(context.Context, pgx.Tx, time.Time, rowCursor, int) ([]wrongRow, error) {
+			return []wrongRow{{At: oldDay(now).Add(time.Nanosecond)}}, nil
+		},
+		deleteDay: func(context.Context, pgx.Tx, time.Time) (int64, error) {
+			deleted = true
+			return 1, nil
+		},
+	}, oldDay(now), time.Time{})
+	if err == nil || !strings.Contains(err.Error(), "does not hold the rows") {
+		t.Errorf("err = %v, want the file refused", err)
+	}
+	if deleted {
+		t.Error("rows were deleted although the file holds other values")
 	}
 }
 
