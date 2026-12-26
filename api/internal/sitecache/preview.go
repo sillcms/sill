@@ -187,8 +187,8 @@ func previewLocalLocation(c fiber.Ctx, u *url.URL, target string) string {
 	if u.RawQuery != "" {
 		location += "?" + u.RawQuery
 	}
-	if fragment := u.EscapedFragment(); fragment != "" {
-		location += "#" + fragment
+	if strings.Contains(target, "#") {
+		location += "#" + u.EscapedFragment()
 	}
 	return location
 }

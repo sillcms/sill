@@ -125,6 +125,18 @@ func TestThemePreviewRedirectKeepsTargetQueryAndFragment(t *testing.T) {
 	}
 }
 
+// A browser keeps the fragment of the address it asked for unless the answer names
+// one, so an empty fragment in a target has a meaning.
+func TestThemePreviewRedirectKeepsAnEmptyFragment(t *testing.T) {
+	rule := previewRule("/old/", "/new/#", http.StatusFound)
+	app, _, _ := newThemePreviewDoor(t, themePreviewOrigin("ok", http.StatusOK, nil), rule)
+
+	status, header, _ := request(t, app, http.MethodGet, "/preview/lp_test/site/old/", nil)
+	if want := "/preview/lp_test/site/new/#"; status != http.StatusFound || header.Get("Location") != want {
+		t.Fatalf("preview redirect = %d location %q, want 302 to %q", status, header.Get("Location"), want)
+	}
+}
+
 func TestThemePreviewOnlyWhenMissingRedirect(t *testing.T) {
 	rule := previewRule("/old/", "/new/", http.StatusTemporaryRedirect)
 	rule.OnlyWhenMissing = true

@@ -130,8 +130,8 @@ type NotifyListener struct {
 	Redirects RedirectReloader
 	// Settings is reloaded on every purge notification, before the pages.
 	Settings RedirectReloader
-	// OnSettingsChange runs when a settings-change broadcast or a reconnect
-	// says settings may have changed, before Settings is reloaded.
+	// OnSettingsChange runs when a settings-change broadcast arrives and after
+	// every connect, the first included, before Settings is reloaded.
 	OnSettingsChange func()
 	// PurgeGate is the front door's in-memory barrier for a shared store with
 	// durable generations. It is nil on the memory driver path.
@@ -189,10 +189,13 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 		l.PurgeGate.block()
 	}
 	// Notifications sent while the connection was down are lost, so settings
-	// reload after every reconnect. The first connect needs none: the cache
-	// was loaded at startup.
+	// reload after every reconnect. The first connect reloads none: the cache
+	// was loaded at startup. What OnSettingsChange clears may have been filled
+	// between startup and this connect, so that runs every time.
 	if l.listened {
 		l.settingsChanged(ctx)
+	} else if l.OnSettingsChange != nil {
+		l.OnSettingsChange()
 	}
 	l.listened = true
 	if durable {

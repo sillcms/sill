@@ -83,32 +83,35 @@ func TestSectionStylesAreForgottenOnThemeSave(t *testing.T) {
 	channel := sitecache.NotifyChannel
 	listenerCtx, stopListener := context.WithCancel(t.Context())
 	defer stopListener()
+	listening := make(chan struct{}, 1)
 	listener := &sitecache.NotifyListener{
 		Pool: pool, Store: sitecache.NewMemoryStore(1 << 20), Channel: channel,
-		OnSettingsChange: stylesCache.Forget,
+		OnSettingsChange: func() {
+			stylesCache.Forget()
+			select {
+			case listening <- struct{}{}:
+			default:
+			}
+		},
 	}
 	go func() { _ = listener.Run(listenerCtx) }()
-	listenQuery := `LISTEN "` + channel + `"`
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var n int
-		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE query = $1`, listenQuery).Scan(&n); err != nil {
-			t.Fatalf("find section styles listener: %v", err)
-		}
-		if n == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("section styles listener did not start listening")
-		}
-		time.Sleep(20 * time.Millisecond)
+	// A save from before the listener's first connect sent it nothing, so the
+	// answer kept until then is forgotten once.
+	select {
+	case <-listening:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first connect of the listener did not forget the section styles")
+	}
+	status, theme = readTheme()
+	if status != http.StatusOK || theme != "before" || hits.Load() != 2 {
+		t.Fatalf("section styles after the first connect = %d theme %q after %d renderer reads, want the before theme from a second read", status, theme, hits.Load())
 	}
 	if status, raw := request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, `{"theme":{"key":"business","options":{}}}`); status != http.StatusOK {
 		t.Fatalf("save theme: %d %s, want 200", status, raw)
 	}
 	useAfter.Store(true)
 
-	deadline = time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for {
 		status, theme = readTheme()
 		if status == http.StatusOK && theme == "after" {
@@ -119,8 +122,8 @@ func TestSectionStylesAreForgottenOnThemeSave(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if got := hits.Load(); got != 2 {
-		t.Fatalf("renderer reads = %d, want one before and one after the save", got)
+	if got := hits.Load(); got != 3 {
+		t.Fatalf("renderer reads = %d, want two before and one after the save", got)
 	}
 }
 
