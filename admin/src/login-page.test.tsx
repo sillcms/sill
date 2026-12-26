@@ -151,6 +151,17 @@ async function enterCode(code: string) {
 
 const refused = (detail: string) => () => Response.json({ detail }, { status: 401 });
 
+test('a code that no longer counts can lead to the passkey set-up', async () => {
+  const sent = fakeSignIn(challengeFor({}), [
+    () => Response.json({ data: { two_factor_required: true, setup_required: true, method: 'passkey', can_trust_browser: false } }, { status: 202 }),
+  ]);
+  await openLogin();
+  await enterPassword();
+  await enterCode('123456');
+  expect(text()).toContain('Your role needs a second step to sign in: a passkey');
+  expect(sent).toEqual([['/session/two-factor', { code: '123456', trust_browser: false }]]);
+});
+
 test('trusting the browser is off until chosen and goes with the code or the recovery code', async () => {
   const wrong = refused('invalid two-step verification code');
   const sent = fakeSignIn(challengeFor({}), [wrong, wrong, wrong]);

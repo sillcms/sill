@@ -15560,6 +15560,14 @@
               }
             }
           },
+          "202": {
+            "description": "Code accepted, but the authenticator app no longer counts and the time to replace it is over; Set-Cookie carries a pending cms_session for the passkey set-up",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorChallenge"}}}
+              }
+            }
+          },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},

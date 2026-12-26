@@ -17130,6 +17130,17 @@ export interface operations {
                     };
                 };
             };
+            /** @description Code accepted, but the authenticator app no longer counts and the time to replace it is over; Set-Cookie carries a pending cms_session for the passkey set-up */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TwoFactorChallenge"];
+                    };
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

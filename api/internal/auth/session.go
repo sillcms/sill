@@ -359,6 +359,8 @@ func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, userID uuid.UU
 		return secondStep{state: "verified"}, nil
 	case has && (appOn || due):
 		return secondStep{state: "pending_verification", needs: SecondFactorVerification, method: verify, canTrust: canTrust}, nil
+	case appOn && !app && !has && by != nil:
+		return secondStep{state: "pending_verification", needs: SecondFactorVerification, method: SecondStepApp}, nil
 	case due:
 		return secondStep{state: "pending_enrollment", needs: SecondFactorEnrollment, method: setUp}, nil
 	}
@@ -384,10 +386,13 @@ const (
 
 // usedSecondStep matches a session s whose sign-in used a second step that counts
 // under two_factor_policy tp. A recovery code used after the authenticator app
-// stopped counting went with a passkey. Nothing records which method a browser was
-// trusted with, so a method that stops counting takes every earlier session of one.
+// stopped counting went with a passkey; a transitional app code is the only totp
+// one while the app does not count, so it counts again when the app does. Nothing
+// records which method a browser was trusted with, so a method that stops counting
+// takes every earlier session of one.
 const usedSecondStep = `(CASE WHEN s.method = 'passkey' THEN tp.passkey_off_since IS NULL
-		WHEN s.method IN ('totp', 'recovery_code') THEN COALESCE(s.created_at >= tp.app_off_since, true)
+		WHEN s.method = 'totp' THEN tp.app_off_since IS NULL
+		WHEN s.method = 'recovery_code' THEN COALESCE(s.created_at >= tp.app_off_since, true)
 		WHEN s.method = 'trusted_browser' THEN COALESCE(s.created_at >= GREATEST(tp.app_off_since, tp.passkey_off_since), true)
 		ELSE false END)`
 
@@ -430,7 +435,8 @@ func expiredSessionWhere(rp string) string {
 func secondStepEnd(rp string) string {
 	return `(SELECT ` + twoFactorDeadline(rp) + ` FROM ` + oneTwoFactorPolicy + ` CROSS JOIN users u
 			WHERE tp.id AND u.id = s.user_id AND s.second_factor_state = 'verified'
-				AND (s.method IN ('password', 'oidc') OR s.method = 'passkey' AND s.created_at >= tp.passkey_off_since)
+				AND (s.method IN ('password', 'oidc') OR s.method = 'passkey' AND s.created_at >= tp.passkey_off_since
+					OR s.method = 'totp' AND tp.app_off_since IS NOT NULL)
 				AND s.created_at >= (tp.required_since ->> u.role)::timestamptz)`
 }
 

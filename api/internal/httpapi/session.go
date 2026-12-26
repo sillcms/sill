@@ -135,6 +135,9 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
 			auth.SetTrustedBrowserCookie(c, result, secureSessionCookie(c, d))
 			auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
+			if result.SecondFactor != "" {
+				return sendSecondStep(c, result)
+			}
 			return sendData(c, fiber.StatusOK, result.User)
 		})
 	}

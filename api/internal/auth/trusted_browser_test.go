@@ -367,7 +367,7 @@ func TestTwoSignInsKeepTheLimitOfTrustedBrowsers(t *testing.T) {
 	s.exec(`INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at)
 		SELECT gen_random_uuid(), $1, sha256(n::text::bytea), now() + interval '30 days' FROM generate_series(1, 49) n`, u.ID)
 	trust := func(tx pgx.Tx) error {
-		if err := s.store.lockSecondStep(t.Context(), tx, u.ID, false); err != nil {
+		if _, err := s.store.lockSecondStep(t.Context(), tx, u.ID, false); err != nil {
 			return err
 		}
 		return trustBrowser(t.Context(), tx, u.ID, LoginMetadata{}, &LoginResult{})

@@ -307,9 +307,9 @@ function TwoStep({
         onSubmit={handleSubmit(
           (values) =>
             verify.mutate(values, {
-              onSuccess: (user) => {
+              onSuccess: (result) => {
                 verify.reset();
-                onResult({ user });
+                onResult(result);
               },
               onError,
             }),
