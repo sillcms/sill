@@ -57,8 +57,8 @@ func TestOIDCConnectAsksForTheProviderAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := signInURL.Query().Get("prompt"); got != "" {
-		t.Errorf("sign-in prompt = %q, want none", got)
+	if query := signInURL.Query(); query.Has("prompt") {
+		t.Errorf("sign-in prompt = %q, want none", query.Get("prompt"))
 	}
 	admin, err := store.CreateUser(t.Context(), "sso-admin@example.test", "SSO Admin", RoleAdministrator)
 	if err != nil {
@@ -72,8 +72,8 @@ func TestOIDCConnectAsksForTheProviderAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := inviteURL.Query().Get("prompt"); got != "" {
-		t.Errorf("invite prompt = %q, want none", got)
+	if query := inviteURL.Query(); query.Has("prompt") {
+		t.Errorf("invite prompt = %q, want none", query.Get("prompt"))
 	}
 }
 
@@ -81,16 +81,16 @@ func TestOIDCConnectLeavesSelectAccountOutWhenTheProviderListsOtherValues(t *tes
 	p := oidctest.New(t)
 	store, pool := oidcTestStore(t, p, OIDCPolicy{})
 	u, sessionID := oidcConnectUser(t, pool, store, "owner@example.test")
-	prompt := func(store *Store) string {
+	authQuery := func(store *Store) url.Values {
 		t.Helper()
 		_, start := startOIDCConnect(t, store, u.ID, sessionID)
 		authURL, err := url.Parse(start.URL)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return authURL.Query().Get("prompt")
+		return authURL.Query()
 	}
-	if got := prompt(store); got != "select_account" {
+	if got := authQuery(store).Get("prompt"); got != "select_account" {
 		t.Fatalf("connect without prompt_values_supported has prompt = %q, want select_account", got)
 	}
 
@@ -99,8 +99,8 @@ func TestOIDCConnectLeavesSelectAccountOutWhenTheProviderListsOtherValues(t *tes
 	if err := listed.ConfigureOIDC(store.oidc.cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got := prompt(listed); got != "" {
-		t.Errorf("connect prompt = %q, want none", got)
+	if query := authQuery(listed); query.Has("prompt") {
+		t.Errorf("connect prompt = %q, want none", query.Get("prompt"))
 	}
 }
 
@@ -128,8 +128,8 @@ func TestOIDCConnectLeavesSelectAccountOutWithTheSettingOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := authURL.Query().Get("prompt"); got != "" {
-		t.Errorf("connect prompt = %q, want none", got)
+	if query := authURL.Query(); query.Has("prompt") {
+		t.Errorf("connect prompt = %q, want none", query.Get("prompt"))
 	}
 }
 
