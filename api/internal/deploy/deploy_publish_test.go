@@ -529,7 +529,7 @@ func TestWorkerRecordsStaticBuilds(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
 	mode := func(static bool) *StaticPublisher {
-		return &StaticPublisher{Active: func(context.Context) (bool, error) { return static, nil }}
+		return &StaticPublisher{Pool: pool, OutputDir: t.TempDir(), Active: func(context.Context) (bool, error) { return static, nil }}
 	}
 	if _, builds := NewWorker(pool, Settings{}, mode(true)).readStaticMode(ctx); !builds {
 		t.Fatal("readStaticMode = no build for a static publisher in static mode")

@@ -32,8 +32,8 @@ type StaticPublisher struct {
 	Timeout   time.Duration
 	APIURL    string
 	// Active reports whether the site is in static mode; when it is set and
-	// reports false, a publish builds nothing, so live mode never waits for a
-	// build, and takes the last build out of service.
+	// reports false, a publish builds nothing and takes the last build out of
+	// service.
 	Active func(context.Context) (bool, error)
 }
 
@@ -64,8 +64,6 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 			return fmt.Errorf("static build: read render mode: %w", err)
 		}
 		if !active {
-			// A newer build can be in service if the site went back to static since
-			// the run read the mode.
 			return p.retireIfLive(ctx, outputDir)
 		}
 	}
@@ -162,7 +160,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		}
 		if !active {
 			_ = os.RemoveAll(buildDir)
-			return p.retireIfLive(ctx, outputDir)
+			return retireStaticBuild(outputDir)
 		}
 	}
 
@@ -185,21 +183,21 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	if err := pruneImageCache(filepath.Join(imageCache, "assets"), filepath.Join(buildDir, "_astro")); err != nil {
 		slog.Warn("prune static image cache", "err", err)
 	}
-	// The publish of a switch to live can have run just before current was
-	// replaced, so nothing else would take this build out of service.
-	return p.retireIfLive(ctx, outputDir)
+	return nil
 }
 
-// retireIfLive takes the last build out of service when the site is live. The
-// build holds pages that may be changed or unpublished while the site is live,
-// and a switch back to static would serve them until the next build is done.
-// The site can go back to static, with a new build in service, at any moment
-// before current is gone. So the mode is read again after that, and a static
-// site gets its build back.
+// retireIfLive waits for a build that is running, which can have read the mode
+// before the switch to live, and retires the last build. The site can be static
+// again by then, with a build that has to stay.
 func (p *StaticPublisher) retireIfLive(ctx context.Context, outputDir string) error {
-	if p.Active == nil {
-		return nil
+	if p.Pool == nil {
+		return errors.New("static build: database pool is not configured")
 	}
+	lock, err := db.LockSession(ctx, p.Pool, staticBuildLockKey)
+	if err != nil {
+		return fmt.Errorf("static build lock: %w", err)
+	}
+	defer db.CloseSession(lock)
 	active, err := p.Active(ctx)
 	if err != nil {
 		return fmt.Errorf("static build: read render mode: %w", err)
@@ -207,28 +205,15 @@ func (p *StaticPublisher) retireIfLive(ctx context.Context, outputDir string) er
 	if active {
 		return nil
 	}
-	current := filepath.Join(outputDir, "current")
-	retired := filepath.Join(outputDir, ".retired-"+uuid.NewString()[:8])
-	if err := os.Rename(current, retired); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
+	return retireStaticBuild(outputDir)
+}
+
+// retireStaticBuild takes the last build out of service. It holds pages that
+// may be changed or unpublished while the site is live, and a switch back to
+// static would serve them until the next build is done.
+func retireStaticBuild(outputDir string) error {
+	if err := os.Remove(filepath.Join(outputDir, "current")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("retire static build: %w", err)
-	}
-	defer func() { _ = os.Remove(retired) }()
-	active, modeErr := p.Active(ctx)
-	if modeErr == nil && !active {
-		return nil
-	}
-	target, err := os.Readlink(retired)
-	if err == nil {
-		err = os.Symlink(target, current)
-	}
-	// A build that finished meanwhile has its own link there.
-	if err != nil && !errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("restore static build: %w", err)
-	}
-	if modeErr != nil {
-		return fmt.Errorf("static build: read render mode: %w", modeErr)
 	}
 	return nil
 }

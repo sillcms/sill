@@ -181,71 +181,57 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 	}
 	before := currentStaticBuild(t, outputDir)
 
-	// The site is static again from the second read on, or from the third.
-	for _, from := range []int{2, 3} {
-		reads := 0
-		publisher.Active = func(context.Context) (bool, error) { reads++; return reads >= from, nil }
-		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
-			t.Fatal(err)
-		}
-		if after := currentStaticBuild(t, outputDir); after != before {
-			t.Errorf("static from read %d: current = %q, want %q", from, after, before)
-		}
+	reads := 0
+	publisher.Active = func(context.Context) (bool, error) { reads++; return reads > 1, nil }
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatal(err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(outputDir, ".retired-*")); len(left) != 0 {
-		t.Errorf("left behind: %v", left)
+	if after := currentStaticBuild(t, outputDir); after != before {
+		t.Errorf("current = %q, want %q", after, before)
 	}
 }
 
-// A build and a switch to live can overlap in any order. Whichever of the build
-// and the live publish comes last has to take the build out of service.
-func TestStaticPublisherLeavesNoBuildWhenTheSwitchToLiveMeetsABuild(t *testing.T) {
+// A build can put its result in service after a switch to live, when it read the
+// mode just before the switch.
+func TestStaticPublisherRetiresTheBuildThatWasFinishingDuringTheSwitchToLive(t *testing.T) {
 	pool := testdb.Open(t)
-	webDir := t.TempDir()
-	script := writeStaticBuildScript(t, webDir, `
-mkdir -p "$ASTRO_OUT_DIR"
-printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
-`)
-	gone := func(outputDir string) {
-		t.Helper()
-		if target, err := os.Readlink(filepath.Join(outputDir, "current")); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("current = %q, %v, want none", target, err)
+	outputDir := t.TempDir()
+	building, err := db.LockSession(t.Context(), pool, deploy.StaticBuildLockKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if building != nil {
+			db.CloseSession(building)
+		}
+	}()
+	publisher := staticTestPublisher(pool, outputDir, t.TempDir(), "")
+	publisher.Active = func(context.Context) (bool, error) { return false, nil }
+	published := make(chan error, 1)
+	go func() { published <- publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}) }()
+	for waiting := false; !waiting; {
+		select {
+		case err := <-published:
+			t.Fatalf("the publish did not wait for the build: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
 		}
 	}
-
-	t.Run("switched as the build goes into service", func(t *testing.T) {
-		outputDir := t.TempDir()
-		publisher := staticTestPublisher(pool, outputDir, webDir, script)
-		live := false
-		publisher.Active = func(context.Context) (bool, error) {
-			if _, err := os.Lstat(filepath.Join(outputDir, "current")); err == nil {
-				live = true
-			}
-			return !live, nil
-		}
-		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
-			t.Fatal(err)
-		}
-		gone(outputDir)
-	})
-
-	t.Run("published live while another server builds", func(t *testing.T) {
-		outputDir := t.TempDir()
-		publisher := staticTestPublisher(pool, outputDir, webDir, script)
-		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
-			t.Fatal(err)
-		}
-		lock, err := db.LockSession(t.Context(), pool, deploy.StaticBuildLockKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer db.CloseSession(lock)
-		publisher.Active = func(context.Context) (bool, error) { return false, nil }
-		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
-			t.Fatal(err)
-		}
-		gone(outputDir)
-	})
+	current := filepath.Join(outputDir, "current")
+	if err := os.Symlink(t.TempDir(), current); err != nil {
+		t.Fatal(err)
+	}
+	db.CloseSession(building)
+	building = nil
+	if err := <-published; err != nil {
+		t.Fatal(err)
+	}
+	if target, err := os.Readlink(current); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("current = %q, %v, want none", target, err)
+	}
 }
 
 func TestStaticPublisherFailureKeepsCurrentAndRemovesPartialBuild(t *testing.T) {
