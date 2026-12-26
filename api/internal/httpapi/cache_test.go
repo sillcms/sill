@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -113,6 +114,25 @@ func TestCacheClearAPI(t *testing.T) {
 	cleared := decodeData[settings.CacheStatus](t, raw)
 	if cleared.LastClearedAt == nil || cleared.LastClearedBy == nil || cleared.LastClearedBy.ID != adminID || cleared.LastClearedBy.Name != "Alice Admin" {
 		t.Fatalf("cleared status = %+v, want timestamp and Alice Admin", cleared)
+	}
+
+	// The name and the address of a person show as in the deploy history and the users list.
+	for _, reader := range []struct {
+		scopes []string
+		want   *settings.CacheClearActor
+	}{
+		{[]string{"settings:manage"}, nil},
+		{[]string{"settings:manage", "entries:read"}, &settings.CacheClearActor{ID: adminID, Name: "Alice Admin"}},
+		{[]string{"settings:manage", "users:manage"}, cleared.LastClearedBy},
+	} {
+		tok, _, err := authStore.IssueToken(ctx, adminID, auth.Credential{}, auth.NewToken{Name: "reader", Scopes: reader.scopes})
+		if err != nil {
+			t.Fatalf("issue token: %v", err)
+		}
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/cache", tok, nil)
+		if got := decodeData[settings.CacheStatus](t, raw).LastClearedBy; status != fiber.StatusOK || !reflect.DeepEqual(got, reader.want) {
+			t.Fatalf("GET /cache with %v = %d by %+v, want %+v", reader.scopes, status, got, reader.want)
+		}
 	}
 
 	// Verify the debounced River job and durable "site" tag were written in PostgreSQL.
