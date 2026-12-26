@@ -162,6 +162,7 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
             onValueChange={(values) => setFilter({ user: values.at(-1) })}
             onSearch={setPersonQuery}
             closeOnPick
+            showMetaInChips
             placeholder="Person"
             emptyText={people.isError ? 'Could not load people.' : 'No matching people.'}
           />
