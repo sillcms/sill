@@ -59,9 +59,6 @@ The preview in Settings → Theme draws the site's own published pages with the 
 not. Its links and its search lead to other pages in the same preview; links to other sites lead there. Visitors keep
 seeing the saved theme.
 
-The preview doesn't follow the redirects you made. A link to an old address shows there what the site has at that
-address, usually its "not found" page.
-
 It works like the editor's [live preview](admin.md#live-preview). Its address is a link with a random token that opens only while
 the session that made it is signed in, for up to 30 minutes. Anyone who has the link can open it until then. Each
 choice you try gets an address of its own, so an open preview keeps the theme and options it was made with, also when
