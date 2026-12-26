@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/config"
 )
 
 // resetLink prints a one-time password reset link, the way to give a person
@@ -74,6 +75,15 @@ func resetTwoFactor(args []string, stdout, stderr io.Writer) error {
 	defer pool.Close()
 
 	users := auth.NewStore(pool)
+	passkeys, rpID, origins, err := config.LoadPasskeyConfig()
+	if err != nil {
+		return err
+	}
+	if passkeys {
+		if err := users.ConfigurePasskeys(rpID, origins); err != nil {
+			return err
+		}
+	}
 	u, err := users.UserByEmail(ctx, flags.Arg(0))
 	if err != nil {
 		return fmt.Errorf("find user: %w", err)

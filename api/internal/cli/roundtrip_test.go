@@ -328,6 +328,41 @@ func TestUserSetRoleAndUsersList(t *testing.T) {
 	}
 }
 
+func TestUserResetTwoFactorKeepsTheDaysOfAStoppedPasskey(t *testing.T) {
+	pool := testdb.Open(t)
+	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
+	t.Setenv("PASSKEYS_ENABLED", "true")
+	t.Setenv("WEBAUTHN_RP_ID", "cms.example.test")
+	t.Setenv("WEBAUTHN_ORIGINS", "https://cms.example.test")
+	users := auth.NewStore(pool)
+	u, err := users.CreateUser(t.Context(), "editor@example.test", "Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := time.Now().Add(-48 * time.Hour).UTC()
+	if _, err := pool.Exec(t.Context(), `UPDATE two_factor_policy
+		SET required_roles = '{editor}', grace_days = 14,
+		required_since = jsonb_build_object('editor', now() - interval '10 days'), passkey_off_since = $1`, off); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key, created_at)
+		VALUES ($1, $2, 'cms.example.test', $3, $4, $5)`, uuid.New(), u.ID, []byte("lost"), []byte("key"), off.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"user", "reset-two-factor", "editor@example.test"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("user reset-two-factor code = %d, stderr %q", code, stderr.String())
+	}
+	var kept *time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT method_off_since FROM users WHERE id = $1`, u.ID).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept == nil || kept.Sub(off) > time.Second || off.Sub(*kept) > time.Second {
+		t.Fatalf("method_off_since after the reset = %v, want the passkey's stop at %s", kept, off.Format(time.RFC3339))
+	}
+}
+
 func TestUserResetTwoFactor(t *testing.T) {
 	pool := testdb.Open(t)
 	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
