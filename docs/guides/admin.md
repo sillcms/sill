@@ -197,7 +197,7 @@ You can then choose the role on the **People** tab, in an invite, and on the **S
 
 A role you make can't manage users, other people's API tokens, settings, webhooks, deploys, backups, exports or imports. Those stay with administrators.
 
-A role without **Publish, schedule and trash their own entries** works like a contributor: its people edit their own drafts and send them for review. **Edit everyone's entries** covers published entries too. The site keeps showing the published version until someone who may publish puts the change live.
+A role that may create and edit its own entries, but lacks **Publish, schedule and trash their own entries**, works like a contributor: its people edit their own drafts and send them for review. **Edit everyone's entries** covers published entries too. The site keeps showing the published version until someone who may publish puts the change live.
 
 ### Change or delete a role
 
