@@ -140,6 +140,9 @@ func TestATextSavedByAnOlderServerIsInUse(t *testing.T) {
 	if status, out = request(t, app, http.MethodDelete, emailBase+"/texts/invite", actor, ""); status != http.StatusOK || dataMap(t, out)["subject"] == "Come in" {
 		t.Fatalf("restore text = %d %s, want the built-in text", status, out)
 	}
+	if status, out = request(t, app, http.MethodGet, emailBase+"/previews", adminToken, ""); status != http.StatusOK || strings.Contains(string(out), "Come in") {
+		t.Fatalf("previews after the restore = %d %s, want the built-in text", status, out)
+	}
 }
 
 func TestTheTextOfAnOlderServerGoesOut(t *testing.T) {
