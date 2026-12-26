@@ -74,6 +74,9 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 			return passkeyHTTPError(err)
 		}
 		if waiting != nil && waiting.ID != userID {
+			if err := d.Auth.RecordRefusedPasskey(c.Context(), waiting.ID, meta); err != nil {
+				return err
+			}
 			return fiber.NewError(fiber.StatusUnauthorized, "this passkey belongs to another account")
 		}
 		d.Reauth.Reset(userID.String())

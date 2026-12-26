@@ -392,11 +392,39 @@ func (s *Store) passkeyAccountByHandle(ctx context.Context, userHandle []byte) (
 	return &acct, nil
 }
 
+func hasPasskeyCredential(acct *passkeyAccount, id []byte) bool {
+	if acct == nil {
+		return false
+	}
+	for _, cred := range acct.creds {
+		if bytes.Equal(cred.cred.ID, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// recordRegisteredPasskeyFailure records a failure only while the credential is
+// still one of the account's passkeys. One that was removed does not count
+// against the account that had it.
+func (s *Store) recordRegisteredPasskeyFailure(ctx context.Context, acct *passkeyAccount, id []byte, meta LoginMetadata) error {
+	if !hasPasskeyCredential(acct, id) {
+		return nil
+	}
+	return s.recordPasskeyFailure(ctx, acct, meta)
+}
+
 func (s *Store) recordPasskeyFailure(ctx context.Context, acct *passkeyAccount, meta LoginMetadata) error {
 	if acct == nil || acct.userID == uuid.Nil {
 		return nil
 	}
 	return s.recordLogin(ctx, &acct.userID, acct.email, false, "passkey", cleanLoginMetadata(meta))
+}
+
+// RecordRefusedPasskey records a passkey that verified but cannot complete the
+// waiting sign-in as a failure of the person whose sign-in waits.
+func (s *Store) RecordRefusedPasskey(ctx context.Context, userID uuid.UUID, meta LoginMetadata) error {
+	return s.recordReauthenticationFailure(ctx, userID, "passkey", meta)
 }
 
 // FinishPasskeyLogin verifies a discoverable assertion and returns its owner and
@@ -447,13 +475,13 @@ func (s *Store) FinishPasskeyLogin(ctx context.Context, body []byte, meta LoginM
 		return uuid.Nil, uuid.Nil, lookupErr
 	}
 	if err != nil || found == nil {
-		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
+		if recErr := s.recordRegisteredPasskeyFailure(ctx, found, parsed.RawID, meta); recErr != nil {
 			return foundUserID(found), uuid.Nil, recErr
 		}
 		return foundUserID(found), uuid.Nil, fmt.Errorf("%w: %w", ErrPasskeyVerification, err)
 	}
 	if !parsed.Response.AuthenticatorData.Flags.HasUserVerified() {
-		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
+		if recErr := s.recordRegisteredPasskeyFailure(ctx, found, parsed.RawID, meta); recErr != nil {
 			return found.userID, uuid.Nil, recErr
 		}
 		return found.userID, uuid.Nil, ErrPasskeyVerification
@@ -465,7 +493,7 @@ func (s *Store) FinishPasskeyLogin(ctx context.Context, body []byte, meta LoginM
 		}
 	}
 	if stored == nil {
-		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
+		if recErr := s.recordRegisteredPasskeyFailure(ctx, found, parsed.RawID, meta); recErr != nil {
 			return found.userID, uuid.Nil, recErr
 		}
 		return found.userID, uuid.Nil, ErrPasskeyVerification

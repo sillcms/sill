@@ -371,6 +371,20 @@ func TestThePasskeyOfSomebodyElseIsNoSecondStep(t *testing.T) {
 	if strings.Contains(body, alice) || strings.Contains(body, bob) {
 		t.Errorf("the answer names an account: %s", body)
 	}
+	failures := func(email string) (n int) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM login_history h JOIN users u ON u.id = h.user_id
+			WHERE u.email = $1 AND h.method = 'passkey' AND NOT h.success`, email).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if got := failures(alice); got != 1 {
+		t.Errorf("refused passkeys in the history of the waiting sign-in = %d, want 1", got)
+	}
+	if got := failures(bob); got != 0 {
+		t.Errorf("refused passkeys in the passkey owner's history = %d, want 0", got)
+	}
 
 	resp, body = passkeySignIn(t, app, keys[alice], extra, waiting)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, alice) || responseCookie(resp, trustCookieName) == nil {
@@ -384,6 +398,28 @@ func TestThePasskeyOfSomebodyElseIsNoSecondStep(t *testing.T) {
 	}
 }
 
+func TestARemovedPasskeyCountsNoFailureForItsFormerOwner(t *testing.T) {
+	app, pool, _ := twoStepApp(t, func(d *httpapi.Deps) { d.PasskeysEnabled = true })
+	email := "removed-passkey@example.test"
+	personWithPassword(t, pool, email)
+	key := registerPasskeyForTest(t, app, sessionCookie(t, login(t, app, email, sessionPassword)).Value, "Removed")
+	if _, err := pool.Exec(t.Context(), `DELETE FROM passkey_credentials WHERE id = $1`, key.id); err != nil {
+		t.Fatal(err)
+	}
+	if resp, body := passkeySignIn(t, app, key, ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("removed passkey = %d %s, want 401", resp.StatusCode, body)
+	}
+	var failures int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM login_history h JOIN users u ON u.id = h.user_id
+		WHERE u.email = $1 AND h.method = 'passkey' AND NOT h.success`, email).Scan(&failures); err != nil {
+		t.Fatal(err)
+	}
+	if failures != 0 {
+		t.Errorf("failures of the removed passkey in its former owner's history = %d, want 0", failures)
+	}
+}
+
+// passkeySetUp starts adding a passkey with cookie and returns the request that
 // passkeySetUp starts adding a passkey with cookie and returns the request that
 // finishes it, for use outside the test's goroutine.
 func passkeySetUp(t *testing.T, app *fiber.App, cookie *http.Cookie) func() (int, error) {
