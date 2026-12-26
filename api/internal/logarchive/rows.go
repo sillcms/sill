@@ -8,11 +8,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Yes-or-no columns are stored as 0 or 1. The library fills the unused bits of a
+// boolean column with leftover memory, so the same rows would not give the same
+// file.
 type auditRow struct {
 	ID             string    `parquet:"id"`
 	UserID         *string   `parquet:"user_id,optional"`
 	ImpersonatorID *string   `parquet:"impersonator_id,optional"`
-	Impersonated   bool      `parquet:"impersonated"`
+	Impersonated   int32     `parquet:"impersonated"`
 	TokenID        *string   `parquet:"token_id,optional"`
 	TokenName      string    `parquet:"token_name"`
 	Via            string    `parquet:"via"`
@@ -30,7 +33,7 @@ type loginRow struct {
 	ID        string    `parquet:"id"`
 	UserID    *string   `parquet:"user_id,optional"`
 	Email     string    `parquet:"email"`
-	Success   bool      `parquet:"success"`
+	Success   int32     `parquet:"success"`
 	Method    string    `parquet:"method"`
 	CreatedAt time.Time `parquet:"created_at,timestamp(microsecond:utc)"`
 }
@@ -93,13 +96,13 @@ var auditSpec = tableSpec[auditRow]{
 	key:      func(r auditRow) rowCursor { return rowCursor{at: r.CreatedAt, key: r.ID, valid: true} },
 	scanBatch: func(ctx context.Context, tx pgx.Tx, day time.Time, after rowCursor, limit int) ([]auditRow, error) {
 		start, end := dayBounds(day)
-		query := `SELECT id, user_id, impersonator_id, impersonated, token_id, token_name, via, action,
+		query := `SELECT id, user_id, impersonator_id, impersonated::int, token_id, token_name, via, action,
 			object_kind, object_id, object_name, draft_id, changes, created_at, updated_at
 			FROM audit_log WHERE created_at >= $1 AND created_at < $2
 			ORDER BY created_at DESC, id ASC LIMIT $3`
 		args := []any{start, end, limit}
 		if after.valid {
-			query = `SELECT id, user_id, impersonator_id, impersonated, token_id, token_name, via, action,
+			query = `SELECT id, user_id, impersonator_id, impersonated::int, token_id, token_name, via, action,
 				object_kind, object_id, object_name, draft_id, changes, created_at, updated_at
 				FROM audit_log WHERE created_at >= $1 AND created_at < $2
 				AND (created_at < $3 OR (created_at = $3 AND id > $4::uuid))
@@ -117,7 +120,6 @@ var auditSpec = tableSpec[auditRow]{
 		tag, err := tx.Exec(ctx, `DELETE FROM audit_log WHERE created_at >= $1 AND created_at < $2`, start, end)
 		return tag.RowsAffected(), err
 	},
-	compareRows: auditRowsEqual,
 }
 
 var loginSpec = tableSpec[loginRow]{
@@ -127,12 +129,12 @@ var loginSpec = tableSpec[loginRow]{
 	key:      func(r loginRow) rowCursor { return rowCursor{at: r.CreatedAt, key: r.ID, valid: true} },
 	scanBatch: func(ctx context.Context, tx pgx.Tx, day time.Time, after rowCursor, limit int) ([]loginRow, error) {
 		start, end := dayBounds(day)
-		query := `SELECT id, user_id, email, success, method, created_at
+		query := `SELECT id, user_id, email, success::int, method, created_at
 			FROM login_history WHERE created_at >= $1 AND created_at < $2
 			ORDER BY created_at DESC, id ASC LIMIT $3`
 		args := []any{start, end, limit}
 		if after.valid {
-			query = `SELECT id, user_id, email, success, method, created_at
+			query = `SELECT id, user_id, email, success::int, method, created_at
 				FROM login_history WHERE created_at >= $1 AND created_at < $2
 				AND (created_at < $3 OR (created_at = $3 AND id > $4::uuid))
 				ORDER BY created_at DESC, id ASC LIMIT $5`
@@ -149,7 +151,6 @@ var loginSpec = tableSpec[loginRow]{
 		tag, err := tx.Exec(ctx, `DELETE FROM login_history WHERE created_at >= $1 AND created_at < $2`, start, end)
 		return tag.RowsAffected(), err
 	},
-	compareRows: loginRowsEqual,
 }
 
 var redirectHitsSpec = tableSpec[hitRow]{
@@ -182,7 +183,6 @@ var redirectHitsSpec = tableSpec[hitRow]{
 		tag, err := tx.Exec(ctx, `DELETE FROM redirect_hit_days WHERE day = $1::date`, day)
 		return tag.RowsAffected(), err
 	},
-	compareRows: hitRowsEqual,
 }
 
 var notFoundSpec = tableSpec[notFoundRow]{
@@ -213,5 +213,4 @@ var notFoundSpec = tableSpec[notFoundRow]{
 		tag, err := tx.Exec(ctx, `DELETE FROM not_found_events WHERE day = $1::date`, day)
 		return tag.RowsAffected(), err
 	},
-	compareRows: notFoundRowsEqual,
 }

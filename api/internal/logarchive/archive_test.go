@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -139,7 +140,7 @@ func TestRunArchivesExpiredRowsAndKeepsRecentRows(t *testing.T) {
 		t.Fatalf("audit archive rows = %+v", auditRows)
 	}
 	logins := readRows[loginRow](t, archivePath(store, "login_history", day))
-	if len(logins) != 1 || logins[0].ID != loginID.String() || logins[0].Email != "person@example.test" || logins[0].Method != "password" {
+	if len(logins) != 1 || logins[0].ID != loginID.String() || logins[0].Email != "person@example.test" || logins[0].Method != "password" || logins[0].Success != 1 {
 		t.Fatalf("login archive rows = %+v", logins)
 	}
 	fields := schemaFields(t, archivePath(store, "login_history", day))
@@ -687,6 +688,12 @@ func TestDamagedPartsDoNotStopTheRun(t *testing.T) {
 	}{
 		{"empty", func([]byte) []byte { return nil }},
 		{"cut off", func(b []byte) []byte { return b[:len(b)/2] }},
+		// Its rows still read the same, so only comparing the bytes notices it.
+		{"one changed byte in the footer", func(b []byte) []byte {
+			i := bytes.LastIndex(b, []byte("parquet-go"))
+			b[i] = 'q'
+			return b
+		}},
 		{"overwritten pages", func(b []byte) []byte {
 			for i := 4; i < len(b)/3; i++ {
 				b[i] = 0xff
@@ -842,30 +849,89 @@ func TestLinkedTableDirectoryIsRefused(t *testing.T) {
 	}
 }
 
-func TestDamagedBitsNeverPanic(t *testing.T) {
-	good := filepath.Join(t.TempDir(), "good.parquet")
-	rows := []hitRow{{RedirectID: "a", Hits: 1}, {RedirectID: "b", Hits: 2}}
-	if err := parquet.WriteFile(good, rows); err != nil {
-		t.Fatal(err)
-	}
-	content, err := os.ReadFile(good)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bad := filepath.Join(t.TempDir(), "bad.parquet")
-	for i := range content {
-		for bit := range 8 {
-			damaged := bytes.Clone(content)
-			damaged[i] ^= 1 << bit
-			if err := os.WriteFile(bad, damaged, 0o600); err != nil {
-				t.Fatal(err)
+// A run recognizes rows it already archived by the bytes of the file, so the
+// same rows must always give the same bytes, also after other files were
+// written with the library's reused buffers.
+func TestTheSameRowsGiveTheSameBytes(t *testing.T) {
+	id := "user"
+	at := time.Date(2026, 1, 2, 3, 4, 5, 6000, time.UTC)
+	for _, n := range []int{1, 3, 8, 13, 499, 500, 501, 1203} {
+		sameBytes(t, n, func(i int) auditRow {
+			row := auditRow{ID: strconv.Itoa(i), Action: "entries.update", Changes: int32(i), CreatedAt: at, UpdatedAt: at}
+			if i%3 == 0 {
+				row.UserID, row.TokenID = &id, &id
 			}
-			_, err := parquetFilesEqual(good, bad, hitRowsEqual)
-			var part damagedPartError
-			if err != nil && !errors.As(err, &part) {
-				t.Fatalf("byte %d bit %d: err = %v, want a damaged part", i, bit, err)
-			}
+			return row
+		}, func(i int) auditRow {
+			return auditRow{ID: "other", UserID: &id, Impersonated: 1, DraftID: &id, Changes: -1}
+		})
+		sameBytes(t, n, func(i int) loginRow {
+			return loginRow{ID: strconv.Itoa(i), Email: "a@example.com", Method: "password", CreatedAt: at}
+		}, func(i int) loginRow {
+			return loginRow{ID: "other", UserID: &id, Success: 1}
+		})
+		sameBytes(t, n, func(i int) hitRow {
+			return hitRow{RedirectID: strconv.Itoa(i), Day: at, Hits: int64(i)}
+		}, func(i int) hitRow {
+			return hitRow{RedirectID: "other", Hits: -1}
+		})
+		sameBytes(t, n, func(i int) notFoundRow {
+			return notFoundRow{Path: "/" + strconv.Itoa(i), Day: at, Hits: int64(i)}
+		}, func(i int) notFoundRow {
+			return notFoundRow{Path: "other", Hits: -1}
+		})
+	}
+}
+
+func sameBytes[T any](t *testing.T, n int, row, other func(int) T) {
+	t.Helper()
+	write := func(n int, row func(int) T) []byte {
+		rows := make([]T, n)
+		for i := range rows {
+			rows[i] = row(i)
 		}
+		var out bytes.Buffer
+		w := newWriter[T](&out)
+		if _, err := w.Write(rows); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	want := write(n, row)
+	for range 20 {
+		write(n+8, other)
+		if !bytes.Equal(write(n, row), want) {
+			t.Fatalf("%d rows of %T gave two different files", n, *new(T))
+		}
+	}
+}
+
+func TestExpiryIgnoresFilesBehindALink(t *testing.T) {
+	ctx := context.Background()
+	store, _, now := testStore(t, 30)
+	target := t.TempDir()
+	old := filepath.Join(target, "date=2025-01-01", "part-0.parquet")
+	if err := os.Mkdir(filepath.Dir(old), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("elsewhere"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	written := now.AddDate(-1, 0, 0)
+	if err := os.Chtimes(old, written, written); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(store.dir, "audit_log")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Run(ctx); err == nil {
+		t.Error("archive run accepted a linked table directory")
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("file behind the link: %v, want it kept", err)
 	}
 }
 

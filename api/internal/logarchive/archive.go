@@ -2,6 +2,7 @@
 package logarchive
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -333,13 +334,12 @@ type rowCursor struct {
 }
 
 type tableSpec[T any] struct {
-	name        string
-	firstDay    string
-	nextDay     string
-	key         func(T) rowCursor
-	scanBatch   func(context.Context, pgx.Tx, time.Time, rowCursor, int) ([]T, error)
-	deleteDay   func(context.Context, pgx.Tx, time.Time) (int64, error)
-	compareRows func(a, b T) bool
+	name      string
+	firstDay  string
+	nextDay   string
+	key       func(T) rowCursor
+	scanBatch func(context.Context, pgx.Tx, time.Time, rowCursor, int) ([]T, error)
+	deleteDay func(context.Context, pgx.Tx, time.Time) (int64, error)
 }
 
 func archiveOneDay[T any](ctx context.Context, s *Store, db txBeginner, spec tableSpec[T], day time.Time) error {
@@ -399,17 +399,13 @@ func archiveOneDay[T any](ctx context.Context, s *Store, db txBeginner, spec tab
 		}
 		matched := false
 		for _, part := range parts {
-			same, err := parquetFilesEqual[T](tmpName, part, spec.compareRows)
-			var damaged damagedPartError
-			if errors.As(err, &damaged) {
+			same, err := filesEqual(tmpName, part)
+			if err != nil {
 				// The rows go to the next part, so one bad file cannot keep them in
 				// PostgreSQL past their retention.
-				slog.WarnContext(ctx, "log archive part cannot be read", "event", "log_archive.part_damaged",
+				slog.WarnContext(ctx, "log archive part cannot be read", "event", "log_archive.part_unreadable",
 					"table", spec.name, "date", dateName, "part", filepath.Base(part), "err", err)
 				continue
-			}
-			if err != nil {
-				return fmt.Errorf("compare existing %s archive file: %w", spec.name, err)
 			}
 			if same {
 				matched = true
@@ -474,11 +470,15 @@ func archiveParts(dir string) (parts []string, next int, err error) {
 	return parts, next, nil
 }
 
-func writeRows[T any](ctx context.Context, s *Store, tx pgx.Tx, spec tableSpec[T], day time.Time, file *os.File) (written int64, err error) {
-	writer := parquet.NewGenericWriter[T](file,
+func newWriter[T any](w io.Writer) *parquet.GenericWriter[T] {
+	return parquet.NewGenericWriter[T](w,
 		parquet.Compression(&zstd.Codec{}),
 		parquet.MaxRowsPerRowGroup(batchSize),
 	)
+}
+
+func writeRows[T any](ctx context.Context, s *Store, tx pgx.Tx, spec tableSpec[T], day time.Time, file *os.File) (written int64, err error) {
+	writer := newWriter[T](file)
 	defer func() {
 		if closeErr := writer.Close(); err == nil && closeErr != nil {
 			err = fmt.Errorf("write %s archive file: %w", spec.name, closeErr)
@@ -540,29 +540,9 @@ func parquetRowCount[T any](path string) (count int64, err error) {
 	}
 }
 
-// damagedPartError reports an existing archive part that is not readable Parquet.
-type damagedPartError struct{ err error }
-
-func (e damagedPartError) Error() string { return "damaged archive part: " + e.err.Error() }
-func (e damagedPartError) Unwrap() error { return e.err }
-
-func openParquet(file *os.File) (*parquet.File, error) {
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	return parquet.OpenFile(file, info.Size())
-}
-
-// parquetFilesEqual compares a new archive file with an existing part. It
-// returns a damagedPartError when the part cannot be read.
-func parquetFilesEqual[T any](aPath, bPath string, equal func(a, b T) bool) (same bool, err error) {
-	// The library panics on some damaged files instead of returning an error.
-	defer func() {
-		if p := recover(); p != nil {
-			same, err = false, damagedPartError{fmt.Errorf("parquet reader panic: %v", p)}
-		}
-	}()
+// filesEqual compares the bytes of two files. Existing parts are never parsed:
+// a damaged one can make the Parquet library use all memory or loop for ever.
+func filesEqual(aPath, bPath string) (bool, error) {
 	a, err := os.Open(aPath)
 	if err != nil {
 		return false, err
@@ -573,80 +553,32 @@ func parquetFilesEqual[T any](aPath, bPath string, equal func(a, b T) bool) (sam
 		return false, err
 	}
 	defer func() { _ = b.Close() }()
-	fa, err := openParquet(a)
+	aInfo, err := a.Stat()
 	if err != nil {
 		return false, err
 	}
-	fb, err := openParquet(b)
+	bInfo, err := b.Stat()
 	if err != nil {
-		return false, damagedPartError{err}
+		return false, err
 	}
-	if fa.NumRows() != fb.NumRows() {
+	if aInfo.Size() != bInfo.Size() {
 		return false, nil
 	}
-	ra := parquet.NewGenericReader[T](fa)
-	rb := parquet.NewGenericReader[T](fb)
-	defer func() { _ = ra.Close() }()
-	defer func() { _ = rb.Close() }()
-	abuf, bbuf := make([]T, batchSize), make([]T, batchSize)
-	for {
-		an, aerr := ra.Read(abuf)
-		bn, berr := rb.Read(bbuf)
-		if aerr != nil && !errors.Is(aerr, io.EOF) {
-			return false, aerr
+	abuf, bbuf := make([]byte, 64<<10), make([]byte, 64<<10)
+	for left := aInfo.Size(); left > 0; {
+		n := min(left, int64(len(abuf)))
+		if _, err := io.ReadFull(a, abuf[:n]); err != nil {
+			return false, err
 		}
-		if berr != nil && !errors.Is(berr, io.EOF) {
-			return false, damagedPartError{berr}
+		if _, err := io.ReadFull(b, bbuf[:n]); err != nil {
+			return false, err
 		}
-		if an != bn {
+		if !bytes.Equal(abuf[:n], bbuf[:n]) {
 			return false, nil
 		}
-		for i := range an {
-			if !equal(abuf[i], bbuf[i]) {
-				return false, nil
-			}
-		}
-		aEOF, bEOF := errors.Is(aerr, io.EOF), errors.Is(berr, io.EOF)
-		if aEOF != bEOF {
-			return false, nil
-		}
-		if aEOF {
-			return true, nil
-		}
-		if an == 0 {
-			return false, errors.New("parquet reader made no progress")
-		}
+		left -= n
 	}
-}
-
-func timeEqual(a, b time.Time) bool { return a.Equal(b) }
-
-func stringPtrEqual(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func auditRowsEqual(a, b auditRow) bool {
-	return a.ID == b.ID && stringPtrEqual(a.UserID, b.UserID) && stringPtrEqual(a.ImpersonatorID, b.ImpersonatorID) &&
-		a.Impersonated == b.Impersonated && stringPtrEqual(a.TokenID, b.TokenID) && a.TokenName == b.TokenName &&
-		a.Via == b.Via && a.Action == b.Action && a.ObjectKind == b.ObjectKind && a.ObjectID == b.ObjectID &&
-		a.ObjectName == b.ObjectName && stringPtrEqual(a.DraftID, b.DraftID) && a.Changes == b.Changes &&
-		timeEqual(a.CreatedAt, b.CreatedAt) && timeEqual(a.UpdatedAt, b.UpdatedAt)
-}
-
-func loginRowsEqual(a, b loginRow) bool {
-	return a.ID == b.ID && stringPtrEqual(a.UserID, b.UserID) && a.Email == b.Email && a.Success == b.Success &&
-		a.Method == b.Method && timeEqual(a.CreatedAt, b.CreatedAt)
-}
-
-func hitRowsEqual(a, b hitRow) bool {
-	return a.RedirectID == b.RedirectID && a.Day.Equal(b.Day) && a.Hits == b.Hits
-}
-
-func notFoundRowsEqual(a, b notFoundRow) bool {
-	return a.Path == b.Path && a.Day.Equal(b.Day) && a.Hits == b.Hits
+	return true, nil
 }
 
 func (s *Store) removeTempFiles() error {
@@ -681,10 +613,18 @@ func (s *Store) deleteExpiredFiles(now time.Time) error {
 	var errs []error
 	for _, table := range []string{"audit_log", "login_history", "redirect_hit_days", "not_found_events"} {
 		root := filepath.Join(s.dir, table)
-		entries, err := os.ReadDir(root)
+		info, err := os.Lstat(root)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
+		if err == nil && !info.IsDir() {
+			err = errors.New("not a directory")
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read %s archives: %w", table, err))
+			continue
+		}
+		entries, err := os.ReadDir(root)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("read %s archives: %w", table, err))
 			continue
