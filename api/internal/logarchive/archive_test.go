@@ -809,12 +809,18 @@ func TestReplacedOrMissingRootKeepsTheRows(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			store, pool, now := testStore(t, 0)
+			store, pool, now := testStore(t, 30)
 			insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", oldDay(now).Add(13*time.Hour))
+			var otherArchive string
 			if tc.during {
 				store.afterRename = func() error {
 					store.afterRename = nil
 					tc.change(t, store)
+					otherArchive = filepath.Join(store.dir, "audit_log", "date=2025-01-01", "part-0.parquet")
+					if err := os.MkdirAll(filepath.Dir(otherArchive), 0o700); err != nil {
+						return err
+					}
+					writeFileAt(t, otherArchive, now.AddDate(-1, 0, 0))
 					return nil
 				}
 			} else {
@@ -825,6 +831,11 @@ func TestReplacedOrMissingRootKeepsTheRows(t *testing.T) {
 			}
 			if got := countRows(t, ctx, pool, "audit_log"); got != 1 {
 				t.Fatalf("audit rows = %d, want the row kept", got)
+			}
+			if tc.during {
+				if _, err := os.Stat(otherArchive); err != nil {
+					t.Fatalf("old file in the replaced directory: %v, want it kept", err)
+				}
 			}
 		})
 	}
@@ -948,7 +959,10 @@ func TestSymlinkedArchiveDirIsCleaned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leftover := filepath.Join(target, ".part-0-abc.parquet.tmp")
+	leftover := filepath.Join(target, "audit_log", "date=2026-01-02", ".part-0-abc.parquet.tmp")
+	if err := os.MkdirAll(filepath.Dir(leftover), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	writeFileAt(t, leftover, time.Now())
 	if err := store.Run(ctx); err != nil {
 		t.Fatalf("archive run: %v", err)
@@ -974,8 +988,14 @@ func TestTemporaryFilesAreRemovedAtRunStart(t *testing.T) {
 		leftovers = append(leftovers, path)
 	}
 	other := filepath.Join(dir, "other.tmp")
-	if err := os.WriteFile(other, []byte("not ours"), 0o600); err != nil {
+	copied := filepath.Join(store.dir, "copies", ".part-0-abc.parquet.tmp")
+	if err := os.Mkdir(filepath.Dir(copied), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	for _, path := range []string{other, copied} {
+		if err := os.WriteFile(path, []byte("not ours"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := store.Run(ctx); err != nil {
 		t.Fatalf("archive run: %v", err)
@@ -985,8 +1005,10 @@ func TestTemporaryFilesAreRemovedAtRunStart(t *testing.T) {
 			t.Fatalf("temporary file %s stat err = %v, want it removed", path, err)
 		}
 	}
-	if _, err := os.Stat(other); err != nil {
-		t.Fatalf("unrelated temporary file was removed: %v", err)
+	for _, path := range []string{other, copied} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("unrelated temporary file was removed: %v", err)
+		}
 	}
 }
 
@@ -1125,6 +1147,59 @@ func TestRenamedArchiveSyncsItsDirectoriesBeforeDelete(t *testing.T) {
 	}
 	if got := countRows(t, ctx, pool, "audit_log"); got != 0 {
 		t.Fatalf("audit rows = %d, want 0", got)
+	}
+}
+
+func TestADayThatIsTooLargeDoesNotStarveTheOtherTables(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	store, pool, now := testStore(t, 0)
+	insertOldRows(t, ctx, pool, oldDay(now))
+	if _, err := pool.Exec(ctx, `INSERT INTO audit_log (id, impersonated, token_name, via, action, object_kind, created_at, updated_at)
+		SELECT gen_random_uuid(), false, '', 'admin', 'entries.create', 'entry', $1, $1
+		FROM generate_series(1, $2)`, oldDay(now).Add(time.Hour), batchSize); err != nil {
+		t.Fatalf("insert a large audit day: %v", err)
+	}
+	store.afterFirstBatch = func() {
+		store.afterFirstBatch = nil
+		time.Sleep(2100 * time.Millisecond)
+	}
+	if err := store.Run(ctx); err == nil || !strings.Contains(err.Error(), "too many rows") {
+		t.Errorf("archive run err = %v, want the large day reported", err)
+	}
+	if got := countRows(t, ctx, pool, "audit_log"); got != batchSize+1 {
+		t.Errorf("audit rows = %d, want all of them kept", got)
+	}
+	for _, table := range []string{"login_history", "redirect_hit_days", "not_found_events"} {
+		if got := countRows(t, ctx, pool, table); got != 0 {
+			t.Errorf("%s rows = %d, want them archived", table, got)
+		}
+	}
+}
+
+func TestALinkedPartIsNotTheArchive(t *testing.T) {
+	ctx := context.Background()
+	store, pool, now := testStore(t, 0)
+	day := oldDay(now)
+	insertOldRows(t, ctx, pool, day)
+	store.afterRename = func() error { return errors.New("stopped") }
+	if err := store.Run(ctx); err == nil {
+		t.Fatal("first run succeeded, want the injected stop")
+	}
+	store.afterRename = nil
+	part := archivePath(store, "audit_log", day)
+	elsewhere := filepath.Join(t.TempDir(), "moved.parquet")
+	if err := os.Rename(part, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, part); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Run(ctx); err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	if rows := readRows[auditRow](t, filepath.Join(filepath.Dir(part), "part-1.parquet")); len(rows) != 1 {
+		t.Fatalf("next part = %+v, want the row", rows)
 	}
 }
 
