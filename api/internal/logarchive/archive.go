@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -70,44 +69,25 @@ func NewStore(pool *pgxpool.Pool, dir string, keepDays int, retention Retention)
 }
 
 // createRoot creates the archive directory and returns its path with symlinks
-// resolved. It syncs every directory it added an entry to, so a power failure
-// cannot take the archive away after the first rows are deleted.
+// resolved. Its parent must exist. Both are synced on every start, so a power
+// failure cannot take a new archive away after the first rows are deleted.
 func createRoot(path string, syncDir func(string) error) (string, error) {
-	created := 0
-	for p := path; ; p = filepath.Dir(p) {
-		if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) || p == filepath.Dir(p) {
-			break
-		}
-		created++
-	}
-	if err := privateDir(path); err != nil {
+	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
 	root, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", err
 	}
-	for p, level := root, 0; ; p, level = filepath.Dir(p), level+1 {
-		// Directories above those are synced for an earlier start that stopped
-		// before its sync. One that this user cannot open, or that cannot be synced
-		// at all, does not stop the server.
-		if err := syncDir(p); err != nil && (level <= created || !cannotSync(err)) {
-			// Without the directories the next start creates and syncs them again
-			// instead of trusting them.
-			for q, i := root, 0; i < created; q, i = filepath.Dir(q), i+1 {
-				_ = os.Remove(q)
-			}
+	if err := os.Chmod(root, 0o700); err != nil {
+		return "", err
+	}
+	for _, dir := range []string{root, filepath.Dir(root)} {
+		if err := syncDir(dir); err != nil {
 			return "", fmt.Errorf("sync log archive directory: %w", err)
 		}
-		if p == filepath.Dir(p) {
-			return root, nil
-		}
 	}
-}
-
-func cannotSync(err error) bool {
-	return errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) ||
-		errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP)
+	return root, nil
 }
 
 func privateDir(path string) error {

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -729,59 +728,30 @@ func TestDamagedPartsDoNotStopTheRun(t *testing.T) {
 	}
 }
 
-func TestCreateRootSyncsEveryParentItAddedTo(t *testing.T) {
+func TestCreateRootSyncsTheDirectoryAndItsParentOnEveryStart(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(base, "a", "b")
-	for _, run := range []string{"new", "existing"} {
-		synced := map[string]bool{}
-		root, err := createRoot(want, func(path string) error {
-			synced[path] = true
-			return syncDirectory(path)
-		})
-		if err != nil || root != want {
-			t.Fatalf("%s: createRoot = %q, %v", run, root, err)
-		}
-		for _, path := range []string{want, filepath.Dir(want), base} {
-			if !synced[path] {
-				t.Errorf("%s: %s was not synced", run, path)
+	want := filepath.Join(base, "logs")
+	for start := 1; start <= 2; start++ {
+		for _, failing := range []string{want, base} {
+			_, err := createRoot(want, func(path string) error {
+				if path == failing {
+					return os.ErrPermission
+				}
+				return nil
+			})
+			if !errors.Is(err, os.ErrPermission) {
+				t.Fatalf("start %d: createRoot err = %v, want the failed sync of %s", start, err, failing)
 			}
 		}
 	}
-}
-
-func TestCreateRootRefusesTheSameFailedSyncOnEveryStart(t *testing.T) {
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	if root, err := createRoot(want, syncDirectory); err != nil || root != want {
+		t.Fatalf("createRoot = %q, %v", root, err)
 	}
-	failBase := func(err error) func(string) error {
-		return func(path string) error {
-			if path == base {
-				return err
-			}
-			return nil
-		}
-	}
-	for _, syncErr := range []error{syscall.EIO, syscall.EACCES} {
-		for start := 1; start <= 2; start++ {
-			if _, err := createRoot(filepath.Join(base, "new", "logs"), failBase(syncErr)); !errors.Is(err, syncErr) {
-				t.Fatalf("start %d: createRoot err = %v, want %v", start, err, syncErr)
-			}
-		}
-	}
-
-	existing := filepath.Join(base, "existing")
-	if err := os.Mkdir(existing, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := createRoot(existing, failBase(syscall.EIO)); !errors.Is(err, syscall.EIO) {
-		t.Fatalf("existing directory: createRoot err = %v, want the disk error", err)
-	}
-	if _, err := createRoot(existing, failBase(syscall.EACCES)); err != nil {
-		t.Fatalf("existing directory below an unreadable one: %v", err)
+	if _, err := createRoot(filepath.Join(base, "missing", "logs"), syncDirectory); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("createRoot below a missing directory err = %v, want a refusal", err)
 	}
 }
 
