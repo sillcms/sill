@@ -263,7 +263,7 @@ func createEntry(t *testing.T, app *fiber.App, slug string) string {
 
 func TestSavesBeforeAndAfterAPublicationAreTwoRows(t *testing.T) {
 	app, pool := newApp(t)
-	id := createEntry(t, app, "saved-twice")
+	id, other := createEntry(t, app, "saved-twice"), createEntry(t, app, "another")
 	must := func(method, path, body string) {
 		t.Helper()
 		var version int
@@ -288,22 +288,26 @@ func TestSavesBeforeAndAfterAPublicationAreTwoRows(t *testing.T) {
 		must(http.MethodPut, "/"+id, `{"type":"post","slug":"saved-twice","lang":"en","title":"`+title+`"}`)
 	}
 	save("Unpublished")
+	// A bulk change of another entry leaves this draft's row open.
+	must(http.MethodPost, "/bulk", `{"action":"status","status":"draft","ids":["`+other+`"]}`)
 	save("Unpublished 2")
 	must(http.MethodPost, "/"+id+"/status", `{"status":"published"}`)
 	save("Change 1")
 	save("Change 1 again")
 	must(http.MethodPost, "/"+id+"/draft/publish", `{}`)
 	save("Change 2")
-	// One bulk row names no entry.
 	must(http.MethodPost, "/bulk", `{"action":"status","status":"draft","ids":["`+id+`"]}`)
 	save("Taken off")
+	must(http.MethodPost, "/"+id+"/status", `{"status":"published"}`)
+	must(http.MethodPost, "/"+id+"/status", `{"status":"draft"}`)
+	save("Taken off again")
 	var got []string
 	for _, row := range auditRows(t, pool) {
 		if row.Action == "entries.save" {
 			got = append(got, fmt.Sprintf("%s x%d", row.ObjectName, row.Changes))
 		}
 	}
-	if want := []string{"Taken off x1", "Change 2 x1", "Change 1 again x2", "Unpublished 2 x2"}; !slices.Equal(got, want) {
+	if want := []string{"Taken off again x1", "Taken off x1", "Change 2 x1", "Change 1 again x2", "Unpublished 2 x2"}; !slices.Equal(got, want) {
 		t.Fatalf("saves = %q, want %q", got, want)
 	}
 }

@@ -770,6 +770,13 @@ func TestOverlappingScheduledRunsPublishOnce(t *testing.T) {
 	if got.Status != "published" {
 		t.Fatalf("release status = %q, want published", got.Status)
 	}
+	var newDrafts int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM entries WHERE slug LIKE $1 AND draft_id IS NOT NULL`, "overlap-"+suffix+"-%").Scan(&newDrafts); err != nil {
+		t.Fatal(err)
+	}
+	if newDrafts != 2 {
+		t.Errorf("entries with a new draft_id = %d, want both published ones", newDrafts)
+	}
 }
 
 func TestCanPublishCoversEntriesTheCallerCannotSee(t *testing.T) {

@@ -52,9 +52,13 @@ func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 
 	var dueStatus, futureStatus string
 	var duePublishedAt, duePublishAt time.Time
-	if err := pool.QueryRow(ctx, `SELECT status, published_at, publish_at FROM entries WHERE id = $1`, dueID).
-		Scan(&dueStatus, &duePublishedAt, &duePublishAt); err != nil {
+	var draftID *uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT status, published_at, publish_at, draft_id FROM entries WHERE id = $1`, dueID).
+		Scan(&dueStatus, &duePublishedAt, &duePublishAt, &draftID); err != nil {
 		t.Fatalf("read due entry: %v", err)
+	}
+	if draftID == nil {
+		t.Error("the entry kept the draft_id it had before it was published")
 	}
 	if err := pool.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1`, futureID).Scan(&futureStatus); err != nil {
 		t.Fatalf("read future entry: %v", err)
