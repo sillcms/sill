@@ -84,3 +84,15 @@ func twoFactorReminderMail(adminURL, to string, deadline *time.Time, now time.Ti
 func twoFactorResetMail(adminURL, to string) Mail {
 	return mailTo(to, mailtexts.TwoFactorReset, mailtexts.Values{"link": adminURL + "/account/security"})
 }
+
+func oidcAccountConnectedMail(adminURL, to, provider, email string) Mail {
+	return mailTo(to, mailtexts.OIDCAccountConnected, mailtexts.Values{
+		"provider": provider, "email": email, "link": adminURL + "/account/security",
+	})
+}
+
+func oidcAccountDisconnectedMail(adminURL, to, provider, email string) Mail {
+	return mailTo(to, mailtexts.OIDCAccountDisconnected, mailtexts.Values{
+		"provider": provider, "email": email, "link": adminURL + "/account/security",
+	})
+}

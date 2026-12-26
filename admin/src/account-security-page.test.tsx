@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  type ConnectedAccount,
+  connectedAccountsQuery,
   type Passkey,
   passkeysQuery,
   type TrustedBrowser,
@@ -14,6 +16,7 @@ import {
 import { type Profile, sessionQuery } from './api';
 import { formatDate } from './format';
 import { Route as AccountSecurityRoute } from './routes/_app/account/security';
+import { ssoProviderQuery } from './sso';
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 
 const bothMethods = { allowed_methods: ['totp', 'passkey'], allow_trusted_browsers: false } satisfies Partial<TwoFactorStatus>;
@@ -38,12 +41,21 @@ const profile: Profile = {
   edits_own_published: editsOwnPublished('administrator'),
 };
 
-async function renderPage(status: TwoFactorStatus, passkeys: Passkey[], browsers: TrustedBrowser[] = [], me = profile): Promise<string> {
+async function renderPage(
+  status: TwoFactorStatus,
+  passkeys: Passkey[],
+  browsers: TrustedBrowser[] = [],
+  me = profile,
+  accounts: ConnectedAccount[] = [],
+  provider = { enabled: false, name: '' },
+): Promise<string> {
   const client = new QueryClient();
   client.setQueryData(sessionQuery.queryKey, me);
   client.setQueryData(trustedBrowsersQuery.queryKey, browsers);
   client.setQueryData(twoFactorStatusQuery.queryKey, status);
   client.setQueryData(passkeysQuery.queryKey, passkeys);
+  client.setQueryData(connectedAccountsQuery.queryKey, accounts);
+  client.setQueryData(ssoProviderQuery.queryKey, provider);
   const component = AccountSecurityRoute.options.component;
   if (!component) throw new Error('the account security route has no component');
   const root = createRootRoute();
@@ -158,6 +170,52 @@ test('Account security shows the password change date only for the person themse
     started_at: '2026-12-01T09:00:00Z', expires_at: '2026-12-01T10:00:00Z', ended_at: null, end_cause: '', active: true,
   } };
   expect(await renderPage(status, [], [], viewedAs)).not.toContain('Password last changed');
+});
+
+
+const googleAccount: ConnectedAccount = {
+  id: 'oidc-1',
+  provider: 'Google',
+  email: 'ada@example.test',
+  connected_at: '2026-01-03T12:00:00Z',
+  current: true,
+};
+
+test('connected accounts stay hidden with no provider and nothing connected', async () => {
+  const html = await renderPage({ enabled: false, required: false, recovery_codes_remaining: 0, ...bothMethods }, []);
+  expect(html).not.toContain('Connected accounts');
+});
+
+test('the section offers connect when a provider is configured but none is connected', async () => {
+  const html = await renderPage({ enabled: false, required: false, recovery_codes_remaining: 0, ...bothMethods }, [], [], profile, [], {
+    enabled: true,
+    name: 'Google',
+  });
+  expect(html).toContain('Connected accounts');
+  expect(html).toContain('No connected accounts.');
+  expect(html).toContain('Connect Google');
+});
+
+test('one connected account lists only its safe fields', async () => {
+  const html = await renderPage({ enabled: false, required: false, recovery_codes_remaining: 0, ...bothMethods }, [], [], profile, [googleAccount], {
+    enabled: true,
+    name: 'Google',
+  });
+  expect(html).toContain('Google');
+  expect(html).toContain('ada@example.test');
+  expect(html).toContain(formatDate(googleAccount.connected_at));
+  expect(html).toContain('Configured now');
+  expect(html).toContain('Disconnect');
+  expect(html).not.toContain('Connect Google');
+  expect(html).not.toContain('subject');
+});
+
+test('an account of a removed provider stays visible when no provider is configured', async () => {
+  const old = { ...googleAccount, provider: 'https://idp.example.test', current: false };
+  const html = await renderPage({ enabled: false, required: false, recovery_codes_remaining: 0, ...bothMethods }, [], [], profile, [old]);
+  expect(html).toContain('Connected accounts');
+  expect(html).toContain('https://idp.example.test');
+  expect(html).not.toContain('>Connect ');
 });
 
 test('a method that does not count says so and offers no way to turn it on', async () => {

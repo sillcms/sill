@@ -5,9 +5,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { passkeysQuery, type TwoFactorStatus, twoFactorStatusQuery } from './account-security';
+import { type ConnectedAccount, connectedAccountsQuery, passkeysQuery, type TwoFactorStatus, twoFactorStatusQuery } from './account-security';
 import { type Profile, sessionQuery } from './api';
 import { Route as AccountSecurityRoute } from './routes/_app/account/security';
+import { ssoProviderQuery } from './sso';
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import { assertion, assertionOptions, creationOptions, fakePasskeys } from './test-passkeys';
 
@@ -49,11 +50,17 @@ const status: TwoFactorStatus = {
   allow_trusted_browsers: true,
 };
 
-async function openSecurity(path = '/account/security') {
+async function openSecurity(
+  path = '/account/security',
+  accounts: ConnectedAccount[] = [],
+  provider = { enabled: false, name: '' },
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, profile);
   client.setQueryData(twoFactorStatusQuery.queryKey, status);
   client.setQueryData(passkeysQuery.queryKey, []);
+  client.setQueryData(connectedAccountsQuery.queryKey, accounts);
+  client.setQueryData(ssoProviderQuery.queryKey, provider);
   const component = AccountSecurityRoute.options.component;
   if (!component) throw new Error('the account security route has no component');
   const root = createRootRoute();
@@ -208,6 +215,51 @@ test('cancelling Add a passkey keeps a late answer of the server from opening th
   } finally {
     device.restore();
   }
+});
+
+
+
+test('a callback refusal is a plain message on the security page', async () => {
+  fakeRecoveryCodes([]);
+  await openSecurity('/account/security?identity=already_connected');
+  expect(document.body.textContent).toContain('That provider account belongs to someone else. Nothing was connected.');
+  expect(document.body.textContent).not.toContain('subject');
+});
+
+test('a refused disconnect shows the server reason and keeps the account listed', async () => {
+  const account: ConnectedAccount = {
+    id: 'oidc-1',
+    provider: 'Google',
+    email: 'ada@example.test',
+    connected_at: '2026-01-03T12:00:00Z',
+    current: true,
+  };
+  const sent: [string, unknown][] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace('/api/v1/admin', '');
+      if (init?.method === 'POST' || init?.method === 'DELETE') sent.push([path, init.body ? JSON.parse(String(init.body)) : null]);
+      if (path === `/session/identities/${account.id}`) {
+        return Response.json({ detail: 'this would leave no way to sign in' }, { status: 409 });
+      }
+      if (path === '/session/identities') return Response.json({ data: [account] });
+      if (path === '/session/oidc') return Response.json({ data: { enabled: true, name: 'Google' } });
+      if (path === '/security/two-factor') return Response.json({ data: status });
+      if (path === '/security/passkeys') return Response.json({ data: [] });
+      if (path.startsWith('/security/trusted-browsers')) return Response.json({ data: [] });
+      return new Response(null, { status: 404 });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  await openSecurity('/account/security', [account], { enabled: true, name: 'Google' });
+  await press('Disconnect');
+  expect(document.body.textContent).toContain('Disconnect Google?');
+  expect(document.body.textContent).not.toContain('authenticator code');
+  await act(async () => type('input[type="password"]', 'pw'));
+  await press('Continue');
+  expect(sent).toEqual([[`/session/identities/${account.id}`, { password: 'pw' }]]);
+  expect(document.body.textContent).toContain('this would leave no way to sign in');
+  expect(document.body.textContent).toContain('ada@example.test');
 });
 
 test('the consent link opens the same proof from Account security', async () => {

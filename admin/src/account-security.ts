@@ -10,6 +10,7 @@ export type PasskeyCreationOptions = components['schemas']['PasskeyCreationOptio
 export type PasskeyAssertionOptions = components['schemas']['PasskeyAssertionOptions'];
 export type PasskeyCredential = components['schemas']['PasskeyCredential'];
 export type TrustedBrowser = components['schemas']['TrustedBrowser'];
+export type ConnectedAccount = components['schemas']['ConnectedAccount'];
 export type AdminSession = components['schemas']['AdminSession'];
 export type LoginHistoryEntry = components['schemas']['LoginHistoryEntry'];
 export type LoginHistoryPage = paths['/api/v1/admin/login-history']['get']['responses']['200']['content']['application/json'];
@@ -27,6 +28,7 @@ export const accountSecurityKeys = {
   twoFactor: () => [...accountSecurityKeys.all, 'two-factor'] as const,
   passkeys: () => [...accountSecurityKeys.all, 'passkeys'] as const,
   trustedBrowsers: () => [...accountSecurityKeys.all, 'trusted-browsers'] as const,
+  connectedAccounts: () => [...accountSecurityKeys.all, 'connected-accounts'] as const,
 };
 
 export const twoFactorStatusQuery = queryOptions({
@@ -49,10 +51,32 @@ export const passkeysQuery = queryOptions({
   staleTime: 30_000,
 });
 
+export const connectedAccountsQuery = queryOptions({
+  queryKey: accountSecurityKeys.connectedAccounts(),
+  queryFn: async ({ signal }) => (await api<{ data: ConnectedAccount[] }>('/session/identities', { signal })).data,
+  staleTime: 30_000,
+});
+
 export const trustedBrowsersQuery = queryOptions({
   queryKey: accountSecurityKeys.trustedBrowsers(),
   queryFn: async ({ signal }) => (await api<{ data: TrustedBrowser[] }>('/security/trusted-browsers?limit=100', { signal })).data,
 });
+
+
+export function startConnectedAccount(proof: TwoFactorProof, signal?: AbortSignal) {
+  return api<{ data: { url: string } }>('/session/identities', {
+    method: 'POST',
+    body: JSON.stringify(proof),
+    ...(signal && { signal }),
+  }).then((r) => r.data.url);
+}
+
+export function disconnectConnectedAccount(id: string, proof: TwoFactorProof) {
+  return api<void>(`/session/identities/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    body: JSON.stringify(proof),
+  });
+}
 
 // Fails with second_step_required, which opens the proof, until this session
 // may make a lasting change.

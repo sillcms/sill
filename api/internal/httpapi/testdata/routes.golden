@@ -47,6 +47,7 @@ GET /api/v1/admin/audit-log/export 2
 GET /api/v1/admin/audit-log 2
 GET /api/v1/admin/impersonations 2
 GET /api/v1/admin/security/oidc-policy 2
+GET /api/v1/admin/session/identities 2
 GET /api/v1/admin/session/email-change 2
 GET /api/v1/admin/me/preferences 2
 GET /api/v1/admin/section-styles 2
@@ -204,6 +205,7 @@ POST /api/v1/admin/login-history/alerts/:id/dismiss 1
 POST /api/v1/admin/password-check 2
 POST /api/v1/admin/session/proof 1
 POST /api/v1/admin/users/:id/impersonate 2
+POST /api/v1/admin/session/identities 2
 POST /api/v1/admin/session/email-change 2
 POST /api/v1/admin/session/email-change/resend 1
 POST /api/v1/admin/entry-views 3
@@ -341,6 +343,7 @@ DELETE /api/v1/admin/sessions/:id 2
 DELETE /api/v1/admin/security/trusted-browsers 2
 DELETE /api/v1/admin/security/trusted-browsers/:id 2
 DELETE /api/v1/admin/impersonation 1
+DELETE /api/v1/admin/session/identities/:id 2
 DELETE /api/v1/admin/session/avatar 1
 DELETE /api/v1/admin/session/account 2
 DELETE /api/v1/admin/session/email-change 1
