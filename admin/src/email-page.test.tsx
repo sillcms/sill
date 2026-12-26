@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { z } from 'zod';
 import { type Profile, sessionQuery } from './api';
 import { TextSchema, type EmailFailure, type EmailMail, type EmailMark, type EmailSettings, type EmailText } from './email';
+import { formatDateTime } from './format';
 import { routeTree } from './routeTree.gen';
 
 class SilentEventSource {
@@ -32,7 +33,7 @@ function profile(role: Profile['role']): Profile {
 }
 
 const settings: EmailSettings = {
-  driver: 'smtp', default_name: 'Sill', default_address: 'noreply@env.example', sender_name: '', sender_address: '', reply_to: '', dkim_selector: '', domain_check: null, sender_refusal: null, updated_at: '1970-01-01T00:00:00Z',
+  driver: 'smtp', default_name: 'Sill', default_address: 'noreply@env.example', sender_name: '', sender_address: '', reply_to: '', dkim_selector: '', domain_check: null, sender_refusal: null, updated_at: '1970-01-01T00:00:00Z', updated_by_name: null, updated_by_email: null,
   webhooks: [
     { provider: 'resend', name: 'Resend', url: 'https://admin.example.test/api/v1/admin/integrations/email/webhooks/resend', secret_set: true },
     { provider: 'mailgun', name: 'Mailgun', url: 'https://admin.example.test/api/v1/admin/integrations/email/webhooks/mailgun', secret_set: false },
@@ -46,19 +47,19 @@ const mails: EmailMail[] = [
 
 const builtIn: EmailText[] = [
   {
-    key: 'password_reset', name: 'Password reset', description: 'The link.', subject: 'Reset your password', text: 'Open {link}', edited: false, problem: null, updated_at: '1970-01-01T00:00:00Z',
+    key: 'password_reset', name: 'Password reset', description: 'The link.', subject: 'Reset your password', text: 'Open {link}', edited: false, problem: null, updated_at: '1970-01-01T00:00:00Z', updated_by_name: null, updated_by_email: null,
     placeholders: [
       { name: 'link', description: 'The address to set a new password', sample: 'https://admin.example.test/r', required: true, text_only: true },
       { name: 'expires', description: 'How long the link works', sample: '60 minutes', required: false, text_only: false },
     ],
   },
-  { key: 'token.expiring', name: 'API token expires soon', description: 'A reminder.', subject: 'Soon', text: 'Your token', edited: true, problem: 'text must contain {token}', updated_at: '2026-12-25T08:00:00Z', placeholders: [] },
+  { key: 'token.expiring', name: 'API token expires soon', description: 'A reminder.', subject: 'Soon', text: 'Your token', edited: true, problem: 'text must contain {token}', updated_at: '2026-12-25T08:00:00Z', updated_by_name: null, updated_by_email: null, placeholders: [] },
 ];
 const TextBody = z.object({ subject: z.string(), text: z.string(), updated_at: z.string().optional() });
 
 // The server's side of the texts: versions, the required link and the preview.
-function textsApi() {
-  let texts = builtIn;
+function textsApi(initial = builtIn) {
+  let texts = initial;
   let saves = 0;
   const change = (next: Partial<EmailText>) => { texts = texts.map((t) => (t.key === 'password_reset' ? { ...t, ...next } : t)); };
   const edit = (subject: string, text: string) => change({ subject, text, edited: true, updated_at: `2026-12-25T09:00:0${++saves}Z` });
@@ -68,7 +69,7 @@ function textsApi() {
     if (method === 'GET') return Response.json({ data: texts });
     if (method === 'DELETE') {
       if (query.get('updated_at') !== current?.updated_at) return stale();
-      const original = builtIn[0];
+      const original = initial[0];
       if (original) change(original);
       return Response.json({ data: original });
     }
@@ -80,7 +81,7 @@ function textsApi() {
     return Response.json({ data: texts.find((t) => t.key === 'password_reset') });
   };
   const restore = () => {
-    const original = builtIn[0];
+    const original = initial[0];
     if (original) change(original);
   };
   return { answer, edit, restore, now: () => texts.find((t) => t.key === 'password_reset') };
@@ -238,6 +239,23 @@ test('the address field says where undeliverable mail goes, also to a screen rea
   const spoken = described.split(' ').map((id) => document.getElementById(id)?.textContent).join(' ');
   expect(spoken).toBe('Leave empty to use noreply@env.example from the server’s configuration. Mail that can’t be delivered comes back to the address, so use a mailbox that only administrators read.');
   await page.unmount();
+});
+
+test('the sender and a mail text say who last changed them', async () => {
+  const when = '2026-12-25T09:00:00Z';
+  fakeApi({ settings: { ...settings, updated_at: when, updated_by_name: 'Ada Admin' } });
+  const sender = await mount('/integrations/email');
+  await until(() => text().includes('Last changed by'), 'the sender change');
+  expect(text()).toContain(`Last changed by Ada Admin, ${formatDateTime(when)}`);
+  await sender.unmount();
+
+  const original = builtIn.find((t) => t.key === 'password_reset');
+  if (!original) throw new Error('the test needs the password reset text');
+  fakeApi({ texts: textsApi([{ ...original, edited: true, updated_at: when, updated_by_name: null }]) });
+  const editor = await mount('/integrations/email?view=mails&mail=password_reset');
+  await until(() => text().includes('Last changed'), 'the text change');
+  expect(text()).toContain(`Last changed ${formatDateTime(when)}`);
+  await editor.unmount();
 });
 
 test('a save from an older tab is refused, keeps what was typed, and can be made after a reload', async () => {

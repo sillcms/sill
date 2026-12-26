@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -204,6 +205,28 @@ func (Log) Send(ctx context.Context, m Message) error {
 	return nil
 }
 
+// encodedSubject encodes even an ASCII subject that itself starts like an
+// encoded-word: mime leaves it unchanged, and a mail program would decode it.
+func encodedSubject(subject string) string {
+	encoded := mime.QEncoding.Encode("utf-8", subject)
+	if encoded != subject || !strings.Contains(subject, "=?") {
+		return encoded
+	}
+	var out strings.Builder
+	for len(subject) > 0 {
+		// 45 bytes become 60 base64 characters, inside the 75 an encoded-word may take.
+		n := min(len(subject), 45)
+		if out.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		out.WriteString("=?utf-8?b?")
+		out.WriteString(base64.StdEncoding.EncodeToString([]byte(subject[:n])))
+		out.WriteString("?=")
+		subject = subject[n:]
+	}
+	return out.String()
+}
+
 // Format renders m as an RFC 5322 message from the given sender, with CRLF line
 // endings. It rejects a recipient or reply address that is not a single bare
 // address, and a subject or sender with a line break: each could add headers.
@@ -237,7 +260,7 @@ func Format(from string, m Message, now time.Time) ([]byte, error) {
 	}
 	// Encode puts a long subject on one line, which can pass the 998 bytes that
 	// SMTP allows. A header may go on after a line break and a space.
-	subject := strings.ReplaceAll(mime.QEncoding.Encode("utf-8", m.Subject), "?= =?", "?=\r\n =?")
+	subject := strings.ReplaceAll(encodedSubject(m.Subject), "?= =?", "?=\r\n =?")
 	fmt.Fprintf(&b, "Subject: %s\r\n", subject)
 	fmt.Fprintf(&b, "Date: %s\r\n", now.Format(time.RFC1123Z))
 	fmt.Fprintf(&b, "Message-ID: <%s>\r\n", id)

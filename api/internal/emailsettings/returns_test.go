@@ -509,7 +509,7 @@ func TestAReturnedMailFromTheFallbackSenderIsFound(t *testing.T) {
 	pool := testdb.Open(t)
 	server, smtp := startMailServer(t)
 	s := NewStore(pool, reportConfig(), smtp)
-	if _, err := s.Put(t.Context(), Settings{SenderAddress: "news@saved.example"}); err != nil {
+	if _, err := s.Put(t.Context(), Settings{SenderAddress: "news@saved.example"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	server.refuse["news@saved.example"] = "550 5.7.1 not yours"

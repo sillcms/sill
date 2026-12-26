@@ -43,6 +43,9 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if !seesAddresses(c) {
+			o.UpdatedByEmail = nil
+		}
 		return sendData(c, fiber.StatusOK, o)
 	})
 	adm.Put("/integrations/email", manage, refuseScopedSettings, func(c fiber.Ctx) error {
@@ -50,9 +53,13 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		o, err := d.Email.Put(c.Context(), in)
+		u, _ := auth.UserFromContext(c)
+		o, err := d.Email.Put(c.Context(), in, u)
 		if err != nil {
 			return err
+		}
+		if !seesAddresses(c) {
+			o.UpdatedByEmail = nil
 		}
 		return sendData(c, fiber.StatusOK, o)
 	})
@@ -89,6 +96,11 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if !seesAddresses(c) {
+			for i := range list {
+				list[i].UpdatedByEmail = nil
+			}
+		}
 		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Put("/integrations/email/texts/:key", manage, refuseScopedSettings, func(c fiber.Ctx) error {
@@ -96,9 +108,13 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		t, err := d.Email.PutText(c.Context(), c.Params("key"), in)
+		u, _ := auth.UserFromContext(c)
+		t, err := d.Email.PutText(c.Context(), c.Params("key"), in, u)
 		if err != nil {
 			return err
+		}
+		if !seesAddresses(c) {
+			t.UpdatedByEmail = nil
 		}
 		return sendData(c, fiber.StatusOK, t)
 	})
@@ -111,9 +127,13 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 			}
 			readAt = &at
 		}
-		t, err := d.Email.RestoreText(c.Context(), c.Params("key"), readAt)
+		u, _ := auth.UserFromContext(c)
+		t, err := d.Email.RestoreText(c.Context(), c.Params("key"), readAt, u)
 		if err != nil {
 			return err
+		}
+		if !seesAddresses(c) {
+			t.UpdatedByEmail = nil
 		}
 		return sendData(c, fiber.StatusOK, t)
 	})

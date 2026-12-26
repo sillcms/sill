@@ -92,11 +92,13 @@ func NewStore(pool *pgxpool.Pool, cfg Config, mailer Mailer) *Store {
 // UpdatedAt is when they were last saved, 1970-01-01 when they never were. A
 // save takes the one its caller read, or nil to skip the check for a newer save.
 type Settings struct {
-	SenderName    string     `json:"sender_name"`
-	SenderAddress string     `json:"sender_address"`
-	ReplyTo       string     `json:"reply_to"`
-	DKIMSelector  string     `json:"dkim_selector"`
-	UpdatedAt     *time.Time `json:"updated_at"`
+	SenderName     string     `json:"sender_name"`
+	SenderAddress  string     `json:"sender_address"`
+	ReplyTo        string     `json:"reply_to"`
+	DKIMSelector   string     `json:"dkim_selector"`
+	UpdatedAt      *time.Time `json:"updated_at"`
+	UpdatedByName  *string    `json:"updated_by_name"`
+	UpdatedByEmail *string    `json:"updated_by_email"`
 }
 
 // Overview is the settings with what they rest on. Driver is nil when the
@@ -198,13 +200,21 @@ func (s *Store) ownAddress(in Settings) bool {
 // they set it to 'epoch'.
 const rowColumns = `sender_name, sender_address, reply_to, dkim_selector, updated_at, domain_check, sender_refused_at, sender_refused_code`
 
+const rowReadColumns = `e.sender_name, e.sender_address, e.reply_to, e.dkim_selector, e.updated_at, e.domain_check, e.sender_refused_at, e.sender_refused_code, u.name, u.email`
+
 func (r *row) scan(from pgx.Row) error {
 	return from.Scan(&r.SenderName, &r.SenderAddress, &r.ReplyTo, &r.DKIMSelector, &r.UpdatedAt, &r.check, &r.refusedAt, &r.refusedCode)
 }
 
+func (r *row) scanWithAuthor(from pgx.Row) error {
+	return from.Scan(&r.SenderName, &r.SenderAddress, &r.ReplyTo, &r.DKIMSelector, &r.UpdatedAt, &r.check, &r.refusedAt, &r.refusedCode,
+		&r.UpdatedByName, &r.UpdatedByEmail)
+}
+
 func (s *Store) load(ctx context.Context) (row, error) {
 	var r row
-	err := r.scan(s.pool.QueryRow(ctx, `SELECT `+rowColumns+` FROM email_settings`))
+	err := r.scanWithAuthor(s.pool.QueryRow(ctx, `SELECT `+rowReadColumns+`
+		FROM email_settings e LEFT JOIN users u ON u.id = e.updated_by`))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return row{Settings: Settings{UpdatedAt: new(time.Unix(0, 0).UTC())}}, nil
 	}
@@ -236,10 +246,24 @@ func (s *Store) Get(ctx context.Context) (Overview, error) {
 	return s.overview(r), nil
 }
 
+func authorID(u *auth.User) any {
+	if u == nil {
+		return nil
+	}
+	return u.ID
+}
+
+func authorNames(u *auth.User) (*string, *string) {
+	if u == nil {
+		return nil, nil
+	}
+	return &u.Name, &u.Email
+}
+
 // Put replaces the settings. It returns a ValidationError for a value that
 // could add a header or that no mail server takes, and ErrStale when they were
 // saved after in.UpdatedAt.
-func (s *Store) Put(ctx context.Context, in Settings) (Overview, error) {
+func (s *Store) Put(ctx context.Context, in Settings, actor *auth.User) (Overview, error) {
 	if err := in.validate(); err != nil {
 		return Overview{}, err
 	}
@@ -256,20 +280,21 @@ func (s *Store) Put(ctx context.Context, in Settings) (Overview, error) {
 	// The condition is part of the write, so of two saves made against the same
 	// read only one passes.
 	err := saved.scan(s.pool.QueryRow(ctx, `
-		INSERT INTO email_settings (id, sender_name, sender_address, reply_to, dkim_selector)
-		VALUES (true, $1, $2, $3, $4)
+		INSERT INTO email_settings (id, sender_name, sender_address, reply_to, dkim_selector, updated_by)
+		VALUES (true, $1, $2, $3, $4, $5)
 		ON CONFLICT (id) DO UPDATE SET sender_name = EXCLUDED.sender_name, sender_address = EXCLUDED.sender_address,
-			reply_to = EXCLUDED.reply_to, dkim_selector = EXCLUDED.dkim_selector, updated_at = now(),
+			reply_to = EXCLUDED.reply_to, dkim_selector = EXCLUDED.dkim_selector, updated_at = now(), updated_by = EXCLUDED.updated_by,
 			sender_refused_at = CASE WHEN email_settings.sender_address = EXCLUDED.sender_address THEN email_settings.sender_refused_at END,
 			sender_refused_code = CASE WHEN email_settings.sender_address = EXCLUDED.sender_address THEN email_settings.sender_refused_code END
-		WHERE $5::timestamptz IS NULL OR email_settings.updated_at = $5
-		RETURNING `+rowColumns, in.SenderName, in.SenderAddress, in.ReplyTo, in.DKIMSelector, in.UpdatedAt))
+		WHERE $6::timestamptz IS NULL OR email_settings.updated_at = $6
+		RETURNING `+rowColumns, in.SenderName, in.SenderAddress, in.ReplyTo, in.DKIMSelector, authorID(actor), in.UpdatedAt))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Overview{}, ErrStale
 	}
 	if err != nil {
 		return Overview{}, fmt.Errorf("save email settings: %w", err)
 	}
+	saved.UpdatedByName, saved.UpdatedByEmail = authorNames(actor)
 	return s.overview(saved), nil
 }
 
@@ -299,7 +324,7 @@ func (s *Store) Send(ctx context.Context, m email.Message) error {
 	if err != nil {
 		return err
 	}
-	texts, err := s.savedTexts(ctx, m.Key)
+	texts, err := savedTexts(ctx, s.pool, m.Key)
 	if err != nil {
 		return err
 	}
@@ -430,7 +455,7 @@ type Preview struct {
 
 // Previews writes every mail with the text it is sent with now.
 func (s *Store) Previews(ctx context.Context) ([]Preview, error) {
-	texts, err := s.savedTexts(ctx, "")
+	texts, err := savedTexts(ctx, s.pool, "")
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +505,7 @@ func (s *Store) SendTest(ctx context.Context, key, to string) (TestResult, error
 	if err != nil {
 		return TestResult{}, err
 	}
-	texts, err := s.savedTexts(ctx, key)
+	texts, err := savedTexts(ctx, s.pool, key)
 	if err != nil {
 		return TestResult{}, err
 	}

@@ -2,6 +2,8 @@ package emailsettings
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"gocms/api/internal/email"
 	"gocms/api/internal/mailtexts"
@@ -163,5 +166,52 @@ func TestEveryMailTheServerSendsHasAnEntry(t *testing.T) {
 		if mailtexts.Find(key) == nil && kind != (notifications.MailArgs{}).Kind() {
 			t.Errorf("the job %q sends the mail %q, which has no entry in mailtexts", kind, key)
 		}
+	}
+}
+
+// Both start from the same read; the save commits while the restore waits for its
+// row. The newer text stays in use, so the restore must not say it was removed.
+func TestARestoreThatWaitedForASaveIsStale(t *testing.T) {
+	s, _, pool := newRefusalTest(t)
+	read, err := s.PutText(t.Context(), "invite", TextInput{Subject: "First", Text: "Join: {link}"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = save.Rollback(context.Background()) }()
+	if _, err := save.Exec(t.Context(), `UPDATE email_texts SET subject = 'Newer', updated_at = updated_at + interval '1 second' WHERE key = 'invite'`); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err := save.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	restored := make(chan error, 1)
+	go func() {
+		_, err := s.RestoreText(t.Context(), "invite", &read.UpdatedAt, nil)
+		restored <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for waiting := false; !waiting; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the restore never waited for the save")
+		}
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND $1::int = ANY (pg_blocking_pids(pid)))`, pid).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := save.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-restored; !errors.Is(err, ErrStaleText) {
+		t.Fatalf("restore after a newer save = %v, want ErrStaleText", err)
+	}
+	texts, err := savedTexts(t.Context(), pool, "invite")
+	if err != nil || !texts["invite"].Edited || texts["invite"].Subject != "Newer" {
+		t.Fatalf("text in use = %+v, %v; want the newer save", texts["invite"], err)
 	}
 }

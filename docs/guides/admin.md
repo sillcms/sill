@@ -195,7 +195,7 @@ Every site has four roles: administrator, editor, author and contributor. When n
 
 You can then choose the role on the **People** tab, in an invite, and on the **Security** page. A copy of a role that has to use two-step verification doesn't have to until you choose it there too.
 
-A role you make can't manage users, other people's API tokens, settings, webhooks, deploys, backups, exports or imports. Those stay with administrators.
+A role you make can't manage users, other people's API tokens, settings, webhooks, deploy hooks, backups, exports or imports. Those stay with administrators. With **Rebuild the site** it can republish the site and see the deploy history.
 
 A role that may create and edit its own entries, but lacks **Publish, schedule and trash their own entries**, works like a contributor: its people edit their own drafts and send them for review. **Edit everyone's entries** covers published entries too. The site keeps showing the published version until someone who may publish puts the change live.
 
