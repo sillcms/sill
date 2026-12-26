@@ -18072,8 +18072,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey */
                     password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -18285,10 +18289,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; exactly one of password or code is required */
+                    /** @description Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey */
                     password?: string;
-                    /** @description Current six-digit authenticator code; exactly one of password or code is required */
+                    /** @description Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password */
                     code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -18349,10 +18355,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; exactly one of password or code is required */
+                    /** @description Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey */
                     password?: string;
-                    /** @description Current six-digit authenticator code; exactly one of password or code is required */
+                    /** @description Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password */
                     code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };

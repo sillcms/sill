@@ -119,27 +119,22 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
-		type beginInput struct {
-			Password string `json:"password"`
-		}
-		in, err := bindBody[beginInput](c)
+		in, err := bindBody[twoFactorProofInput](c)
 		if err != nil {
 			return err
 		}
-		if in.Password == "" {
-			return auth.ValidationError{Msg: "password is required", Field: "password"}
+		if sess.Method == "trusted_browser" {
+			if err := verifyTrustedProof(c, d, u.ID, in); err != nil {
+				return err
+			}
+		} else {
+			if in.Password == "" || in.Code != "" || hasPasskeyProof(in.Passkey) {
+				return auth.ValidationError{Msg: "password is required", Field: "password"}
+			}
+			if err := verifyCurrentPassword(c, d, u.ID, in.Password); err != nil {
+				return err
+			}
 		}
-		if err := allowReauthentication(c, d, u.ID); err != nil {
-			return err
-		}
-		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, loginMetadata(c, d))
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
-		}
-		d.Reauth.Reset(u.ID.String())
 		creation, err := d.Auth.BeginPasskeyRegistration(c.Context(), u.ID, sess.ID)
 		if err != nil {
 			return passkeyHTTPError(err)

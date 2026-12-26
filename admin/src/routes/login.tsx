@@ -458,7 +458,7 @@ function PasskeyStep({
   const adding = setup && !added;
   const add = useMutation({
     mutationFn: async (password: string) => {
-      const credential = await createPasskey(await beginPasskeyRegistration(password));
+      const credential = await createPasskey(await beginPasskeyRegistration({ password }));
       return finishPasskeyRegistration('', credential);
     },
     gcTime: 0,

@@ -74,7 +74,7 @@ You can't turn the authenticator app off on a server without passkeys, or while 
 
 **Let people trust a browser for 30 days** is off until an administrator turns it on. The second step after a password then has a **Don't ask again on this browser for 30 days** checkbox, which is off each time. A person who ticks it signs in on that browser with only their password for the next 30 days. Signing in during that time doesn't make it longer. A person can trust 50 browsers; the next one ends the trust in the oldest.
 
-The trust belongs to one person in one browser. A browser remembers it for the last person who ticked the box in it. Single sign-on asks for the second step every time, also on a trusted browser. So do changes that ask for a password or a code, such as resetting someone's two-step verification.
+The trust belongs to one person in one browser. A browser remembers it for the last person who ticked the box in it. Single sign-on asks for the second step every time, also on a trusted browser. A change that asks for a password or a code, such as new recovery codes, asks a session from a trusted browser for the password first and then a code or a passkey.
 
 Sill asks for the second step again on all of a person's browsers when:
 

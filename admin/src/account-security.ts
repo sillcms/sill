@@ -15,7 +15,11 @@ export type LoginHistoryPage = paths['/api/v1/admin/login-history']['get']['resp
 export type SignInAlert = components['schemas']['SignInAlert'];
 export type EmailChange = components['schemas']['EmailChange'];
 export type OAuthClientGrant = { client_id: string; name: string; scopes: string[] };
-export type TwoFactorProof = { password: string } | { code: string };
+export type TwoFactorProof =
+  | { password: string; code?: never; passkey?: never }
+  | { code: string; password?: never; passkey?: never }
+  | { password: string; code: string; passkey?: never }
+  | { password: string; passkey: PasskeyCredential; code?: never };
 
 export const accountSecurityKeys = {
   all: ['account-security'] as const,
@@ -78,10 +82,10 @@ export function disableTwoFactor(proof: TwoFactorProof) {
   });
 }
 
-export function beginPasskeyRegistration(password: string) {
+export function beginPasskeyRegistration(proof: TwoFactorProof) {
   return api<{ data: PasskeyCreationOptions }>('/security/passkeys/register/begin', {
     method: 'POST',
-    body: JSON.stringify({ password }),
+    body: JSON.stringify(proof),
   }).then((r) => r.data);
 }
 
@@ -90,6 +94,13 @@ export function finishPasskeyRegistration(name: string, credential: PasskeyCrede
     method: 'POST',
     body: JSON.stringify({ name, credential }),
   }).then((r) => r.data);
+}
+
+// The same assertion a passkey sign-in uses, as the second proof of a sensitive
+// change in a session from a trusted browser. It does not sign in again.
+export async function getPasskeyProof(): Promise<PasskeyCredential> {
+  const { data: options } = await api<{ data: PasskeyAssertionOptions }>('/session/passkey/begin', { method: 'POST' });
+  return getPasskey(options);
 }
 
 // A passkey signs in on its own. second_step makes the server refuse one that is
@@ -265,6 +276,10 @@ export function qrPicture(value: string): { size: number; path: string } {
     }
   }
   return { size: modules + margin * 2, path };
+}
+
+export function trustedProofRequired(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401 && err.problem.detail === 'enter a current authenticator code or use a passkey';
 }
 
 export function securityErrorText(err: unknown): string {

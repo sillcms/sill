@@ -10,6 +10,7 @@ import {
   deletePasskey,
   disableTwoFactor,
   finishPasskeyRegistration,
+  getPasskeyProof,
   type Passkey,
   type PasskeyCredential,
   passkeysQuery,
@@ -22,6 +23,7 @@ import {
   accountSecurityKeys,
   securityErrorText,
   trustedBrowsersQuery,
+  trustedProofRequired,
   type TwoFactorProof,
   type TwoFactorStatus,
   twoFactorStatusQuery,
@@ -86,7 +88,7 @@ function AccountSecurityPage() {
 }
 
 function passwordProof(proof: TwoFactorProof): string {
-  if (!('password' in proof)) throw new Error('Enter your password.');
+  if (!proof.password) throw new Error('Enter your password.');
   return proof.password;
 }
 
@@ -382,6 +384,8 @@ function ProofDialog<T>({
   onClose: () => void;
 }) {
   const formId = useId();
+  const [trustedPassword, setTrustedPassword] = useState('');
+  const [secondMethod, setSecondMethod] = useState<'code' | 'passkey'>('code');
   const {
     register,
     handleSubmit,
@@ -394,28 +398,64 @@ function ProofDialog<T>({
     defaultValues: { method: 'password', secret: '' },
   });
   const method = watch('method');
+  const needsSecond = trustedPassword !== '';
+  const showError = (err: Error) => {
+    if (!applyServerErrors(err, setError, ['secret'])) setError('root.server', { message: securityErrorText(err) });
+  };
+  const finish = (result: T) => {
+    setTrustedPassword('');
+    proofMutation.reset();
+    passkeyProof.reset();
+    onSuccess(result);
+  };
   const proofMutation = useMutation({
     mutationFn: submit,
     gcTime: 0,
     meta: { errorToast: false },
-    onError: (err) => {
-      if (!applyServerErrors(err, setError, ['secret'])) setError('root.server', { message: securityErrorText(err) });
+    onError: (err, proof) => {
+      if (trustedProofRequired(err) && proof.password) {
+        setTrustedPassword(proof.password);
+        setSecondMethod('code');
+        reset({ method: 'code', secret: '' });
+        return;
+      }
+      showError(err);
     },
   });
+  const passkeyProof = useMutation({
+    mutationFn: async () => {
+      const credential = await getPasskeyProof();
+      return submit({ password: trustedPassword, passkey: credential });
+    },
+    gcTime: 0,
+    meta: { errorToast: false },
+    onError: showError,
+  });
   const switchMethod = (next: ProofForm['method']) => reset({ method: next, secret: '' });
+  const close = () => {
+    setTrustedPassword('');
+    onClose();
+  };
+  const busy = proofMutation.isPending || passkeyProof.isPending;
 
   return (
     <Dialog
       open
       title={title}
-      description={description}
-      onOpenChange={(open) => !open && onClose()}
+      description={needsSecond ? 'This browser skipped the second step at sign-in. Enter a current authenticator code or use a passkey.' : description}
+      onOpenChange={(open) => !open && close()}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" form={formId} variant="primary" busy={proofMutation.isPending}>
-            Continue
-          </Button>
+          <Button onClick={close}>Cancel</Button>
+          {needsSecond && secondMethod === 'passkey' ? (
+            <Button variant="primary" busy={busy} onClick={() => passkeyProof.mutate(undefined, { onSuccess: finish })}>
+              {busy ? 'Checking…' : 'Use a passkey'}
+            </Button>
+          ) : (
+            <Button type="submit" form={formId} variant="primary" busy={busy}>
+              Continue
+            </Button>
+          )}
         </>
       }
     >
@@ -423,27 +463,50 @@ function ProofDialog<T>({
         id={formId}
         noValidate
         onSubmit={handleSubmit((values) => {
-          const proof: TwoFactorProof = values.method === 'password' ? { password: values.secret } : { code: values.secret };
-          proofMutation.mutate(proof, {
-            onSuccess: (result) => {
-              proofMutation.reset();
-              onSuccess(result);
-            },
-          });
+          const proof: TwoFactorProof = needsSecond
+            ? { password: trustedPassword, code: values.secret }
+            : values.method === 'password'
+              ? { password: values.secret }
+              : { code: values.secret };
+          proofMutation.mutate(proof, { onSuccess: finish });
         })}
       >
         <FormAlert errors={errors} />
-        <Field label={method === 'password' ? 'Password' : 'Authenticator code'} error={errors.secret?.message}>
-          {method === 'password' ? (
-            <Input type="password" autoComplete="current-password" {...register('secret')} />
-          ) : (
-            <Input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...register('secret')} />
-          )}
-        </Field>
-        {allowCode && (
-          <Button variant="ghost" size="sm" onClick={() => switchMethod(method === 'password' ? 'code' : 'password')}>
-            {method === 'password' ? 'Use an authenticator code instead' : 'Use your password instead'}
-          </Button>
+        {needsSecond ? (
+          <>
+            {secondMethod === 'code' && (
+              <Field label="Authenticator code" error={errors.secret?.message}>
+                <Input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...register('secret')} />
+              </Field>
+            )}
+            {passkeysSupported() && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setSecondMethod(secondMethod === 'code' ? 'passkey' : 'code');
+                  reset({ method: 'code', secret: '' });
+                }}
+              >
+                {secondMethod === 'code' ? 'Use a passkey instead' : 'Use an authenticator code instead'}
+              </Button>
+            )}
+          </>
+        ) : (
+          <>
+            <Field label={method === 'password' ? 'Password' : 'Authenticator code'} error={errors.secret?.message}>
+              {method === 'password' ? (
+                <Input type="password" autoComplete="current-password" {...register('secret')} />
+              ) : (
+                <Input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...register('secret')} />
+              )}
+            </Field>
+            {allowCode && (
+              <Button variant="ghost" size="sm" onClick={() => switchMethod(method === 'password' ? 'code' : 'password')}>
+                {method === 'password' ? 'Use an authenticator code instead' : 'Use your password instead'}
+              </Button>
+            )}
+          </>
         )}
       </form>
     </Dialog>
@@ -534,7 +597,7 @@ function PasskeysCard({ passkeys, secondStep }: { passkeys: Passkey[] | null; se
           title="Add a passkey"
           description="Enter your password, then follow your browser's passkey prompt."
           submit={async (proof) => {
-            const options = await beginPasskeyRegistration(passwordProof(proof));
+            const options = await beginPasskeyRegistration(proof);
             return createPasskey(options);
           }}
           onSuccess={(credential) => {

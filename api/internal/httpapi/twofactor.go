@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 
 	"github.com/gofiber/fiber/v3"
@@ -93,7 +95,7 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		if sess != nil && c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
-		if err := requireTwoFactorProof(c, d, u.ID); err != nil {
+		if err := requireTwoFactorProof(c, d, u.ID, sess); err != nil {
 			return err
 		}
 		codes, err := d.Auth.RegenerateRecoveryCodes(c.Context(), u.ID)
@@ -110,7 +112,7 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		if sess != nil && c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
-		if err := requireTwoFactorProof(c, d, u.ID); err != nil {
+		if err := requireTwoFactorProof(c, d, u.ID, sess); err != nil {
 			return err
 		}
 		if err := d.Auth.DisableTwoFactor(c.Context(), u.ID, sess.ID); err != nil {
@@ -144,31 +146,105 @@ func loginMetadata(c fiber.Ctx, d Deps) auth.LoginMetadata {
 	}
 }
 
-func requireTwoFactorProof(c fiber.Ctx, d Deps, userID uuid.UUID) error {
-	type proofInput struct {
-		Password string `json:"password"`
-		Code     string `json:"code"`
-	}
-	in, err := bindBody[proofInput](c)
+const trustedSecondProofDetail = "enter a current authenticator code or use a passkey"
+
+type twoFactorProofInput struct {
+	Password string          `json:"password"`
+	Code     string          `json:"code"`
+	Passkey  json.RawMessage `json:"passkey"`
+}
+
+func hasPasskeyProof(raw json.RawMessage) bool {
+	return len(raw) != 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+// requireTwoFactorProof keeps the password-or-code proof every sensitive
+// two-step change has. A session the trusted browser signed in skipped that
+// step, so there the password comes first and a code or a passkey follows.
+func requireTwoFactorProof(c fiber.Ctx, d Deps, userID uuid.UUID, sess *auth.Session) error {
+	in, err := bindBody[twoFactorProofInput](c)
 	if err != nil {
 		return err
 	}
-	if (in.Password == "") == (in.Code == "") {
-		return auth.ValidationError{Msg: "provide exactly one of password or code", Field: "password"}
+	passkey := hasPasskeyProof(in.Passkey)
+	if sess.Method != "trusted_browser" {
+		if passkey || (in.Password == "") == (in.Code == "") {
+			return auth.ValidationError{Msg: "provide exactly one of password or code", Field: "password"}
+		}
+		if in.Password != "" {
+			return verifyCurrentPassword(c, d, userID, in.Password)
+		}
+		return verifyCodeProof(c, d, userID, in.Code)
 	}
-	if in.Password != "" {
-		return verifyCurrentPassword(c, d, userID, in.Password)
+	return verifyTrustedProof(c, d, userID, in)
+}
+
+func verifyTrustedProof(c fiber.Ctx, d Deps, userID uuid.UUID, in twoFactorProofInput) error {
+	passkey := hasPasskeyProof(in.Passkey)
+	if in.Password == "" {
+		return auth.ValidationError{Msg: "password is required", Field: "password"}
+	}
+	if in.Code != "" && passkey {
+		return auth.ValidationError{Msg: "provide exactly one of code or passkey", Field: "code"}
 	}
 	if err := allowReauthentication(c, d, userID); err != nil {
 		return err
 	}
+	if err := checkCurrentPassword(c, d, userID, in.Password); err != nil {
+		return err
+	}
+	if in.Code == "" && !passkey {
+		return fiber.NewError(fiber.StatusUnauthorized, trustedSecondProofDetail)
+	}
+	var err error
+	if in.Code != "" {
+		err = checkCodeProof(c, d, userID, in.Code)
+	} else {
+		err = checkPasskeyProof(c, d, userID, in.Passkey)
+	}
+	if err != nil {
+		return err
+	}
+	d.Reauth.Reset(userID.String())
+	return nil
+}
+
+func verifyCodeProof(c fiber.Ctx, d Deps, userID uuid.UUID, code string) error {
+	if err := allowReauthentication(c, d, userID); err != nil {
+		return err
+	}
+	if err := checkCodeProof(c, d, userID, code); err != nil {
+		return err
+	}
+	d.Reauth.Reset(userID.String())
+	return nil
+}
+
+func checkCodeProof(c fiber.Ctx, d Deps, userID uuid.UUID, code string) error {
 	meta := loginMetadata(c, d)
-	if err := d.Auth.ConsumeTwoFactorCode(c.Context(), userID, in.Code, meta); errors.Is(err, auth.ErrInvalidTwoFactorCode) {
+	if err := d.Auth.ConsumeTwoFactorCode(c.Context(), userID, code, meta); errors.Is(err, auth.ErrInvalidTwoFactorCode) {
 		return fiber.NewError(fiber.StatusUnauthorized, "invalid two-step verification code")
 	} else if err != nil {
 		return err
 	}
-	d.Reauth.Reset(userID.String())
+	return nil
+}
+
+func checkPasskeyProof(c fiber.Ctx, d Deps, userID uuid.UUID, proof json.RawMessage) error {
+	meta := loginMetadata(c, d)
+	owner, _, err := d.Auth.FinishPasskeyLogin(c.Context(), proof, meta)
+	if errors.Is(err, auth.ErrPasskeyLoginLimited) {
+		return tooManyTwoFactorAttempts(c)
+	}
+	if err != nil {
+		return passkeyHTTPError(err)
+	}
+	if owner != userID {
+		if err := d.Auth.RecordRefusedPasskey(c.Context(), userID, meta); err != nil {
+			return err
+		}
+		return fiber.NewError(fiber.StatusUnauthorized, "this passkey belongs to another account")
+	}
 	return nil
 }
 

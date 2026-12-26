@@ -17142,7 +17142,17 @@
                 "properties": {
                   "password": {
                     "type": "string",
-                    "description": "Current account password"
+                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6,
+                    "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"
+                  },
+                  "passkey": {
+                    "$ref": "#/components/schemas/PasskeyCredential",
+                    "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"
                   }
                 }
               }
@@ -17485,7 +17495,7 @@
         "description": "Also ends the trust in the user's browsers and their other sessions that a code or a recovery code signed in, and those with no recorded method.",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; exactly one of password or code is required"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; exactly one of password or code is required"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password"}, "passkey": {"$ref": "#/components/schemas/PasskeyCredential", "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"}}}}}},
         "responses": {
           "204": {"description": "Done"},
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -17523,7 +17533,7 @@
         "summary": "Replace the user's recovery codes and return the new plaintext set once",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; exactly one of password or code is required"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; exactly one of password or code is required"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password"}, "passkey": {"$ref": "#/components/schemas/PasskeyCredential", "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"}}}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"type": "object", "required": ["recovery_codes"], "properties": {"recovery_codes": {"type": "array", "items": {"type": "string"}, "minItems": 10, "maxItems": 10}}}}}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
