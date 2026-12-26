@@ -120,7 +120,7 @@ function SecurityPage() {
       ) : sessionPolicy.data ? (
         <SessionPolicyCard policy={sessionPolicy.data} />
       ) : null}
-      <Card title="Audit log" description="Every successful write in the admin: who made it, what changed and how.">
+      <Card title="Audit log" description="Who changed what, when and how: in the admin, by API tokens, connected apps and MCP.">
         <Link to="/settings/audit-log" className="ui-btn ui-btn-sm">Open audit log</Link>
       </Card>
     </AccountSecurityPage>

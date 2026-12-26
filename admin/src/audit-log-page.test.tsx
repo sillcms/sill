@@ -165,6 +165,11 @@ test('delete and bulk rows do not link the object they name', async () => {
   expect(host.textContent).toContain('Published entries in bulk');
 });
 
+test('discarding a draft keeps the link to its entry', async () => {
+  const { host } = await open('/settings/audit-log', answerRows([{ ...row, action: 'entries.draft_delete' }]));
+  expect(host.querySelector(`a[href="/entries/${entryId}"]`)?.textContent).toBe('About');
+});
+
 test('Load more asks for the cursor and keeps the rows already read', async () => {
   const older = { ...row, id: '4bd58d13-c18e-4c06-90e8-67421dbb3f9d', object_name: 'Older' };
   let calls = 0;
@@ -180,6 +185,11 @@ test('Load more asks for the cursor and keeps the rows already read', async () =
   expect(lastAsked('/audit-log')?.searchParams.get('cursor')).toBe('cursor-1');
   expect(host.textContent).toContain('About');
   expect(host.textContent).toContain('Older');
+});
+
+test('the last page offers no more rows', async () => {
+  await open('/settings/audit-log', answerRows([row]));
+  expect(button('Load more')).toBeUndefined();
 });
 
 test('the download is the file the server makes for the same filters', async () => {
@@ -198,10 +208,10 @@ test('the download is the file the server makes for the same filters', async () 
 
 test('empty, filtered-empty, loading and error states each say what happened', async () => {
   const empty = await open('/settings/audit-log', answerRows([]));
-  expect(empty.host.textContent).toContain('No writes yet.');
+  expect(empty.host.textContent).toContain('Nothing recorded yet.');
 
   const filtered = await open('/settings/audit-log?item=nothing', answerRows([]));
-  expect(filtered.host.textContent).toContain('No writes match these filters.');
+  expect(filtered.host.textContent).toContain('No rows match these filters.');
 
   const failing = await open('/settings/audit-log', (path) => {
     if (path === '/audit-log') return Response.json({ detail: 'broken' }, { status: 500 });

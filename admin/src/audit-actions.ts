@@ -129,7 +129,6 @@ export const ACTION_WORDS: Record<string, string> = {
   'users.passkey_rename': 'Renamed a passkey',
   'users.password': 'Changed a password',
   'users.password_reset': 'Sent a password reset',
-  'users.preferences': 'Updated preferences',
   'users.profile': 'Updated a profile',
   'users.reactivate': 'Reactivated a user',
   'users.role': 'Changed a user role',

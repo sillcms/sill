@@ -91,7 +91,7 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
     <Page label="Audit log">
       <PageHeader
         title="Audit log"
-        sub="Every successful write in the admin, newest first."
+        sub="Every change saved in the admin, by API tokens, connected apps and MCP, newest first."
         actions={
           <Button size="sm" onClick={() => download.mutate()} busy={download.isPending} disabled={rows.length === 0}>
             <Download size={14} aria-hidden />{download.isPending ? 'Downloading…' : 'Download CSV'}
@@ -136,7 +136,7 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
         {filtered && <Button size="sm" variant="ghost" onClick={() => void navigate({ search: {} })}>Clear filters</Button>}
       </Toolbar>
       <p className="ui-help" role="status">
-        {rows.length} {rows.length === 1 ? 'write' : 'writes'} shown. The CSV has the newest {limit.toLocaleString()} matching rows at most.
+        {rows.length} {rows.length === 1 ? 'row' : 'rows'} shown. The CSV has the newest {limit.toLocaleString()} matching rows at most.
       </p>
       {list.isError && !list.data ? (
         <div className="ui-tbl-wrap">
@@ -161,7 +161,7 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
             </tbody>
           </Table>
           {!list.isPending && rows.length === 0 && (
-            <EmptyState title={filtered ? 'No writes match these filters.' : 'No writes yet.'} />
+            <EmptyState title={filtered ? 'No rows match these filters.' : 'Nothing recorded yet.'} />
           )}
         </div>
       )}
@@ -183,7 +183,7 @@ function AuditRow({ row, namesHidden }: { row: AuditLogRow; namesHidden: boolean
   const viewedAs = row.impersonated ? `As ${row.actor?.name ?? 'somebody'}` : undefined;
   return (
     <tr>
-      <td className="ui-num"><time dateTime={row.created_at}>{formatDateTime(row.created_at)}</time></td>
+      <td><time dateTime={row.created_at}>{formatDateTime(row.created_at)}</time></td>
       <td data-label="Who">
         {writer}
         {viewedAs && <span className="pg-sub">{viewedAs}</span>}
@@ -200,7 +200,7 @@ function AuditRow({ row, namesHidden }: { row: AuditLogRow; namesHidden: boolean
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const deletedOrBulk = (action: string) => action.includes('delete') || action.includes('bulk');
+const deletedOrBulk = (action: string) => /\.(account_|folder_)?delete$/.test(action) || action.includes('bulk');
 
 function AuditObject({ row }: { row: AuditLogRow }) {
   const fallback = row.object_id && !uuid.test(row.object_id) ? row.object_id : kindWords(row.object_kind);

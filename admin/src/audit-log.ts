@@ -52,7 +52,8 @@ export const auditLogPagesQuery = (filters: AuditLogFilters) =>
       return api<AuditLogPage>(`/audit-log?${query}`, { signal });
     },
     initialPageParam: '',
-    getNextPageParam: (last) => last.next_cursor,
+    // The last page has an empty cursor, which would ask for the first page again.
+    getNextPageParam: (last) => last.next_cursor || undefined,
   });
 
 export function exportAuditLog(filters: AuditLogFilters) {
