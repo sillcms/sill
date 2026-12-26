@@ -324,7 +324,7 @@ func (s *Store) Send(ctx context.Context, m email.Message) error {
 	if err != nil {
 		return err
 	}
-	texts, err := s.savedTexts(ctx, m.Key)
+	texts, err := savedTexts(ctx, s.pool, m.Key)
 	if err != nil {
 		return err
 	}
@@ -455,7 +455,7 @@ type Preview struct {
 
 // Previews writes every mail with the text it is sent with now.
 func (s *Store) Previews(ctx context.Context) ([]Preview, error) {
-	texts, err := s.savedTexts(ctx, "")
+	texts, err := savedTexts(ctx, s.pool, "")
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +505,7 @@ func (s *Store) SendTest(ctx context.Context, key, to string) (TestResult, error
 	if err != nil {
 		return TestResult{}, err
 	}
-	texts, err := s.savedTexts(ctx, key)
+	texts, err := savedTexts(ctx, s.pool, key)
 	if err != nil {
 		return TestResult{}, err
 	}

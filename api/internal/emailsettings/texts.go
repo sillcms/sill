@@ -73,8 +73,10 @@ type savedText struct {
 
 // savedTexts returns the saved text of the mail called key, or of every mail
 // when key is empty, by key.
-func (s *Store) savedTexts(ctx context.Context, key string) (map[string]savedText, error) {
-	rows, err := s.pool.Query(ctx, `SELECT t.key, t.subject, t.text, t.updated_at, t.edited, u.name, u.email
+func savedTexts(ctx context.Context, q interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, key string) (map[string]savedText, error) {
+	rows, err := q.Query(ctx, `SELECT t.key, t.subject, t.text, t.updated_at, t.edited, u.name, u.email
 		FROM email_texts t LEFT JOIN users u ON u.id = t.updated_by WHERE $1 IN ('', t.key)`, key)
 	if err != nil {
 		return nil, fmt.Errorf("load mail texts: %w", err)
@@ -134,7 +136,7 @@ func (s *Store) text(mail *mailtexts.Mail, texts map[string]savedText) Text {
 
 // Texts lists what every mail says.
 func (s *Store) Texts(ctx context.Context) ([]Text, error) {
-	saved, err := s.savedTexts(ctx, "")
+	saved, err := savedTexts(ctx, s.pool, "")
 	if err != nil {
 		return nil, err
 	}
@@ -211,14 +213,15 @@ func (s *Store) RestoreText(ctx context.Context, key string, readAt *time.Time, 
 	if mail == nil {
 		return Text{}, ErrNoText
 	}
-	var changedAt *time.Time
+	var texts map[string]savedText
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var edited bool
 		var at time.Time
 		// The lock comes first: a save that commits while this waits is then the row
 		// that gets compared.
 		err := tx.QueryRow(ctx, `SELECT edited, updated_at FROM email_texts WHERE key = $1 FOR UPDATE`, key).Scan(&edited, &at)
-		if errors.Is(err, pgx.ErrNoRows) {
+		missing := errors.Is(err, pgx.ErrNoRows)
+		if missing {
 			at, err = never, nil
 		}
 		if err != nil {
@@ -227,11 +230,19 @@ func (s *Store) RestoreText(ctx context.Context, key string, readAt *time.Time, 
 		if readAt != nil && !readAt.Equal(at) && (edited || !readAt.Equal(never)) {
 			return ErrStaleText
 		}
-		if !edited {
+		if missing {
 			return nil
 		}
-		return tx.QueryRow(ctx, `UPDATE email_texts SET subject = '', text = '', edited = false, updated_at = now(), updated_by = $2
-			WHERE key = $1 RETURNING updated_at`, key, authorID(actor)).Scan(&changedAt)
+		if !edited {
+			texts, err = savedTexts(ctx, tx, key)
+			return err
+		}
+		saved := savedText{Key: key}
+		saved.UpdatedByName, saved.UpdatedByEmail = authorNames(actor)
+		err = tx.QueryRow(ctx, `UPDATE email_texts SET subject = '', text = '', edited = false, updated_at = now(), updated_by = $2
+			WHERE key = $1 RETURNING updated_at`, key, authorID(actor)).Scan(&saved.UpdatedAt)
+		texts = map[string]savedText{key: saved}
+		return err
 	})
 	if errors.Is(err, ErrStaleText) {
 		return Text{}, ErrStaleText
@@ -239,14 +250,5 @@ func (s *Store) RestoreText(ctx context.Context, key string, readAt *time.Time, 
 	if err != nil {
 		return Text{}, fmt.Errorf("restore mail text: %w", err)
 	}
-	if changedAt == nil {
-		texts, err := s.savedTexts(ctx, key)
-		if err != nil {
-			return Text{}, err
-		}
-		return s.text(mail, texts), nil
-	}
-	saved := savedText{Key: key, UpdatedAt: *changedAt}
-	saved.UpdatedByName, saved.UpdatedByEmail = authorNames(actor)
-	return s.text(mail, map[string]savedText{key: saved}), nil
+	return s.text(mail, texts), nil
 }

@@ -210,7 +210,7 @@ func TestARestoreThatWaitedForASaveIsStale(t *testing.T) {
 	if err := <-restored; !errors.Is(err, ErrStaleText) {
 		t.Fatalf("restore after a newer save = %v, want ErrStaleText", err)
 	}
-	texts, err := s.savedTexts(t.Context(), "invite")
+	texts, err := savedTexts(t.Context(), pool, "invite")
 	if err != nil || !texts["invite"].Edited || texts["invite"].Subject != "Newer" {
 		t.Fatalf("text in use = %+v, %v; want the newer save", texts["invite"], err)
 	}
