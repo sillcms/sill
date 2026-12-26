@@ -33,7 +33,17 @@ An administrator can turn this off with **Allow people to stay signed in** on th
 
 A kept session ends early like any other: at a password change or reset, when the account is deactivated, with **Sign out all other sessions** on the **Sessions** page, or with **Sign out** next to it in the list. Viewing the admin as another user ends when your own session does, and after 30 minutes at the latest. On a kept session the view also ends once the session has been idle for longer than the site policy allows, although you stay signed in.
 
-Removing a passkey or an authenticator ends the other sessions signed in that way, kept or not. The session you remove it from stays open. Sill does not record which passkey signed a session in, so removing one passkey ends the sessions of all of them.
+Removing a passkey or an authenticator ends the other sessions signed in that way, kept or not. The session you remove it from stays open. Sill does not record which passkey signed a session in, so removing one passkey ends the sessions of all of them. You cannot remove a passkey when it is the last way you have to sign in.
+
+## Connect a single sign-on account
+
+**Account security** shows **Connected accounts** when a provider is configured, or while an account of a provider that is no longer configured is still connected. Choose **Connect \<provider\>**, prove it's you with your password or a current authenticator code, and finish at the provider in the same browser. The provider's email must be verified and allowed by the single sign-on rules, but it doesn't have to be your email in Sill.
+
+Connecting never signs anyone in and never changes your email, name or role. It also doesn't make the provider the owner of your email address. You can connect one account of the configured provider; connecting the same account again changes nothing, and an account that belongs to someone else is refused without saying whose it is.
+
+**Disconnect** asks you to confirm and prove it's you again. It ends your other sessions that single sign-on started and keeps this browser signed in. You can't disconnect the last way you have to sign in: keep a password, a passkey that works here, or an account of the configured provider. When the disconnected provider managed your email address, the address belongs to Sill again. Both connecting and disconnecting send the account safety email and appear in the audit log.
+
+On **Security**, the single sign-on provider's name has the number of users with an account of that provider beside it.
 
 Sill does not ask the single sign-on provider again while a session is open. When someone leaves, deactivate their account in Sill as well as at the provider, or a session they kept can stay open for up to 90 days.
 
@@ -74,7 +84,7 @@ You can't turn the authenticator app off on a server without passkeys, or while 
 
 **Let people trust a browser for 30 days** is off until an administrator turns it on. The second step after a password then has a **Don't ask again on this browser for 30 days** checkbox, which is off each time. A person who ticks it signs in on that browser with only their password for the next 30 days. Signing in during that time doesn't make it longer. A person can trust 50 browsers; the next one ends the trust in the oldest.
 
-The trust belongs to one person in one browser. A browser remembers it for the last person who ticked the box in it. Single sign-on asks for the second step every time, also on a trusted browser. Changing how you sign in asks a session from a trusted browser for the password first and then a code or a passkey: setting up the app or turning it off, new recovery codes, and adding or removing a passkey. Someone who has neither an app nor a passkey enters only the password.
+The trust belongs to one person in one browser. A browser remembers it for the last person who ticked the box in it. Single sign-on asks for the second step every time, also on a trusted browser. Changing how you sign in asks a session from a trusted browser for the password first and then a code or a passkey: setting up the app or turning it off, new recovery codes, adding or removing a passkey, and connecting or disconnecting a single sign-on account. Someone who has neither an app nor a passkey enters only the password.
 
 A session from a trusted browser also confirms it's you once in ten minutes before anything that gives lasting access: a new or rotated API token, allowing an app on the OAuth consent page, a password or email change, deleting the account, downloading a backup, starting a WordPress import, which creates accounts, or an administrator's change to users, invitations, roles, publishing permission, two-step verification, or the sign-in rules. When it is needed, the admin opens **Confirm it's you** over the page; after the proof, it sends what you first tried again. Cancel closes it without changing the form or saving anything. On the OAuth consent page, follow the link to **Account security**, use the same button there, and reload the consent page. **Deny** always works without the proof.
 

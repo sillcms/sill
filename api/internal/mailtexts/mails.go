@@ -84,6 +84,32 @@ var (
 			{Name: "link", Description: "The address of the account security page", Sample: sampleAdmin + "/account/security", Required: true, Link: true},
 		},
 	})
+	OIDCAccountConnected = add(Mail{
+		Key: "oidc_account_connected", Name: "Connected account added",
+		Group:       Access,
+		Description: "Tells someone that a single sign-on account was connected to their account.",
+		Subject:     "A connected account was added",
+		Text: "The {provider} account {email} was connected to your account. " +
+			"If this was not you, disconnect it and change your password.\n\n{link}",
+		Placeholders: []Placeholder{
+			{Name: "provider", Description: "The single sign-on provider's name", Sample: "Google", Required: true},
+			{Name: "email", Description: "The email address the provider gave", Sample: "sam@example.com", Required: true},
+			{Name: "link", Description: "The address of the account security page", Sample: sampleAdmin + "/account/security", Required: true, Link: true},
+		},
+	})
+	OIDCAccountDisconnected = add(Mail{
+		Key: "oidc_account_disconnected", Name: "Connected account removed",
+		Group:       Access,
+		Description: "Tells someone that a single sign-on account was disconnected from their account.",
+		Subject:     "A connected account was removed",
+		Text: "The {provider} account {email} was disconnected from your account. " +
+			"If this was not you, change your password.\n\n{link}",
+		Placeholders: []Placeholder{
+			{Name: "provider", Description: "The single sign-on provider's name", Sample: "Google", Required: true},
+			{Name: "email", Description: "The email address the provider gave", Sample: "sam@example.com", Required: true},
+			{Name: "link", Description: "The address of the account security page", Sample: sampleAdmin + "/account/security", Required: true, Link: true},
+		},
+	})
 	FailedSignIns = add(Mail{
 		Key: "sign_in.suspicious", Name: "Failed sign-ins",
 		Group:       Access,

@@ -3,10 +3,13 @@ package httpapi
 import (
 	"errors"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 
+	"gocms/api/internal/audit"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/sitecache"
@@ -65,7 +68,11 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 			Secure:   secureSessionCookie(c, d),
 			SameSite: fiber.CookieSameSiteLaxMode,
 		})
+		connecting := d.Auth.OIDCStateIsConnect(c.Context(), c.Query("state"))
 		fail := func(reason string) error {
+			if connecting {
+				return c.Redirect().Status(fiber.StatusSeeOther).To(withOIDCNotice(strings.TrimSuffix(loginURL, "/login")+"/account/security", reason))
+			}
 			return c.Redirect().Status(fiber.StatusSeeOther).To(loginURL + "?sso=" + url.QueryEscape(reason))
 		}
 		providerError := c.Query("error")
@@ -80,16 +87,36 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 				"event", "auth.oidc.provider_error", "code", providerError[:min(len(providerError), 100)])
 			return fail("failed")
 		}
-		result, err := d.Auth.FinishOIDCSignIn(c.Context(), c.Query("state"), binding, c.Query("code"), loginMetadata(c, d))
+		currentSessionID := uuid.Nil
+		if cookie := c.Cookies(auth.SessionCookieName); cookie != "" {
+			if _, sess, err := d.Auth.ResolveSessionPassive(c.Context(), cookie); err == nil {
+				currentSessionID = sess.ID
+			}
+		}
+		result, err := d.Auth.FinishOIDCCallback(c.Context(), c.Query("state"), binding, c.Query("code"), currentSessionID, loginMetadata(c, d))
 		if err != nil {
 			return fail(oidcFailureReason(c, err))
 		}
-		setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
-		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
-		if result.SecondFactor != "" {
-			return c.Redirect().Status(fiber.StatusSeeOther).To(d.Auth.OIDCTwoFactorURL(result.ReturnTo, result.LoginResult))
+		if result.Connect != nil {
+			connected := result.Connect
+			if connected.Changed {
+				recordWrite(c, d.Audit, &connected.User, audit.Input{
+					Action: "users.identity_connect", ObjectKind: "identity", ObjectID: connected.IdentityID.String(), ObjectName: connected.Email, Changes: 1,
+				})
+			}
+			notice := "connected"
+			if !connected.Changed {
+				notice = "unchanged"
+			}
+			return c.Redirect().Status(fiber.StatusSeeOther).To(withOIDCNotice(connected.ReturnTo, notice))
 		}
-		return c.Redirect().Status(fiber.StatusSeeOther).To(result.ReturnTo)
+		signin := result.SignIn
+		setSessionCookie(c, d, signin.SessionToken, signin.ExpiresAt)
+		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
+		if signin.SecondFactor != "" {
+			return c.Redirect().Status(fiber.StatusSeeOther).To(d.Auth.OIDCTwoFactorURL(signin.ReturnTo, signin.LoginResult))
+		}
+		return c.Redirect().Status(fiber.StatusSeeOther).To(signin.ReturnTo)
 	})
 }
 
@@ -107,6 +134,17 @@ func setOIDCBindingCookie(c fiber.Ctx, d Deps, binding string) {
 		// redirect to the callback.
 		SameSite: fiber.CookieSameSiteLaxMode,
 	})
+}
+
+func withOIDCNotice(target, notice string) string {
+	u, err := url.Parse(target)
+	if err != nil {
+		return target
+	}
+	q := u.Query()
+	q.Set("identity", notice)
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // oidcFailureReason maps a callback error to the code the sign-in page
@@ -133,6 +171,7 @@ func oidcFailureReason(c fiber.Ctx, err error) string {
 // from the server configuration, read-only, and the editable policy.
 type oidcSettings struct {
 	Provider string `json:"provider"`
+	Users    int    `json:"users"`
 	auth.OIDCPolicy
 }
 
@@ -142,7 +181,11 @@ func registerOIDCPolicyRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, oidcSettings{Provider: d.Auth.OIDCProviderName(), OIDCPolicy: p})
+		users, err := d.Auth.CountOIDCUsers(c.Context())
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, oidcSettings{Provider: d.Auth.OIDCProviderName(), Users: users, OIDCPolicy: p})
 	})
 	adm.Put("/security/oidc-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, requireSecondStep(d), func(c fiber.Ctx) error {
 		type oidcPolicyInput struct {
@@ -164,6 +207,10 @@ func registerOIDCPolicyRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, oidcSettings{Provider: d.Auth.OIDCProviderName(), OIDCPolicy: p})
+		users, err := d.Auth.CountOIDCUsers(c.Context())
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, oidcSettings{Provider: d.Auth.OIDCProviderName(), Users: users, OIDCPolicy: p})
 	})
 }

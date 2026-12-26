@@ -6,8 +6,11 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
   beginPasskeyRegistration,
+  type ConnectedAccount,
+  connectedAccountsQuery,
   createPasskey,
   deletePasskey,
+  disconnectConnectedAccount,
   disableTwoFactor,
   finishPasskeyRegistration,
   type Passkey,
@@ -19,6 +22,7 @@ import {
   removeTrustedBrowser,
   removeTrustedBrowsers,
   renamePasskey,
+  startConnectedAccount,
   accountSecurityKeys,
   securityErrorText,
   trustedBrowsersQuery,
@@ -28,6 +32,7 @@ import {
 } from '../../../account-security';
 import { AccountSecurityPage as AccountLayout } from '../../../account-security-layout';
 import { sessionQuery, startTwoFactorEnrollment } from '../../../api';
+import { ssoProviderQuery } from '../../../sso';
 import { setupKey } from '../../../auth';
 import { applyServerErrors } from '../../../form-errors';
 import { formatDate } from '../../../format';
@@ -44,10 +49,15 @@ import '../../../account.css';
 import '../../../screens.css';
 
 export const Route = createFileRoute('/_app/account/security')({
-  validateSearch: z.object({ proof: z.literal('second-step').optional().catch(undefined) }),
+  validateSearch: z.object({
+    proof: z.literal('second-step').optional().catch(undefined),
+    identity: z.string().max(100).optional().catch(undefined),
+  }),
   loader: ({ context }) => {
     void context.queryClient.query(twoFactorStatusQuery).catch(noop);
     void context.queryClient.query(passkeysQuery).catch(noop);
+    void context.queryClient.query(connectedAccountsQuery).catch(noop);
+    void context.queryClient.query(ssoProviderQuery).catch(noop);
   },
   component: AccountSecurityPage,
 });
@@ -84,6 +94,7 @@ function AccountSecurityPage() {
           onClose={() => setConfirming(false)}
         />
       )}
+      {search.identity && <IdentityNotice reason={search.identity} />}
       {profile?.password_changed_at && !profile.impersonation && (
         <p className="pg-note">Password last changed: {formatDate(profile.password_changed_at)}</p>
       )}
@@ -109,9 +120,147 @@ function AccountSecurityPage() {
       ) : (
         <PasskeysCard passkeys={passkeys.data ?? null} secondStep={status.data?.allowed_methods.includes('passkey') ?? true} />
       )}
+      {profile && !profile.impersonation && <ConnectedAccountsCard />}
       {/* The API keeps the list from someone who views as this user. */}
       {status.data?.allow_trusted_browsers && profile && !profile.impersonation && <TrustedBrowsersCard />}
     </AccountLayout>
+  );
+}
+
+const IDENTITY_MESSAGES: Record<string, { error?: boolean; text: string }> = {
+  connected: { text: 'Account connected.' },
+  unchanged: { text: 'That account was already connected. Nothing changed.' },
+  expired: { error: true, text: 'The connection expired or was opened in another browser. Start it again.' },
+  cancelled: { error: true, text: 'Connecting was cancelled at the provider.' },
+  rate_limited: { error: true, text: 'Too many attempts. Try again in a few minutes.' },
+  locked: { error: true, text: 'Too many failed sign-ins. Try again later.' },
+  email_unverified: { error: true, text: 'The provider did not verify the account email. Nothing was connected.' },
+  domain_not_allowed: { error: true, text: 'The account email domain is not allowed here. Nothing was connected.' },
+  already_connected: { error: true, text: 'That provider account belongs to someone else. Nothing was connected.' },
+  provider_already_connected: { error: true, text: 'An account from this provider is already connected. Disconnect it before connecting another.' },
+  connect_session_invalid: { error: true, text: 'The browser session that started the connection is no longer valid. Nothing was connected.' },
+  account_unavailable: { error: true, text: 'This account cannot connect a provider account. Nothing was connected.' },
+  failed: { error: true, text: 'Connecting the account failed. Try again.' },
+};
+
+function IdentityNotice({ reason }: { reason: string }) {
+  const message = (Object.hasOwn(IDENTITY_MESSAGES, reason) ? IDENTITY_MESSAGES[reason] : undefined) ?? IDENTITY_MESSAGES.failed;
+  if (!message) return null;
+  return (
+    <p className={message.error ? 'pg-alert' : 'ui-help'} role={message.error ? 'alert' : 'status'}>
+      {message.text}
+    </p>
+  );
+}
+
+function ConnectedAccountsCard() {
+  const queryClient = useQueryClient();
+  const provider = useQuery(ssoProviderQuery);
+  const accounts = useQuery(connectedAccountsQuery);
+  const [connecting, setConnecting] = useState(false);
+  const [removing, setRemoving] = useState<ConnectedAccount | null>(null);
+  const visible = provider.isError || accounts.isError || provider.data?.enabled || (accounts.data?.length ?? 0) > 0;
+  if (!visible) return null;
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.connectedAccounts() });
+    void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  };
+  const canConnect = Boolean(provider.data?.enabled) && !accounts.data?.some((account) => account.current);
+
+  return (
+    <Card
+      title="Connected accounts"
+      description="Use an account at your single sign-on provider to sign in. Connecting one never changes your email, name or role here."
+      actions={
+        canConnect && provider.data ? (
+          <Button variant="primary" onClick={() => setConnecting(true)}>
+            Connect {provider.data.name}
+          </Button>
+        ) : undefined
+      }
+    >
+      {provider.isPending || accounts.isPending ? (
+        <p className="pg-note">Loading…</p>
+      ) : provider.isError || accounts.isError || !accounts.data ? (
+        <LoadError
+          what="your connected accounts"
+          onRetry={() => {
+            void provider.refetch();
+            void accounts.refetch();
+          }}
+        />
+      ) : accounts.data.length === 0 ? (
+        <EmptyState title="No connected accounts." />
+      ) : (
+        <div className="pg-tbl pg-stack">
+          <Table label="Your connected accounts">
+            <thead>
+              <tr>
+                <th scope="col">Provider</th>
+                <th scope="col">Email</th>
+                <th scope="col">Connected</th>
+                <th scope="col" className="pg-act auth-act">
+                  <span className="ui-sr">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {accounts.data.map((account) => (
+                <tr key={account.id}>
+                  <td data-label="Provider">
+                    {account.provider} {account.current && <Badge tone="ok">Configured now</Badge>}
+                  </td>
+                  <td data-label="Email">{account.email}</td>
+                  <td className="pg-mut" data-label="Connected">
+                    {formatDate(account.connected_at)}
+                  </td>
+                  <td className="pg-act auth-act">
+                    <div className="pg-row pg-end">
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        aria-label={`Disconnect ${account.provider} account ${account.email}`}
+                        onClick={() => setRemoving(account)}
+                      >
+                        Disconnect
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      )}
+
+      {connecting && provider.data && (
+        <ProofDialog
+          title={`Connect ${provider.data.name}?`}
+          description="Enter your password or authenticator code, then finish connecting at the provider. You return to this page."
+          allowCode
+          submit={(proof, signal) => startConnectedAccount(proof, signal)}
+          onSuccess={(url) => {
+            window.location.assign(url);
+          }}
+          onClose={() => setConnecting(false)}
+        />
+      )}
+      {removing && (
+        <ProofDialog
+          title={`Disconnect ${removing.provider}?`}
+          description={`Enter your password or authenticator code to disconnect ${removing.email}. Other sessions signed in with single sign-on end; this browser stays signed in.`}
+          allowCode
+          submit={(proof) => disconnectConnectedAccount(removing.id, proof)}
+          onSuccess={() => {
+            setRemoving(null);
+            refresh();
+            showToast('Account disconnected.');
+          }}
+          onClose={() => setRemoving(null)}
+        />
+      )}
+    </Card>
   );
 }
 

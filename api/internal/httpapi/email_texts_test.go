@@ -147,6 +147,12 @@ func queuedMail(t *testing.T, pool *pgxpool.Pool, sender *emailsettings.Store) m
 		"two_factor_reset": func() error {
 			return auth.NewTwoFactorResetWorker(pool, mailer, adminURL).Work(ctx, &river.Job[auth.TwoFactorResetMailArgs]{JobRow: row, Args: auth.TwoFactorResetMailArgs{UserID: user}})
 		},
+		"oidc_account_connected": func() error {
+			return auth.NewOIDCConnectedWorker(pool, mailer, adminURL).Work(ctx, &river.Job[auth.OIDCConnectedMailArgs]{JobRow: row, Args: auth.OIDCConnectedMailArgs{UserID: user, Provider: "Google", Email: "sam@example.com"}})
+		},
+		"oidc_account_disconnected": func() error {
+			return auth.NewOIDCDisconnectedWorker(pool, mailer, adminURL).Work(ctx, &river.Job[auth.OIDCDisconnectedMailArgs]{JobRow: row, Args: auth.OIDCDisconnectedMailArgs{UserID: user, Provider: "Google", Email: "sam@example.com"}})
+		},
 		"sign_in.suspicious":     notified(alert(nil)),
 		"sign_in.after_failures": notified(alert(&now)),
 		"token.expiring": notified(func() error {

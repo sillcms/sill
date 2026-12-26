@@ -179,7 +179,7 @@ function SSOCard({ settings, roles }: { settings: OIDCSettings; roles: readonly 
         title="Single sign-on"
         description={
           provider
-            ? `People can sign in with ${provider}. The provider is set in the server configuration.`
+            ? `People can sign in with ${provider} (${settings.users} connected ${settings.users === 1 ? 'user' : 'users'}). The provider is set in the server configuration.`
             : 'No provider is configured. Set OIDC_ISSUER_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET on the server to turn it on; these rules apply once it is.'
         }
         footer={

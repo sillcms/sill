@@ -15666,6 +15666,246 @@
         }
       }
     },
+    "/api/v1/admin/session/identities": {
+      "get": {
+        "operationId": "listConnectedAccounts",
+        "summary": "List the signed-in user's connected accounts",
+        "description": "Returns only safe account fields: never the provider subject or other claims. The list is empty when no provider is configured and nothing is connected.",
+        "tags": [
+          "security"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ConnectedAccount"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "startConnectedAccount",
+        "summary": "Start connecting the configured provider account",
+        "description": "Starts a browser redirect flow after fresh proof. Open the returned provider address in the same browser; the existing OpenID Connect callback completes the connection and never signs anyone in.",
+        "tags": [
+          "security"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CMS-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any non-empty value; a cross-site form cannot set it"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6,
+                    "description": "Current six-digit authenticator code, either alone in an ordinary session or as the second proof after password in a session a trusted browser signed in"
+                  },
+                  "passkey": {
+                    "$ref": "#/components/schemas/PasskeyCredential",
+                    "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Provider address to open",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "url"
+                      ],
+                      "properties": {
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/session/identities/{id}": {
+      "delete": {
+        "operationId": "disconnectConnectedAccount",
+        "summary": "Disconnect one of the signed-in user's connected accounts",
+        "description": "An id of another user answers 404 like an unknown one. Disconnecting ends the user's other sessions that single sign-on started, keeps this one, and is refused with 409 when it would remove the last accepted way to sign in.",
+        "tags": [
+          "security"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CMS-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any non-empty value; a cross-site form cannot set it"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6,
+                    "description": "Current six-digit authenticator code, either alone in an ordinary session or as the second proof after password in a session a trusted browser signed in"
+                  },
+                  "passkey": {
+                    "$ref": "#/components/schemas/PasskeyCredential",
+                    "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/session/oidc": {
       "get": {
         "operationId": "getOIDCProvider",
@@ -17803,7 +18043,7 @@
       "delete": {
         "operationId": "deletePasskey",
         "summary": "Delete one of the signed-in user's passkeys after confirming the current password",
-        "description": "Also ends the trust in the user's browsers and their other sessions that a passkey signed in, and those with no recorded method.",
+        "description": "Also ends the trust in the user's browsers and their other sessions that a passkey signed in, and those with no recorded method. The delete is refused with 409 when it would leave no password, accepted passkey or account of the configured single sign-on provider to sign in with.",
         "tags": [
           "security"
         ],
@@ -17876,6 +18116,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
@@ -26746,6 +26989,40 @@
           }
         }
       },
+      "ConnectedAccount": {
+        "type": "object",
+        "required": [
+          "id",
+          "provider",
+          "email",
+          "connected_at",
+          "current"
+        ],
+        "description": "A connected provider account. The provider subject and other claims are never exposed.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider": {
+            "type": "string",
+            "description": "Provider display name for the configured provider, or its issuer for one no longer configured."
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "Verified email the provider gave when the account was connected or last used."
+          },
+          "connected_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether the account is of the provider configured now."
+          }
+        }
+      },
       "Passkey": {
         "type": "object",
         "required": [
@@ -27012,6 +27289,7 @@
         "type": "object",
         "required": [
           "provider",
+          "users",
           "allowed_domains",
           "default_role",
           "invite_only",
@@ -27022,6 +27300,11 @@
           "provider": {
             "type": "string",
             "description": "Provider name from the server configuration; empty when single sign-on is off."
+          },
+          "users": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of users with an account of the configured provider."
           },
           "allowed_domains": {
             "type": "array",

@@ -65,6 +65,15 @@ const (
 	OIDCRefusedNotLinked       = "not_linked"
 	OIDCRefusedTwoFactorSetup  = "two_factor_setup_required"
 	OIDCRefusedAccountUnusable = "account_unavailable"
+	// OIDCRefusedAlreadyConnected means the provider account belongs to another
+	// user. The reason never names that user.
+	OIDCRefusedAlreadyConnected = "already_connected"
+	// OIDCRefusedProviderConnected means the user already has an account of this
+	// provider.
+	OIDCRefusedProviderConnected = "provider_already_connected"
+	// OIDCRefusedConnectSession means the browser session that started the
+	// connect is no longer the valid, current session of the same user.
+	OIDCRefusedConnectSession = "connect_session_invalid"
 	// OIDCRefusedInviteEmail means the provider's verified email is not the
 	// email the invite was sent to.
 	OIDCRefusedInviteEmail = "invite_email_mismatch"
@@ -325,7 +334,7 @@ func (s *Store) StartOIDCSignIn(ctx context.Context, returnTo string, keepSigned
 	if !ok {
 		return OIDCStart{}, ValidationError{Msg: "redirect must be a path on this site or an allowed origin", Field: "redirect"}
 	}
-	return s.startOIDC(ctx, o, target, keepSignedIn, nil, nil)
+	return s.startOIDC(ctx, o, target, keepSignedIn, nil, nil, nil, nil)
 }
 
 // StartOIDCInviteSignIn starts a sign-in that accepts the pending invite
@@ -344,13 +353,13 @@ func (s *Store) StartOIDCInviteSignIn(ctx context.Context, token string) (OIDCSt
 		return OIDCStart{}, InviteGoneError{State: d.State}
 	}
 	hash := HashToken(token)
-	return s.startOIDC(ctx, o, o.cfg.AdminURL+"/", false, &id, hash[:])
+	return s.startOIDC(ctx, o, o.cfg.AdminURL+"/", false, &id, hash[:], nil, nil)
 }
 
 // startOIDC saves a sign-in state. An invite sign-in also binds the state to
 // the invite's token hash, sealed with the verifier, so a link an
 // administrator replaced mid-sign-in cannot accept the replacement.
-func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, keepSignedIn bool, inviteID *uuid.UUID, inviteHash []byte) (OIDCStart, error) {
+func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, keepSignedIn bool, inviteID *uuid.UUID, inviteHash []byte, connectUserID, connectSessionID *uuid.UUID) (OIDCStart, error) {
 	p, err := o.discover(ctx)
 	if err != nil {
 		return OIDCStart{}, err
@@ -376,11 +385,11 @@ func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, kee
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The policy row is locked before any state row, as in PutSessionPolicy.
-		if _, err := tx.Exec(ctx, `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at, invite_id, keep_signed_in_offs)
+		if _, err := tx.Exec(ctx, `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at, invite_id, keep_signed_in_offs, connect_user_id, connect_session_id)
 			SELECT $1, $2, $3, $4, now() + make_interval(secs => $5), $6,
-				CASE WHEN $7 AND p.allow_keep_signed_in THEN p.keep_signed_in_offs END
+				CASE WHEN $7 AND p.allow_keep_signed_in THEN p.keep_signed_in_offs END, $8, $9
 			FROM session_policy p FOR SHARE`,
-			stateHash[:], bindingHash[:], sealed, target, OIDCStateLifetime.Seconds(), inviteID, keepSignedIn); err != nil {
+			stateHash[:], bindingHash[:], sealed, target, OIDCStateLifetime.Seconds(), inviteID, keepSignedIn, connectUserID, connectSessionID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `DELETE FROM oidc_sign_in_states WHERE expires_at <= now()`)
@@ -422,6 +431,103 @@ func (c oidcClaims) emailVerified() bool {
 	return false
 }
 
+type oidcSpentState struct {
+	hash             [32]byte
+	sealed           string
+	returnTo         string
+	inviteID         *uuid.UUID
+	keepOffs         *int64
+	connectUserID    *uuid.UUID
+	connectSessionID *uuid.UUID
+	verifier         string
+	nonce            string
+	inviteHash       []byte
+}
+
+// spendOIDCCallback deletes the callback's state once, only for the browser
+// that started it.
+func (s *Store) spendOIDCCallback(ctx context.Context, state, binding string) (oidcSpentState, error) {
+	if state == "" || binding == "" {
+		return oidcSpentState{}, ErrOIDCState
+	}
+	out := oidcSpentState{hash: HashToken(state)}
+	bindingHash := HashToken(binding)
+	var live bool
+	err := s.pool.QueryRow(ctx, `DELETE FROM oidc_sign_in_states
+		WHERE state_hash = $1 AND binding_hash = $2
+		RETURNING sealed, redirect_to, expires_at > now(), invite_id, keep_signed_in_offs, connect_user_id, connect_session_id`,
+		out.hash[:], bindingHash[:]).
+		Scan(&out.sealed, &out.returnTo, &live, &out.inviteID, &out.keepOffs, &out.connectUserID, &out.connectSessionID)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !live {
+		return oidcSpentState{}, ErrOIDCState
+	}
+	if err != nil {
+		return oidcSpentState{}, fmt.Errorf("spend oidc state: %w", err)
+	}
+	return out, nil
+}
+
+// openOIDCCallback opens what the start sealed. States sealed before invite
+// sign-in existed have two fields; only an invite sign-in needs the third, the
+// token hash.
+func openOIDCCallback(o *oidcSignIn, st *oidcSpentState) error {
+	opened, err := o.sealer.Open(st.sealed, st.hash)
+	if err != nil {
+		return ErrOIDCState
+	}
+	parts := strings.Split(opened, " ")
+	if len(parts) != 2 && len(parts) != 3 {
+		return ErrOIDCState
+	}
+	st.verifier, st.nonce = parts[0], parts[1]
+	if len(parts) >= 3 {
+		st.inviteHash, err = hex.DecodeString(parts[2])
+		if err != nil {
+			return ErrOIDCState
+		}
+	}
+	if st.inviteID != nil && len(st.inviteHash) == 0 {
+		return ErrOIDCState
+	}
+	return nil
+}
+
+func (s *Store) verifyOIDCCode(ctx context.Context, o *oidcSignIn, code, verifier, nonce string) (oidcIdentity, error) {
+	if code == "" {
+		return oidcIdentity{}, ErrOIDCState
+	}
+	p, err := o.discover(ctx)
+	if err != nil {
+		return oidcIdentity{}, err
+	}
+	httpCtx := oidc.ClientContext(ctx, o.cfg.HTTPClient)
+	tok, err := o.oauth(p).Exchange(httpCtx, code, oauth2.VerifierOption(verifier))
+	if err != nil {
+		return oidcIdentity{}, fmt.Errorf("%w: code exchange: %w", ErrOIDCToken, err)
+	}
+	raw, _ := tok.Extra("id_token").(string)
+	if raw == "" {
+		return oidcIdentity{}, fmt.Errorf("%w: no id_token in the token response", ErrOIDCToken)
+	}
+	idToken, err := p.Verifier(&oidc.Config{ClientID: o.cfg.ClientID}).Verify(httpCtx, raw)
+	if err != nil {
+		return oidcIdentity{}, fmt.Errorf("%w: %w", ErrOIDCToken, err)
+	}
+	// go-oidc does not require sub; an empty one would make every such token
+	// the same identity.
+	if idToken.Subject == "" {
+		return oidcIdentity{}, fmt.Errorf("%w: missing subject", ErrOIDCToken)
+	}
+	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(nonce)) != 1 {
+		return oidcIdentity{}, fmt.Errorf("%w: nonce mismatch", ErrOIDCToken)
+	}
+	var claims oidcClaims
+	if err := idToken.Claims(&claims); err != nil {
+		return oidcIdentity{}, fmt.Errorf("%w: claims: %w", ErrOIDCToken, err)
+	}
+	return oidcIdentity{issuer: idToken.Issuer, subject: idToken.Subject, email: normalizeEmail(claims.Email), claims: claims}, nil
+}
+
 // FinishOIDCSignIn completes the provider callback and starts a session under
 // the same rules as a password sign-in: the lockout, two-step verification
 // and session policy all apply.
@@ -431,86 +537,45 @@ func (c oidcClaims) emailVerified() bool {
 // ErrOIDCDisabled, ErrOIDCState, ErrOIDCToken, *OIDCRefusal and
 // ErrAccountLocked.
 func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code string, meta LoginMetadata) (OIDCResult, error) {
-	o := s.oidc
-	if o == nil {
-		return OIDCResult{}, ErrOIDCDisabled
-	}
-	if state == "" || binding == "" || code == "" {
-		return OIDCResult{}, ErrOIDCState
-	}
-	stateHash := HashToken(state)
-	bindingHash := HashToken(binding)
-	var sealed, returnTo string
-	var live bool
-	var inviteID *uuid.UUID
-	err := s.pool.QueryRow(ctx, `DELETE FROM oidc_sign_in_states
-		WHERE state_hash = $1 AND binding_hash = $2
-		RETURNING sealed, redirect_to, expires_at > now(), invite_id, keep_signed_in_offs`, stateHash[:], bindingHash[:]).
-		Scan(&sealed, &returnTo, &live, &inviteID, &meta.keepOffs)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && !live {
-		return OIDCResult{}, ErrOIDCState
-	}
-	if err != nil {
-		return OIDCResult{}, fmt.Errorf("spend oidc state: %w", err)
-	}
-	meta.KeepSignedIn = meta.keepOffs != nil
-	opened, err := o.sealer.Open(sealed, stateHash)
-	if err != nil {
-		return OIDCResult{}, ErrOIDCState
-	}
-	parts := strings.Split(opened, " ")
-	// States sealed before invite sign-in existed have two fields; only an
-	// invite sign-in needs the third, the token hash.
-	if len(parts) != 2 && len(parts) != 3 {
-		return OIDCResult{}, ErrOIDCState
-	}
-	verifier, nonce := parts[0], parts[1]
-	var inviteHash []byte
-	if len(parts) == 3 {
-		inviteHash, err = hex.DecodeString(parts[2])
-		if err != nil {
-			return OIDCResult{}, ErrOIDCState
-		}
-	}
-	if inviteID != nil && len(inviteHash) == 0 {
-		return OIDCResult{}, ErrOIDCState
-	}
-
-	p, err := o.discover(ctx)
+	o, st, id, err := s.finishOIDCState(ctx, state, binding, code)
 	if err != nil {
 		return OIDCResult{}, err
 	}
-	httpCtx := oidc.ClientContext(ctx, o.cfg.HTTPClient)
-	tok, err := o.oauth(p).Exchange(httpCtx, code, oauth2.VerifierOption(verifier))
-	if err != nil {
-		return OIDCResult{}, fmt.Errorf("%w: code exchange: %w", ErrOIDCToken, err)
+	if st.connectUserID != nil {
+		return OIDCResult{}, ErrOIDCState
 	}
-	raw, _ := tok.Extra("id_token").(string)
-	if raw == "" {
-		return OIDCResult{}, fmt.Errorf("%w: no id_token in the token response", ErrOIDCToken)
-	}
-	idToken, err := p.Verifier(&oidc.Config{ClientID: o.cfg.ClientID}).Verify(httpCtx, raw)
-	if err != nil {
-		return OIDCResult{}, fmt.Errorf("%w: %w", ErrOIDCToken, err)
-	}
-	// go-oidc does not require sub; an empty one would make every such token
-	// the same identity.
-	if idToken.Subject == "" {
-		return OIDCResult{}, fmt.Errorf("%w: missing subject", ErrOIDCToken)
-	}
-	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(nonce)) != 1 {
-		return OIDCResult{}, fmt.Errorf("%w: nonce mismatch", ErrOIDCToken)
-	}
-	var claims oidcClaims
-	if err := idToken.Claims(&claims); err != nil {
-		return OIDCResult{}, fmt.Errorf("%w: claims: %w", ErrOIDCToken, err)
-	}
+	return s.finishOIDCSignIn(ctx, o, st, id, meta)
+}
 
+func (s *Store) finishOIDCState(ctx context.Context, state, binding, code string) (*oidcSignIn, oidcSpentState, oidcIdentity, error) {
+	o := s.oidc
+	if o == nil {
+		return nil, oidcSpentState{}, oidcIdentity{}, ErrOIDCDisabled
+	}
+	if code == "" {
+		return nil, oidcSpentState{}, oidcIdentity{}, ErrOIDCState
+	}
+	st, err := s.spendOIDCCallback(ctx, state, binding)
+	if err != nil {
+		return nil, oidcSpentState{}, oidcIdentity{}, err
+	}
+	if err := openOIDCCallback(o, &st); err != nil {
+		return nil, oidcSpentState{}, oidcIdentity{}, err
+	}
+	id, err := s.verifyOIDCCode(ctx, o, code, st.verifier, st.nonce)
+	if err != nil {
+		return nil, oidcSpentState{}, oidcIdentity{}, err
+	}
+	return o, st, id, nil
+}
+
+func (s *Store) finishOIDCSignIn(ctx context.Context, _ *oidcSignIn, st oidcSpentState, id oidcIdentity, meta LoginMetadata) (OIDCResult, error) {
+	meta.keepOffs = st.keepOffs
+	meta.KeepSignedIn = st.keepOffs != nil
 	meta = cleanLoginMetadata(meta)
-	email := normalizeEmail(claims.Email)
-	res, err := s.signInWithOIDC(ctx, o, oidcIdentity{issuer: idToken.Issuer, subject: idToken.Subject, email: email, claims: claims}, inviteID, inviteHash, meta)
-	if refusal, ok := errors.AsType[*OIDCRefusal](err); ok && email != "" {
-		if err := s.recordLogin(ctx, nil, email, false, "oidc", meta); err != nil {
+	res, err := s.signInWithOIDC(ctx, s.oidc, id, st.inviteID, st.inviteHash, meta)
+	if refusal, ok := errors.AsType[*OIDCRefusal](err); ok && id.email != "" {
+		if err := s.recordLogin(ctx, nil, id.email, false, "oidc", meta); err != nil {
 			return OIDCResult{}, err
 		}
 		return OIDCResult{}, refusal
@@ -518,7 +583,142 @@ func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code strin
 	if err != nil {
 		return OIDCResult{}, err
 	}
-	return OIDCResult{LoginResult: res, ReturnTo: returnTo}, nil
+	return OIDCResult{LoginResult: res, ReturnTo: st.returnTo}, nil
+}
+
+// OIDCCallbackResult is the provider callback's one outcome: a sign-in or a
+// connected account, never both.
+type OIDCCallbackResult struct {
+	SignIn  *OIDCResult
+	Connect *OIDCConnectResult
+}
+
+// FinishOIDCCallback finishes whichever flow state started. currentSessionID
+// is the session cookie the browser carries, or uuid.Nil when it carries none.
+func (s *Store) FinishOIDCCallback(ctx context.Context, state, binding, code string, currentSessionID uuid.UUID, meta LoginMetadata) (OIDCCallbackResult, error) {
+	o, st, id, err := s.finishOIDCState(ctx, state, binding, code)
+	if err != nil {
+		return OIDCCallbackResult{}, err
+	}
+	if st.connectUserID == nil {
+		res, err := s.finishOIDCSignIn(ctx, o, st, id, meta)
+		if err != nil {
+			return OIDCCallbackResult{}, err
+		}
+		return OIDCCallbackResult{SignIn: &res}, nil
+	}
+	res, err := s.connectOIDCIdentity(ctx, o, id, st.returnTo, *st.connectUserID, *st.connectSessionID, currentSessionID)
+	if err != nil {
+		return OIDCCallbackResult{}, err
+	}
+	return OIDCCallbackResult{Connect: &res}, nil
+}
+
+// OIDCConnectResult is a completed connect. Changed is false when the same
+// provider account was already connected to the same user.
+type OIDCConnectResult struct {
+	ReturnTo    string
+	User        User
+	IdentityID  uuid.UUID
+	Provider    string
+	Email       string
+	ConnectedAt time.Time
+	Changed     bool
+}
+
+// FinishOIDCConnect completes a connect started for currentSessionID. It
+// links the provider account only, never signs anyone in, and returns
+// ErrOIDCState for a sign-in state as FinishOIDCSignIn does for a connect
+// state.
+func (s *Store) FinishOIDCConnect(ctx context.Context, state, binding, code string, currentSessionID uuid.UUID) (OIDCConnectResult, error) {
+	o, st, id, err := s.finishOIDCState(ctx, state, binding, code)
+	if err != nil {
+		return OIDCConnectResult{}, err
+	}
+	if st.connectUserID == nil || st.connectSessionID == nil {
+		return OIDCConnectResult{}, ErrOIDCState
+	}
+	return s.connectOIDCIdentity(ctx, o, id, st.returnTo, *st.connectUserID, *st.connectSessionID, currentSessionID)
+}
+
+func (s *Store) connectOIDCIdentity(ctx context.Context, o *oidcSignIn, id oidcIdentity, returnTo string, userID, sessionID, currentSessionID uuid.UUID) (OIDCConnectResult, error) {
+	if id.email == "" || !id.claims.emailVerified() {
+		return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedUnverifiedEmail}
+	}
+	policy, err := s.GetOIDCPolicy(ctx)
+	if err != nil {
+		return OIDCConnectResult{}, err
+	}
+	if !oidcDomainAllowed(policy.AllowedDomains, id) {
+		return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedDomain}
+	}
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (OIDCConnectResult, error) {
+		var active bool
+		err := tx.QueryRow(ctx, `SELECT deactivated_at IS NULL FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID).Scan(&active)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && !active {
+			return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
+		}
+		if err != nil {
+			return OIDCConnectResult{}, err
+		}
+		u, err := scanUser(tx.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, userID))
+		if err != nil {
+			return OIDCConnectResult{}, err
+		}
+		if sessionID != currentSessionID {
+			return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedConnectSession}
+		}
+		sess, _, _, err := scanSessionUser(tx.QueryRow(ctx, `SELECT `+sessionUserCols+`
+			FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN `+oneSessionPolicy+`
+			WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession("$2")+`
+			FOR UPDATE OF s`, sessionID, s.passkeyRP()))
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && (sess.UserID != userID || sess.impersonationID != nil) {
+			return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedConnectSession}
+		}
+		if err != nil {
+			return OIDCConnectResult{}, err
+		}
+
+		issuers := id.issuers()
+		var identityID, owner uuid.UUID
+		var connectedAt time.Time
+		err = tx.QueryRow(ctx, `SELECT id, user_id, created_at FROM user_identities
+			WHERE issuer = ANY($1) AND subject = $2 ORDER BY issuer <> $3 LIMIT 1 FOR UPDATE`, issuers, id.subject, id.issuer).
+			Scan(&identityID, &owner, &connectedAt)
+		switch {
+		case err == nil && owner != userID:
+			return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedAlreadyConnected}
+		case err == nil:
+			return OIDCConnectResult{ReturnTo: returnTo, User: u, IdentityID: identityID, Provider: o.cfg.Name, Email: id.email, ConnectedAt: connectedAt}, nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return OIDCConnectResult{}, err
+		}
+		var hasProvider bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_identities WHERE user_id = $1 AND issuer = ANY($2))`, userID, issuers).Scan(&hasProvider); err != nil {
+			return OIDCConnectResult{}, err
+		}
+		if hasProvider {
+			return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedProviderConnected}
+		}
+		identityID, err = db.NewID()
+		if err != nil {
+			return OIDCConnectResult{}, err
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email)
+			VALUES ($1, $2, $3, $4, $5) RETURNING created_at`, identityID, userID, issuers[0], id.subject, id.email).Scan(&connectedAt)
+		if db.IsUniqueViolation(err) {
+			return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedAlreadyConnected}
+		}
+		if err != nil {
+			return OIDCConnectResult{}, err
+		}
+		if s.emailJobs != nil {
+			if _, err := s.emailJobs.InsertTx(ctx, tx, OIDCConnectedMailArgs{UserID: userID, Provider: o.cfg.Name, Email: id.email}, nil); err != nil {
+				return OIDCConnectResult{}, err
+			}
+		}
+		return OIDCConnectResult{ReturnTo: returnTo, User: u, IdentityID: identityID, Provider: o.cfg.Name, Email: id.email, ConnectedAt: connectedAt, Changed: true}, nil
+	})
 }
 
 // oidcIdentity is the account a verified ID token names.
@@ -530,10 +730,7 @@ type oidcIdentity struct {
 // issuers lists every spelling id's account may be stored under, the one new
 // rows use first. Google's tokens may name it with or without the scheme.
 func (id oidcIdentity) issuers() []string {
-	if id.issuer == googleIssuer || id.issuer == googleIssuerHost {
-		return []string{googleIssuer, googleIssuerHost}
-	}
-	return []string{id.issuer}
+	return oidcIssuerSpellings(id.issuer)
 }
 
 // managesEmail reports whether the provider manages id's address now. Google
