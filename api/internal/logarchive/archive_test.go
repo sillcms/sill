@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -1273,6 +1274,68 @@ func TestBatchedFileCleanupStopsAndFinishes(t *testing.T) {
 			t.Errorf("files left = %d, want only the unexpired and non-matching files", len(entries))
 		}
 	})
+}
+
+func TestEntryReadErrorSkipsOnlyThatEntry(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("entry detail errors are a Linux and macOS directory stream behavior")
+	}
+	now := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
+	store, err := NewStore(nil, filepath.Join(t.TempDir(), "archive"), 30, Retention{})
+	if err != nil {
+		t.Fatalf("new archive store: %v", err)
+	}
+	dir := filepath.Join(store.dir, "audit_log", "date=2025-01-01")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := os.Chmod(dir, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	_, probeErr := os.Stat(filepath.Join(dir, "probe"))
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(probeErr, os.ErrPermission) {
+		t.Skipf("directory permissions do not make an entry unreadable here: %v", probeErr)
+	}
+	total := 2 * dirBatchSize
+	for i := range total {
+		writeFileAt(t, filepath.Join(dir, "part-"+strconv.Itoa(i)+".parquet"), now.AddDate(-1, 0, 0))
+	}
+	batches := 0
+	store.afterDirBatch = func() {
+		batches++
+		mode := os.FileMode(0)
+		switch batches {
+		case 1:
+			mode = 0o400
+		case 2:
+			mode = 0o700
+		}
+		if mode != 0 {
+			if err := os.Chmod(dir, mode); err != nil {
+				t.Errorf("change directory permissions: %v", err)
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	cleanup, err := store.deleteExpiredFiles(ctx, now)
+	cancel()
+	if err == nil || !strings.Contains(err.Error(), "fstatat") {
+		t.Fatalf("cleanup err = %v, want the entry's fstatat error", err)
+	}
+	if cleanup.files != total-1 || cleanup.removed != total-1 {
+		t.Fatalf("cleanup reached %d files and removed %d, want %d of each", cleanup.files, cleanup.removed, total-1)
+	}
+	left, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 1 {
+		t.Fatalf("files left = %d, want only the unreadable entry", len(left))
+	}
 }
 
 func TestRootReplacedBeforeExpiryKeepsTheReplacementFiles(t *testing.T) {
