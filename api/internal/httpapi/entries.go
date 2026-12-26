@@ -382,7 +382,11 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 				changed++
 			}
 		}
-		noteAudit(c, auditNote{Changes: changed, Skip: changed == 0})
+		action := in.Action
+		if action == content.BulkStatus {
+			action = statusChange(in.Status)
+		}
+		noteAudit(c, auditNote{Action: "entries.bulk_" + action, Changes: changed, Skip: changed == 0})
 		return c.JSON(fiber.Map{"results": results})
 	})
 	registerEntryMarkdownRoutes(adm, d, saveLimit)
@@ -454,18 +458,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		action := "entries.status"
-		switch e.Status {
-		case "published":
-			action = "entries.publish"
-		case "draft":
-			action = "entries.unpublish"
-		case "trash":
-			action = "entries.trash"
-		case "scheduled":
-			action = "entries.schedule"
-		}
-		noteAudit(c, auditNote{Action: action, ObjectID: e.ID.String(), ObjectName: e.Title})
+		noteAudit(c, auditNote{Action: "entries." + statusChange(e.Status), ObjectID: e.ID.String(), ObjectName: e.Title})
 		return sendEntry(c, fiber.StatusOK, e)
 	})
 	adm.Put("/entries/:id/assignees", auth.RequireAny(auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
@@ -521,4 +514,18 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+}
+
+// statusChange is the audit log's word for giving an entry a status.
+func statusChange(status string) string {
+	switch status {
+	case "published":
+		return "publish"
+	case "draft":
+		return "unpublish"
+	case "scheduled":
+		return "schedule"
+	default:
+		return status
+	}
 }

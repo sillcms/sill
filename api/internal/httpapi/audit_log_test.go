@@ -250,7 +250,7 @@ func TestAuditLogFiltersCursorCSVAndScopedToken(t *testing.T) {
 		t.Fatalf("csv = %d %s", status, raw)
 	}
 	text := string(raw)
-	if !strings.Contains(text, "time,actor,impersonator,via,token_name,action,object_kind,object_id,object_name,changes") {
+	if !strings.Contains(text, "time,actor,impersonator,via,token_id,token_name,action,object_kind,object_id,object_name,changes") {
 		t.Fatalf("csv header missing: %q", text)
 	}
 	if !strings.Contains(text, ",'=HYPERLINK(1),") {
@@ -703,7 +703,7 @@ func TestAuditLogBulkActionIsOneRowWithTheChangedCount(t *testing.T) {
 	}
 	var rows int
 	var changes int
-	if err := pool.QueryRow(t.Context(), `SELECT count(*), coalesce(max(changes), 0) FROM audit_log WHERE action = 'entries.bulk'`).Scan(&rows, &changes); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT count(*), coalesce(max(changes), 0) FROM audit_log WHERE action = 'entries.bulk_publish'`).Scan(&rows, &changes); err != nil {
 		t.Fatal(err)
 	}
 	if rows != 1 || changes != 2 {

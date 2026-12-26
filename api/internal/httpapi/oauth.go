@@ -10,6 +10,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"gocms/api/internal/audit"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/sitecache"
 )
@@ -60,6 +61,9 @@ func registerOAuthRoutes(app *fiber.App, d Deps) {
 		code, err := d.Auth.CreateAuthorizationCode(c.Context(), u, sess.ID, c.FormValue("client_id"), c.FormValue("redirect_uri"), scopes, c.FormValue("code_challenge"))
 		if err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid authorization request")
+		}
+		if d.Audit != nil {
+			recordWrite(c, d.Audit, u, audit.Input{Action: "tokens.oauth_grant_create", ObjectKind: "oauth_grant", ObjectID: c.FormValue("client_id")})
 		}
 		return oauthRedirect(c, c.FormValue("redirect_uri"), c.FormValue("state"), code, "")
 	})

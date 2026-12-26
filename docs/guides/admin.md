@@ -235,8 +235,8 @@ The **View as log** tab on **Users** lists active and past views, newest first, 
 
 ## Read the audit log
 
-The audit log records every successful write to the admin API: who made it, whether they were [viewing the admin as someone else](#view-the-admin-as-another-user), whether the write came through a browser session, an API token, a connected app or an MCP client (with the token's or app's name), what happened, what it happened to and when. Reads, failed writes and previews are not recorded. A bulk write is one row whose change count says how many items it touched, and saves of the same working draft within ten minutes, by the same person and in the same way, share one row with a count.
+The audit log records every successful write to the admin API and each approval of a connected app: who made it, whether they were [viewing the admin as someone else](#view-the-admin-as-another-user), whether the write came through a browser session, an API token, a connected app or an MCP client (with the token's or app's name), what happened, what it happened to and when. Reads, failed writes and previews are not recorded. A bulk write is one row whose change count says how many items it touched, and saves of the same working draft within ten minutes, by the same person and in the same way, share one row with a count.
 
 Only administrators read the log, over the API: `GET /api/v1/admin/audit-log` lists rows newest first, filtered by person, action, object kind, object and time, and `GET /api/v1/admin/audit-log/export` downloads the newest 10,000 rows a filter matches as CSV. [The API reference](../reference/api.md) describes both. The admin has no screen for it yet.
 
-The daily cleanup deletes rows older than [`AUDIT_LOG_DAYS`](../reference/configuration.md), 365 days by default. A row stays when its user is deleted; only their name leaves it.
+The daily cleanup deletes rows older than [`AUDIT_LOG_DAYS`](../reference/configuration.md), 365 days by default. A row stays when its user is deleted, without who wrote it. Rows about that person, such as a change of their role, keep their name until the cleanup.

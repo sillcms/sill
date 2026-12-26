@@ -443,13 +443,17 @@ func auditWrite(ctx context.Context, store *audit.Store, u *auth.User, tool stri
 	if entry, ok := out.(content.Entry); ok && action == "entries.publish" && entry.Status == "pending_review" {
 		action = "entries.review"
 	}
-	via, tokenName := audit.ViaMCP, u.Agent
+	tokenID := u.APITokenID
+	if tokenID == nil {
+		tokenID = u.OAuthFamilyID
+	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	if err := store.Record(recordCtx, audit.Input{
 		UserID:        u.ID,
-		TokenName:     tokenName,
-		Via:           via,
+		TokenID:       tokenID,
+		TokenName:     u.Agent,
+		Via:           audit.ViaMCP,
 		Action:        action,
 		ObjectKind:    a.kind,
 		ObjectID:      objectID,

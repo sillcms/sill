@@ -164,9 +164,11 @@ func TestDraftSavesByAnotherWayAreAnotherRow(t *testing.T) {
 	in.CoalesceDraft = true
 	viewedAs, token, otherToken, mcp := in, in, in, in
 	viewedAs.ImpersonatorID = &admin
-	token.Via, token.TokenName = audit.ViaAPIToken, "one"
-	otherToken.Via, otherToken.TokenName = audit.ViaAPIToken, "two"
-	mcp.Via, mcp.TokenName = audit.ViaMCP, "one"
+	// Two tokens of one person may have the same name.
+	one, two := uuid.New(), uuid.New()
+	token.Via, token.TokenID, token.TokenName = audit.ViaAPIToken, &one, "automation"
+	otherToken.Via, otherToken.TokenID, otherToken.TokenName = audit.ViaAPIToken, &two, "automation"
+	mcp.Via, mcp.TokenID, mcp.TokenName = audit.ViaMCP, &one, "automation"
 	ways := []audit.Input{viewedAs, in, token, otherToken, mcp}
 	for range 2 {
 		for _, way := range ways {
@@ -189,6 +191,29 @@ func TestDraftSavesByAnotherWayAreAnotherRow(t *testing.T) {
 	}
 	if first := rows[len(rows)-1]; first.Impersonator == nil || first.Impersonator.ID != admin {
 		t.Errorf("first row = %+v, want the administrator behind it", first)
+	}
+	// What an administrator did while viewing as somebody is theirs too.
+	rows, _, err = store.List(t.Context(), audit.Filter{UserID: &admin}, nil, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Impersonator == nil {
+		t.Errorf("rows of the administrator = %+v, want the one made while viewing as the author", rows)
+	}
+}
+
+func TestRecordKeepsTheRowOfAPersonBeingDeleted(t *testing.T) {
+	pool := testdb.Open(t)
+	store := audit.NewStore(pool)
+	user, admin := testdb.User(t, pool, "author"), testdb.User(t, pool, "administrator")
+	byAuthor := input(user, "entries.create", uuid.NewString())
+	viewedAs := input(admin, "entries.create", uuid.NewString())
+	other := testdb.User(t, pool, "administrator")
+	viewedAs.ImpersonatorID = &other
+	for gone, in := range map[uuid.UUID]audit.Input{user: byAuthor, other: viewedAs} {
+		if err := testdb.ChangeDuring(t, pool, func() error { return store.Record(t.Context(), in) }, `DELETE FROM users WHERE id = $1`, gone); err != nil {
+			t.Errorf("record during the delete = %v, want the row kept", err)
+		}
 	}
 }
 

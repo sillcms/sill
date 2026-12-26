@@ -55,9 +55,7 @@ func noteAudit(c fiber.Ctx, note auditNote) {
 	fiber.Locals(c, auditNoteKey{}, note)
 }
 
-// auditWrites records a successful write after its handler has answered. The
-// insert gets a short context the finished request cannot cancel; its failure
-// is logged and never changes that answer.
+// auditWrites records a successful write after its handler has answered.
 func auditWrites(store *audit.Store) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if store == nil || c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead || c.Method() == fiber.MethodOptions {
@@ -87,6 +85,9 @@ func auditWrites(store *audit.Store) fiber.Handler {
 			action = route.action
 		}
 		objectID := note.ObjectID
+		if objectID == "" {
+			objectID = route.objectID
+		}
 		if objectID == "" && route.objectParam != "" {
 			objectID = c.Params(route.objectParam)
 		}
@@ -95,31 +96,32 @@ func auditWrites(store *audit.Store) fiber.Handler {
 			objectID = u.ID.String()
 			objectName = u.Name
 		}
-		via := audit.ViaAdmin
-		tokenName := ""
-		if u.APITokenID != nil {
-			via, tokenName = audit.ViaAPIToken, u.Agent
-		} else if u.OAuthFamilyID != nil {
-			via, tokenName = audit.ViaConnectedApp, u.Agent
-		}
-		in := audit.Input{
-			UserID:         u.ID,
-			ImpersonatorID: deploy.ImpersonatorFrom(c.Context()),
-			TokenName:      tokenName,
-			Via:            via,
-			Action:         action,
-			ObjectKind:     route.kind,
-			ObjectID:       objectID,
-			ObjectName:     objectName,
-			Changes:        note.Changes,
-			CoalesceDraft:  route.coalesceDraft,
-		}
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Context()), 2*time.Second)
-		defer cancel()
-		if err := store.Record(ctx, in); err != nil {
-			slog.ErrorContext(ctx, "audit record failed", "event", "audit.record_failed", "err", err)
-		}
+		recordWrite(c, store, u, audit.Input{
+			Action:        action,
+			ObjectKind:    route.kind,
+			ObjectID:      objectID,
+			ObjectName:    objectName,
+			Changes:       note.Changes,
+			CoalesceDraft: route.coalesceDraft,
+		})
 		return nil
+	}
+}
+
+// recordWrite adds who u is and how they came in. The insert gets a short
+// context the finished request cannot cancel; its failure is logged and never
+// changes the answer.
+func recordWrite(c fiber.Ctx, store *audit.Store, u *auth.User, in audit.Input) {
+	in.UserID, in.ImpersonatorID, in.Via = u.ID, deploy.ImpersonatorFrom(c.Context()), audit.ViaAdmin
+	if u.APITokenID != nil {
+		in.Via, in.TokenID, in.TokenName = audit.ViaAPIToken, u.APITokenID, u.Agent
+	} else if u.OAuthFamilyID != nil {
+		in.Via, in.TokenID, in.TokenName = audit.ViaConnectedApp, u.OAuthFamilyID, u.Agent
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Context()), 2*time.Second)
+	defer cancel()
+	if err := store.Record(ctx, in); err != nil {
+		slog.ErrorContext(ctx, "audit record failed", "event", "audit.record_failed", "err", err)
 	}
 }
 
@@ -181,18 +183,16 @@ func registerAuditRoutes(adm fiber.Router, d Deps) {
 	})
 }
 
-// seesPeople follows deploy history's rule: a caller who can open neither the
-// people directory nor entries does not receive people's names.
-func seesPeople(u *auth.User) bool {
+// seesNames follows deploy history's rule: a caller who can open neither the
+// people directory nor entries receives no names, of people, their tokens or
+// what they changed.
+func seesNames(u *auth.User) bool {
 	return u.Has(auth.CapUsersManage) || u.Has(auth.CapEntriesRead)
 }
 
 func auditRowFor(u *auth.User, row audit.Row) audit.Row {
-	if !seesPeople(u) {
-		row.Actor, row.Impersonator = nil, nil
-		if row.ObjectKind == "user" {
-			row.ObjectName = ""
-		}
+	if !seesNames(u) {
+		row.Actor, row.Impersonator, row.TokenName, row.ObjectName = nil, nil, "", ""
 	}
 	return row
 }
@@ -214,7 +214,7 @@ func auditFilter(c fiber.Ctx) (audit.Filter, error) {
 	f.Kind = c.Query("kind")
 	f.Item = c.Query("item")
 	u, _ := auth.UserFromContext(c)
-	f.HidePeople = !seesPeople(u)
+	f.HideNames = !seesNames(u)
 	for _, bound := range []struct {
 		name string
 		dst  **time.Time
@@ -233,7 +233,7 @@ func auditFilter(c fiber.Ctx) (audit.Filter, error) {
 func auditCSV(rows []audit.Row) ([]byte, error) {
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
-	out := [][]string{{"time", "actor", "impersonator", "via", "token_name", "action", "object_kind", "object_id", "object_name", "changes"}}
+	out := [][]string{{"time", "actor", "impersonator", "via", "token_id", "token_name", "action", "object_kind", "object_id", "object_name", "changes"}}
 	for _, row := range rows {
 		actor, impersonator := "", ""
 		if row.Actor != nil {
@@ -242,7 +242,11 @@ func auditCSV(rows []audit.Row) ([]byte, error) {
 		if row.Impersonator != nil {
 			impersonator = row.Impersonator.Name
 		}
-		cells := []string{row.CreatedAt.UTC().Format(time.RFC3339), actor, impersonator, row.Via, row.TokenName,
+		tokenID := ""
+		if row.TokenID != nil {
+			tokenID = row.TokenID.String()
+		}
+		cells := []string{row.CreatedAt.UTC().Format(time.RFC3339), actor, impersonator, row.Via, tokenID, row.TokenName,
 			row.Action, row.ObjectKind, row.ObjectID, row.ObjectName, jsonNumber(row.Changes)}
 		for i := range cells {
 			cells[i] = csvText(cells[i])

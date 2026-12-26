@@ -5,6 +5,7 @@ package httpapi
 type auditRoute struct {
 	action        string
 	kind          string
+	objectID      string
 	objectParam   string
 	exclude       string
 	coalesceDraft bool
@@ -18,6 +19,11 @@ func auditedParam(action, kind, param string) auditRoute {
 	route := audited(action, kind)
 	route.objectParam = param
 	return route
+}
+
+// auditedSetting names which of the site's settings a route saves.
+func auditedSetting(id string) auditRoute {
+	return auditRoute{action: "settings.save", kind: "setting", objectID: id}
 }
 
 func unaudited(reason string) auditRoute {
@@ -55,10 +61,10 @@ var auditRoutes = map[string]auditRoute{
 	"POST /api/v1/admin/session/email-change":               audited("users.email_change", "user"),
 	"POST /api/v1/admin/session/email-change/resend":        audited("users.email_change_resend", "user"),
 	"PUT /api/v1/admin/session/password":                    audited("users.password", "user"),
-	"PUT /api/v1/admin/security/session-policy":             audited("settings.save", "setting"),
-	"PUT /api/v1/admin/security/two-factor-policy":          audited("settings.save", "setting"),
-	"PUT /api/v1/admin/security/password-policy":            audited("settings.save", "setting"),
-	"PUT /api/v1/admin/security/oidc-policy":                audited("settings.save", "setting"),
+	"PUT /api/v1/admin/security/session-policy":             auditedSetting("session-policy"),
+	"PUT /api/v1/admin/security/two-factor-policy":          auditedSetting("two-factor-policy"),
+	"PUT /api/v1/admin/security/password-policy":            auditedSetting("password-policy"),
+	"PUT /api/v1/admin/security/oidc-policy":                auditedSetting("oidc-policy"),
 	"PUT /api/v1/admin/session/avatar":                      audited("users.avatar", "user"),
 	"PUT /api/v1/admin/me/preferences":                      audited("users.preferences", "user"),
 	"PUT /api/v1/admin/me/notification-preferences":         audited("users.notification_preferences", "user"),
@@ -152,18 +158,18 @@ var auditRoutes = map[string]auditRoute{
 	"POST /api/v1/admin/cache/purge":         audited("cache.purge", "cache"),
 	"POST /api/v1/admin/cache/cdn/test":      unaudited("connection test only; no durable change"),
 	"POST /api/v1/admin/languages":           audited("languages.create", "language"),
-	"PUT /api/v1/admin/settings":             audited("settings.save", "setting"),
+	"PUT /api/v1/admin/settings":             auditedSetting("site"),
 	"PUT /api/v1/admin/themes/preview":       unaudited("theme preview only; no durable change"),
-	"PUT /api/v1/admin/cache/cdn":            audited("settings.save", "setting"),
+	"PUT /api/v1/admin/cache/cdn":            auditedSetting("cdn"),
 	"PATCH /api/v1/admin/languages/:code":    auditedParam("languages.save", "language", "code"),
 
 	// Integrations and email settings.
 	"POST /api/v1/admin/integrations/email/texts/:key/preview": unaudited("email preview only; no durable change"),
 	"POST /api/v1/admin/integrations/email/domain/check":       audited("integrations.email_domain_check", "integration"),
 	"POST /api/v1/admin/integrations/email/test":               unaudited("test mail only; no durable change"),
-	"PUT /api/v1/admin/integrations/analytics":                 audited("settings.save", "setting"),
-	"PUT /api/v1/admin/integrations/email":                     audited("settings.save", "setting"),
-	"PUT /api/v1/admin/integrations/email/events":              audited("settings.save", "setting"),
+	"PUT /api/v1/admin/integrations/analytics":                 auditedSetting("analytics"),
+	"PUT /api/v1/admin/integrations/email":                     auditedSetting("email"),
+	"PUT /api/v1/admin/integrations/email/events":              auditedSetting("email-events"),
 	"PUT /api/v1/admin/integrations/email/texts/:key":          auditedParam("integrations.email_text_save", "email_text", "key"),
 	"DELETE /api/v1/admin/integrations/email/texts/:key":       auditedParam("integrations.email_text_reset", "email_text", "key"),
 	"DELETE /api/v1/admin/integrations/email/marks/:id":        auditedParam("integrations.email_mark_delete", "email_mark", "id"),

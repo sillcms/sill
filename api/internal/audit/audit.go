@@ -28,13 +28,15 @@ type Cursor = db.Cursor
 type Input struct {
 	UserID         uuid.UUID
 	ImpersonatorID *uuid.UUID
-	TokenName      string
-	Via            string
-	Action         string
-	ObjectKind     string
-	ObjectID       string
-	ObjectName     string
-	Changes        int
+	// TokenID is the API token, or the connected app's grant, behind the write.
+	TokenID    *uuid.UUID
+	TokenName  string
+	Via        string
+	Action     string
+	ObjectKind string
+	ObjectID   string
+	ObjectName string
+	Changes    int
 	// CoalesceDraft marks repeated saves of one working draft. Saves by the same
 	// person in the same way share one row for ten minutes, with Changes counting
 	// the saves.
@@ -47,30 +49,32 @@ type Person struct {
 }
 
 type Row struct {
-	ID           uuid.UUID `json:"id"`
-	Actor        *Person   `json:"actor"`
-	Impersonator *Person   `json:"impersonator"`
-	TokenName    string    `json:"token_name"`
-	Via          string    `json:"via"`
-	Action       string    `json:"action"`
-	ObjectKind   string    `json:"object_kind"`
-	ObjectID     string    `json:"object_id"`
-	ObjectName   string    `json:"object_name"`
-	Changes      int       `json:"changes"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID           uuid.UUID  `json:"id"`
+	Actor        *Person    `json:"actor"`
+	Impersonator *Person    `json:"impersonator"`
+	TokenID      *uuid.UUID `json:"token_id"`
+	TokenName    string     `json:"token_name"`
+	Via          string     `json:"via"`
+	Action       string     `json:"action"`
+	ObjectKind   string     `json:"object_kind"`
+	ObjectID     string     `json:"object_id"`
+	ObjectName   string     `json:"object_name"`
+	Changes      int        `json:"changes"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 type Filter struct {
+	// UserID is who wrote, or the administrator who wrote while viewing as them.
 	UserID *uuid.UUID
 	Action string
 	Kind   string
 	// Item is text in the object's id or name, in any case.
 	Item string
-	// HidePeople keeps Item from matching a person's name.
-	HidePeople bool
-	From       *time.Time
-	To         *time.Time
+	// HideNames keeps Item from matching a name.
+	HideNames bool
+	From      *time.Time
+	To        *time.Time
 }
 
 type Store struct {
@@ -78,10 +82,11 @@ type Store struct {
 }
 
 // insertRow records a person who is gone by now as null, as the row of a person
-// deleted later is: deleting one's own account is a write too.
+// deleted later is: deleting one's own account is a write too. The lookups lock
+// the person, or one who is being deleted would still fail the foreign key.
 const insertRow = `INSERT INTO audit_log
-	(user_id, impersonator_id, token_name, via, action, object_kind, object_id, object_name, changes)
-	VALUES ((SELECT id FROM users WHERE id = $1), (SELECT id FROM users WHERE id = $2), $3, $4, $5, $6, $7, $8, $9)`
+	(user_id, impersonator_id, token_id, token_name, via, action, object_kind, object_id, object_name, changes)
+	VALUES ((SELECT id FROM users WHERE id = $1 FOR KEY SHARE), (SELECT id FROM users WHERE id = $2 FOR KEY SHARE), $3, $4, $5, $6, $7, $8, $9, $10)`
 
 func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
@@ -101,7 +106,7 @@ func (s *Store) Record(ctx context.Context, in Input) error {
 	}
 	if !in.CoalesceDraft {
 		_, err := s.pool.Exec(ctx, insertRow,
-			in.UserID, in.ImpersonatorID, in.TokenName, in.Via, in.Action, in.ObjectKind, in.ObjectID, in.ObjectName, in.Changes)
+			in.UserID, in.ImpersonatorID, in.TokenID, in.TokenName, in.Via, in.Action, in.ObjectKind, in.ObjectID, in.ObjectName, in.Changes)
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -112,10 +117,10 @@ func (s *Store) Record(ctx context.Context, in Input) error {
 		var id uuid.UUID
 		err := tx.QueryRow(ctx, `SELECT id FROM audit_log
 			WHERE user_id = $1 AND action = $2 AND object_kind = $3 AND object_id = $4
-			AND impersonator_id IS NOT DISTINCT FROM $5 AND token_name = $6 AND via = $7
+			AND impersonator_id IS NOT DISTINCT FROM $5 AND token_id IS NOT DISTINCT FROM $6 AND via = $7
 			AND created_at > now() - interval '10 minutes'
 			ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`,
-			in.UserID, in.Action, in.ObjectKind, in.ObjectID, in.ImpersonatorID, in.TokenName, in.Via).Scan(&id)
+			in.UserID, in.Action, in.ObjectKind, in.ObjectID, in.ImpersonatorID, in.TokenID, in.Via).Scan(&id)
 		if err == nil {
 			_, err = tx.Exec(ctx, `UPDATE audit_log SET object_name = $2, changes = changes + $3, updated_at = now()
 				WHERE id = $1`, id, in.ObjectName, in.Changes)
@@ -125,14 +130,14 @@ func (s *Store) Record(ctx context.Context, in Input) error {
 			return err
 		}
 		_, err = tx.Exec(ctx, insertRow,
-			in.UserID, in.ImpersonatorID, in.TokenName, in.Via, in.Action, in.ObjectKind, in.ObjectID, in.ObjectName, in.Changes)
+			in.UserID, in.ImpersonatorID, in.TokenID, in.TokenName, in.Via, in.Action, in.ObjectKind, in.ObjectID, in.ObjectName, in.Changes)
 		return err
 	})
 }
 
 const rowColumns = `audit_log.id, audit_log.user_id, users.name,
 	audit_log.impersonator_id, impersonator.name,
-	audit_log.token_name, audit_log.via, audit_log.action, audit_log.object_kind,
+	audit_log.token_id, audit_log.token_name, audit_log.via, audit_log.action, audit_log.object_kind,
 	audit_log.object_id, audit_log.object_name, audit_log.changes, audit_log.created_at, audit_log.updated_at`
 
 func scanRow(row pgx.Row) (Row, error) {
@@ -140,7 +145,7 @@ func scanRow(row pgx.Row) (Row, error) {
 	var actorID, impersonatorID *uuid.UUID
 	var actorName, impersonatorName *string
 	err := row.Scan(&out.ID, &actorID, &actorName, &impersonatorID, &impersonatorName,
-		&out.TokenName, &out.Via, &out.Action, &out.ObjectKind, &out.ObjectID, &out.ObjectName,
+		&out.TokenID, &out.TokenName, &out.Via, &out.Action, &out.ObjectKind, &out.ObjectID, &out.ObjectName,
 		&out.Changes, &out.CreatedAt, &out.UpdatedAt)
 	if actorID != nil && actorName != nil {
 		out.Actor = &Person{ID: *actorID, Name: *actorName}
@@ -170,17 +175,17 @@ func (s *Store) List(ctx context.Context, f Filter, after *Cursor, limit int) ([
 		FROM audit_log
 		LEFT JOIN users ON users.id = audit_log.user_id
 		LEFT JOIN users impersonator ON impersonator.id = audit_log.impersonator_id
-		WHERE ($1::uuid IS NULL OR audit_log.user_id = $1)
+		WHERE ($1::uuid IS NULL OR audit_log.user_id = $1 OR audit_log.impersonator_id = $1)
 		AND ($2 = '' OR audit_log.action = $2)
 		AND ($3 = '' OR audit_log.object_kind = $3)
 		AND ($4 = '' OR strpos(lower(audit_log.object_id), lower($4)) > 0
-			OR (strpos(lower(audit_log.object_name), lower($4)) > 0 AND NOT ($10 AND audit_log.object_kind = 'user')))
+			OR (NOT $10 AND strpos(lower(audit_log.object_name), lower($4)) > 0))
 		AND ($5::timestamptz IS NULL OR audit_log.created_at >= $5)
 		AND ($6::timestamptz IS NULL OR audit_log.created_at < $6)
 		AND ($7::timestamptz IS NULL OR audit_log.created_at < $7
 			OR (audit_log.created_at = $7 AND audit_log.id > $8::uuid))
 		ORDER BY audit_log.created_at DESC, audit_log.id ASC
-		LIMIT $9`, userID, f.Action, f.Kind, f.Item, from, to, cursorArgs[0], cursorArgs[1], limit+1, f.HidePeople)
+		LIMIT $9`, userID, f.Action, f.Kind, f.Item, from, to, cursorArgs[0], cursorArgs[1], limit+1, f.HideNames)
 	if err != nil {
 		return nil, nil, err
 	}

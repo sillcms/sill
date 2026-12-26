@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS audit_log (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         uuid REFERENCES users (id) ON DELETE SET NULL,
     impersonator_id uuid REFERENCES users (id) ON DELETE SET NULL,
+    -- The API token or the connected app's grant. No foreign key: the row outlives it.
+    token_id        uuid,
     token_name      text NOT NULL DEFAULT '',
     via             text NOT NULL CHECK (via IN ('admin', 'api_token', 'connected_app', 'mcp')),
     action          text NOT NULL,

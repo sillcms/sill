@@ -59,6 +59,9 @@ func TestAuditLogHidesPeopleFromAReaderWhoMayNotSeeThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if status, raw := request(t, app, http.MethodPost, "/api/v1/admin/entries", adminToken, `{"type":"post","slug":"unpublished","lang":"en","title":"Dana Hidden draft"}`); status != http.StatusCreated {
+		t.Fatalf("create = %d %s", status, raw)
+	}
 	for _, reader := range []struct {
 		name, token string
 		sees        bool
@@ -69,7 +72,7 @@ func TestAuditLogHidesPeopleFromAReaderWhoMayNotSeeThem(t *testing.T) {
 				t.Fatalf("%s: %s = %d %s, want the row", reader.name, path, status, raw)
 			}
 			if got := strings.Contains(string(raw), "Dana Hidden"); got != reader.sees {
-				t.Errorf("%s: %s names the person = %v, want %v: %s", reader.name, path, got, reader.sees, raw)
+				t.Errorf("%s: %s names the person or their draft = %v, want %v: %s", reader.name, path, got, reader.sees, raw)
 			}
 		}
 		// The filter must not tell a name that the rows keep back.
@@ -78,7 +81,7 @@ func TestAuditLogHidesPeopleFromAReaderWhoMayNotSeeThem(t *testing.T) {
 		if err := json.Unmarshal(raw, &page); err != nil {
 			t.Fatal(err)
 		}
-		if got := len(page.Data) == 1; got != reader.sees {
+		if got := len(page.Data) == 2; got != reader.sees || !got && len(page.Data) != 0 {
 			t.Errorf("%s: rows for the name = %+v, want found %v", reader.name, page.Data, reader.sees)
 		}
 	}
@@ -196,5 +199,36 @@ func TestAuditLogNamesAnInviteByItsID(t *testing.T) {
 	}
 	if _, err := uuid.Parse(rows[0].ObjectID); err != nil {
 		t.Fatalf("invite id = %q: %v", rows[0].ObjectID, err)
+	}
+}
+
+func TestAuditLogSaysWhichSettingChangedAndWhatABulkActionDid(t *testing.T) {
+	app, pool := newApp(t)
+	status, raw := request(t, app, http.MethodPost, "/api/v1/admin/entries", adminToken, `{"type":"post","slug":"bulk","lang":"en","title":"Bulk"}`)
+	var created struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil || status != http.StatusCreated {
+		t.Fatalf("create = %d %s: %v", status, raw, err)
+	}
+	if status, raw := request(t, app, http.MethodPost, "/api/v1/admin/entries/bulk", adminToken, `{"action":"status","status":"trash","ids":["`+created.Data.ID+`"]}`); status != http.StatusOK {
+		t.Fatalf("bulk = %d %s", status, raw)
+	}
+	if status, raw := request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, `{"timezone":"UTC"}`); status != http.StatusOK {
+		t.Fatalf("settings = %d %s", status, raw)
+	}
+	if status, raw := request(t, app, http.MethodPut, "/api/v1/admin/security/password-policy", adminToken, `{"min_length":16}`); status != http.StatusOK {
+		t.Fatalf("password policy = %d %s", status, raw)
+	}
+	var got []string
+	for _, row := range auditRows(t, pool) {
+		if row.Action != "entries.create" {
+			got = append(got, row.Action+" "+row.ObjectID)
+		}
+	}
+	if want := []string{"settings.save password-policy", "settings.save site", "entries.bulk_trash "}; !slices.Equal(got, want) {
+		t.Fatalf("rows = %q, want %q", got, want)
 	}
 }

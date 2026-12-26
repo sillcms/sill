@@ -18162,7 +18162,7 @@
             "name": "user",
             "in": "query",
             "required": false,
-            "description": "Only writes by this user id",
+            "description": "Only writes by this user id, or by this administrator viewing the admin as somebody",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -18190,7 +18190,7 @@
             "name": "item",
             "in": "query",
             "required": false,
-            "description": "Only rows whose object id or object name contains this text",
+            "description": "Only rows whose object id or object name contains this text, in any case; only the id for a caller who gets no names",
             "schema": {
               "type": "string"
             }
@@ -18218,7 +18218,7 @@
         ],
         "responses": {
           "200": {
-            "description": "time,actor,impersonator,via,token_name,action,object_kind,object_id,object_name,changes rows under a header row; time is in UTC",
+            "description": "time,actor,impersonator,via,token_id,token_name,action,object_kind,object_id,object_name,changes rows under a header row; time is in UTC",
             "content": {
               "text/csv": {
                 "schema": {
@@ -18246,7 +18246,7 @@
       "get": {
         "operationId": "listAuditLog",
         "summary": "List audited writes to the admin API, newest first, with keyset pagination",
-        "description": "One row for each successful write by an administrator, an API token, a connected app or an MCP client. Rows are kept for AUDIT_LOG_DAYS (default 365). People are not named for a caller who may open neither the people directory nor entries.",
+        "description": "One row for each successful write by an administrator, an API token, a connected app or an MCP client. Rows are kept for AUDIT_LOG_DAYS (default 365). A caller who may open neither the people directory nor entries gets no names.",
         "tags": [
           "audit"
         ],
@@ -18261,7 +18261,7 @@
             "name": "user",
             "in": "query",
             "required": false,
-            "description": "Only writes by this user id",
+            "description": "Only writes by this user id, or by this administrator viewing the admin as somebody",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -18289,7 +18289,7 @@
             "name": "item",
             "in": "query",
             "required": false,
-            "description": "Only rows whose object id or object name contains this text",
+            "description": "Only rows whose object id or object name contains this text, in any case; only the id for a caller who gets no names",
             "schema": {
               "type": "string"
             }
@@ -18649,6 +18649,7 @@
           "id",
           "actor",
           "impersonator",
+          "token_id",
           "token_name",
           "via",
           "action",
@@ -18686,9 +18687,17 @@
             ],
             "description": "The administrator viewing the admin as actor when the write was made; null otherwise."
           },
+          "token_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Id of the API token, or of the connected app's grant; null for a browser session."
+          },
           "token_name": {
             "type": "string",
-            "description": "Name of the API token or connected app the write came through; empty for a browser session."
+            "description": "Name of the API token or connected app the write came through; empty for a browser session, and when the caller may open neither the people directory nor entries."
           },
           "via": {
             "type": "string",
@@ -18714,7 +18723,7 @@
           },
           "object_name": {
             "type": "string",
-            "description": "Name of the object when the write was recorded, at most 200 characters; empty when the write has no meaningful name, and for a person when the caller may open neither the people directory nor entries."
+            "description": "Name of the object when the write was recorded, at most 200 characters; empty when the write has no meaningful name, and when the caller may open neither the people directory nor entries."
           },
           "changes": {
             "type": "integer",

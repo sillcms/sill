@@ -4970,7 +4970,7 @@ export interface paths {
         };
         /**
          * List audited writes to the admin API, newest first, with keyset pagination
-         * @description One row for each successful write by an administrator, an API token, a connected app or an MCP client. Rows are kept for AUDIT_LOG_DAYS (default 365). People are not named for a caller who may open neither the people directory nor entries.
+         * @description One row for each successful write by an administrator, an API token, a connected app or an MCP client. Rows are kept for AUDIT_LOG_DAYS (default 365). A caller who may open neither the people directory nor entries gets no names.
          */
         get: operations["listAuditLog"];
         put?: never;
@@ -4999,7 +4999,12 @@ export interface components {
             actor: components["schemas"]["AuditPerson"] | null;
             /** @description The administrator viewing the admin as actor when the write was made; null otherwise. */
             impersonator: components["schemas"]["AuditPerson"] | null;
-            /** @description Name of the API token or connected app the write came through; empty for a browser session. */
+            /**
+             * Format: uuid
+             * @description Id of the API token, or of the connected app's grant; null for a browser session.
+             */
+            token_id: string | null;
+            /** @description Name of the API token or connected app the write came through; empty for a browser session, and when the caller may open neither the people directory nor entries. */
             token_name: string;
             /**
              * @description Where the write came from: a browser session, an API token, a connected app, or an MCP client.
@@ -5012,7 +5017,7 @@ export interface components {
             object_kind: string;
             /** @description Id of the object the write changed; empty when the write has no single object. */
             object_id: string;
-            /** @description Name of the object when the write was recorded, at most 200 characters; empty when the write has no meaningful name, and for a person when the caller may open neither the people directory nor entries. */
+            /** @description Name of the object when the write was recorded, at most 200 characters; empty when the write has no meaningful name, and when the caller may open neither the people directory nor entries. */
             object_name: string;
             /** @description How many changes the row counts; more than one for a bulk write or repeated draft saves. */
             changes: number;
@@ -19086,13 +19091,13 @@ export interface operations {
     exportAuditLog: {
         parameters: {
             query?: {
-                /** @description Only writes by this user id */
+                /** @description Only writes by this user id, or by this administrator viewing the admin as somebody */
                 user?: string;
                 /** @description Only this action, such as entries.create */
                 action?: string;
                 /** @description Only this object kind, such as entry */
                 kind?: string;
-                /** @description Only rows whose object id or object name contains this text */
+                /** @description Only rows whose object id or object name contains this text, in any case; only the id for a caller who gets no names */
                 item?: string;
                 /** @description Only writes at or after this time */
                 from?: string;
@@ -19105,7 +19110,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description time,actor,impersonator,via,token_name,action,object_kind,object_id,object_name,changes rows under a header row; time is in UTC */
+            /** @description time,actor,impersonator,via,token_id,token_name,action,object_kind,object_id,object_name,changes rows under a header row; time is in UTC */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19127,13 +19132,13 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 /** @description Lists what follows an earlier page: its next_cursor. It needs the order that starts with the newest and no offset; anything else is a 422. While pages are read by cursor, no edit makes the list repeat or leave out an item. */
                 cursor?: components["parameters"]["Cursor"];
-                /** @description Only writes by this user id */
+                /** @description Only writes by this user id, or by this administrator viewing the admin as somebody */
                 user?: string;
                 /** @description Only this action, such as entries.create */
                 action?: string;
                 /** @description Only this object kind, such as entry */
                 kind?: string;
-                /** @description Only rows whose object id or object name contains this text */
+                /** @description Only rows whose object id or object name contains this text, in any case; only the id for a caller who gets no names */
                 item?: string;
                 /** @description Only writes at or after this time */
                 from?: string;
