@@ -1112,6 +1112,10 @@ func TestRestoreKeepsTheRecordsOfWhoDidWhat(t *testing.T) {
 	if len(before) != 10 {
 		t.Fatalf("before the restore: %v, want 10 records", before)
 	}
+	var restoredFrom time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT clock_timestamp()`).Scan(&restoredFrom); err != nil {
+		t.Fatal(err)
+	}
 	restoreAs(t, s, pool, admin, backupID)
 	if after := records(); !slices.Equal(after, before) {
 		t.Errorf("records after the restore = %v, want the ones from just before it, %v", after, before)
@@ -1133,7 +1137,8 @@ func TestRestoreKeepsTheRecordsOfWhoDidWhat(t *testing.T) {
 	}
 	wantViews := []string{"by somebody the backup does not have: sign_out", "by the administrator: sign_out", "left open: timeout"}
 	if got := db.texts(`SELECT administrator_name || ': ' || end_cause FROM impersonations
-		WHERE session_id IS NULL AND ended_at BETWEEN started_at AND started_at + make_interval(secs => $1) ORDER BY 1`, auth.ImpersonationLimit.Seconds()); !slices.Equal(got, wantViews) {
+		WHERE session_id IS NULL AND CASE end_cause WHEN 'timeout' THEN ended_at = started_at + make_interval(secs => $1)
+			ELSE ended_at BETWEEN $2 AND clock_timestamp() END ORDER BY 1`, auth.ImpersonationLimit.Seconds(), restoredFrom); !slices.Equal(got, wantViews) {
 		t.Errorf("ended view-as sessions = %q, want %q", got, wantViews)
 	}
 }

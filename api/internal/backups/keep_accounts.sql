@@ -157,9 +157,9 @@ BEGIN
 	-- minutes are auth.ImpersonationLimit.
 	UPDATE pg_temp.impersonations_before SET session_id = NULL;
 	UPDATE pg_temp.impersonations_before SET
-			ended_at = LEAST(clock_timestamp(), started_at + interval '30 minutes'),
-			end_cause = CASE WHEN started_at + interval '30 minutes' <= clock_timestamp() THEN 'timeout' ELSE 'sign_out' END
-		WHERE ended_at IS NULL;
+			ended_at = LEAST(t.now, started_at + interval '30 minutes'),
+			end_cause = CASE WHEN started_at + interval '30 minutes' <= t.now THEN 'timeout' ELSE 'sign_out' END
+		FROM (SELECT clock_timestamp() AS now OFFSET 0) t WHERE ended_at IS NULL;
 	FOREACH name IN ARRAY ARRAY['two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings', 'email_texts', 'sent_mails', 'mail_reports', 'marked_addresses',
 		'audit_log', 'login_history', 'impersonations'] LOOP
 		EXECUTE format('DELETE FROM %I', name);
