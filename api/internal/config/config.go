@@ -68,6 +68,8 @@ type Config struct {
 	BackupInterval         time.Duration
 	BackupRetention        time.Duration
 	ExportDir              string
+	LogArchiveDir          string
+	LogArchiveDays         int
 	LogRequests            bool
 	WebhookAllowPrivate    bool
 	MediaS3Endpoint        string
@@ -192,6 +194,7 @@ func Load() (Config, error) {
 		BackupDir:              getenv("BACKUP_DIR", "./data/backups"),
 		BackupRetention:        30 * 24 * time.Hour,
 		ExportDir:              getenv("EXPORT_DIR", "./data/exports"),
+		LogArchiveDir:          os.Getenv("LOG_ARCHIVE_DIR"),
 		LogRequests:            true,
 		MediaS3Endpoint:        os.Getenv("MEDIA_S3_ENDPOINT"),
 		MediaS3Region:          os.Getenv("MEDIA_S3_REGION"),
@@ -315,6 +318,16 @@ func Load() (Config, error) {
 			return c, errors.New("AUDIT_LOG_DAYS must be between 1 and 36500")
 		}
 		c.AuditLogDays = days
+	}
+	if v := os.Getenv("LOG_ARCHIVE_DAYS"); v != "" {
+		days, err := strconv.Atoi(v)
+		if err != nil {
+			return c, errors.New("LOG_ARCHIVE_DAYS: " + err.Error())
+		}
+		if days < 0 {
+			return c, errors.New("LOG_ARCHIVE_DAYS must be 0 (keep archives) or a positive integer")
+		}
+		c.LogArchiveDays = days
 	}
 	if v := os.Getenv("BACKUP_INTERVAL"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -659,6 +672,20 @@ func Load() (Config, error) {
 		}
 		if abs, err := filepath.Abs(dir); err == nil && within(backupDir, abs) {
 			return c, errors.New("BACKUP_DIR must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
+		}
+	}
+	if c.LogArchiveDir != "" {
+		archiveDir, err := filepath.Abs(c.LogArchiveDir)
+		if err != nil {
+			return c, errors.New("LOG_ARCHIVE_DIR: " + err.Error())
+		}
+		for _, dir := range served {
+			if dir == "" {
+				continue
+			}
+			if abs, err := filepath.Abs(dir); err == nil && within(archiveDir, abs) {
+				return c, errors.New("LOG_ARCHIVE_DIR must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
+			}
 		}
 	}
 	return c, nil

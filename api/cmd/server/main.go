@@ -37,6 +37,7 @@ import (
 	"gocms/api/internal/importer"
 	"gocms/api/internal/integrations"
 	"gocms/api/internal/languages"
+	"gocms/api/internal/logarchive"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
@@ -133,6 +134,20 @@ func main() {
 		return mode == sitesettings.RenderStatic, err
 	}
 	workers := river.NewWorkers()
+	logArchiveEnabled := cfg.LogArchiveDir != ""
+	var archiveStore *logarchive.Store
+	if logArchiveEnabled {
+		var err error
+		archiveStore, err = logarchive.NewStore(pool, cfg.LogArchiveDir, cfg.LogArchiveDays, logarchive.Retention{
+			AuditLog:       time.Duration(cfg.AuditLogDays) * 24 * time.Hour,
+			LoginHistory:   cfg.SessionRetention,
+			RedirectHits:   30 * 24 * time.Hour,
+			NotFoundEvents: 30 * 24 * time.Hour,
+		})
+		if err != nil {
+			fatal("log archive storage", err)
+		}
+	}
 	river.AddWorker(workers, deploy.NewPruneWorker(pool))
 	analyticsStore := analytics.NewStore(pool)
 	river.AddWorker(workers, analytics.NewSyncWorker(analyticsStore, analytics.NewClient(cfg.AnalyticsAPIURL, cfg.AnalyticsAPIKey)))
@@ -142,8 +157,16 @@ func main() {
 	if cfg.PasskeysEnabled {
 		passkeyRP = cfg.WebAuthnRPID
 	}
-	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention, passkeyRP))
-	river.AddWorker(workers, audit.NewCleanupWorker(audit.NewStore(pool), time.Duration(cfg.AuditLogDays)*24*time.Hour))
+	authCleanup := auth.NewCleanupWorker(pool, cfg.SessionRetention, passkeyRP)
+	if logArchiveEnabled {
+		authCleanup.KeepLoginHistoryForArchive()
+	}
+	river.AddWorker(workers, authCleanup)
+	if logArchiveEnabled {
+		river.AddWorker(workers, logarchive.NewWorker(archiveStore))
+	} else {
+		river.AddWorker(workers, audit.NewCleanupWorker(audit.NewStore(pool), time.Duration(cfg.AuditLogDays)*24*time.Hour))
+	}
 	webhookSecrets, err := webhooks.NewSecrets(sessionSecret)
 	if err != nil {
 		fatal("webhook secret key", err)
@@ -190,8 +213,14 @@ func main() {
 	if err != nil {
 		fatal("backup storage", err)
 	}
+	periodicJobs := []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), notifications.DraftsDigestPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob(), emailsettings.CleanupPeriodicJob()}
+	if logArchiveEnabled {
+		periodicJobs = append(periodicJobs, logarchive.PeriodicJob())
+	} else {
+		periodicJobs = append(periodicJobs, audit.CleanupPeriodicJob())
+	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), audit.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), notifications.DraftsDigestPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob(), emailsettings.CleanupPeriodicJob()},
+		PeriodicJobs: periodicJobs,
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault:   {MaxWorkers: 2},
@@ -247,6 +276,9 @@ func main() {
 	termStore := terms.NewStore(pool, notifier).WithModel(contentModel)
 	menuStore := menus.NewStore(pool, notifier)
 	redirectStore := redirects.NewStore(pool, notifier)
+	if logArchiveEnabled {
+		redirectStore.KeepNotFoundEventsForArchive()
+	}
 	river.AddWorker(workers, importer.NewExecuteWorker(pool, exportDriver, auth.NewStore(pool), contentStore, termStore, menuStore, mediaStore, redirectStore, int64(cfg.MediaMaxMB)<<20))
 	settingsStore = sitesettings.NewStore(pool, notifier).WithModel(contentModel)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
@@ -299,6 +331,9 @@ func main() {
 		slog.Warn("redirect cache reload", "event", "cache.redirect_reload_failed", "err", err)
 	})
 	redirectHits := redirects.NewHitCounter(pool)
+	if logArchiveEnabled {
+		redirectHits.KeepDaysForArchive()
+	}
 	go redirectHits.Run(ctx, 30*time.Second, func(err error) {
 		slog.Warn("redirect hit flush", "event", "redirects.hit_flush_failed", "err", err)
 	})

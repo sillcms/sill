@@ -241,4 +241,20 @@ The audit log records every successful write to the admin API and each approval 
 
 Only administrators read the log, over the API: `GET /api/v1/admin/audit-log` lists rows newest first, filtered by person, action, object kind, object and time, and `GET /api/v1/admin/audit-log/export` downloads the newest 10,000 rows a filter matches as CSV. [The API reference](../reference/api.md) describes both. The admin has no screen for it yet.
 
-The daily cleanup deletes rows older than [`AUDIT_LOG_DAYS`](../reference/configuration.md), 365 days by default. A row stays when its user is deleted, without who wrote it. Rows about that person, such as a change of their role, keep their name until the cleanup. [Restoring a backup](backups.md) takes nothing out of the log.
+The daily cleanup deletes rows older than [`AUDIT_LOG_DAYS`](../reference/configuration.md), 365 days by default, or archives them when [`LOG_ARCHIVE_DIR`](../reference/configuration.md) is set. A row stays when its user is deleted, without who wrote it. Rows about that person, such as a change of their role, keep their name until the cleanup. [Restoring a backup](backups.md) takes nothing out of the log.
+
+## Keep expired log rows as Parquet files
+
+Set [`LOG_ARCHIVE_DIR`](../reference/configuration.md) to a private directory to keep expired rows as Parquet files before they leave PostgreSQL. The daily job archives `audit_log` rows after `AUDIT_LOG_DAYS`, `login_history` rows after `SESSION_RETENTION`, and `redirect_hit_days` and `not_found_events` rows after their fixed 30-day window. A whole UTC day is archived only when all of it is past retention, so a row can stay in PostgreSQL up to a day longer than when archiving is off.
+
+Each file is `<LOG_ARCHIVE_DIR>/<table>/date=YYYY-MM-DD/part-0.parquet`. Directories are mode `0700` and files `0600`. A `login_history` file has `id`, `user_id`, `email`, `success`, `method` and `created_at`; it never has the IP address, client key or user agent. Timestamps are UTC microsecond timestamps, dates are Parquet dates, UUIDs are text, and files use zstd compression. [`LOG_ARCHIVE_DAYS`](../reference/configuration.md) deletes a file after that many days counted from the date in its path; the default `0` keeps files forever, and other files in the directory are left alone.
+
+The files hold personal data, including names and email addresses. They are not part of a Sill backup: copy the directory separately if you keep off-site backups. Archiving to S3 is not supported; the archive stays on local disk. Never put the directory under media storage or the public site.
+
+One server archives at a time. With several API servers, use shared storage for the directory; without it each server keeps its own partial archive, as with `BACKUP_DIR`. DuckDB reads the files directly:
+
+```sql
+SELECT created_at, action, object_kind, object_name
+FROM read_parquet('./data/log-archive/audit_log/date=*/part-0.parquet', hive_partitioning = true)
+ORDER BY created_at;
+```

@@ -180,6 +180,43 @@ func TestLoadReadsBackupSettings(t *testing.T) {
 	}
 }
 
+func TestLoadReadsLogArchiveSettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.LogArchiveDir != "" || cfg.LogArchiveDays != 0 {
+		t.Fatalf("log archive defaults = %q %d, want off and forever", cfg.LogArchiveDir, cfg.LogArchiveDays)
+	}
+	t.Setenv("LOG_ARCHIVE_DIR", "./data/log-archive")
+	t.Setenv("LOG_ARCHIVE_DAYS", "90")
+	cfg, err = Load()
+	if err != nil || cfg.LogArchiveDir != "./data/log-archive" || cfg.LogArchiveDays != 90 {
+		t.Fatalf("log archive settings = %q %d, err %v", cfg.LogArchiveDir, cfg.LogArchiveDays, err)
+	}
+	for _, bad := range []string{"-1", "soon"} {
+		t.Setenv("LOG_ARCHIVE_DAYS", bad)
+		if _, err := Load(); err == nil {
+			t.Fatalf("Load accepted LOG_ARCHIVE_DAYS=%s", bad)
+		}
+	}
+}
+
+func TestLoadRefusesLogArchiveDirInsideAServedDirectory(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, dir := range []string{"./data/media", "./data/media/logs", "./data/site/logs", "../web/logs"} {
+		t.Setenv("LOG_ARCHIVE_DIR", dir)
+		if _, err := Load(); err == nil {
+			t.Fatalf("Load accepted LOG_ARCHIVE_DIR=%s", dir)
+		}
+	}
+	t.Setenv("LOG_ARCHIVE_DIR", "./data/media-log-archives")
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load refused a sibling of MEDIA_DIR: %v", err)
+	}
+}
+
 func TestLoadRefusesBackupDirInsideAServedDirectory(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	for _, dir := range []string{"./data/media", "./data/media/backups", "./data/site/x"} {
