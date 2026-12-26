@@ -7683,7 +7683,7 @@
       "put": {
         "operationId": "putThemePreview",
         "summary": "Preview the site in a theme without saving it",
-        "description": "Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after the last send, and the address opens only while the session that sent it is signed in and its user may change the settings. One session keeps one token. Send X-Live-Preview-Revision with a number that grows with each send, so that a late request does not replace a newer theme. The address has no page while the site is served as a static build.",
+        "description": "Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after it was last sent, and the address opens only while the session that sent it is signed in and its user may change the settings. Each theme with its options has its own token, which never shows another one; sending the same again keeps it. A session holds at most 20 previews, those of entries included. The address has no page while the site is served as a static build.",
         "tags": [
           "settings"
         ],

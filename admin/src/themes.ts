@@ -103,11 +103,11 @@ export async function saveTheme(settings: SiteSettings, themes: readonly Theme[]
 
 export type ThemePreviewInput = { key: string; options: Record<string, string> };
 
-// Draws the site in the theme under one address per session; nothing is saved.
-export function sendThemePreview(input: ThemePreviewInput, revision: number, fetcher?: Fetcher) {
+// Draws the site in the theme under an address of its own; nothing is saved.
+export function sendThemePreview(input: ThemePreviewInput, fetcher?: Fetcher) {
   return api<{ data: LivePreview }>(
     '/themes/preview',
-    { method: 'PUT', body: JSON.stringify(input), headers: { 'X-Live-Preview-Revision': String(revision) } },
+    { method: 'PUT', body: JSON.stringify(input) },
     fetcher,
   ).then((r) => r.data);
 }

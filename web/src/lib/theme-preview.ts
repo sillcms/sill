@@ -24,7 +24,21 @@ export function previewHref(href: string, base: string, from: URL): string {
   return /^(https?:|[\\/])/i.test(href) ? href : url.href;
 }
 
-const entities: Record<string, string> = { "&amp;": "&", "&#38;": "&", "&quot;": '"', "&#34;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
+const names: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">" };
+
+const reference = /&(?:#x([0-9a-f]{1,6})|#([0-9]{1,7})|([a-z][a-z0-9]*));/gi;
+
+// The text of an attribute, or undefined when it has a name that is not one of names.
+function attributeText(value: string): string | undefined {
+  let known = true;
+  const text = value.replace(reference, (all, hex?: string, decimal?: string, name?: string) => {
+    const code = hex ? parseInt(hex, 16) : Number(decimal);
+    const char = name ? names[name] : code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : undefined;
+    known &&= char !== undefined;
+    return char ?? all;
+  });
+  return known ? text : undefined;
+}
 
 const tags = /<[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 // The spaces are HTML's own: \s also has the non-breaking one, which is part of an
@@ -36,7 +50,8 @@ const target = /^(<(?:a[ \t\n\f\r](?:[^"']|"[^"]*"|'[^']*')*?(?<=[ \t\n\f\r"'])h
 export function previewLinks(html: string, base: string, from: URL): string {
   return html.replace(tags, (tag) => tag.replace(target, (link, before: string, double?: string, single?: string, bare?: string) => {
     const value = double ?? single ?? bare ?? "";
-    const href = value.replace(/&(?:amp|quot|lt|gt|#3[489]);/g, (entity) => entities[entity] ?? entity);
+    const href = attributeText(value);
+    if (href === undefined) return link;
     const kept = previewHref(href, base, from);
     return kept === href ? link : `${before}"${kept.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`;
   }));

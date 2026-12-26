@@ -38,7 +38,7 @@ func registerThemeRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		token, expires, err := d.LivePreviews.PutTheme(sess.ID, u.ID, theme, len(c.Body()), livePreviewRevision(c.Get(LivePreviewRevisionHeader)))
+		token, expires, err := d.LivePreviews.PutTheme(sess.ID, u.ID, theme, len(c.Body()))
 		if errors.Is(err, livepreview.ErrTooLarge) {
 			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "the theme options are too large for a preview")
 		}

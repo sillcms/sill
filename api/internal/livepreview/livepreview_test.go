@@ -2,6 +2,7 @@ package livepreview
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -276,35 +277,75 @@ func TestUserByteBudgetSpansSessionsAndSparesOtherUsers(t *testing.T) {
 	}
 }
 
-func TestThemeDraftHasItsOwnTokenPerSession(t *testing.T) {
+func TestEachThemeDraftHasItsOwnToken(t *testing.T) {
 	s, _ := newTestStore()
 	sess, user := uuid.New(), uuid.New()
 	entryToken, _, err := s.Put(sess, user, uuid.New(), in("a post"), 10, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	theme := func(key string) settings.PublicTheme { return settings.PublicTheme{Key: key} }
-	token, _, err := s.PutTheme(sess, user, theme("business"), 10, 2)
-	if err != nil || token == entryToken || !IsToken(token) {
-		t.Fatalf("theme token = %q, %v; want a live preview token of its own", token, err)
+	put := func(session uuid.UUID, key, accent string) string {
+		t.Helper()
+		token, _, err := s.PutTheme(session, user, settings.PublicTheme{Key: key, Options: map[string]any{"accent": accent}}, 10)
+		if err != nil || !IsToken(token) {
+			t.Fatalf("theme token = %q, %v; want a live preview token", token, err)
+		}
+		return token
 	}
-	if again, _, err := s.PutTheme(sess, user, theme("starter"), 10, 3); err != nil || again != token {
-		t.Fatalf("second theme = %q, %v; want the held token %q", again, err, token)
+	starter := put(sess, "starter", "#0057b8")
+	// Another tab, or an answer that comes too late.
+	business, green := put(sess, "business", "#0057b8"), put(sess, "starter", "#0a5c36")
+	if starter == entryToken || starter == business || starter == green || business == green {
+		t.Fatalf("tokens %q, %q, %q and the entry's %q; want one for each", starter, business, green, entryToken)
 	}
-	if late, _, err := s.PutTheme(sess, user, theme("business"), 10, 2); err != nil || late != token {
-		t.Fatalf("late theme = %q, %v; want the held token", late, err)
+	for token, want := range map[string][2]string{starter: {"starter", "#0057b8"}, business: {"business", "#0057b8"}, green: {"starter", "#0a5c36"}} {
+		if d, err := s.Open(token); err != nil || d.Theme == nil || d.Theme.Key != want[0] || d.Theme.Options["accent"] != want[1] {
+			t.Errorf("theme draft = %+v, %v; want %v", d, err, want)
+		}
 	}
-	if d, err := s.Open(token); err != nil || d.Theme == nil || d.Theme.Key != "starter" {
-		t.Fatalf("theme draft = %+v, %v; want the newest theme", d, err)
+	if again := put(sess, "starter", "#0057b8"); again != starter {
+		t.Errorf("the same theme again = %q; want the held token %q", again, starter)
 	}
 	if d, err := s.Open(entryToken); err != nil || d.Theme != nil || d.Input.Title != "a post" {
 		t.Fatalf("entry draft = %+v, %v; want the entry untouched", d, err)
 	}
-	if other, _, err := s.PutTheme(uuid.New(), user, theme("business"), 10, 1); err != nil || other == token {
-		t.Fatalf("theme of another session = %q, %v; want a token of its own", other, err)
+	if other := put(uuid.New(), "starter", "#0057b8"); other == starter {
+		t.Fatal("another session got the token of this one")
 	}
 	s.ForgetSession(user, sess)
-	if _, err := s.Open(token); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("theme draft after its session ended = %v, want ErrNotFound", err)
+	for _, token := range []string{starter, business, green} {
+		if _, err := s.Open(token); !errors.Is(err, ErrNotFound) {
+			t.Errorf("theme draft after its session ended = %v, want ErrNotFound", err)
+		}
+	}
+}
+
+func TestManyThemeDraftsKeepTheEntryDraft(t *testing.T) {
+	s, clock := newTestStore()
+	sess, user := uuid.New(), uuid.New()
+	entryToken, _, err := s.Put(sess, user, uuid.New(), in("a post"), 10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tokens []string
+	for i := range MaxSessionDrafts + 5 {
+		clock.t = clock.t.Add(time.Second)
+		token, _, err := s.PutTheme(sess, user, settings.PublicTheme{Key: "starter", Options: map[string]any{"accent": fmt.Sprintf("#%06x", i)}}, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens = append(tokens, token)
+	}
+	if _, err := s.Open(entryToken); err != nil {
+		t.Errorf("entry draft = %v, want it kept", err)
+	}
+	if _, err := s.Open(tokens[0]); !errors.Is(err, ErrNotFound) {
+		t.Errorf("oldest theme = %v, want ErrNotFound", err)
+	}
+	if _, err := s.Open(tokens[len(tokens)-1]); err != nil {
+		t.Errorf("newest theme = %v, want it kept", err)
+	}
+	if len(s.drafts) != MaxSessionDrafts || len(s.tokens) != MaxSessionDrafts || s.bytes != MaxSessionDrafts*10 {
+		t.Errorf("%d drafts, %d tokens, %d bytes; want %d of 10 bytes", len(s.drafts), len(s.tokens), s.bytes, MaxSessionDrafts)
 	}
 }

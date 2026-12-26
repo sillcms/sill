@@ -6,7 +6,9 @@ package livepreview
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -30,7 +32,7 @@ const TTL = 30 * time.Minute
 // Limits on what the store holds in memory. A draft over MaxDraftBytes is
 // refused. A session holds at most MaxSessionDrafts drafts, a user's sessions
 // together at most MaxUserBytes, and the store at most MaxTotalBytes. A
-// session over its draft cap loses its own oldest drafts; a user over the byte
+// session over its draft cap loses its own oldest drafts, themes first; a user over the byte
 // limits loses that user's oldest drafts, from any of their sessions. Another
 // user's drafts are never evicted, so one user cannot fill the store alone.
 const (
@@ -68,12 +70,14 @@ type Draft struct {
 	size    int
 	updated time.Time
 	token   string
+	key     key
 }
 
-// key names a session's draft; entry is uuid.Nil for its theme.
+// key names a session's draft of an entry, or by its content one of its themes.
 type key struct {
 	session uuid.UUID
 	entry   uuid.UUID
+	theme   [sha256.Size]byte
 }
 
 // Store keeps drafts by token. The zero value is not usable; call NewStore.
@@ -103,13 +107,19 @@ func IsToken(token string) bool {
 // earlier request cannot put older text over a newer draft, and the held
 // draft's token is returned.
 func (s *Store) Put(sessionID, userID, entryID uuid.UUID, in content.Input, size int, revision int64) (string, time.Time, error) {
-	return s.put(Draft{SessionID: sessionID, UserID: userID, EntryID: entryID, Input: in, size: size, Revision: revision})
+	return s.put(Draft{SessionID: sessionID, UserID: userID, EntryID: entryID, Input: in, size: size, Revision: revision, key: key{session: sessionID, entry: entryID}})
 }
 
-// PutTheme saves the theme the session is trying out and returns its token. A
-// session has one, kept and replaced as Put does for an entry.
-func (s *Store) PutTheme(sessionID, userID uuid.UUID, theme settings.PublicTheme, size int, revision int64) (string, time.Time, error) {
-	return s.put(Draft{SessionID: sessionID, UserID: userID, Theme: &theme, size: size, Revision: revision})
+// PutTheme saves a theme the session is trying out and returns its token. Each
+// theme with its options has a token of its own, which never shows another one:
+// an open preview stays what its page says, whatever another tab or a late
+// request sends. The same theme sent again keeps its token and lasts longer.
+func (s *Store) PutTheme(sessionID, userID uuid.UUID, theme settings.PublicTheme, size int) (string, time.Time, error) {
+	content, err := json.Marshal(theme)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return s.put(Draft{SessionID: sessionID, UserID: userID, Theme: &theme, size: size, key: key{session: sessionID, theme: sha256.Sum256(content)}})
 }
 
 func (s *Store) put(next Draft) (string, time.Time, error) {
@@ -121,7 +131,7 @@ func (s *Store) put(next Draft) (string, time.Time, error) {
 	defer s.mu.Unlock()
 	now := s.now()
 	s.sweep(now)
-	k := key{session: sessionID, entry: next.EntryID}
+	k := next.key
 	if token, ok := s.tokens[k]; ok {
 		held := s.drafts[token]
 		if revision < held.Revision {
@@ -156,7 +166,9 @@ func (s *Store) put(next Draft) (string, time.Time, error) {
 // makeRoom evicts drafts, never keep, until the session is under its draft
 // cap and the user and the store are under their byte limits, with room for
 // one more draft of the given size when adding. The draft cap evicts the
-// session's oldest; the byte limits evict the user's oldest. It reports
+// session's oldest theme, or its oldest entry when it has no theme, so trying
+// out many colours never closes an entry's preview; the byte limits evict the
+// user's oldest. It reports
 // whether there is room.
 func (s *Store) makeRoom(sessionID, userID uuid.UUID, keep string, adding bool, size int) bool {
 	extra := 0
@@ -179,7 +191,7 @@ func (s *Store) makeRoom(sessionID, userID uuid.UUID, keep string, adding bool, 
 				continue
 			}
 			count++
-			if evictable && (oldestOfSession == nil || d.updated.Before(oldestOfSession.updated)) {
+			if evictable && (oldestOfSession == nil || evictsBefore(d, oldestOfSession)) {
 				oldestOfSession = d
 			}
 		}
@@ -197,6 +209,13 @@ func (s *Store) makeRoom(sessionID, userID uuid.UUID, keep string, adding bool, 
 		}
 		s.drop(victim.token)
 	}
+}
+
+func evictsBefore(a, b *Draft) bool {
+	if (a.Theme != nil) != (b.Theme != nil) {
+		return a.Theme != nil
+	}
+	return a.updated.Before(b.updated)
 }
 
 // Open returns the draft for token, or ErrNotFound. An expired draft is
@@ -292,5 +311,5 @@ func (s *Store) drop(token string) {
 	}
 	s.bytes -= d.size
 	delete(s.drafts, token)
-	delete(s.tokens, key{session: d.SessionID, entry: d.EntryID})
+	delete(s.tokens, d.key)
 }

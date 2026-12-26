@@ -63,8 +63,9 @@ The preview doesn't follow the redirects you made. A link to an old address show
 address, usually its "not found" page.
 
 It works like the editor's [live preview](admin.md#live-preview). Its address is a link with a random token that opens only while
-the session that made it is signed in, for up to 30 minutes after the last change. Anyone who has the link can open
-it until then. A preview is never cached, asks search engines not to index it and leaves the analytics script out.
+the session that made it is signed in, for up to 30 minutes. Anyone who has the link can open it until then. Each
+choice you try gets an address of its own, so an open preview keeps the theme and options it was made with, also when
+you go on in another tab. After many changes the oldest previews stop opening; **Draw again** makes a new one. A preview is never cached, asks search engines not to index it and leaves the analytics script out.
 
 A static site has no previews, so there the page says so instead.
 

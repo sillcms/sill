@@ -30,7 +30,7 @@ export function ThemePreview({
   onRefusals: (refusals: Record<string, string>) => void;
 }) {
   const [width, setWidth] = useState(() => (window.matchMedia('(width < 768px)').matches ? 'phone' : 'desktop'));
-  // n goes up with every accepted send, so the frame loads the same address again.
+  // n goes up with every accepted send, so "Draw again" loads the same address again.
   const [drawn, setDrawn] = useState<{ url: string; n: number; theme: string | undefined } | null>(null);
   const [state, setState] = useState<{ pending: boolean; error: unknown }>({ pending: false, error: null });
   const senderRef = useRef<{ submit: (input: ThemePreviewInput) => void } | null>(null);
@@ -46,7 +46,7 @@ export function ThemePreview({
 
   useEffect(() => {
     const sender = createSender<ThemePreviewInput, LivePreview>({
-      send: sendThemePreview,
+      send: (next) => sendThemePreview(next),
       onStart: () => setState({ pending: true, error: null }),
       onSuccess: ({ url }, sent) => {
         setState({ pending: false, error: null });

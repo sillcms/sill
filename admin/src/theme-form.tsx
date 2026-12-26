@@ -77,7 +77,7 @@ export function ThemeForm({ settings, themes }: { settings: SiteSettings; themes
       }
       showToast(saved.effective_render_mode === 'static' ? 'Theme saved. The site is rebuilding with it.' : 'Theme saved. Your site shows it in a few seconds.');
     },
-    onError: (err) => {
+    onError: (err, sent) => {
       if (settingsChanged(err)) {
         setConflict(true);
         return;
@@ -88,7 +88,10 @@ export function ThemeForm({ settings, themes }: { settings: SiteSettings; themes
         applyServerErrors(err, setError, []);
         return;
       }
-      refused.forEach(([key, message], index) => setError(`options.${theme.key}.${key}`, { type: 'server', message }, { shouldFocus: index === 0 }));
+      // The reason is about the value that was sent, not about one typed since.
+      const typed = getValues(`options.${theme.key}`);
+      const still = refused.filter(([key]) => typed?.[key] === sent.options[theme.key]?.[key]);
+      still.forEach(([key, message], index) => setError(`options.${theme.key}.${key}`, { type: 'server', message }, { shouldFocus: index === 0 }));
     },
   });
 

@@ -114,16 +114,15 @@ test('optionErrors keeps the messages of one theme', () => {
   expect(optionErrors(new Error('offline'), 'business')).toEqual({});
 });
 
-test('a preview is sent with its revision and saves nothing', async () => {
+test('a preview is sent to its own route and saves nothing', async () => {
   const calls: { url: string; init: RequestInit | undefined }[] = [];
   const fetcher = async (url: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ url: String(url), init });
     return Response.json({ data: { token: 'lp_x', url: 'https://example.org/preview/lp_x/site/', expires_at: '2026-12-26T10:30:00Z' } });
   };
-  const sent = await sendThemePreview({ key: 'business', options: { accent: '#0057b8' } }, 7, fetcher);
+  const sent = await sendThemePreview({ key: 'business', options: { accent: '#0057b8' } }, fetcher);
   expect(sent.url).toBe('https://example.org/preview/lp_x/site/');
   expect(calls).toHaveLength(1);
   expect(calls[0]?.url).toEndWith('/themes/preview');
   expect(calls[0]?.init?.method).toBe('PUT');
-  expect(new Headers(calls[0]?.init?.headers).get('X-Live-Preview-Revision')).toBe('7');
 });
