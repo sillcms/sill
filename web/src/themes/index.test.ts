@@ -107,3 +107,21 @@ test("Sill's own themes declare no section styles, and the renderer serves the a
     else process.env.SITE_THEME = themeBefore;
   }
 });
+
+test("the section styles question reads the settings fresh even inside a request that already read them", async () => {
+  let key = "starter";
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => Response.json({ data: { languages: {}, theme: { key, options: {} } } }), { preconnect: fetchBefore.preconnect });
+  try {
+    const { GET } = await import("../pages/section-styles.json");
+    const { siteSettings } = await import("../lib/cms");
+    await withRequestSettings(async () => {
+      expect((await siteSettings()).theme?.key).toBe("starter");
+      key = "business";
+      const response = await GET(Object.create(null));
+      expect((await response.json()).theme).toBe("business");
+    });
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
+});

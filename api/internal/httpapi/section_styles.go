@@ -45,17 +45,20 @@ type SectionStyles struct {
 	Styles      map[string][]SectionStyle `json:"styles"`
 }
 
-type sectionStylesCache struct {
-	mu     sync.Mutex
-	until  time.Time
-	styles SectionStyles
-	flight *sectionStylesFetch
+// SectionStylesCache is one API process's short memory of the renderer's answer.
+type SectionStylesCache struct {
+	mu         sync.Mutex
+	until      time.Time
+	styles     SectionStyles
+	flight     *sectionStylesFetch
+	generation uint64
 }
 
 type sectionStylesFetch struct {
-	done   chan struct{}
-	styles SectionStyles
-	err    error
+	done       chan struct{}
+	generation uint64
+	styles     SectionStyles
+	err        error
 }
 
 // One renderer read serves every admin caller for a few seconds. A cancelled
@@ -63,7 +66,7 @@ type sectionStylesFetch struct {
 // cancellation so every waiter gets the same answer, failure included. Fiber
 // does not cancel a request's context when the client disconnects, so for a
 // request sectionStylesTimeout bounds the wait. Only a success is cached.
-func (c *sectionStylesCache) read(ctx context.Context, client *http.Client, origin string) (SectionStyles, error) {
+func (c *SectionStylesCache) read(ctx context.Context, client *http.Client, origin string) (SectionStyles, error) {
 	c.mu.Lock()
 	if now := time.Now(); now.Before(c.until) {
 		styles := c.styles
@@ -72,7 +75,7 @@ func (c *sectionStylesCache) read(ctx context.Context, client *http.Client, orig
 	}
 	flight := c.flight
 	if flight == nil {
-		flight = &sectionStylesFetch{done: make(chan struct{})}
+		flight = &sectionStylesFetch{done: make(chan struct{}), generation: c.generation}
 		c.flight = flight
 		go c.fetch(context.WithoutCancel(ctx), client, origin, flight)
 	}
@@ -86,7 +89,7 @@ func (c *sectionStylesCache) read(ctx context.Context, client *http.Client, orig
 	}
 }
 
-func (c *sectionStylesCache) fetch(ctx context.Context, client *http.Client, origin string, flight *sectionStylesFetch) {
+func (c *SectionStylesCache) fetch(ctx context.Context, client *http.Client, origin string, flight *sectionStylesFetch) {
 	styles, err := fetchSectionStyles(ctx, client, origin)
 	flight.styles = styles
 	flight.err = err
@@ -94,18 +97,31 @@ func (c *sectionStylesCache) fetch(ctx context.Context, client *http.Client, ori
 	// The flight is cleared before its waiters wake, so one that asks again
 	// after a failure starts a new read.
 	c.mu.Lock()
-	if err == nil {
+	if err == nil && flight.generation == c.generation {
 		c.styles = styles
 		c.until = time.Now().Add(sectionStylesCacheTTL)
 	}
-	c.flight = nil
+	if c.flight == flight {
+		c.flight = nil
+	}
 	c.mu.Unlock()
 	close(flight.done)
 }
 
+// Forget drops the kept answer and detaches a read in flight, whose answer can
+// predate the settings save that caused the forget.
+func (c *SectionStylesCache) Forget() {
+	c.mu.Lock()
+	c.until = time.Time{}
+	c.styles = SectionStyles{}
+	c.flight = nil
+	c.generation++
+	c.mu.Unlock()
+}
+
 func registerSectionStyleRoutes(adm fiber.Router, d Deps) {
 	client := &http.Client{Timeout: sectionStylesTimeout}
-	cache := &sectionStylesCache{}
+	cache := d.SectionStyles
 	adm.Get("/section-styles", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		styles, err := cache.read(c.Context(), client, d.RenderOrigin)
 		if err != nil {
