@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components, operations } from '../../web/src/lib/api/admin-schema';
 import type { TwoFactorProof } from './account-security';
+import { secondStepProofHasListener, waitForSecondStepProof } from './second-step-proof-requests';
 import { noteActivity, type PageOwner, pageOwner, recordExpiry } from './session-expiry';
 
 export type PasswordRequirements = components['schemas']['PasswordRequirements'];
@@ -22,6 +23,8 @@ export class ApiError extends Error {
   readonly problem: Record<string, unknown>;
   // Seconds from a 429's Retry-After header, when the server sent one.
   readonly retryAfter: number | undefined;
+  // True when the person closed the second-step proof instead of proving it.
+  readonly proofCancelled: boolean;
 
   constructor(
     status: number,
@@ -30,6 +33,7 @@ export class ApiError extends Error {
     errors: FieldProblem[] = [],
     problem: Record<string, unknown> = {},
     retryAfter?: number,
+    proofCancelled = false,
   ) {
     super(message);
     this.status = status;
@@ -37,6 +41,7 @@ export class ApiError extends Error {
     this.errors = errors;
     this.problem = problem;
     this.retryAfter = retryAfter;
+    this.proofCancelled = proofCancelled;
   }
 }
 
@@ -113,7 +118,8 @@ export function apiFile(path: string, init: RequestInit = {}): Promise<ApiFile> 
 
 // Every request sends X-CMS-CSRF: the API refuses cookie-authenticated
 // writes without it.
-async function request<T>(path: string, init: RequestInit, fetcher: Fetcher, read: (res: Response) => Promise<T>): Promise<T> {
+async function request<T>(path: string, init: RequestInit, fetcher: Fetcher, read: (res: Response) => Promise<T>, retried = false): Promise<T> {
+  const startedAt = Date.now();
   const res = await fetcher(`/api/v1/admin${path}`, {
     ...init,
     credentials: 'same-origin',
@@ -142,7 +148,13 @@ async function request<T>(path: string, init: RequestInit, fetcher: Fetcher, rea
       const secs = Number.parseInt(res.headers.get('Retry-After') ?? '', 10);
       if (secs > 0) retryAfter = secs;
     }
-    throw new ApiError(res.status, detail, errors[0]?.field, errors, problem, retryAfter);
+    const failure = new ApiError(res.status, detail, errors[0]?.field, errors, problem, retryAfter);
+    if (!retried && !(path === '/session/proof' && init.method === 'POST') && failure.status === 403 && problem.code === 'second_step_required') {
+      if (!secondStepProofHasListener()) throw failure;
+      if (await waitForSecondStepProof(startedAt)) return request(path, init, fetcher, read, true);
+      throw new ApiError(failure.status, 'Nothing changed.', undefined, [], failure.problem, failure.retryAfter, true);
+    }
+    throw failure;
   }
   noteActivity();
   return read(res);

@@ -39,7 +39,7 @@ func registerRoleRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, role)
 	})
-	adm.Post("/roles", manage, idempotentCreate(d), func(c fiber.Ctx) error {
+	adm.Post("/roles", manage, requireSecondStep(d), idempotentCreate(d), func(c fiber.Ctx) error {
 		type newRole struct {
 			auth.RoleInput
 			CopyOf auth.Role `json:"copy_of"`
@@ -56,7 +56,7 @@ func registerRoleRoutes(adm fiber.Router, d Deps) {
 		noteAudit(c, auditNote{ObjectID: string(role.Key), ObjectName: role.Label})
 		return sendData(c, fiber.StatusCreated, role)
 	})
-	adm.Put("/roles/:key", manage, func(c fiber.Ctx) error {
+	adm.Put("/roles/:key", manage, requireSecondStep(d), func(c fiber.Ctx) error {
 		key, err := keyParam(c)
 		if err != nil {
 			return err

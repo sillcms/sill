@@ -76,6 +76,8 @@ You can't turn the authenticator app off on a server without passkeys, or while 
 
 The trust belongs to one person in one browser. A browser remembers it for the last person who ticked the box in it. Single sign-on asks for the second step every time, also on a trusted browser. Changing how you sign in asks a session from a trusted browser for the password first and then a code or a passkey: setting up the app or turning it off, new recovery codes, and adding or removing a passkey. Someone who has neither an app nor a passkey enters only the password.
 
+A session from a trusted browser also confirms it's you once in ten minutes before anything that gives lasting access: a new or rotated API token, allowing an app on the OAuth consent page, a password or email change, deleting the account, downloading a backup, starting a WordPress import, which creates accounts, or an administrator's change to users, invitations, roles, publishing permission, two-step verification, or the sign-in rules. When it is needed, the admin opens **Confirm it's you** over the page; after the proof, it sends what you first tried again. Cancel closes it without changing the form or saving anything. On the OAuth consent page, follow the link to **Account security**, use the same button there, and reload the consent page. **Deny** always works without the proof.
+
 Sill asks for the second step again on all of a person's browsers when:
 
 - their password is changed or reset
@@ -235,8 +237,8 @@ The **View as log** tab on **Users** lists active and past views, newest first, 
 
 ## Read the audit log
 
-The audit log records every successful write to the admin API and each approval of a connected app: who made it, whether they were [viewing the admin as someone else](#view-the-admin-as-another-user), whether the write came through a browser session, an API token, a connected app or an MCP client (with the token's or app's name), what happened, what it happened to and when. Reads, failed writes and previews are not recorded. A bulk write is one row whose change count says how many items it touched, and saves of the same working draft within ten minutes, by the same person and in the same way, share one row with a count.
+The audit log records every successful write to the admin API and each approval of a connected app: who made it, whether they were [viewing the admin as someone else](#view-the-admin-as-another-user), whether the write came through a browser session, an API token, a connected app or an MCP client (with the token's or app's name), what happened, what it happened to and when. Reads, failed writes, previews and a person's own interface choices, such as the language, are not recorded. A bulk write is one row whose change count says how many items it touched, and saves of the same working draft within ten minutes, by the same person and in the same way, share one row with a count.
 
 Only administrators read the log. In the admin it is **Settings → Audit log**, also linked from **Security**: rows are newest first, can be filtered by person, action, object kind, object and time, and **Download CSV** downloads the newest 10,000 rows the filters match. Over the API, `GET /api/v1/admin/audit-log` lists rows and `GET /api/v1/admin/audit-log/export` downloads the CSV. [The API reference](../reference/api.md) describes both.
 
-The daily cleanup deletes rows older than [`AUDIT_LOG_DAYS`](../reference/configuration.md), 365 days by default. A row stays when its user is deleted, without who wrote it. Rows about that person, such as a change of their role, keep their name until the cleanup.
+The daily cleanup deletes rows older than [`AUDIT_LOG_DAYS`](../reference/configuration.md), 365 days by default. A row stays when its user is deleted, without who wrote it. Rows about that person, such as a change of their role, keep their name until the cleanup. [Restoring a backup](backups.md) takes nothing out of the log.

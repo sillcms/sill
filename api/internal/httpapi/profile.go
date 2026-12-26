@@ -92,7 +92,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, p)
 	})
-	adm.Delete("/session/account", func(c fiber.Ctx) error {
+	adm.Delete("/session/account", requireSecondStep(d), func(c fiber.Ctx) error {
 		u, err := sessionCookieUser(c)
 		if err != nil {
 			return err
@@ -125,7 +125,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, change)
 	})
-	adm.Post("/session/email-change", func(c fiber.Ctx) error {
+	adm.Post("/session/email-change", requireSecondStep(d), func(c fiber.Ctx) error {
 		u, err := sessionCookieUser(c)
 		if err != nil {
 			return err

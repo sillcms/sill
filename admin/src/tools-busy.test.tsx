@@ -93,3 +93,34 @@ test('the WordPress import confirmation keeps the focus while it starts', async 
   await press(el);
   expect(writes).toEqual(['POST /imports/wordpress/runs/r1/import']);
 });
+
+test('a backup downloads only once this session may do it', async () => {
+  let refused = true;
+  const asked: string[] = [];
+  const went: string[] = [];
+  const fetch = async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), 'http://localhost').pathname.replace('/api/v1/admin', '');
+    if (path === '/backups/status') return Response.json({ data: { retention_days: 7, storage: { used_bytes: 0, files: 0 } } });
+    if (path === '/backups') return Response.json({ data: [{ ...backup, downloadable: true }] });
+    asked.push(path);
+    return refused ? Response.json({ detail: 'second step proof is required', code: 'second_step_required' }, { status: 403 }) : new Response(null, { status: 204 });
+  };
+  globalThis.fetch = Object.assign(fetch, { preconnect: realFetch.preconnect });
+  const realAssign = window.location.assign;
+  Object.defineProperty(window.location, 'assign', { configurable: true, value: (to: string) => went.push(to) });
+  try {
+    await mount(<BackupsPanel page={1} onPage={() => {}} />);
+    await ready('Delete…');
+    const link = document.querySelector<HTMLAnchorElement>('a[download]');
+    if (!link) throw new Error('no download link');
+    const follow = async () => { await act(async () => link.click()); await act(async () => new Promise((resolve) => setTimeout(resolve, 20))); };
+    await follow();
+    expect(went).toEqual([]);
+    refused = false;
+    await follow();
+    expect(went).toEqual(['/api/v1/admin/backups/b1/download']);
+    expect(asked).toEqual(['/session/proof', '/session/proof']);
+  } finally {
+    Object.defineProperty(window.location, 'assign', { configurable: true, value: realAssign });
+  }
+});

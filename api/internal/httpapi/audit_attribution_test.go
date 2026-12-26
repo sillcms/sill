@@ -349,3 +349,15 @@ func TestRevokingAnAppKeepsItsID(t *testing.T) {
 		t.Fatalf("rows = %+v, want one about %s", rows, clientID)
 	}
 }
+
+func TestAuditLogLeavesOutAPersonsOwnPreferences(t *testing.T) {
+	app, pool := newApp(t)
+	for _, method := range []string{http.MethodPut, http.MethodPatch} {
+		if status, raw := request(t, app, method, "/api/v1/admin/me/preferences", adminToken, `{"editor_focus_mode":true}`); status != http.StatusOK {
+			t.Fatalf("%s = %d %s", method, status, raw)
+		}
+	}
+	if rows := auditRows(t, pool); len(rows) != 0 {
+		t.Fatalf("rows = %+v, want none", rows)
+	}
+}

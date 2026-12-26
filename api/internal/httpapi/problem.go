@@ -135,6 +135,8 @@ func mapError(err error) errorMapping {
 	case errors.Is(err, settings.ErrBusy):
 		return errorMapping{status: fiber.StatusConflict, code: "busy",
 			detail: "The settings were not saved, because the server is still working on other changes. Please try again in a moment."}
+	case errors.Is(err, errSecondStepRequired):
+		return errorMapping{status: fiber.StatusForbidden, detail: err.Error(), code: "second_step_required"}
 	case errors.Is(err, db.ErrNotFound):
 		return errorMapping{status: fiber.StatusNotFound, detail: "not found", code: "not_found"}
 	case errors.Is(err, db.ErrConflict):
