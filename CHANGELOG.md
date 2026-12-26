@@ -70,6 +70,9 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Daily list of agents' drafts:** one mail at 08:00 in the site's time zone with the drafts that agents left and that still wait for a review. Each person turns it on under **Notifications**, and the site can switch it off. A day without drafts sends nothing.
 - **Ready-made tasks for assistants:** the MCP server offers four prompts: check an entry for search, find internal links, refresh an old post and edit prose. None of them publishes, and the ones that save ask first. See [Ready-made tasks](docs/guides/mcp.md#ready-made-tasks).
 - **Links the site won't use:** a notice above the text in the entry editor lists them and leads to each one. Saving works as before.
+- **Themes in the admin:** **Settings → Theme** chooses the site's theme and its options, such as an accent colour and a logo, beside a preview of your own pages. Visitors keep the saved theme until you save. While nothing is chosen, `SITE_THEME` decides as before. See [Themes](docs/guides/themes.md).
+- **Custom roles:** administrators make roles of their own under **Users → Roles**, from nothing or as a copy, and use them for people, invites, single sign-on and two-step rules. Users, settings, backups and similar permissions stay with administrators. The four built-in roles don't change.
+- **Returned mail:** Resend and Mailgun can report mail that came back or was marked as spam. **Integrations → Email** lists it, and the address gets no notifications until an administrator takes the mark off; password resets and invitations still go out. It is off until `RESEND_WEBHOOK_SECRET` or `MAILGUN_WEBHOOK_SIGNING_KEY` is set. See [Email](docs/guides/email.md#marked-addresses).
 
 ### Changed
 
@@ -141,6 +144,11 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - A refused value of a global answers `422` on `values.<lang>` instead of `values`.
 - The address of a link in a global can have at most 2,048 characters. A longer one that is already stored keeps working.
 - A link address with a backslash is left out of the public API, as the site already did.
+- `GET /api/v1/admin/users` answers `200` with an empty list for a `role` that doesn't exist, not `422`. The `role` of people and invites can now be the key of a custom role.
+- The address of a link in an entry's body or URL field can have at most 2,048 characters. A longer one that the entry already has keeps working.
+- MCP `list_entries` also counts `seo` and `excerpt` toward its 1 MiB of texts. Entries past the limit still carry both, and `imported_html_count`.
+- Lists of possible authors leave out people whose role can't edit entries. `GET /api/v1/admin/users` takes `can_edit_entries=true` or `false`.
+- Buttons that the API would refuse no longer show, such as **Duplicate** or **Send for review** for a person without that permission.
 
 ### Removed
 
@@ -193,6 +201,10 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - An entry with an unusual style or block name opens in the editor, and a stored link without an address no longer makes a save fail.
 - A start of the server that runs into a deadlock while it migrates the database tries again.
 - A mail server's answer that quotes another server no longer counts as a refused sender.
+- The references list is quicker for an entry with many links, and no longer runs past its time limit right after a large import. Exporting long formatted texts as Markdown is quicker too.
+- Of two people who save site settings that were never saved before, the second gets a `409`. Until now the first save was lost without a word.
+- A scheduling conflict in a bulk action or over MCP gives its reason instead of `internal error`.
+- The daily list of agents' drafts also waits for quiet hours that begin while it is being prepared.
 
 ### Security
 
@@ -219,3 +231,6 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Deleting a media file removes the stored object and purges caches in a retried job queued with the delete, so a storage failure no longer leaves the file publicly reachable while the API reports it deleted.
 - A cache clear that runs in the same deploy batch as a media re-purge stays retryable, so a failed publish no longer leaves its addresses cached.
 - The request log also hides preview addresses that are written with `..`.
+- An app approval that is under way while the person's role changes gets only what the new role allows.
+- Adding an entry to a scheduled release, and choosing its version there, check the person's rights again when they are saved.
+- Previews of entries, releases and sections leave the site's analytics script out.
