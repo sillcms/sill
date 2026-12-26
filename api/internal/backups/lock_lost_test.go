@@ -225,6 +225,48 @@ func TestSessionOlderThanARestoreIsRefusedForGood(t *testing.T) {
 	}
 }
 
+// waitForRestoreSessions lets the backend of an earlier restore finish
+// dropping its temporary tables before a backup lists the database.
+func waitForRestoreSessions(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var open bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND application_name LIKE '`+restoreSession+`%')`).Scan(&open); err != nil {
+			t.Fatal(err)
+		}
+		if !open {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a restore session is still open")
+		}
+	}
+}
+
+func TestWaitForRestoreSessionsWaits(t *testing.T) {
+	pool := testdb.Open(t)
+	cfg := pool.Config().ConnConfig.Copy()
+	cfg.RuntimeParams["application_name"] = restoreSession + uuid.NewString()
+	conn, err := pgx.ConnectConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	if _, err := conn.Exec(t.Context(), `SELECT 1`); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_ = conn.Close(context.Background())
+	}()
+	start := time.Now()
+	waitForRestoreSessions(t, pool)
+	if elapsed := time.Since(start); elapsed < 90*time.Millisecond {
+		t.Errorf("the wait took %s, want it to last until the restore session ends", elapsed)
+	}
+}
+
 // interruptedRestore records a run that left the site fenced.
 func interruptedRestore(t *testing.T, s *Store, pool *pgxpool.Pool) uuid.UUID {
 	t.Helper()
@@ -347,6 +389,7 @@ func TestRestoreThatConnectsAfterRecoveryChangesNothing(t *testing.T) {
 // fails after them, while it builds an index.
 func TestRestoreWithLargeObjectsIsOneTransaction(t *testing.T) {
 	s, pool, _ := newTestStore(t)
+	waitForRestoreSessions(t, pool)
 	t.Cleanup(func() {
 		if _, err := pool.Exec(context.Background(), `DROP TABLE IF EXISTS test_late_index, test_stop_index;
 			DROP FUNCTION IF EXISTS test_index_value(int);

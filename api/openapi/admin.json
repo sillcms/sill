@@ -12327,7 +12327,7 @@
       "get": {
         "operationId": "listUsers",
         "summary": "List users",
-        "description": "Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status and second_step are ignored.",
+        "description": "Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status and second_step are ignored. can_edit_entries filters both answers before limit and offset.",
         "tags": [
           "users"
         ],
@@ -12371,6 +12371,14 @@
               ]
             },
             "description": "Directory only: just the users without an authenticator app or passkey. A scoped or OAuth token with users:manage gets 403"
+          },
+          {
+            "name": "can_edit_entries",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Only users whose role may edit entries (true) or only those whose role may not (false), applied before the page cut"
           },
           {
             "$ref": "#/components/parameters/Limit"

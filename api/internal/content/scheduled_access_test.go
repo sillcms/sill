@@ -652,3 +652,26 @@ func (f scheduledFixture) requireFlagged(t *testing.T, id uuid.UUID) {
 		t.Error("the translation was not flagged, so the write did not reach it")
 	}
 }
+
+// A bulk schedule refused because the caller's rights changed says so for
+// that entry instead of hiding the conflict behind an internal error.
+func TestBulkScheduleRefusalGivesTheReason(t *testing.T) {
+	f := newScheduledFixture(t)
+	ctx := t.Context()
+	e, err := f.store.Create(ctx, content.Input{Type: "post", Slug: "bulk-rights-" + uuid.NewString()[:8], Lang: "en", Title: "Rights"}, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := *f.editor
+	if _, err := f.pool.Exec(ctx, `UPDATE users SET can_publish = false WHERE id = $1`, f.editor.ID); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(time.Hour)
+	results, err := f.store.Bulk(ctx, content.BulkInput{IDs: []uuid.UUID{e.ID}, Action: content.BulkStatus, Status: "scheduled", PublishAt: &at}, &stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].OK || results[0].Error != "what you may publish changed; reload the page and try again" {
+		t.Errorf("bulk result = %+v, want the rights-changed refusal", results)
+	}
+}
