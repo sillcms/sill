@@ -781,6 +781,10 @@ func TestRenamedArchiveSyncsItsDirectoriesBeforeDelete(t *testing.T) {
 	insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", day.Add(13*time.Hour))
 	tableDir := filepath.Join(store.dir, "audit_log")
 	dateDir := filepath.Join(tableDir, "date="+day.Format("2006-01-02"))
+	// A run that stopped right after it created the directories.
+	if err := os.MkdirAll(dateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	synced := []string{}
 	store.syncDir = func(path string) error {
 		synced = append(synced, path)

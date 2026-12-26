@@ -73,18 +73,6 @@ func privateDir(path string) error {
 	return os.Chmod(path, 0o700)
 }
 
-func ensurePrivateDir(path string) (created bool, err error) {
-	_, statErr := os.Stat(path)
-	switch {
-	case statErr == nil:
-	case errors.Is(statErr, fs.ErrNotExist):
-		created = true
-	default:
-		return false, statErr
-	}
-	return created, privateDir(path)
-}
-
 func syncDirectory(path string) (err error) {
 	dir, err := os.Open(path)
 	if err != nil {
@@ -295,13 +283,11 @@ type tableSpec[T any] struct {
 func archiveOneDay[T any](ctx context.Context, s *Store, db txBeginner, spec tableSpec[T], day time.Time) error {
 	dateName := "date=" + day.Format("2006-01-02")
 	tableDir := filepath.Join(s.dir, spec.name)
-	tableCreated, err := ensurePrivateDir(tableDir)
-	if err != nil {
+	if err := privateDir(tableDir); err != nil {
 		return fmt.Errorf("create %s archive directory: %w", spec.name, err)
 	}
 	dir := filepath.Join(tableDir, dateName)
-	dateCreated, err := ensurePrivateDir(dir)
-	if err != nil {
+	if err := privateDir(dir); err != nil {
 		return fmt.Errorf("create %s archive directory: %w", spec.name, err)
 	}
 	return pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
@@ -366,26 +352,18 @@ func archiveOneDay[T any](ctx context.Context, s *Store, db txBeginner, spec tab
 				return fmt.Errorf("remove temporary %s archive file: %w", spec.name, err)
 			}
 			removeTmp = false
-			if err := s.syncDir(dir); err != nil {
-				return fmt.Errorf("sync %s archive date directory: %w", spec.name, err)
+		}
+		// The parents every time: an earlier run may have created a directory and
+		// stopped before it was synced.
+		for _, path := range []string{dir, tableDir, s.dir} {
+			if err := s.syncDir(path); err != nil {
+				return fmt.Errorf("sync log archive directory %s: %w", filepath.Base(path), err)
 			}
-			if dateCreated {
-				if err := s.syncDir(tableDir); err != nil {
-					return fmt.Errorf("sync %s archive table directory: %w", spec.name, err)
-				}
+		}
+		if !matched && s.afterRename != nil {
+			if err := s.afterRename(); err != nil {
+				return err
 			}
-			if tableCreated {
-				if err := s.syncDir(s.dir); err != nil {
-					return fmt.Errorf("sync log archive root directory: %w", err)
-				}
-			}
-			if s.afterRename != nil {
-				if err := s.afterRename(); err != nil {
-					return err
-				}
-			}
-		} else if err := s.syncDir(dir); err != nil {
-			return fmt.Errorf("sync %s archive date directory: %w", spec.name, err)
 		}
 		deleted, err := spec.deleteDay(ctx, tx, day)
 		if err != nil {
