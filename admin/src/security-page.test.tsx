@@ -10,7 +10,7 @@ import { capabilitiesFor } from './test-capabilities';
 
 const NOTE = 'These rules let nobody start signing in with Google on their own.';
 
-async function renderPage(policy: Partial<OIDCSettings>): Promise<string> {
+async function renderPage(policy: Partial<OIDCSettings>, capabilities = capabilitiesFor('administrator')): Promise<string> {
   const client = new QueryClient();
   const me: Profile = {
     id: 'admin',
@@ -28,7 +28,7 @@ async function renderPage(policy: Partial<OIDCSettings>): Promise<string> {
     password_change_due: false,
     password_age_days: null,
     can_publish: true,
-    capabilities: capabilitiesFor('administrator'),
+    capabilities,
     edits_own_published: true,
   };
   client.setQueryData(sessionQuery.queryKey, me);
@@ -67,4 +67,14 @@ test('the note goes once the rules let someone in, or while no provider is set',
   expect(await renderPage({ invite_only: false })).not.toContain(NOTE);
   expect(await renderPage({ link_verified_email: true })).not.toContain(NOTE);
   expect(await renderPage({ provider: '' })).not.toContain('These rules let nobody');
+});
+
+
+test('the security page links to the audit log', async () => {
+  const html = await renderPage({});
+  expect(html).toContain('Open audit log');
+  expect(html).toContain('href="/settings/audit-log"');
+  const without = await renderPage({}, capabilitiesFor('administrator').filter((name) => name !== 'audit:read'));
+  expect(without).toContain(NOTE);
+  expect(without).not.toContain('Open audit log');
 });

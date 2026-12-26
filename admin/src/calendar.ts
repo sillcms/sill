@@ -12,6 +12,12 @@ export function isCalendarDate(value: string): boolean {
   const date = new Date(`${value}T12:00:00Z`);
   return !Number.isNaN(date.getTime()) && calendarDate(date) === value;
 }
+// The start of a day in the browser's zone, add days later. A new date for each
+// day, because one that has no midnight starts at 01:00 and would pass that on.
+export function localMidnight(day: string, add = 0): string {
+  const [year = 0, month = 1, date = 1] = day.split('-').map(Number);
+  return new Date(year, month - 1, date + add).toISOString();
+}
 // Scheduled times show in the site's zone when it has one, as the entry
 // editor schedules them, then the profile's, then the browser's.
 export function scheduleTimeZone(siteZone: string | undefined, profileZone: string | undefined): string {

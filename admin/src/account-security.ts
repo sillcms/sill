@@ -2,6 +2,7 @@ import { queryOptions } from '@tanstack/react-query';
 import qrcode from 'qrcode-generator';
 import type { components, paths } from '../../web/src/lib/api/admin-schema';
 import { ApiError, api, apiFile, errorText, type LoginResult, loginResult, type TwoFactorChallenge, type User } from './api';
+import { localMidnight } from './calendar';
 
 export type TwoFactorStatus = components['schemas']['TwoFactorStatus'];
 export type Passkey = components['schemas']['Passkey'];
@@ -357,16 +358,11 @@ export type LoginHistoryFilters = {
 // The list shows times in the browser's time zone, so its days start at that
 // zone's midnight. The API leaves out the end of the range, hence the day after.
 export function loginHistoryParams({ result, method, from, to }: LoginHistoryFilters): URLSearchParams {
-  const midnight = (day: string, add = 0) => {
-    const at = new Date(`${day}T00:00:00`);
-    at.setDate(at.getDate() + add);
-    return at.toISOString();
-  };
   return new URLSearchParams({
     ...(result && { result }),
     ...(method && { method }),
-    ...(from && { from: midnight(from) }),
-    ...(to && { to: midnight(to, 1) }),
+    ...(from && { from: localMidnight(from) }),
+    ...(to && { to: localMidnight(to, 1) }),
   });
 }
 
