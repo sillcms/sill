@@ -181,17 +181,14 @@ func (s *Store) Run(ctx context.Context) (err error) {
 		return err
 	}
 	var errs []error
-	if err := s.removeTempFiles(); err != nil {
+	if err := s.removeTempFiles(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("remove interrupted log archive files: %w", err))
 	}
 	now := s.now().UTC()
-	if err := s.archiveExpired(ctx, conn, now); err != nil {
+	if err := s.deleteExpiredFiles(ctx, now); err != nil {
 		errs = append(errs, err)
 	}
-	if err := s.checkRoot(); err != nil {
-		return errors.Join(append(errs, err)...)
-	}
-	if err := s.deleteExpiredFiles(now); err != nil {
+	if err := s.archiveExpired(ctx, conn, now); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
@@ -212,10 +209,6 @@ func dayBounds(day time.Time) (start, end time.Time) {
 	return start, start.AddDate(0, 0, 1)
 }
 
-type rowQuerier interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
-
 type txBeginner interface {
 	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
 }
@@ -223,7 +216,7 @@ type txBeginner interface {
 type archiveTable struct {
 	name       string
 	retention  time.Duration
-	nextDay    func(context.Context, rowQuerier, time.Time) (time.Time, bool, error)
+	nextDay    func(ctx context.Context, db txBeginner, after, stop time.Time) (time.Time, bool, error)
 	archiveDay func(ctx context.Context, s *Store, db txBeginner, day, stop time.Time) error
 }
 
@@ -231,7 +224,7 @@ func tableArchive[T any](spec tableSpec[T], retention time.Duration) archiveTabl
 	return archiveTable{
 		name:      spec.name,
 		retention: retention,
-		nextDay: func(ctx context.Context, q rowQuerier, after time.Time) (time.Time, bool, error) {
+		nextDay: func(ctx context.Context, db txBeginner, after, stop time.Time) (time.Time, bool, error) {
 			query := spec.firstDay
 			args := []any{}
 			if !after.IsZero() {
@@ -239,7 +232,12 @@ func tableArchive[T any](spec tableSpec[T], retention time.Duration) archiveTabl
 				args = append(args, after)
 			}
 			var at time.Time
-			err := q.QueryRow(ctx, query, args...).Scan(&at)
+			err := pgx.BeginTxFunc(ctx, db, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+				if err := limitStatement(ctx, tx, stop); err != nil {
+					return err
+				}
+				return tx.QueryRow(ctx, query, args...).Scan(&at)
+			})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return time.Time{}, false, nil
 			}
@@ -300,7 +298,13 @@ func (s *Store) archiveExpired(ctx context.Context, conn *pgxpool.Conn, now time
 				errs = append(errs, ctx.Err())
 				return errors.Join(errs...)
 			}
-			at, ok, err := state.table.nextDay(ctx, conn, state.after)
+			// One day may use half of the time that is left. Otherwise a day that
+			// never fits would keep the other tables from being archived, on every run.
+			var stop time.Time
+			if deadline, ok := ctx.Deadline(); ok {
+				stop = time.Now().Add(time.Until(deadline) / 2)
+			}
+			at, ok, err := state.table.nextDay(ctx, conn, state.after, stop)
 			if err != nil {
 				if errors.Is(err, context.DeadlineExceeded) {
 					deadline = true
@@ -322,12 +326,6 @@ func (s *Store) archiveExpired(ctx context.Context, conn *pgxpool.Conn, now time
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				deadline = true
 				break
-			}
-			// One day may use half of the time that is left. Otherwise a day that
-			// never fits would keep the other tables from being archived, on every run.
-			var stop time.Time
-			if deadline, ok := ctx.Deadline(); ok {
-				stop = time.Now().Add(time.Until(deadline) / 2)
 			}
 			if err := state.table.archiveDay(ctx, s, conn, day, stop); err != nil {
 				errs = append(errs, fmt.Errorf("archive %s rows for %s: %w", state.table.name, day.Format("2006-01-02"), err))
@@ -581,7 +579,16 @@ func readBack[T any](path string) (count int64, sum []byte, err error) {
 		return 0, nil, err
 	}
 	defer func() { _ = file.Close() }()
-	reader := parquet.NewGenericReader[T](file)
+	info, err := file.Stat()
+	if err != nil {
+		return 0, nil, err
+	}
+	// The reader panics on a file it cannot open; OpenFile returns the error.
+	parquetFile, err := parquet.OpenFile(file, info.Size())
+	if err != nil {
+		return 0, nil, err
+	}
+	reader := parquet.NewGenericReader[T](parquetFile)
 	defer func() {
 		if closeErr := reader.Close(); err == nil && closeErr != nil {
 			err = closeErr
@@ -686,10 +693,13 @@ func (s *Store) dayDirs() (dirs []string, err error) {
 
 // removeFiles removes the files in the store's directories whose name matches
 // and that expired accepts. Other files are left alone.
-func (s *Store) removeFiles(name *regexp.Regexp, expired func(fs.FileInfo) bool) error {
+func (s *Store) removeFiles(ctx context.Context, name *regexp.Regexp, expired func(fs.FileInfo) bool) error {
 	dirs, err := s.dayDirs()
 	errs := []error{err}
 	for _, dir := range dirs {
+		if ctx.Err() != nil {
+			break
+		}
 		files, err := os.ReadDir(dir)
 		if err != nil {
 			errs = append(errs, err)
@@ -711,19 +721,19 @@ func (s *Store) removeFiles(name *regexp.Regexp, expired func(fs.FileInfo) bool)
 	return errors.Join(errs...)
 }
 
-func (s *Store) removeTempFiles() error {
-	return s.removeFiles(tempFileName, func(fs.FileInfo) bool { return true })
+func (s *Store) removeTempFiles(ctx context.Context) error {
+	return s.removeFiles(ctx, tempFileName, func(fs.FileInfo) bool { return true })
 }
 
 // deleteExpiredFiles removes old archive files. A file's age counts from when it
 // was written: rows are already past their table's retention at that point, so
 // the date in the path would delete a file in the run that wrote it.
-func (s *Store) deleteExpiredFiles(now time.Time) error {
+func (s *Store) deleteExpiredFiles(ctx context.Context, now time.Time) error {
 	if s.keepDays == 0 {
 		return nil
 	}
 	oldest := now.AddDate(0, 0, -s.keepDays)
-	if err := s.removeFiles(partFileName, func(info fs.FileInfo) bool { return !info.ModTime().After(oldest) }); err != nil {
+	if err := s.removeFiles(ctx, partFileName, func(info fs.FileInfo) bool { return !info.ModTime().After(oldest) }); err != nil {
 		return fmt.Errorf("delete expired log archive files: %w", err)
 	}
 	return nil

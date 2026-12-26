@@ -1089,6 +1089,33 @@ func TestRowsStayWhenTheFileHoldsOtherValues(t *testing.T) {
 	}
 }
 
+func TestReadingBackADamagedFileIsAnError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "damaged.parquet")
+	if err := os.WriteFile(path, []byte("not a Parquet file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readBack[hitRow](path); err == nil {
+		t.Fatal("readBack accepted a damaged file")
+	}
+}
+
+func TestFileCleanupStopsWithTheRun(t *testing.T) {
+	store, _, now := testStore(t, 30)
+	old := filepath.Join(store.dir, "audit_log", "date=2025-01-01", "part-0.parquet")
+	if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFileAt(t, old, now.AddDate(-1, 0, 0))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := store.deleteExpiredFiles(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("expired file after the run ended: %v, want it left for the next run", err)
+	}
+}
+
 func TestDeleteCountMismatchRollsBack(t *testing.T) {
 	ctx := context.Background()
 	store, pool, now := testStore(t, 0)
@@ -1238,9 +1265,10 @@ func TestSlowQueriesDoNotStarveTheOtherTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = other.Rollback(ctx) }()
-	// Deleting these rows waits for as long as the other transaction is open.
-	for _, table := range []string{"audit_log", "login_history"} {
-		if _, err := other.Exec(ctx, `SELECT 1 FROM `+table+` FOR UPDATE`); err != nil {
+	// As long as the other transaction is open, reading the audit log waits, and
+	// so does deleting the login row.
+	for _, lock := range []string{`LOCK TABLE audit_log IN ACCESS EXCLUSIVE MODE`, `SELECT 1 FROM login_history FOR UPDATE`} {
+		if _, err := other.Exec(ctx, lock); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1249,13 +1277,13 @@ func TestSlowQueriesDoNotStarveTheOtherTables(t *testing.T) {
 	if err := store.Run(runCtx); err == nil {
 		t.Error("run succeeded, want the two slow tables reported")
 	}
+	if err := other.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
 	for table, want := range map[string]int{"audit_log": 1, "login_history": 1, "redirect_hit_days": 0, "not_found_events": 0} {
 		if got := countRows(t, ctx, pool, table); got != want {
 			t.Errorf("%s rows = %d, want %d", table, got, want)
 		}
-	}
-	if err := other.Rollback(ctx); err != nil {
-		t.Fatal(err)
 	}
 	if err := store.Run(ctx); err != nil {
 		t.Fatalf("next run: %v", err)

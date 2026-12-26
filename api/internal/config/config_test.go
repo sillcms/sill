@@ -207,7 +207,7 @@ func TestLoadReadsLogArchiveSettings(t *testing.T) {
 
 func TestLoadRefusesLogArchiveDirInsideAServedDirectory(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	for _, dir := range []string{"./data/media", "./data/media/logs", "./data/site/logs", "../web/logs", "./data"} {
+	for _, dir := range []string{"./data/media", "./data/media/logs", "./data/MEDIA/logs", "./data/site/logs", "../web/logs", "./data"} {
 		t.Setenv("LOG_ARCHIVE_DIR", dir)
 		if _, err := Load(); err == nil {
 			t.Fatalf("Load accepted LOG_ARCHIVE_DIR=%s", dir)

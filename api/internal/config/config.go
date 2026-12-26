@@ -691,7 +691,10 @@ func Load() (Config, error) {
 			}
 			// A parent is refused too: the archive directory becomes private, which
 			// would close the served directory to a separate web server.
-			if within(archiveDir, public) || within(public, archiveDir) {
+			// Letter case is ignored: some disks do, and the directories may not
+			// exist yet.
+			a, b := strings.ToLower(archiveDir), strings.ToLower(public)
+			if within(a, b) || within(b, a) {
 				return c, errors.New("LOG_ARCHIVE_DIR must not overlap MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
 			}
 		}
