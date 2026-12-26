@@ -285,6 +285,12 @@ func TestLoadResolvesSymlinksOfTheBackupDir(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Mkdir(at("linked"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(at("media"), at("linked/backups")); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("DATABASE_URL", "postgres://example")
 	for _, tc := range []struct {
 		name, media, backups string
@@ -301,6 +307,9 @@ func TestLoadResolvesSymlinksOfTheBackupDir(t *testing.T) {
 		{name: "media is a link and backups a link out of it", media: "to-media", backups: "media/out", refused: true},
 		{name: "separate and not created yet", media: "media", backups: "private/backups"},
 		{name: "media below the backups", media: "media", backups: "."},
+		{name: "media is where the backup files go", media: "backups", backups: ".", refused: true},
+		{name: "media beside the backup files", media: "private/media", backups: "private"},
+		{name: "backup files go through a link into media", media: "media", backups: "linked", refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("MEDIA_DIR", at(tc.media))
