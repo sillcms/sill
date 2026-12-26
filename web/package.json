@@ -10,6 +10,7 @@
   "dependencies": {
     "@astrojs/node": "11.1.15",
     "astro": "^7.4.12",
+    "entities": "8.0.0",
     "pagefind": "1.5.0"
   },
   "devDependencies": {

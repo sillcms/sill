@@ -254,7 +254,11 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, was StoredFile, uploa
 		if err != nil {
 			return Item{}, err
 		}
-		return m, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, was.key, oldVersion),
+		themeTags, err := themeTagsTx(ctx, tx, id)
+		if err != nil {
+			return Item{}, err
+		}
+		return m, s.notify.PublicContentChangedTx(ctx, tx, append(fileTags(id, was.key, oldVersion), themeTags...),
 			mediaChange(ctx, user, "Replaced file '"+m.Filename+"'"))
 	})
 }
@@ -335,7 +339,11 @@ func (s *Store) restore(ctx context.Context, old PurgeDeletedArgs, kept string, 
 				return Item{}, errors.Join(fileErr, keptErr)
 			}
 		}
-		return item, s.notify.PublicContentChangedTx(ctx, tx, fileTags(item.ID, item.StorageKey, fileVersion(item.SHA256)), change)
+		themeTags, err := themeTagsTx(ctx, tx, item.ID)
+		if err != nil {
+			return Item{}, err
+		}
+		return item, s.notify.PublicContentChangedTx(ctx, tx, append(fileTags(item.ID, item.StorageKey, fileVersion(item.SHA256)), themeTags...), change)
 	})
 }
 

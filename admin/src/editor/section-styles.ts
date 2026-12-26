@@ -18,8 +18,8 @@ export const DEFAULT_STYLE = '_default';
 export const sectionStylesQuery = queryOptions({
   queryKey: ['section-styles'] as const,
   queryFn: async ({ signal }) => (await api<{ data: SectionStyles }>('/section-styles', { signal })).data,
-  // The theme changes only with a site deploy.
-  staleTime: 5 * 60_000,
+  // A save under Settings → Theme changes the answer, and the API keeps one this long.
+  staleTime: 15_000,
   retry: false,
 });
 

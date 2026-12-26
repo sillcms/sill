@@ -1541,6 +1541,59 @@
               }
             ],
             "description": "Public analytics script settings; null when disconnected. No credentials or connection state are exposed"
+          },
+          "theme": {
+            "$ref": "#/components/schemas/PublicTheme"
+          }
+        }
+      },
+      "PublicTheme": {
+        "type": "object",
+        "required": [
+          "key",
+          "options"
+        ],
+        "description": "The theme chosen in the admin and its options; absent while none is chosen, when the renderer follows its own SITE_THEME",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "description": "Values by option key: a string, or an object for an image",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/PublicThemeImage"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "PublicThemeImage": {
+        "type": "object",
+        "required": [
+          "url",
+          "version"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Site path of the file"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "string",
+            "description": "First 8 hex characters of the file's sha256, so that a replaced file gets new addresses"
           }
         }
       },

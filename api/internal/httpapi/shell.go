@@ -57,6 +57,7 @@ var settingFields = []shellSettingHit{
 	{"scheduled_publishing", "Scheduled publishing"},
 	{"seo_templates", "SEO title and description templates"},
 	{"default_share_image_id", "Default share image"},
+	{"theme", "Theme"},
 	{"google_site_verification", "Google site verification"},
 	{"bing_site_verification", "Bing site verification"},
 }

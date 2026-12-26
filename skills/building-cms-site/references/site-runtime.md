@@ -18,7 +18,7 @@ Every write that changes published output records affected tags through the depl
 
 ## Themes
 
-`web/src/themes/index.ts` is the theme registry. `SITE_THEME` selects a registered key, and an unknown or empty key falls back to `starter`. Each theme folder exports `meta`, `tokens`, `Layout`, `Entry`, `List`, `Search` and `NotFound`; `web/src/lib/theme.ts` owns the token types, WCAG contrast helpers and CSS custom-property output.
+`web/src/themes/index.ts` is the theme registry. `activeTheme(settings)` returns the theme an administrator chose in the site settings, or the one `SITE_THEME` names while none is chosen; an unknown or empty key falls back to `starter`. Each theme folder exports `meta`, `tokens`, `Layout`, `Entry`, `List`, `Search`, `NotFound` and optionally `options`; `web/src/lib/theme.ts` owns the token types, WCAG contrast helpers and CSS custom-property output.
 
 Astro files in a theme also resolve by WordPress-style template name. The first file present wins:
 
@@ -34,7 +34,7 @@ Astro files in a theme also resolve by WordPress-style template name. The first 
 
 Entry templates receive the theme's `EntryProps`, archive and taxonomy templates `ListProps`, search templates `SearchProps`, and 404 templates `NotFoundProps` from `web/src/themes/index.ts`. The shipped themes provide `singular.astro`, `archive.astro`, `search.astro` and `404.astro`; add a more specific file only for a layout that differs.
 
-Add or change a theme in its own `web/src/themes/<key>/` folder and preserve the registry contract verified by `web/src/themes/index.test.ts` and the contrast checks in `web/src/lib/theme.test.ts`. `SITE_THEME` is an environment variable. There is no CMS settings API or editor-controlled theme selection yet; that belongs in the **Content features** epic.
+Add or change a theme in its own `web/src/themes/<key>/` folder and preserve the registry contract verified by `web/src/themes/index.test.ts` and the contrast checks in `web/src/lib/theme.test.ts`. After a change to a theme's `meta`, `options` or light colours, run `UPDATE_THEMES=1 bun test src/themes/catalog.test.ts` in `web/`: the API checks theme settings against the file it writes. See [Themes](../../../docs/guides/themes.md#add-options-to-a-theme).
 
 ## Static export
 

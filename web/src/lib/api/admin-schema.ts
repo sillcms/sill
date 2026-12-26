@@ -1076,8 +1076,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the entries that use a file
-         * @description Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file.
+         * List where a file is used
+         * @description Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file. themes lists the theme options that name the file, such as a logo.
          */
         get: operations["getMediaUsage"];
         put?: never;
@@ -2015,6 +2015,46 @@ export interface paths {
          * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since. A 409 with code busy means that another write, such as a long import, kept the server busy for more than 2 seconds: nothing was saved, and the same save can be sent again. Turning require_approval from true to false needs a browser session: an API or OAuth token, or a session request that also sends an Authorization header, gets 403 and nothing is saved. Turning it on, omitting it or sending the stored value works with any credential that has settings:manage.
          */
         put: operations["putSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/themes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the themes in the site's code
+         * @description Themes are code: this lists the ones this version of the site has, with the options an administrator can set for each. The choice and the option values are theme in the site settings.
+         */
+        get: operations["listThemes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/themes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Preview the site in a theme without saving it
+         * @description Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after it was last sent, and the address opens only while the session that sent it is signed in and its user may change the settings. Each theme with its options has its own token, which never shows another one; sending the same again keeps it. A session holds at most 20 theme previews; one more ends the oldest. The address has no page while the site is served as a static build.
+         */
+        put: operations["putThemePreview"];
         post?: never;
         delete?: never;
         options?: never;
@@ -7500,12 +7540,13 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
             seo_templates: components["schemas"]["SeoTemplates"];
+            theme: components["schemas"]["ThemeSettings"];
         };
         SiteSettingsInput: {
             agent_settings?: components["schemas"]["AgentSettings"];
             /**
              * Format: date-time
-             * @description updated_at from the settings this save was made against; the save fails with 409 if they changed since. Missing or null skips the check
+             * @description updated_at from the settings this save was made against; the save fails with 409 if they changed since. 0001-01-01T00:00:00Z stands for settings that were never saved. Missing or null skips the check
              */
             updated_at?: string | null;
             /**
@@ -7559,6 +7600,48 @@ export interface components {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
             seo_templates?: components["schemas"]["SeoTemplates"];
+            /** @description Leave it out to keep the stored theme and options. The options of a theme apply while it is the chosen one. */
+            theme?: {
+                /** @description The theme to use; null or left out leaves the choice to the server's SITE_THEME variable */
+                key?: string | null;
+                /** @description Replaces the options of the themes it names and keeps those of the others */
+                options?: {
+                    [key: string]: components["schemas"]["ThemeOptionValues"];
+                };
+            };
+        };
+        Theme: {
+            key: string;
+            name: string;
+            description: string;
+            /** @description What an administrator can set for the theme; empty for a theme without options */
+            options: components["schemas"]["ThemeOption"][];
+        };
+        ThemeOption: {
+            key: string;
+            /**
+             * @description color is a hex colour such as #0057b8, dark enough to read on the theme's background; image is the id of an image in the media library; text is plain text whose line breaks are kept
+             * @enum {string}
+             */
+            type: "color" | "image" | "text";
+            label: string;
+            description: string;
+            /** @description The theme's own colour, which an empty value keeps; absent for the other types */
+            default?: string;
+            /** @description The most characters a text holds; absent for the other types */
+            max_length?: number;
+        };
+        /** @description Values by option key. An empty value or a missing option is the theme's own look. */
+        ThemeOptionValues: {
+            [key: string]: string;
+        };
+        ThemeSettings: {
+            /** @description The chosen theme; null while the server's SITE_THEME variable decides. A key that GET /themes does not list is a theme that left the code: the site then uses the starter theme. */
+            key: string | null;
+            /** @description Option values by theme key. A theme keeps its own while another is chosen. */
+            options: {
+                [key: string]: components["schemas"]["ThemeOptionValues"];
+            };
         };
         /** @description Seconds a cached copy stays fresh, per kind of page */
         CacheLifetimes: {
@@ -10286,7 +10369,7 @@ export interface operations {
                 mime?: string;
                 /** @description true lists only images whose alt text in lang is empty. */
                 missing_alt?: boolean;
-                /** @description true lists only files that no entry or saved draft uses as its cover, in its body or as its share image. */
+                /** @description true lists only files that no entry or saved draft uses as its cover, in its body or as its share image, and that no theme option names. */
                 unused?: boolean;
                 /** @description newest (the default) and oldest order by upload time, name by file name and size by size, largest first. Any other value is a 422. */
                 sort?: "newest" | "oldest" | "name" | "size";
@@ -10305,7 +10388,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: (components["schemas"]["Media"] & {
-                            /** @description Entries whose live row or saved draft uses the file, each counted once. */
+                            /** @description Entries whose live row or saved draft uses the file, each counted once, plus the theme options that name it. */
                             use_count: number;
                         })[];
                         /** Format: int64 */
@@ -10702,6 +10785,13 @@ export interface operations {
                         data: components["schemas"]["MediaUse"][];
                         /** @description Entries that use the file but the caller may not open. */
                         hidden: number;
+                        /** @description Theme options that name the file, whether or not the theme is the chosen one. */
+                        themes: {
+                            /** @description The theme's name */
+                            theme: string;
+                            /** @description The option's label */
+                            option: string;
+                        }[];
                     };
                 };
             };
@@ -12738,6 +12828,75 @@ export interface operations {
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    listThemes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Theme"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putThemePreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Key of a theme from GET /themes */
+                    key: string;
+                    options?: components["schemas"]["ThemeOptionValues"];
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["LivePreview"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            /** @description The server holds as many previews as it can; try again shortly */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     listLanguages: {
@@ -17910,6 +18069,8 @@ export interface operations {
                         data: {
                             /** @description The active theme's key. */
                             theme: string;
+                            /** @description The key of the theme that the renderer's SITE_THEME gives while none is chosen in the settings; absent when the renderer does not say. */
+                            server_theme?: string;
                             /** @description Styles by section _type; a type with none is left out. */
                             styles: {
                                 [key: string]: {

@@ -38,6 +38,7 @@ import {
   slotLabel,
   typeLabel,
   knownUsage,
+  themeUses,
   usageSummary,
 } from './media-library';
 import { showToast } from './toast';
@@ -384,7 +385,7 @@ function Usage({ usage, failed }: { usage: MediaUsage | undefined; failed: boole
   const uses = usage.data;
   return (
     <section className="ml-usage" aria-label="Where this file is used">
-      <h3 className="ml-usage-h">{usageSummary(uses.length + usage.hidden)}</h3>
+      <h3 className="ml-usage-h">{usageSummary(uses.length + usage.hidden + usage.themes.length)}</h3>
       {uses.length > 0 && (
         <ul>
           {uses.map((u) => (
@@ -399,6 +400,7 @@ function Usage({ usage, failed }: { usage: MediaUsage | undefined; failed: boole
         </ul>
       )}
       {usage.hidden > 0 && <p className="ml-use-slot">{usage.hidden === 1 ? '1 entry' : `${usage.hidden} entries`} you can't open also use it.</p>}
+      {usage.themes.length > 0 && <p className="ml-use-slot">{themeUses(usage)}</p>}
     </section>
   );
 }

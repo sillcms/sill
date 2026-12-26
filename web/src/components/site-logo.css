@@ -1,0 +1,8 @@
+.site-logo {
+  display: block;
+  inline-size: auto;
+  block-size: auto;
+  max-inline-size: min(12.5rem, 100%);
+  max-block-size: 2.5rem;
+  object-fit: contain;
+}

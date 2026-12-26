@@ -37,10 +37,12 @@ type SectionStyle struct {
 	Description string `json:"description"`
 }
 
-// SectionStyles is the active theme's styles by section _type.
+// SectionStyles is the active theme's styles by section _type. ServerTheme is
+// the theme the renderer's SITE_THEME gives while none is chosen in the admin.
 type SectionStyles struct {
-	Theme  string                    `json:"theme"`
-	Styles map[string][]SectionStyle `json:"styles"`
+	Theme       string                    `json:"theme"`
+	ServerTheme string                    `json:"server_theme,omitempty"`
+	Styles      map[string][]SectionStyle `json:"styles"`
 }
 
 type sectionStylesCache struct {
@@ -139,7 +141,7 @@ func fetchSectionStyles(ctx context.Context, client *http.Client, origin string)
 	}
 	// Only keys a section could store reach the admin, so a theme typo shows
 	// up as a missing choice instead of one that fails on save.
-	out := SectionStyles{Theme: in.Theme, Styles: map[string][]SectionStyle{}}
+	out := SectionStyles{Theme: in.Theme, ServerTheme: in.ServerTheme, Styles: map[string][]SectionStyle{}}
 	for typ, list := range in.Styles {
 		if !content.IsSection(typ) {
 			continue

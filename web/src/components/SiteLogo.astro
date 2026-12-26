@@ -1,0 +1,26 @@
+---
+// The logo chosen for the theme in the admin. The slot holds what the header
+// shows without one, or when a static build cannot read the file.
+import { mediaAvailable, mediaOrigin, heroImageSrc } from "../lib/media";
+import { isStaticOutput } from "../lib/mode";
+import type { SiteSettings } from "../lib/cms";
+import { imageOption } from "../lib/theme-options";
+import CmsImage from "./CmsImage.astro";
+import "./site-logo.css";
+
+interface Props {
+  settings: SiteSettings;
+  theme: string;
+  /** The site's name, which the logo stands for. */
+  name: string;
+}
+const { settings, theme, name } = Astro.props;
+const logo = imageOption(settings, theme, "logo");
+const candidate = logo ? heroImageSrc(logo.url, mediaOrigin, Astro.site?.origin) : "";
+const src = candidate && (!isStaticOutput || (await mediaAvailable(candidate))) ? candidate : "";
+const original = { width: logo?.width || 160, height: logo?.height || 40 };
+// The size site-logo.css shows it at, so the header does not move when it loads.
+const scale = Math.min(40 / original.height, 200 / original.width);
+const display = { width: Math.max(1, Math.round(original.width * scale)), height: Math.max(1, Math.round(original.height * scale)) };
+---
+{src ? <CmsImage class="site-logo" src={src} alt={name} display={display} original={original} eager version={logo?.version} /> : <slot />}

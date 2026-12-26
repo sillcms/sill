@@ -189,7 +189,7 @@ Compare every per-item error and permalink conflict with the scan report before 
 
 ## 5. Port the theme
 
-Load `wordpress-theme-port` and port the theme's templates, design and behavior to `web/src/themes/`. Configure the renderer with the real `SITE_THEME` value for the new theme and exercise the port through the public front door, not only through Astro's dev server. At minimum request the home page and representative imported post and page paths through the front door:
+Load `wordpress-theme-port` and port the theme's templates, design and behavior to `web/src/themes/`. Choose the new theme in Settings → Theme, or set `SITE_THEME` for a site that has none chosen, and exercise the port through the public front door, not only through Astro's dev server. At minimum request the home page and representative imported post and page paths through the front door:
 
 ```sh
 curl -sS -o /dev/null -w '%{http_code}\n' "$SITE_ORIGIN/"

@@ -2,6 +2,7 @@ import type { ContentModel, ContentType, Entry, Language, SearchResult, SiteSett
 import type { LanguageLink } from "../lib/language-links";
 import type { SectionStyles } from "../lib/sections";
 import type { ThemeTokens } from "../lib/theme";
+import type { ThemeOption } from "../lib/theme-options";
 import * as businessTheme from "./business";
 import * as starterTheme from "./starter";
 import * as twentyTwentyFiveTheme from "./twentytwentyfive";
@@ -43,6 +44,8 @@ export interface Theme {
   NotFound: ThemeComponent<NotFoundProps>;
   /** Looks the theme offers per section type, picked per section in the admin. */
   sectionStyles?: SectionStyles;
+  /** What an administrator can set for the theme in the admin. */
+  options?: readonly ThemeOption[];
 }
 
 const starter: Theme = starterTheme;
@@ -62,4 +65,9 @@ export function getThemeKey(configured = process.env.SITE_THEME ?? import.meta.e
 export function getTheme(key = getThemeKey()): Theme {
   if (!Object.hasOwn(themes, key)) return starter;
   return themes[key] ?? starter;
+}
+
+/** The theme chosen in the admin, or the one SITE_THEME names while none is. */
+export function activeTheme(settings: Pick<SiteSettings, "theme">): Theme {
+  return getTheme(settings.theme?.key ?? getThemeKey());
 }

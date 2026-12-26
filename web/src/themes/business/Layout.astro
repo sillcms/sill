@@ -4,6 +4,7 @@ import Analytics from "../../components/Analytics.astro";
 import LanguageSwitcher from "../../components/LanguageSwitcher.astro";
 import { feedPath } from "../../lib/feed";
 import MenuList from "../../components/MenuList.astro";
+import SiteLogo from "../../components/SiteLogo.astro";
 import GlobalsFooter from "../../components/GlobalsFooter.astro";
 import { loadGlobals } from "../../lib/globals";
 import type { LanguageLink } from "../../lib/language-links";
@@ -11,6 +12,7 @@ import { FOOTER_MENU, HEADER_MENU, loadMenu, navLinks, type NavLink } from "../.
 import { isStaticOutput } from "../../lib/mode";
 import { blogPath, homePath, searchPath } from "../../lib/paths";
 import { siteNameFor, verificationMeta } from "../../lib/site";
+import { textOption, themeStylesheet } from "../../lib/theme-options";
 import "./layout.css";
 
 interface Props {
@@ -38,6 +40,7 @@ const hasNavHref = (links: NavLink[], href: string): boolean =>
   links.some((link) => link.href === href || hasNavHref(link.children, href));
 if (!hasNavHref(headerLinks, searchNavLink.href)) headerLinks.push(searchNavLink);
 const footerLinks = navLinks(footerMenu, []);
+const openingHours = textOption(settings, "business", "opening_hours");
 ---
 <!doctype html>
 <html lang={lang} dir={dir} data-theme="business">
@@ -46,7 +49,7 @@ const footerLinks = navLinks(footerMenu, []);
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <script type="text/javascript" src="/scheme.js"></script>
-    <link rel="stylesheet" href="/theme/business.css" />
+    <link rel="stylesheet" href={themeStylesheet(settings, "business")} />
     <link rel="alternate" type="application/rss+xml" title={`${siteName} (${lang})`} href={feedPath(lang)} />
     {verificationMeta(settings).map((meta) => <meta name={meta.name} content={meta.content} />)}
     <Analytics settings={settings} />
@@ -57,8 +60,10 @@ const footerLinks = navLinks(footerMenu, []);
     <header class="business-header">
       <div class="business-header-inner">
         <a class="business-brand" href={homePath(lang, langs)}>
-          <span class="business-brand-mark" aria-hidden="true"></span>
-          <span>{siteName}</span>
+          <SiteLogo settings={settings} theme="business" name={siteName}>
+            <span class="business-brand-mark" aria-hidden="true"></span>
+            <span>{siteName}</span>
+          </SiteLogo>
         </a>
         <nav class="business-nav-desktop" aria-label="Primary navigation" lang="en" data-submenus>
           <MenuList links={headerLinks} lang={lang} dropdown />
@@ -96,6 +101,12 @@ const footerLinks = navLinks(footerMenu, []);
           <a class="business-footer-name" href={homePath(lang, langs)}>{siteName}</a>
           {tagline && <p>{tagline}</p>}
           <GlobalsFooter globals={globals} lang={lang} />
+          {openingHours && (
+            <section class="business-footer-hours">
+              <h2 lang="en">Opening hours</h2>
+              <p dir="auto">{openingHours}</p>
+            </section>
+          )}
         </div>
         {footerLinks.length > 0 && (
           <nav class="business-footer-nav" aria-label="Footer navigation" lang="en">

@@ -81,7 +81,7 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 | **SEO** | Per-language sitemaps with `hreflang`, canonical URLs, Open Graph and Twitter cards, SEO per category and tag, RSS per language, managed redirects (301, 302, 307, 410, 451) with patterns, automatic 301s when a URL changes, and a 404 log with redirect suggestions |
 | **Delivery** | Page cache with purge by tag, ETags and stale-if-error; pluggable publishers (`cache`, `webhook`, `static`); outgoing webhooks; readiness checks and cache and render metrics |
 | **Media** | Uploads with size limits and metadata stripping for JPEG, PNG and WebP (GIF, AVIF and PDF are stored as uploaded), local or S3-compatible storage, translatable alt text and captions |
-| **Themes** | `starter` and `business`, light and dark, WCAG AA contrast in both modes, WordPress-style template resolution (`page-about.astro`, `category-news.astro`) |
+| **Themes** | `starter`, `business` and `twentytwentyfive`, chosen in the admin with an accent colour and logo and a preview before you save, light and dark, WCAG AA contrast in both modes, WordPress-style template resolution (`page-about.astro`, `category-news.astro`) |
 | **Agents** | MCP server with per-user API tokens, OAuth 2.1 sign-in for the admin API, OpenAPI and API catalog discovery, problem-detail errors, cursor paging and idempotency keys |
 | **Operations** | Docker and Railway deploy guides, database backups with a restore drill, the `sill` CLI for users and JSON Lines import and export |
 
@@ -89,7 +89,7 @@ Coming next: plugins, one table per content type, WPML and Rank Math import, and
 
 ## Themes
 
-Pick a theme with `SITE_THEME`. The default, and the fallback, is `starter`.
+An administrator picks the theme and its options in Settings → Theme; see [Themes](docs/guides/themes.md). Until then `SITE_THEME` decides. The default, and the fallback, is `starter`.
 
 The AI usage policy defaults come from `SITE_AI_SEARCH`, `SITE_AI_INPUT` and `SITE_AI_TRAIN`. An empty value takes its default. Any other value must be exactly `yes` or `no`; the API and the site refuse to start on a value such as `true`. Settings → Agents can override each one.
 
@@ -97,8 +97,9 @@ The AI usage policy defaults come from `SITE_AI_SEARCH`, `SITE_AI_INPUT` and `SI
 | --- | --- |
 | `starter` | A clean blog or small site, and the reference for new themes |
 | `business` | A company site with a hero, services and contact sections, plus a blog |
+| `twentytwentyfive` | A blog that looks like WordPress's Twenty Twenty-Five |
 
-Every theme exports `meta`, `tokens`, `Layout`, `Entry`, `List`, `Search` and `NotFound`, and the type checks reject a theme that omits one. Templates resolve WordPress-style: a slug-specific file first, then a type-specific file, then the generic template. A theme overrides one page or archive with a file such as `page-about.astro`, without touching routes. Pages use view transitions, speculation rules and container queries, and the dark-mode toggle remembers the reader's choice.
+Every theme exports `meta`, `tokens`, `Layout`, `Entry`, `List`, `Search` and `NotFound`, and the type checks reject a theme that omits one. `options` lists what an administrator can set. Templates resolve WordPress-style: a slug-specific file first, then a type-specific file, then the generic template. A theme overrides one page or archive with a file such as `page-about.astro`, without touching routes. Pages use view transitions, speculation rules and container queries, and the dark-mode toggle remembers the reader's choice.
 
 ## Portable platforms
 
@@ -150,6 +151,7 @@ The API listener answers two probes. `GET /healthz` only proves the process is a
 | [Configuration](docs/reference/configuration.md) | Environment variables |
 | [Admin app](docs/guides/admin.md) | Return path after sign-in, route errors, reload after a deploy, viewing as another user |
 | [Entries list](docs/guides/entries.md) | Columns, saved views, sharing, the default view and Markdown files |
+| [Themes](docs/guides/themes.md) | Choosing a theme and its options, the preview, and declaring options in a theme |
 | [Define a content type](docs/guides/content-types.md) | Content types and fields declared in Go, and the manifest clients read |
 | [Connect agents over MCP](docs/guides/mcp.md) | Claude Code, Codex and other MCP clients |
 | [Caching and publishing](docs/guides/caching-and-publishing.md) | Front door, cache tags, publishers, redirects |

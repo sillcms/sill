@@ -18,7 +18,7 @@ import { isSearchable } from "../lib/searchable";
 import { archiveAlternates, archiveRobots, archiveVersions, resolveTermSeo, taxonomyEyebrow } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageExists, pageNeighbours, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
 import { siteNameFor } from "../lib/site";
-import { getTheme, type EntryProps, type ListProps, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
+import { activeTheme, type EntryProps, type ListProps, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
 import { withGlobals } from "../lib/globals";
 import { entryTemplateContext, type TemplateContext } from "../themes/templates";
@@ -221,7 +221,7 @@ const archiveSeo = archive
   ? resolveTermSeo(archive.term, settings.seo_templates, siteNameFor(settings, archive.term.lang), settings.languages[archive.term.lang]?.description)
   : undefined;
 const archiveDescription = resolution.kind === "archive" && resolution.type === "post" ? settings.languages[resolution.lang]?.description : undefined;
-const theme = getTheme();
+const theme = activeTheme(settings);
 const entryType = entry ? model.types.find((type) => type.key === entry.type) : undefined;
 function componentFor<Props>(context: TemplateContext, fallback: ThemeComponent<Props>): ThemeComponent<Props> {
   return (themeTemplate(theme.meta.key, context)?.component ?? fallback) as ThemeComponent<Props>;

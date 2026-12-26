@@ -27,7 +27,7 @@ Run the stack the way the README describes: PostgreSQL, the API (admin API on `L
 
 ## What to cover for site changes
 
-- Both color schemes, and the theme set by `SITE_THEME`.
+- Both color schemes, and the theme chosen in Settings → Theme, or the one `SITE_THEME` sets while none is.
 - A right-to-left language when layout or text direction is involved.
 - Long titles, missing images and empty lists.
 - The cached path: load a page twice and confirm the second response is a cache hit, then publish a change through the API and confirm the page updates without a rebuild.
