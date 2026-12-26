@@ -253,7 +253,7 @@ func TestLoadResolvesSymlinksOfTheLogArchiveDir(t *testing.T) {
 
 func TestLoadRefusesBackupDirInsideAServedDirectory(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	for _, dir := range []string{"./data/media", "./data/media/backups", "./data/site/x"} {
+	for _, dir := range []string{"./data/media", "./data/media/backups", "./data/MEDIA/backups", "./data/site/x"} {
 		t.Setenv("BACKUP_DIR", dir)
 		if _, err := Load(); err == nil {
 			t.Fatalf("Load accepted BACKUP_DIR=%s", dir)
@@ -262,6 +262,39 @@ func TestLoadRefusesBackupDirInsideAServedDirectory(t *testing.T) {
 	t.Setenv("BACKUP_DIR", "./data/media-backups")
 	if _, err := Load(); err != nil {
 		t.Fatalf("Load refused a sibling of MEDIA_DIR: %v", err)
+	}
+}
+
+func TestLoadResolvesSymlinksOfTheBackupDir(t *testing.T) {
+	root := t.TempDir()
+	at := func(p string) string { return filepath.Join(root, p) }
+	if err := os.MkdirAll(at("media"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"to-media": "media", "dangling": "missing"} {
+		if err := os.Symlink(at(target), at(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, tc := range []struct {
+		name, media, backups string
+		refused              bool
+	}{
+		{name: "backups are a link into media", media: "media", backups: "to-media", refused: true},
+		{name: "backups are below a link into media", media: "media", backups: "to-media/backups", refused: true},
+		{name: "media is a link", media: "to-media", backups: "media/backups", refused: true},
+		{name: "link to a missing target", media: "media", backups: "dangling/backups", refused: true},
+		{name: "separate and not created yet", media: "media", backups: "private/backups"},
+		{name: "media below the backups", media: "media", backups: "."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MEDIA_DIR", at(tc.media))
+			t.Setenv("BACKUP_DIR", at(tc.backups))
+			if _, err := Load(); (err != nil) != tc.refused {
+				t.Fatalf("Load err = %v, want refused %v", err, tc.refused)
+			}
+		})
 	}
 }
 

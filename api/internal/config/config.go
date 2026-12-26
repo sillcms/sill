@@ -664,7 +664,7 @@ func Load() (Config, error) {
 	if c.MediaDriver == "local" {
 		served = append(served, c.MediaDir)
 	}
-	backupDir, err := filepath.Abs(c.BackupDir)
+	backupDir, err := resolvedPath(c.BackupDir)
 	if err != nil {
 		return c, errors.New("BACKUP_DIR: " + err.Error())
 	}
@@ -672,7 +672,11 @@ func Load() (Config, error) {
 		if dir == "" {
 			continue
 		}
-		if abs, err := filepath.Abs(dir); err == nil && within(backupDir, abs) {
+		public, err := resolvedPath(dir)
+		if err != nil {
+			return c, fmt.Errorf("compare BACKUP_DIR with %s: %w", dir, err)
+		}
+		if within(backupDir, public) {
 			return c, errors.New("BACKUP_DIR must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
 		}
 	}
@@ -691,10 +695,7 @@ func Load() (Config, error) {
 			}
 			// A parent is refused too: the archive directory becomes private, which
 			// would close the served directory to a separate web server.
-			// Letter case is ignored: some disks do, and the directories may not
-			// exist yet.
-			a, b := strings.ToLower(archiveDir), strings.ToLower(public)
-			if within(a, b) || within(b, a) {
+			if within(archiveDir, public) || within(public, archiveDir) {
 				return c, errors.New("LOG_ARCHIVE_DIR must not overlap MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
 			}
 		}
@@ -823,8 +824,9 @@ func resolvedPath(p string) (string, error) {
 	}
 }
 
-// within reports whether dir is root or below it.
+// within reports whether dir is root or below it. Letter case is ignored: some
+// disks do, and the directories may not exist yet.
 func within(dir, root string) bool {
-	rel, err := filepath.Rel(root, dir)
+	rel, err := filepath.Rel(strings.ToLower(root), strings.ToLower(dir))
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

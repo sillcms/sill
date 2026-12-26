@@ -24,6 +24,7 @@ func TestCheckExportDirRejectsOverlapWithPublicDirs(t *testing.T) {
 		{name: "media inside the object directory", mediaDriver: "local", media: "root/exports/media", static: "site", export: "root", wantErr: "MEDIA_DIR"},
 		{name: "export inside static output", mediaDriver: "local", media: "media", static: "site", export: "site/private", wantErr: "STATIC_OUTPUT_DIR"},
 		{name: "static output is the object directory", mediaDriver: "local", media: "media", static: "root/exports", export: "root", wantErr: "STATIC_OUTPUT_DIR"},
+		{name: "export inside media in other letters", mediaDriver: "local", media: "media", static: "site", export: "MEDIA/private", wantErr: "MEDIA_DIR"},
 		{name: "media on s3", mediaDriver: "s3", media: "root/exports", static: "site", export: "root"},
 		{name: "through an existing symlink", mediaDriver: "local", media: "media", static: "site", export: "link/private", link: "link", target: "media", wantErr: "MEDIA_DIR"},
 		{name: "through a dangling symlink", mediaDriver: "local", media: "missing/media", static: "site", export: "link/private", link: "link", target: "missing/media", dangling: true, wantErr: "EXPORT_DIR"},
