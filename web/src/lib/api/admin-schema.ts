@@ -2052,7 +2052,7 @@ export interface paths {
         get?: never;
         /**
          * Preview the site in a theme without saving it
-         * @description Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after it was last sent, and the address opens only while the session that sent it is signed in and its user may change the settings. Each theme with its options has its own token, which never shows another one; sending the same again keeps it. A session holds at most 20 theme previews; one more ends the oldest. The address has no page while the site is served as a static build.
+         * @description Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after it was last sent, and the address opens only while the session that sent it is signed in and its user may change the settings. Each theme with its options has its own token, which never shows another one; sending the same again keeps it. A session holds at most 20 theme previews; one more ends the oldest. The site's redirects apply at the address, with a target on the site rewritten into the preview and a permanent move answered as 302; no redirect hit is counted. The address has no page while the site is served as a static build.
          */
         put: operations["putThemePreview"];
         post?: never;
@@ -4560,7 +4560,7 @@ export interface paths {
         };
         /**
          * List the active theme's section styles
-         * @description The styles the site's active theme declares for each page section type, read from the renderer. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.
+         * @description The styles the site's active theme declares for each page section type, read from the renderer. One answer is kept for up to 15 seconds, but a theme save forgets it in every API process when the save commits. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.
          */
         get: operations["getSectionStyles"];
         put?: never;
