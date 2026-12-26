@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"gocms/api/internal/email"
 	"gocms/api/internal/logging"
+	"io/fs"
 	"net"
 	"net/mail"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -760,14 +762,17 @@ func getenv(k, def string) string {
 // resolved for the comparison, so creating the directories first is what
 // makes a link to a missing target resolvable or an error. Without the static
 // publisher nothing is written to or served from the static output directory,
-// so it is checked only when it already exists.
+// so it is skipped when it does not exist. Any other error, such as a parent
+// that can't be entered, is returned.
 func (c Config) CheckExportDir(objectPrefix string) error {
 	objects, err := createdDir("EXPORT_DIR", filepath.Join(c.ExportDir, objectPrefix))
 	if err != nil {
 		return err
 	}
 	var public []struct{ name, dir string }
-	if _, err := os.Stat(c.StaticOutputDir); err == nil || slices.Contains(c.Publishers, "static") {
+	_, err = os.Stat(c.StaticOutputDir)
+	missing := errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+	if !missing || slices.Contains(c.Publishers, "static") {
 		public = append(public, struct{ name, dir string }{"STATIC_OUTPUT_DIR", c.StaticOutputDir})
 	}
 	if c.MediaDriver == "local" {

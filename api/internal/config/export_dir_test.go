@@ -104,3 +104,30 @@ func TestCheckExportDirSkipsMissingStaticDirWithoutStaticPublisher(t *testing.T)
 		t.Fatalf("CheckExportDir with the static publisher err = %v, want a STATIC_OUTPUT_DIR error", err)
 	}
 }
+
+func TestCheckExportDirRefusesAStaticDirItCannotReach(t *testing.T) {
+	root := t.TempDir()
+	locked := filepath.Join(root, "locked")
+	for _, dir := range []string{filepath.Join(root, "site"), locked} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(root, "site"), filepath.Join(locked, "site")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if _, err := os.Stat(filepath.Join(locked, "site")); err == nil {
+		t.Skip("this user can enter every directory")
+	}
+	c := Config{
+		MediaDriver: "local", MediaDir: filepath.Join(root, "media"), Publishers: []string{"cache"},
+		StaticOutputDir: filepath.Join(locked, "site"), ExportDir: filepath.Join(root, "site", "private"),
+	}
+	if err := c.CheckExportDir("exports"); err == nil || !strings.HasPrefix(err.Error(), "STATIC_OUTPUT_DIR: ") {
+		t.Fatalf("CheckExportDir err = %v, want it to name STATIC_OUTPUT_DIR", err)
+	}
+}
