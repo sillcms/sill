@@ -28,8 +28,9 @@ const post = {
       markDefs: [
         { _key: "own", _type: "link", href: "https://choice.test/blog?a=1&b=2#top" },
         { _key: "other", _type: "link", href: "https://example.com/blog" },
+        { _key: "up", _type: "link", href: "../../about/" },
       ],
-      children: [{ _type: "span", text: "Fixture body" }, { _type: "span", text: "own", marks: ["own"] }, { _type: "span", text: "other", marks: ["other"] }],
+      children: [{ _type: "span", text: "Fixture body" }, { _type: "span", text: "own", marks: ["own"] }, { _type: "span", text: "other", marks: ["other"] }, { _type: "span", text: "up", marks: ["up"] }],
     },
   ],
   seo: {},
@@ -185,6 +186,7 @@ test("a theme preview draws the site's own pages in the other theme and changes 
   expect(page).toContain("Fixture body");
   expect(page).toContain(`<a href="${base}blog/?a=1&amp;b=2#top">own</a>`);
   expect(page).toContain('<a href="https://example.com/blog">other</a>');
+  expect(page).toContain(`<a href="${base}about/">up</a>`);
   expect((await get(`${base}blog/page/1/`)).headers.get("location")).toBe(`${base}blog/`);
   const live = await (await get("/blog/hello/")).text();
   expectBusiness(live);
@@ -212,7 +214,8 @@ test("no page below a preview's address has analytics", async () => {
   for (const path of ["pv_entry/", "pv_entry/other/", "pv_entry/section/missing/", "lp_theme/section/missing/", "lp_theme/sample/_draft/missing/", "lp_theme/sample/sectionHero/missing/"]) {
     expect(await (await get(`/preview/${path}`)).text(), path).not.toContain('data-domain="fixture.test"');
   }
-  expect(await (await get("/missing/")).text()).toContain('data-domain="fixture.test"');
+  // A page of the site may have the address /preview/.
+  for (const path of ["/missing/", "/preview/"]) expect(await (await get(path)).text(), path).toContain('data-domain="fixture.test"');
 });
 
 test("a static export has the chosen theme, its stylesheet and no preview", () => {

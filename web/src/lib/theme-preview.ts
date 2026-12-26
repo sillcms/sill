@@ -11,24 +11,27 @@ export function previewedPath(path: string): string {
 
 /**
  * Keeps a visitor of the preview in it: links, forms and redirects to a page of
- * the site get the preview's address, however they are written. Files, other
- * sites and links relative to the page keep theirs. site is the site's own address.
+ * the site get the preview's address, however they are written. Files and other
+ * sites keep theirs. from is the address visitors have for the page.
  */
-export function previewHref(href: string, base: string, site: URL): string {
-  if (!/^(https?:\/)?\//i.test(href) || !URL.canParse(href, site)) return href;
-  const url = new URL(href, site);
-  const page = url.host === site.host ? previewedPath(url.pathname) : "";
-  return page ? `${base}${page.slice(1)}${url.search}${url.hash}` : href;
+export function previewHref(href: string, base: string, from: URL): string {
+  if (/^([#?]|$)/.test(href) || !URL.canParse(href, from)) return href;
+  const url = new URL(href, from);
+  if (url.host !== from.host) return href;
+  const page = previewedPath(url.pathname);
+  if (page) return `${base}${page.slice(1)}${url.search}${url.hash}`;
+  // Relative to the preview's address, a file would be another one.
+  return /^(https?:|[\\/])/i.test(href) ? href : `${url.pathname}${url.search}${url.hash}`;
 }
 
 const entities: Record<string, string> = { "&amp;": "&", "&#38;": "&", "&quot;": '"', "&#34;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
 
 // Text in an attribute can hold any number of "<a", so a tag that has not ended
 // stops at the next "<" instead of reading on to the end of the attribute.
-export function previewLinks(html: string, base: string, site: URL): string {
+export function previewLinks(html: string, base: string, from: URL): string {
   return html.replace(/(<(?:a\b(?:[^<>"]|"[^"]*")*?\shref|form\b(?:[^<>"]|"[^"]*")*?\saction)=")([^"]*)(")/g, (link, before: string, value: string, after: string) => {
     const href = value.replace(/&(?:amp|quot|lt|gt|#3[489]);/g, (entity) => entities[entity] ?? entity);
-    const kept = previewHref(href, base, site);
+    const kept = previewHref(href, base, from);
     return kept === href ? link : before + kept.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + after;
   });
 }

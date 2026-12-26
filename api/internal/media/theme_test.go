@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -93,5 +94,47 @@ func TestChangingALogoPurgesEveryPage(t *testing.T) {
 	var left int
 	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM theme_options`).Scan(&left); err != nil || left != 0 {
 		t.Errorf("theme options after the delete = %d, %v; want the logo cleared", left, err)
+	}
+}
+
+// The save of a theme holds the file until it commits. The delete waits for it and
+// has to see the logo that the save brought.
+func TestDeletingAFileThatIsBecomingALogoPurgesEveryPage(t *testing.T) {
+	f := newReplaceFixture(t, nil)
+	logo := f.upload(t, "logo.png", pngOf(t, 40, 10, 10))
+	save, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = save.Rollback(t.Context()) }()
+	var pid int
+	if err := save.QueryRow(t.Context(), `SELECT pg_backend_pid() FROM media WHERE id = $1 FOR SHARE`, logo.ID).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := save.Exec(t.Context(), `INSERT INTO theme_options (theme, option, media_id) VALUES ('business', 'logo', $1)`, logo.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.notify.Reset()
+	deleted := make(chan error, 1)
+	go func() { deleted <- f.store.Delete(t.Context(), logo.ID, f.owner) }()
+	for waiting := false; !waiting; time.Sleep(5 * time.Millisecond) {
+		if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND $1::int = ANY (pg_blocking_pids(pid)))`, pid).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-deleted:
+			t.Fatalf("the delete ended before the save: %v", err)
+		default:
+		}
+	}
+	if err := save.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	if calls := f.notify.Calls(); len(calls) != 1 || !slices.Contains(calls[0], "site") {
+		t.Errorf("purges of the delete = %v, want one with site", calls)
 	}
 }

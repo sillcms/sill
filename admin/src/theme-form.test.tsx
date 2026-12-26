@@ -138,7 +138,7 @@ test('choosing a theme previews it unsaved, and saving sends the choice and its 
     expect(previews().at(-1)?.body).toEqual({ key: 'starter', options: { accent: '#9b1c1c' } });
     const frame = host.querySelector('iframe');
     expect(frame?.getAttribute('src')).toBe(previewURL);
-    expect(frame?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms');
+    expect(frame?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-popups');
     expect(frame?.getAttribute('referrerpolicy')).toBe('no-referrer');
     expect(sent.some((call) => call.path === '/settings')).toBe(false);
     expect(host.textContent).toContain('Visitors still see the saved theme.');
@@ -259,6 +259,27 @@ test('a colour the server refuses shows its reason on the field and keeps the la
     await type(colorField(host), '#0057b8');
     await wait(previewDelay);
     expect(host.querySelector('.ui-error')).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+test('a late answer about one theme says nothing about the theme chosen since', async () => {
+  const message = 'This colour is hard to read.';
+  let answerLate = (_: Response) => {};
+  const { host, unmount } = await mount(settings({ key: 'business', options: {} }), (call) =>
+    call.path === '/themes/preview' && call.body.options?.accent === '#ffdd00' ? new Promise((resolve) => (answerLate = resolve)) : undefined,
+  );
+  try {
+    await wait(previewDelay);
+    await type(colorField(host), '#ffdd00');
+    await wait(previewDelay);
+    await choose(host, 'Starter');
+    await act(async () => answerLate(Response.json({ detail: message, errors: [{ field: 'theme.options.business.accent', message }] }, { status: 422 })));
+    await wait(10);
+    expect(host.textContent).not.toContain(message);
+    await wait(previewDelay);
+    expect(host.textContent).not.toContain(message);
   } finally {
     await unmount();
   }

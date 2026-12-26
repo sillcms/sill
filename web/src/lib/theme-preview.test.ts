@@ -44,6 +44,24 @@ test("a link to a page stays in the preview however it is written", () => {
   }
 });
 
+test("a relative link leads where it does on the public page", () => {
+  const from = new URL("https://example.org/blog/hello/");
+  for (const [href, kept] of [
+    ["../about/", `${base}blog/about/`],
+    ["../../about/", `${base}about/`],
+    ["../../../../about", `${base}about/`],
+    ["more/?a=1#b", `${base}blog/hello/more/?a=1#b`],
+    ["./", `${base}blog/hello/`],
+    ["price.pdf", "/blog/hello/price.pdf"],
+    ["../../preview/pv_x/", "/preview/pv_x/"],
+    ["#top", "#top"],
+    ["", ""],
+  ] as const) {
+    expect(previewHref(href, base, from), href).toBe(kept);
+  }
+  expect(previewHref("../about/", base, site)).toBe(`${base}about/`);
+});
+
 test("links to other sites, files and places on the page are left alone", () => {
   for (const href of [
     "//evil.example/", "https://example.com/", "https://example.com/about", "https://example.org.evil.example/about/", "https://example.org:8443/about/", "mailto:a@example.com", "tel:+15550100",

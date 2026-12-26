@@ -35,28 +35,32 @@ export function ThemePreview({
   const [state, setState] = useState<{ pending: boolean; error: unknown }>({ pending: false, error: null });
   const senderRef = useRef<{ submit: (input: ThemePreviewInput) => void } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
-  const report = useEffectEvent(onRefusals);
+  const wanted = input && !isStatic ? JSON.stringify(input) : null;
+  // An answer about a theme or options that are no longer on screen says nothing
+  // about the ones that are.
+  const report = useEffectEvent((sent: ThemePreviewInput, refusals: Record<string, string>) => {
+    if (JSON.stringify(sent) === wanted) onRefusals(refusals);
+  });
 
   useEffect(() => {
     const sender = createSender<ThemePreviewInput, LivePreview>({
       send: sendThemePreview,
       onStart: () => setState({ pending: true, error: null }),
-      onSuccess: ({ url }) => {
+      onSuccess: ({ url }, sent) => {
         setState({ pending: false, error: null });
-        report({});
+        report(sent, {});
         setDrawn((last) => ({ url, n: (last?.n ?? 0) + 1 }));
       },
       onError: (error, sent) => {
         const refusals = optionErrors(error, sent.key);
         setState({ pending: false, error: Object.keys(refusals).length > 0 ? null : error });
-        report(refusals);
+        report(sent, refusals);
       },
     });
     senderRef.current = sender;
     return () => sender.dispose();
   }, []);
 
-  const wanted = input && !isStatic ? JSON.stringify(input) : null;
   const send = () => {
     if (input) senderRef.current?.submit(input);
   };
@@ -106,8 +110,8 @@ export function ThemePreview({
             data-width={width}
             title={theme ? `Your site in the theme ${theme.name}` : 'Your site'}
             src={drawn.url}
-            // The site's search is a form.
-            sandbox={`${frameSandbox(drawn.url, window.location.origin)} allow-forms`}
+            // The site's search is a form, and a menu item can open in a new tab.
+            sandbox={`${frameSandbox(drawn.url, window.location.origin)} allow-forms allow-popups`}
             referrerPolicy="no-referrer"
           />
         </div>
