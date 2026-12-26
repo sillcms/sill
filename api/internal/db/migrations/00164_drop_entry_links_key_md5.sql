@@ -1,5 +1,5 @@
 -- +goose Up
--- Nothing reads this index since the key itself is unique and indexed.
+-- Nothing reads this index.
 DROP INDEX IF EXISTS entry_links_key_md5;
 
 -- +goose Down
