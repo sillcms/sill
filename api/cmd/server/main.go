@@ -207,6 +207,8 @@ func main() {
 		river.AddWorker(workers, auth.NewInviteWorker(pool, authMailer{emailStore}, cfg.AdminURL))
 		river.AddWorker(workers, auth.NewTwoFactorReminderWorker(pool, authMailer{emailStore}, cfg.AdminURL, passkeyRP))
 		river.AddWorker(workers, auth.NewTwoFactorResetWorker(pool, authMailer{emailStore}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewOIDCConnectedWorker(pool, authMailer{emailStore}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewOIDCDisconnectedWorker(pool, authMailer{emailStore}, cfg.AdminURL))
 		river.AddWorker(workers, notifications.NewMailWorker(pool, emailStore))
 	}
 	backupDriver, err := storage.NewLocal(cfg.BackupDir)

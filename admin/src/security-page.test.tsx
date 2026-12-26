@@ -34,6 +34,7 @@ async function renderPage(policy: Partial<OIDCSettings>, capabilities = capabili
   client.setQueryData(sessionQuery.queryKey, me);
   client.setQueryData(ssoPolicyQuery.queryKey, {
     provider: 'Google',
+    users: 0,
     allowed_domains: [],
     default_role: 'contributor',
     invite_only: true,
@@ -69,6 +70,12 @@ test('the note goes once the rules let someone in, or while no provider is set',
   expect(await renderPage({ provider: '' })).not.toContain('These rules let nobody');
 });
 
+
+
+test('the provider answer shows how many users have a connected account beside its name', async () => {
+  const html = await renderPage({ users: 3 });
+  expect(html).toContain('with Google (3 connected users)');
+});
 
 test('the security page links to the audit log', async () => {
   const html = await renderPage({});

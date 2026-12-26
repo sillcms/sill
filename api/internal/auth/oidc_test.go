@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"strings"
@@ -8,12 +9,38 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth/oidctest"
 	"gocms/api/internal/testdb"
 )
+
+// FinishOIDCSignIn finishes a state of the sign-in flow only; the server uses
+// FinishOIDCCallback, which finishes both.
+func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code string, meta LoginMetadata) (OIDCResult, error) {
+	_, st, id, err := s.finishOIDCState(ctx, state, binding, code)
+	if err != nil {
+		return OIDCResult{}, err
+	}
+	if st.connectUserID != nil {
+		return OIDCResult{}, ErrOIDCState
+	}
+	return s.finishOIDCSignIn(ctx, st, id, meta)
+}
+
+// FinishOIDCConnect finishes a state of the connect flow only.
+func (s *Store) FinishOIDCConnect(ctx context.Context, state, binding, code string, currentSessionID uuid.UUID) (OIDCConnectResult, error) {
+	o, st, id, err := s.finishOIDCState(ctx, state, binding, code)
+	if err != nil {
+		return OIDCConnectResult{}, err
+	}
+	if st.connectUserID == nil || st.connectSessionID == nil {
+		return OIDCConnectResult{}, ErrOIDCState
+	}
+	return s.connectOIDCIdentity(ctx, o, id, st.returnTo, *st.connectUserID, *st.connectSessionID, currentSessionID)
+}
 
 func oidcTestStore(t *testing.T, p *oidctest.Provider, policy OIDCPolicy) (*Store, *pgxpool.Pool) {
 	t.Helper()
@@ -78,13 +105,14 @@ func TestOIDCSignInCreatesUserAndSession(t *testing.T) {
 		t.Errorf("ResolveSession: %v", err)
 	}
 	var managedBy *string
-	var hasPassword bool
-	if err := pool.QueryRow(t.Context(), `SELECT email_managed_by, password_hash IS NOT NULL FROM users WHERE id = $1`,
-		res.User.ID).Scan(&managedBy, &hasPassword); err != nil {
+	var hasPassword, owns bool
+	if err := pool.QueryRow(t.Context(), `SELECT email_managed_by, password_hash IS NOT NULL,
+		EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id AND i.manages_email) FROM users u WHERE id = $1`,
+		res.User.ID).Scan(&managedBy, &hasPassword, &owns); err != nil {
 		t.Fatal(err)
 	}
-	if managedBy == nil || *managedBy != "Test IdP" || hasPassword {
-		t.Errorf("email_managed_by = %v, password set = %v; want Test IdP and no password", managedBy, hasPassword)
+	if managedBy == nil || *managedBy != "Test IdP" || hasPassword || !owns {
+		t.Errorf("email_managed_by = %v, password set = %v, account owns the email = %v; want Test IdP, no password and true", managedBy, hasPassword, owns)
 	}
 	var method string
 	if err := pool.QueryRow(t.Context(), `SELECT method FROM login_history WHERE user_id = $1 AND success`, res.User.ID).Scan(&method); err != nil || method != "oidc" {

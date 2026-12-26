@@ -592,7 +592,7 @@ func (s *Store) DeletePasskey(ctx context.Context, userID, passkeyID, keepSessio
 		return err
 	}
 	// A session does not record which passkey signed it in.
-	removed, err := s.removeSignInMethod(ctx, userID, keepSessionID, []string{"passkey"},
+	removed, err := s.removeSignInMethod(ctx, userID, keepSessionID, true, []string{"passkey"},
 		`DELETE FROM passkey_credentials WHERE user_id = $1 AND id = $2 AND rp_id = $3`, passkeyID, svc.rpID)
 	if err != nil {
 		return err

@@ -140,6 +140,7 @@ a marked address:
 - Sign-in after failed tries, whatever the person's own choices are
 - Two-step reminder, which an administrator [sends to one person](admin.md#remind-someone)
 - Two-step verification reset, to the person whose second step [an administrator removed](admin.md#help-someone-who-lost-their-device)
+- Connected account added or removed, to the person whose account changed
 
 ## Change what a mail says
 
@@ -167,6 +168,7 @@ typed. Sill refuses a text and says what is wrong when:
   | Mail | Required in the text |
   | --- | --- |
   | Password reset, Invitation, Confirm a new address, Two-step reminder, Two-step verification reset, Failed sign-ins, Sign-in after failed tries | `{link}` |
+  | Connected account added, Connected account removed | `{provider}`, `{email}` and `{link}` |
   | Address about to change | `{new_email}` |
   | API token expires soon | `{token}` |
   | New invite requested | `{invitee}` |

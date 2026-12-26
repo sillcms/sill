@@ -553,6 +553,8 @@ var mailJobs = map[string]string{
 	auth.EmailChangeMailArgs{}.Kind():       mailtexts.EmailChange.Key,
 	auth.TwoFactorReminderMailArgs{}.Kind(): mailtexts.TwoFactorReminder.Key,
 	auth.TwoFactorResetMailArgs{}.Kind():    mailtexts.TwoFactorReset.Key,
+	auth.OIDCConnectedMailArgs{}.Kind():     mailtexts.OIDCAccountConnected.Key,
+	auth.OIDCDisconnectedMailArgs{}.Kind():  mailtexts.OIDCAccountDisconnected.Key,
 	notifications.MailArgs{}.Kind():         "notification",
 	notifications.DigestMailArgs{}.Kind():   mailtexts.DraftsDigest.Key,
 }
