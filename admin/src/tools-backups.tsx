@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { checkSecondStep } from './account-security';
 import { formatDateTime } from './format';
 import { formatBytes } from './media-library';
 import { showToast } from './toast';
@@ -9,6 +10,13 @@ import { Button } from './ui/Button';
 import { Field, Input } from './ui/Field';
 import { Dialog } from './ui/Overlay';
 import { EmptyState, LoadError, PrevNext, Toolbar } from './ui/Page';
+
+// A browser that skipped the second step at sign-in proves it before the
+// download: a refused link would save the error as the file.
+function DownloadLink({ href }: { href: string }) {
+  const check = useMutation({ mutationFn: checkSecondStep, onSuccess: () => window.location.assign(href), meta: { errorMessage: 'Could not start the download. Try again.' } });
+  return <a className="ui-btn ui-btn-sm" href={href} download onClick={(event) => { event.preventDefault(); if (!check.isPending) check.mutate(); }}>Download</a>;
+}
 
 export function BackupsPanel({ page, onPage }: { page: number; onPage: (page: number) => void }) {
   const client = useQueryClient();
@@ -33,7 +41,7 @@ export function BackupsPanel({ page, onPage }: { page: number; onPage: (page: nu
       {backups.data.slice(0, TOOL_PAGE_SIZE).map((backup) => <li key={backup.id}>
         <div className="ops-copy"><strong><time dateTime={backup.created_at}>{formatDateTime(backup.created_at)}</time></strong><p className="ui-help">{backup.kind === 'pre_restore' ? 'Before restore' : backup.kind === 'scheduled' ? 'Scheduled' : 'Manual'} · {formatBytes(backup.size_bytes)} · Schema {backup.schema_version}</p>{backup.expires_at && <p className="ui-help">Kept until {formatDateTime(backup.expires_at)}</p>}{backup.error && <p className="ops-error">{backup.error}</p>}</div>
         <div className="ops-result"><Badge tone={backup.status === 'succeeded' ? 'ok' : backup.status === 'failed' ? 'err' : 'default'}>{backup.status === 'succeeded' ? 'Complete' : backup.status}</Badge>{operationActive(backup) && <progress value={backup.progress} max={100} aria-label="Backup progress" />}</div>
-        <div className="ops-actions">{backup.downloadable && <><a className="ui-btn ui-btn-sm" href={`/api/v1/admin/backups/${backup.id}/download`} download>Download</a><Button size="sm" onClick={() => setRestoring(backup)}>Restore…</Button></>}<Button size="sm" variant="ghost" disabled={operationActive(backup)} onClick={() => setRemoving(backup)}>Delete…</Button></div>
+        <div className="ops-actions">{backup.downloadable && <><DownloadLink href={`/api/v1/admin/backups/${backup.id}/download`} /><Button size="sm" onClick={() => setRestoring(backup)}>Restore…</Button></>}<Button size="sm" variant="ghost" disabled={operationActive(backup)} onClick={() => setRemoving(backup)}>Delete…</Button></div>
       </li>)}
     </ul>}
     <PrevNext label={`Page ${page}`} busy={backups.isFetching} prevDisabled={page === 1} nextDisabled={(backups.data?.length ?? 0) <= TOOL_PAGE_SIZE} onPrev={() => onPage(page - 1)} onNext={() => onPage(page + 1)} />

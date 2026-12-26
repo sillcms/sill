@@ -41,6 +41,7 @@ GET /api/v1/admin/security/trusted-browsers 2
 GET /api/v1/admin/security/session-policy 2
 GET /api/v1/admin/security/two-factor-policy 2
 GET /api/v1/admin/security/password-policy 1
+GET /api/v1/admin/session/proof 2
 GET /api/v1/admin/impersonations 2
 GET /api/v1/admin/security/oidc-policy 2
 GET /api/v1/admin/session/email-change 2
@@ -104,7 +105,7 @@ GET /api/v1/admin/backups/status 2
 GET /api/v1/admin/backups/drills 2
 GET /api/v1/admin/backups/drills/:id 2
 GET /api/v1/admin/backups/:id 2
-GET /api/v1/admin/backups/:id/download 2
+GET /api/v1/admin/backups/:id/download 3
 GET /api/v1/admin/backups/:id/restore-preview 2
 GET /api/v1/admin/exports 2
 GET /api/v1/admin/exports/:id 2
@@ -274,7 +275,7 @@ POST /api/v1/admin/users/:id/deactivate 2
 POST /api/v1/admin/users/:id/reactivate 4
 POST /api/v1/admin/users/:id/password-reset 3
 POST /api/v1/admin/users/:id/two-factor-reminder 2
-POST /api/v1/admin/roles 3
+POST /api/v1/admin/roles 4
 POST /api/v1/admin/invites 4
 POST /api/v1/admin/invites/:id/resend 4
 POST /api/v1/admin/invites/:id/link 4
@@ -318,7 +319,7 @@ PUT /api/v1/admin/entries/:id 3
 PUT /api/v1/admin/entries/:id/assignees 2
 PUT /api/v1/admin/releases/:id/entries/:entryId 2
 PUT /api/v1/admin/users/:id/role 4
-PUT /api/v1/admin/roles/:key 2
+PUT /api/v1/admin/roles/:key 3
 DELETE / 3
 DELETE / 1
 DELETE /mcp 1

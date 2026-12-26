@@ -46,6 +46,13 @@ func requireSecondStep(d Deps) fiber.Handler {
 }
 
 func registerSecondStepProofRoute(adm fiber.Router, d Deps) {
+	// For a client that is about to follow a link, where it can't read the 403.
+	adm.Get("/session/proof", requireSecondStep(d), func(c fiber.Ctx) error {
+		if _, err := sessionCookieUser(c); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
 	adm.Post("/session/proof", func(c fiber.Ctx) error {
 		u, err := sessionCookieUser(c)
 		if err != nil {

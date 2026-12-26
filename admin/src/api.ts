@@ -149,7 +149,7 @@ async function request<T>(path: string, init: RequestInit, fetcher: Fetcher, rea
       if (secs > 0) retryAfter = secs;
     }
     const failure = new ApiError(res.status, detail, errors[0]?.field, errors, problem, retryAfter);
-    if (!retried && path !== '/session/proof' && failure.status === 403 && problem.code === 'second_step_required') {
+    if (!retried && !(path === '/session/proof' && init.method === 'POST') && failure.status === 403 && problem.code === 'second_step_required') {
       if (!secondStepProofHasListener()) throw failure;
       if (await waitForSecondStepProof(startedAt)) return request(path, init, fetcher, read, true);
       throw new ApiError(failure.status, 'Nothing changed.', undefined, [], failure.problem, failure.retryAfter, true);

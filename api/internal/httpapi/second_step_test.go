@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/backups"
 	"gocms/api/internal/httpapi"
 )
 
@@ -89,33 +90,39 @@ func trustedAdminAccount(t *testing.T, app *fiber.App, pool *pgxpool.Pool, store
 	return cookie, secret, id, email, trust
 }
 
-// signInTrustingFromAnotherAddress trusts a browser and signs in through it
-// behind a test proxy with a client address of the email's own bytes, so a
-// table of sign-ins does not spend the one per-IP sign-in allowance that
-// production traffic shares.
-func signInTrustingFromAnotherAddress(t *testing.T, app *fiber.App, email, code string) (session, trust *http.Cookie) {
+// signInRequest posts to a sign-in route behind a test proxy with a client
+// address of the email's own bytes, so a table of sign-ins does not spend the
+// one per-IP sign-in allowance that production traffic shares.
+func signInRequest(t *testing.T, app *fiber.App, email, path, body string, cookie *http.Cookie) (*http.Response, string) {
 	t.Helper()
 	sum := sha256.Sum256([]byte(email))
-	remote := fmt.Sprintf("198.%d.%d.%d:1234", sum[0], sum[1], sum[2])
+	address := fmt.Sprintf("198.%d.%d.%d", sum[0], sum[1], sum[2])
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.RemoteAddr = address + ":1234"
+	req.Header.Set("X-Forwarded-For", address)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.CSRFHeader, "1")
+	if cookie != nil {
+		req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+	}
+	resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, string(out)
+}
+
+// signInTrustingFromAnotherAddress trusts a browser and signs in through it.
+func signInTrustingFromAnotherAddress(t *testing.T, app *fiber.App, email, code string) (session, trust *http.Cookie) {
+	t.Helper()
 	send := func(path, body string, cookie *http.Cookie) (*http.Response, string) {
-		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-		req.RemoteAddr = remote
-		req.Header.Set("X-Forwarded-For", strings.TrimSuffix(remote, ":1234"))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(auth.CSRFHeader, "1")
-		if cookie != nil {
-			req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
-		}
-		resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		out, err := io.ReadAll(resp.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resp, string(out)
+		t.Helper()
+		return signInRequest(t, app, email, path, body, cookie)
 	}
 	resp, body := send("/api/v1/admin/session", `{"email":"`+email+`","password":"`+sessionPassword+`"}`, nil)
 	if resp.StatusCode != http.StatusAccepted {
@@ -441,6 +448,34 @@ func secondStepProtectedActions() []protectedAction {
 				}
 			},
 		},
+		{
+			name: "create role", method: http.MethodPost, normalStatus: http.StatusCreated,
+			prepare: func(t *testing.T, app *fiber.App, pool *pgxpool.Pool, actorID uuid.UUID, cookie *http.Cookie) preparedAction {
+				label := "Role " + uuid.NewString()[:8]
+				return preparedAction{
+					path: rolesPath, body: `{"label":"` + label + `","capabilities":["menus:manage"]}`,
+					unchanged: func() bool { return countRows(t, pool, `SELECT count(*) FROM roles WHERE label = $1`, label) == 0 },
+				}
+			},
+		},
+		{
+			name: "change what a role may do", method: http.MethodPut, normalStatus: http.StatusOK,
+			prepare: func(t *testing.T, app *fiber.App, pool *pgxpool.Pool, actorID uuid.UUID, cookie *http.Cookie) preparedAction {
+				label := "Role " + uuid.NewString()[:8]
+				admin := &auth.User{ID: actorID, Role: auth.RoleAdministrator}
+				role, err := auth.NewStore(pool).CreateRole(t.Context(), admin, auth.RoleInput{Label: label, Capabilities: []auth.Capability{}}, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				before := scalarString(t, pool, `SELECT updated_at::text FROM roles WHERE label = $1`, label)
+				return preparedAction{
+					path: rolesPath + "/" + string(role.Key), body: `{"label":"` + label + `","capabilities":["menus:manage"]}`,
+					unchanged: func() bool {
+						return scalarString(t, pool, `SELECT updated_at::text FROM roles WHERE label = $1`, label) == before
+					},
+				}
+			},
+		},
 	}
 }
 
@@ -478,11 +513,17 @@ func TestTrustedBrowserNeedsSecondStepForLastingAccess(t *testing.T) {
 }
 
 func TestOrdinarySessionsKeepLastingAccessActions(t *testing.T) {
-	app, pool, _ := twoStepApp(t)
+	app, pool, _ := twoStepApp(t, trustEveryProxy)
 	for _, tt := range secondStepProtectedActions() {
 		t.Run(tt.name, func(t *testing.T) {
-			actorID, _, cookieValue := passwordUser(t, app, pool, auth.RoleAdministrator)
-			cookie := &http.Cookie{Name: auth.SessionCookieName, Value: cookieValue}
+			email := "ordinary-" + uuid.NewString() + "@example.test"
+			personWithPassword(t, pool, email)
+			actorID := uuid.MustParse(scalarString(t, pool, `UPDATE users SET role = 'administrator' WHERE email = $1 RETURNING id::text`, email))
+			signedIn, out := signInRequest(t, app, email, "/api/v1/admin/session", `{"email":"`+email+`","password":"`+sessionPassword+`"}`, nil)
+			if signedIn.StatusCode != http.StatusOK {
+				t.Fatalf("sign-in = %d %s, want 200", signedIn.StatusCode, out)
+			}
+			cookie := sessionCookie(t, signedIn)
 			in := tt.prepare(t, app, pool, actorID, cookie)
 			resp, body := sendProtected(t, app, cookie, in, tt.method)
 			if resp.StatusCode != tt.normalStatus || strings.Contains(body, `"code":"second_step_required"`) {
@@ -739,5 +780,28 @@ func TestOAuthConsentExplainsProofAndDenyStillWorks(t *testing.T) {
 	resp, body = post(csrf, "allow")
 	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "code=") {
 		t.Fatalf("the same allow after proof = %d %s to %q, want 303 with a code", resp.StatusCode, body, resp.Header.Get("Location"))
+	}
+}
+
+// A backup holds everyone's password hashes. The browser follows a link to it,
+// so the admin asks GET /session/proof first.
+func TestTrustedBrowserNeedsSecondStepToDownloadABackup(t *testing.T) {
+	app, pool, store := twoStepApp(t, trustEveryProxy, func(d *httpapi.Deps) {
+		d.Backups = backups.NewStore(d.Pool, nil, nil, backups.Config{})
+	})
+	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
+	cookie, secret, _ := trustedAdmin(t, app, pool, store)
+	download := preparedAction{path: "/api/v1/admin/backups/" + uuid.NewString() + "/download"}
+	check := preparedAction{path: "/api/v1/admin/session/proof"}
+	for _, in := range []preparedAction{download, check} {
+		resp, body := sendProtected(t, app, cookie, in, http.MethodGet)
+		assertSecondStepProblem(t, resp, body)
+	}
+	proofSecondStep(t, app, pool, cookie, secret)
+	if resp, body := sendProtected(t, app, cookie, check, http.MethodGet); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("check after the proof = %d %s, want 204", resp.StatusCode, body)
+	}
+	if resp, body := sendProtected(t, app, cookie, download, http.MethodGet); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("download of an unknown backup after the proof = %d %s, want 404", resp.StatusCode, body)
 	}
 }

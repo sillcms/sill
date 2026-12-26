@@ -5452,6 +5452,31 @@
       }
     },
     "/api/v1/admin/session/proof": {
+      "get": {
+        "operationId": "checkSessionSecondStep",
+        "summary": "Check whether this browser session may make a lasting access change",
+        "description": "Needs a browser session cookie. 204 when it may; 403 with problem code second_step_required when it needs a proof first. Meant for a client that is about to follow a link, such as a backup download.",
+        "tags": ["session"],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No proof needed now"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
       "post": {
         "operationId": "proveSessionSecondStep",
         "summary": "Prove this browser session's second step for ten minutes",
@@ -8517,7 +8542,7 @@
         "tags": [
           "backups"
         ],
-        "description": "The pg_dump custom-format file. 409 before the backup succeeded, 410 once its file expired or was deleted. Needs backups:manage (administrators).",
+        "description": "The pg_dump custom-format file. 409 before the backup succeeded, 410 once its file expired or was deleted. Needs backups:manage (administrators). A session of a trusted browser needs a second-step proof first.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
