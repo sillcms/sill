@@ -132,9 +132,10 @@ func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code stri
 		} else if rules, err := s.lockSecondStep(ctx, tx, u.ID, recovery); err != nil {
 			return LoginResult{}, err
 		} else if !recovery {
-			transitional = rules.transitional()
-			transitionEnds = rules.due
-			transitionDeadline = rules.deadline
+			// Someone whose second step counts has a deadline too, often a past one.
+			if transitional = rules.transitional(); transitional {
+				transitionEnds, transitionDeadline = rules.due, rules.deadline
+			}
 			res, err := tx.Exec(ctx, `UPDATE user_totp SET last_used_step = $2, updated_at = now()
 				WHERE user_id = $1 AND (last_used_step IS NULL OR last_used_step < $2)`, u.ID, totpStep)
 			if err != nil {
@@ -158,14 +159,15 @@ func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code stri
 		if transitional && transitionEnds {
 			err = tx.QueryRow(ctx, `UPDATE admin_sessions s
 				SET second_factor_state = 'pending_enrollment', token_hash = $3, token_created_at = now(), last_seen_at = now(),
-					keep_signed_in = COALESCE($6, s.keep_signed_in), expires_at = now() + make_interval(secs => $5)
+					keep_signed_in = COALESCE($6 AND p.allow_keep_signed_in, s.keep_signed_in), expires_at = now() + make_interval(secs => $5)
+				FROM session_policy p
 				WHERE s.id = $1 AND s.token_hash = $2 AND s.second_factor_state = $4
 				RETURNING s.expires_at`, sess.ID, oldHash[:], newHash[:], sess.SecondFactorState,
 				secondFactorPendingLifetime.Seconds(), meta.KeepSignedInChoice).Scan(&expiresAt)
 		} else {
 			err = tx.QueryRow(ctx, `UPDATE admin_sessions s
 				SET second_factor_state = 'verified', token_hash = $3, token_created_at = now(), last_seen_at = now(), method = $5,
-					keep_signed_in = COALESCE($7, s.keep_signed_in),
+					keep_signed_in = COALESCE($7 AND p.allow_keep_signed_in, s.keep_signed_in),
 					expires_at = CASE WHEN $8::timestamptz IS NULL THEN now() + make_interval(secs => CASE WHEN COALESCE($7, s.keep_signed_in) AND p.allow_keep_signed_in THEN GREATEST(p.absolute_seconds, $6) ELSE p.absolute_seconds END)
 						ELSE LEAST(now() + make_interval(secs => CASE WHEN COALESCE($7, s.keep_signed_in) AND p.allow_keep_signed_in THEN GREATEST(p.absolute_seconds, $6) ELSE p.absolute_seconds END), $8) END
 				FROM session_policy p

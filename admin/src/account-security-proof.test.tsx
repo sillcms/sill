@@ -147,3 +147,28 @@ test('the second proof can be a passkey', async () => {
     device.restore();
   }
 });
+
+test('a passkey that answers after the dialog was cancelled changes nothing', async () => {
+  const device = fakePasskeys();
+  try {
+    let answer = () => {};
+    const get = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = async (options) => {
+      await new Promise<void>((resolve) => { answer = resolve; });
+      return get(options);
+    };
+    const sent = fakeRecoveryCodes([trustedAnswer, codesAnswer]);
+    await openSecurity();
+    await press('Generate new recovery codes');
+    await act(async () => type('input[type="password"]', 'pw'));
+    await press('Continue');
+    await press('Use a passkey instead');
+    await press('Use a passkey');
+    await press('Cancel');
+    await act(async () => answer());
+    await settle();
+    expect(sent.filter(([path]) => path === '/security/two-factor/recovery-codes')).toHaveLength(1);
+  } finally {
+    device.restore();
+  }
+});

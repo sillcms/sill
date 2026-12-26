@@ -232,10 +232,11 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 // sendSecondStep answers a sign-in that still needs the second step.
 func sendSecondStep(c fiber.Ctx, result auth.LoginResult) error {
 	return sendData(c, fiber.StatusAccepted, fiber.Map{
-		"two_factor_required": true,
-		"setup_required":      result.SecondFactor == auth.SecondFactorEnrollment,
-		"method":              result.SecondFactorMethod,
-		"can_trust_browser":   result.CanTrustBrowser,
+		"two_factor_required":   true,
+		"setup_required":        result.SecondFactor == auth.SecondFactorEnrollment,
+		"method":                result.SecondFactorMethod,
+		"can_trust_browser":     result.CanTrustBrowser,
+		"can_use_recovery_code": result.CanUseRecoveryCode,
 	})
 }
 
@@ -295,6 +296,9 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 			// A limited token has no need to know that a password alone opens
 			// the account.
 			p.TwoFactorDeadline = nil
+		}
+		if u.Scopes != nil || p.Impersonation != nil {
+			p.PasswordChangedAt = nil
 		}
 		return sendData(c, fiber.StatusOK, p)
 	})

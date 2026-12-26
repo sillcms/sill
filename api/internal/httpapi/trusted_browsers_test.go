@@ -109,7 +109,7 @@ func TestTrustedBrowserSignsInWithThePasswordAlone(t *testing.T) {
 	}
 	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
 	resp, body := passwordSignIn(t, app, email, sessionPassword, nil)
-	if want := `{"data":{"can_trust_browser":true,"method":"totp","setup_required":false,"two_factor_required":true}}`; resp.StatusCode != http.StatusAccepted || body != want {
+	if want := `{"data":{"can_trust_browser":true,"can_use_recovery_code":true,"method":"totp","setup_required":false,"two_factor_required":true}}`; resp.StatusCode != http.StatusAccepted || body != want {
 		t.Errorf("password step = %d %s, want 202 %s", resp.StatusCode, body, want)
 	}
 
@@ -255,6 +255,8 @@ func TestATrustedBrowserProvesItselfAgain(t *testing.T) {
 		{"new recovery codes", http.MethodPost, "/api/v1/admin/security/two-factor/recovery-codes"},
 		{"turning the app off", http.MethodDelete, "/api/v1/admin/security/two-factor"},
 		{"adding a passkey", http.MethodPost, "/api/v1/admin/security/passkeys/register/begin"},
+		{"setting up an app", http.MethodPost, "/api/v1/admin/security/two-factor"},
+		{"removing a passkey", http.MethodDelete, "/api/v1/admin/security/passkeys/" + key.id},
 	} {
 		resp, body := browserRequest(t, app, tt.method, tt.path, passwordOnly, session, trust)
 		if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, missing) {
@@ -300,6 +302,17 @@ func TestATrustedBrowserProvesItselfAgain(t *testing.T) {
 	resp, body = browserRequest(t, app, http.MethodDelete, "/api/v1/admin/security/two-factor", proof(testTOTPCodeAt(t, secret, time.Now().Add(30*time.Second))), session, trust)
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("turning the app off with a code = %d %s, want 204", resp.StatusCode, body)
+	}
+	key.credential.counter++
+	assertion = createTestAssertion(t, key.credential, passkeyLoginChallenge(t, app), key.handle)
+	resp, body = browserRequest(t, app, http.MethodDelete, "/api/v1/admin/security/passkeys/"+key.id,
+		`{"password":"`+sessionPassword+`","passkey":`+assertion+`}`, session, trust)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("removing a passkey with that passkey = %d %s, want 204", resp.StatusCode, body)
+	}
+	resp, body = browserRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor", passwordOnly, session, trust)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("setting up an app with no method left = %d %s, want 200 for the password alone", resp.StatusCode, body)
 	}
 }
 
@@ -362,7 +375,7 @@ func TestPasskeyAsTheOnlySecondStep(t *testing.T) {
 	personWithPassword(t, pool, email)
 	putTwoStepPolicy(t, app, `{"required_roles":["editor"],"grace_days":0,"allowed_methods":["passkey"],"allow_trusted_browsers":true}`)
 	resp, body := passwordSignIn(t, app, email, sessionPassword, nil)
-	if want := `{"data":{"can_trust_browser":false,"method":"passkey","setup_required":true,"two_factor_required":true}}`; resp.StatusCode != http.StatusAccepted || body != want {
+	if want := `{"data":{"can_trust_browser":false,"can_use_recovery_code":false,"method":"passkey","setup_required":true,"two_factor_required":true}}`; resp.StatusCode != http.StatusAccepted || body != want {
 		t.Fatalf("first sign-in = %d %s, want 202 %s", resp.StatusCode, body, want)
 	}
 	pending := sessionCookie(t, resp)
@@ -383,7 +396,7 @@ func TestPasskeyAsTheOnlySecondStep(t *testing.T) {
 		t.Fatalf("passkey sign-in = %d %s with trust cookie %v, want 200 with one", resp.StatusCode, body, trust)
 	}
 	resp, body = passwordSignIn(t, app, email, sessionPassword, nil)
-	if want := `{"data":{"can_trust_browser":true,"method":"passkey","setup_required":false,"two_factor_required":true}}`; resp.StatusCode != http.StatusAccepted || body != want {
+	if want := `{"data":{"can_trust_browser":true,"can_use_recovery_code":true,"method":"passkey","setup_required":false,"two_factor_required":true}}`; resp.StatusCode != http.StatusAccepted || body != want {
 		t.Errorf("password on another browser = %d %s, want 202 %s", resp.StatusCode, body, want)
 	}
 	if resp, body := browserRequest(t, app, http.MethodPost, "/api/v1/admin/security/passkeys/register/begin", `{"password":"`+sessionPassword+`"}`, sessionCookie(t, resp)); resp.StatusCode != http.StatusUnauthorized {

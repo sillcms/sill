@@ -282,18 +282,22 @@ func (o *oidcSignIn) returnURL(target string) (string, bool) {
 }
 
 // OIDCTwoFactorURL returns the sign-in page that asks for the second step after a
-// provider sign-in: a code, or a passkey when that is the method. When returnTo is a page in the admin it rides
-// along as ?redirect=, so the code step returns the editor there; a target on
-// another allowed origin is dropped, because the admin only navigates within
-// itself. It is "" when single sign-on is off.
-func (s *Store) OIDCTwoFactorURL(returnTo, method string) string {
+// provider sign-in: a passkey when that is the method, otherwise a code, and
+// two_factor_app when no recovery code can stand in for it. When returnTo is a page
+// in the admin it rides along as ?redirect=, so the code step returns the editor
+// there; a target on another allowed origin is dropped, because the admin only
+// navigates within itself. It is "" when single sign-on is off.
+func (s *Store) OIDCTwoFactorURL(returnTo string, step LoginResult) string {
 	login := s.OIDCLoginURL()
 	if login == "" {
 		return ""
 	}
 	q := url.Values{"sso": {"two_factor"}}
-	if method == SecondStepPasskey {
+	switch {
+	case step.SecondFactorMethod == SecondStepPasskey:
 		q.Set("sso", "two_factor_passkey")
+	case !step.CanUseRecoveryCode:
+		q.Set("sso", "two_factor_app")
 	}
 	if path, ok := strings.CutPrefix(returnTo, s.oidc.cfg.AdminURL); ok && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && path != "/" {
 		q.Set("redirect", path)

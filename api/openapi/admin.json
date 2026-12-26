@@ -17742,7 +17742,17 @@
                 "properties": {
                   "password": {
                     "type": "string",
-                    "description": "Current account password"
+                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6,
+                    "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"
+                  },
+                  "passkey": {
+                    "$ref": "#/components/schemas/PasskeyCredential",
+                    "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"
                   }
                 }
               }
@@ -17794,7 +17804,7 @@
         "summary": "Start authenticator enrollment and return its URI and recovery codes once",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password"], "properties": {"password": {"type": "string", "description": "Current account password"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password"], "properties": {"password": {"type": "string", "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"}, "passkey": {"$ref": "#/components/schemas/PasskeyCredential", "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"}}}}}},
         "responses": {
           "200": {"description": "Enrollment started", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorEnrollment"}}}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -24127,7 +24137,7 @@
               "password_changed_at": {
                 "type": "string",
                 "format": "date-time",
-                "description": "When the password was last set; absent for a user without a password"
+                "description": "When the password was last set; absent for a user without a password, for a token limited to scopes and while viewing as another user"
               },
               "password_age_days": {
                 "type": [
@@ -26467,12 +26477,13 @@
       },
       "TwoFactorChallenge": {
         "type": "object",
-        "required": ["two_factor_required", "setup_required", "method", "can_trust_browser"],
+        "required": ["two_factor_required", "setup_required", "method", "can_trust_browser", "can_use_recovery_code"],
         "properties": {
           "two_factor_required": {"type": "boolean", "const": true},
           "setup_required": {"type": "boolean", "description": "True when policy requires the role and the user has to set up a second step first"},
-          "method": {"type": "string", "enum": ["totp", "passkey"], "description": "What to verify, or to set up when setup_required is true. For totp send a code to POST /api/v1/admin/session/two-factor. For passkey sign in with POST /api/v1/admin/session/passkey/begin and finish, after registering one with the pending session when setup_required is true. A recovery code works for either."},
-          "can_trust_browser": {"type": "boolean", "description": "True when the next step may send trust_browser"}
+          "method": {"type": "string", "enum": ["totp", "passkey"], "description": "What to verify, or to set up when setup_required is true. For totp send a code to POST /api/v1/admin/session/two-factor. For passkey sign in with POST /api/v1/admin/session/passkey/begin and finish, after registering one with the pending session when setup_required is true."},
+          "can_trust_browser": {"type": "boolean", "description": "True when the next step may send trust_browser"},
+          "can_use_recovery_code": {"type": "boolean", "description": "True when a recovery code works in place of the method. False during set-up, and for an authenticator app that no longer counts and is all the user has."}
         }
       },
       "TwoFactorStatus": {

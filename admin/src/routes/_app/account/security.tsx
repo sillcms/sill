@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { noop, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
@@ -90,11 +90,6 @@ function AccountSecurityPage() {
   );
 }
 
-function passwordProof(proof: TwoFactorProof): string {
-  if (!proof.password) throw new Error('Enter your password.');
-  return proof.password;
-}
-
 function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
   const queryClient = useQueryClient();
   const [proofAction, setProofAction] = useState<'enable' | 'disable' | 'recovery' | null>(null);
@@ -169,7 +164,7 @@ function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
         <ProofDialog
           title="Turn on two-step verification"
           description="Enter your password to create an authenticator setup key."
-          submit={(proof) => startTwoFactorEnrollment(passwordProof(proof))}
+          submit={(proof) => startTwoFactorEnrollment(proof)}
           onSuccess={(result) => {
             setEnrollment(result);
             setProofAction(null);
@@ -425,9 +420,15 @@ function ProofDialog<T>({
       showError(err);
     },
   });
+  // A dialog that closes takes its prompt along, so a passkey that answers late
+  // can't make a change that nobody sees any more.
+  const passkeyPrompt = useRef<AbortController>(null);
+  useEffect(() => () => passkeyPrompt.current?.abort(), []);
   const passkeyProof = useMutation({
     mutationFn: async () => {
-      const credential = await getPasskeyProof();
+      const prompt = new AbortController();
+      passkeyPrompt.current = prompt;
+      const credential = await getPasskeyProof(prompt.signal);
       return submit({ password: trustedPassword, passkey: credential });
     },
     gcTime: 0,
@@ -644,7 +645,7 @@ function PasskeysCard({ passkeys, secondStep }: { passkeys: Passkey[] | null; se
         <ProofDialog
           title={`Remove ${removing.name}?`}
           description="Enter your password to remove this passkey. You can add it again later."
-          submit={(proof) => deletePasskey(removing.id, passwordProof(proof))}
+          submit={(proof) => deletePasskey(removing.id, proof)}
           onSuccess={() => {
             setRemoving(null);
             refresh();

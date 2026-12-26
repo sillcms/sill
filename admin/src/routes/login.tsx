@@ -34,11 +34,11 @@ import {
 import { AuthError, AuthLayout, KeepSignedIn, PasswordInput, TrustBrowser } from '../auth-ui';
 import { browserStorage, pruneExpiredDrafts } from '../editor/draft-store';
 import { returnPathParam } from '../return-path';
-import { ssoMessage, ssoProviderQuery, ssoStartURL } from '../sso';
+import { SECOND_STEP_REASONS, ssoMessage, ssoProviderQuery, ssoStartURL } from '../sso';
 import { Button } from '../ui/Button';
 
 export const Route = createFileRoute('/login')({
-  // Set by the single sign-on callback: two_factor or two_factor_passkey when a
+  // Set by the single sign-on callback: two_factor, two_factor_app or two_factor_passkey when a
   // second step is still needed, otherwise the reason the sign-in failed.
   // redirect is the page the session guard came from.
   validateSearch: z.object({ sso: z.string().max(40).optional().catch(undefined), redirect: returnPathParam }),
@@ -56,12 +56,13 @@ type LoginForm = z.infer<typeof LoginSchema>;
 
 // Single sign-on asks for the second step every time, so it offers no trust.
 function ssoChallenge(sso: string | undefined): TwoFactorChallenge | null {
-  if (sso !== 'two_factor' && sso !== 'two_factor_passkey') return null;
+  if (!sso || !SECOND_STEP_REASONS.has(sso)) return null;
   return {
     two_factor_required: true,
     setup_required: false,
-    method: sso === 'two_factor' ? 'totp' : 'passkey',
+    method: sso === 'two_factor_passkey' ? 'passkey' : 'totp',
     can_trust_browser: false,
+    can_use_recovery_code: sso !== 'two_factor_app',
   };
 }
 
@@ -231,7 +232,7 @@ function LoginPage() {
 // may add an authenticator app, whose first code both enables it and signs in,
 // or a passkey, which then signs in.
 function TwoStep({
-  challenge: { setup_required: setup, method, can_trust_browser: canTrust },
+  challenge: { setup_required: setup, method, can_trust_browser: canTrust, can_use_recovery_code: canRecover },
   account,
   password,
   offerKeepSignedIn,
@@ -326,7 +327,7 @@ function TwoStep({
               : passkey
                 ? 'Use your passkey: your fingerprint, face, PIN or security key.'
                 : !recovery
-                  ? 'Enter the 6-digit code from your authenticator app.'
+                  ? `Enter the 6-digit code from your authenticator app.${canRecover ? '' : ' If you lost it, ask an administrator to reset your two-step verification.'}`
                   : method === 'passkey'
                     ? 'Enter one of your recovery codes. If you have none, ask an administrator to reset your two-step verification.'
                     : 'Enter one of the recovery codes you saved when you set up two-step verification.'}
@@ -416,7 +417,7 @@ function TwoStep({
           </>
         )}
         <div className="auth-actions">
-          {!setup && (
+          {canRecover && (
             <button
               type="button"
               className="auth-link"

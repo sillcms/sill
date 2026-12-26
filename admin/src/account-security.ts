@@ -98,9 +98,11 @@ export function finishPasskeyRegistration(name: string, credential: PasskeyCrede
 
 // The same assertion a passkey sign-in uses, as the second proof of a sensitive
 // change in a session from a trusted browser. It does not sign in again.
-export async function getPasskeyProof(): Promise<PasskeyCredential> {
-  const { data: options } = await api<{ data: PasskeyAssertionOptions }>('/session/passkey/begin', { method: 'POST' });
-  return getPasskey(options);
+export async function getPasskeyProof(signal: AbortSignal): Promise<PasskeyCredential> {
+  const { data: options } = await api<{ data: PasskeyAssertionOptions }>('/session/passkey/begin', { method: 'POST', signal });
+  const credential = await getPasskey(options, signal);
+  signal.throwIfAborted();
+  return credential;
 }
 
 // A passkey signs in on its own. second_step makes the server refuse one that is
@@ -122,10 +124,10 @@ export function renamePasskey(id: string, name: string) {
   }).then((r) => r.data);
 }
 
-export function deletePasskey(id: string, password: string) {
+export function deletePasskey(id: string, proof: TwoFactorProof) {
   return api<void>(`/security/passkeys/${encodeURIComponent(id)}`, {
     method: 'DELETE',
-    body: JSON.stringify({ password }),
+    body: JSON.stringify(proof),
   });
 }
 
@@ -212,10 +214,11 @@ export function passkeysSupported(): boolean {
 
 const userVerifications = ['required', 'preferred', 'discouraged'] as const;
 
-async function getPasskey({ publicKey }: PasskeyAssertionOptions): Promise<PasskeyCredential> {
+async function getPasskey({ publicKey }: PasskeyAssertionOptions, signal?: AbortSignal): Promise<PasskeyCredential> {
   if (!publicKey.challenge) throw new Error('The server sent incomplete passkey options.');
   const userVerification = userVerifications.find((value) => value === publicKey.userVerification);
   const credential = await navigator.credentials.get({
+    ...(signal && { signal }),
     publicKey: {
       challenge: base64urlToArrayBuffer(publicKey.challenge),
       ...(publicKey.timeout !== undefined && { timeout: publicKey.timeout }),

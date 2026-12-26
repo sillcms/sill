@@ -177,6 +177,7 @@ func TestAnAppThatStoppedCountingStillProvesThePerson(t *testing.T) {
 			Method   string `json:"method"`
 			SetUp    bool   `json:"setup_required"`
 			CanTrust bool   `json:"can_trust_browser"`
+			Recovery bool   `json:"can_use_recovery_code"`
 		} `json:"data"`
 	}
 	signIn := func() (*http.Response, challenge) {
@@ -190,10 +191,15 @@ func TestAnAppThatStoppedCountingStillProvesThePerson(t *testing.T) {
 		return resp, out
 	}
 	resp, first := signIn()
-	if resp.StatusCode != http.StatusAccepted || first.Data.Method != "totp" || first.Data.SetUp || first.Data.CanTrust {
-		t.Fatalf("first step in the days = %d %+v, want 202 for the app without trust or set-up", resp.StatusCode, first.Data)
+	if resp.StatusCode != http.StatusAccepted || first.Data.Method != "totp" || first.Data.SetUp || first.Data.CanTrust || first.Data.Recovery {
+		t.Fatalf("first step in the days = %d %+v, want 202 for the app without trust, recovery codes or set-up", resp.StatusCode, first.Data)
 	}
 	pending := sessionCookie(t, resp)
+	resp = cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", pending.Value, true,
+		`{"recovery_code":"`+enrollment.RecoveryCodes[0]+`"}`)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("a recovery code of an app that no longer counts = %d, want 409, as the first step says", resp.StatusCode)
+	}
 	resp = cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", pending.Value, true,
 		`{"code":"`+testTOTPCode(t, secret)+`","trust_browser":true}`)
 	if resp.StatusCode != http.StatusOK {

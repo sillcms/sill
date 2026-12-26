@@ -403,7 +403,13 @@ func TestTwoSignInsKeepTheLimitOfTrustedBrowsers(t *testing.T) {
 		}
 		second <- err
 	}()
-	firstPID, secondPID := first.Conn().PgConn().PID(), <-started
+	firstPID := first.Conn().PgConn().PID()
+	var secondPID uint32
+	select {
+	case secondPID = <-started:
+	case err := <-second:
+		t.Fatal(err)
+	}
 	waited := false
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		var blocks bool

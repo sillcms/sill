@@ -485,3 +485,58 @@ func TestAllowedMethodsThatAreRefused(t *testing.T) {
 		t.Errorf("after a save without them = %v, trust %v, %v; want both unchanged", policy.AllowedMethods, policy.AllowTrustedBrowsers, err)
 	}
 }
+
+// An app that counts opens a full session, however long ago the role began to need
+// a second step. On a server without passkeys it counts whatever the rules say.
+func TestASessionOfAnAppThatCountsHasNoDeadline(t *testing.T) {
+	withoutPasskeys := func(s trustSite) *Store {
+		store := NewStore(s.pool)
+		configureTestTwoFactor(s.T, store)
+		return store
+	}
+	for _, tt := range []struct {
+		name    string
+		store   func(trustSite) *Store
+		methods []string
+		days    int
+	}{
+		{"days over", func(s trustSite) *Store { return s.store }, bothMethods, 0},
+		{"days running", func(s trustSite) *Store { return s.store }, bothMethods, 14},
+		{"passkeys only on a server without them", withoutPasskeys, passkeyOnly, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newTrustSite(t)
+			u, secret := s.person(RoleEditor)
+			s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: &tt.days, AllowedMethods: tt.methods})
+			passTwoStepTime(t, s.pool, day)
+			store := tt.store(s)
+			res := signInForTest(t, store, u, kept)
+			if res.SecondFactor != SecondFactorVerification || res.SecondFactorMethod != SecondStepApp {
+				t.Fatalf("sign-in needs %q with %q, want the app", res.SecondFactor, res.SecondFactorMethod)
+			}
+			res, err := store.CompleteTwoFactorLogin(t.Context(), res.SessionToken, currentCode(t, secret), false, LoginMetadata{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantAbout(t, "the kept session", res.ExpiresAt, KeepSignedInLifetime)
+			s.exec(`UPDATE admin_sessions SET last_seen_at = now() - interval '2 days'`)
+			if _, _, err := store.ResolveSession(t.Context(), res.SessionToken); err != nil {
+				t.Errorf("the kept session after two idle days = %v, want it open", err)
+			}
+		})
+	}
+}
+
+func TestTheCodeStepStoresNoKeptSessionWhileTheSiteForbidsIt(t *testing.T) {
+	s := newTrustSite(t)
+	u, secret := s.person(RoleEditor)
+	s.exec(`UPDATE session_policy SET allow_keep_signed_in = false`)
+	res := signInForTest(t, s.store, u, LoginMetadata{})
+	keep := true
+	if _, err := s.store.CompleteTwoFactorLogin(t.Context(), res.SessionToken, currentCode(t, secret), false, LoginMetadata{KeepSignedInChoice: &keep}); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.count(`SELECT count(*) FROM admin_sessions WHERE keep_signed_in`); n != 0 {
+		t.Errorf("%d sessions stored the choice, want none", n)
+	}
+}

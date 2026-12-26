@@ -105,6 +105,7 @@ const challengeFor = (fields: Partial<TwoFactorChallenge>): TwoFactorChallenge =
   setup_required: false,
   method: 'totp',
   can_trust_browser: true,
+  can_use_recovery_code: true,
   ...fields,
 });
 
@@ -154,7 +155,7 @@ const refused = (detail: string) => () => Response.json({ detail }, { status: 40
 
 test('a code that no longer counts can lead to the passkey set-up', async () => {
   const sent = fakeSignIn(challengeFor({}), [
-    () => Response.json({ data: { two_factor_required: true, setup_required: true, method: 'passkey', can_trust_browser: false } }, { status: 202 }),
+    () => Response.json({ data: { two_factor_required: true, setup_required: true, method: 'passkey', can_trust_browser: false, can_use_recovery_code: false } }, { status: 202 }),
   ]);
   await openLogin();
   await enterPassword();
@@ -180,6 +181,17 @@ test('trusting the browser is off until chosen and goes with the code or the rec
     ['/session/two-factor', { recovery_code: 'abcdefghijkl', trust_browser: true }],
   ]);
 });
+
+for (const [name, path] of [['a password', '/login'], ['single sign-on', '/login?sso=two_factor_app']] as const) {
+  test(`after ${name}, an app that no longer counts has no recovery code to offer`, async () => {
+    fakeSignIn(challengeFor({ can_trust_browser: false, can_use_recovery_code: false }), []);
+    await openLogin(path);
+    if (path === '/login') await enterPassword();
+    expect(document.querySelector('#code')).not.toBeNull();
+    expect(text()).toContain('If you lost it, ask an administrator to reset your two-step verification.');
+    expect(text()).not.toContain('Use a recovery code');
+  });
+}
 
 test('the second step does not offer trust when the server does not', async () => {
   fakeSignIn(challengeFor({ can_trust_browser: false }), []);
@@ -289,7 +301,7 @@ test('a passkey after the sign-in ended goes back to the password', async () => 
 test('someone who has to set up a passkey adds one and signs in with it', async () => {
   const device = fakePasskeys();
   try {
-    const sent = fakeSignIn(challengeFor({ method: 'passkey', setup_required: true, can_trust_browser: false }), [
+    const sent = fakeSignIn(challengeFor({ method: 'passkey', setup_required: true, can_trust_browser: false, can_use_recovery_code: false }), [
       creationOptions,
       () => Response.json({ data: { id: 'c1' } }, { status: 201 }),
       assertionOptions,

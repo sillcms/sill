@@ -84,7 +84,7 @@ export const verifyMutation = mutationOptions({
 });
 
 export const enrollMutation = mutationOptions({
-  mutationFn: (password: string) => startTwoFactorEnrollment(password),
+  mutationFn: (password: string) => startTwoFactorEnrollment({ password }),
   gcTime: 0,
   meta: { errorToast: false },
 });

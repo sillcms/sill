@@ -115,6 +115,9 @@ type LoginResult struct {
 	SecondFactorMethod string
 	// CanTrustBrowser is true when a verification may ask for TrustBrowser.
 	CanTrustBrowser bool
+	// CanUseRecoveryCode is true when a verification may use a recovery code. An
+	// app that no longer counts still takes its own code, but not one of these.
+	CanUseRecoveryCode bool
 	// TrustedBrowserToken is set when the sign-in made this browser a trusted one,
 	// until TrustedBrowserExpires. Only the cookie holds it.
 	TrustedBrowserToken   string
@@ -310,6 +313,7 @@ type secondStep struct {
 	// method is what to verify or set up, SecondStepApp or SecondStepPasskey.
 	needs, method string
 	canTrust      bool
+	canRecover    bool
 	// by, when set, is the end of the time to set up a second step. The session
 	// must not outlive it: the site's own limits can be longer.
 	by *time.Time
@@ -317,7 +321,7 @@ type secondStep struct {
 
 func (step secondStep) result(token string, u User, expiresAt time.Time) LoginResult {
 	return LoginResult{SessionToken: token, User: u, ExpiresAt: expiresAt,
-		SecondFactor: step.needs, SecondFactorMethod: step.method, CanTrustBrowser: step.canTrust}
+		SecondFactor: step.needs, SecondFactorMethod: step.method, CanTrustBrowser: step.canTrust, CanUseRecoveryCode: step.canRecover}
 }
 
 // secondFactorState returns what a sign-in for the user whose first step was
@@ -361,7 +365,7 @@ func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, userID uuid.UU
 	case first == "passkey" && passkey:
 		return secondStep{state: "verified"}, nil
 	case has && (appOn || due):
-		return secondStep{state: "pending_verification", needs: SecondFactorVerification, method: verify, canTrust: canTrust}, nil
+		return secondStep{state: "pending_verification", needs: SecondFactorVerification, method: verify, canTrust: canTrust, canRecover: true}, nil
 	case appOn && !app && !has && by != nil:
 		return secondStep{state: "pending_verification", needs: SecondFactorVerification, method: SecondStepApp}, nil
 	case due:
@@ -392,12 +396,14 @@ const (
 // stopped counting went with a passkey; a transitional app code is the only totp
 // one while the app does not count, so it counts again when the app does. Nothing
 // records which method a browser was trusted with, so a method that stops counting
-// takes every earlier session of one.
-const usedSecondStep = `(CASE WHEN s.method = 'passkey' THEN tp.passkey_off_since IS NULL
-		WHEN s.method = 'totp' THEN tp.app_off_since IS NULL
-		WHEN s.method = 'recovery_code' THEN COALESCE(s.created_at >= tp.app_off_since, true)
-		WHEN s.method = 'trusted_browser' THEN COALESCE(s.created_at >= GREATEST(tp.app_off_since, tp.passkey_off_since), true)
+// takes every earlier session of one. rp is as in hasSecondStep.
+func usedSecondStep(rp string) string {
+	return `(CASE WHEN s.method = 'passkey' THEN tp.passkey_off_since IS NULL
+		WHEN s.method = 'totp' THEN ` + appCounts(rp) + `
+		WHEN s.method = 'recovery_code' THEN COALESCE(s.created_at >= ` + appOffSince(rp) + `, true)
+		WHEN s.method = 'trusted_browser' THEN COALESCE(s.created_at >= GREATEST(` + appOffSince(rp) + `, tp.passkey_off_since), true)
 		ELSE false END)`
+}
 
 // keptSession matches a session s that gets the KeepSignedIn limits under
 // session_policy p. It falls back to the site policy as soon as p stops allowing
@@ -407,7 +413,7 @@ const usedSecondStep = `(CASE WHEN s.method = 'passkey' THEN tp.passkey_off_sinc
 func keptSession(rp string) string {
 	return `(s.keep_signed_in AND p.allow_keep_signed_in AND NOT EXISTS (
 		SELECT 1 FROM ` + oneTwoFactorPolicy + ` CROSS JOIN users u
-		WHERE tp.id AND u.id = s.user_id AND NOT ` + usedSecondStep + ` AND ` + twoFactorDeadline(rp) + ` <= now()))`
+		WHERE tp.id AND u.id = s.user_id AND NOT ` + usedSecondStep(rp) + ` AND ` + twoFactorDeadline(rp) + ` <= now()))`
 }
 
 // sessionIdle and sessionAbsolute are the limits of session s under
@@ -434,12 +440,12 @@ func expiredSessionWhere(rp string) string {
 // secondStepEnd is when a session s that used no second step ends under the rule
 // in force: expires_at holds the deadline of its sign-in, and fewer days bring it
 // forward. It is null for a session from before the role was required, and for
-// one that a passkey signed in while passkeys counted. rp is as in hasSecondStep.
+// one that a passkey or an app signed in while it counted. rp is as in hasSecondStep.
 func secondStepEnd(rp string) string {
 	return `(SELECT ` + twoFactorDeadline(rp) + ` FROM ` + oneTwoFactorPolicy + ` CROSS JOIN users u
 			WHERE tp.id AND u.id = s.user_id AND s.second_factor_state = 'verified'
 				AND (s.method IN ('password', 'oidc') OR s.method = 'passkey' AND s.created_at >= tp.passkey_off_since
-					OR s.method = 'totp' AND tp.app_off_since IS NOT NULL)
+					OR s.method = 'totp' AND s.created_at >= ` + appOffSince(rp) + `)
 				AND s.created_at >= (tp.required_since ->> u.role)::timestamptz)`
 }
 

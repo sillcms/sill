@@ -34,27 +34,9 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		if sess != nil && c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
-		type enrollmentInput struct {
-			Password string `json:"password"`
-		}
-		in, err := bindBody[enrollmentInput](c)
-		if err != nil {
+		if err := requirePasswordProof(c, d, u.ID, sess); err != nil {
 			return err
 		}
-		if in.Password == "" {
-			return auth.ValidationError{Msg: "password is required", Field: "password"}
-		}
-		if err := allowReauthentication(c, d, u.ID); err != nil {
-			return err
-		}
-		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, loginMetadata(c, d))
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
-		}
-		d.Reauth.Reset(u.ID.String())
 		enrollment, err := d.Auth.StartTwoFactorEnrollment(c.Context(), u.ID)
 		if err != nil {
 			return err
@@ -179,6 +161,24 @@ func requireTwoFactorProof(c fiber.Ctx, d Deps, userID uuid.UUID, sess *auth.Ses
 	return verifyTrustedProof(c, d, userID, in)
 }
 
+// requirePasswordProof asks for the password before a change to the methods a
+// person signs in with. A session from a trusted browser proves both steps.
+func requirePasswordProof(c fiber.Ctx, d Deps, userID uuid.UUID, sess *auth.Session) error {
+	in, err := bindBody[twoFactorProofInput](c)
+	if err != nil {
+		return err
+	}
+	if sess.Method == "trusted_browser" {
+		return verifyTrustedProof(c, d, userID, in)
+	}
+	if in.Password == "" || in.Code != "" || hasPasskeyProof(in.Passkey) {
+		return auth.ValidationError{Msg: "password is required", Field: "password"}
+	}
+	return verifyCurrentPassword(c, d, userID, in.Password)
+}
+
+// verifyTrustedProof checks the password and then a code or a passkey. Someone who
+// has neither any more proves themselves with the password alone, as at sign-in.
 func verifyTrustedProof(c fiber.Ctx, d Deps, userID uuid.UUID, in twoFactorProofInput) error {
 	passkey := hasPasskeyProof(in.Passkey)
 	if in.Password == "" {
@@ -193,14 +193,17 @@ func verifyTrustedProof(c fiber.Ctx, d Deps, userID uuid.UUID, in twoFactorProof
 	if err := checkCurrentPassword(c, d, userID, in.Password); err != nil {
 		return err
 	}
-	if in.Code == "" && !passkey {
-		return fiber.NewError(fiber.StatusUnauthorized, trustedSecondProofDetail)
-	}
 	var err error
-	if in.Code != "" {
+	switch {
+	case in.Code != "":
 		err = checkCodeProof(c, d, userID, in.Code)
-	} else {
+	case passkey:
 		err = checkPasskeyProof(c, d, userID, in.Passkey)
+	default:
+		var can bool
+		if can, err = d.Auth.CanProveSecondStep(c.Context(), userID); err == nil && can {
+			err = fiber.NewError(fiber.StatusUnauthorized, trustedSecondProofDetail)
+		}
 	}
 	if err != nil {
 		return err

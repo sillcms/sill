@@ -65,8 +65,11 @@ const SSO_MESSAGES: Record<string, string> = {
   failed: 'Sign-in with the provider failed. Try again.',
 };
 
+// What the callback says when the sign-in only waits for its second step.
+export const SECOND_STEP_REASONS: ReadonlySet<string> = new Set(['two_factor', 'two_factor_app', 'two_factor_passkey']);
+
 export function ssoMessage(reason: string | undefined): string {
-  if (!reason || reason === 'two_factor' || reason === 'two_factor_passkey') return '';
+  if (!reason || SECOND_STEP_REASONS.has(reason)) return '';
   // hasOwn keeps ?sso=__proto__ or constructor from reading Object.prototype.
   return (Object.hasOwn(SSO_MESSAGES, reason) ? SSO_MESSAGES[reason] : undefined) ?? SSO_MESSAGES.failed ?? '';
 }
