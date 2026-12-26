@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"gocms/api/internal/logging"
@@ -23,17 +24,27 @@ type OIDC struct {
 	CallbackURL string
 	// ReturnOrigins are origins besides ADMIN_URL's that a sign-in may return to.
 	ReturnOrigins []string
+	// SelectAccount asks a person connecting an account to choose it at the provider.
+	SelectAccount bool
 }
 
 const googleIssuer = "https://accounts.google.com"
 
 func loadOIDC(adminURL string) (OIDC, error) {
 	o := OIDC{
-		IssuerURL:    strings.TrimSpace(os.Getenv("OIDC_ISSUER_URL")),
-		ClientID:     strings.TrimSpace(os.Getenv("OIDC_CLIENT_ID")),
-		ClientSecret: logging.Secret(os.Getenv("OIDC_CLIENT_SECRET")),
-		ProviderName: strings.TrimSpace(os.Getenv("OIDC_PROVIDER_NAME")),
-		CallbackURL:  strings.TrimSpace(os.Getenv("OIDC_CALLBACK_URL")),
+		IssuerURL:     strings.TrimSpace(os.Getenv("OIDC_ISSUER_URL")),
+		ClientID:      strings.TrimSpace(os.Getenv("OIDC_CLIENT_ID")),
+		ClientSecret:  logging.Secret(os.Getenv("OIDC_CLIENT_SECRET")),
+		ProviderName:  strings.TrimSpace(os.Getenv("OIDC_PROVIDER_NAME")),
+		CallbackURL:   strings.TrimSpace(os.Getenv("OIDC_CALLBACK_URL")),
+		SelectAccount: true,
+	}
+	if v := os.Getenv("OIDC_SELECT_ACCOUNT"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return o, errors.New("OIDC_SELECT_ACCOUNT must be a boolean")
+		}
+		o.SelectAccount = enabled
 	}
 	if o.IssuerURL == "" {
 		return OIDC{}, nil

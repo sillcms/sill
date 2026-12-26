@@ -96,6 +96,10 @@ type OIDCConfig struct {
 	AdminURL string
 	// ReturnOrigins are further origins an absolute return URL may use.
 	ReturnOrigins []string
+	// OmitSelectAccount leaves prompt=select_account out of connect requests, for
+	// a provider that refuses the value. The negative form keeps the zero value
+	// the default.
+	OmitSelectAccount bool
 	// HTTPClient makes the discovery, key and token requests. Nil uses a
 	// client with a 10 second timeout. Its CheckRedirect still decides on
 	// redirects, except those checkOIDCRedirect refuses.
@@ -364,6 +368,13 @@ func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, kee
 	if err != nil {
 		return OIDCStart{}, err
 	}
+	selectAccount := false
+	if connectUserID != nil && !o.cfg.OmitSelectAccount {
+		selectAccount, err = selectAccountAllowed(p)
+		if err != nil {
+			return OIDCStart{}, fmt.Errorf("oidc discovery: %w", err)
+		}
+	}
 	state, err := randomHex()
 	if err != nil {
 		return OIDCStart{}, err
@@ -398,8 +409,24 @@ func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, kee
 	if err != nil {
 		return OIDCStart{}, fmt.Errorf("save oidc state: %w", err)
 	}
-	authURL := o.oauth(p).AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce))
+	options := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)}
+	if selectAccount {
+		options = append(options, oauth2.SetAuthURLParam("prompt", "select_account"))
+	}
+	authURL := o.oauth(p).AuthCodeURL(state, options...)
 	return OIDCStart{URL: authURL, Binding: binding}, nil
+}
+
+// selectAccountAllowed treats absent prompt_values_supported as no refusal;
+// only a list without select_account leaves the parameter out.
+func selectAccountAllowed(p *oidc.Provider) (bool, error) {
+	var doc struct {
+		PromptValuesSupported *[]string `json:"prompt_values_supported"`
+	}
+	if err := p.Claims(&doc); err != nil {
+		return false, err
+	}
+	return doc.PromptValuesSupported == nil || slices.Contains(*doc.PromptValuesSupported, "select_account"), nil
 }
 
 // OIDCResult is a finished provider sign-in. ReturnTo is the absolute URL

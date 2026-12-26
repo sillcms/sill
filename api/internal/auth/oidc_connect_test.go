@@ -39,6 +39,100 @@ func finishOIDCConnect(t *testing.T, p *oidctest.Provider, store *Store, state s
 	return store.FinishOIDCConnect(t.Context(), state, start.Binding, "code-connect", sessionID)
 }
 
+func TestOIDCConnectAsksForTheProviderAccount(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{})
+	u, sessionID := oidcConnectUser(t, pool, store, "owner@example.test")
+	_, connectStart := startOIDCConnect(t, store, u.ID, sessionID)
+	connectURL, err := url.Parse(connectStart.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := connectURL.Query().Get("prompt"); got != "select_account" {
+		t.Errorf("connect prompt = %q, want select_account", got)
+	}
+
+	_, signInStart := startOIDC(t, store, "/")
+	signInURL, err := url.Parse(signInStart.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := signInURL.Query().Get("prompt"); got != "" {
+		t.Errorf("sign-in prompt = %q, want none", got)
+	}
+	admin, err := store.CreateUser(t.Context(), "sso-admin@example.test", "SSO Admin", RoleAdministrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inviteStart, err := store.StartOIDCInviteSignIn(t.Context(), copiedInvite(t, store, admin.ID, "invited@example.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inviteURL, err := url.Parse(inviteStart.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inviteURL.Query().Get("prompt"); got != "" {
+		t.Errorf("invite prompt = %q, want none", got)
+	}
+}
+
+func TestOIDCConnectLeavesSelectAccountOutWhenTheProviderListsOtherValues(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{})
+	u, sessionID := oidcConnectUser(t, pool, store, "owner@example.test")
+	prompt := func(store *Store) string {
+		t.Helper()
+		_, start := startOIDCConnect(t, store, u.ID, sessionID)
+		authURL, err := url.Parse(start.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return authURL.Query().Get("prompt")
+	}
+	if got := prompt(store); got != "select_account" {
+		t.Fatalf("connect without prompt_values_supported has prompt = %q, want select_account", got)
+	}
+
+	p.SetPromptValuesSupported("login", "consent")
+	listed := NewStore(pool)
+	if err := listed.ConfigureOIDC(store.oidc.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := prompt(listed); got != "" {
+		t.Errorf("connect prompt = %q, want none", got)
+	}
+}
+
+func TestOIDCConnectLeavesSelectAccountOutWithTheSettingOff(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{})
+	u, sessionID := oidcConnectUser(t, pool, store, "owner@example.test")
+	_, start := startOIDCConnect(t, store, u.ID, sessionID)
+	authURL, err := url.Parse(start.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := authURL.Query().Get("prompt"); got != "select_account" {
+		t.Fatalf("connect with the setting on has prompt = %q, want select_account", got)
+	}
+
+	cfg := store.oidc.cfg
+	cfg.OmitSelectAccount = true
+	off := NewStore(pool)
+	if err := off.ConfigureOIDC(cfg); err != nil {
+		t.Fatal(err)
+	}
+	_, start = startOIDCConnect(t, off, u.ID, sessionID)
+	authURL, err = url.Parse(start.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := authURL.Query().Get("prompt"); got != "" {
+		t.Errorf("connect prompt = %q, want none", got)
+	}
+}
+
 func TestOIDCConnectLinksAndListsOnlySafeFields(t *testing.T) {
 	p := oidctest.New(t)
 	store, pool := oidcTestStore(t, p, OIDCPolicy{})
@@ -302,7 +396,7 @@ func TestDisconnectEndsTheSessionsSingleSignOnMayHaveStarted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("code: %v", err)
 	}
-	ends := map[string]bool{"": true, "password": false, "totp": true, "recovery_code": true, "passkey": true, "oidc": true, "trusted_browser": false}
+	ends := map[string]bool{"": true, "password": false, "totp": true, "recovery_code": true, "passkey": true, "oidc": true, "trusted_browser": true}
 	sessions := map[string]uuid.UUID{}
 	for method := range ends {
 		sessions[method] = openTestSession(t, pool, u.ID, "verified")
@@ -311,6 +405,14 @@ func TestDisconnectEndsTheSessionsSingleSignOnMayHaveStarted(t *testing.T) {
 		}
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET method = 'totp' WHERE id = $1`, keep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET second_step_at = now() WHERE id = $1`, sessions["password"]); err != nil {
+		t.Fatal(err)
+	}
+	trustHash := HashToken(testToken(uuid.New()))
+	if _, err := pool.Exec(t.Context(), `INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at)
+		VALUES ($1, $2, $3, now() + interval '30 days')`, uuid.New(), u.ID, trustHash[:]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -334,6 +436,20 @@ func TestDisconnectEndsTheSessionsSingleSignOnMayHaveStarted(t *testing.T) {
 	}
 	if !open(keep) {
 		t.Error("the present session ended")
+	}
+	var proofEnded bool
+	if err := pool.QueryRow(t.Context(), `SELECT second_step_at IS NULL FROM admin_sessions WHERE id = $1`, sessions["password"]).Scan(&proofEnded); err != nil {
+		t.Fatal(err)
+	}
+	if !proofEnded {
+		t.Error("the password session kept its second-step proof")
+	}
+	var trustedBrowsers int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM trusted_browsers WHERE user_id = $1`, u.ID).Scan(&trustedBrowsers); err != nil {
+		t.Fatal(err)
+	}
+	if trustedBrowsers != 0 {
+		t.Errorf("trusted browsers left = %d, want 0", trustedBrowsers)
 	}
 }
 
@@ -453,6 +569,58 @@ func TestLinkedAccountOwnsTheEmail(t *testing.T) {
 	}
 	if got := owner(); got != "" {
 		t.Errorf("connecting by hand made the account of %q own the email", got)
+	}
+}
+
+func TestDisconnectEndsTrustOnlyWhenItSucceeds(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{})
+	u, sessionID := oidcConnectUser(t, pool, store, "owner@example.test")
+	state, start := startOIDCConnect(t, store, u.ID, sessionID)
+	connected, err := finishOIDCConnect(t, p, store, state, start, sessionID, nil)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	trustedSession := openTestSession(t, pool, u.ID, "verified")
+	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET method = 'trusted_browser' WHERE id = $1`, trustedSession); err != nil {
+		t.Fatal(err)
+	}
+	trustHash := HashToken(testToken(uuid.New()))
+	if _, err := pool.Exec(t.Context(), `INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at)
+		VALUES ($1, $2, $3, now() + interval '30 days')`, uuid.New(), u.ID, trustHash[:]); err != nil {
+		t.Fatal(err)
+	}
+	left := func() (sessions, browsers int) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM admin_sessions WHERE id = $1),
+			(SELECT count(*) FROM trusted_browsers WHERE user_id = $2)`, trustedSession, u.ID).Scan(&sessions, &browsers); err != nil {
+			t.Fatal(err)
+		}
+		return sessions, browsers
+	}
+
+	if _, err := store.DisconnectConnectedAccount(t.Context(), u.ID, uuid.New(), sessionID); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("unknown id err = %v, want not found", err)
+	}
+	if sessions, browsers := left(); sessions != 1 || browsers != 1 {
+		t.Fatalf("unknown id left sessions = %d, trusted browsers = %d; want one of each", sessions, browsers)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET password_hash = NULL WHERE id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DisconnectConnectedAccount(t.Context(), u.ID, connected.IdentityID, sessionID); !errors.Is(err, ErrLastSignInWay) {
+		t.Fatalf("last way in err = %v, want ErrLastSignInWay", err)
+	}
+	if sessions, browsers := left(); sessions != 1 || browsers != 1 {
+		t.Fatalf("last-way refusal left sessions = %d, trusted browsers = %d; want one of each", sessions, browsers)
+	}
+
+	setTestPassword(t, pool, u.ID)
+	if _, err := store.DisconnectConnectedAccount(t.Context(), u.ID, connected.IdentityID, sessionID); err != nil {
+		t.Fatalf("disconnect: %v", err)
+	}
+	if sessions, browsers := left(); sessions != 0 || browsers != 0 {
+		t.Errorf("disconnect left trusted-browser sessions = %d, trusted browsers = %d; want none", sessions, browsers)
 	}
 }
 
