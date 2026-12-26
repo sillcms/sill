@@ -197,7 +197,7 @@ export function ThemeForm({ settings, themes }: { settings: SiteSettings; themes
         </Card>
         <ThemePreview
           theme={theme}
-          input={theme && valid ? { key: theme.key, options: values.key === SERVER_CHOICE ? {} : (values.options[theme.key] ?? {}) } : null}
+          input={theme && valid ? { key: theme.key, options: values.key === SERVER_CHOICE ? {} : { ...values.options[theme.key] } } : null}
           isStatic={base.effective_render_mode === 'static'}
           onRefusals={setRefusals}
         />

@@ -772,9 +772,10 @@ func checkApprovalOff(ctx context.Context, tx pgx.Tx, in Input) error {
 }
 
 // lockedRenderMode creates the settings row if it is missing and locks it, so
-// the mode it returns is the one this save replaces even when saves race.
+// the mode it returns is the one this save replaces even when saves race. A
+// new row has the zero time, which checkUnchanged takes for never saved.
 func (s *Store) lockedRenderMode(ctx context.Context, tx pgx.Tx) (string, error) {
-	if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING`); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, updated_at) VALUES (true, '0001-01-01T00:00:00Z') ON CONFLICT (id) DO NOTHING`); err != nil {
 		return "", err
 	}
 	var stored *string
@@ -814,7 +815,8 @@ func (s *Store) RenderMode(ctx context.Context) (string, error) {
 
 // checkUnchanged locks the settings row so two saves made against the same
 // read cannot both pass, then compares its updated_at with the one the caller
-// read. A nil read skips the check.
+// read. A nil read skips the check; the zero time stands for settings that were
+// never saved.
 func checkUnchanged(ctx context.Context, tx pgx.Tx, read *time.Time) error {
 	if read == nil {
 		return nil

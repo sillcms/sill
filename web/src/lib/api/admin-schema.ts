@@ -7337,7 +7337,7 @@ export interface components {
             agent_settings?: components["schemas"]["AgentSettings"];
             /**
              * Format: date-time
-             * @description updated_at from the settings this save was made against; the save fails with 409 if they changed since. Missing or null skips the check
+             * @description updated_at from the settings this save was made against; the save fails with 409 if they changed since. 0001-01-01T00:00:00Z stands for settings that were never saved. Missing or null skips the check
              */
             updated_at?: string | null;
             /**

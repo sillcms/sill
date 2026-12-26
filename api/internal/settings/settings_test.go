@@ -544,6 +544,21 @@ func TestSiteBehaviorSettingsRoundTripAndPurge(t *testing.T) {
 	}
 }
 
+func TestPutAfterReadingUnsavedSettings(t *testing.T) {
+	store := NewStore(testdb.Open(t), &testdb.Notifier{})
+	ctx := t.Context()
+	var never time.Time
+	if _, err := store.Put(ctx, uuid.Nil, Input{MaintenanceMode: true, UpdatedAt: &never}); err != nil {
+		t.Fatalf("first save = %v, want it to pass", err)
+	}
+	if _, err := store.Put(ctx, uuid.Nil, Input{RobotsTxt: "User-agent: *\n", UpdatedAt: &never}); !errors.Is(err, ErrStale) {
+		t.Fatalf("second save from the same read = %v, want ErrStale", err)
+	}
+	if got, err := store.Get(ctx); err != nil || !got.MaintenanceMode {
+		t.Errorf("maintenance mode = %v, %v; want the first save kept", got.MaintenanceMode, err)
+	}
+}
+
 func TestPutRefusesStaleRead(t *testing.T) {
 	pool := testdb.Open(t)
 	notify := &testdb.Notifier{}

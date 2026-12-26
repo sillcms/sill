@@ -285,6 +285,28 @@ test('a late answer about one theme says nothing about the theme chosen since', 
   }
 });
 
+test('a late refusal of a colour says nothing about the colour typed since', async () => {
+  const message = 'This colour is hard to read.';
+  let refuse = () => {};
+  const { host, unmount } = await mount(settings({ key: 'business', options: {} }), (call) =>
+    call.path === '/themes/preview' && call.body.options?.accent === '#ffdd00'
+      ? new Promise((resolve) => {
+          refuse = () => resolve(Response.json({ detail: message, errors: [{ field: 'theme.options.business.accent', message }] }, { status: 422 }));
+        })
+      : undefined,
+  );
+  try {
+    await type(colorField(host), '#ffdd00');
+    await wait(previewDelay);
+    await type(colorField(host), '#0057b8');
+    await act(async () => refuse());
+    await wait(10);
+    expect(host.textContent).not.toContain(message);
+  } finally {
+    await unmount();
+  }
+});
+
 test('a late failure of a preview says nothing once another theme is chosen', async () => {
   const failed = 'The preview could not be drawn';
   let fail = () => {};

@@ -228,6 +228,10 @@ export function settingsServerFields(codes: readonly string[]): Path<SettingsFor
   ];
 }
 
+// Go's zero time: the settings had never been saved when they were read, so a
+// save must find them that way.
+const NEVER_SAVED = '0001-01-01T00:00:00Z';
+
 export function settingsInput(values: SettingsFormValues, updatedAt: string | undefined): SiteSettingsInput {
   const languages: NonNullable<SiteSettingsInput['languages']> = {};
   for (const [code, language] of Object.entries(values.languages)) {
@@ -239,7 +243,7 @@ export function settingsInput(values: SettingsFormValues, updatedAt: string | un
     };
   }
   return {
-    updated_at: updatedAt ?? null,
+    updated_at: updatedAt ?? NEVER_SAVED,
     default_share_image_id: values.default_share_image_id || null,
     google_site_verification: values.google_site_verification,
     bing_site_verification: values.bing_site_verification,

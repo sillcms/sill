@@ -356,3 +356,24 @@ func TestThemesAndEntriesHaveTheirOwnDraftCaps(t *testing.T) {
 		t.Errorf("%d drafts, %d tokens, %d bytes; want %d of 10 bytes", len(s.drafts), len(s.tokens), s.bytes, want)
 	}
 }
+
+func TestThemeDraftNeverTakesTheRoomOfAnEntry(t *testing.T) {
+	s, _ := newTestStore()
+	sess, user := uuid.New(), uuid.New()
+	var entries []string
+	for range MaxUserBytes / MaxDraftBytes {
+		token, _, err := s.Put(sess, user, uuid.New(), in("a post"), MaxDraftBytes, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, token)
+	}
+	if _, _, err := s.PutTheme(sess, user, settings.PublicTheme{Key: "starter"}, 10); !errors.Is(err, ErrFull) {
+		t.Errorf("theme with no room left = %v, want ErrFull", err)
+	}
+	for i, token := range entries {
+		if _, err := s.Open(token); err != nil {
+			t.Errorf("entry draft %d = %v, want it kept", i, err)
+		}
+	}
+}

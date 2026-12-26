@@ -168,7 +168,7 @@ func (s *Store) put(next Draft) (string, time.Time, error) {
 // one more draft of the given size when adding. The draft cap counts entries
 // and themes apart and evicts the session's oldest of the same kind, so trying
 // out themes never closes an entry's preview; the byte limits evict the user's
-// oldest. It reports
+// oldest, and for a theme only an older theme. It reports
 // whether there is room.
 func (s *Store) makeRoom(sessionID, userID uuid.UUID, theme bool, keep string, adding bool, size int) bool {
 	extra := 0
@@ -184,7 +184,7 @@ func (s *Store) makeRoom(sessionID, userID uuid.UUID, theme bool, keep string, a
 			}
 			userBytes += d.size
 			evictable := d.token != keep
-			if evictable && (oldestOfUser == nil || d.updated.Before(oldestOfUser.updated)) {
+			if evictable && (!theme || d.Theme != nil) && (oldestOfUser == nil || d.updated.Before(oldestOfUser.updated)) {
 				oldestOfUser = d
 			}
 			if d.SessionID != sessionID || (d.Theme != nil) != theme {
