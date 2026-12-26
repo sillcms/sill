@@ -3,7 +3,9 @@ package logarchive
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -1099,6 +1101,141 @@ func TestReadingBackADamagedFileIsAnError(t *testing.T) {
 	}
 }
 
+func archiveLogs(t *testing.T) (lines func() []map[string]any) {
+	t.Helper()
+	var out bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return func() []map[string]any {
+		var all []map[string]any
+		for dec := json.NewDecoder(&out); dec.More(); {
+			var line map[string]any
+			if err := dec.Decode(&line); err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, line)
+		}
+		return all
+	}
+}
+
+func cleanupWarnings(lines []map[string]any) []map[string]any {
+	var warnings []map[string]any
+	for _, line := range lines {
+		if line["event"] == "log_archive.file_cleanup_cut_short" {
+			warnings = append(warnings, line)
+		}
+	}
+	return warnings
+}
+
+func TestCutShortFileCleanupLogsOneWarning(t *testing.T) {
+	ctx := context.Background()
+	store, _, now := testStore(t, 30)
+	dir := filepath.Join(store.dir, "audit_log", "date=2025-01-01")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 40 {
+		writeFileAt(t, filepath.Join(dir, "part-"+strconv.Itoa(i)+".parquet"), now.AddDate(-1, 0, 0))
+	}
+	store.beforeFile = func() { time.Sleep(10 * time.Millisecond) }
+	lines := archiveLogs(t)
+	runCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	defer cancel()
+	if err := store.Run(runCtx); err != nil {
+		t.Fatalf("archive run: %v", err)
+	}
+	warnings := cleanupWarnings(lines())
+	if len(warnings) != 1 {
+		t.Fatalf("cleanup warnings = %d, want 1", len(warnings))
+	}
+	line := warnings[0]
+	if line["msg"] != "log archive file cleanup stopped early" {
+		t.Errorf("warning message = %q", line["msg"])
+	}
+	allowed := map[string]bool{
+		"time": true, "level": true, "msg": true, "event": true,
+		"directories": true, "files": true, "removed": true,
+	}
+	for key, value := range line {
+		if !allowed[key] {
+			t.Errorf("warning has non-count attribute %s", key)
+		}
+		if key == "directories" || key == "files" || key == "removed" {
+			if _, ok := value.(float64); !ok {
+				t.Errorf("warning attribute %s = %T, want a count", key, value)
+			}
+		}
+	}
+}
+
+func TestFinishedFileCleanupLogsNoWarning(t *testing.T) {
+	ctx := context.Background()
+	store, _, now := testStore(t, 30)
+	dir := filepath.Join(store.dir, "audit_log", "date=2025-01-01")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		writeFileAt(t, filepath.Join(dir, "part-"+strconv.Itoa(i)+".parquet"), now.AddDate(-1, 0, 0))
+	}
+	lines := archiveLogs(t)
+	runCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := store.Run(runCtx); err != nil {
+		t.Fatalf("archive run: %v", err)
+	}
+	if warnings := cleanupWarnings(lines()); len(warnings) != 0 {
+		t.Fatalf("cleanup warnings = %d, want none for a finished cleanup", len(warnings))
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("expired files left = %d, want the cleanup finished", len(files))
+	}
+}
+
+func TestRootReplacedBeforeExpiryKeepsTheReplacementFiles(t *testing.T) {
+	ctx := context.Background()
+	store, _, now := testStore(t, 30)
+	dayDir := filepath.Join(store.dir, "audit_log", "date=2025-01-01")
+	if err := os.MkdirAll(dayDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFileAt(t, filepath.Join(dayDir, ".part-0-interrupted.parquet.tmp"), now)
+	if err := os.WriteFile(filepath.Join(dayDir, "zz-placeholder"), []byte("scan order"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replaced := filepath.Join(dayDir, "part-0.parquet")
+	calls := 0
+	store.beforeFile = func() {
+		calls++
+		if calls != 2 {
+			return
+		}
+		if err := os.Rename(store.dir, store.dir+"-old"); err != nil {
+			t.Errorf("replace the archive directory: %v", err)
+			return
+		}
+		if err := os.MkdirAll(dayDir, 0o700); err != nil {
+			t.Errorf("create the replacement directory: %v", err)
+			return
+		}
+		writeFileAt(t, replaced, now.AddDate(-1, 0, 0))
+	}
+	err := store.Run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "log archive directory") {
+		t.Errorf("archive run err = %v, want the replaced directory reported", err)
+	}
+	if _, statErr := os.Stat(replaced); statErr != nil {
+		t.Fatalf("replacement archive file: %v, want it kept", statErr)
+	}
+}
+
 func TestSlowFileCleanupLeavesTimeToArchive(t *testing.T) {
 	ctx := context.Background()
 	store, pool, now := testStore(t, 30)
@@ -1149,7 +1286,7 @@ func TestCutOffCleanupReachesEveryDirectory(t *testing.T) {
 	// One run reaches about 10 of the 41 directories.
 	for range 80 {
 		ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
-		err := store.deleteExpiredFiles(ctx, now)
+		_, err := store.deleteExpiredFiles(ctx, now)
 		cancel()
 		if err != nil {
 			t.Fatal(err)
