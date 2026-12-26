@@ -211,10 +211,14 @@ export async function login(email: string, password: string, keepSignedIn: boole
   return loginResult(data);
 }
 
-export function completeTwoFactorLogin(code: string, recovery: boolean, trustBrowser: boolean) {
+export function completeTwoFactorLogin(code: string, recovery: boolean, trustBrowser: boolean, keepSignedIn?: boolean) {
   return api<{ data: User }>('/session/two-factor', {
     method: 'POST',
-    body: JSON.stringify({ ...(recovery ? { recovery_code: code } : { code }), trust_browser: trustBrowser }),
+    body: JSON.stringify({
+      ...(recovery ? { recovery_code: code } : { code }),
+      trust_browser: trustBrowser,
+      ...(keepSignedIn === undefined ? {} : { keep_signed_in: keepSignedIn }),
+    }),
   }).then((r) => r.data);
 }
 

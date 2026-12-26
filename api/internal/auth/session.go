@@ -75,9 +75,12 @@ type LoginMetadata struct {
 	ClientKey string
 	UserAgent string
 	// KeepSignedIn asks for the KeepSignedIn limits, and is ignored while the
-	// session policy does not allow them. Only starting a session reads it; a
-	// two-step sign-in keeps what its first step asked for.
+	// session policy does not allow them. Starting a session reads it; a two-step
+	// sign-in keeps what its first step asked for unless KeepSignedInChoice is set.
 	KeepSignedIn bool
+	// KeepSignedInChoice, when set, replaces the first step's choice when the
+	// second step completes the sign-in.
+	KeepSignedInChoice *bool
 	// TrustedBrowser is the token of TrustedBrowserCookieName. Only a password
 	// sign-in reads it, once the password was right.
 	TrustedBrowser string

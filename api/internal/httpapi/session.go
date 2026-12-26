@@ -77,9 +77,10 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 				return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 			}
 			type verificationInput struct {
-				Code         string `json:"code"`
-				RecoveryCode string `json:"recovery_code"`
-				TrustBrowser bool   `json:"trust_browser"`
+				Code               string `json:"code"`
+				RecoveryCode       string `json:"recovery_code"`
+				TrustBrowser       bool   `json:"trust_browser"`
+				KeepSignedInChoice *bool  `json:"keep_signed_in"`
 			}
 			in, err := bindBody[verificationInput](c)
 			if err != nil {
@@ -122,6 +123,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			}
 			meta := loginMetadata(c, d)
 			meta.TrustBrowser = in.TrustBrowser
+			meta.KeepSignedInChoice = in.KeepSignedInChoice
 			result, err := d.Auth.CompleteTwoFactorLogin(c.Context(), cookie, code, recovery, meta)
 			if errors.Is(err, auth.ErrInvalidTwoFactorCode) {
 				return fiber.NewError(fiber.StatusUnauthorized, "invalid two-step verification code")

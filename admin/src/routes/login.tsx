@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
   beginPasskeyRegistration,
@@ -109,10 +109,9 @@ function LoginPage() {
         password={getValues('password')}
         // A passkey starts a new session, which does not know what single
         // sign-on was asked.
-        keepSignedInBox={
-          sso ? <KeepSignedIn checked={keepSignedIn} onCheckedChange={(checked) => setValue('keepSignedIn', checked)} /> : null
-        }
-        signInWithPasskey={(trustBrowser) => signInWithPasskey(keepSignedIn, trustBrowser)}
+        offerKeepSignedIn={Boolean(sso)}
+        initialKeepSignedIn={keepSignedIn}
+        signInWithPasskey={signInWithPasskey}
         onResult={onResult}
         onBack={() => {
           signIn.reset();
@@ -235,7 +234,8 @@ function TwoStep({
   challenge: { setup_required: setup, method, can_trust_browser: canTrust },
   account,
   password,
-  keepSignedInBox,
+  offerKeepSignedIn,
+  initialKeepSignedIn,
   signInWithPasskey,
   onResult,
   onBack,
@@ -244,12 +244,14 @@ function TwoStep({
   challenge: TwoFactorChallenge;
   account: string;
   password: string;
-  keepSignedInBox: ReactNode;
-  signInWithPasskey: (trustBrowser: boolean) => Promise<LoginResult>;
+  offerKeepSignedIn: boolean;
+  initialKeepSignedIn: boolean;
+  signInWithPasskey: (keepSignedIn: boolean, trustBrowser: boolean) => Promise<LoginResult>;
   onResult: (result: LoginResult) => void;
   onBack: () => void;
   onExpired: () => void;
 }) {
+  const offerKeep = offerKeepSignedIn && method === 'passkey';
   const enrollment = useMutation(enrollMutation);
   // The setup key and recovery codes live in component state only, so they go
   // when the screen does; the mutation is reset as soon as they are copied.
@@ -258,18 +260,27 @@ function TwoStep({
     register,
     handleSubmit,
     reset: resetForm,
+    control,
     setValue,
     watch,
     formState: { errors },
   } = useForm<CodeForm>({
     resolver: zodResolver(CodeSchema),
-    defaultValues: { code: '', recovery: false, trustBrowser: false },
+    defaultValues: { code: '', recovery: false, trustBrowser: false, keepSignedInChoice: offerKeep ? initialKeepSignedIn : null },
   });
   const recovery = watch('recovery');
   const trustBrowser = watch('trustBrowser');
+  const keepSignedInChoice = watch('keepSignedInChoice');
   const passkey = method === 'passkey' && !recovery;
   const trustBox = canTrust && (
     <TrustBrowser checked={trustBrowser} onCheckedChange={(checked) => setValue('trustBrowser', checked)} />
+  );
+  const keepBox = offerKeep && (
+    <Controller
+      control={control}
+      name="keepSignedInChoice"
+      render={({ field }) => <KeepSignedIn checked={field.value === true} onCheckedChange={field.onChange} />}
+    />
   );
   const verify = useMutation(verifyMutation);
   const onError = (err: Error) => {
@@ -326,12 +337,12 @@ function TwoStep({
             setup={setup}
             account={account}
             password={password}
-            signIn={() => signInWithPasskey(trustBrowser)}
+            signIn={() => signInWithPasskey(keepSignedInChoice ?? initialKeepSignedIn, trustBrowser)}
             onResult={onResult}
             onError={onError}
           >
             {trustBox}
-            {keepSignedInBox}
+            {keepBox}
           </PasskeyStep>
         )}
         {!passkey && setup && !enrolled && (
@@ -398,6 +409,7 @@ function TwoStep({
               {fieldError && <AuthError id="code-field-error">{fieldError}</AuthError>}
             </div>
             {trustBox}
+            {keepBox}
             <Button type="submit" variant="primary" size="lg" className="auth-submit" busy={verify.isPending}>
               {verify.isPending ? 'Checking…' : 'Verify'}
             </Button>
@@ -409,7 +421,7 @@ function TwoStep({
               type="button"
               className="auth-link"
               onClick={() => {
-                resetForm({ code: '', recovery: !recovery, trustBrowser });
+                resetForm({ code: '', recovery: !recovery, trustBrowser, keepSignedInChoice });
                 verify.reset();
               }}
             >

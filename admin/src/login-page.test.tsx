@@ -270,6 +270,22 @@ test('a passkey is the second step for someone whose method it is', async () => 
   }
 });
 
+test('the Keep me signed in choice on the passkey screen goes with a recovery code', async () => {
+  const device = fakePasskeys();
+  try {
+    const sent = fakeSignIn(challengeFor({}), [refused('invalid two-step verification code')]);
+    await openLogin('/login?sso=two_factor_passkey');
+    await settle();
+    await act(async () => box('Keep me signed in')?.querySelector('input')?.click());
+    await press('Use a recovery code');
+    expect(box('Keep me signed in')).toBeDefined();
+    await enterCode('abcdefghijkl');
+    expect(sent.at(-1)).toEqual(['/session/two-factor', { recovery_code: 'abcdefghijkl', trust_browser: false, keep_signed_in: true }]);
+  } finally {
+    device.restore();
+  }
+});
+
 test('single sign-on asks for the passkey, offers no trust and lets the person stay signed in', async () => {
   const device = fakePasskeys();
   try {

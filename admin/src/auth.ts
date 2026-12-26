@@ -51,7 +51,7 @@ export function finishSignIn(
 
 // Lengths copy the two-step request body in api/openapi/admin.json.
 export const CodeSchema = z
-  .object({ code: z.string().trim(), recovery: z.boolean(), trustBrowser: z.boolean() })
+  .object({ code: z.string().trim(), recovery: z.boolean(), trustBrowser: z.boolean(), keepSignedInChoice: z.boolean().nullable().optional() })
   .superRefine(({ code, recovery }, ctx) => {
     if (recovery && code.length !== 12) {
       ctx.addIssue({ code: 'custom', path: ['code'], message: 'Enter a 12-character recovery code.' });
@@ -78,7 +78,7 @@ export function setupKey(uri: string): string {
 // finished mutation's variables and data for five minutes after unmount. The
 // password travels as a variable, not in a closure the options would keep.
 export const verifyMutation = mutationOptions({
-  mutationFn: (values: CodeForm) => completeTwoFactorLogin(values.code, values.recovery, values.trustBrowser),
+  mutationFn: (values: CodeForm) => completeTwoFactorLogin(values.code, values.recovery, values.trustBrowser, values.keepSignedInChoice ?? undefined),
   gcTime: 0,
   meta: { errorToast: false },
 });

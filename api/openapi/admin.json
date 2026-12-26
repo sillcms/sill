@@ -15544,7 +15544,8 @@
                 "properties": {
                   "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Six-digit authenticator code; exactly one of code or recovery_code is required"},
                   "recovery_code": {"type": "string", "minLength": 12, "maxLength": 12, "description": "Single-use recovery code; exactly one of code or recovery_code is required"},
-                  "trust_browser": {"type": "boolean", "description": "Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false."}
+                  "trust_browser": {"type": "boolean", "description": "Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false."},
+                  "keep_signed_in": {"type": "boolean", "description": "Replace the first step's Keep me signed in choice for the finished session. Ignored while the session policy does not allow kept sessions. Omit it to keep the first step's choice."}
                 }
               }
             }

@@ -17113,6 +17113,8 @@ export interface operations {
                     recovery_code?: string;
                     /** @description Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false. */
                     trust_browser?: boolean;
+                    /** @description Replace the first step's Keep me signed in choice for the finished session. Ignored while the session policy does not allow kept sessions. Omit it to keep the first step's choice. */
+                    keep_signed_in?: boolean;
                 };
             };
         };
