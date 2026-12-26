@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -57,13 +58,45 @@ func NewStore(pool *pgxpool.Pool, dir string, keepDays int, retention Retention)
 	if err != nil {
 		return nil, err
 	}
-	if err := privateDir(abs); err != nil {
+	real, err := createRoot(abs, syncDirectory)
+	if err != nil {
 		return nil, err
 	}
 	return &Store{
-		pool: pool, dir: abs, keepDays: keepDays, retention: retention,
+		pool: pool, dir: real, keepDays: keepDays, retention: retention,
 		now: func() time.Time { return time.Now().UTC() }, syncDir: syncDirectory,
 	}, nil
+}
+
+// createRoot creates the archive directory and returns its path with symlinks
+// resolved. It syncs every directory it added an entry to, so a power failure
+// cannot take the archive away after the first rows are deleted.
+func createRoot(path string, syncDir func(string) error) (string, error) {
+	created := 0
+	for p := path; ; p = filepath.Dir(p) {
+		if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) || p == filepath.Dir(p) {
+			break
+		}
+		created++
+	}
+	if err := privateDir(path); err != nil {
+		return "", err
+	}
+	root, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	for p, level := root, 0; ; p, level = filepath.Dir(p), level+1 {
+		// Directories above those are synced for an earlier start that stopped
+		// before its sync. They can be unreadable to this user, so an error there
+		// does not stop the server.
+		if err := syncDir(p); err != nil && level <= created {
+			return "", fmt.Errorf("sync log archive directory: %w", err)
+		}
+		if p == filepath.Dir(p) {
+			return root, nil
+		}
+	}
 }
 
 func privateDir(path string) error {
@@ -335,6 +368,14 @@ func archiveOneDay[T any](ctx context.Context, s *Store, db txBeginner, spec tab
 		matched := false
 		for _, part := range parts {
 			same, err := parquetFilesEqual[T](tmpName, part, spec.compareRows)
+			var damaged damagedPartError
+			if errors.As(err, &damaged) {
+				// The rows go to the next part, so one bad file cannot keep them in
+				// PostgreSQL past their retention.
+				slog.WarnContext(ctx, "log archive part cannot be read", "event", "log_archive.part_damaged",
+					"table", spec.name, "date", dateName, "part", filepath.Base(part), "err", err)
+				continue
+			}
 			if err != nil {
 				return fmt.Errorf("compare existing %s archive file: %w", spec.name, err)
 			}
@@ -464,6 +505,22 @@ func parquetRowCount[T any](path string) (count int64, err error) {
 	}
 }
 
+// damagedPartError reports an existing archive part that is not readable Parquet.
+type damagedPartError struct{ err error }
+
+func (e damagedPartError) Error() string { return "damaged archive part: " + e.err.Error() }
+func (e damagedPartError) Unwrap() error { return e.err }
+
+func openParquet(file *os.File) (*parquet.File, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return parquet.OpenFile(file, info.Size())
+}
+
+// parquetFilesEqual compares a new archive file with an existing part. It
+// returns a damagedPartError when the part cannot be read.
 func parquetFilesEqual[T any](aPath, bPath string, equal func(a, b T) bool) (bool, error) {
 	a, err := os.Open(aPath)
 	if err != nil {
@@ -475,17 +532,31 @@ func parquetFilesEqual[T any](aPath, bPath string, equal func(a, b T) bool) (boo
 		return false, err
 	}
 	defer func() { _ = b.Close() }()
-	ra := parquet.NewGenericReader[T](a)
-	rb := parquet.NewGenericReader[T](b)
-	defer func() { _ = ra.Close() }()
-	defer func() { _ = rb.Close() }()
-	if ra.NumRows() != rb.NumRows() {
+	fa, err := openParquet(a)
+	if err != nil {
+		return false, err
+	}
+	fb, err := openParquet(b)
+	if err != nil {
+		return false, damagedPartError{err}
+	}
+	if fa.NumRows() != fb.NumRows() {
 		return false, nil
 	}
+	ra := parquet.NewGenericReader[T](fa)
+	rb := parquet.NewGenericReader[T](fb)
+	defer func() { _ = ra.Close() }()
+	defer func() { _ = rb.Close() }()
 	abuf, bbuf := make([]T, batchSize), make([]T, batchSize)
 	for {
 		an, aerr := ra.Read(abuf)
 		bn, berr := rb.Read(bbuf)
+		if aerr != nil && !errors.Is(aerr, io.EOF) {
+			return false, aerr
+		}
+		if berr != nil && !errors.Is(berr, io.EOF) {
+			return false, damagedPartError{berr}
+		}
 		if an != bn {
 			return false, nil
 		}
@@ -500,12 +571,6 @@ func parquetFilesEqual[T any](aPath, bPath string, equal func(a, b T) bool) (boo
 		}
 		if aEOF {
 			return true, nil
-		}
-		if aerr != nil {
-			return false, aerr
-		}
-		if berr != nil {
-			return false, berr
 		}
 		if an == 0 {
 			return false, errors.New("parquet reader made no progress")
@@ -564,12 +629,14 @@ func (s *Store) removeTempFiles() error {
 }
 
 // deleteExpiredFiles removes only the archive files this store writes. Other
-// files in the directory are left alone.
+// files in the directory are left alone. A file's age counts from when it was
+// written: rows are already past their table's retention at that point, so the
+// date in the path would delete a file in the run that wrote it.
 func (s *Store) deleteExpiredFiles(now time.Time) error {
 	if s.keepDays == 0 {
 		return nil
 	}
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	oldest := now.AddDate(0, 0, -s.keepDays)
 	var errs []error
 	for _, table := range []string{"audit_log", "login_history", "redirect_hit_days", "not_found_events"} {
 		root := filepath.Join(s.dir, table)
@@ -589,21 +656,27 @@ func (s *Store) deleteExpiredFiles(now time.Time) error {
 			if !ok {
 				continue
 			}
-			day, err := time.Parse("2006-01-02", dateText)
-			if err != nil {
-				continue
-			}
-			if today.Before(day.AddDate(0, 0, s.keepDays)) {
+			if _, err := time.Parse("2006-01-02", dateText); err != nil {
 				continue
 			}
 			dayDir := filepath.Join(root, entry.Name())
 			files, err := os.ReadDir(dayDir)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("read expired %s archive: %w", table, err))
+				errs = append(errs, fmt.Errorf("read %s archive: %w", table, err))
 				continue
 			}
 			for _, file := range files {
 				if file.IsDir() || !partFileName.MatchString(file.Name()) {
+					continue
+				}
+				info, err := file.Info()
+				if err != nil {
+					if !errors.Is(err, fs.ErrNotExist) {
+						errs = append(errs, fmt.Errorf("read %s archive: %w", table, err))
+					}
+					continue
+				}
+				if info.ModTime().After(oldest) {
 					continue
 				}
 				if err := os.Remove(filepath.Join(dayDir, file.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {

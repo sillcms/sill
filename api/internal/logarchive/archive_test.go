@@ -1,6 +1,7 @@
 package logarchive
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -388,9 +389,7 @@ func TestExpiredArchiveFilesAreDeletedWithoutTouchingOtherFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	expired := filepath.Join(expiredDir, "part-0.parquet")
-	if err := os.WriteFile(expired, []byte("old"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFileAt(t, expired, now.AddDate(0, 0, -30))
 	other := filepath.Join(store.dir, "audit_log", "keep.txt")
 	if err := os.WriteFile(other, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
@@ -570,9 +569,7 @@ func TestFailingTablesDoNotStopOtherTablesOrFileCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	expired := filepath.Join(expiredDir, "part-0.parquet")
-	if err := os.WriteFile(expired, []byte("old"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFileAt(t, expired, now.AddDate(0, 0, -30))
 
 	err := store.Run(ctx)
 	if err == nil || !strings.Contains(err.Error(), "audit_log") || !strings.Contains(err.Error(), "login_history") {
@@ -626,15 +623,11 @@ func TestExpiredArchivePartsAreDeletedWithoutTouchingOtherFiles(t *testing.T) {
 	parts := []string{}
 	for _, name := range []string{"part-0.parquet", "part-1.parquet", "part-2.parquet"} {
 		path := filepath.Join(expiredDir, name)
-		if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeFileAt(t, path, now.AddDate(0, 0, -30))
 		parts = append(parts, path)
 	}
 	other := filepath.Join(expiredDir, "notes.parquet")
-	if err := os.WriteFile(other, []byte("keep"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFileAt(t, other, now.AddDate(0, 0, -30))
 	if err := store.Run(ctx); err != nil {
 		t.Fatalf("archive run: %v", err)
 	}
@@ -645,6 +638,148 @@ func TestExpiredArchivePartsAreDeletedWithoutTouchingOtherFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatalf("other file was removed: %v", err)
+	}
+}
+
+func writeFileAt(t *testing.T, path string, written time.Time) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, written, written); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestArchiveDaysCountFromWhenTheFileWasWritten(t *testing.T) {
+	ctx := context.Background()
+	store, pool, now := testStore(t, 30)
+	day := now.AddDate(0, 0, -365).Truncate(24 * time.Hour)
+	insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", day.Add(13*time.Hour))
+	if err := store.Run(ctx); err != nil {
+		t.Fatalf("archive run: %v", err)
+	}
+	part := archivePath(store, "audit_log", day)
+	for _, tc := range []struct {
+		age  int
+		kept bool
+	}{{0, true}, {29, true}, {30, false}} {
+		written := now.AddDate(0, 0, -tc.age)
+		if err := os.Chtimes(part, written, written); err != nil {
+			t.Fatalf("archive of a year-old day after %d days: %v", tc.age, err)
+		}
+		if err := store.Run(ctx); err != nil {
+			t.Fatalf("archive run: %v", err)
+		}
+		if _, err := os.Stat(part); (err == nil) != tc.kept {
+			t.Fatalf("archive written %d days ago stat err = %v, want kept %v", tc.age, err, tc.kept)
+		}
+	}
+}
+
+func TestDamagedPartsDoNotStopTheRun(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func([]byte) []byte
+	}{
+		{"empty", func([]byte) []byte { return nil }},
+		{"cut off", func(b []byte) []byte { return b[:len(b)/2] }},
+		{"overwritten pages", func(b []byte) []byte {
+			for i := 4; i < len(b)/3; i++ {
+				b[i] = 0xff
+			}
+			return b
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, pool, now := testStore(t, 0)
+			day := oldDay(now)
+			insertOldRows(t, ctx, pool, day)
+			store.afterRename = func() error { return errors.New("stopped") }
+			if err := store.Run(ctx); err == nil {
+				t.Fatal("first run succeeded, want the injected stop")
+			}
+			store.afterRename = nil
+			part := archivePath(store, "audit_log", day)
+			content, err := os.ReadFile(part)
+			if err != nil {
+				t.Fatal(err)
+			}
+			damaged := tc.damage(content)
+			if err := os.WriteFile(part, damaged, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Run(ctx); err != nil {
+				t.Fatalf("run with a damaged part: %v", err)
+			}
+			for _, table := range []string{"audit_log", "login_history", "redirect_hit_days", "not_found_events"} {
+				if got := countRows(t, ctx, pool, table); got != 0 {
+					t.Errorf("%s rows = %d, want 0", table, got)
+				}
+			}
+			if rows := readRows[auditRow](t, filepath.Join(filepath.Dir(part), "part-1.parquet")); len(rows) != 1 {
+				t.Fatalf("next part = %+v, want the row", rows)
+			}
+			if after, err := os.ReadFile(part); err != nil || !bytes.Equal(after, damaged) {
+				t.Fatalf("damaged part was changed (err %v)", err)
+			}
+		})
+	}
+}
+
+func TestCreateRootSyncsEveryParentItAddedTo(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(base, "a", "b")
+	for _, run := range []string{"new", "existing"} {
+		synced := map[string]bool{}
+		root, err := createRoot(want, func(path string) error {
+			synced[path] = true
+			return syncDirectory(path)
+		})
+		if err != nil || root != want {
+			t.Fatalf("%s: createRoot = %q, %v", run, root, err)
+		}
+		for _, path := range []string{want, filepath.Dir(want), base} {
+			if !synced[path] {
+				t.Errorf("%s: %s was not synced", run, path)
+			}
+		}
+	}
+	_, err = createRoot(filepath.Join(base, "c"), func(path string) error {
+		if path == base {
+			return errors.New("disk error")
+		}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("createRoot ignored a failed sync of the parent it added to")
+	}
+}
+
+func TestSymlinkedArchiveDirIsCleaned(t *testing.T) {
+	ctx := context.Background()
+	target, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(testdb.Open(t), link, 0, Retention{
+		AuditLog: 24 * time.Hour, LoginHistory: 24 * time.Hour,
+		RedirectHits: 24 * time.Hour, NotFoundEvents: 24 * time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leftover := filepath.Join(target, ".part-0-abc.parquet.tmp")
+	writeFileAt(t, leftover, time.Now())
+	if err := store.Run(ctx); err != nil {
+		t.Fatalf("archive run: %v", err)
+	}
+	if _, err := os.Stat(leftover); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temporary file stat err = %v, want it removed", err)
 	}
 }
 
@@ -790,8 +925,13 @@ func TestRenamedArchiveSyncsItsDirectoriesBeforeDelete(t *testing.T) {
 		synced = append(synced, path)
 		return syncDirectory(path)
 	}
+	checked := false
 	store.afterRename = func() error {
-		store.afterRename = nil
+		checked = true
+		// Fails when the run has already deleted the row and holds its lock.
+		if _, err := pool.Exec(ctx, `SELECT 1 FROM audit_log FOR SHARE NOWAIT`); err != nil {
+			t.Errorf("rows were deleted before the directories were synced: %v", err)
+		}
 		seenTable, seenDate := false, false
 		for _, path := range synced {
 			seenTable = seenTable || path == tableDir
@@ -804,6 +944,9 @@ func TestRenamedArchiveSyncsItsDirectoriesBeforeDelete(t *testing.T) {
 	}
 	if err := store.Run(ctx); err != nil {
 		t.Fatalf("archive run: %v", err)
+	}
+	if !checked {
+		t.Fatal("the sync order was never checked")
 	}
 	if got := countRows(t, ctx, pool, "audit_log"); got != 0 {
 		t.Fatalf("audit rows = %d, want 0", got)

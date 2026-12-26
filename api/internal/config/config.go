@@ -675,7 +675,7 @@ func Load() (Config, error) {
 		}
 	}
 	if c.LogArchiveDir != "" {
-		archiveDir, err := filepath.Abs(c.LogArchiveDir)
+		archiveDir, err := resolvedPath(c.LogArchiveDir)
 		if err != nil {
 			return c, errors.New("LOG_ARCHIVE_DIR: " + err.Error())
 		}
@@ -683,8 +683,14 @@ func Load() (Config, error) {
 			if dir == "" {
 				continue
 			}
-			if abs, err := filepath.Abs(dir); err == nil && within(archiveDir, abs) {
-				return c, errors.New("LOG_ARCHIVE_DIR must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
+			public, err := resolvedPath(dir)
+			if err != nil {
+				return c, fmt.Errorf("compare LOG_ARCHIVE_DIR with %s: %w", dir, err)
+			}
+			// A parent is refused too: the archive directory becomes private, which
+			// would close the served directory to a separate web server.
+			if within(archiveDir, public) || within(public, archiveDir) {
+				return c, errors.New("LOG_ARCHIVE_DIR must not overlap MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
 			}
 		}
 	}
@@ -788,6 +794,28 @@ func realDir(p string) (string, error) {
 		return "", err
 	}
 	return filepath.EvalSymlinks(abs)
+}
+
+// resolvedPath returns p as an absolute path with every symlink resolved. The
+// part of p that does not exist yet is kept as written. A link to a missing
+// target is an error, because where it will lead is not known.
+func resolvedPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	missing := ""
+	for {
+		real, err := filepath.EvalSymlinks(abs)
+		if err == nil {
+			return filepath.Join(real, missing), nil
+		}
+		if _, statErr := os.Lstat(abs); !errors.Is(statErr, os.ErrNotExist) {
+			return "", err
+		}
+		missing = filepath.Join(filepath.Base(abs), missing)
+		abs = filepath.Dir(abs)
+	}
 }
 
 // within reports whether dir is root or below it.

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -205,7 +207,7 @@ func TestLoadReadsLogArchiveSettings(t *testing.T) {
 
 func TestLoadRefusesLogArchiveDirInsideAServedDirectory(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	for _, dir := range []string{"./data/media", "./data/media/logs", "./data/site/logs", "../web/logs"} {
+	for _, dir := range []string{"./data/media", "./data/media/logs", "./data/site/logs", "../web/logs", "./data"} {
 		t.Setenv("LOG_ARCHIVE_DIR", dir)
 		if _, err := Load(); err == nil {
 			t.Fatalf("Load accepted LOG_ARCHIVE_DIR=%s", dir)
@@ -214,6 +216,38 @@ func TestLoadRefusesLogArchiveDirInsideAServedDirectory(t *testing.T) {
 	t.Setenv("LOG_ARCHIVE_DIR", "./data/media-log-archives")
 	if _, err := Load(); err != nil {
 		t.Fatalf("Load refused a sibling of MEDIA_DIR: %v", err)
+	}
+}
+
+func TestLoadResolvesSymlinksOfTheLogArchiveDir(t *testing.T) {
+	root := t.TempDir()
+	at := func(p string) string { return filepath.Join(root, p) }
+	if err := os.MkdirAll(at("media"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"to-media": "media", "dangling": "missing"} {
+		if err := os.Symlink(at(target), at(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, tc := range []struct {
+		name, media, archive string
+		refused              bool
+	}{
+		{name: "archive is a link into media", media: "media", archive: "to-media", refused: true},
+		{name: "archive is below a link into media", media: "media", archive: "to-media/logs", refused: true},
+		{name: "media is a link", media: "to-media", archive: "media/logs", refused: true},
+		{name: "link to a missing target", media: "media", archive: "dangling/logs", refused: true},
+		{name: "separate and not created yet", media: "media", archive: "private/logs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MEDIA_DIR", at(tc.media))
+			t.Setenv("LOG_ARCHIVE_DIR", at(tc.archive))
+			if _, err := Load(); (err != nil) != tc.refused {
+				t.Fatalf("Load err = %v, want refused %v", err, tc.refused)
+			}
+		})
 	}
 }
 
