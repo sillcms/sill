@@ -4219,8 +4219,8 @@ export interface paths {
         get: operations["listConnectedAccounts"];
         put?: never;
         /**
-         * Start connecting the configured provider account
-         * @description Starts a browser redirect flow after fresh proof. Open the returned provider address in the same browser; the existing OpenID Connect callback completes the connection and never signs anyone in.
+         * Start connecting a configured provider account
+         * @description Starts a browser redirect flow after fresh proof. Open the returned provider address in the same browser; the provider callback completes the connection and never signs anyone in.
          */
         post: operations["startConnectedAccount"];
         delete?: never;
@@ -4298,6 +4298,26 @@ export interface paths {
          * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure. Reasons: expired, failed, cancelled, rate_limited, locked, email_unverified, domain_not_allowed, not_invited, not_linked, two_factor_setup_required, account_unavailable, invite_email_mismatch, invite_unavailable. cancelled means the provider answered access_denied; any other provider error is failed. Past the per-IP limit every callback except access_denied is rate_limited instead.
          */
         get: operations["finishOIDCSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/oidc/callback/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A further provider's redirect back: verifies the sign-in and starts a session
+         * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure, as the main provider's callback does. The key must name a configured further provider; a state started for another provider is refused before any request goes to a provider.
+         */
+        get: operations["finishOIDCSignInWithProvider"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4831,7 +4851,7 @@ export interface paths {
         post?: never;
         /**
          * Delete one of the signed-in user's passkeys after confirming the current password
-         * @description Also ends the trust in the user's browsers and their other sessions that a passkey signed in, and those with no recorded method. The delete is refused with 409 when it would leave no password, accepted passkey or account of the configured single sign-on provider to sign in with.
+         * @description Also ends the trust in the user's browsers and their other sessions that a passkey signed in, and those with no recorded method. The delete is refused with 409 when it would leave no password, accepted passkey or account of any configured single sign-on provider to sign in with.
          */
         delete: operations["deletePasskey"];
         options?: never;
@@ -7950,8 +7970,10 @@ export interface components {
         ConnectedAccount: {
             /** Format: uuid */
             id: string;
-            /** @description Provider display name for the configured provider, or its issuer for one no longer configured. */
+            /** @description Provider display name for a provider configured now, or its issuer for one no longer configured. */
             provider: string;
+            /** @description Key of the configured provider this account belongs to; absent for an issuer no longer configured. */
+            provider_key?: string;
             /**
              * Format: email
              * @description Verified email the provider gave when the account was connected or last used.
@@ -7959,7 +7981,7 @@ export interface components {
             email: string;
             /** Format: date-time */
             connected_at: string;
-            /** @description Whether the account is of the provider configured now. */
+            /** @description Whether the account is of a provider configured now. */
             current: boolean;
         };
         Passkey: {
@@ -8081,8 +8103,24 @@ export interface components {
         };
         OIDCProvider: {
             enabled: boolean;
-            /** @description Provider name for the sign-in button; empty when single sign-on is off. */
+            /** @description Main provider name for the sign-in button; empty when single sign-on is off. */
             name: string;
+            /** @description Every configured provider, main first. Issuer addresses are never exposed to anonymous callers. */
+            providers: components["schemas"]["OIDCProviderSummary"][];
+        };
+        OIDCProviderSummary: {
+            /** @description Provider key: main for the provider OIDC_ISSUER_URL configures, otherwise a key from OIDC_PROVIDERS. */
+            key: string;
+            /** @description Provider name for the sign-in button. */
+            name: string;
+        };
+        OIDCProviderUsage: {
+            /** @description Provider key. */
+            key: string;
+            /** @description Provider name from the server configuration. */
+            name: string;
+            /** @description Number of users with an account of this provider. */
+            users: number;
         };
         OIDCPolicyInput: {
             /** @description Email domains that may sign in; empty allows any. */
@@ -8095,10 +8133,12 @@ export interface components {
             link_verified_email: boolean;
         };
         OIDCSettings: {
-            /** @description Provider name from the server configuration; empty when single sign-on is off. */
+            /** @description Main provider name from the server configuration; empty when single sign-on is off. */
             provider: string;
-            /** @description Number of users with an account of the configured provider. */
+            /** @description Number of users with an account of the main provider. */
             users: number;
+            /** @description Every configured provider with its user count, main first. */
+            providers: components["schemas"]["OIDCProviderUsage"][];
             /** @description Email domains that may sign in; empty allows any. */
             allowed_domains: string[];
             /** @description Role of accounts created at their first sign-in: any but administrator. */
@@ -17580,6 +17620,8 @@ export interface operations {
                     code?: string;
                     /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
                     passkey?: components["schemas"]["PasskeyCredential"];
+                    /** @description Key of the provider to connect. Defaults to main; an unknown key is 404. */
+                    provider?: string;
                 };
             };
         };
@@ -17676,6 +17718,8 @@ export interface operations {
     startOIDCSignIn: {
         parameters: {
             query?: {
+                /** @description Key of the provider to sign in with. Defaults to main. An unknown key is 404. */
+                provider?: string;
                 /** @description Where to go after signing in: a path starting with / (not //, no backslash), resolved against ADMIN_URL, or an absolute http(s) URL on ADMIN_URL's origin or OIDC_RETURN_ORIGINS. Defaults to /. */
                 redirect?: string;
                 /** @description true keeps the person signed in, as on POST /api/v1/admin/session. Any other value, a sign-in that accepts an invite, and a navigation whose Sec-Fetch-Site is not same-origin start an ordinary session. */
@@ -17710,6 +17754,33 @@ export interface operations {
             };
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the next page of the sign-in */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    finishOIDCSignInWithProvider: {
+        parameters: {
+            query?: {
+                state?: string;
+                code?: string;
+                error?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Key of the further provider. */
+                key: string;
+            };
             cookie?: never;
         };
         requestBody?: never;

@@ -8,7 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { type ConnectedAccount, connectedAccountsQuery, passkeysQuery, type TwoFactorStatus, twoFactorStatusQuery } from './account-security';
 import { type Profile, sessionQuery } from './api';
 import { Route as AccountSecurityRoute } from './routes/_app/account/security';
-import { ssoProviderQuery } from './sso';
+import { type OIDCProvider, ssoProviderQuery } from './sso';
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import { assertion, assertionOptions, creationOptions, fakePasskeys } from './test-passkeys';
 
@@ -53,7 +53,7 @@ const status: TwoFactorStatus = {
 async function openSecurity(
   path = '/account/security',
   accounts: ConnectedAccount[] = [],
-  provider = { enabled: false, name: '' },
+  provider: OIDCProvider = { enabled: false, name: '', providers: [] },
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, profile);
@@ -230,6 +230,7 @@ test('a refused disconnect shows the server reason and keeps the account listed'
   const account: ConnectedAccount = {
     id: 'oidc-1',
     provider: 'Google',
+    provider_key: 'main',
     email: 'ada@example.test',
     connected_at: '2026-01-03T12:00:00Z',
     current: true,
@@ -243,7 +244,7 @@ test('a refused disconnect shows the server reason and keeps the account listed'
         return Response.json({ detail: 'this would leave no way to sign in' }, { status: 409 });
       }
       if (path === '/session/identities') return Response.json({ data: [account] });
-      if (path === '/session/oidc') return Response.json({ data: { enabled: true, name: 'Google' } });
+      if (path === '/session/oidc') return Response.json({ data: { enabled: true, name: 'Google', providers: [{ key: 'main', name: 'Google' }] } });
       if (path === '/security/two-factor') return Response.json({ data: status });
       if (path === '/security/passkeys') return Response.json({ data: [] });
       if (path.startsWith('/security/trusted-browsers')) return Response.json({ data: [] });
@@ -251,7 +252,7 @@ test('a refused disconnect shows the server reason and keeps the account listed'
     },
     { preconnect: realFetch.preconnect },
   );
-  await openSecurity('/account/security', [account], { enabled: true, name: 'Google' });
+  await openSecurity('/account/security', [account], { enabled: true, name: 'Google', providers: [{ key: 'main', name: 'Google' }] });
   await press('Disconnect');
   expect(document.body.textContent).toContain('Disconnect Google?');
   expect(document.body.textContent).not.toContain('authenticator code');

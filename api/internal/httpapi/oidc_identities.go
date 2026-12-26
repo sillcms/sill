@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 
 	"github.com/gofiber/fiber/v3"
@@ -32,13 +33,28 @@ func registerOIDCIdentityRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if d.Auth.OIDCProviderName() == "" {
-			return fiber.ErrNotFound
+		type connectedAccountStartInput struct {
+			Password string          `json:"password"`
+			Code     string          `json:"code"`
+			Passkey  json.RawMessage `json:"passkey"`
+			Provider string          `json:"provider"`
 		}
-		if err := requirePasswordProof(c, d, u.ID, sess); err != nil {
+		in, err := bindBody[connectedAccountStartInput](c)
+		if err != nil {
 			return err
 		}
-		start, err := d.Auth.StartOIDCConnect(c.Context(), u.ID, sess.ID)
+		providerKey := in.Provider
+		if providerKey == "" {
+			providerKey = auth.OIDCMainProviderKey
+		}
+		if _, ok := d.Auth.OIDCProvider(providerKey); !ok {
+			return fiber.ErrNotFound
+		}
+		proof := twoFactorProofInput{Password: in.Password, Code: in.Code, Passkey: in.Passkey}
+		if err := verifyPasswordProof(c, d, u.ID, sess, proof); err != nil {
+			return err
+		}
+		start, err := d.Auth.StartOIDCConnectForProvider(c.Context(), providerKey, u.ID, sess.ID)
 		if err != nil {
 			return connectedAccountHTTPError(err)
 		}

@@ -480,7 +480,23 @@ func main() {
 		}
 	}
 	if cfg.OIDC.IssuerURL != "" {
-		if err := authStore.ConfigureOIDC(auth.OIDCConfig{
+		providers := make([]auth.OIDCProviderConfig, 0, len(cfg.OIDC.Providers))
+		for _, provider := range cfg.OIDC.Providers {
+			providers = append(providers, auth.OIDCProviderConfig{
+				Key: provider.Key,
+				Config: auth.OIDCConfig{
+					Name:              provider.ProviderName,
+					IssuerURL:         provider.IssuerURL,
+					ClientID:          provider.ClientID,
+					ClientSecret:      string(provider.ClientSecret),
+					CallbackURL:       provider.CallbackURL,
+					AdminURL:          cfg.AdminURL,
+					ReturnOrigins:     cfg.OIDC.ReturnOrigins,
+					OmitSelectAccount: !provider.SelectAccount,
+				},
+			})
+		}
+		if err := authStore.ConfigureOIDCProviders(auth.OIDCConfig{
 			Name:              cfg.OIDC.ProviderName,
 			IssuerURL:         cfg.OIDC.IssuerURL,
 			ClientID:          cfg.OIDC.ClientID,
@@ -489,7 +505,7 @@ func main() {
 			AdminURL:          cfg.AdminURL,
 			ReturnOrigins:     cfg.OIDC.ReturnOrigins,
 			OmitSelectAccount: !cfg.OIDC.SelectAccount,
-		}); err != nil {
+		}, providers); err != nil {
 			fatal("single sign-on configuration", err)
 		}
 	}

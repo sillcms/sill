@@ -66,6 +66,9 @@ type Store struct {
 	passkeys   *passkeyCeremonies
 	// oidc is nil while single sign-on is off.
 	oidc *oidcSignIn
+	// oidcFurther holds the further providers by key, in the configured order.
+	oidcFurther map[string]*oidcSignIn
+	oidcOrder   []string
 	// sessionSealer encrypts rotated successor tokens in grace rows. Nil keeps rotation off.
 	sessionSealer         *Sealer
 	passwordBreachChecker BreachChecker

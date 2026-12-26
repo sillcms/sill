@@ -51,7 +51,7 @@ test('Keep me signed in is off until chosen, and goes with the password and sing
   const sent: unknown[] = [];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input).endsWith('/session/oidc')) return Response.json({ data: { enabled: true, name: 'Acme' } });
+      if (String(input).endsWith('/session/oidc')) return Response.json({ data: { enabled: true, name: 'Acme', providers: [{ key: 'main', name: 'Acme' }] } });
       if (String(input).endsWith('/session/options')) return Response.json({ data: { allow_keep_signed_in: true } });
       if (init?.method === 'POST') sent.push(JSON.parse(String(init.body)));
       return Response.json({ detail: 'invalid email or password' }, { status: 401 });
@@ -85,13 +85,42 @@ test('Keep me signed in is off until chosen, and goes with the password and sing
   ]);
 });
 
+test('the sign-in page has one button for each provider, main first and on its old address', async () => {
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/session/oidc')) {
+        return Response.json({
+          data: {
+            enabled: true,
+            name: 'Acme',
+            providers: [
+              { key: 'main', name: 'Acme' },
+              { key: 'team', name: 'Okta' },
+            ],
+          },
+        });
+      }
+      if (String(input).endsWith('/session/options')) return Response.json({ data: { allow_keep_signed_in: false } });
+      return new Response(null, { status: 404 });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  await openLogin();
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('.auth-sso')];
+  expect(links.map((link) => link.textContent)).toEqual(['Sign in with Acme', 'Sign in with Okta']);
+  expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    '/api/v1/admin/session/oidc/start?redirect=%2Fmedia',
+    '/api/v1/admin/session/oidc/start?redirect=%2Fmedia&provider=team',
+  ]);
+});
+
 for (const [when, options] of [
   ['the session policy does not allow it', () => Response.json({ data: { allow_keep_signed_in: false } })],
   ['the server cannot say whether it is allowed', () => new Response(null, { status: 500 })],
 ] as const) {
   test(`Keep me signed in does not show when ${when}`, async () => {
     globalThis.fetch = Object.assign(
-      async (input: RequestInfo | URL) => (String(input).endsWith('/session/options') ? options() : Response.json({ data: { enabled: false, name: '' } })),
+      async (input: RequestInfo | URL) => (String(input).endsWith('/session/options') ? options() : Response.json({ data: { enabled: false, name: '', providers: [] } })),
       { preconnect: realFetch.preconnect },
     );
     await openLogin();
@@ -116,7 +145,7 @@ function fakeSignIn(challenge: TwoFactorChallenge, answers: (() => Response)[], 
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input).replace('/api/v1/admin', '');
-      if (path === '/session/oidc') return Response.json({ data: { enabled: false, name: '' } });
+      if (path === '/session/oidc') return Response.json({ data: { enabled: false, name: '', providers: [] } });
       if (path === '/session/options') return Response.json({ data: { allow_keep_signed_in: allowKeep } });
       if (init?.method !== 'POST') return new Response(null, { status: 401 });
       if (path === '/session') return Response.json({ data: challenge }, { status: 202 });

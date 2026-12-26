@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,14 +30,23 @@ var (
 type ConnectedAccount struct {
 	ID          uuid.UUID `json:"id"`
 	Provider    string    `json:"provider"`
+	ProviderKey string    `json:"provider_key,omitempty"`
 	Email       string    `json:"email"`
 	ConnectedAt time.Time `json:"connected_at"`
 	Current     bool      `json:"current"`
 }
 
 func oidcIssuerSpellings(issuer string) []string {
-	if issuer == googleIssuer || issuer == googleIssuerHost {
-		return []string{googleIssuer, googleIssuerHost}
+	trimmed := strings.TrimSuffix(issuer, "/")
+	if trimmed == googleIssuer || trimmed == googleIssuerHost {
+		spellings := []string{googleIssuer, googleIssuerHost}
+		if issuer != googleIssuer && issuer != googleIssuerHost {
+			spellings = append(spellings, issuer)
+		}
+		return spellings
+	}
+	if trimmed != issuer {
+		return []string{issuer, trimmed}
 	}
 	return []string{issuer}
 }
@@ -47,19 +57,36 @@ func (s *Store) oidcIssuers() []string {
 	if s.oidc == nil {
 		return []string{}
 	}
-	return oidcIssuerSpellings(s.oidc.cfg.IssuerURL)
+	issuers := oidcIssuerSpellings(s.oidc.cfg.IssuerURL)
+	for _, key := range s.oidcOrder {
+		issuers = append(issuers, oidcIssuerSpellings(s.oidcFurther[key].cfg.IssuerURL)...)
+	}
+	return issuers
+}
+
+func (s *Store) oidcProviderForIssuer(issuer string) *oidcSignIn {
+	if s.oidc != nil && slices.Contains(oidcIssuerSpellings(s.oidc.cfg.IssuerURL), issuer) {
+		return s.oidc
+	}
+	for _, key := range s.oidcOrder {
+		if slices.Contains(oidcIssuerSpellings(s.oidcFurther[key].cfg.IssuerURL), issuer) {
+			return s.oidcFurther[key]
+		}
+	}
+	return nil
 }
 
 // OIDCStateIsConnect reports whether state started as a connect. The callback
 // uses it only to choose where a refusal sends the browser; finishing the
 // state checks it again.
-func (s *Store) OIDCStateIsConnect(ctx context.Context, state string) bool {
-	if state == "" || s.oidc == nil {
+func (s *Store) OIDCStateIsConnect(ctx context.Context, providerKey, state string) bool {
+	if state == "" || s.oidcProvider(providerKey) == nil {
 		return false
 	}
 	hash := HashToken(state)
 	var connect bool
-	if err := s.pool.QueryRow(ctx, `SELECT connect_user_id IS NOT NULL FROM oidc_sign_in_states WHERE state_hash = $1`, hash[:]).Scan(&connect); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT connect_user_id IS NOT NULL FROM oidc_sign_in_states
+		WHERE state_hash = $1 AND provider_key = $2`, hash[:], providerKey).Scan(&connect); err != nil {
 		return false
 	}
 	return connect
@@ -68,7 +95,12 @@ func (s *Store) OIDCStateIsConnect(ctx context.Context, state string) bool {
 // StartOIDCConnect records a single-use connect state for the user's current
 // browser session and returns the provider's authorization URL.
 func (s *Store) StartOIDCConnect(ctx context.Context, userID, sessionID uuid.UUID) (OIDCStart, error) {
-	o := s.oidc
+	return s.StartOIDCConnectForProvider(ctx, OIDCMainProviderKey, userID, sessionID)
+}
+
+// StartOIDCConnectForProvider is StartOIDCConnect for the provider key names.
+func (s *Store) StartOIDCConnectForProvider(ctx context.Context, providerKey string, userID, sessionID uuid.UUID) (OIDCStart, error) {
+	o := s.oidcProvider(providerKey)
 	if o == nil {
 		return OIDCStart{}, ErrOIDCDisabled
 	}
@@ -83,7 +115,7 @@ func (s *Store) StartOIDCConnect(ctx context.Context, userID, sessionID uuid.UUI
 	}
 	var connected bool
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_identities WHERE user_id = $1 AND issuer = ANY($2))`,
-		userID, s.oidcIssuers()).Scan(&connected); err != nil {
+		userID, oidcIssuerSpellings(o.cfg.IssuerURL)).Scan(&connected); err != nil {
 		return OIDCStart{}, err
 	}
 	if connected {
@@ -92,14 +124,44 @@ func (s *Store) StartOIDCConnect(ctx context.Context, userID, sessionID uuid.UUI
 	return s.startOIDC(ctx, o, o.cfg.AdminURL+"/account/security", false, nil, nil, &userID, &sessionID)
 }
 
-// CountOIDCUsers counts the users with an account of the configured provider.
+// CountOIDCUsers counts the users with an account of the main provider.
 func (s *Store) CountOIDCUsers(ctx context.Context) (int, error) {
-	if s.oidc == nil {
+	return s.CountOIDCUsersForProvider(ctx, OIDCMainProviderKey)
+}
+
+// CountOIDCUsersForProvider counts the users with an account of the provider
+// key names, or zero when that provider is not configured.
+func (s *Store) CountOIDCUsersForProvider(ctx context.Context, providerKey string) (int, error) {
+	o := s.oidcProvider(providerKey)
+	if o == nil {
 		return 0, nil
 	}
 	var count int
-	err := s.pool.QueryRow(ctx, `SELECT count(DISTINCT user_id) FROM user_identities WHERE issuer = ANY($1)`, s.oidcIssuers()).Scan(&count)
+	err := s.pool.QueryRow(ctx, `SELECT count(DISTINCT user_id) FROM user_identities WHERE issuer = ANY($1)`,
+		oidcIssuerSpellings(o.cfg.IssuerURL)).Scan(&count)
 	return count, err
+}
+
+// OIDCProviderUsage is one configured provider's user count.
+type OIDCProviderUsage struct {
+	Key   string `json:"key"`
+	Name  string `json:"name"`
+	Users int    `json:"users"`
+}
+
+// ListOIDCProviderUsage lists each configured provider with its user count,
+// main first.
+func (s *Store) ListOIDCProviderUsage(ctx context.Context) ([]OIDCProviderUsage, error) {
+	providers := s.OIDCProviders()
+	usage := make([]OIDCProviderUsage, 0, len(providers))
+	for _, provider := range providers {
+		count, err := s.CountOIDCUsersForProvider(ctx, provider.Key)
+		if err != nil {
+			return nil, err
+		}
+		usage = append(usage, OIDCProviderUsage{Key: provider.Key, Name: provider.Name, Users: count})
+	}
+	return usage, nil
 }
 
 // ListConnectedAccounts returns the user's linked provider accounts, newest
@@ -119,8 +181,11 @@ func (s *Store) ListConnectedAccounts(ctx context.Context, userID uuid.UUID) ([]
 			return ConnectedAccount{}, err
 		}
 		a.Provider = issuer
-		if a.Current && s.oidc != nil {
-			a.Provider = s.oidc.cfg.Name
+		if a.Current {
+			if o := s.oidcProviderForIssuer(issuer); o != nil {
+				a.Provider = o.cfg.Name
+				a.ProviderKey = o.key
+			}
 		}
 		return a, nil
 	})
@@ -185,7 +250,10 @@ func (s *Store) DisconnectConnectedAccount(ctx context.Context, userID, identity
 		out.Provider = issuer
 		out.Current = slices.Contains(s.oidcIssuers(), issuer)
 		if out.Current {
-			out.Provider = s.oidc.cfg.Name
+			if o := s.oidcProviderForIssuer(issuer); o != nil {
+				out.Provider = o.cfg.Name
+				out.ProviderKey = o.key
+			}
 		}
 		if managedEmail {
 			if _, err := tx.Exec(ctx, `UPDATE users SET email_managed_by = NULL, updated_at = now() WHERE id = $1`, userID); err != nil {

@@ -58,6 +58,9 @@ type OIDCRefusal struct {
 
 func (e *OIDCRefusal) Error() string { return "single sign-on refused: " + e.Reason }
 
+// OIDCMainProviderKey is the key of the provider OIDC_ISSUER_URL configures.
+const OIDCMainProviderKey = "main"
+
 const (
 	OIDCRefusedUnverifiedEmail = "email_unverified"
 	OIDCRefusedDomain          = "domain_not_allowed"
@@ -107,6 +110,7 @@ type OIDCConfig struct {
 }
 
 type oidcSignIn struct {
+	key     string
 	cfg     OIDCConfig
 	origins []string
 	sealer  *Sealer
@@ -118,39 +122,150 @@ type oidcSignIn struct {
 	provider *oidc.Provider
 }
 
+// OIDCProviderConfig configures one further provider. Key names it in
+// OIDC_PROVIDERS and in its callback path.
+type OIDCProviderConfig struct {
+	Key    string
+	Config OIDCConfig
+}
+
 // ConfigureOIDC turns on sign-in with an OpenID Connect provider. The state
 // sealing key is derived from the client secret, so rotating the secret only
 // fails sign-ins started before the rotation.
 func (s *Store) ConfigureOIDC(cfg OIDCConfig) error {
+	return s.ConfigureOIDCProviders(cfg, nil)
+}
+
+// ConfigureOIDCProviders turns on the main provider and the further providers
+// in order. A further provider's key has lower-case letters, digits and
+// hyphens; there are at most five, and no two providers share an issuer.
+func (s *Store) ConfigureOIDCProviders(cfg OIDCConfig, providers []OIDCProviderConfig) error {
+	main, err := configureOIDCProvider(OIDCMainProviderKey, cfg)
+	if err != nil {
+		return err
+	}
+	if len(providers) > 5 {
+		return errors.New("oidc: at most 5 further providers")
+	}
+	further := make(map[string]*oidcSignIn, len(providers))
+	order := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		key := provider.Key
+		if !validOIDCProviderKey(key) {
+			return fmt.Errorf("oidc: provider key %q must have 1 to 30 lower-case letters, digits and hyphens", key)
+		}
+		if key == OIDCMainProviderKey {
+			return errors.New(`oidc: provider key "main" is reserved`)
+		}
+		if further[key] != nil {
+			return fmt.Errorf("oidc: provider key %q is configured twice", key)
+		}
+		o, err := configureOIDCProvider(key, provider.Config)
+		if err != nil {
+			return err
+		}
+		if canonicalOIDCIssuer(o.cfg.IssuerURL) == canonicalOIDCIssuer(main.cfg.IssuerURL) {
+			return fmt.Errorf("oidc: provider key %q uses the main provider's issuer", key)
+		}
+		for _, other := range further {
+			if canonicalOIDCIssuer(o.cfg.IssuerURL) == canonicalOIDCIssuer(other.cfg.IssuerURL) {
+				return fmt.Errorf("oidc: provider key %q uses another provider's issuer", key)
+			}
+		}
+		further[key] = o
+		order = append(order, key)
+	}
+	s.oidc = main
+	s.oidcFurther = further
+	s.oidcOrder = order
+	return nil
+}
+
+func configureOIDCProvider(key string, cfg OIDCConfig) (*oidcSignIn, error) {
 	if cfg.Name == "" || cfg.IssuerURL == "" || cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.CallbackURL == "" || cfg.AdminURL == "" {
-		return errors.New("oidc: name, issuer, client id, client secret, callback URL and admin URL are required")
+		return nil, errors.New("oidc: name, issuer, client id, client secret, callback URL and admin URL are required")
 	}
 	admin, err := url.Parse(cfg.AdminURL)
 	if err != nil || (admin.Scheme != "http" && admin.Scheme != "https") || admin.Host == "" {
-		return errors.New("oidc: admin URL must be an absolute http(s) URL")
+		return nil, errors.New("oidc: admin URL must be an absolute http(s) URL")
 	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: oidcHTTPTimeout}
 	}
 	issuer, err := url.Parse(cfg.IssuerURL)
 	if err != nil {
-		return fmt.Errorf("oidc: issuer URL: %w", err)
+		return nil, fmt.Errorf("oidc: issuer URL: %w", err)
 	}
 	client := *cfg.HTTPClient
 	client.CheckRedirect = checkOIDCRedirect(issuer, client.CheckRedirect)
 	cfg.HTTPClient = &client
 	cfg.AdminURL = strings.TrimSuffix(cfg.AdminURL, "/")
-	key := sha256.Sum256([]byte("sill/oidc-state/v1\x00" + cfg.ClientSecret))
-	sealer, err := NewSealer(key[:])
+	sealKey := sha256.Sum256([]byte("sill/oidc-state/v1\x00" + cfg.ClientSecret))
+	sealer, err := NewSealer(sealKey[:])
 	if err != nil {
-		return err
+		return nil, err
 	}
 	origins := []string{admin.Scheme + "://" + admin.Host}
 	for _, o := range cfg.ReturnOrigins {
 		origins = append(origins, strings.TrimSuffix(o, "/"))
 	}
-	s.oidc = &oidcSignIn{cfg: cfg, origins: origins, sealer: sealer}
-	return nil
+	return &oidcSignIn{key: key, cfg: cfg, origins: origins, sealer: sealer}, nil
+}
+
+func validOIDCProviderKey(key string) bool {
+	if len(key) < 1 || len(key) > 30 {
+		return false
+	}
+	for _, r := range key {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func canonicalOIDCIssuer(issuer string) string {
+	issuer = strings.TrimSuffix(issuer, "/")
+	if issuer == googleIssuer || issuer == googleIssuerHost {
+		return googleIssuer
+	}
+	return issuer
+}
+
+func (s *Store) oidcProvider(key string) *oidcSignIn {
+	if key == "" || key == OIDCMainProviderKey {
+		return s.oidc
+	}
+	return s.oidcFurther[key]
+}
+
+// OIDCProviderInfo names one configured provider without exposing its issuer.
+type OIDCProviderInfo struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+// OIDCProviders lists the main provider first and the further providers in
+// the order they are configured.
+func (s *Store) OIDCProviders() []OIDCProviderInfo {
+	if s.oidc == nil {
+		return []OIDCProviderInfo{}
+	}
+	providers := []OIDCProviderInfo{{Key: OIDCMainProviderKey, Name: s.oidc.cfg.Name}}
+	for _, key := range s.oidcOrder {
+		providers = append(providers, OIDCProviderInfo{Key: key, Name: s.oidcFurther[key].cfg.Name})
+	}
+	return providers
+}
+
+// OIDCProvider looks up one configured provider by key.
+func (s *Store) OIDCProvider(key string) (OIDCProviderInfo, bool) {
+	o := s.oidcProvider(key)
+	if o == nil {
+		return OIDCProviderInfo{}, false
+	}
+	return OIDCProviderInfo{Key: o.key, Name: o.cfg.Name}, true
 }
 
 // OIDCProviderName returns the configured provider's name, or "" when single
@@ -330,7 +445,13 @@ type OIDCStart struct {
 // browser goes after signing in; an unsafe target is a ValidationError.
 // keepSignedIn is LoginMetadata.KeepSignedIn for the session the callback starts.
 func (s *Store) StartOIDCSignIn(ctx context.Context, returnTo string, keepSignedIn bool) (OIDCStart, error) {
-	o := s.oidc
+	return s.StartOIDCSignInForProvider(ctx, OIDCMainProviderKey, returnTo, keepSignedIn)
+}
+
+// StartOIDCSignInForProvider is StartOIDCSignIn for the provider key names.
+// An unknown key is ErrOIDCDisabled, as single sign-on with it is not on.
+func (s *Store) StartOIDCSignInForProvider(ctx context.Context, providerKey, returnTo string, keepSignedIn bool) (OIDCStart, error) {
+	o := s.oidcProvider(providerKey)
 	if o == nil {
 		return OIDCStart{}, ErrOIDCDisabled
 	}
@@ -396,11 +517,11 @@ func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, kee
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The policy row is locked before any state row, as in PutSessionPolicy.
-		if _, err := tx.Exec(ctx, `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at, invite_id, keep_signed_in_offs, connect_user_id, connect_session_id)
+		if _, err := tx.Exec(ctx, `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at, invite_id, keep_signed_in_offs, connect_user_id, connect_session_id, provider_key)
 			SELECT $1, $2, $3, $4, now() + make_interval(secs => $5), $6,
-				CASE WHEN $7 AND p.allow_keep_signed_in THEN p.keep_signed_in_offs END, $8, $9
+				CASE WHEN $7 AND p.allow_keep_signed_in THEN p.keep_signed_in_offs END, $8, $9, $10
 			FROM session_policy p FOR SHARE`,
-			stateHash[:], bindingHash[:], sealed, target, OIDCStateLifetime.Seconds(), inviteID, keepSignedIn, connectUserID, connectSessionID); err != nil {
+			stateHash[:], bindingHash[:], sealed, target, OIDCStateLifetime.Seconds(), inviteID, keepSignedIn, connectUserID, connectSessionID, o.key); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `DELETE FROM oidc_sign_in_states WHERE expires_at <= now()`)
@@ -473,7 +594,7 @@ type oidcSpentState struct {
 
 // spendOIDCCallback deletes the callback's state once, only for the browser
 // that started it.
-func (s *Store) spendOIDCCallback(ctx context.Context, state, binding string) (oidcSpentState, error) {
+func (s *Store) spendOIDCCallback(ctx context.Context, providerKey, state, binding string) (oidcSpentState, error) {
 	if state == "" || binding == "" {
 		return oidcSpentState{}, ErrOIDCState
 	}
@@ -481,9 +602,9 @@ func (s *Store) spendOIDCCallback(ctx context.Context, state, binding string) (o
 	bindingHash := HashToken(binding)
 	var live bool
 	err := s.pool.QueryRow(ctx, `DELETE FROM oidc_sign_in_states
-		WHERE state_hash = $1 AND binding_hash = $2
+		WHERE state_hash = $1 AND binding_hash = $2 AND provider_key = $3
 		RETURNING sealed, redirect_to, expires_at > now(), invite_id, keep_signed_in_offs, connect_user_id, connect_session_id`,
-		out.hash[:], bindingHash[:]).
+		out.hash[:], bindingHash[:], providerKey).
 		Scan(&out.sealed, &out.returnTo, &live, &out.inviteID, &out.keepOffs, &out.connectUserID, &out.connectSessionID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !live {
 		return oidcSpentState{}, ErrOIDCState
@@ -555,15 +676,15 @@ func (s *Store) verifyOIDCCode(ctx context.Context, o *oidcSignIn, code, verifie
 	return oidcIdentity{issuer: idToken.Issuer, subject: idToken.Subject, email: normalizeEmail(claims.Email), claims: claims}, nil
 }
 
-func (s *Store) finishOIDCState(ctx context.Context, state, binding, code string) (*oidcSignIn, oidcSpentState, oidcIdentity, error) {
-	o := s.oidc
+func (s *Store) finishOIDCState(ctx context.Context, providerKey, state, binding, code string) (*oidcSignIn, oidcSpentState, oidcIdentity, error) {
+	o := s.oidcProvider(providerKey)
 	if o == nil {
 		return nil, oidcSpentState{}, oidcIdentity{}, ErrOIDCDisabled
 	}
 	if code == "" {
 		return nil, oidcSpentState{}, oidcIdentity{}, ErrOIDCState
 	}
-	st, err := s.spendOIDCCallback(ctx, state, binding)
+	st, err := s.spendOIDCCallback(ctx, providerKey, state, binding)
 	if err != nil {
 		return nil, oidcSpentState{}, oidcIdentity{}, err
 	}
@@ -579,11 +700,11 @@ func (s *Store) finishOIDCState(ctx context.Context, state, binding, code string
 
 // finishOIDCSignIn starts a session under the same rules as a password sign-in:
 // the lockout, two-step verification and session policy all apply.
-func (s *Store) finishOIDCSignIn(ctx context.Context, st oidcSpentState, id oidcIdentity, meta LoginMetadata) (OIDCResult, error) {
+func (s *Store) finishOIDCSignIn(ctx context.Context, o *oidcSignIn, st oidcSpentState, id oidcIdentity, meta LoginMetadata) (OIDCResult, error) {
 	meta.keepOffs = st.keepOffs
 	meta.KeepSignedIn = st.keepOffs != nil
 	meta = cleanLoginMetadata(meta)
-	res, err := s.signInWithOIDC(ctx, s.oidc, id, st.inviteID, st.inviteHash, meta)
+	res, err := s.signInWithOIDC(ctx, o, id, st.inviteID, st.inviteHash, meta)
 	if refusal, ok := errors.AsType[*OIDCRefusal](err); ok && id.email != "" {
 		if err := s.recordLogin(ctx, nil, id.email, false, "oidc", meta); err != nil {
 			return OIDCResult{}, err
@@ -611,12 +732,19 @@ type OIDCCallbackResult struct {
 // ErrOIDCDisabled, ErrOIDCState, ErrOIDCToken, *OIDCRefusal and
 // ErrAccountLocked.
 func (s *Store) FinishOIDCCallback(ctx context.Context, state, binding, code string, currentSessionID uuid.UUID, meta LoginMetadata) (OIDCCallbackResult, error) {
-	o, st, id, err := s.finishOIDCState(ctx, state, binding, code)
+	return s.FinishOIDCCallbackForProvider(ctx, OIDCMainProviderKey, state, binding, code, currentSessionID, meta)
+}
+
+// FinishOIDCCallbackForProvider is FinishOIDCCallback for the provider key
+// names. A state made for another provider is ErrOIDCState before discovery,
+// token exchange or any other provider request.
+func (s *Store) FinishOIDCCallbackForProvider(ctx context.Context, providerKey, state, binding, code string, currentSessionID uuid.UUID, meta LoginMetadata) (OIDCCallbackResult, error) {
+	o, st, id, err := s.finishOIDCState(ctx, providerKey, state, binding, code)
 	if err != nil {
 		return OIDCCallbackResult{}, err
 	}
 	if st.connectUserID == nil {
-		res, err := s.finishOIDCSignIn(ctx, st, id, meta)
+		res, err := s.finishOIDCSignIn(ctx, o, st, id, meta)
 		if err != nil {
 			return OIDCCallbackResult{}, err
 		}
@@ -793,7 +921,7 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 		if inviteID != nil {
 			userID, err = oidcInviteUser(ctx, tx, o.cfg.Name, id, *inviteID, inviteHash)
 		} else {
-			userID, err = oidcUser(ctx, tx, o.cfg.Name, id, policy)
+			userID, err = oidcUser(ctx, tx, o.cfg.Name, id, policy, o.key != OIDCMainProviderKey)
 		}
 		if err != nil {
 			return LoginResult{}, err
@@ -853,7 +981,7 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 //
 // The user's row is locked before the identity row is touched, the order
 // revokeSignIns uses, so the two cannot deadlock.
-func oidcUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIdentity, policy OIDCPolicy) (uuid.UUID, error) {
+func oidcUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIdentity, policy OIDCPolicy, connectedOnly bool) (uuid.UUID, error) {
 	email := id.email
 	issuers := id.issuers()
 	var linkID, userID uuid.UUID
@@ -883,6 +1011,9 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIdentity, 
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, err
+	}
+	if connectedOnly {
+		return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotLinked}
 	}
 	err = tx.QueryRow(ctx, `SELECT id FROM users WHERE email = $1`, email).Scan(&userID)
 	switch {

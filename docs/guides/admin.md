@@ -39,13 +39,19 @@ Removing a passkey or an authenticator ends the other sessions signed in that wa
 
 **Account security** shows **Connected accounts** when a provider is configured, or while an account of a provider that is no longer configured is still connected. Choose **Connect \<provider\>**, enter your password, and finish at the provider in the same browser. The provider's email must be verified and allowed by the single sign-on rules, but it doesn't have to be your email in Sill.
 
-Connecting never signs anyone in and never changes your email, name or role. It also doesn't make the provider the owner of your email address. You can connect one account of the configured provider; connecting the same account again changes nothing, and an account that belongs to someone else is refused without saying whose it is.
+Connecting never signs anyone in and never changes your email, name or role. It also doesn't make the provider the owner of your email address. You can connect one account at each configured provider; connecting the same account again changes nothing, and an account that belongs to someone else is refused without saying whose it is.
 
-**Disconnect** asks for your password again. It ends your trust in every browser and your other sessions that single sign-on may have started, and keeps this browser signed in. Sessions a trusted browser started end with that trust. A code or a passkey hides how a session started, so every other session that used one ends too. You can't disconnect the last way you have to sign in: keep a password, a passkey that works here, or an account of the configured provider. When the disconnected provider managed your email address, the address belongs to Sill again. Disconnecting does not block the account: while the single sign-on rules link accounts by verified email, signing in with a provider account that has your Sill email connects it again, except for administrators. Changing or resetting your password disconnects every account too, so connect it again afterwards. Both connecting and disconnecting send the account safety email and appear in the audit log.
+**Disconnect** asks for your password again. It ends your trust in every browser and your other sessions that single sign-on may have started, and keeps this browser signed in. Sessions a trusted browser started end with that trust. A code or a passkey hides how a session started, so every other session that used one ends too. You can't disconnect the last way you have to sign in: keep a password, a passkey that works here, or an account of any configured provider. When the disconnected provider managed your email address, the address belongs to Sill again. Disconnecting does not block the account: while the single sign-on rules link accounts by verified email, signing in with a provider account that has your Sill email connects it again at the main provider, except for administrators. Changing or resetting your password disconnects every account too, so connect it again afterwards. Both connecting and disconnecting send the account safety email and appear in the audit log.
 
-On **Security**, the single sign-on provider's name has the number of users with an account of that provider beside it.
+On **Security**, each single sign-on provider's name has the number of users with an account of that provider beside it.
 
 Sill does not ask the single sign-on provider again while a session is open. When someone leaves, deactivate their account in Sill as well as at the provider, or a session they kept can stay open for up to 90 days.
+
+## Add further single sign-on providers
+
+The provider of `OIDC_ISSUER_URL` is the main one. `OIDC_PROVIDERS` can add up to five further providers, each with its own sign-in button and a **Connect** button on **Account security** until the person connects an account there. Their settings and callback addresses are in [Configuration](../reference/configuration.md).
+
+A further provider only signs in an account already connected to it. It never creates an account, links one by verified email, accepts an invite or manages an email address. This keeps adding a provider from widening who can enter: the account holder first proves the Sill account and the provider account belong together, and the single sign-on policy's account creation and email linking stay decisions for the main provider alone.
 
 ## Require two-step sign-in
 

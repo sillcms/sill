@@ -63,10 +63,10 @@ export const trustedBrowsersQuery = queryOptions({
 });
 
 
-export function startConnectedAccount(proof: TwoFactorProof, signal?: AbortSignal) {
+export function startConnectedAccount(proof: TwoFactorProof, provider: string, signal?: AbortSignal) {
   return api<{ data: { url: string } }>('/session/identities', {
     method: 'POST',
-    body: JSON.stringify(proof),
+    body: JSON.stringify({ ...proof, ...(provider !== 'main' && { provider }) }),
     ...(signal && { signal }),
   }).then((r) => r.data.url);
 }

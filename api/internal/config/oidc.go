@@ -26,9 +26,25 @@ type OIDC struct {
 	ReturnOrigins []string
 	// SelectAccount asks a person connecting an account to choose it at the provider.
 	SelectAccount bool
+	// Providers are further providers in the order OIDC_PROVIDERS lists them.
+	Providers []OIDCFurtherProvider
+}
+
+// OIDCFurtherProvider is a provider besides the main one. Its callback address
+// is ADMIN_URL's single sign-on callback with its key.
+type OIDCFurtherProvider struct {
+	Key           string
+	IssuerURL     string
+	ClientID      string
+	ClientSecret  logging.Secret
+	ProviderName  string
+	CallbackURL   string
+	SelectAccount bool
 }
 
 const googleIssuer = "https://accounts.google.com"
+const googleIssuerHost = "accounts.google.com"
+const maxFurtherOIDCProviders = 5
 
 func loadOIDC(adminURL string) (OIDC, error) {
 	o := OIDC{
@@ -47,25 +63,14 @@ func loadOIDC(adminURL string) (OIDC, error) {
 		o.SelectAccount = enabled
 	}
 	if o.IssuerURL == "" {
+		if strings.TrimSpace(os.Getenv("OIDC_PROVIDERS")) != "" {
+			return OIDC{}, errors.New("OIDC_PROVIDERS requires OIDC_ISSUER_URL")
+		}
 		return OIDC{}, nil
 	}
-	if !absoluteHTTPURL(o.IssuerURL) {
-		return o, errors.New("OIDC_ISSUER_URL must be an absolute http(s) URL")
-	}
-	if u, _ := url.Parse(o.IssuerURL); !SecureTransport(u) {
-		return o, errors.New("OIDC_ISSUER_URL must use https unless the host is loopback")
-	}
-	if o.ClientID == "" || o.ClientSecret == "" {
-		return o, errors.New("OIDC_CLIENT_ID and OIDC_CLIENT_SECRET are required when OIDC_ISSUER_URL is set")
-	}
-	if o.ProviderName == "" {
-		if strings.TrimSuffix(o.IssuerURL, "/") != googleIssuer {
-			return o, errors.New("OIDC_PROVIDER_NAME is required when OIDC_ISSUER_URL is not Google")
-		}
-		o.ProviderName = "Google"
-	}
-	if len(o.ProviderName) > 60 {
-		return o, errors.New("OIDC_PROVIDER_NAME must be at most 60 characters")
+	var err error
+	if o.ProviderName, err = validateOIDCProvider("OIDC", o.IssuerURL, o.ClientID, o.ClientSecret, o.ProviderName); err != nil {
+		return o, err
 	}
 	if o.CallbackURL == "" {
 		o.CallbackURL = strings.TrimSuffix(adminURL, "/") + "/api/v1/admin/session/oidc/callback"
@@ -86,7 +91,127 @@ func loadOIDC(adminURL string) (OIDC, error) {
 			o.ReturnOrigins = append(o.ReturnOrigins, origin)
 		}
 	}
+	if err := loadFurtherOIDCProviders(&o, adminURL); err != nil {
+		return o, err
+	}
 	return o, nil
+}
+
+func validateOIDCProvider(prefix, issuerURL, clientID string, clientSecret logging.Secret, providerName string) (string, error) {
+	issuerEnv := prefix + "_ISSUER_URL"
+	if !absoluteHTTPURL(issuerURL) {
+		return "", fmt.Errorf("%s must be an absolute http(s) URL", issuerEnv)
+	}
+	if u, _ := url.Parse(issuerURL); !SecureTransport(u) {
+		return "", fmt.Errorf("%s must use https unless the host is loopback", issuerEnv)
+	}
+	if clientID == "" || clientSecret == "" {
+		return "", fmt.Errorf("%s_CLIENT_ID and %s_CLIENT_SECRET are required when %s is set", prefix, prefix, issuerEnv)
+	}
+	if providerName == "" {
+		if strings.TrimSuffix(issuerURL, "/") != googleIssuer {
+			nameEnv := prefix + "_NAME"
+			if prefix == "OIDC" {
+				nameEnv = "OIDC_PROVIDER_NAME"
+			}
+			return "", fmt.Errorf("%s is required when %s is not Google", nameEnv, issuerEnv)
+		}
+		providerName = "Google"
+	}
+	if len(providerName) > 60 {
+		nameEnv := prefix + "_NAME"
+		if prefix == "OIDC" {
+			nameEnv = "OIDC_PROVIDER_NAME"
+		}
+		return "", fmt.Errorf("%s must be at most 60 characters", nameEnv)
+	}
+	return providerName, nil
+}
+
+func loadFurtherOIDCProviders(o *OIDC, adminURL string) error {
+	setting := strings.TrimSpace(os.Getenv("OIDC_PROVIDERS"))
+	if setting == "" {
+		return nil
+	}
+	keys := strings.Split(setting, ",")
+	if len(keys) > maxFurtherOIDCProviders {
+		return fmt.Errorf("OIDC_PROVIDERS lists at most %d providers", maxFurtherOIDCProviders)
+	}
+	seen := map[string]bool{}
+	seenEnvironment := map[string]string{}
+	issuers := map[string]string{canonicalOIDCIssuer(o.IssuerURL): "OIDC_ISSUER_URL"}
+	for _, key := range keys {
+		key = strings.TrimSpace(key)
+		if !validOIDCProviderKey(key) {
+			return fmt.Errorf("OIDC_PROVIDERS key %q must have 1 to 30 lower-case letters, digits and hyphens", key)
+		}
+		if key == "main" {
+			return errors.New("OIDC_PROVIDERS key \"main\" is reserved")
+		}
+		if seen[key] {
+			return fmt.Errorf("OIDC_PROVIDERS key %q is listed twice", key)
+		}
+		seen[key] = true
+		environment := strings.ToUpper(strings.ReplaceAll(key, "-", "_"))
+		if first, ok := seenEnvironment[environment]; ok {
+			return fmt.Errorf("OIDC_PROVIDERS keys %q and %q use the same environment names", first, key)
+		}
+		seenEnvironment[environment] = key
+
+		prefix := "OIDC_" + environment
+		issuerEnv := prefix + "_ISSUER_URL"
+		p := OIDCFurtherProvider{
+			Key:           key,
+			IssuerURL:     strings.TrimSpace(os.Getenv(issuerEnv)),
+			ClientID:      strings.TrimSpace(os.Getenv(prefix + "_CLIENT_ID")),
+			ClientSecret:  logging.Secret(os.Getenv(prefix + "_CLIENT_SECRET")),
+			ProviderName:  strings.TrimSpace(os.Getenv(prefix + "_NAME")),
+			SelectAccount: true,
+		}
+		if p.IssuerURL == "" {
+			return fmt.Errorf("%s is required for OIDC_PROVIDERS key %q", issuerEnv, key)
+		}
+		if v := os.Getenv(prefix + "_SELECT_ACCOUNT"); v != "" {
+			enabled, err := strconv.ParseBool(v)
+			if err != nil {
+				return fmt.Errorf("%s_SELECT_ACCOUNT must be a boolean", prefix)
+			}
+			p.SelectAccount = enabled
+		}
+		var err error
+		if p.ProviderName, err = validateOIDCProvider(prefix, p.IssuerURL, p.ClientID, p.ClientSecret, p.ProviderName); err != nil {
+			return err
+		}
+		canonical := canonicalOIDCIssuer(p.IssuerURL)
+		if firstEnv, ok := issuers[canonical]; ok {
+			return fmt.Errorf("%s and %s use the same issuer", issuerEnv, firstEnv)
+		}
+		issuers[canonical] = issuerEnv
+		p.CallbackURL = strings.TrimSuffix(adminURL, "/") + "/api/v1/admin/session/oidc/callback/" + key
+		o.Providers = append(o.Providers, p)
+	}
+	return nil
+}
+
+func validOIDCProviderKey(key string) bool {
+	if len(key) < 1 || len(key) > 30 {
+		return false
+	}
+	for _, r := range key {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func canonicalOIDCIssuer(issuer string) string {
+	issuer = strings.TrimSuffix(issuer, "/")
+	if issuer == googleIssuer || issuer == googleIssuerHost {
+		return googleIssuer
+	}
+	return issuer
 }
 
 func absoluteHTTPURL(raw string) bool {
