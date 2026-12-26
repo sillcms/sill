@@ -274,7 +274,7 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 			return LoginResult{}, err
 		}
 		method := "password"
-		if step.needs == SecondFactorVerification {
+		if step.canTrust {
 			trusted, err := s.useTrustedBrowser(ctx, tx, u.ID, meta.TrustedBrowser)
 			if err != nil {
 				return LoginResult{}, err

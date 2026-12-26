@@ -17458,7 +17458,7 @@
                 "properties": {
                   "password": {
                     "type": "string",
-                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey"
+                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"
                   },
                   "code": {
                     "type": "string",
@@ -17742,7 +17742,7 @@
                 "properties": {
                   "password": {
                     "type": "string",
-                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey"
+                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"
                   },
                   "code": {
                     "type": "string",
@@ -17804,7 +17804,7 @@
         "summary": "Start authenticator enrollment and return its URI and recovery codes once",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password"], "properties": {"password": {"type": "string", "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"}, "passkey": {"$ref": "#/components/schemas/PasskeyCredential", "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password"], "properties": {"password": {"type": "string", "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"}, "passkey": {"$ref": "#/components/schemas/PasskeyCredential", "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"}}}}}},
         "responses": {
           "200": {"description": "Enrollment started", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorEnrollment"}}}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},

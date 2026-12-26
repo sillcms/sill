@@ -341,6 +341,19 @@ func TestWhatEndsTrust(t *testing.T) {
 }
 
 // The list on Account security holds every browser, so nobody can have more.
+// The trust stands for a method that counts, not for the code of an app that
+// stopped counting, which is what is left once the passkey is refused.
+func TestTrustDoesNotReplaceAnAppThatStoppedCounting(t *testing.T) {
+	s := newTrustSite(t)
+	s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: new(0), AllowedMethods: passkeyOnly, AllowTrustedBrowsers: new(true)})
+	u, _ := s.person(RoleEditor)
+	passkey := s.addPasskey(u.ID)
+	token := s.trusted(u)
+	s.skips("while the passkey counts", u, token)
+	s.exec(`UPDATE passkey_credentials SET clone_warning = true WHERE id = $1`, passkey)
+	s.asksAgain("after the passkey was marked as cloned", u, token)
+}
+
 func TestTheOldestTrustedBrowserMakesRoom(t *testing.T) {
 	s := newTrustSite(t)
 	u, secret := s.person(RoleEditor)

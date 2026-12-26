@@ -18430,7 +18430,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
                     password: string;
                     /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
                     code?: string;
@@ -18516,7 +18516,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
                     password: string;
                     /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
                     code?: string;
@@ -18616,7 +18616,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
                     password: string;
                     /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
                     code?: string;
