@@ -19395,7 +19395,7 @@
           },
           "updated_by_name": {
             "type": ["string", "null"],
-            "description": "Name of the user who last saved the sender, reply address or DKIM selector; null when nobody did or the user was deleted"
+            "description": "Name of the user who last saved the sender, reply address or DKIM selector. Null when nobody did, when the user was deleted, for a save from before Sill recorded this, and for callers with neither users:manage nor entries:read"
           },
           "updated_by_email": {
             "type": ["string", "null"],
@@ -19628,7 +19628,7 @@
           },
           "updated_by_name": {
             "type": ["string", "null"],
-            "description": "Name of the user who last edited or restored the text; null when nobody did or the user was deleted"
+            "description": "Name of the user who last edited or restored the text. Null when nobody did, when the user was deleted, for an edit from before Sill recorded this, and for callers with neither users:manage nor entries:read"
           },
           "updated_by_email": {
             "type": ["string", "null"],
