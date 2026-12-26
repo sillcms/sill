@@ -175,30 +175,36 @@ func storeReportTx(ctx context.Context, tx pgx.Tx, id string, r email.Report) (b
 	if known || !mailed || !exact && !r.ByRecipient {
 		return false, nil
 	}
+	// The id of a report that says nothing new is kept, or the same report would be
+	// about a later mail when the provider sends it again.
+	keepID := func() error {
+		_, err := tx.Exec(ctx, `INSERT INTO mail_reports (id, reason, received_at) VALUES ($1, '', NULL) ON CONFLICT DO NOTHING`, id)
+		return err
+	}
 	latestWithout := `(SELECT s.message_id FROM sent_mails s
-		WHERE lower(s.to_address) = lower($1) AND s.sent_at > now() - make_interval(secs => $2)
+		WHERE lower(s.to_address) = lower($1) AND s.sent_at > now() - make_interval(secs => $2) AND s.sent_at <= %s
 			AND NOT EXISTS (SELECT 1 FROM mail_reports o WHERE o.message_id = s.message_id AND o.kind = $3)
 		ORDER BY s.sent_at DESC LIMIT 1)`
 	if exact {
 		// An earlier report that named no mail may have got this one. It is about
-		// another mail then.
-		if _, err := tx.Exec(ctx, `UPDATE mail_reports SET message_id = `+latestWithout+`
+		// another mail then, one that was sent before that report came.
+		if _, err := tx.Exec(ctx, `UPDATE mail_reports SET message_id = `+fmt.Sprintf(latestWithout, "mail_reports.received_at")+`
 			WHERE message_id = $4 AND kind = $3 AND by_recipient`, r.Recipient, sentMailRetention.Seconds(), r.Kind, r.MessageID); err != nil {
 			return false, err
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO mail_reports (id, message_id, kind, reason) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
 			id, r.MessageID, r.Kind, r.Reason)
-		return tag.RowsAffected() > 0, err
+		if err != nil || tag.RowsAffected() > 0 {
+			return err == nil, err
+		}
+		return false, keepID()
 	}
 	var messageID *string
-	if err := tx.QueryRow(ctx, `SELECT `+latestWithout, r.Recipient, sentMailRetention.Seconds(), r.Kind).Scan(&messageID); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT `+fmt.Sprintf(latestWithout, "now()"), r.Recipient, sentMailRetention.Seconds(), r.Kind).Scan(&messageID); err != nil {
 		return false, err
 	}
 	if messageID == nil {
-		// Every mail has its report. The id is kept, or the same report would be about
-		// the next mail when the provider sends it again.
-		_, err := tx.Exec(ctx, `INSERT INTO mail_reports (id, reason, received_at) VALUES ($1, '', NULL) ON CONFLICT DO NOTHING`, id)
-		return false, err
+		return false, keepID()
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO mail_reports (id, message_id, kind, reason, by_recipient) VALUES ($1, $2, $3, $4, true) ON CONFLICT DO NOTHING`,
 		id, *messageID, r.Kind, r.Reason)

@@ -200,6 +200,10 @@ func TestAReportThatNamesItsMailMovesAnEarlierGuess(t *testing.T) {
 	}
 	send("msg_1", "theirs@resend.example")
 	wantStored(t, pool, "a report without Sill's id", reset, mark)
+	// A mail that went out after the report can't be the one it is about.
+	if err := s.Send(t.Context(), email.Message{To: "ana@example.com", Key: "password_changed"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(t.Context(), `DELETE FROM marked_addresses`); err != nil {
 		t.Fatal(err)
 	}
@@ -211,6 +215,12 @@ func TestAReportThatNamesItsMailMovesAnEarlierGuess(t *testing.T) {
 	// Another report that names the same mail says nothing new.
 	send("msg_3", mailer.sent[1].MessageID)
 	wantStored(t, pool, "a second report with it", invite, reset)
+	// Nor does it when it comes again, long after the mail that it names.
+	if _, err := pool.Exec(t.Context(), `UPDATE sent_mails SET sent_at = now() - interval '31 days' WHERE message_id = $1`, mailer.sent[1].MessageID); err != nil {
+		t.Fatal(err)
+	}
+	send("msg_3", mailer.sent[1].MessageID)
+	wantStored(t, pool, "the second report again", invite, reset)
 }
 
 // Two reports that arrive at once are about two mails, not both about the latest.
