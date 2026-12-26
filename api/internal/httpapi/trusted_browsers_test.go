@@ -225,8 +225,8 @@ func TestTrustSkipsNothingThatAsksAgain(t *testing.T) {
 		name, method, path, body string
 		status                   int
 	}{
-		{"changing the password", http.MethodPut, "/api/v1/admin/session/password", `{"current_password":"wrong password!!","new_password":"another long passphrase"}`, http.StatusUnauthorized},
-		{"resetting somebody's second step", http.MethodDelete, "/api/v1/admin/users/" + other.String() + "/two-factor", `{}`, http.StatusUnprocessableEntity},
+		{"changing the password", http.MethodPut, "/api/v1/admin/session/password", `{"current_password":"wrong password!!","new_password":"another long passphrase"}`, http.StatusForbidden},
+		{"resetting somebody's second step", http.MethodDelete, "/api/v1/admin/users/" + other.String() + "/two-factor", `{}`, http.StatusForbidden},
 		{"turning two-step off", http.MethodDelete, "/api/v1/admin/security/two-factor", `{}`, http.StatusUnprocessableEntity},
 		{"new recovery codes", http.MethodPost, "/api/v1/admin/security/two-factor/recovery-codes", `{}`, http.StatusUnprocessableEntity},
 	} {
