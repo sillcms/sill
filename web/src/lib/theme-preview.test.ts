@@ -98,6 +98,8 @@ test("previewLinks reads an attribute however it is quoted", () => {
     ['<a class="b" href = "/about/">', `<a class="b" href = "${base}about/">`],
     ["<a href=/about/ class=b>", `<a href="${base}about/" class=b>`],
     ["<form action='/search/'>", `<form action="${base}search/">`],
+    ["<a href=/about\u00a0us/>", `<a href="${base}about%C2%A0us/">`],
+    [`<a href=/about/"/onload=alert(1)/">`, `<a href=/about/"/onload=alert(1)/">`],
     ['<a data-href="/about/" name="href">', '<a data-href="/about/" name="href">'],
   ] as const) {
     expect(previewLinks(html, base, site), html).toBe(kept);

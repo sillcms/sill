@@ -27,7 +27,9 @@ export function previewHref(href: string, base: string, from: URL): string {
 const entities: Record<string, string> = { "&amp;": "&", "&#38;": "&", "&quot;": '"', "&#34;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
 
 const tags = /<[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi;
-const target = /^(<(?:a\s(?:[^"']|"[^"]*"|'[^']*')*?(?<=[\s"'])href|form\s(?:[^"']|"[^"]*"|'[^']*')*?(?<=[\s"'])action)\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+// The spaces are HTML's own: \s also has the non-breaking one, which is part of an
+// address without quotes.
+const target = /^(<(?:a[ \t\n\f\r](?:[^"']|"[^"]*"|'[^']*')*?(?<=[ \t\n\f\r"'])href|form[ \t\n\f\r](?:[^"']|"[^"]*"|'[^']*')*?(?<=[ \t\n\f\r"'])action)[ \t\n\f\r]*=[ \t\n\f\r]*)(?:"([^"]*)"|'([^']*)'|([^ \t\n\f\r"'>]+)(?=[ \t\n\f\r>]))/i;
 
 // Text in an attribute can hold "<a href=" as it is. Every tag is therefore read
 // to its end, so that such text is never taken for a link.
