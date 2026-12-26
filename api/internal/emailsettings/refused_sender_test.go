@@ -107,7 +107,7 @@ func newRefusalTest(t *testing.T) (*Store, *mailServer, *pgxpool.Pool) {
 	pool := testdb.Open(t)
 	server, driver := startMailServer(t)
 	s := NewStore(pool, testConfig, driver)
-	if _, err := s.Put(t.Context(), Settings{SenderName: "News", SenderAddress: "news@example.com", ReplyTo: "help@example.com"}); err != nil {
+	if _, err := s.Put(t.Context(), Settings{SenderName: "News", SenderAddress: "news@example.com", ReplyTo: "help@example.com"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	return s, server, pool
@@ -145,7 +145,7 @@ func TestARefusedSenderIsReplacedByMailFrom(t *testing.T) {
 	}
 
 	// Other settings do not change what the server thinks of the address.
-	o, err := s.Put(t.Context(), Settings{SenderAddress: "news@example.com"})
+	o, err := s.Put(t.Context(), Settings{SenderAddress: "news@example.com"}, nil)
 	if err != nil || o.SenderRefusal == nil {
 		t.Errorf("a save of the same address ended the refusal: %+v, %v", o, err)
 	}
@@ -171,7 +171,7 @@ func TestAnotherSenderEndsTheRefusal(t *testing.T) {
 		t.Fatal("no refusal to end")
 	}
 	for _, address := range []string{"other@example.com", "news@example.com"} {
-		if o, err := s.Put(t.Context(), Settings{SenderAddress: address}); err != nil || o.SenderRefusal != nil {
+		if o, err := s.Put(t.Context(), Settings{SenderAddress: address}, nil); err != nil || o.SenderRefusal != nil {
 			t.Errorf("after saving %s: refusal %+v, %v, want none", address, o.SenderRefusal, err)
 		}
 	}
@@ -200,7 +200,7 @@ func TestOnlyARefusedSenderIsTriedAgain(t *testing.T) {
 	}
 
 	// With MAIL_FROM saved as the sender there is nothing else to try.
-	if _, err := s.Put(t.Context(), Settings{SenderName: "News", SenderAddress: "NoReply@env.example"}); err != nil {
+	if _, err := s.Put(t.Context(), Settings{SenderName: "News", SenderAddress: "NoReply@env.example"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	server.refuses("NoReply@env.example", "553 not yours")

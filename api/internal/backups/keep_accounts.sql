@@ -140,6 +140,11 @@ BEGIN
 	UPDATE notification_preferences p SET email_events = p.email_events - 'drafts.digest'
 		WHERE NOT EXISTS (SELECT FROM pg_temp.notification_preferences_before b WHERE b.user_id = p.user_id
 			AND (b.email_events ->> 'drafts.digest')::boolean AND (b.email_enabled OR NOT p.email_enabled));
+	-- These tables stay as they were, while the accounts come from the backup.
+	UPDATE pg_temp.email_settings_before b SET updated_by = NULL
+		WHERE b.updated_by IS NOT NULL AND NOT EXISTS (SELECT FROM users u WHERE u.id = b.updated_by);
+	UPDATE pg_temp.email_texts_before b SET updated_by = NULL
+		WHERE b.updated_by IS NOT NULL AND NOT EXISTS (SELECT FROM users u WHERE u.id = b.updated_by);
 	FOREACH name IN ARRAY ARRAY['two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings', 'email_texts', 'sent_mails', 'mail_reports', 'marked_addresses'] LOOP
 		EXECUTE format('DELETE FROM %I', name);
 		EXECUTE format('INSERT INTO %I SELECT * FROM pg_temp.%I', name, name || '_before');

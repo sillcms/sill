@@ -5,6 +5,7 @@ import { type FocusEvent, useEffect, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { ApiError, errorText } from './api';
 import { codePointCount, emailKeys, type EmailText, emailTextPreviewQuery, emailTextsQuery, MAX_SUBJECT, MAX_TEXT, restoreEmailText, saveEmailText, TextSchema, type TextValues } from './email';
+import { EmailChange } from './email-change';
 import { TextState } from './email-mails';
 import { applyServerErrors } from './form-errors';
 import { settingsChanged } from './settings';
@@ -130,6 +131,7 @@ function TextEditor({ text }: { text: EmailText }) {
                 <div className="pg-row"><Button size="sm" busy={reloading} onClick={() => void reload()}>{reloading ? 'Reloading…' : 'Reload text'}</Button></div>
               </div>
             )}
+            <EmailChange at={text.updated_at} name={text.updated_by_name} />
             <Field label="Subject" error={errors.subject?.message} count={{ length: codePointCount(subjectValue.trim()), max: MAX_SUBJECT }}>
               <Input dir="auto" autoComplete="off" {...register('subject')} />
             </Field>

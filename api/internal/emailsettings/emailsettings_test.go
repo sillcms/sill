@@ -55,7 +55,7 @@ func TestPutRefusesHeaderInjectionAndBadAddresses(t *testing.T) {
 		{"dkim_selector", Settings{DKIMSelector: "s1._domainkey.example.com."}},
 		{"dkim_selector", Settings{DKIMSelector: "s1 s2"}},
 	} {
-		_, err := s.Put(t.Context(), tc.in)
+		_, err := s.Put(t.Context(), tc.in, nil)
 		var ve ValidationError
 		if !errors.As(err, &ve) || ve.Field != tc.field {
 			t.Errorf("Put(%+v) = %v, want a ValidationError on %s", tc.in, err, tc.field)
@@ -71,14 +71,14 @@ func TestPutRefusesHeaderInjectionAndBadAddresses(t *testing.T) {
 func TestPutRefusesASenderNameTooLongForAMailHeader(t *testing.T) {
 	s := NewStore(testdb.Open(t), testConfig, nil)
 	for _, name := range []string{strings.Repeat("信", 100), strings.Repeat("📬", 100)} {
-		_, err := s.Put(t.Context(), Settings{SenderName: name})
+		_, err := s.Put(t.Context(), Settings{SenderName: name}, nil)
 		var ve ValidationError
 		if !errors.As(err, &ve) || ve.Field != "sender_name" || !strings.Contains(ve.Msg, "too long once encoded") {
 			t.Errorf("Put(100 x %q) = %v, want a ValidationError on sender_name", []rune(name)[0], err)
 		}
 	}
 	for _, name := range []string{strings.Repeat("é", 100), strings.Repeat("信", 50)} {
-		if _, err := s.Put(t.Context(), Settings{SenderName: name}); err != nil {
+		if _, err := s.Put(t.Context(), Settings{SenderName: name}, nil); err != nil {
 			t.Errorf("Put(%d x %q) = %v, want it saved", len([]rune(name)), []rune(name)[0], err)
 		}
 	}
@@ -90,12 +90,12 @@ func TestPutRefusesAnAddressTooLongBesideTheConfiguredName(t *testing.T) {
 	s := NewStore(testdb.Open(t), cfg, nil)
 	long := Settings{SenderAddress: "news@" + strings.Repeat(strings.Repeat("a", 60)+".", 3) + "example"}
 	var ve ValidationError
-	if _, err := s.Put(t.Context(), long); !errors.As(err, &ve) || ve.Field != "sender_address" {
+	if _, err := s.Put(t.Context(), long, nil); !errors.As(err, &ve) || ve.Field != "sender_address" {
 		t.Errorf("Put(long address) = %v, want a ValidationError on sender_address", err)
 	}
 	long.SenderName = "News"
 	for _, in := range []Settings{long, {SenderAddress: "news@example.com"}, {}} {
-		if _, err := s.Put(t.Context(), in); err != nil {
+		if _, err := s.Put(t.Context(), in, nil); err != nil {
 			t.Errorf("Put(%+v) = %v, want it saved", in, err)
 		}
 	}
@@ -116,20 +116,20 @@ func TestPutRefusesASaveFromAnOlderRead(t *testing.T) {
 	if _, err := s.CheckDomain(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := s.Put(t.Context(), Settings{SenderName: "News", UpdatedAt: first.UpdatedAt})
+	saved, err := s.Put(t.Context(), Settings{SenderName: "News", UpdatedAt: first.UpdatedAt}, nil)
 	if err != nil || saved.SenderName != "News" {
 		t.Fatalf("first save = %+v, %v", saved.Settings, err)
 	}
-	if _, err := s.Put(t.Context(), Settings{ReplyTo: "desk@example.com", UpdatedAt: first.UpdatedAt}); !errors.Is(err, ErrStale) || !errors.Is(err, db.ErrConflict) {
+	if _, err := s.Put(t.Context(), Settings{ReplyTo: "desk@example.com", UpdatedAt: first.UpdatedAt}, nil); !errors.Is(err, ErrStale) || !errors.Is(err, db.ErrConflict) {
 		t.Errorf("a save from the older read = %v, want ErrStale", err)
 	}
 	if o, err := s.Get(t.Context()); err != nil || o.SenderName != "News" || o.ReplyTo != "" {
 		t.Errorf("after the refused save: %+v, %v, want the newer save kept", o.Settings, err)
 	}
-	if o, err := s.Put(t.Context(), Settings{SenderName: "News", ReplyTo: "desk@example.com", UpdatedAt: saved.UpdatedAt}); err != nil || o.ReplyTo != "desk@example.com" {
+	if o, err := s.Put(t.Context(), Settings{SenderName: "News", ReplyTo: "desk@example.com", UpdatedAt: saved.UpdatedAt}, nil); err != nil || o.ReplyTo != "desk@example.com" {
 		t.Errorf("a save from the latest read = %+v, %v", o.Settings, err)
 	}
-	if _, err := s.Put(t.Context(), Settings{SenderName: "Desk"}); err != nil {
+	if _, err := s.Put(t.Context(), Settings{SenderName: "Desk"}, nil); err != nil {
 		t.Errorf("a save that names no read = %v, want it saved", err)
 	}
 	if list, err := s.Mails(t.Context()); err != nil || !slices.ContainsFunc(list, func(m Mail) bool { return m.Key == notifications.EventTokenExpiring && !m.Enabled }) {
@@ -148,7 +148,7 @@ func TestOnlyOneOfTwoSavesFromTheSameReadPasses(t *testing.T) {
 		var wg sync.WaitGroup
 		for i := range errs {
 			wg.Go(func() {
-				_, errs[i] = s.Put(t.Context(), Settings{SenderName: fmt.Sprintf("%s %d", round, i), UpdatedAt: read.UpdatedAt})
+				_, errs[i] = s.Put(t.Context(), Settings{SenderName: fmt.Sprintf("%s %d", round, i), UpdatedAt: read.UpdatedAt}, nil)
 			})
 		}
 		wg.Wait()
@@ -179,13 +179,13 @@ func TestSendUsesTheSavedSenderAndFallsBackToTheEnvironment(t *testing.T) {
 	if m := send(); m.From != `"Sill" <noreply@env.example>` || m.ReplyTo != "" {
 		t.Errorf("without settings: from %q, reply to %q", m.From, m.ReplyTo)
 	}
-	if _, err := s.Put(t.Context(), Settings{SenderAddress: "news@example.com", ReplyTo: "help@example.com"}); err != nil {
+	if _, err := s.Put(t.Context(), Settings{SenderAddress: "news@example.com", ReplyTo: "help@example.com"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if m := send(); m.From != `"Sill" <news@example.com>` || m.ReplyTo != "help@example.com" {
 		t.Errorf("with an address: from %q, reply to %q", m.From, m.ReplyTo)
 	}
-	if _, err := s.Put(t.Context(), Settings{SenderName: "News"}); err != nil {
+	if _, err := s.Put(t.Context(), Settings{SenderName: "News"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if m := send(); m.From != `"News" <noreply@env.example>` {
@@ -227,7 +227,7 @@ func TestPutEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A sender save and an events save share the row and must not undo each other.
-	if _, err := s.Put(t.Context(), Settings{SenderName: "News"}); err != nil {
+	if _, err := s.Put(t.Context(), Settings{SenderName: "News"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	after, err := s.Mails(t.Context())
@@ -446,7 +446,7 @@ func TestCheckDomain(t *testing.T) {
 			s := NewStore(testdb.Open(t), testConfig, nil)
 			z := &zone{records: tc.records}
 			s.LookupTXT = z.lookup
-			if _, err := s.Put(t.Context(), Settings{SenderAddress: tc.address, DKIMSelector: "s1"}); err != nil {
+			if _, err := s.Put(t.Context(), Settings{SenderAddress: tc.address, DKIMSelector: "s1"}, nil); err != nil {
 				t.Fatal(err)
 			}
 			check, err := s.CheckDomain(t.Context())
@@ -505,15 +505,15 @@ func TestDomainCheckIsKeptForTheDomainItLookedAt(t *testing.T) {
 		t.Errorf("DMARC after a timeout = %+v", dmarc)
 	}
 
-	if o, err = s.Put(t.Context(), Settings{SenderAddress: "news@example.com"}); err != nil || o.DomainCheck != nil {
+	if o, err = s.Put(t.Context(), Settings{SenderAddress: "news@example.com"}, nil); err != nil || o.DomainCheck != nil {
 		t.Errorf("another domain still shows the old check: %+v, %v", o.DomainCheck, err)
 	}
-	if o, err = s.Put(t.Context(), Settings{SenderAddress: "other@ENV.example"}); err != nil || o.DomainCheck == nil {
+	if o, err = s.Put(t.Context(), Settings{SenderAddress: "other@ENV.example"}, nil); err != nil || o.DomainCheck == nil {
 		t.Errorf("the checked domain lost its check: %+v, %v", o.DomainCheck, err)
 	}
 
 	none := NewStore(s.pool, Config{}, nil)
-	if _, err := none.Put(t.Context(), Settings{}); err != nil {
+	if _, err := none.Put(t.Context(), Settings{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var ve ValidationError

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/email"
 	"gocms/api/internal/mailtexts"
@@ -23,19 +24,22 @@ var (
 )
 
 // Text is what one mail says, with its placeholders. While Edited is false it is
-// the built-in text and UpdatedAt is 1970-01-01. Problem says why an edited text
-// cannot be sent: a later version of Sill can need a placeholder that it lacks, or
-// drop one that it has. The mail then goes out with the built-in text.
+// the built-in text; UpdatedAt is 1970-01-01 until a first edit or restore.
+// Problem says why an edited text cannot be sent: a later version of Sill can
+// need a placeholder that it lacks, or drop one that it has. The mail then goes
+// out with the built-in text.
 type Text struct {
-	Key          string        `json:"key"`
-	Name         string        `json:"name"`
-	Description  string        `json:"description"`
-	Subject      string        `json:"subject"`
-	Text         string        `json:"text"`
-	Edited       bool          `json:"edited"`
-	Problem      *string       `json:"problem"`
-	Placeholders []Placeholder `json:"placeholders"`
-	UpdatedAt    time.Time     `json:"updated_at"`
+	Key            string        `json:"key"`
+	Name           string        `json:"name"`
+	Description    string        `json:"description"`
+	Subject        string        `json:"subject"`
+	Text           string        `json:"text"`
+	Edited         bool          `json:"edited"`
+	Problem        *string       `json:"problem"`
+	Placeholders   []Placeholder `json:"placeholders"`
+	UpdatedAt      time.Time     `json:"updated_at"`
+	UpdatedByName  *string       `json:"updated_by_name"`
+	UpdatedByEmail *string       `json:"updated_by_email"`
 }
 
 // Placeholder is a name in braces that a text can use. TextOnly keeps it out of
@@ -56,18 +60,22 @@ type TextInput struct {
 	UpdatedAt *time.Time `json:"updated_at"`
 }
 
-// never is the UpdatedAt of a text that nobody edited.
+// never is the UpdatedAt of a text that nobody edited or restored.
 var never = time.Unix(0, 0).UTC()
 
 type savedText struct {
 	Key, Subject, Text string
 	UpdatedAt          time.Time
+	Edited             bool
+	UpdatedByName      *string
+	UpdatedByEmail     *string
 }
 
-// savedTexts returns the edited text of the mail called key, or of every mail
+// savedTexts returns the saved text of the mail called key, or of every mail
 // when key is empty, by key.
 func (s *Store) savedTexts(ctx context.Context, key string) (map[string]savedText, error) {
-	rows, err := s.pool.Query(ctx, `SELECT key, subject, text, updated_at FROM email_texts WHERE $1 IN ('', key)`, key)
+	rows, err := s.pool.Query(ctx, `SELECT t.key, t.subject, t.text, t.updated_at, t.edited, u.name, u.email
+		FROM email_texts t LEFT JOIN users u ON u.id = t.updated_by WHERE $1 IN ('', t.key)`, key)
 	if err != nil {
 		return nil, fmt.Errorf("load mail texts: %w", err)
 	}
@@ -86,9 +94,9 @@ func (s *Store) savedTexts(ctx context.Context, key string) (map[string]savedTex
 // whether it did. A text that cannot be sent never holds back the mail: m then
 // keeps the built-in one, and the log says so once for each save of the text.
 func (s *Store) worded(ctx context.Context, m email.Message, texts map[string]savedText) (email.Message, bool) {
-	t, edited := texts[m.Key]
+	t, saved := texts[m.Key]
 	mail := mailtexts.Find(m.Key)
-	if !edited || mail == nil {
+	if !saved || !t.Edited || mail == nil {
 		return m, false
 	}
 	if err := mail.Check(t.Subject, t.Text); err != nil {
@@ -113,9 +121,12 @@ func (s *Store) text(mail *mailtexts.Mail, texts map[string]savedText) Text {
 		})
 	}
 	if saved, ok := texts[mail.Key]; ok {
-		t.Subject, t.Text, t.UpdatedAt, t.Edited = saved.Subject, saved.Text, saved.UpdatedAt, true
-		if err := mail.Check(saved.Subject, saved.Text); err != nil {
-			t.Problem = new(err.Error())
+		t.UpdatedAt, t.UpdatedByName, t.UpdatedByEmail = saved.UpdatedAt, saved.UpdatedByName, saved.UpdatedByEmail
+		if saved.Edited {
+			t.Subject, t.Text, t.Edited = saved.Subject, saved.Text, true
+			if err := mail.Check(saved.Subject, saved.Text); err != nil {
+				t.Problem = new(err.Error())
+			}
 		}
 	}
 	return t
@@ -160,21 +171,25 @@ func (s *Store) PreviewText(key string, in TextInput) (Preview, error) {
 // PutText saves the text of the mail called key. It returns ErrNoText for an
 // unknown key, a mailtexts.ValidationError for a text that cannot be sent, and
 // ErrStaleText when the text read at in.UpdatedAt is no longer the one in use.
-func (s *Store) PutText(ctx context.Context, key string, in TextInput) (Text, error) {
+func (s *Store) PutText(ctx context.Context, key string, in TextInput, actor *auth.User) (Text, error) {
 	mail, in, err := checked(key, in)
 	if err != nil {
 		return Text{}, err
 	}
-	saved := savedText{Key: key, Subject: in.Subject, Text: in.Text}
+	saved := savedText{Key: key, Subject: in.Subject, Text: in.Text, Edited: true}
+	saved.UpdatedByName, saved.UpdatedByEmail = authorNames(actor)
 	// The condition is part of each write, so of two saves made against the same
 	// read only one passes.
-	args := []any{key, in.Subject, in.Text}
-	write := `INSERT INTO email_texts (key, subject, text) VALUES ($1, $2, $3)
-		ON CONFLICT (key) DO UPDATE SET subject = EXCLUDED.subject, text = EXCLUDED.text, updated_at = now() RETURNING updated_at`
+	args := []any{key, in.Subject, in.Text, authorID(actor)}
+	write := `INSERT INTO email_texts (key, subject, text, edited, updated_by) VALUES ($1, $2, $3, true, $4)
+		ON CONFLICT (key) DO UPDATE SET subject = EXCLUDED.subject, text = EXCLUDED.text, edited = true, updated_at = now(), updated_by = EXCLUDED.updated_by
+		RETURNING updated_at`
 	if in.UpdatedAt != nil && in.UpdatedAt.Equal(never) {
-		write = `INSERT INTO email_texts (key, subject, text) VALUES ($1, $2, $3) ON CONFLICT (key) DO NOTHING RETURNING updated_at`
+		write = `INSERT INTO email_texts (key, subject, text, edited, updated_by) VALUES ($1, $2, $3, true, $4)
+			ON CONFLICT (key) DO NOTHING RETURNING updated_at`
 	} else if in.UpdatedAt != nil {
-		write = `UPDATE email_texts SET subject = $2, text = $3, updated_at = now() WHERE key = $1 AND updated_at = $4 RETURNING updated_at`
+		write = `UPDATE email_texts SET subject = $2, text = $3, edited = true, updated_at = now(), updated_by = $4
+			WHERE key = $1 AND updated_at = $5 RETURNING updated_at`
 		args = append(args, *in.UpdatedAt)
 	}
 	err = s.pool.QueryRow(ctx, write, args...).Scan(&saved.UpdatedAt)
@@ -191,21 +206,45 @@ func (s *Store) PutText(ctx context.Context, key string, in TextInput) (Text, er
 // with the built-in one again. It returns ErrNoText for an unknown key, and
 // ErrStaleText when the text read at readAt, which can be nil, is no longer the
 // one in use.
-func (s *Store) RestoreText(ctx context.Context, key string, readAt *time.Time) (Text, error) {
+func (s *Store) RestoreText(ctx context.Context, key string, readAt *time.Time, actor *auth.User) (Text, error) {
 	mail := mailtexts.Find(key)
 	if mail == nil {
 		return Text{}, ErrNoText
 	}
-	var stale bool
-	readEdited := readAt != nil && !readAt.Equal(never)
+	var changedAt, currentAt *time.Time
+	var wasEdited *bool
+	var currentName, currentEmail *string
 	err := s.pool.QueryRow(ctx, `
-		WITH removed AS (DELETE FROM email_texts WHERE key = $1 AND ($2::timestamptz IS NULL OR updated_at = $2) RETURNING key)
-		SELECT NOT EXISTS (SELECT 1 FROM removed) AND (EXISTS (SELECT 1 FROM email_texts WHERE key = $1) OR $3)`, key, readAt, readEdited).Scan(&stale)
+		WITH current AS (
+			SELECT t.edited, t.updated_at, u.name, u.email FROM email_texts t
+			LEFT JOIN users u ON u.id = t.updated_by WHERE t.key = $1
+		), changed AS (
+			UPDATE email_texts SET subject = '', text = '', edited = false, updated_at = now(), updated_by = $3
+			WHERE key = $1 AND edited AND ($2::timestamptz IS NULL OR updated_at = $2)
+			RETURNING updated_at
+		)
+		SELECT (SELECT updated_at FROM changed), (SELECT edited FROM current), (SELECT updated_at FROM current),
+			(SELECT name FROM current), (SELECT email FROM current)`, key, readAt, authorID(actor)).
+		Scan(&changedAt, &wasEdited, &currentAt, &currentName, &currentEmail)
 	if err != nil {
 		return Text{}, fmt.Errorf("restore mail text: %w", err)
 	}
+	if changedAt != nil {
+		saved := savedText{Key: key, UpdatedAt: *changedAt}
+		saved.UpdatedByName, saved.UpdatedByEmail = authorNames(actor)
+		return s.text(mail, map[string]savedText{key: saved}), nil
+	}
+	stale := false
+	if wasEdited == nil {
+		stale = readAt != nil && !readAt.Equal(never)
+	} else if readAt != nil && (currentAt == nil || !readAt.Equal(*currentAt)) {
+		stale = *wasEdited || !readAt.Equal(never)
+	}
 	if stale {
 		return Text{}, ErrStaleText
+	}
+	if currentAt != nil {
+		return s.text(mail, map[string]savedText{key: {Key: key, UpdatedAt: *currentAt, UpdatedByName: currentName, UpdatedByEmail: currentEmail}}), nil
 	}
 	return s.text(mail, nil), nil
 }
