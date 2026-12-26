@@ -16,7 +16,7 @@ function files(dir: string): string[] {
 
 describe("feature files", () => {
   test("cover the areas the map starts with", () => {
-    expect(features.map((f) => f.id).sort()).toEqual(["account-security", "cache-settings", "email", "entries", "home", "media", "menus", "publishing", "redirects", "terms", "theme", "users"]);
+    expect(features.map((f) => f.id).sort()).toEqual(["account-security", "audit-log", "cache-settings", "email", "entries", "home", "media", "menus", "publishing", "redirects", "terms", "theme", "users"]);
   });
 
   for (const f of features) {

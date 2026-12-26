@@ -25,6 +25,7 @@ export type NavIcon =
   | 'users'
   | 'key'
   | 'shield'
+  | 'audit'
   | 'refresh'
   | 'settings'
   | 'calendar'
@@ -51,6 +52,7 @@ export type NavItem = {
     | '/publishing'
     | '/settings'
     | '/settings/languages'
+    | '/settings/audit-log'
     | '/calendar'
     | '/releases'
     | '/integrations'
@@ -131,6 +133,7 @@ export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined,
         { id: 'users', label: 'Users', icon: 'users', to: '/users', show: can(who, 'users:manage') },
         { id: 'tokens', label: 'API tokens', icon: 'key', to: '/tokens' },
         { id: 'security', label: 'Security', icon: 'shield', to: '/security', show: can(who, 'settings:manage') },
+        { id: 'audit-log', label: 'Audit log', icon: 'audit', to: '/settings/audit-log', show: can(who, 'audit:read') },
         { id: 'integrations', label: 'Integrations', icon: 'integrations', to: '/integrations', show: can(who, 'integrations:read') },
         {
           id: 'publishing',
@@ -199,6 +202,7 @@ export function crumbs(groups: readonly NavGroup[], pathname: string, type: unkn
   if (section === 'account' && rest.length > 0) {
     return [{ label: 'Your account', to: '/account' }, { label: ACCOUNT_PAGES[rest.join('/')] ?? 'Edit' }];
   }
+  if (section === 'settings' && rest[0] === 'audit-log') return [{ label: 'Settings', to: '/settings' }, { label: 'Audit log' }];
   if (section === 'settings') {
     const page = settingsSections.find((item) => item.to === pathname.replace(/\/$/, ''));
     if (page) return [{ label: 'Settings', to: '/settings' }, { label: page.label }];
