@@ -660,42 +660,28 @@ func Load() (Config, error) {
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")
 	}
-	served := []string{c.StaticOutputDir, c.WebDir}
-	if c.MediaDriver == "local" {
-		served = append(served, c.MediaDir)
-	}
-	backupDir, err := resolvedPath(c.BackupDir)
+	served, err := c.servedDirs()
 	if err != nil {
-		return c, errors.New("BACKUP_DIR: " + err.Error())
+		return c, err
 	}
-	for _, dir := range served {
-		if dir == "" {
-			continue
-		}
-		public, err := resolvedPath(dir)
-		if err != nil {
-			return c, fmt.Errorf("compare BACKUP_DIR with %s: %w", dir, err)
-		}
-		if within(backupDir, public) {
+	backups, err := locate("BACKUP_DIR", c.BackupDir)
+	if err != nil {
+		return c, err
+	}
+	for _, public := range served {
+		if backups.within(public) {
 			return c, errors.New("BACKUP_DIR must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
 		}
 	}
 	if c.LogArchiveDir != "" {
-		archiveDir, err := resolvedPath(c.LogArchiveDir)
+		archive, err := locate("LOG_ARCHIVE_DIR", c.LogArchiveDir)
 		if err != nil {
-			return c, errors.New("LOG_ARCHIVE_DIR: " + err.Error())
+			return c, err
 		}
-		for _, dir := range served {
-			if dir == "" {
-				continue
-			}
-			public, err := resolvedPath(dir)
-			if err != nil {
-				return c, fmt.Errorf("compare LOG_ARCHIVE_DIR with %s: %w", dir, err)
-			}
+		for _, public := range served {
 			// A parent is refused too: the archive directory becomes private, which
 			// would close the served directory to a separate web server.
-			if within(archiveDir, public) || within(public, archiveDir) {
+			if archive.within(public) || public.within(archive) {
 				return c, errors.New("LOG_ARCHIVE_DIR must not overlap MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
 			}
 		}
@@ -762,15 +748,15 @@ func getenv(k, def string) string {
 // (EXPORT_DIR/objectPrefix), the local media directory and, with the static
 // publisher, the static output directory, then refuses an export directory
 // that overlaps either of the other two: the front door serves both to
-// anyone, and exports can hold drafts and private entries. Paths are compared
-// after every symlink is resolved, so creating the directories first is what
+// anyone, and exports can hold drafts and private entries. Symlinks are
+// resolved for the comparison, so creating the directories first is what
 // makes a link to a missing target resolvable or an error. Without the static
 // publisher nothing is written to or served from the static output directory,
 // so it is checked only when it already exists.
 func (c Config) CheckExportDir(objectPrefix string) error {
-	objects, err := realDir(filepath.Join(c.ExportDir, objectPrefix))
+	objects, err := createdDir("EXPORT_DIR", filepath.Join(c.ExportDir, objectPrefix))
 	if err != nil {
-		return fmt.Errorf("EXPORT_DIR: %w", err)
+		return err
 	}
 	var public []struct{ name, dir string }
 	if _, err := os.Stat(c.StaticOutputDir); err == nil || slices.Contains(c.Publishers, "static") {
@@ -780,26 +766,73 @@ func (c Config) CheckExportDir(objectPrefix string) error {
 		public = append(public, struct{ name, dir string }{"MEDIA_DIR", c.MediaDir})
 	}
 	for _, p := range public {
-		dir, err := realDir(p.dir)
+		dir, err := createdDir(p.name, p.dir)
 		if err != nil {
-			return fmt.Errorf("%s: %w", p.name, err)
+			return err
 		}
-		if within(objects, dir) || within(dir, objects) {
+		if objects.within(dir) || dir.within(objects) {
 			return fmt.Errorf("EXPORT_DIR must not overlap %s, which is served publicly", p.name)
 		}
 	}
 	return nil
 }
 
-func realDir(p string) (string, error) {
-	if err := os.MkdirAll(p, 0o755); err != nil {
-		return "", err
+// servedDirs returns the directories that are served to anyone.
+func (c Config) servedDirs() ([]location, error) {
+	dirs := []struct{ name, dir string }{{"STATIC_OUTPUT_DIR", c.StaticOutputDir}, {"WEB_DIR", c.WebDir}}
+	if c.MediaDriver == "local" {
+		dirs = append(dirs, struct{ name, dir string }{"MEDIA_DIR", c.MediaDir})
 	}
-	abs, err := filepath.Abs(p)
+	var out []location
+	for _, d := range dirs {
+		if d.dir == "" {
+			continue
+		}
+		l, err := locate(d.name, d.dir)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, nil
+}
+
+// location is where a directory setting leads: the directory itself, then each
+// directory above it as the setting names it, all with symlinks resolved.
+type location []string
+
+// locate finds the directory of the named setting, which may not exist yet.
+func locate(name, dir string) (location, error) {
+	path, err := filepath.Abs(dir)
 	if err != nil {
-		return "", err
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	return filepath.EvalSymlinks(abs)
+	var l location
+	for {
+		real, err := resolvedPath(path)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		l = append(l, real)
+		parent := filepath.Dir(path)
+		if parent == path {
+			return l, nil
+		}
+		path = parent
+	}
+}
+
+func createdDir(name, dir string) (location, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return locate(name, dir)
+}
+
+// within reports whether l is root or below it. A link inside root counts even
+// when it leads out of root, because a server that serves root follows it.
+func (l location) within(root location) bool {
+	return slices.ContainsFunc(l, func(dir string) bool { return within(dir, root[0]) })
 }
 
 // resolvedPath returns p as an absolute path with every symlink resolved. The

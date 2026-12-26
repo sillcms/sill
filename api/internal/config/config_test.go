@@ -225,7 +225,10 @@ func TestLoadResolvesSymlinksOfTheLogArchiveDir(t *testing.T) {
 	if err := os.MkdirAll(at("media"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for link, target := range map[string]string{"to-media": "media", "dangling": "missing"} {
+	if err := os.MkdirAll(at("private"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"to-media": "media", "dangling": "missing", "media/out": "private"} {
 		if err := os.Symlink(at(target), at(link)); err != nil {
 			t.Fatal(err)
 		}
@@ -239,6 +242,7 @@ func TestLoadResolvesSymlinksOfTheLogArchiveDir(t *testing.T) {
 		{name: "archive is below a link into media", media: "media", archive: "to-media/logs", refused: true},
 		{name: "media is a link", media: "to-media", archive: "media/logs", refused: true},
 		{name: "link to a missing target", media: "media", archive: "dangling/logs", refused: true},
+		{name: "archive is a link out of media", media: "media", archive: "media/out", refused: true},
 		{name: "separate and not created yet", media: "media", archive: "private/logs"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -271,7 +275,10 @@ func TestLoadResolvesSymlinksOfTheBackupDir(t *testing.T) {
 	if err := os.MkdirAll(at("media"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for link, target := range map[string]string{"to-media": "media", "dangling": "missing"} {
+	if err := os.MkdirAll(at("private"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"to-media": "media", "dangling": "missing", "media/out": "private"} {
 		if err := os.Symlink(at(target), at(link)); err != nil {
 			t.Fatal(err)
 		}
@@ -285,6 +292,9 @@ func TestLoadResolvesSymlinksOfTheBackupDir(t *testing.T) {
 		{name: "backups are below a link into media", media: "media", backups: "to-media/backups", refused: true},
 		{name: "media is a link", media: "to-media", backups: "media/backups", refused: true},
 		{name: "link to a missing target", media: "media", backups: "dangling/backups", refused: true},
+		{name: "backups are a link out of media", media: "media", backups: "media/out", refused: true},
+		{name: "backups are below a link out of media", media: "media", backups: "media/out/backups", refused: true},
+		{name: "media is a link and backups a link out of it", media: "to-media", backups: "media/out", refused: true},
 		{name: "separate and not created yet", media: "media", backups: "private/backups"},
 		{name: "media below the backups", media: "media", backups: "."},
 	} {
@@ -293,6 +303,23 @@ func TestLoadResolvesSymlinksOfTheBackupDir(t *testing.T) {
 			t.Setenv("BACKUP_DIR", at(tc.backups))
 			if _, err := Load(); (err != nil) != tc.refused {
 				t.Fatalf("Load err = %v, want refused %v", err, tc.refused)
+			}
+		})
+	}
+}
+
+// The defaults apply when nobody set the variable, so the error has to name it.
+func TestLoadNamesThePublicDirectoryItCannotResolve(t *testing.T) {
+	dangling := filepath.Join(t.TempDir(), "dangling")
+	if err := os.Symlink(dangling+"-target", dangling); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, name := range []string{"MEDIA_DIR", "STATIC_OUTPUT_DIR", "WEB_DIR", "BACKUP_DIR"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, dangling)
+			if _, err := Load(); err == nil || !strings.HasPrefix(err.Error(), name+": ") {
+				t.Fatalf("Load err = %v, want it to start with %s", err, name)
 			}
 		})
 	}

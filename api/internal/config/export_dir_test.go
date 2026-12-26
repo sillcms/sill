@@ -27,6 +27,7 @@ func TestCheckExportDirRejectsOverlapWithPublicDirs(t *testing.T) {
 		{name: "export inside media in other letters", mediaDriver: "local", media: "media", static: "site", export: "MEDIA/private", wantErr: "MEDIA_DIR"},
 		{name: "media on s3", mediaDriver: "s3", media: "root/exports", static: "site", export: "root"},
 		{name: "through an existing symlink", mediaDriver: "local", media: "media", static: "site", export: "link/private", link: "link", target: "media", wantErr: "MEDIA_DIR"},
+		{name: "a symlink out of media", mediaDriver: "local", media: "media", static: "site", export: "media/link", link: "media/link", target: "private", wantErr: "MEDIA_DIR"},
 		{name: "through a dangling symlink", mediaDriver: "local", media: "missing/media", static: "site", export: "link/private", link: "link", target: "missing/media", dangling: true, wantErr: "EXPORT_DIR"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -38,6 +39,9 @@ func TestCheckExportDirRejectsOverlapWithPublicDirs(t *testing.T) {
 				}
 			}
 			if tc.link != "" {
+				if err := os.MkdirAll(filepath.Dir(at(tc.link)), 0o755); err != nil {
+					t.Fatal(err)
+				}
 				if err := os.Symlink(at(tc.target), at(tc.link)); err != nil {
 					t.Fatal(err)
 				}
