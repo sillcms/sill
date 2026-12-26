@@ -1505,7 +1505,7 @@ export interface paths {
         get?: never;
         /**
          * Change my password; signs out my other sessions
-         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys, any outstanding reset link and a pending email change. The calling session stays signed in.
+         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, any outstanding reset link and a pending email change. It removes the user's passkeys unless their role needs a second step, their time to set one up is over and a passkey is the only second step they have; those stay and need the new password once before signing in alone again. The calling session stays signed in.
          */
         put: operations["changePassword"];
         post?: never;
