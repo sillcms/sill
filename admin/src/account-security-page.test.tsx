@@ -145,6 +145,21 @@ test('trusted browsers stay away when the site does not allow them or someone vi
   expect(await renderPage({ ...status, allow_trusted_browsers: true }, [], [laptop], viewedAs)).not.toContain('Trusted browsers');
 });
 
+
+test('Account security shows the password change date only for the person themselves', async () => {
+  const status: TwoFactorStatus = { enabled: false, required: false, recovery_codes_remaining: 0, ...bothMethods };
+  const withPassword: Profile = { ...profile, password_changed_at: '2026-01-02T15:04:05Z' };
+  const html = await renderPage(status, [], [], withPassword);
+  expect(html).toContain('Password last changed');
+  expect(html).toContain(formatDate('2026-01-02T15:04:05Z'));
+  expect(await renderPage(status, [], [], profile)).not.toContain('Password last changed');
+  const viewedAs: Profile = { ...withPassword, impersonation: {
+    id: 'i1', administrator_id: 'u2', administrator_name: 'Boss', target_id: 'u1', target_name: 'Admin', reason: 'Help',
+    started_at: '2026-12-01T09:00:00Z', expires_at: '2026-12-01T10:00:00Z', ended_at: null, end_cause: '', active: true,
+  } };
+  expect(await renderPage(status, [], [], viewedAs)).not.toContain('Password last changed');
+});
+
 test('a method that does not count says so and offers no way to turn it on', async () => {
   const off = { enabled: false, required: true, recovery_codes_remaining: 0, allow_trusted_browsers: false };
   const passkeyOnly = await renderPage({ ...off, allowed_methods: ['passkey'] }, []);

@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -411,6 +412,44 @@ func keepSignedInOverHTTP(t *testing.T, chosen time.Duration, prepare func(*test
 	})
 }
 
+// The choice on the second-step screen replaces the one the first step stored,
+// so switching from a passkey to a recovery code keeps it.
+func TestKeepSignedInChosenAtTheSecondStep(t *testing.T) {
+	app, pool := passkeyApp(t)
+	personWithPassword(t, pool, "me@example.test")
+	store := auth.NewStore(pool)
+	if err := store.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+		t.Fatal(err)
+	}
+	enrollment, err := store.StartTwoFactorEnrollment(t.Context(), userIDByEmail(t, pool, "me@example.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE user_totp SET enabled = true`); err != nil {
+		t.Fatal(err)
+	}
+	for i, tt := range []struct {
+		first, second bool
+		want          time.Duration
+	}{
+		{false, true, 90 * 24 * time.Hour},
+		{true, false, 24 * time.Hour},
+	} {
+		resp := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session", "", true,
+			fmt.Sprintf(`{"email":"me@example.test","password":%q,"keep_signed_in":%t}`, sessionPassword, tt.first))
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("password step = %d, want 202", resp.StatusCode)
+		}
+		resp = cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", sessionCookie(t, resp).Value, true,
+			fmt.Sprintf(`{"recovery_code":%q,"keep_signed_in":%t}`, enrollment.RecoveryCodes[i], tt.second))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("code step = %d, want 200", resp.StatusCode)
+		}
+		wantIn(t, fmt.Sprintf("first %t, second %t", tt.first, tt.second), sessionCookie(t, resp).Expires, tt.want)
+	}
+}
+
+// A link on another site, or in a mail, must not choose for the person who
 // A link on another site, or in a mail, must not choose for the person who
 // follows it.
 func TestSingleSignOnLinkCannotKeepSomeoneSignedIn(t *testing.T) {

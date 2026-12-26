@@ -154,6 +154,94 @@ func TestTwoStepGracePeriodCountsFromTheRuleOrTheRole(t *testing.T) {
 	}
 }
 
+// While the days to replace an app run, its code still proves the person but
+// does not count as the second step. Once they are over, the same code leads to
+// the set-up of one that counts.
+func TestAnAppThatStoppedCountingStillProvesThePerson(t *testing.T) {
+	app, pool, store := twoStepApp(t, func(d *httpapi.Deps) { d.PasskeysEnabled = true })
+	id, email, _ := passwordUser(t, app, pool, auth.RoleEditor)
+	enrollment, err := store.StartTwoFactorEnrollment(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := enrollmentSecretFromURI(t, enrollment.URI)
+	if _, err := pool.Exec(t.Context(), `UPDATE user_totp SET enabled = true WHERE user_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	putTwoStepPolicy(t, app, `{"required_roles":["editor"],"grace_days":14}`)
+	passTwoStepTime(t, pool, 100*twoStepDay)
+	putTwoStepPolicy(t, app, `{"required_roles":["editor"],"grace_days":14,"allowed_methods":["passkey"]}`)
+
+	type challenge struct {
+		Data struct {
+			Method   string `json:"method"`
+			SetUp    bool   `json:"setup_required"`
+			CanTrust bool   `json:"can_trust_browser"`
+			Recovery bool   `json:"can_use_recovery_code"`
+		} `json:"data"`
+	}
+	signIn := func() (*http.Response, challenge) {
+		t.Helper()
+		resp := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session", "", true,
+			`{"email":"`+email+`","password":"`+sessionPassword+`","keep_signed_in":true}`)
+		var out challenge
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode first step: %v", err)
+		}
+		return resp, out
+	}
+	resp, first := signIn()
+	if resp.StatusCode != http.StatusAccepted || first.Data.Method != "totp" || first.Data.SetUp || first.Data.CanTrust || first.Data.Recovery {
+		t.Fatalf("first step in the days = %d %+v, want 202 for the app without trust, recovery codes or set-up", resp.StatusCode, first.Data)
+	}
+	pending := sessionCookie(t, resp)
+	resp = cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", pending.Value, true,
+		`{"recovery_code":"`+enrollment.RecoveryCodes[0]+`"}`)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("a recovery code of an app that no longer counts = %d, want 409, as the first step says", resp.StatusCode)
+	}
+	resp = cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", pending.Value, true,
+		`{"code":"`+testTOTPCode(t, secret)+`","trust_browser":true}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the app code in the days = %d, want 200", resp.StatusCode)
+	}
+	if responseCookie(resp, trustCookieName) != nil {
+		t.Fatal("the transitional proof trusted the browser")
+	}
+	kept := sessionCookie(t, resp)
+	wantIn(t, "the transitional session", kept.Expires, 14*twoStepDay)
+	if status, _ := cookieCall(t, app, http.MethodGet, "/api/v1/admin/session", kept.Value, ""); status != http.StatusOK {
+		t.Fatalf("the transitional session opens the admin = %d, want 200", status)
+	}
+
+	putTwoStepPolicy(t, app, `{"required_roles":["editor"],"grace_days":0,"allowed_methods":["passkey"]}`)
+	if status, _ := cookieCall(t, app, http.MethodGet, "/api/v1/admin/session", kept.Value, ""); status != http.StatusUnauthorized {
+		t.Fatalf("the transitional session outlived its days = %d, want 401", status)
+	}
+	resp, first = signIn()
+	if resp.StatusCode != http.StatusAccepted || first.Data.Method != "totp" || first.Data.SetUp {
+		t.Fatalf("first step after the days = %d %+v, want 202 for the app", resp.StatusCode, first.Data)
+	}
+	pending = sessionCookie(t, resp)
+	resp = cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", pending.Value, true,
+		`{"code":"`+testTOTPCodeAt(t, secret, time.Now().Add(30*time.Second))+`"}`)
+	var next challenge
+	if err := json.NewDecoder(resp.Body).Decode(&next); err != nil {
+		t.Fatalf("decode second step: %v", err)
+	}
+	if resp.StatusCode != http.StatusAccepted || next.Data.Method != "passkey" || !next.Data.SetUp {
+		t.Fatalf("the app code after the days = %d %+v, want 202 with the passkey set-up", resp.StatusCode, next.Data)
+	}
+	waiting := sessionCookie(t, resp).Value
+	if status, _ := cookieCall(t, app, http.MethodGet, "/api/v1/admin/session", waiting, ""); status != http.StatusUnauthorized {
+		t.Fatalf("the session that waits for set-up opens the admin = %d, want 401", status)
+	}
+	resp = cookieRequest(t, app, http.MethodPost, "/api/v1/admin/security/passkeys/register/begin", waiting, true, `{"password":"`+sessionPassword+`"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the waiting session starts the passkey set-up = %d, want 200", resp.StatusCode)
+	}
+}
+
 func TestOnlyANewRequirementStartsTheTwoStepDeadline(t *testing.T) {
 	app, pool, _ := twoStepApp(t)
 	_, email, _ := passwordUser(t, app, pool, auth.RoleEditor)

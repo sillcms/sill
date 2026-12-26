@@ -77,9 +77,10 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 				return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 			}
 			type verificationInput struct {
-				Code         string `json:"code"`
-				RecoveryCode string `json:"recovery_code"`
-				TrustBrowser bool   `json:"trust_browser"`
+				Code               string `json:"code"`
+				RecoveryCode       string `json:"recovery_code"`
+				TrustBrowser       bool   `json:"trust_browser"`
+				KeepSignedInChoice *bool  `json:"keep_signed_in"`
 			}
 			in, err := bindBody[verificationInput](c)
 			if err != nil {
@@ -122,6 +123,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			}
 			meta := loginMetadata(c, d)
 			meta.TrustBrowser = in.TrustBrowser
+			meta.KeepSignedInChoice = in.KeepSignedInChoice
 			result, err := d.Auth.CompleteTwoFactorLogin(c.Context(), cookie, code, recovery, meta)
 			if errors.Is(err, auth.ErrInvalidTwoFactorCode) {
 				return fiber.NewError(fiber.StatusUnauthorized, "invalid two-step verification code")
@@ -133,6 +135,9 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
 			auth.SetTrustedBrowserCookie(c, result, secureSessionCookie(c, d))
 			auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
+			if result.SecondFactor != "" {
+				return sendSecondStep(c, result)
+			}
 			return sendData(c, fiber.StatusOK, result.User)
 		})
 	}
@@ -227,10 +232,11 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 // sendSecondStep answers a sign-in that still needs the second step.
 func sendSecondStep(c fiber.Ctx, result auth.LoginResult) error {
 	return sendData(c, fiber.StatusAccepted, fiber.Map{
-		"two_factor_required": true,
-		"setup_required":      result.SecondFactor == auth.SecondFactorEnrollment,
-		"method":              result.SecondFactorMethod,
-		"can_trust_browser":   result.CanTrustBrowser,
+		"two_factor_required":   true,
+		"setup_required":        result.SecondFactor == auth.SecondFactorEnrollment,
+		"method":                result.SecondFactorMethod,
+		"can_trust_browser":     result.CanTrustBrowser,
+		"can_use_recovery_code": result.CanUseRecoveryCode,
 	})
 }
 
@@ -290,6 +296,9 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 			// A limited token has no need to know that a password alone opens
 			// the account.
 			p.TwoFactorDeadline = nil
+		}
+		if u.Scopes != nil || p.Impersonation != nil {
+			p.PasswordChangedAt = nil
 		}
 		return sendData(c, fiber.StatusOK, p)
 	})

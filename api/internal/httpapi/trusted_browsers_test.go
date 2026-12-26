@@ -52,7 +52,7 @@ func passwordSignIn(t *testing.T, app *fiber.App, email, password string, trust 
 }
 
 // twoStepUser is an editor with an authenticator app, and their recovery codes.
-func twoStepUser(t *testing.T, app *fiber.App, store *auth.Store) (email string, codes []string) {
+func twoStepUser(t *testing.T, app *fiber.App, store *auth.Store) (email string, codes []string, secret string) {
 	t.Helper()
 	email = uuid.NewString() + "@example.test"
 	u, err := store.CreateUser(t.Context(), email, "Person", auth.RoleEditor)
@@ -78,10 +78,11 @@ func twoStepUser(t *testing.T, app *fiber.App, store *auth.Store) (email string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, session.ID, testTOTPCode(t, enrollmentSecretFromURI(t, enrollment.URI))); err != nil {
+	secret = enrollmentSecretFromURI(t, enrollment.URI)
+	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, session.ID, testTOTPCode(t, secret)); err != nil {
 		t.Fatal(err)
 	}
-	return email, enrollment.RecoveryCodes
+	return email, enrollment.RecoveryCodes, secret
 }
 
 // signInTrusting gives the second step with a recovery code and asks to trust the
@@ -102,13 +103,13 @@ func signInTrusting(t *testing.T, app *fiber.App, email, code string) (session, 
 
 func TestTrustedBrowserSignsInWithThePasswordAlone(t *testing.T) {
 	app, _, store := twoStepApp(t, func(d *httpapi.Deps) { d.SiteURL = "https://example.test" })
-	email, codes := twoStepUser(t, app, store)
+	email, codes, _ := twoStepUser(t, app, store)
 	if _, trust := signInTrusting(t, app, email, codes[0]); trust != nil {
 		t.Error("a site that never allowed it trusted a browser")
 	}
 	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
 	resp, body := passwordSignIn(t, app, email, sessionPassword, nil)
-	if want := `{"data":{"can_trust_browser":true,"method":"totp","setup_required":false,"two_factor_required":true}}`; resp.StatusCode != http.StatusAccepted || body != want {
+	if want := `{"data":{"can_trust_browser":true,"can_use_recovery_code":true,"method":"totp","setup_required":false,"two_factor_required":true}}`; resp.StatusCode != http.StatusAccepted || body != want {
 		t.Errorf("password step = %d %s, want 202 %s", resp.StatusCode, body, want)
 	}
 
@@ -167,7 +168,7 @@ func TestTrustedBrowserSignsInWithThePasswordAlone(t *testing.T) {
 func TestAWrongPasswordTellsNothingAboutTrust(t *testing.T) {
 	app, pool, store := twoStepApp(t)
 	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
-	email, codes := twoStepUser(t, app, store)
+	email, codes, _ := twoStepUser(t, app, store)
 	_, trust := signInTrusting(t, app, email, codes[0])
 	if trust == nil {
 		t.Fatal("no cookie for the trusted browser")
@@ -181,12 +182,12 @@ func TestAWrongPasswordTellsNothingAboutTrust(t *testing.T) {
 			t.Fatalf("answer %s: %v", body, err)
 		}
 		delete(problem, "request_id")
-		var names []string
-		for name := range resp.Header {
-			names = append(names, name)
+		headers := resp.Header.Clone()
+		// These differ between any two answers; the test compares every other value.
+		for _, name := range []string{"Date", "Ratelimit-Remaining", "X-Request-Id"} {
+			headers.Del(name)
 		}
-		slices.Sort(names)
-		out, err := json.Marshal([]any{resp.StatusCode, problem, names, resp.Header.Values("Set-Cookie")})
+		out, err := json.Marshal([]any{resp.StatusCode, problem, headers})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -208,7 +209,7 @@ func TestAWrongPasswordTellsNothingAboutTrust(t *testing.T) {
 func TestTrustSkipsNothingThatAsksAgain(t *testing.T) {
 	app, pool, store := twoStepApp(t)
 	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
-	email, codes := twoStepUser(t, app, store)
+	email, codes, _ := twoStepUser(t, app, store)
 	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'administrator' WHERE email = $1`, email); err != nil {
 		t.Fatal(err)
 	}
@@ -235,10 +236,90 @@ func TestTrustSkipsNothingThatAsksAgain(t *testing.T) {
 	}
 }
 
+func TestATrustedBrowserProvesItselfAgain(t *testing.T) {
+	app, pool, store := twoStepApp(t, func(d *httpapi.Deps) { d.PasskeysEnabled = true })
+	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
+	email, codes, secret := twoStepUser(t, app, store)
+	first, trust := signInTrusting(t, app, email, codes[0])
+	key := registerPasskeyForTest(t, app, first.Value, "Laptop")
+	resp, body := passwordSignIn(t, app, email, sessionPassword, trust)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("trusted sign-in = %d %s, want 200", resp.StatusCode, body)
+	}
+	session := sessionCookie(t, resp)
+	passwordOnly := `{"password":"` + sessionPassword + `"}`
+	missing := "enter a current authenticator code or use a passkey"
+	for _, tt := range []struct {
+		name, method, path string
+	}{
+		{"new recovery codes", http.MethodPost, "/api/v1/admin/security/two-factor/recovery-codes"},
+		{"turning the app off", http.MethodDelete, "/api/v1/admin/security/two-factor"},
+		{"adding a passkey", http.MethodPost, "/api/v1/admin/security/passkeys/register/begin"},
+		{"setting up an app", http.MethodPost, "/api/v1/admin/security/two-factor"},
+		{"removing a passkey", http.MethodDelete, "/api/v1/admin/security/passkeys/" + key.id},
+	} {
+		resp, body := browserRequest(t, app, tt.method, tt.path, passwordOnly, session, trust)
+		if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, missing) {
+			t.Errorf("%s with the password alone = %d %s, want 401 that asks for a second step", tt.name, resp.StatusCode, body)
+		}
+	}
+
+	otherEmail := uuid.NewString() + "@example.test"
+	personWithPassword(t, pool, otherEmail)
+	otherKey := registerPasskeyForTest(t, app, sessionCookie(t, login(t, app, otherEmail, sessionPassword)).Value, "Other")
+	otherKey.credential.counter++
+	otherAssertion := createTestAssertion(t, otherKey.credential, passkeyLoginChallenge(t, app), otherKey.handle)
+	resp, body = browserRequest(t, app, http.MethodPost, "/api/v1/admin/security/passkeys/register/begin",
+		`{"password":"`+sessionPassword+`","passkey":`+otherAssertion+`}`, session, trust)
+	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "this passkey belongs to another account") {
+		t.Fatalf("another person's passkey = %d %s, want 401 that says so", resp.StatusCode, body)
+	}
+
+	key.credential.counter++
+	assertion := createTestAssertion(t, key.credential, passkeyLoginChallenge(t, app), key.handle)
+	resp, body = browserRequest(t, app, http.MethodPost, "/api/v1/admin/security/passkeys/register/begin",
+		`{"password":"`+sessionPassword+`","passkey":`+assertion+`}`, session, trust)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("adding a passkey with a passkey = %d %s, want 200", resp.StatusCode, body)
+	}
+
+	proof := func(code string) string { return `{"password":"` + sessionPassword + `","code":"` + code + `"}` }
+	wrongPassword := strings.Replace(proof(testTOTPCodeAt(t, secret, time.Now().Add(30*time.Second))), sessionPassword, "wrong password!!", 1)
+	resp, body = browserRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor/recovery-codes", wrongPassword, session, trust)
+	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "invalid password") {
+		t.Fatalf("a wrong password with a right code = %d %s, want 401 for the password", resp.StatusCode, body)
+	}
+	key.credential.counter++
+	assertion = createTestAssertion(t, key.credential, passkeyLoginChallenge(t, app), key.handle)
+	resp, body = browserRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor/recovery-codes",
+		`{"password":"`+sessionPassword+`","passkey":`+assertion+`}`, session, trust)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("new recovery codes with a passkey = %d %s, want 200", resp.StatusCode, body)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE user_totp SET last_used_step = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = browserRequest(t, app, http.MethodDelete, "/api/v1/admin/security/two-factor", proof(testTOTPCodeAt(t, secret, time.Now().Add(30*time.Second))), session, trust)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("turning the app off with a code = %d %s, want 204", resp.StatusCode, body)
+	}
+	key.credential.counter++
+	assertion = createTestAssertion(t, key.credential, passkeyLoginChallenge(t, app), key.handle)
+	resp, body = browserRequest(t, app, http.MethodDelete, "/api/v1/admin/security/passkeys/"+key.id,
+		`{"password":"`+sessionPassword+`","passkey":`+assertion+`}`, session, trust)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("removing a passkey with that passkey = %d %s, want 204", resp.StatusCode, body)
+	}
+	resp, body = browserRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor", passwordOnly, session, trust)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("setting up an app with no method left = %d %s, want 200 for the password alone", resp.StatusCode, body)
+	}
+}
+
 func TestWhoMayNotSeeTrustedBrowsers(t *testing.T) {
 	app, pool, store := twoStepApp(t)
 	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
-	email, codes := twoStepUser(t, app, store)
+	email, codes, _ := twoStepUser(t, app, store)
 	_, trust := signInTrusting(t, app, email, codes[0])
 	target, err := store.UserByEmail(t.Context(), email)
 	if err != nil {
@@ -294,7 +375,7 @@ func TestPasskeyAsTheOnlySecondStep(t *testing.T) {
 	personWithPassword(t, pool, email)
 	putTwoStepPolicy(t, app, `{"required_roles":["editor"],"grace_days":0,"allowed_methods":["passkey"],"allow_trusted_browsers":true}`)
 	resp, body := passwordSignIn(t, app, email, sessionPassword, nil)
-	if want := `{"data":{"can_trust_browser":false,"method":"passkey","setup_required":true,"two_factor_required":true}}`; resp.StatusCode != http.StatusAccepted || body != want {
+	if want := `{"data":{"can_trust_browser":false,"can_use_recovery_code":false,"method":"passkey","setup_required":true,"two_factor_required":true}}`; resp.StatusCode != http.StatusAccepted || body != want {
 		t.Fatalf("first sign-in = %d %s, want 202 %s", resp.StatusCode, body, want)
 	}
 	pending := sessionCookie(t, resp)
@@ -315,7 +396,7 @@ func TestPasskeyAsTheOnlySecondStep(t *testing.T) {
 		t.Fatalf("passkey sign-in = %d %s with trust cookie %v, want 200 with one", resp.StatusCode, body, trust)
 	}
 	resp, body = passwordSignIn(t, app, email, sessionPassword, nil)
-	if want := `{"data":{"can_trust_browser":true,"method":"passkey","setup_required":false,"two_factor_required":true}}`; resp.StatusCode != http.StatusAccepted || body != want {
+	if want := `{"data":{"can_trust_browser":true,"can_use_recovery_code":true,"method":"passkey","setup_required":false,"two_factor_required":true}}`; resp.StatusCode != http.StatusAccepted || body != want {
 		t.Errorf("password on another browser = %d %s, want 202 %s", resp.StatusCode, body, want)
 	}
 	if resp, body := browserRequest(t, app, http.MethodPost, "/api/v1/admin/security/passkeys/register/begin", `{"password":"`+sessionPassword+`"}`, sessionCookie(t, resp)); resp.StatusCode != http.StatusUnauthorized {
@@ -371,6 +452,20 @@ func TestThePasskeyOfSomebodyElseIsNoSecondStep(t *testing.T) {
 	if strings.Contains(body, alice) || strings.Contains(body, bob) {
 		t.Errorf("the answer names an account: %s", body)
 	}
+	failures := func(email string) (n int) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM login_history h JOIN users u ON u.id = h.user_id
+			WHERE u.email = $1 AND h.method = 'passkey' AND NOT h.success`, email).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if got := failures(alice); got != 1 {
+		t.Errorf("refused passkeys in the history of the waiting sign-in = %d, want 1", got)
+	}
+	if got := failures(bob); got != 0 {
+		t.Errorf("refused passkeys in the passkey owner's history = %d, want 0", got)
+	}
 
 	resp, body = passkeySignIn(t, app, keys[alice], extra, waiting)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, alice) || responseCookie(resp, trustCookieName) == nil {
@@ -384,6 +479,28 @@ func TestThePasskeyOfSomebodyElseIsNoSecondStep(t *testing.T) {
 	}
 }
 
+func TestARemovedPasskeyCountsNoFailureForItsFormerOwner(t *testing.T) {
+	app, pool, _ := twoStepApp(t, func(d *httpapi.Deps) { d.PasskeysEnabled = true })
+	email := "removed-passkey@example.test"
+	personWithPassword(t, pool, email)
+	key := registerPasskeyForTest(t, app, sessionCookie(t, login(t, app, email, sessionPassword)).Value, "Removed")
+	if _, err := pool.Exec(t.Context(), `DELETE FROM passkey_credentials WHERE id = $1`, key.id); err != nil {
+		t.Fatal(err)
+	}
+	if resp, body := passkeySignIn(t, app, key, ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("removed passkey = %d %s, want 401", resp.StatusCode, body)
+	}
+	var failures int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM login_history h JOIN users u ON u.id = h.user_id
+		WHERE u.email = $1 AND h.method = 'passkey' AND NOT h.success`, email).Scan(&failures); err != nil {
+		t.Fatal(err)
+	}
+	if failures != 0 {
+		t.Errorf("failures of the removed passkey in its former owner's history = %d, want 0", failures)
+	}
+}
+
+// passkeySetUp starts adding a passkey with cookie and returns the request that
 // passkeySetUp starts adding a passkey with cookie and returns the request that
 // finishes it, for use outside the test's goroutine.
 func passkeySetUp(t *testing.T, app *fiber.App, cookie *http.Cookie) func() (int, error) {

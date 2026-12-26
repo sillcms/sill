@@ -341,6 +341,19 @@ func TestWhatEndsTrust(t *testing.T) {
 }
 
 // The list on Account security holds every browser, so nobody can have more.
+// The trust stands for a method that counts, not for the code of an app that
+// stopped counting, which is what is left once the passkey is refused.
+func TestTrustDoesNotReplaceAnAppThatStoppedCounting(t *testing.T) {
+	s := newTrustSite(t)
+	s.save(TwoFactorPolicyInput{RequiredRoles: []Role{RoleEditor}, GraceDays: new(0), AllowedMethods: passkeyOnly, AllowTrustedBrowsers: new(true)})
+	u, _ := s.person(RoleEditor)
+	passkey := s.addPasskey(u.ID)
+	token := s.trusted(u)
+	s.skips("while the passkey counts", u, token)
+	s.exec(`UPDATE passkey_credentials SET clone_warning = true WHERE id = $1`, passkey)
+	s.asksAgain("after the passkey was marked as cloned", u, token)
+}
+
 func TestTheOldestTrustedBrowserMakesRoom(t *testing.T) {
 	s := newTrustSite(t)
 	u, secret := s.person(RoleEditor)
@@ -367,7 +380,7 @@ func TestTwoSignInsKeepTheLimitOfTrustedBrowsers(t *testing.T) {
 	s.exec(`INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at)
 		SELECT gen_random_uuid(), $1, sha256(n::text::bytea), now() + interval '30 days' FROM generate_series(1, 49) n`, u.ID)
 	trust := func(tx pgx.Tx) error {
-		if err := s.store.lockSecondStep(t.Context(), tx, u.ID, false); err != nil {
+		if _, err := s.store.lockSecondStep(t.Context(), tx, u.ID, false); err != nil {
 			return err
 		}
 		return trustBrowser(t.Context(), tx, u.ID, LoginMetadata{}, &LoginResult{})
@@ -381,9 +394,46 @@ func TestTwoSignInsKeepTheLimitOfTrustedBrowsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := make(chan error, 1)
-	go func() { second <- pgx.BeginFunc(t.Context(), s.pool, trust) }()
-	for deadline := time.Now().Add(5 * time.Second); len(second) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if s.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) > 0 {
+	started := make(chan uint32, 1)
+	go func() {
+		conn, err := s.pool.Acquire(t.Context())
+		if err != nil {
+			second <- err
+			return
+		}
+		defer conn.Release()
+		tx, err := conn.Begin(t.Context())
+		if err != nil {
+			second <- err
+			return
+		}
+		started <- conn.Conn().PgConn().PID()
+		err = trust(tx)
+		if err == nil {
+			err = tx.Commit(t.Context())
+		} else {
+			_ = tx.Rollback(t.Context())
+		}
+		second <- err
+	}()
+	firstPID := first.Conn().PgConn().PID()
+	var secondPID uint32
+	select {
+	case secondPID = <-started:
+	case err := <-second:
+		t.Fatal(err)
+	}
+	waited := false
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var blocks bool
+		if err := s.pool.QueryRow(t.Context(), `SELECT $2 = ANY (pg_blocking_pids($1::int))`, secondPID, firstPID).Scan(&blocks); err != nil {
+			t.Fatal(err)
+		}
+		if blocks {
+			waited = true
+			break
+		}
+		if len(second) != 0 {
 			break
 		}
 	}
@@ -393,9 +443,27 @@ func TestTwoSignInsKeepTheLimitOfTrustedBrowsers(t *testing.T) {
 	if err := <-second; err != nil {
 		t.Fatal(err)
 	}
+	if !waited {
+		t.Fatal("the second sign-in never waited for the first")
+	}
 	if n := s.count(`SELECT count(*) FROM trusted_browsers WHERE user_id = $1`, u.ID); n != 50 {
 		t.Errorf("%d trusted browsers, want 50", n)
 	}
+}
+
+// A trusted sign-in touches expired sessions before the browser it uses, the
+// order of a sign-in that trusts a new browser.
+func TestATrustedSignInDeletesExpiredSessionsFirst(t *testing.T) {
+	s := newTrustSite(t)
+	u, _ := s.person(RoleEditor)
+	token := s.trusted(u)
+	expired := openTestSession(t, s.pool, u.ID, "verified")
+	s.exec(`UPDATE admin_sessions SET expires_at = now() - interval '1 hour' WHERE id = $1`, expired)
+	testdb.LocksInOrder(t, s.pool, func() error {
+		_, err := s.store.Login(t.Context(), u.Email, keepTestPassword, LoginMetadata{TrustedBrowser: token})
+		return err
+	}, `SELECT 1 FROM admin_sessions WHERE id = $1 FOR UPDATE`, expired,
+		`SELECT 1 FROM trusted_browsers WHERE user_id = $1 FOR UPDATE`, u.ID)
 }
 
 // Whatever ends the trust while a sign-in waits for it wins, whether the sign-in

@@ -7,6 +7,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { TwoFactorChallenge } from './api';
 import { routeTree } from './routeTree.gen';
+import { assertion, assertionOptions, bytes, creationOptions, fakePasskeys } from './test-passkeys';
 
 const realFetch = globalThis.fetch;
 let unmount: (() => Promise<void>) | undefined;
@@ -104,6 +105,7 @@ const challengeFor = (fields: Partial<TwoFactorChallenge>): TwoFactorChallenge =
   setup_required: false,
   method: 'totp',
   can_trust_browser: true,
+  can_use_recovery_code: true,
   ...fields,
 });
 
@@ -151,6 +153,17 @@ async function enterCode(code: string) {
 
 const refused = (detail: string) => () => Response.json({ detail }, { status: 401 });
 
+test('a code that no longer counts can lead to the passkey set-up', async () => {
+  const sent = fakeSignIn(challengeFor({}), [
+    () => Response.json({ data: { two_factor_required: true, setup_required: true, method: 'passkey', can_trust_browser: false, can_use_recovery_code: false } }, { status: 202 }),
+  ]);
+  await openLogin();
+  await enterPassword();
+  await enterCode('123456');
+  expect(text()).toContain('Your role needs a second step to sign in: a passkey');
+  expect(sent).toEqual([['/session/two-factor', { code: '123456', trust_browser: false }]]);
+});
+
 test('trusting the browser is off until chosen and goes with the code or the recovery code', async () => {
   const wrong = refused('invalid two-step verification code');
   const sent = fakeSignIn(challengeFor({}), [wrong, wrong, wrong]);
@@ -169,6 +182,17 @@ test('trusting the browser is off until chosen and goes with the code or the rec
   ]);
 });
 
+for (const [name, path] of [['a password', '/login'], ['single sign-on', '/login?sso=two_factor_app']] as const) {
+  test(`after ${name}, an app that no longer counts has no recovery code to offer`, async () => {
+    fakeSignIn(challengeFor({ can_trust_browser: false, can_use_recovery_code: false }), []);
+    await openLogin(path);
+    if (path === '/login') await enterPassword();
+    expect(document.querySelector('#code')).not.toBeNull();
+    expect(text()).toContain('If you lost it, ask an administrator to reset your two-step verification.');
+    expect(text()).not.toContain('Use a recovery code');
+  });
+}
+
 test('the second step does not offer trust when the server does not', async () => {
   fakeSignIn(challengeFor({ can_trust_browser: false }), []);
   await openLogin();
@@ -176,76 +200,6 @@ test('the second step does not offer trust when the server does not', async () =
   expect(document.querySelector('#code')).not.toBeNull();
   expect(box(TRUST)).toBeUndefined();
 });
-
-const bytes = (value: string) => new TextEncoder().encode(value).buffer;
-const assertionOptions = () => Response.json({ data: { publicKey: { challenge: 'YXNr', rpId: 'localhost', userVerification: 'required' } } });
-const creationOptions = () =>
-  Response.json({
-    data: {
-      publicKey: {
-        challenge: 'YXNr',
-        rp: { id: 'localhost', name: 'Sill' },
-        user: { id: 'dTE', name: 'a@example.com', displayName: 'A' },
-        pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-      },
-    },
-  });
-
-// The test DOM has no WebAuthn, so this puts a device in its place.
-function fakePasskeys() {
-  class PublicKeyCredential {
-    id = 'aWQ';
-    type = 'public-key';
-    rawId = bytes('id');
-    response: unknown;
-    constructor(response: unknown) {
-      this.response = response;
-    }
-  }
-  class AuthenticatorAssertionResponse {
-    authenticatorData = bytes('data');
-    clientDataJSON = bytes('client');
-    signature = bytes('sig');
-    userHandle = bytes('u1');
-  }
-  class AuthenticatorAttestationResponse {
-    attestationObject = bytes('object');
-    clientDataJSON = bytes('client');
-  }
-  const had = Object.getOwnPropertyDescriptor(navigator, 'credentials');
-  const asked: unknown[] = [];
-  const names = { PublicKeyCredential, AuthenticatorAssertionResponse, AuthenticatorAttestationResponse };
-  Object.assign(globalThis, names);
-  Object.assign(window, names);
-  Object.defineProperty(navigator, 'credentials', {
-    configurable: true,
-    value: {
-      get: async (options: unknown) => {
-        asked.push(options);
-        return new PublicKeyCredential(new AuthenticatorAssertionResponse());
-      },
-      create: async () => new PublicKeyCredential(new AuthenticatorAttestationResponse()),
-    },
-  });
-  return {
-    asked,
-    restore: () => {
-      for (const name of Object.keys(names)) {
-        Reflect.deleteProperty(globalThis, name);
-        Reflect.deleteProperty(window, name);
-      }
-      if (had) Object.defineProperty(navigator, 'credentials', had);
-      else Reflect.deleteProperty(navigator, 'credentials');
-    },
-  };
-}
-
-const assertion = {
-  id: 'aWQ',
-  rawId: 'aWQ',
-  type: 'public-key',
-  response: { authenticatorData: 'ZGF0YQ', clientDataJSON: 'Y2xpZW50', signature: 'c2ln', userHandle: 'dTE' },
-};
 
 test('a passkey is the second step for someone whose method it is', async () => {
   const device = fakePasskeys();
@@ -265,6 +219,22 @@ test('a passkey is the second step for someone whose method it is', async () => 
     expect(text()).toContain('That passkey did not work. Try again.');
     await press('Use a recovery code');
     expect(document.querySelector('#code')).not.toBeNull();
+  } finally {
+    device.restore();
+  }
+});
+
+test('the Keep me signed in choice on the passkey screen goes with a recovery code', async () => {
+  const device = fakePasskeys();
+  try {
+    const sent = fakeSignIn(challengeFor({}), [refused('invalid two-step verification code')]);
+    await openLogin('/login?sso=two_factor_passkey');
+    await settle();
+    await act(async () => box('Keep me signed in')?.querySelector('input')?.click());
+    await press('Use a recovery code');
+    expect(box('Keep me signed in')).toBeDefined();
+    await enterCode('abcdefghijkl');
+    expect(sent.at(-1)).toEqual(['/session/two-factor', { recovery_code: 'abcdefghijkl', trust_browser: false, keep_signed_in: true }]);
   } finally {
     device.restore();
   }
@@ -331,7 +301,7 @@ test('a passkey after the sign-in ended goes back to the password', async () => 
 test('someone who has to set up a passkey adds one and signs in with it', async () => {
   const device = fakePasskeys();
   try {
-    const sent = fakeSignIn(challengeFor({ method: 'passkey', setup_required: true, can_trust_browser: false }), [
+    const sent = fakeSignIn(challengeFor({ method: 'passkey', setup_required: true, can_trust_browser: false, can_use_recovery_code: false }), [
       creationOptions,
       () => Response.json({ data: { id: 'c1' } }, { status: 201 }),
       assertionOptions,

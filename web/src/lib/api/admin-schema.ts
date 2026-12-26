@@ -1505,7 +1505,7 @@ export interface paths {
         get?: never;
         /**
          * Change my password; signs out my other sessions
-         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys, any outstanding reset link and a pending email change. The calling session stays signed in.
+         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, any outstanding reset link and a pending email change. It removes the user's passkeys unless their role needs a second step, their time to set one up is over and a passkey is the only second step they have; those stay and need the new password once before signing in alone again. The calling session stays signed in.
          */
         put: operations["changePassword"];
         post?: never;
@@ -7018,6 +7018,11 @@ export interface components {
             email_managed_by: string | null;
             /** @description True when the password policy's change_every_days is set and the user's password is older than that. A reminder only; sign-in never depends on it. Always false for a user without a password. */
             password_change_due: boolean;
+            /**
+             * Format: date-time
+             * @description When the password was last set; absent for a user without a password, for a token limited to scopes and while viewing as another user
+             */
+            password_changed_at?: string;
             /** @description Whole days since the password was set; null unless password_change_due is true */
             password_age_days: number | null;
             /**
@@ -7878,12 +7883,14 @@ export interface components {
             /** @description True when policy requires the role and the user has to set up a second step first */
             setup_required: boolean;
             /**
-             * @description What to verify, or to set up when setup_required is true. For totp send a code to POST /api/v1/admin/session/two-factor. For passkey sign in with POST /api/v1/admin/session/passkey/begin and finish, after registering one with the pending session when setup_required is true. A recovery code works for either.
+             * @description What to verify, or to set up when setup_required is true. For totp send a code to POST /api/v1/admin/session/two-factor. For passkey sign in with POST /api/v1/admin/session/passkey/begin and finish, after registering one with the pending session when setup_required is true.
              * @enum {string}
              */
             method: "totp" | "passkey";
             /** @description True when the next step may send trust_browser */
             can_trust_browser: boolean;
+            /** @description True when a recovery code works in place of the method. False during set-up, and for an authenticator app that no longer counts and is all the user has. */
+            can_use_recovery_code: boolean;
         };
         TwoFactorStatus: {
             enabled: boolean;
@@ -17470,6 +17477,8 @@ export interface operations {
                     recovery_code?: string;
                     /** @description Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false. */
                     trust_browser?: boolean;
+                    /** @description Replace the first step's Keep me signed in choice for the finished session. Ignored while the session policy does not allow kept sessions. Omit it to keep the first step's choice. */
+                    keep_signed_in?: boolean;
                 };
             };
         };
@@ -17482,6 +17491,17 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["User"];
+                    };
+                };
+            };
+            /** @description Code accepted, but the authenticator app no longer counts and the time to replace it is over; Set-Cookie carries a pending cms_session for the passkey set-up */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TwoFactorChallenge"];
                     };
                 };
             };
@@ -18418,8 +18438,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
                     password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -18500,8 +18524,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
                     password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -18596,8 +18624,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
                     password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -18631,10 +18663,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; exactly one of password or code is required */
+                    /** @description Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey */
                     password?: string;
-                    /** @description Current six-digit authenticator code; exactly one of password or code is required */
+                    /** @description Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password */
                     code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -18695,10 +18729,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; exactly one of password or code is required */
+                    /** @description Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey */
                     password?: string;
-                    /** @description Current six-digit authenticator code; exactly one of password or code is required */
+                    /** @description Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password */
                     code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
