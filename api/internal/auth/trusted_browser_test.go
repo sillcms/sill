@@ -680,3 +680,28 @@ func TestSingleSignOnAsksOnATrustedBrowser(t *testing.T) {
 		t.Errorf("single sign-on = %+v, %v; want the same person and their code", res, err)
 	}
 }
+
+// Signing somebody out locks their sessions before their trusted browsers.
+func TestEndingTrustLocksTheSessionsFirst(t *testing.T) {
+	for name, expired := range map[string]bool{"cleanup": true, "one browser removed": false} {
+		t.Run(name, func(t *testing.T) {
+			s := newTrustSite(t)
+			u, _ := s.person(RoleEditor)
+			s.trusted(u)
+			s.exec(`INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, second_step_at)
+				VALUES (gen_random_uuid(), $1, sha256('proved'), now() + interval '1 hour', now() - interval '2 minutes')`, u.ID)
+			list, err := s.store.ListTrustedBrowsers(t.Context(), u.ID, "", 50, 0)
+			if err != nil || len(list) != 1 {
+				t.Fatalf("trusted browsers = %+v, %v; want one", list, err)
+			}
+			op := func() error { return s.store.RemoveTrustedBrowser(t.Context(), u.ID, list[0].ID) }
+			if expired {
+				s.exec(`UPDATE trusted_browsers SET expires_at = now() - interval '1 minute' WHERE user_id = $1`, u.ID)
+				op = func() error { return NewCleanupWorker(s.pool, time.Hour, "").Work(t.Context(), nil) }
+			}
+			testdb.LocksInOrder(t, s.pool, op,
+				`SELECT 1 FROM admin_sessions WHERE user_id = $1 FOR UPDATE`, u.ID,
+				`SELECT 1 FROM trusted_browsers WHERE user_id = $1 FOR UPDATE`, u.ID)
+		})
+	}
+}

@@ -53,6 +53,20 @@ export const trustedBrowsersQuery = queryOptions({
   queryFn: async ({ signal }) => (await api<{ data: TrustedBrowser[] }>('/security/trusted-browsers?limit=100', { signal })).data,
 });
 
+// Fails with second_step_required, which opens the proof, until this session
+// may make a lasting change.
+export function checkSecondStep() {
+  return api<void>('/session/proof');
+}
+
+export function proveSecondStep(proof: TwoFactorProof, signal: AbortSignal) {
+  return api<void>('/session/proof', {
+    method: 'POST',
+    signal,
+    body: JSON.stringify(proof),
+  });
+}
+
 export function removeTrustedBrowser(id: string) {
   return api<void>(`/security/trusted-browsers/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

@@ -51,7 +51,7 @@ func registerInviteRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.JSON(fiber.Map{"data": list, "total": total, "counts": counts})
 	})
-	adm.Post("/invites", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Post("/invites", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
 		type inviteInput struct {
 			Email         string `json:"email"`
 			Role          string `json:"role"`
@@ -72,7 +72,7 @@ func registerInviteRoutes(adm fiber.Router, d Deps) {
 		noteAudit(c, auditNote{ObjectID: inv.ID.String()})
 		return sendData(c, fiber.StatusCreated, inviteResponse{Invite: inv, Link: link})
 	})
-	adm.Post("/invites/:id/resend", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Post("/invites/:id/resend", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -88,7 +88,7 @@ func registerInviteRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, inviteResponse{Invite: inv})
 	})
-	adm.Post("/invites/:id/link", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Post("/invites/:id/link", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err

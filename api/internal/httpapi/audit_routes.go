@@ -61,12 +61,13 @@ var auditRoutes = map[string]auditRoute{
 	"POST /api/v1/admin/session/email-change":               audited("users.email_change", "user"),
 	"POST /api/v1/admin/session/email-change/resend":        audited("users.email_change_resend", "user"),
 	"PUT /api/v1/admin/session/password":                    audited("users.password", "user"),
+	"POST /api/v1/admin/session/proof":                      unaudited("changes nothing; the write it allows is recorded"),
 	"PUT /api/v1/admin/security/session-policy":             auditedSetting("session-policy"),
 	"PUT /api/v1/admin/security/two-factor-policy":          auditedSetting("two-factor-policy"),
 	"PUT /api/v1/admin/security/password-policy":            auditedSetting("password-policy"),
 	"PUT /api/v1/admin/security/oidc-policy":                auditedSetting("oidc-policy"),
 	"PUT /api/v1/admin/session/avatar":                      audited("users.avatar", "user"),
-	"PUT /api/v1/admin/me/preferences":                      audited("users.preferences", "user"),
+	"PUT /api/v1/admin/me/preferences":                      unaudited("a person's own interface choices, saved often and of no use to anyone else"),
 	"PUT /api/v1/admin/me/notification-preferences":         audited("users.notification_preferences", "user"),
 	"DELETE /api/v1/admin/security/two-factor":              audited("users.two_factor_disable", "user"),
 	"DELETE /api/v1/admin/security/passkeys/:id":            auditedParam("users.passkey_delete", "passkey", "id"),
@@ -81,7 +82,7 @@ var auditRoutes = map[string]auditRoute{
 	"DELETE /api/v1/admin/session/email-change":             audited("users.email_change_cancel", "user"),
 	"PATCH /api/v1/admin/security/passkeys/:id":             auditedParam("users.passkey_rename", "passkey", "id"),
 	"PATCH /api/v1/admin/session":                           audited("users.profile", "user"),
-	"PATCH /api/v1/admin/me/preferences":                    audited("users.preferences", "user"),
+	"PATCH /api/v1/admin/me/preferences":                    unaudited("a person's own interface choices, saved often and of no use to anyone else"),
 
 	// Saved entry views.
 	"POST /api/v1/admin/entry-views":        audited("views.create", "view"),
