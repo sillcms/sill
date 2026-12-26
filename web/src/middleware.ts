@@ -6,7 +6,7 @@ import { rendererBuild, rendererBuildHeader } from "./lib/renderer-build";
 
 const build = rendererBuild();
 // The page at /preview/ itself is one of the site's own.
-const previewAddress = /^\/preview\/+[^/]/;
+const previewAddress = /^\/preview\/+[^/]/i;
 
 export const onRequest = defineMiddleware((context, next) => withEditScope(() => withSiteHeaders(context.locals, next, context.request.signal, previewAddress.test(context.url.pathname))));
 

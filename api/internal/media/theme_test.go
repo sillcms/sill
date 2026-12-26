@@ -117,7 +117,11 @@ func TestDeletingAFileThatIsBecomingALogoPurgesEveryPage(t *testing.T) {
 	f.notify.Reset()
 	deleted := make(chan error, 1)
 	go func() { deleted <- f.store.Delete(t.Context(), logo.ID, f.owner) }()
+	deadline := time.Now().Add(10 * time.Second)
 	for waiting := false; !waiting; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the delete did not wait for the save within 10 seconds")
+		}
 		if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
 			WHERE datname = current_database() AND $1::int = ANY (pg_blocking_pids(pid)))`, pid).Scan(&waiting); err != nil {
 			t.Fatal(err)

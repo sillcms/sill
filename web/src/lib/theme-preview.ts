@@ -17,21 +17,24 @@ export function previewedPath(path: string): string {
 export function previewHref(href: string, base: string, from: URL): string {
   if (/^([#?]|$)/.test(href) || !URL.canParse(href, from)) return href;
   const url = new URL(href, from);
-  if (url.host !== from.host) return href;
+  if (url.host !== from.host || !/^https?:$/.test(url.protocol)) return href;
   const page = previewedPath(url.pathname);
   if (page) return `${base}${page.slice(1)}${url.search}${url.hash}`;
   // Relative to the preview's address, a file would be another one.
-  return /^(https?:|[\\/])/i.test(href) ? href : `${url.pathname}${url.search}${url.hash}`;
+  return /^(https?:|[\\/])/i.test(href) ? href : url.href;
 }
 
 const entities: Record<string, string> = { "&amp;": "&", "&#38;": "&", "&quot;": '"', "&#34;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
 
-// Text in an attribute can hold any number of "<a", so a tag that has not ended
-// stops at the next "<" instead of reading on to the end of the attribute.
+const tags = /<[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+const target = /^(<(?:a\s(?:[^"']|"[^"]*"|'[^']*')*?(?<=\s)href|form\s(?:[^"']|"[^"]*"|'[^']*')*?(?<=\s)action)=")([^"]*)(?=")/i;
+
+// Text in an attribute can hold "<a href=" as it is. Every tag is therefore read
+// to its end, so that such text is never taken for a link.
 export function previewLinks(html: string, base: string, from: URL): string {
-  return html.replace(/(<(?:a\b(?:[^<>"]|"[^"]*")*?\shref|form\b(?:[^<>"]|"[^"]*")*?\saction)=")([^"]*)(")/g, (link, before: string, value: string, after: string) => {
+  return html.replace(tags, (tag) => tag.replace(target, (link, before: string, value: string) => {
     const href = value.replace(/&(?:amp|quot|lt|gt|#3[489]);/g, (entity) => entities[entity] ?? entity);
     const kept = previewHref(href, base, from);
-    return kept === href ? link : before + kept.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + after;
-  });
+    return kept === href ? link : before + kept.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  }));
 }

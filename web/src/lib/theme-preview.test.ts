@@ -52,8 +52,9 @@ test("a relative link leads where it does on the public page", () => {
     ["../../../../about", `${base}about/`],
     ["more/?a=1#b", `${base}blog/hello/more/?a=1#b`],
     ["./", `${base}blog/hello/`],
-    ["price.pdf", "/blog/hello/price.pdf"],
-    ["../../preview/pv_x/", "/preview/pv_x/"],
+    ["price.pdf", "https://example.org/blog/hello/price.pdf"],
+    ["../../preview/pv_x/", "https://example.org/preview/pv_x/"],
+    ["../..//evil.example/x.pdf", "https://example.org//evil.example/x.pdf"],
     ["#top", "#top"],
     ["", ""],
   ] as const) {
@@ -64,7 +65,7 @@ test("a relative link leads where it does on the public page", () => {
 
 test("links to other sites, files and places on the page are left alone", () => {
   for (const href of [
-    "//evil.example/", "https://example.com/", "https://example.com/about", "https://example.org.evil.example/about/", "https://example.org:8443/about/", "mailto:a@example.com", "tel:+15550100",
+    "//evil.example/", "https://example.com/", "https://example.com/about", "https://example.org.evil.example/about/", "https://example.org:8443/about/", "ftp://example.org/price.pdf", "ftp://example.org/about/", "mailto:a@example.com", "tel:+15550100",
     "/media/a.pdf", "https://example.org/media/a.pdf", "/feed.xml", "/preview/pv_x/", "#content", "?page=2", "https://", "http://[",
   ]) {
     expect(previewHref(href, base, site), href).toBe(href);
@@ -76,6 +77,19 @@ test("a long text in an attribute does not hold up the page", () => {
   const started = performance.now();
   expect(previewLinks(link("/about"), base, site) === link(`${base}about/`)).toBe(true);
   expect(performance.now() - started).toBeLessThan(200);
+});
+
+test("text in an attribute is never taken for a link", () => {
+  for (const html of [
+    '<img alt="x <a href=" title="a onload=alert(1) b">',
+    `<img alt='x <a href="about/' title="b">`,
+    '<img alt="<form action=" title="about/">',
+    '<p title="> <a href="><b title="about/">',
+    '<a title=" href=" class="about/">About</a>',
+  ]) {
+    expect(previewLinks(html, base, site), html).toBe(html);
+  }
+  expect(previewLinks('<img alt="<a href="><A class="b" HREF="/about/">', base, site)).toBe(`<img alt="<a href="><A class="b" HREF="${base}about/">`);
 });
 
 test("previewLinks rewrites the links and forms of a page and nothing else", () => {
