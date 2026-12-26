@@ -93,12 +93,29 @@ func finishOIDCSignInForProvider(t *testing.T, p *oidctest.Provider, store *Stor
 	return *res.SignIn, nil
 }
 
-func TestOIDCIssuerSpellingsCoverTrailingGoogleAndOldForm(t *testing.T) {
+func TestOIDCIssuerSpellingsCoverTrailingSlashAndOldGoogleForm(t *testing.T) {
 	got := oidcIssuerSpellings("https://accounts.google.com/")
 	for _, want := range []string{"https://accounts.google.com", "accounts.google.com", "https://accounts.google.com/"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("oidcIssuerSpellings with a trailing slash = %v, missing %q", got, want)
 		}
+	}
+	plain := oidcIssuerSpellings("https://id.example")
+	if !slices.Contains(plain, "https://id.example/") {
+		t.Errorf("oidcIssuerSpellings without a trailing slash = %v, missing the slash spelling", plain)
+	}
+}
+
+func TestOIDCProviderIssuerSpellingsCannotOverlap(t *testing.T) {
+	main, extra := oidctest.New(t), oidctest.New(t)
+	store := NewStore(testdb.Open(t))
+	mainCfg := oidcMultiTestConfig(main, "Main IdP", "/api/v1/admin/session/oidc/callback")
+	extraCfg := oidcMultiTestConfig(extra, "Team IdP", "/api/v1/admin/session/oidc/callback/team")
+	mainCfg.IssuerURL = "https://idp.example.test/a/"
+	extraCfg.IssuerURL = "https://idp.example.test/a//"
+	if err := store.ConfigureOIDCProviders(mainCfg, []OIDCProviderConfig{{Key: "team", Config: extraCfg}}); err == nil ||
+		!strings.Contains(err.Error(), "issuer") {
+		t.Fatalf("ConfigureOIDCProviders with overlapping issuer spellings err = %v, want an issuer refusal", err)
 	}
 }
 
@@ -163,6 +180,40 @@ func TestOIDCFurtherProviderConnectSignInAndDisconnect(t *testing.T) {
 	_, err = finishOIDCSignInForProvider(t, extra, store, "team", state, start, "code-after-disconnect", nil)
 	if got := refusalReason(err); got != OIDCRefusedNotLinked {
 		t.Fatalf("sign-in after disconnect refusal = %q (err %v), want %q", got, err, OIDCRefusedNotLinked)
+	}
+}
+
+func TestOIDCUserCanConnectOneAccountAtEachProvider(t *testing.T) {
+	main, extra := oidctest.New(t), oidctest.New(t)
+	store, pool := oidcTwoProviderStore(t, main, extra, OIDCPolicy{})
+	u, sessionID := oidcConnectUser(t, pool, store, "ada@example.test")
+
+	state, start := startOIDCConnectForProvider(t, store, "team", u.ID, sessionID)
+	if _, err := finishOIDCConnectForProvider(t, extra, store, "team", state, start, sessionID, map[string]any{"sub": "team-subject"}); err != nil {
+		t.Fatalf("connect team: %v", err)
+	}
+	if _, err := store.StartOIDCConnectForProvider(t.Context(), "team", u.ID, sessionID); !errors.Is(err, ErrOIDCProviderConnected) {
+		t.Fatalf("second team connect err = %v, want ErrOIDCProviderConnected", err)
+	}
+	state, start = startOIDCConnectForProvider(t, store, OIDCMainProviderKey, u.ID, sessionID)
+	if _, err := finishOIDCConnectForProvider(t, main, store, OIDCMainProviderKey, state, start, sessionID, map[string]any{"sub": "main-subject"}); err != nil {
+		t.Fatalf("connect main after team: %v", err)
+	}
+
+	accounts, err := store.ListConnectedAccounts(t.Context(), u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := make([]string, 0, len(accounts))
+	for _, account := range accounts {
+		if !account.Current {
+			t.Errorf("connected account is not current: %+v", account)
+		}
+		keys = append(keys, account.ProviderKey)
+	}
+	slices.Sort(keys)
+	if !slices.Equal(keys, []string{OIDCMainProviderKey, "team"}) {
+		t.Fatalf("connected provider keys = %v, want main and team", keys)
 	}
 }
 
@@ -307,6 +358,17 @@ func TestOIDCLastSignInWayCountsEveryConfiguredProvider(t *testing.T) {
 	extraAccount, err := finishOIDCConnectForProvider(t, extra, store, "team", state, start, sessionID, map[string]any{"sub": "extra-subject"})
 	if err != nil {
 		t.Fatalf("connect extra: %v", err)
+	}
+	if err := store.ConfigurePasskeys("localhost", []string{"http://localhost"}); err != nil {
+		t.Fatal(err)
+	}
+	passkeyID := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key)
+		VALUES ($1, $2, 'localhost', $3, 'key')`, passkeyID, u.ID, []byte(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeletePasskey(t.Context(), u.ID, passkeyID, sessionID); err != nil {
+		t.Fatalf("delete passkey while the extra provider remains: %v", err)
 	}
 	if _, err := store.DisconnectConnectedAccount(t.Context(), u.ID, extraAccount.IdentityID, sessionID); !errors.Is(err, ErrLastSignInWay) {
 		t.Fatalf("disconnect only extra way err = %v, want ErrLastSignInWay", err)

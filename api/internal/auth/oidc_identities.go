@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/config"
 	"gocms/api/internal/db"
 )
 
@@ -37,18 +37,7 @@ type ConnectedAccount struct {
 }
 
 func oidcIssuerSpellings(issuer string) []string {
-	trimmed := strings.TrimSuffix(issuer, "/")
-	if trimmed == googleIssuer || trimmed == googleIssuerHost {
-		spellings := []string{googleIssuer, googleIssuerHost}
-		if issuer != googleIssuer && issuer != googleIssuerHost {
-			spellings = append(spellings, issuer)
-		}
-		return spellings
-	}
-	if trimmed != issuer {
-		return []string{issuer, trimmed}
-	}
-	return []string{issuer}
+	return config.OIDCIssuerSpellings(issuer)
 }
 
 // oidcIssuers is empty, never nil, without a provider: pgx sends nil as NULL,

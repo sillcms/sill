@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -139,7 +140,10 @@ func loadFurtherOIDCProviders(o *OIDC, adminURL string) error {
 	}
 	seen := map[string]bool{}
 	seenEnvironment := map[string]string{}
-	issuers := map[string]string{canonicalOIDCIssuer(o.IssuerURL): "OIDC_ISSUER_URL"}
+	issuers := []struct {
+		issuer string
+		env    string
+	}{{issuer: o.IssuerURL, env: "OIDC_ISSUER_URL"}}
 	for _, key := range keys {
 		key = strings.TrimSpace(key)
 		if !validOIDCProviderKey(key) {
@@ -182,11 +186,15 @@ func loadFurtherOIDCProviders(o *OIDC, adminURL string) error {
 		if p.ProviderName, err = validateOIDCProvider(prefix, p.IssuerURL, p.ClientID, p.ClientSecret, p.ProviderName); err != nil {
 			return err
 		}
-		canonical := canonicalOIDCIssuer(p.IssuerURL)
-		if firstEnv, ok := issuers[canonical]; ok {
-			return fmt.Errorf("%s and %s use the same issuer", issuerEnv, firstEnv)
+		for _, other := range issuers {
+			if OIDCSameIssuer(p.IssuerURL, other.issuer) {
+				return fmt.Errorf("%s and %s use the same issuer", issuerEnv, other.env)
+			}
 		}
-		issuers[canonical] = issuerEnv
+		issuers = append(issuers, struct {
+			issuer string
+			env    string
+		}{issuer: p.IssuerURL, env: issuerEnv})
 		p.CallbackURL = strings.TrimSuffix(adminURL, "/") + "/api/v1/admin/session/oidc/callback/" + key
 		o.Providers = append(o.Providers, p)
 	}
@@ -206,12 +214,34 @@ func validOIDCProviderKey(key string) bool {
 	return true
 }
 
-func canonicalOIDCIssuer(issuer string) string {
-	issuer = strings.TrimSuffix(issuer, "/")
-	if issuer == googleIssuer || issuer == googleIssuerHost {
-		return googleIssuer
+// OIDCIssuerSpellings lists the issuer strings that count as the same
+// provider: the exact form, the form with the last slash added or removed, and
+// Google's old host-only form.
+func OIDCIssuerSpellings(issuer string) []string {
+	trimmed := strings.TrimSuffix(issuer, "/")
+	if trimmed == googleIssuer || trimmed == googleIssuerHost {
+		spellings := []string{googleIssuer, googleIssuerHost}
+		if !slices.Contains(spellings, issuer) {
+			spellings = append(spellings, issuer)
+		}
+		return spellings
 	}
-	return issuer
+	if trimmed != issuer {
+		return []string{issuer, trimmed}
+	}
+	return []string{issuer, issuer + "/"}
+}
+
+// OIDCSameIssuer reports whether two configured issuer addresses have any
+// spelling in common.
+func OIDCSameIssuer(first, second string) bool {
+	spellings := OIDCIssuerSpellings(second)
+	for _, spelling := range OIDCIssuerSpellings(first) {
+		if slices.Contains(spellings, spelling) {
+			return true
+		}
+	}
+	return false
 }
 
 func absoluteHTTPURL(raw string) bool {

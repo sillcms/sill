@@ -159,6 +159,10 @@ func TestLoadOIDCFurtherProviderValidation(t *testing.T) {
 			t.Setenv("OIDC_ISSUER_URL", "https://main.example.test/")
 			t.Setenv("OIDC_OTHER_ISSUER_URL", "https://main.example.test")
 		}, "same issuer"},
+		{"same issuer with nested trailing slashes", func(t *testing.T) {
+			t.Setenv("OIDC_ISSUER_URL", "https://main.example.test/")
+			t.Setenv("OIDC_OTHER_ISSUER_URL", "https://main.example.test//")
+		}, "same issuer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base(t)

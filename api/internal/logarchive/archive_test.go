@@ -1276,6 +1276,58 @@ func TestBatchedFileCleanupStopsAndFinishes(t *testing.T) {
 	})
 }
 
+func TestEntryReadErrorsStayShortWhenNoEntryCanBeRead(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("entry detail errors are a Linux and macOS directory stream behavior")
+	}
+	now := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
+	store, err := NewStore(nil, filepath.Join(t.TempDir(), "archive"), 30, Retention{})
+	if err != nil {
+		t.Fatalf("new archive store: %v", err)
+	}
+	dir := filepath.Join(store.dir, "audit_log", "date=2025-01-01")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const total = 200
+	for i := range total {
+		writeFileAt(t, filepath.Join(dir, "part-"+strconv.Itoa(i)+".parquet"), now.AddDate(-1, 0, 0))
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := os.Chmod(dir, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	_, probeErr := os.Stat(filepath.Join(dir, "part-0.parquet"))
+	if !errors.Is(probeErr, os.ErrPermission) {
+		t.Skipf("directory permissions do not make entries unreadable here: %v", probeErr)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	_, err = store.deleteExpiredFiles(ctx, now)
+	cancel()
+	if err == nil {
+		t.Fatal("cleanup err = nil, want entry fstatat errors")
+	}
+	if len(err.Error()) > 1000 {
+		t.Fatalf("cleanup err length = %d, want at most 1000", len(err.Error()))
+	}
+	lines := strings.Split(err.Error(), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("cleanup err lines = %d, want 3 entry errors and a count of the rest: %q", len(lines), err)
+	}
+	for i, line := range lines[:3] {
+		if !strings.Contains(line, "fstatat") {
+			t.Errorf("kept error %d = %q, want the entry's fstatat error", i, line)
+		}
+	}
+	if lines[3] != "197 more errors reading entries" {
+		t.Errorf("error count line = %q, want 197 more errors reading entries", lines[3])
+	}
+	if !errors.Is(err, os.ErrPermission) {
+		t.Errorf("errors.Is(cleanup err, os.ErrPermission) = false, err = %v", err)
+	}
+}
+
 func TestEntryReadErrorSkipsOnlyThatEntry(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("entry detail errors are a Linux and macOS directory stream behavior")

@@ -164,11 +164,11 @@ func (s *Store) ConfigureOIDCProviders(cfg OIDCConfig, providers []OIDCProviderC
 		if err != nil {
 			return err
 		}
-		if canonicalOIDCIssuer(o.cfg.IssuerURL) == canonicalOIDCIssuer(main.cfg.IssuerURL) {
+		if config.OIDCSameIssuer(o.cfg.IssuerURL, main.cfg.IssuerURL) {
 			return fmt.Errorf("oidc: provider key %q uses the main provider's issuer", key)
 		}
 		for _, other := range further {
-			if canonicalOIDCIssuer(o.cfg.IssuerURL) == canonicalOIDCIssuer(other.cfg.IssuerURL) {
+			if config.OIDCSameIssuer(o.cfg.IssuerURL, other.cfg.IssuerURL) {
 				return fmt.Errorf("oidc: provider key %q uses another provider's issuer", key)
 			}
 		}
@@ -223,14 +223,6 @@ func validOIDCProviderKey(key string) bool {
 		return false
 	}
 	return true
-}
-
-func canonicalOIDCIssuer(issuer string) string {
-	issuer = strings.TrimSuffix(issuer, "/")
-	if issuer == googleIssuer || issuer == googleIssuerHost {
-		return googleIssuer
-	}
-	return issuer
 }
 
 func (s *Store) oidcProvider(key string) *oidcSignIn {

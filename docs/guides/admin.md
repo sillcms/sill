@@ -98,6 +98,7 @@ Sill asks for the second step again on all of a person's browsers when:
 
 - their password is changed or reset
 - they set up an authenticator app or turn it off, or remove a passkey, or an administrator resets their two-step verification
+- they disconnect a single sign-on account
 - an administrator saves a role for them or deactivates their account
 - they choose **Sign out all other sessions**, which also ends the trust in the browser they use; without another session, use **Remove all** on **Account security**
 
