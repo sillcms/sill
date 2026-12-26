@@ -21,7 +21,6 @@ CREATE INDEX IF NOT EXISTS audit_log_impersonator_id_idx ON audit_log (impersona
 CREATE INDEX IF NOT EXISTS audit_log_created_idx ON audit_log (created_at DESC, id);
 CREATE INDEX IF NOT EXISTS audit_log_action_idx ON audit_log (action, created_at DESC, id);
 CREATE INDEX IF NOT EXISTS audit_log_object_kind_idx ON audit_log (object_kind, created_at DESC, id);
-CREATE INDEX IF NOT EXISTS audit_log_object_item_idx ON audit_log (object_kind, object_id, created_at DESC, id);
 
 -- +goose Down
 DROP TABLE IF EXISTS audit_log;

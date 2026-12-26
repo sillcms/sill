@@ -163,8 +163,8 @@ func TestAuditLogRecordsWritesAndRefusesReadsFailuresAndEditor(t *testing.T) {
 
 func auditRows(t *testing.T, pool *pgxpool.Pool) []audit.Row {
 	t.Helper()
-	rows, err := pool.Query(t.Context(), `SELECT id, user_id, impersonator_id, token_name, via, action, object_kind, object_id, object_name, changes, created_at, updated_at
-		FROM audit_log ORDER BY created_at DESC, id ASC`)
+	rows, err := pool.Query(t.Context(), `SELECT a.id, u.id, u.name, a.token_name, a.via, a.action, a.object_kind, a.object_id, a.object_name, a.changes
+		FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.created_at DESC, a.id ASC`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,12 +172,18 @@ func auditRows(t *testing.T, pool *pgxpool.Pool) []audit.Row {
 	out := []audit.Row{}
 	for rows.Next() {
 		var row audit.Row
-		var actorID, impersonatorID *uuid.UUID
-		if err := rows.Scan(&row.ID, &actorID, &impersonatorID, &row.TokenName, &row.Via, &row.Action, &row.ObjectKind, &row.ObjectID, &row.ObjectName, &row.Changes, &row.CreatedAt, &row.UpdatedAt); err != nil {
+		var actorID *uuid.UUID
+		var actorName *string
+		if err := rows.Scan(&row.ID, &actorID, &actorName, &row.TokenName, &row.Via, &row.Action, &row.ObjectKind, &row.ObjectID, &row.ObjectName, &row.Changes); err != nil {
 			t.Fatal(err)
 		}
-		row.Actor = &audit.Person{ID: *actorID, Name: "Test"}
+		if actorID != nil {
+			row.Actor = &audit.Person{ID: *actorID, Name: *actorName}
+		}
 		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	return out
 }
@@ -186,7 +192,7 @@ func TestAuditLogFiltersCursorCSVAndScopedToken(t *testing.T) {
 	app, pool := newApp(t)
 	writer := testdb.User(t, pool, "administrator")
 	for i, action := range []string{"entries.create", "entries.publish", "settings.save"} {
-		in := audit.Input{UserID: writer, Via: audit.ViaAdmin, Action: action, ObjectKind: "entry", ObjectID: uuid.NewString(), ObjectName: fmt.Sprintf("Item %d", i)}
+		in := audit.Input{UserID: writer, Via: audit.ViaAdmin, Action: action, ObjectKind: "entry", ObjectID: uuid.NewString(), ObjectName: fmt.Sprintf("=HYPERLINK(%d)", i)}
 		if action == "settings.save" {
 			in.ObjectKind, in.ObjectID, in.ObjectName = "setting", "", ""
 		}
@@ -246,6 +252,9 @@ func TestAuditLogFiltersCursorCSVAndScopedToken(t *testing.T) {
 	text := string(raw)
 	if !strings.Contains(text, "time,actor,impersonator,via,token_name,action,object_kind,object_id,object_name,changes") {
 		t.Fatalf("csv header missing: %q", text)
+	}
+	if !strings.Contains(text, ",'=HYPERLINK(1),") {
+		t.Fatalf("csv runs a title as a formula: %q", text)
 	}
 
 	owner := testdb.User(t, pool, "administrator")

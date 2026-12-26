@@ -715,7 +715,7 @@ func TestLoadAuditLogDays(t *testing.T) {
 	if err != nil || cfg.AuditLogDays != 30 {
 		t.Fatalf("audit log days = %d, %v; want 30", cfg.AuditLogDays, err)
 	}
-	for _, bad := range []string{"0", "-1", "1.5", "forever"} {
+	for _, bad := range []string{"0", "-1", "1.5", "forever", "36501", "106752"} {
 		t.Setenv("AUDIT_LOG_DAYS", bad)
 		if _, err := Load(); err == nil {
 			t.Fatalf("AUDIT_LOG_DAYS=%q: want an error", bad)

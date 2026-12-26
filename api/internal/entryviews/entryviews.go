@@ -290,7 +290,11 @@ func (s *Store) Delete(ctx context.Context, a Actor, id uuid.UUID) (View, error)
 	if err != nil {
 		return View{}, err
 	}
-	if _, err := s.pool.Exec(ctx, `DELETE FROM entry_views WHERE id = $1`, id); err != nil {
+	err = s.pool.QueryRow(ctx, `DELETE FROM entry_views WHERE id = $1 RETURNING name`, id).Scan(&v.Name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return View{}, db.NotFound("entry view not found")
+	}
+	if err != nil {
 		return View{}, fmt.Errorf("delete entry view: %w", err)
 	}
 	return v, nil

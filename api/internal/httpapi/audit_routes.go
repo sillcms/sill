@@ -42,13 +42,13 @@ var auditRoutes = map[string]auditRoute{
 	"POST /api/v1/admin/integrations/email/webhooks/:provider": unaudited("machine callback without a signed-in actor"),
 
 	// Account, security and session writes.
-	"POST /api/v1/admin/security/two-factor":                audited("users.two_factor_enable", "user"),
-	"POST /api/v1/admin/security/two-factor/verify":         unaudited("verification step of a credential ceremony; the finish writes the credential"),
+	"POST /api/v1/admin/security/two-factor":                unaudited("first step of the enrollment; the verification turns it on"),
+	"POST /api/v1/admin/security/two-factor/verify":         audited("users.two_factor_enable", "user"),
 	"POST /api/v1/admin/security/two-factor/recovery-codes": audited("users.two_factor_recovery_codes", "user"),
 	"POST /api/v1/admin/session/passkey/begin":              unaudited("transient sign-in challenge; no durable change"),
 	"POST /api/v1/admin/session/passkey/finish":             unaudited("sign-ins are recorded in login history"),
 	"POST /api/v1/admin/security/passkeys/register/begin":   unaudited("transient passkey registration challenge; the finish writes the credential"),
-	"POST /api/v1/admin/security/passkeys/register/finish":  audited("users.passkey_create", "user"),
+	"POST /api/v1/admin/security/passkeys/register/finish":  audited("users.passkey_create", "passkey"),
 	"POST /api/v1/admin/login-history/alerts/:id/dismiss":   auditedParam("users.sign_in_alert_dismiss", "sign_in_alert", "id"),
 	"POST /api/v1/admin/password-check":                     unaudited("password verification only; no durable change"),
 	"POST /api/v1/admin/users/:id/impersonate":              auditedParam("users.impersonate", "user", "id"),
@@ -119,7 +119,7 @@ var auditRoutes = map[string]auditRoute{
 
 	// Media files and folders.
 	"POST /api/v1/admin/media":                       audited("media.create", "media"),
-	"POST /api/v1/admin/media/uploads":               audited("media.upload_create", "media"),
+	"POST /api/v1/admin/media/uploads":               unaudited("prepares an upload; its completion writes the file"),
 	"POST /api/v1/admin/media/uploads/:id/complete":  auditedParam("media.create", "media", "id"),
 	"POST /api/v1/admin/media/folders":               audited("media.folder_create", "media_folder"),
 	"POST /api/v1/admin/media/move":                  audited("media.move", "media"),
@@ -204,7 +204,7 @@ var auditRoutes = map[string]auditRoute{
 	"POST /api/v1/admin/entries/:id/review":                            auditedParam("entries.review", "entry", "id"),
 	"POST /api/v1/admin/entries/:id/review/approve":                    auditedParam("entries.review_approve", "entry", "id"),
 	"POST /api/v1/admin/entries/:id/review/request-changes":            auditedParam("entries.review_request_changes", "entry", "id"),
-	"POST /api/v1/admin/entries/:id/review/threads":                    auditedParam("entries.review_thread_create", "review_thread", "id"),
+	"POST /api/v1/admin/entries/:id/review/threads":                    {action: "entries.review_thread_create", kind: "review_thread"},
 	"POST /api/v1/admin/entries/:id/review/threads/:threadId/comments": auditedParam("entries.review_comment", "review_thread", "threadId"),
 	"POST /api/v1/admin/entries/:id/review/threads/:threadId/resolve":  auditedParam("entries.review_thread_resolve", "review_thread", "threadId"),
 	"POST /api/v1/admin/entries/:id/review/threads/:threadId/reopen":   auditedParam("entries.review_thread_reopen", "review_thread", "threadId"),

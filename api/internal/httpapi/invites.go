@@ -69,6 +69,7 @@ func registerInviteRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return deliveryUnavailable(err)
 		}
+		noteAudit(c, auditNote{ObjectID: inv.ID.String()})
 		return sendData(c, fiber.StatusCreated, inviteResponse{Invite: inv, Link: link})
 	})
 	adm.Post("/invites/:id/resend", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {

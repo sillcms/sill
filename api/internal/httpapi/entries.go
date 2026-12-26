@@ -455,7 +455,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		action := "entries.status"
-		switch body.Status {
+		switch e.Status {
 		case "published":
 			action = "entries.publish"
 		case "draft":

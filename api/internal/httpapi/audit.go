@@ -15,6 +15,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/idempotency"
 )
 
 const auditExportLimit = 10000
@@ -27,6 +28,8 @@ type auditNote struct {
 	ObjectName string
 	Changes    int
 	Skip       bool
+	// Actor is who a route outside the admin group answered.
+	Actor *auth.User
 }
 
 // noteAudit adds what the handler knows and the route cannot read from its
@@ -46,6 +49,9 @@ func noteAudit(c fiber.Ctx, note auditNote) {
 	if note.Changes == 0 {
 		note.Changes = old.Changes
 	}
+	if note.Actor == nil {
+		note.Actor = old.Actor
+	}
 	fiber.Locals(c, auditNoteKey{}, note)
 }
 
@@ -61,19 +67,19 @@ func auditWrites(store *audit.Store) fiber.Handler {
 			return err
 		}
 		status := c.Response().StatusCode()
-		if status < 200 || status >= 300 {
+		if status < 200 || status >= 300 || idempotency.Replayed(c) {
 			return nil
 		}
 		route, ok := auditRoutes[c.Method()+" "+c.Route().Path]
 		if !ok || route.exclude != "" {
 			return nil
 		}
+		note := fiber.Locals[auditNote](c, auditNoteKey{})
 		u, ok := auth.UserFromContext(c)
 		if !ok {
-			return nil
+			u = note.Actor
 		}
-		note := fiber.Locals[auditNote](c, auditNoteKey{})
-		if note.Skip {
+		if u == nil || note.Skip {
 			return nil
 		}
 		action := note.Action
@@ -175,11 +181,18 @@ func registerAuditRoutes(adm fiber.Router, d Deps) {
 	})
 }
 
-// auditRowFor follows deploy history's rule: a caller who can open neither the
+// seesPeople follows deploy history's rule: a caller who can open neither the
 // people directory nor entries does not receive people's names.
+func seesPeople(u *auth.User) bool {
+	return u.Has(auth.CapUsersManage) || u.Has(auth.CapEntriesRead)
+}
+
 func auditRowFor(u *auth.User, row audit.Row) audit.Row {
-	if !u.Has(auth.CapUsersManage) && !u.Has(auth.CapEntriesRead) {
+	if !seesPeople(u) {
 		row.Actor, row.Impersonator = nil, nil
+		if row.ObjectKind == "user" {
+			row.ObjectName = ""
+		}
 	}
 	return row
 }
@@ -200,6 +213,8 @@ func auditFilter(c fiber.Ctx) (audit.Filter, error) {
 	f.Action = c.Query("action")
 	f.Kind = c.Query("kind")
 	f.Item = c.Query("item")
+	u, _ := auth.UserFromContext(c)
+	f.HidePeople = !seesPeople(u)
 	for _, bound := range []struct {
 		name string
 		dst  **time.Time

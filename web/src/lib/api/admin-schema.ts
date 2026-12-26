@@ -5012,7 +5012,7 @@ export interface components {
             object_kind: string;
             /** @description Id of the object the write changed; empty when the write has no single object. */
             object_id: string;
-            /** @description Name of the object when the write was recorded, at most 200 characters; empty when the write has no meaningful name. */
+            /** @description Name of the object when the write was recorded, at most 200 characters; empty when the write has no meaningful name, and for a person when the caller may open neither the people directory nor entries. */
             object_name: string;
             /** @description How many changes the row counts; more than one for a bulk write or repeated draft saves. */
             changes: number;

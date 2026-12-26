@@ -28,6 +28,7 @@ func registerLanguageRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: l.Code})
 		return sendData(c, fiber.StatusCreated, l)
 	})
 	adm.Patch("/languages/:code", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {

@@ -35,6 +35,7 @@ func registerExportRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: r.ID.String()})
 		return sendData(c, fiber.StatusAccepted, r)
 	})
 	adm.Get("/exports/:id", auth.Require(auth.CapExportsManage), func(c fiber.Ctx) error {

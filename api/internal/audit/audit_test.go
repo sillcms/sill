@@ -1,6 +1,7 @@
 package audit_test
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -62,6 +63,9 @@ func TestListFiltersAndPagesByCursor(t *testing.T) {
 		{"action", audit.Filter{Action: "entries.save"}, 1, "entries.save"},
 		{"kind", audit.Filter{Kind: "entry"}, 3, "entries.publish"},
 		{"item", audit.Filter{Item: redirect}, 1, "redirects.create"},
+		{"part of an item's id", audit.Filter{Item: strings.ToUpper(redirect[:20])}, 1, "redirects.create"},
+		{"part of an item's name", audit.Filter{Item: "dit ITEM"}, 4, "redirects.create"},
+		{"no pattern characters", audit.Filter{Item: "Audit_item"}, 0, ""},
 		{"dates", audit.Filter{From: &base, To: timePtr(base.Add(2 * time.Minute))}, 2, "entries.save"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -72,7 +76,7 @@ func TestListFiltersAndPagesByCursor(t *testing.T) {
 			if len(rows) != tt.want {
 				t.Fatalf("rows = %d, want %d", len(rows), tt.want)
 			}
-			if rows[0].Action != tt.first {
+			if len(rows) > 0 && rows[0].Action != tt.first {
 				t.Errorf("first action = %q, want %q", rows[0].Action, tt.first)
 			}
 			if tt.want < 4 && next != nil {
@@ -149,6 +153,42 @@ func TestDraftSavesCoalesceOnceAcrossConcurrentWriters(t *testing.T) {
 	}
 	if len(rows) != 2 {
 		t.Fatalf("rows after the ten-minute window = %d, want 2", len(rows))
+	}
+}
+
+func TestDraftSavesByAnotherWayAreAnotherRow(t *testing.T) {
+	pool := testdb.Open(t)
+	store := audit.NewStore(pool)
+	user, admin := testdb.User(t, pool, "author"), testdb.User(t, pool, "administrator")
+	in := input(user, "entries.save", uuid.NewString())
+	in.CoalesceDraft = true
+	viewedAs, token, otherToken, mcp := in, in, in, in
+	viewedAs.ImpersonatorID = &admin
+	token.Via, token.TokenName = audit.ViaAPIToken, "one"
+	otherToken.Via, otherToken.TokenName = audit.ViaAPIToken, "two"
+	mcp.Via, mcp.TokenName = audit.ViaMCP, "one"
+	ways := []audit.Input{viewedAs, in, token, otherToken, mcp}
+	for range 2 {
+		for _, way := range ways {
+			if err := store.Record(t.Context(), way); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rows, _, err := store.List(t.Context(), audit.Filter{}, nil, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != len(ways) {
+		t.Fatalf("rows = %d, want one for each of %d ways: %+v", len(rows), len(ways), rows)
+	}
+	for _, row := range rows {
+		if row.Changes != 2 {
+			t.Errorf("changes = %d, want 2: %+v", row.Changes, row)
+		}
+	}
+	if first := rows[len(rows)-1]; first.Impersonator == nil || first.Impersonator.ID != admin {
+		t.Errorf("first row = %+v, want the administrator behind it", first)
 	}
 }
 

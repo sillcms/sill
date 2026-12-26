@@ -75,9 +75,7 @@ func registerEntryViewRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if in.ViewID != nil {
-			noteAudit(c, auditNote{ObjectID: v.ID.String(), ObjectName: v.Name})
-		}
+		noteAudit(c, auditNote{ObjectID: v.ID.String(), ObjectName: v.Name, Skip: in.ViewID == nil})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Get("/entry-views/columns", read, func(c fiber.Ctx) error {

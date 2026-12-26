@@ -205,6 +205,8 @@ func New(d Deps) *fiber.App {
 	})
 	registerPublicAPIRoutes(app, d)
 
+	// Before every admin route: those of two-step sign-in and passkeys are not in the group.
+	app.Use("/api/v1/admin", auditWrites(d.Audit))
 	registerLoginRoutes(app, d)
 	registerInviteAcceptRoutes(app, d)
 	registerEmailChangeConfirmRoute(app, d)
@@ -218,7 +220,7 @@ func New(d Deps) *fiber.App {
 	registerEventStreamRoute(app, d, secureCookie)
 	registerSessionExpiryRoute(app, d, secureCookie)
 	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie, OnUser: creditDeployActor}),
-		requireTypist, refuseDuringImpersonation, auditWrites(d.Audit))
+		requireTypist, refuseDuringImpersonation)
 	registerSessionRoutes(adm, d)
 	registerAuditRoutes(adm, d)
 	registerImpersonationRoutes(adm, d)

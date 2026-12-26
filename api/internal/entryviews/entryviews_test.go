@@ -112,3 +112,20 @@ func TestSetDefaultOnAViewDeletedMeanwhileIsNotFound(t *testing.T) {
 		t.Fatalf("SetDefault = %v, want not found", err)
 	}
 }
+
+func TestDeleteOfAViewThatIsBeingDeletedIsNotFound(t *testing.T) {
+	pool := testdb.Open(t)
+	a := entryviews.Actor{ID: testdb.User(t, pool, "editor"), ManageOwn: true}
+	store := entryviews.NewStore(pool, content.DeclaredModel())
+	v, err := store.Create(t.Context(), a, entryviews.Input{Name: "Mine", Config: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = testdb.ChangeDuring(t, pool, func() error {
+		_, err := store.Delete(t.Context(), a, v.ID)
+		return err
+	}, `DELETE FROM entry_views WHERE id = $1`, v.ID)
+	if !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("second delete = %v, want ErrNotFound", err)
+	}
+}

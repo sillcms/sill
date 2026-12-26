@@ -18714,7 +18714,7 @@
           },
           "object_name": {
             "type": "string",
-            "description": "Name of the object when the write was recorded, at most 200 characters; empty when the write has no meaningful name."
+            "description": "Name of the object when the write was recorded, at most 200 characters; empty when the write has no meaningful name, and for a person when the caller may open neither the people directory nor entries."
           },
           "changes": {
             "type": "integer",

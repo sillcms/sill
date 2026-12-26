@@ -229,11 +229,11 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		u, err := d.Auth.DeleteUser(c.Context(), id)
+		name, err := d.Auth.DeleteUser(c.Context(), id)
 		if err != nil {
 			return err
 		}
-		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: u.Name})
+		noteAudit(c, auditNote{ObjectID: id.String(), ObjectName: name})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 

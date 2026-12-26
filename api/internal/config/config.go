@@ -310,8 +310,9 @@ func Load() (Config, error) {
 		if err != nil {
 			return c, errors.New("AUDIT_LOG_DAYS: " + err.Error())
 		}
-		if days <= 0 {
-			return c, errors.New("AUDIT_LOG_DAYS must be positive")
+		// A hundred years; a far larger number would not fit a time.Duration.
+		if days < 1 || days > 36500 {
+			return c, errors.New("AUDIT_LOG_DAYS must be between 1 and 36500")
 		}
 		c.AuditLogDays = days
 	}

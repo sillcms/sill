@@ -89,7 +89,6 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		noteAudit(c, auditNote{ObjectID: grant.ID.String(), ObjectName: grant.Filename})
 		return c.Status(fiber.StatusCreated).JSON(grant)
 	})
 	adm.Post("/media/uploads/:id/complete", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
