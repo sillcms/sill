@@ -123,6 +123,41 @@ type Config struct {
 	SiteAITrain  bool
 }
 
+// LoadPasskeyConfig reads only the passkey environment. The CLI uses it for
+// commands that need no other service configuration.
+func LoadPasskeyConfig() (enabled bool, rpID string, origins []string, err error) {
+	if v := os.Getenv("PASSKEYS_ENABLED"); v != "" {
+		enabled, err = strconv.ParseBool(v)
+		if err != nil {
+			return false, "", nil, errors.New("PASSKEYS_ENABLED must be a boolean")
+		}
+	}
+	rpID = strings.TrimSpace(os.Getenv("WEBAUTHN_RP_ID"))
+	if v := os.Getenv("WEBAUTHN_ORIGINS"); v != "" {
+		for _, value := range strings.Split(v, ",") {
+			origin := strings.TrimSuffix(strings.TrimSpace(value), "/")
+			if origin != "" {
+				origins = append(origins, origin)
+			}
+		}
+	}
+	for _, origin := range origins {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return false, "", nil, fmt.Errorf("WEBAUTHN_ORIGINS entry %q must be an absolute http(s) origin without credentials, path, query or fragment", origin)
+		}
+	}
+	if enabled {
+		if rpID == "" {
+			return false, "", nil, errors.New("WEBAUTHN_RP_ID is required when PASSKEYS_ENABLED=true")
+		}
+		if len(origins) == 0 {
+			return false, "", nil, errors.New("WEBAUTHN_ORIGINS is required when PASSKEYS_ENABLED=true")
+		}
+	}
+	return enabled, rpID, origins, nil
+}
+
 func Load() (Config, error) {
 	c := Config{
 		DatabaseURL:            logging.Secret(os.Getenv("DATABASE_URL")),
@@ -328,35 +363,9 @@ func Load() (Config, error) {
 		}
 		c.TwoFactorEnabled = enabled
 	}
-	if v := os.Getenv("PASSKEYS_ENABLED"); v != "" {
-		enabled, err := strconv.ParseBool(v)
-		if err != nil {
-			return c, errors.New("PASSKEYS_ENABLED must be a boolean")
-		}
-		c.PasskeysEnabled = enabled
-	}
-	c.WebAuthnRPID = strings.TrimSpace(os.Getenv("WEBAUTHN_RP_ID"))
-	if v := os.Getenv("WEBAUTHN_ORIGINS"); v != "" {
-		for _, value := range strings.Split(v, ",") {
-			origin := strings.TrimSuffix(strings.TrimSpace(value), "/")
-			if origin != "" {
-				c.WebAuthnOrigins = append(c.WebAuthnOrigins, origin)
-			}
-		}
-	}
-	for _, origin := range c.WebAuthnOrigins {
-		u, err := url.Parse(origin)
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-			return c, fmt.Errorf("WEBAUTHN_ORIGINS entry %q must be an absolute http(s) origin without credentials, path, query or fragment", origin)
-		}
-	}
-	if c.PasskeysEnabled {
-		if c.WebAuthnRPID == "" {
-			return c, errors.New("WEBAUTHN_RP_ID is required when PASSKEYS_ENABLED=true")
-		}
-		if len(c.WebAuthnOrigins) == 0 {
-			return c, errors.New("WEBAUTHN_ORIGINS is required when PASSKEYS_ENABLED=true")
-		}
+	var err error
+	if c.PasskeysEnabled, c.WebAuthnRPID, c.WebAuthnOrigins, err = LoadPasskeyConfig(); err != nil {
+		return c, err
 	}
 	if v := os.Getenv("PUBLIC_API_RATE"); v != "" {
 		n, err := strconv.Atoi(v)

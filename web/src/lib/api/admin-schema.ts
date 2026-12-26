@@ -1505,7 +1505,7 @@ export interface paths {
         get?: never;
         /**
          * Change my password; signs out my other sessions
-         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys, any outstanding reset link and a pending email change. The calling session stays signed in.
+         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, any outstanding reset link and a pending email change. It removes the user's passkeys unless their role needs a second step, their time to set one up is over and a passkey is the only second step they have; those stay and need the new password once before signing in alone again. The calling session stays signed in.
          */
         put: operations["changePassword"];
         post?: never;
@@ -2052,7 +2052,7 @@ export interface paths {
         get?: never;
         /**
          * Preview the site in a theme without saving it
-         * @description Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after it was last sent, and the address opens only while the session that sent it is signed in and its user may change the settings. Each theme with its options has its own token, which never shows another one; sending the same again keeps it. A session holds at most 20 theme previews; one more ends the oldest. The address has no page while the site is served as a static build.
+         * @description Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after it was last sent, and the address opens only while the session that sent it is signed in and its user may change the settings. Each theme with its options has its own token, which never shows another one; sending the same again keeps it. A session holds at most 20 theme previews; one more ends the oldest. The site's redirects apply at the address, with a target on the site rewritten into the preview and a permanent move answered as 302; no redirect hit is counted. The address has no page while the site is served as a static build.
          */
         put: operations["putThemePreview"];
         post?: never;
@@ -4560,7 +4560,7 @@ export interface paths {
         };
         /**
          * List the active theme's section styles
-         * @description The styles the site's active theme declares for each page section type, read from the renderer. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.
+         * @description The styles the site's active theme declares for each page section type, read from the renderer. One answer is kept for up to 15 seconds, but a theme save forgets it in every API process when the save commits. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.
          */
         get: operations["getSectionStyles"];
         put?: never;
@@ -5391,7 +5391,7 @@ export interface components {
              * @description When the sender, reply address or DKIM selector were last saved; 1970-01-01T00:00:00Z when they never were. A switch or a domain check leaves it as it is
              */
             updated_at: string;
-            /** @description Name of the user who last saved the sender, reply address or DKIM selector; null when nobody did or the user was deleted */
+            /** @description Name of the user who last saved the sender, reply address or DKIM selector. Null when nobody did, when the user was deleted, for a save from before Sill recorded this, and for callers with neither users:manage nor entries:read */
             updated_by_name: string | null;
             /** @description Email address of the user who last saved the sender, reply address or DKIM selector. Null when nobody did or the user was deleted, and for callers without users:manage */
             updated_by_email: string | null;
@@ -5469,7 +5469,7 @@ export interface components {
              * @description When the text was last edited or restored; 1970-01-01T00:00:00Z when neither happened
              */
             updated_at: string;
-            /** @description Name of the user who last edited or restored the text; null when nobody did or the user was deleted */
+            /** @description Name of the user who last edited or restored the text. Null when nobody did, when the user was deleted, for an edit from before Sill recorded this, and for callers with neither users:manage nor entries:read */
             updated_by_name: string | null;
             /** @description Email address of the user who last edited or restored the text. Null when nobody did or the user was deleted, and for callers without users:manage */
             updated_by_email: string | null;
@@ -7097,6 +7097,11 @@ export interface components {
             email_managed_by: string | null;
             /** @description True when the password policy's change_every_days is set and the user's password is older than that. A reminder only; sign-in never depends on it. Always false for a user without a password. */
             password_change_due: boolean;
+            /**
+             * Format: date-time
+             * @description When the password was last set; absent for a user without a password, for a token limited to scopes and while viewing as another user
+             */
+            password_changed_at?: string;
             /** @description Whole days since the password was set; null unless password_change_due is true */
             password_age_days: number | null;
             /**
@@ -7957,12 +7962,14 @@ export interface components {
             /** @description True when policy requires the role and the user has to set up a second step first */
             setup_required: boolean;
             /**
-             * @description What to verify, or to set up when setup_required is true. For totp send a code to POST /api/v1/admin/session/two-factor. For passkey sign in with POST /api/v1/admin/session/passkey/begin and finish, after registering one with the pending session when setup_required is true. A recovery code works for either.
+             * @description What to verify, or to set up when setup_required is true. For totp send a code to POST /api/v1/admin/session/two-factor. For passkey sign in with POST /api/v1/admin/session/passkey/begin and finish, after registering one with the pending session when setup_required is true.
              * @enum {string}
              */
             method: "totp" | "passkey";
             /** @description True when the next step may send trust_browser */
             can_trust_browser: boolean;
+            /** @description True when a recovery code works in place of the method. False during set-up, and for an authenticator app that no longer counts and is all the user has. */
+            can_use_recovery_code: boolean;
         };
         TwoFactorStatus: {
             enabled: boolean;
@@ -17549,6 +17556,8 @@ export interface operations {
                     recovery_code?: string;
                     /** @description Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false. */
                     trust_browser?: boolean;
+                    /** @description Replace the first step's Keep me signed in choice for the finished session. Ignored while the session policy does not allow kept sessions. Omit it to keep the first step's choice. */
+                    keep_signed_in?: boolean;
                 };
             };
         };
@@ -17561,6 +17570,17 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["User"];
+                    };
+                };
+            };
+            /** @description Code accepted, but the authenticator app no longer counts and the time to replace it is over; Set-Cookie carries a pending cms_session for the passkey set-up */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TwoFactorChallenge"];
                     };
                 };
             };
@@ -18497,8 +18517,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
                     password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -18579,8 +18603,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
                     password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -18675,8 +18703,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
                     password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -18710,10 +18742,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; exactly one of password or code is required */
+                    /** @description Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey */
                     password?: string;
-                    /** @description Current six-digit authenticator code; exactly one of password or code is required */
+                    /** @description Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password */
                     code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -18774,10 +18808,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; exactly one of password or code is required */
+                    /** @description Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey */
                     password?: string;
-                    /** @description Current six-digit authenticator code; exactly one of password or code is required */
+                    /** @description Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password */
                     code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };

@@ -39,12 +39,16 @@ var trustHolds = `(tp.allow_trusted_browsers AND b.expires_at > now() AND ` + no
 // transaction that starts the session and with the user's row locked: whatever
 // ends the trust of one user locks that row first. The lock on session_policy
 // makes a sign-in wait for PutTwoFactorPolicy, which deletes trusted browsers
-// after it locked that row.
-func useTrustedBrowser(ctx context.Context, tx pgx.Tx, userID uuid.UUID, token string) (bool, error) {
+// after it locked that row. Expired sessions go before the browser row, the order
+// of a sign-in that trusts a new browser.
+func (s *Store) useTrustedBrowser(ctx context.Context, tx pgx.Tx, userID uuid.UUID, token string) (bool, error) {
 	if !validHex64(token) {
 		return false, nil
 	}
 	if err := lockPolicies(ctx, tx); err != nil {
+		return false, err
+	}
+	if err := s.deleteExpiredSessions(ctx, tx, userID); err != nil {
 		return false, err
 	}
 	hash := HashToken(token)

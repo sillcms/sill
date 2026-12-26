@@ -60,7 +60,13 @@ const (
 // server without passkeys counts it whatever the policy says, or a policy of
 // passkeys only would leave nobody a way in.
 func appCounts(rp string) string {
-	return `(tp.app_off_since IS NULL OR ` + rp + ` = '')`
+	return `(` + appOffSince(rp) + ` IS NULL)`
+}
+
+// appOffSince is when the authenticator app stopped counting, null while it
+// counts. rp is as in appCounts.
+func appOffSince(rp string) string {
+	return `(CASE WHEN ` + rp + ` <> '' THEN tp.app_off_since END)`
 }
 
 // hasSecondStep matches a user u with a second step that counts under
@@ -81,6 +87,15 @@ func (s *Store) passkeyRP() string {
 		return ""
 	}
 	return s.passkeys.rpID
+}
+
+// CanProveSecondStep reports whether the user has an authenticator app or a
+// passkey that works here, whether or not it counts as a second step.
+func (s *Store) CanProveSecondStep(ctx context.Context, userID uuid.UUID) (bool, error) {
+	var can bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_totp WHERE user_id = $1 AND enabled)
+		OR EXISTS (SELECT 1 FROM passkey_credentials WHERE user_id = $1 AND rp_id = $2 AND NOT clone_warning)`, userID, s.passkeyRP()).Scan(&can)
+	return can, err
 }
 
 // HasSecondStep reports whether the user has a second step that counts.

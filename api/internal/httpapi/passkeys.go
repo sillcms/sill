@@ -74,6 +74,9 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 			return passkeyHTTPError(err)
 		}
 		if waiting != nil && waiting.ID != userID {
+			if err := d.Auth.RecordRefusedPasskey(c.Context(), waiting.ID, meta); err != nil {
+				return err
+			}
 			return fiber.NewError(fiber.StatusUnauthorized, "this passkey belongs to another account")
 		}
 		d.Reauth.Reset(userID.String())
@@ -116,27 +119,9 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
-		type beginInput struct {
-			Password string `json:"password"`
-		}
-		in, err := bindBody[beginInput](c)
-		if err != nil {
+		if err := requirePasswordProof(c, d, u.ID, sess); err != nil {
 			return err
 		}
-		if in.Password == "" {
-			return auth.ValidationError{Msg: "password is required", Field: "password"}
-		}
-		if err := allowReauthentication(c, d, u.ID); err != nil {
-			return err
-		}
-		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, loginMetadata(c, d))
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
-		}
-		d.Reauth.Reset(u.ID.String())
 		creation, err := d.Auth.BeginPasskeyRegistration(c.Context(), u.ID, sess.ID)
 		if err != nil {
 			return passkeyHTTPError(err)
@@ -217,27 +202,9 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		type deleteInput struct {
-			Password string `json:"password"`
-		}
-		in, err := bindBody[deleteInput](c)
-		if err != nil {
+		if err := requirePasswordProof(c, d, u.ID, sess); err != nil {
 			return err
 		}
-		if in.Password == "" {
-			return auth.ValidationError{Msg: "password is required", Field: "password"}
-		}
-		if err := allowReauthentication(c, d, u.ID); err != nil {
-			return err
-		}
-		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, loginMetadata(c, d))
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
-		}
-		d.Reauth.Reset(u.ID.String())
 		if err := d.Auth.DeletePasskey(c.Context(), u.ID, id, sess.ID); err != nil {
 			return passkeyHTTPError(err)
 		}

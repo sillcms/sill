@@ -15,7 +15,11 @@ export type LoginHistoryPage = paths['/api/v1/admin/login-history']['get']['resp
 export type SignInAlert = components['schemas']['SignInAlert'];
 export type EmailChange = components['schemas']['EmailChange'];
 export type OAuthClientGrant = { client_id: string; name: string; scopes: string[] };
-export type TwoFactorProof = { password: string } | { code: string };
+export type TwoFactorProof =
+  | { password: string; code?: never; passkey?: never }
+  | { code: string; password?: never; passkey?: never }
+  | { password: string; code: string; passkey?: never }
+  | { password: string; passkey: PasskeyCredential; code?: never };
 
 export const accountSecurityKeys = {
   all: ['account-security'] as const,
@@ -78,10 +82,11 @@ export function disableTwoFactor(proof: TwoFactorProof) {
   });
 }
 
-export function beginPasskeyRegistration(password: string) {
+export function beginPasskeyRegistration(proof: TwoFactorProof, signal?: AbortSignal) {
   return api<{ data: PasskeyCreationOptions }>('/security/passkeys/register/begin', {
     method: 'POST',
-    body: JSON.stringify({ password }),
+    body: JSON.stringify(proof),
+    ...(signal && { signal }),
   }).then((r) => r.data);
 }
 
@@ -90,6 +95,15 @@ export function finishPasskeyRegistration(name: string, credential: PasskeyCrede
     method: 'POST',
     body: JSON.stringify({ name, credential }),
   }).then((r) => r.data);
+}
+
+// The same assertion a passkey sign-in uses, as the second proof of a sensitive
+// change in a session from a trusted browser. It does not sign in again.
+export async function getPasskeyProof(signal: AbortSignal): Promise<PasskeyCredential> {
+  const { data: options } = await api<{ data: PasskeyAssertionOptions }>('/session/passkey/begin', { method: 'POST', signal });
+  const credential = await getPasskey(options, signal);
+  signal.throwIfAborted();
+  return credential;
 }
 
 // A passkey signs in on its own. second_step makes the server refuse one that is
@@ -111,10 +125,10 @@ export function renamePasskey(id: string, name: string) {
   }).then((r) => r.data);
 }
 
-export function deletePasskey(id: string, password: string) {
+export function deletePasskey(id: string, proof: TwoFactorProof) {
   return api<void>(`/security/passkeys/${encodeURIComponent(id)}`, {
     method: 'DELETE',
-    body: JSON.stringify({ password }),
+    body: JSON.stringify(proof),
   });
 }
 
@@ -201,10 +215,11 @@ export function passkeysSupported(): boolean {
 
 const userVerifications = ['required', 'preferred', 'discouraged'] as const;
 
-async function getPasskey({ publicKey }: PasskeyAssertionOptions): Promise<PasskeyCredential> {
+async function getPasskey({ publicKey }: PasskeyAssertionOptions, signal?: AbortSignal): Promise<PasskeyCredential> {
   if (!publicKey.challenge) throw new Error('The server sent incomplete passkey options.');
   const userVerification = userVerifications.find((value) => value === publicKey.userVerification);
   const credential = await navigator.credentials.get({
+    ...(signal && { signal }),
     publicKey: {
       challenge: base64urlToArrayBuffer(publicKey.challenge),
       ...(publicKey.timeout !== undefined && { timeout: publicKey.timeout }),
@@ -229,8 +244,9 @@ async function getPasskey({ publicKey }: PasskeyAssertionOptions): Promise<Passk
   };
 }
 
-export async function createPasskey(options: PasskeyCreationOptions): Promise<PasskeyCredential> {
-  const credential = await navigator.credentials.create({ publicKey: creationOptionsFromJSON(options) });
+export async function createPasskey(options: PasskeyCreationOptions, signal?: AbortSignal): Promise<PasskeyCredential> {
+  signal?.throwIfAborted();
+  const credential = await navigator.credentials.create({ ...(signal && { signal }), publicKey: creationOptionsFromJSON(options) });
   if (!(credential instanceof PublicKeyCredential) || credential.type !== 'public-key') {
     throw new Error('The browser did not create a passkey.');
   }
@@ -265,6 +281,10 @@ export function qrPicture(value: string): { size: number; path: string } {
     }
   }
   return { size: modules + margin * 2, path };
+}
+
+export function trustedProofRequired(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401 && err.problem.detail === 'enter a current authenticator code or use a passkey';
 }
 
 export function securityErrorText(err: unknown): string {

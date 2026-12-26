@@ -29,7 +29,7 @@ describe('login', () => {
   });
 
   test('a 202 asks for the second step instead of treating the challenge as a user', async () => {
-    const challenge: TwoFactorChallenge = { two_factor_required: true, setup_required: false, method: 'totp', can_trust_browser: true };
+    const challenge: TwoFactorChallenge = { two_factor_required: true, setup_required: false, method: 'totp', can_trust_browser: true, can_use_recovery_code: true };
     fakeFetch(202, { data: challenge });
     expect(await login('a@example.com', 'pw', false)).toEqual({ challenge });
   });
@@ -112,7 +112,7 @@ describe('signInExpired', () => {
     fakeFetch(401, problem('unauthorized'));
     expect(signInExpired(await completeTwoFactorLogin('123456', false, false).catch((e: unknown) => e))).toBe(true);
     fakeFetch(401, problem('unauthorized'));
-    expect(signInExpired(await startTwoFactorEnrollment('pw').catch((e: unknown) => e))).toBe(true);
+    expect(signInExpired(await startTwoFactorEnrollment({ password: 'pw' }).catch((e: unknown) => e))).toBe(true);
   });
 
   test('a wrong code or password is not expiry', async () => {
@@ -121,7 +121,7 @@ describe('signInExpired', () => {
     fakeFetch(401, problem('passkey challenge invalid, used or expired'));
     expect(signInExpired(await completeTwoFactorLogin('123456', false, false).catch((e: unknown) => e))).toBe(false);
     fakeFetch(401, problem('invalid password'));
-    expect(signInExpired(await startTwoFactorEnrollment('pw').catch((e: unknown) => e))).toBe(false);
+    expect(signInExpired(await startTwoFactorEnrollment({ password: 'pw' }).catch((e: unknown) => e))).toBe(false);
   });
 
   test('other errors are not expiry', async () => {

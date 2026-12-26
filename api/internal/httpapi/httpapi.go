@@ -56,6 +56,9 @@ type Deps struct {
 	// RenderOrigin is the renderer's internal address (RENDER_ORIGIN_URL),
 	// where the admin's section styles are read.
 	RenderOrigin string
+	// SectionStyles is the process's short memory of that answer; the
+	// settings-change listener forgets it. Nil gets a fresh one.
+	SectionStyles *SectionStylesCache
 	// SiteName is the renderer's fallback site name (SITE_NAME).
 	SiteName      string
 	Media         *media.Store
@@ -151,6 +154,9 @@ func New(d Deps) *fiber.App {
 	}
 	if d.Audit == nil && d.Pool != nil {
 		d.Audit = audit.NewStore(d.Pool)
+	}
+	if d.SectionStyles == nil {
+		d.SectionStyles = &SectionStylesCache{}
 	}
 	d.entrySaves = newRateLimiter(d.EntrySaveRate)
 	app := fiber.New(fiber.Config{

@@ -337,8 +337,10 @@ func main() {
 		purgeGate = redisStore.PurgeGate()
 		cachePing = redisStore.Ping
 	}
+	sectionStyles := &httpapi.SectionStylesCache{}
 	listener := &sitecache.NotifyListener{
 		Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache, PurgeGate: purgeGate,
+		OnSettingsChange: sectionStyles.Forget,
 		OnError: func(err error) {
 			slog.Warn("cache reload after purge", "event", "cache.redirect_reload_failed", "err", err)
 		},
@@ -467,6 +469,7 @@ func main() {
 		DeployHooks:        hookStore,
 		SiteURL:            cfg.SiteURL,
 		RenderOrigin:       cfg.RenderOriginURL,
+		SectionStyles:      sectionStyles,
 		SiteName:           cfg.SiteName,
 		Media:              mediaStore,
 		MediaMaxBytes:      int64(cfg.MediaMaxMB) << 20,

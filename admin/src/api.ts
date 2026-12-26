@@ -1,5 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components, operations } from '../../web/src/lib/api/admin-schema';
+import type { TwoFactorProof } from './account-security';
 import { noteActivity, type PageOwner, pageOwner, recordExpiry } from './session-expiry';
 
 export type PasswordRequirements = components['schemas']['PasswordRequirements'];
@@ -211,17 +212,21 @@ export async function login(email: string, password: string, keepSignedIn: boole
   return loginResult(data);
 }
 
-export function completeTwoFactorLogin(code: string, recovery: boolean, trustBrowser: boolean) {
-  return api<{ data: User }>('/session/two-factor', {
+export function completeTwoFactorLogin(code: string, recovery: boolean, trustBrowser: boolean, keepSignedIn?: boolean): Promise<LoginResult> {
+  return api<{ data: User | TwoFactorChallenge }>('/session/two-factor', {
     method: 'POST',
-    body: JSON.stringify({ ...(recovery ? { recovery_code: code } : { code }), trust_browser: trustBrowser }),
-  }).then((r) => r.data);
+    body: JSON.stringify({
+      ...(recovery ? { recovery_code: code } : { code }),
+      trust_browser: trustBrowser,
+      ...(keepSignedIn === undefined ? {} : { keep_signed_in: keepSignedIn }),
+    }),
+  }).then((r) => loginResult(r.data));
 }
 
-export function startTwoFactorEnrollment(password: string) {
+export function startTwoFactorEnrollment(proof: TwoFactorProof) {
   return api<{ data: TwoFactorEnrollment }>('/security/two-factor', {
     method: 'POST',
-    body: JSON.stringify({ password }),
+    body: JSON.stringify(proof),
   }).then((r) => r.data);
 }
 

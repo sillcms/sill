@@ -5458,7 +5458,7 @@
       "put": {
         "operationId": "changePassword",
         "summary": "Change my password; signs out my other sessions",
-        "description": "Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys, any outstanding reset link and a pending email change. The calling session stays signed in.",
+        "description": "Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, any outstanding reset link and a pending email change. It removes the user's passkeys unless their role needs a second step, their time to set one up is over and a passkey is the only second step they have; those stay and need the new password once before signing in alone again. The calling session stays signed in.",
         "tags": [
           "session"
         ],
@@ -7686,7 +7686,7 @@
       "put": {
         "operationId": "putThemePreview",
         "summary": "Preview the site in a theme without saving it",
-        "description": "Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after it was last sent, and the address opens only while the session that sent it is signed in and its user may change the settings. Each theme with its options has its own token, which never shows another one; sending the same again keeps it. A session holds at most 20 theme previews; one more ends the oldest. The address has no page while the site is served as a static build.",
+        "description": "Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after it was last sent, and the address opens only while the session that sent it is signed in and its user may change the settings. Each theme with its options has its own token, which never shows another one; sending the same again keeps it. A session holds at most 20 theme previews; one more ends the oldest. The site's redirects apply at the address, with a target on the site rewritten into the preview and a permanent move answered as 302; no redirect hit is counted. The address has no page while the site is served as a static build.",
         "tags": [
           "settings"
         ],
@@ -15859,7 +15859,8 @@
                 "properties": {
                   "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Six-digit authenticator code; exactly one of code or recovery_code is required"},
                   "recovery_code": {"type": "string", "minLength": 12, "maxLength": 12, "description": "Single-use recovery code; exactly one of code or recovery_code is required"},
-                  "trust_browser": {"type": "boolean", "description": "Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false."}
+                  "trust_browser": {"type": "boolean", "description": "Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false."},
+                  "keep_signed_in": {"type": "boolean", "description": "Replace the first step's Keep me signed in choice for the finished session. Ignored while the session policy does not allow kept sessions. Omit it to keep the first step's choice."}
                 }
               }
             }
@@ -15871,6 +15872,14 @@
             "content": {
               "application/json": {
                 "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/User"}}}
+              }
+            }
+          },
+          "202": {
+            "description": "Code accepted, but the authenticator app no longer counts and the time to replace it is over; Set-Cookie carries a pending cms_session for the passkey set-up",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorChallenge"}}}
               }
             }
           },
@@ -16743,7 +16752,7 @@
       "get": {
         "operationId": "getSectionStyles",
         "summary": "List the active theme's section styles",
-        "description": "The styles the site's active theme declares for each page section type, read from the renderer. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.",
+        "description": "The styles the site's active theme declares for each page section type, read from the renderer. One answer is kept for up to 15 seconds, but a theme save forgets it in every API process when the save commits. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.",
         "tags": [
           "entries"
         ],
@@ -17452,7 +17461,17 @@
                 "properties": {
                   "password": {
                     "type": "string",
-                    "description": "Current account password"
+                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6,
+                    "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"
+                  },
+                  "passkey": {
+                    "$ref": "#/components/schemas/PasskeyCredential",
+                    "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"
                   }
                 }
               }
@@ -17726,7 +17745,17 @@
                 "properties": {
                   "password": {
                     "type": "string",
-                    "description": "Current account password"
+                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6,
+                    "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"
+                  },
+                  "passkey": {
+                    "$ref": "#/components/schemas/PasskeyCredential",
+                    "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"
                   }
                 }
               }
@@ -17778,7 +17807,7 @@
         "summary": "Start authenticator enrollment and return its URI and recovery codes once",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password"], "properties": {"password": {"type": "string", "description": "Current account password"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password"], "properties": {"password": {"type": "string", "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"}, "passkey": {"$ref": "#/components/schemas/PasskeyCredential", "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"}}}}}},
         "responses": {
           "200": {"description": "Enrollment started", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorEnrollment"}}}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -17795,7 +17824,7 @@
         "description": "Also ends the trust in the user's browsers and their other sessions that a code or a recovery code signed in, and those with no recorded method.",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; exactly one of password or code is required"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; exactly one of password or code is required"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password"}, "passkey": {"$ref": "#/components/schemas/PasskeyCredential", "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"}}}}}},
         "responses": {
           "204": {"description": "Done"},
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -17833,7 +17862,7 @@
         "summary": "Replace the user's recovery codes and return the new plaintext set once",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; exactly one of password or code is required"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; exactly one of password or code is required"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password"}, "passkey": {"$ref": "#/components/schemas/PasskeyCredential", "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"}}}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"type": "object", "required": ["recovery_codes"], "properties": {"recovery_codes": {"type": "array", "items": {"type": "string"}, "minItems": 10, "maxItems": 10}}}}}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -19717,7 +19746,7 @@
           },
           "updated_by_name": {
             "type": ["string", "null"],
-            "description": "Name of the user who last saved the sender, reply address or DKIM selector; null when nobody did or the user was deleted"
+            "description": "Name of the user who last saved the sender, reply address or DKIM selector. Null when nobody did, when the user was deleted, for a save from before Sill recorded this, and for callers with neither users:manage nor entries:read"
           },
           "updated_by_email": {
             "type": ["string", "null"],
@@ -19950,7 +19979,7 @@
           },
           "updated_by_name": {
             "type": ["string", "null"],
-            "description": "Name of the user who last edited or restored the text; null when nobody did or the user was deleted"
+            "description": "Name of the user who last edited or restored the text. Null when nobody did, when the user was deleted, for an edit from before Sill recorded this, and for callers with neither users:manage nor entries:read"
           },
           "updated_by_email": {
             "type": ["string", "null"],
@@ -24447,6 +24476,11 @@
                 "type": "boolean",
                 "description": "True when the password policy's change_every_days is set and the user's password is older than that. A reminder only; sign-in never depends on it. Always false for a user without a password."
               },
+              "password_changed_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the password was last set; absent for a user without a password, for a token limited to scopes and while viewing as another user"
+              },
               "password_age_days": {
                 "type": [
                   "integer",
@@ -26785,12 +26819,13 @@
       },
       "TwoFactorChallenge": {
         "type": "object",
-        "required": ["two_factor_required", "setup_required", "method", "can_trust_browser"],
+        "required": ["two_factor_required", "setup_required", "method", "can_trust_browser", "can_use_recovery_code"],
         "properties": {
           "two_factor_required": {"type": "boolean", "const": true},
           "setup_required": {"type": "boolean", "description": "True when policy requires the role and the user has to set up a second step first"},
-          "method": {"type": "string", "enum": ["totp", "passkey"], "description": "What to verify, or to set up when setup_required is true. For totp send a code to POST /api/v1/admin/session/two-factor. For passkey sign in with POST /api/v1/admin/session/passkey/begin and finish, after registering one with the pending session when setup_required is true. A recovery code works for either."},
-          "can_trust_browser": {"type": "boolean", "description": "True when the next step may send trust_browser"}
+          "method": {"type": "string", "enum": ["totp", "passkey"], "description": "What to verify, or to set up when setup_required is true. For totp send a code to POST /api/v1/admin/session/two-factor. For passkey sign in with POST /api/v1/admin/session/passkey/begin and finish, after registering one with the pending session when setup_required is true."},
+          "can_trust_browser": {"type": "boolean", "description": "True when the next step may send trust_browser"},
+          "can_use_recovery_code": {"type": "boolean", "description": "True when a recovery code works in place of the method. False during set-up, and for an authenticator app that no longer counts and is all the user has."}
         }
       },
       "TwoFactorStatus": {

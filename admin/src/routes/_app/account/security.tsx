@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { noop, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
@@ -10,6 +10,7 @@ import {
   deletePasskey,
   disableTwoFactor,
   finishPasskeyRegistration,
+  getPasskeyProof,
   type Passkey,
   type PasskeyCredential,
   passkeysQuery,
@@ -22,6 +23,7 @@ import {
   accountSecurityKeys,
   securityErrorText,
   trustedBrowsersQuery,
+  trustedProofRequired,
   type TwoFactorProof,
   type TwoFactorStatus,
   twoFactorStatusQuery,
@@ -57,6 +59,9 @@ function AccountSecurityPage() {
 
   return (
     <AccountLayout profile={profile} title="Account security" sub="Protect your sign-in with an authenticator app and passkeys.">
+      {profile?.password_changed_at && !profile.impersonation && (
+        <p className="pg-note">Password last changed: {formatDate(profile.password_changed_at)}</p>
+      )}
       {status.isPending ? (
         <Card title="Authenticator app">
           <p className="pg-note">Loading…</p>
@@ -83,11 +88,6 @@ function AccountSecurityPage() {
       {status.data?.allow_trusted_browsers && profile && !profile.impersonation && <TrustedBrowsersCard />}
     </AccountLayout>
   );
-}
-
-function passwordProof(proof: TwoFactorProof): string {
-  if (!('password' in proof)) throw new Error('Enter your password.');
-  return proof.password;
 }
 
 function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
@@ -164,7 +164,7 @@ function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
         <ProofDialog
           title="Turn on two-step verification"
           description="Enter your password to create an authenticator setup key."
-          submit={(proof) => startTwoFactorEnrollment(passwordProof(proof))}
+          submit={(proof) => startTwoFactorEnrollment(proof)}
           onSuccess={(result) => {
             setEnrollment(result);
             setProofAction(null);
@@ -377,11 +377,14 @@ function ProofDialog<T>({
   title: string;
   description: string;
   allowCode?: boolean;
-  submit: (proof: TwoFactorProof) => Promise<T>;
+  // signal aborts when the dialog closes.
+  submit: (proof: TwoFactorProof, signal: AbortSignal) => Promise<T>;
   onSuccess: (result: T) => void;
   onClose: () => void;
 }) {
   const formId = useId();
+  const [trustedPassword, setTrustedPassword] = useState('');
+  const [secondMethod, setSecondMethod] = useState<'code' | 'passkey'>('code');
   const {
     register,
     handleSubmit,
@@ -394,28 +397,73 @@ function ProofDialog<T>({
     defaultValues: { method: 'password', secret: '' },
   });
   const method = watch('method');
+  const needsSecond = trustedPassword !== '';
+  const showError = (err: Error) => {
+    if (!applyServerErrors(err, setError, ['secret'])) setError('root.server', { message: securityErrorText(err) });
+  };
+  const finish = (result: T) => {
+    setTrustedPassword('');
+    proofMutation.reset();
+    passkeyProof.reset();
+    onSuccess(result);
+  };
+  // A dialog that closes takes its prompt along, so a passkey that answers late
+  // can't make a change that nobody sees any more.
+  const running = useRef<AbortController>(null);
+  useEffect(() => () => running.current?.abort(), []);
+  const closing = () => {
+    running.current = new AbortController();
+    return running.current.signal;
+  };
   const proofMutation = useMutation({
-    mutationFn: submit,
+    mutationFn: (proof: TwoFactorProof) => submit(proof, closing()),
     gcTime: 0,
     meta: { errorToast: false },
-    onError: (err) => {
-      if (!applyServerErrors(err, setError, ['secret'])) setError('root.server', { message: securityErrorText(err) });
+    onError: (err, proof) => {
+      if (trustedProofRequired(err) && proof.password) {
+        setTrustedPassword(proof.password);
+        setSecondMethod('code');
+        reset({ method: 'code', secret: '' });
+        return;
+      }
+      showError(err);
     },
   });
+  const passkeyProof = useMutation({
+    mutationFn: async () => {
+      const signal = closing();
+      const credential = await getPasskeyProof(signal);
+      return submit({ password: trustedPassword, passkey: credential }, signal);
+    },
+    gcTime: 0,
+    meta: { errorToast: false },
+    onError: showError,
+  });
   const switchMethod = (next: ProofForm['method']) => reset({ method: next, secret: '' });
+  const close = () => {
+    setTrustedPassword('');
+    onClose();
+  };
+  const busy = proofMutation.isPending || passkeyProof.isPending;
 
   return (
     <Dialog
       open
       title={title}
-      description={description}
-      onOpenChange={(open) => !open && onClose()}
+      description={needsSecond ? 'This browser skipped the second step at sign-in. Enter a current authenticator code or use a passkey.' : description}
+      onOpenChange={(open) => !open && close()}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" form={formId} variant="primary" busy={proofMutation.isPending}>
-            Continue
-          </Button>
+          <Button onClick={close}>Cancel</Button>
+          {needsSecond && secondMethod === 'passkey' ? (
+            <Button variant="primary" busy={busy} onClick={() => passkeyProof.mutate(undefined, { onSuccess: finish })}>
+              {busy ? 'Checking…' : 'Use a passkey'}
+            </Button>
+          ) : (
+            <Button type="submit" form={formId} variant="primary" busy={busy}>
+              Continue
+            </Button>
+          )}
         </>
       }
     >
@@ -423,27 +471,50 @@ function ProofDialog<T>({
         id={formId}
         noValidate
         onSubmit={handleSubmit((values) => {
-          const proof: TwoFactorProof = values.method === 'password' ? { password: values.secret } : { code: values.secret };
-          proofMutation.mutate(proof, {
-            onSuccess: (result) => {
-              proofMutation.reset();
-              onSuccess(result);
-            },
-          });
+          const proof: TwoFactorProof = needsSecond
+            ? { password: trustedPassword, code: values.secret }
+            : values.method === 'password'
+              ? { password: values.secret }
+              : { code: values.secret };
+          proofMutation.mutate(proof, { onSuccess: finish });
         })}
       >
         <FormAlert errors={errors} />
-        <Field label={method === 'password' ? 'Password' : 'Authenticator code'} error={errors.secret?.message}>
-          {method === 'password' ? (
-            <Input type="password" autoComplete="current-password" {...register('secret')} />
-          ) : (
-            <Input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...register('secret')} />
-          )}
-        </Field>
-        {allowCode && (
-          <Button variant="ghost" size="sm" onClick={() => switchMethod(method === 'password' ? 'code' : 'password')}>
-            {method === 'password' ? 'Use an authenticator code instead' : 'Use your password instead'}
-          </Button>
+        {needsSecond ? (
+          <>
+            {secondMethod === 'code' && (
+              <Field label="Authenticator code" error={errors.secret?.message}>
+                <Input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...register('secret')} />
+              </Field>
+            )}
+            {passkeysSupported() && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setSecondMethod(secondMethod === 'code' ? 'passkey' : 'code');
+                  reset({ method: 'code', secret: '' });
+                }}
+              >
+                {secondMethod === 'code' ? 'Use a passkey instead' : 'Use an authenticator code instead'}
+              </Button>
+            )}
+          </>
+        ) : (
+          <>
+            <Field label={method === 'password' ? 'Password' : 'Authenticator code'} error={errors.secret?.message}>
+              {method === 'password' ? (
+                <Input type="password" autoComplete="current-password" {...register('secret')} />
+              ) : (
+                <Input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...register('secret')} />
+              )}
+            </Field>
+            {allowCode && (
+              <Button variant="ghost" size="sm" onClick={() => switchMethod(method === 'password' ? 'code' : 'password')}>
+                {method === 'password' ? 'Use an authenticator code instead' : 'Use your password instead'}
+              </Button>
+            )}
+          </>
         )}
       </form>
     </Dialog>
@@ -533,9 +604,9 @@ function PasskeysCard({ passkeys, secondStep }: { passkeys: Passkey[] | null; se
         <ProofDialog
           title="Add a passkey"
           description="Enter your password, then follow your browser's passkey prompt."
-          submit={async (proof) => {
-            const options = await beginPasskeyRegistration(passwordProof(proof));
-            return createPasskey(options);
+          submit={async (proof, signal) => {
+            const options = await beginPasskeyRegistration(proof, signal);
+            return createPasskey(options, signal);
           }}
           onSuccess={(credential) => {
             setAdding(false);
@@ -578,7 +649,7 @@ function PasskeysCard({ passkeys, secondStep }: { passkeys: Passkey[] | null; se
         <ProofDialog
           title={`Remove ${removing.name}?`}
           description="Enter your password to remove this passkey. You can add it again later."
-          submit={(proof) => deletePasskey(removing.id, passwordProof(proof))}
+          submit={(proof) => deletePasskey(removing.id, proof)}
           onSuccess={() => {
             setRemoving(null);
             refresh();
