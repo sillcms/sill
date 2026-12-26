@@ -369,15 +369,20 @@ func CollectEntries(rows pgx.Rows, err error) ([]Entry, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) { return ScanEntry(row) })
 }
 
-// collectEntriesWithTextOmission reads rows selected with EntryCols and a
-// trailing body_omitted column. Body and fields can be SQL NULL.
+// collectEntriesWithTextOmission reads rows selected with EntryCols and
+// trailing imported_html_count and body_omitted columns. Body and fields can
+// be SQL NULL.
 func collectEntriesWithTextOmission(rows pgx.Rows, err error) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
+		var count int
 		var omitted bool
-		e, err := scanEntry(row, &omitted)
+		e, err := scanEntry(row, &count, &omitted)
+		if omitted {
+			e.ImportedHTMLCount = count
+		}
 		e.BodyOmitted = omitted
 		return e, err
 	})
@@ -507,9 +512,10 @@ type ListFilter struct {
 	// After lists the entries behind this one, as EntryPage.NextCursor names it.
 	// It needs the sort -created_at and no Offset.
 	After *db.Cursor
-	// TextBytes caps the total stored size of the bodies and custom fields the
-	// ordered page returns. Zero returns them all. The first entry whose text
-	// does not fit, and every entry after it, has BodyOmitted true instead.
+	// TextBytes caps the total stored size of the bodies, seo objects,
+	// excerpts and custom fields the ordered page counts. Zero means no cap.
+	// The first entry whose text does not fit, and every entry after it, has
+	// BodyOmitted true instead of body and fields; seo and excerpt stay.
 	TextBytes int
 	// extra is how many rows ListPage reads past Limit.
 	extra int
@@ -660,7 +666,7 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 			ORDER BY `+order+` LIMIT $23 OFFSET $24
 		), measured AS (
 			SELECT entries.*,
-				sum(octet_length(body::text) + octet_length(fields::text)) OVER (
+				sum(octet_length(body::text) + octet_length(seo::text) + octet_length(excerpt) + octet_length(fields::text)) OVER (
 					ORDER BY `+order+` ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
 				) AS text_bytes
 			FROM page entries
@@ -669,6 +675,19 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 			CASE WHEN text_bytes <= $25 THEN body END AS body,
 			`+entryColsAfterBody+`,
 			CASE WHEN text_bytes <= $25 THEN fields END AS fields,
+			CASE
+				WHEN text_bytes <= $25 THEN 0
+				WHEN jsonb_typeof(body) = 'array' AND NOT EXISTS (
+					SELECT 1 FROM jsonb_array_elements(body) AS block
+					WHERE jsonb_typeof(block.value) NOT IN ('object', 'null')
+					   OR (jsonb_typeof(block.value) = 'object' AND block.value ? '_type'
+					   AND jsonb_typeof(block.value -> '_type') NOT IN ('string', 'null'))
+				) THEN (
+					SELECT count(*)::int FROM jsonb_array_elements(body) AS block
+					WHERE jsonb_typeof(block.value) = 'object' AND block.value ->> '_type' = 'importedHtml'
+				)
+				ELSE 0
+			END AS imported_html_count,
 			text_bytes > $25 AS body_omitted
 		FROM measured entries
 		ORDER BY `+order, queryArgs...))
@@ -834,7 +853,7 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		return e, err
 	}
 	manageRedirects := editor == nil || editor.Has(auth.CapRedirectsManage)
-	return s.write(ctx, id, editor, false, nil, manageRedirects, func(tx pgx.Tx) (Entry, error) {
+	return s.writeAfter(ctx, id, editor, false, nil, manageRedirects, lockScheduling(ctx, editor, in.PublishAt != nil), func(tx pgx.Tx) (Entry, error) {
 		if err := CheckSaveTx(ctx, tx, id, editor); err != nil {
 			return Entry{}, err
 		}
@@ -970,7 +989,7 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 	if u != nil {
 		userID = &u.ID
 	}
-	return s.write(ctx, id, u, false, mayPublish(u), false, func(tx pgx.Tx) (Entry, error) {
+	return s.writeAfter(ctx, id, u, false, mayPublish(u), false, lockScheduling(ctx, u, status == "scheduled"), func(tx pgx.Tx) (Entry, error) {
 		// write holds the row locked, so this is the status the change starts from.
 		var was string
 		if err := tx.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1`, id).Scan(&was); err != nil {
@@ -1060,6 +1079,14 @@ func mayPublish(u *auth.User) func(before Entry) bool {
 	return func(before Entry) bool { return u == nil || auth.CanPublishEntry(u, before.AuthorID) }
 }
 
+// lockScheduling is the first step of a write that may schedule an entry.
+func lockScheduling(ctx context.Context, u *auth.User, schedules bool) func(pgx.Tx) error {
+	if !schedules {
+		return nil
+	}
+	return func(tx pgx.Tx) error { return auth.LockSchedulingTx(ctx, tx, u) }
+}
+
 // write runs a change in a transaction and, when the entry was or now is
 // public, records the change and queues a deploy in that same transaction.
 // allowed, when set, is checked against the locked row, because what a caller
@@ -1068,7 +1095,18 @@ func mayPublish(u *auth.User) func(before Entry) bool {
 // without a user, is recorded on translations a source change flags.
 func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
+	return s.writeAfter(ctx, id, editor, deleted, allowed, manageRedirects, nil, fn)
+}
+
+// writeAfter is write with first, when set, run before anything is locked.
+func (s *Store) writeAfter(ctx context.Context, id uuid.UUID, editor *auth.User, deleted bool, allowed func(before Entry) bool,
+	manageRedirects bool, first func(pgx.Tx) error, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if first != nil {
+			if err := first(tx); err != nil {
+				return Entry{}, err
+			}
+		}
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return Entry{}, err
 		}
@@ -1587,10 +1625,10 @@ func (e Entry) fieldsBase(in Input, editor *auth.User) fieldsBase {
 	return base
 }
 
-// checkReassign refuses a change of author unless the editor may edit any
-// entry. A nil editor is an internal caller.
+// checkReassign refuses a change of author that auth.CanSetAuthor does not allow
+// the editor. A nil editor is an internal caller.
 func checkReassign(before Entry, in Input, editor *auth.User) error {
-	if in.AuthorID == nil || sameID(before.AuthorID, in.AuthorID) || editor == nil || editor.Has(auth.CapEntriesEditAny) {
+	if in.AuthorID == nil || sameID(before.AuthorID, in.AuthorID) || editor == nil || auth.CanSetAuthor(editor, before.AuthorID, in.AuthorID) {
 		return nil
 	}
 	return ErrForbidden
@@ -1644,7 +1682,9 @@ func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) 
 	}
 	var covers, authors []uuid.UUID
 	for i, e := range list {
-		list[i].ImportedHTMLCount = ImportedHTMLCount(e.Body)
+		if !e.BodyOmitted {
+			list[i].ImportedHTMLCount = ImportedHTMLCount(e.Body)
+		}
 		if e.CoverMediaID != nil {
 			covers = append(covers, *e.CoverMediaID)
 		}

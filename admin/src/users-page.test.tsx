@@ -1,5 +1,5 @@
 /// <reference types="bun" />
-import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
+import { capabilitiesFor, editsOwnPublished, roleList } from './test-capabilities';
 import './test-dom';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -134,6 +134,7 @@ function person(id: string, name: string, unreadable: boolean, secondStep = unre
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
     can_publish: true,
+    can_edit_entries: true,
     deactivated_at: null,
     last_active_at: null,
     has_second_step: secondStep,
@@ -295,6 +296,7 @@ async function mountPeople(search: string, people: DirectoryUser[], respond: (bo
       if (method !== 'GET') return respond(body);
       if (url.startsWith('/users?')) return Response.json({ data: people, total: people.length });
       if (url.startsWith('/invites')) return Response.json({ data: [], total: 0, counts: { people: people.length, invites: 0 } });
+      if (url === '/roles') return Response.json(roleList());
       return Response.json({ data: { enabled: true, required: false, recovery_codes_remaining: 10 } });
     },
     { preconnect: realFetch.preconnect },

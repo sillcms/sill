@@ -208,6 +208,11 @@ func TestRenameAndDeleteNeedTheOwnerOrAnyEntryEditor(t *testing.T) {
 
 func waitForReleaseLockWaiter(t *testing.T, pool *pgxpool.Pool, done <-chan error) {
 	t.Helper()
+	waitForReleaseLockWaiters(t, pool, 1, done)
+}
+
+func waitForReleaseLockWaiters(t *testing.T, pool *pgxpool.Pool, want int, done <-chan error) {
+	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for len(done) == 0 && time.Now().Before(deadline) {
 		var waiting int
@@ -215,7 +220,7 @@ func waitForReleaseLockWaiter(t *testing.T, pool *pgxpool.Pool, done <-chan erro
 			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
-		if waiting > 0 {
+		if waiting >= want {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

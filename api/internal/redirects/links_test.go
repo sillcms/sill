@@ -110,3 +110,11 @@ func TestOnceFollowsEachOfTheSitesOwnRedirects(t *testing.T) {
 		}
 	}
 }
+
+// Each time a path is read, its escaped letters are written out in a new string.
+func TestOnceReadsAPathOnce(t *testing.T) {
+	table := NewTable([]Redirect{{SourcePath: "/old/", Target: "/new/", Status: 301}})
+	if allocs := testing.AllocsPerRun(100, func() { _, _, _ = table.Once("/%61bout/") }); allocs != 1 {
+		t.Errorf("Once allocates %v times, want 1", allocs)
+	}
+}

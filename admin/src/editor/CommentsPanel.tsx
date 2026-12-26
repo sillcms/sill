@@ -33,11 +33,14 @@ const STATE_TEXT: Record<ReviewThread['state'], string> = {
 // the body's selection to that text.
 export function CommentsPanel({
   entryId,
+  readOnly,
   active,
   onSelect,
   onAnnounce,
 }: {
   entryId: string;
+  // True for a caller who may read the comments but not write any.
+  readOnly: boolean;
   active: string | null;
   onSelect: (thread: ReviewThread) => void;
   onAnnounce: (text: string) => void;
@@ -51,13 +54,13 @@ export function CommentsPanel({
       ) : list.isError ? (
         <p role="alert">Could not load comments.</p>
       ) : list.data.items.length === 0 ? (
-        <p className="ed-muted">No comments yet. Select text in the body and press Comment.</p>
+        <p className="ed-muted">No comments yet.{!readOnly && ' Select text in the body and press Comment.'}</p>
       ) : (
         <>
           <ol className="ed-threads">
             {list.data.items.map((t) => (
               <li key={t.id}>
-                <Thread entryId={entryId} thread={t} active={t.id === active} onSelect={onSelect} onAnnounce={onAnnounce} />
+                <Thread entryId={entryId} thread={t} readOnly={readOnly} active={t.id === active} onSelect={onSelect} onAnnounce={onAnnounce} />
               </li>
             ))}
           </ol>
@@ -78,12 +81,14 @@ export const commentTooLong = (body: string) => body.length > COMMENT_MAX;
 export function Thread({
   entryId,
   thread: t,
+  readOnly = false,
   active,
   onSelect,
   onAnnounce,
 }: {
   entryId: string;
   thread: ReviewThread;
+  readOnly?: boolean;
   active: boolean;
   onSelect: (thread: ReviewThread) => void;
   onAnnounce: (text: string) => void;
@@ -132,12 +137,16 @@ export function Thread({
           Showing the newest {t.comments.length} of {t.comment_count}
         </p>
       )}
-      <ReplyForm entryId={entryId} threadId={t.id} label={`Reply to the comments on “${t.anchor.quote}”`} onAnnounce={onAnnounce} />
-      <div className="ed-thread-actions">
-        <Button size="sm" onClick={() => toggle.mutate()} busy={toggle.isPending}>
-          {resolved ? 'Reopen' : 'Resolve'}
-        </Button>
-      </div>
+      {!readOnly && (
+        <>
+          <ReplyForm entryId={entryId} threadId={t.id} label={`Reply to the comments on “${t.anchor.quote}”`} onAnnounce={onAnnounce} />
+          <div className="ed-thread-actions">
+            <Button size="sm" onClick={() => toggle.mutate()} busy={toggle.isPending}>
+              {resolved ? 'Reopen' : 'Resolve'}
+            </Button>
+          </div>
+        </>
+      )}
     </article>
   );
 }

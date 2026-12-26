@@ -116,11 +116,30 @@ var (
 func mdBlockParsers() []util.PrioritizedValue {
 	list := parser.DefaultBlockParsers()
 	for i, p := range list {
-		if p.Value == parser.NewListParser() || p.Value == parser.NewBlockquoteParser() {
+		switch p.Value {
+		case parser.NewListParser(), parser.NewBlockquoteParser():
 			list[i].Value = mdShallowParser{p.Value.(parser.BlockParser)}
+		case parser.NewHTMLBlockParser():
+			list[i].Value = mdHTMLParser{p.Value.(parser.BlockParser)}
 		}
 	}
 	return list
+}
+
+// mdHTMLParser starts no HTML block at a line that mdTagLine matches, as goldmark
+// does. But goldmark matches a pattern against all of the line to find that out,
+// which takes longer than the rest of reading a long paragraph.
+type mdHTMLParser struct{ parser.BlockParser }
+
+// mdTagLine matches a line that goes on after a tag of mdTag. Such a tag starts
+// an HTML block only on a line of its own.
+var mdTagLine = regexp.MustCompile(`(?i)^ {0,3}</?(strong|b|em|i|u|code|br) */?> *[^ \r\n]`)
+
+func (p mdHTMLParser) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
+	if line, _ := reader.PeekLine(); mdTagLine.Match(line) {
+		return nil, parser.NoChildren
+	}
+	return p.BlockParser.Open(parent, reader, pc)
 }
 
 // mdShallowParser leaves a quote or list nested deeper than mdMaxDepth as text.

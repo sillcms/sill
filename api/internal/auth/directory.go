@@ -23,8 +23,9 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 // DirectoryUser is a user as administrators see them in the user directory.
 type DirectoryUser struct {
 	User
-	CanPublish    bool       `json:"can_publish"`
-	DeactivatedAt *time.Time `json:"deactivated_at"`
+	CanPublish     bool       `json:"can_publish"`
+	CanEditEntries bool       `json:"can_edit_entries"`
+	DeactivatedAt  *time.Time `json:"deactivated_at"`
 	// LastActiveAt is the later of the newest session activity and the newest
 	// successful sign-in, so signing out does not erase it.
 	LastActiveAt *time.Time `json:"last_active_at"`
@@ -46,6 +47,9 @@ type Person struct {
 	ID   uuid.UUID `json:"id"`
 	Name string    `json:"name"`
 	Role Role      `json:"role"`
+	// RoleName is what the site calls the role.
+	RoleName       string `json:"role_name"`
+	CanEditEntries bool   `json:"can_edit_entries"`
 }
 
 // UserFilter narrows a user listing. Status is "active", "deactivated" or ""
@@ -67,13 +71,17 @@ type UserChange struct {
 }
 
 func (f UserFilter) validate() (pattern string, err error) {
+	if f.Role != "" {
+		// A role that the site no longer has matches nobody.
+		if _, err := ParseRole(f.Role); err != nil {
+			return "", err
+		}
+	}
 	switch {
 	case utf8.RuneCountInString(f.Q) > maxUserQuery:
 		return "", ValidationError{Msg: fmt.Sprintf("q must be at most %d characters", maxUserQuery), Field: "q"}
 	case !utf8.ValidString(f.Q) || strings.ContainsRune(f.Q, 0):
 		return "", ValidationError{Msg: "q must be valid text", Field: "q"}
-	case f.Role != "" && !Role(f.Role).Valid():
-		return "", ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
 	case f.Status != "" && f.Status != "active" && f.Status != "deactivated":
 		return "", ValidationError{Msg: "status must be active or deactivated", Field: "status"}
 	case f.SecondStep != "" && f.SecondStep != "missing":
@@ -87,7 +95,7 @@ func (f UserFilter) validate() (pattern string, err error) {
 
 // directoryCols and directoryWhere read directoryFrom and take Store.passkeyRP
 // as $1.
-var directoryCols = `u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish, u.deactivated_at,
+var directoryCols = `u.id, u.email, u.name, ` + RoleColumn("u.role") + `, u.created_at, u.updated_at, NOT u.can_publish, u.deactivated_at,
 	GREATEST(
 		(SELECT max(s.last_seen_at) FROM admin_sessions s WHERE s.user_id = u.id),
 		(SELECT max(l.created_at) FROM login_history l WHERE l.user_id = u.id AND l.success)),
@@ -109,15 +117,14 @@ func (s *Store) directoryUser(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Dir
 
 func (s *Store) scanDirectoryUser(row pgx.Row) (DirectoryUser, error) {
 	var d DirectoryUser
-	var role string
 	var sealed *string
-	err := row.Scan(&d.ID, &d.Email, &d.Name, &role, &d.CreatedAt, &d.UpdatedAt, &d.PublishingWithdrawn,
+	err := row.Scan(&d.ID, &d.Email, &d.Name, d.ScanRole(), &d.CreatedAt, &d.UpdatedAt, &d.PublishingWithdrawn,
 		&d.DeactivatedAt, &d.LastActiveAt, &sealed, &d.HasSecondStep, &d.EmailMark)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DirectoryUser{}, ErrNotFound
 	}
-	d.Role = Role(role)
 	d.CanPublish = d.Has(CapEntriesPublishOwn)
+	d.CanEditEntries = d.Has(CapEntriesEditOwn)
 	d.TwoFactorUnreadable = sealed != nil && s.totpCipher != nil && !s.totpCipher.opens(*sealed)
 	return d, err
 }
@@ -160,16 +167,16 @@ func (s *Store) SearchPeople(ctx context.Context, f UserFilter) ([]Person, int64
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users u WHERE `+where, pattern, f.Role).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT u.id, u.name, u.role FROM users u WHERE `+where+`
+	rows, err := s.pool.Query(ctx, `SELECT u.id, u.name, `+RoleColumn("u.role")+`, r.label FROM users u JOIN roles r ON r.key = u.role WHERE `+where+`
 		ORDER BY u.name, u.id LIMIT $3 OFFSET $4`, pattern, f.Role, f.Limit, f.Offset)
 	if err != nil {
 		return nil, 0, err
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Person, error) {
 		var p Person
-		var role string
-		err := row.Scan(&p.ID, &p.Name, &role)
-		p.Role = Role(role)
+		var u User
+		err := row.Scan(&p.ID, &p.Name, u.ScanRole(), &p.RoleName)
+		p.Role, p.CanEditEntries = u.Role, u.Has(CapEntriesEditOwn)
 		return p, err
 	})
 	if err != nil {
@@ -193,17 +200,17 @@ func (s *Store) UpdateUser(ctx context.Context, id uuid.UUID, in UserChange) (Di
 }
 
 // updateUserTx applies in. A role change signs the user out of the admin, and
-// a lower role also ends their OAuth grants.
+// a role without a capability of the previous one also ends their OAuth grants.
 func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (User, error) {
-	if in.Role != nil && !in.Role.Valid() {
-		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
-	}
 	if in.Role != nil && *in.Role == RoleAdministrator {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+promotionLockKey+`)`, id); err != nil {
 			return User{}, err
 		}
 	}
-	work, err := lockScheduledWorkTx(ctx, tx, id, false)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(`+roleMembersLockKey+`)`); err != nil {
+		return User{}, err
+	}
+	work, err := lockScheduledWorkTx(ctx, tx, []uuid.UUID{id}, false)
 	if err != nil {
 		return User{}, err
 	}
@@ -216,27 +223,25 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 	if err != nil {
 		return User{}, err
 	}
-	var previous Role
-	if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1`, id).Scan(&previous); errors.Is(err, pgx.ErrNoRows) {
+	var before User
+	if err := tx.QueryRow(ctx, `SELECT `+RoleColumn("users.role")+` FROM users WHERE id = $1`, id).Scan(before.ScanRole()); errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
 	} else if err != nil {
 		return User{}, err
 	}
-	role := previous
+	previous := before.grant()
+	next := previous
 	if in.Role != nil {
-		role = *in.Role
-	}
-	if in.CanPublish != nil {
-		switch {
-		case *in.CanPublish && role == RoleContributor:
-			return User{}, ValidationError{Msg: "contributors cannot publish; make them an author to let them publish", Field: "can_publish"}
-		case !*in.CanPublish && role == RoleAdministrator:
-			return User{}, ValidationError{Msg: "administrators can always publish", Field: "can_publish"}
+		if next, err = holdRole(ctx, tx, *in.Role, "role"); err != nil {
+			return User{}, err
 		}
+	}
+	if err := validatePublishing(next, in.CanPublish); err != nil {
+		return User{}, err
 	}
 	u, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, can_publish = COALESCE($3, can_publish), updated_at = now(),
 			role_since = CASE WHEN role = $2 THEN role_since ELSE now() END
-		WHERE id = $1 RETURNING `+userCols, id, string(role), in.CanPublish))
+		WHERE id = $1 RETURNING `+userCols, id, string(next.role), in.CanPublish))
 	if err != nil {
 		return User{}, err
 	}
@@ -251,25 +256,30 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 	if err := work.stopTx(ctx, tx, was, &u); err != nil {
 		return User{}, err
 	}
-	if previous == RoleAdministrator && role != RoleAdministrator {
+	if previous.role == RoleAdministrator && next.role != RoleAdministrator {
 		// Only administrators send invites, so a link must not outlive the role.
 		if _, err := tx.Exec(ctx, `UPDATE user_invites SET revoked_at = now()
 			WHERE invited_by = $1 AND used_at IS NULL AND revoked_at IS NULL`, id); err != nil {
 			return User{}, err
 		}
 	}
-	if roleRank(role) < roleRank(previous) {
-		if _, err := tx.Exec(ctx, `DELETE FROM oauth_authorization_codes WHERE user_id = $1`, id); err != nil {
-			return User{}, err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1`, id); err != nil {
-			return User{}, err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, id); err != nil {
+	if !previous.within(next) {
+		if err := endAppGrantsTx(ctx, tx, []uuid.UUID{id}); err != nil {
 			return User{}, err
 		}
 	}
 	return u, nil
+}
+
+// endAppGrantsTx ends every app grant of users. The caller holds their rows
+// locked, so that no grant is issued meanwhile.
+func endAppGrantsTx(ctx context.Context, tx pgx.Tx, users []uuid.UUID) error {
+	for _, table := range []string{"oauth_authorization_codes", "oauth_access_tokens", "oauth_refresh_tokens"} {
+		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = ANY($1)`, users); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // promotionLockKey is the advisory lock on becoming an administrator, for user
@@ -278,7 +288,8 @@ func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (
 const promotionLockKey = `hashtextextended('user_promotion:' || $1::text, 0)`
 
 // leaveLockTimeout bounds how long DeactivateUser and DeleteUser wait for each lock.
-const leaveLockTimeout = 5 * time.Second
+// A variable so that tests can shorten it.
+var leaveLockTimeout = 5 * time.Second
 
 // errUserBusy reports a deactivation or deletion that did not get its locks.
 var errUserBusy = db.Conflict("the user is still active because their account or an entry of theirs is being changed; try again")
@@ -300,7 +311,7 @@ func limitLeaveWaitTx(ctx context.Context, tx pgx.Tx) error {
 func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser, error) {
 	var u DirectoryUser
 	err := s.afterEndingAccess(ctx, id, func(tx pgx.Tx) error {
-		work, err := lockScheduledWorkTx(ctx, tx, id, false)
+		work, err := lockScheduledWorkTx(ctx, tx, []uuid.UUID{id}, false)
 		if err != nil {
 			return err
 		}
@@ -322,11 +333,14 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `WITH sessions AS (DELETE FROM admin_sessions WHERE user_id = $1),
-			api AS (DELETE FROM api_tokens WHERE user_id = $1),
-			access AS (DELETE FROM oauth_access_tokens WHERE user_id = $1),
-			refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id = $1),
-			codes AS (DELETE FROM oauth_authorization_codes WHERE user_id = $1),
+		// In the order of endAccess.
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, id); err != nil {
+			return err
+		}
+		if err := endAppGrantsTx(ctx, tx, []uuid.UUID{id}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `WITH api AS (DELETE FROM api_tokens WHERE user_id = $1),
 			resets AS (DELETE FROM password_reset_tokens WHERE user_id = $1),
 			email AS (DELETE FROM email_changes WHERE user_id = $1),
 			invites AS (UPDATE user_invites SET revoked_at = now()
@@ -397,11 +411,18 @@ func endAccess(ctx context.Context, conn *pgxpool.Conn, id uuid.UUID) (bool, err
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND role <> 'administrator')`, id).Scan(&accessEnded); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `WITH leaving AS (SELECT id FROM users WHERE id = $1 AND role <> 'administrator'),
-			api AS (DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM leaving)),
-			access AS (DELETE FROM oauth_access_tokens WHERE user_id IN (SELECT id FROM leaving)),
-			refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id IN (SELECT id FROM leaving))
-			DELETE FROM admin_sessions WHERE user_id IN (SELECT id FROM leaving)`, id)
+		if !accessEnded {
+			return nil
+		}
+		// One statement each, sessions first: the order of the deletes in one
+		// statement is not set, and another order than everyone else's can deadlock.
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, id); err != nil {
+			return err
+		}
+		if err := endAppGrantsTx(ctx, tx, []uuid.UUID{id}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM api_tokens WHERE user_id = $1`, id)
 		return err
 	})
 	return err == nil && accessEnded, err

@@ -40,18 +40,21 @@ func passwordResetMail(adminURL, to, token string, requested bool) Mail {
 }
 
 // inviteMail names inviter as the sender of the invitation, or an
-// administrator when inviter is empty.
-func inviteMail(adminURL, to, token, inviter string, role Role, note string, expiresAt time.Time) Mail {
+// administrator when inviter is empty. roleName is what the site calls role.
+func inviteMail(adminURL, to, token, inviter string, role Role, roleName, note string, expiresAt time.Time) Mail {
 	if inviter == "" {
 		inviter = "An administrator"
 	}
-	article := "a"
-	if role == RoleAdministrator || role == RoleEditor || role == RoleAuthor {
-		article = "an"
+	as := roleName
+	switch role {
+	case RoleAdministrator, RoleEditor, RoleAuthor:
+		as = "an " + string(role)
+	case RoleContributor:
+		as = "a " + string(role)
 	}
 	return mailTo(to, mailtexts.Invite, mailtexts.Values{
 		"inviter": inviter,
-		"role":    article + " " + string(role),
+		"role":    as,
 		"note":    note,
 		"link":    InviteLink(adminURL, token),
 		"expires": expiresAt.UTC().Format("2 January 2006 at 15:04 UTC"),

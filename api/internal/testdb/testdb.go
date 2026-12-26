@@ -145,6 +145,10 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 	if _, err := pool.Exec(ctx, `UPDATE purge_generation_state SET generation = 1 WHERE id = true`); err != nil {
 		t.Fatalf("reset purge_generation_state: %v", err)
 	}
+	// The migration made the built-in roles, and no code can change them.
+	if _, err := pool.Exec(ctx, `DELETE FROM roles WHERE key NOT IN ('administrator', 'editor', 'author', 'contributor')`); err != nil {
+		t.Fatalf("reset roles: %v", err)
+	}
 	if _, err := pool.Exec(ctx, `INSERT INTO oidc_policy (id) VALUES (true)`); err != nil {
 		t.Fatalf("reset oidc_policy: %v", err)
 	}

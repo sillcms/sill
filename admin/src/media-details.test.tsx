@@ -3,7 +3,9 @@ import { afterAll, expect, mock, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as rhf from 'react-hook-form';
+import { sessionQuery } from './api';
 import { type MediaDetail, type MediaText, mediaKeys } from './media';
+import { profileFor } from './test-capabilities';
 
 // A save that fails with an error no field owns lands on root.server. Static
 // markup cannot submit, so useForm reports that error while serverError is
@@ -49,6 +51,7 @@ const text: MediaText = { lang: 'en', alt: '', caption: '', alt_fallback: false,
 
 test('the save error sits above the fields, not under the sticky Save bar (#326)', () => {
   const client = new QueryClient();
+  client.setQueryData(sessionQuery.queryKey, profileFor('editor'));
   client.setQueryData(mediaKeys.detail(item.id), item);
   client.setQueryData(mediaKeys.text(item.id, 'en'), text);
   serverError = 'Could not save.';
@@ -71,6 +74,7 @@ test('the save error sits above the fields, not under the sticky Save bar (#326)
 
 test('Replace file offers only the file type and previews the current bytes', () => {
   const client = new QueryClient();
+  client.setQueryData(sessionQuery.queryKey, profileFor('editor'));
   client.setQueryData(mediaKeys.detail(item.id), item);
   client.setQueryData(mediaKeys.text(item.id, 'en'), text);
   const html = renderToStaticMarkup(
@@ -81,4 +85,26 @@ test('Replace file offers only the file type and previews the current bytes', ()
   expect(html).toContain('Replace file');
   expect(html).toContain('type="file" accept="image/png"');
   expect(html).toContain('src="/media/tall.png?v=x"');
+});
+
+test('someone who only uploads changes the files they uploaded and no others', () => {
+  const show = (uploadedBy: string) => {
+    const client = new QueryClient();
+    client.setQueryData(sessionQuery.queryKey, profileFor('author'));
+    client.setQueryData(mediaKeys.detail(item.id), { ...item, uploaded_by: uploadedBy });
+    client.setQueryData(mediaKeys.text(item.id, 'en'), text);
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <MediaDetails id={item.id} lang="en" onClose={() => {}} />
+      </QueryClientProvider>,
+    );
+  };
+  const controls = ['Replace file', 'Delete', 'class="ml-save"', 'aria-label="Focal point"'];
+  const own = show(profileFor('author').id);
+  const other = show('someone-else');
+  for (const control of controls) {
+    expect(own).toContain(control);
+    expect(other).not.toContain(control);
+  }
+  expect(other).toContain('Copy address');
 });

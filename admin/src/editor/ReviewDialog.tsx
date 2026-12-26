@@ -11,7 +11,7 @@ import { Button } from '../ui/Button';
 import { RadioCard, RadioGroup } from '../ui/Choice';
 import { Field, FormAlert, Input, Textarea } from '../ui/Field';
 import { Dialog } from '../ui/Overlay';
-import { peopleQuery, type Person, ROLES } from '../users';
+import { peopleQuery, type Person } from '../users';
 import './review-dialog.css';
 
 const SendSchema = z.object({
@@ -125,7 +125,7 @@ export function SendForm({ current, onSend }: { current: Person | null; onSend: 
               {options.map((p) => (
                 <RadioCard key={p.id} value={p.id} disabled={isSubmitting}
                   title={<span className="review-picker-person"><Avatar name={p.name} /><bdi>{p.name}</bdi></span>}
-                  description={p.id === current?.id ? 'Currently assigned reviewer' : p.role ? ROLES[p.role].label : undefined} />
+                  description={p.id === current?.id ? 'Currently assigned reviewer' : p.role_name} />
               ))}
             </RadioGroup>
           )}

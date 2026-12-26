@@ -52,7 +52,7 @@ export function panelOpenChange(phone: boolean, onClose: () => void) {
 export function SidePanel({
   entry,
   readOnly,
-  statusReadOnly,
+  editReadOnly,
   tab,
   onTab,
   open,
@@ -75,9 +75,9 @@ export function SidePanel({
 }: {
   entry: Entry;
   readOnly: boolean;
-  // Whether the translation status is locked too: it stays open on a scheduled
-  // entry the user may edit but not publish.
-  statusReadOnly: boolean;
+  // Whether comments and the translation status are locked too: they stay open
+  // on a scheduled entry the user may edit but not publish.
+  editReadOnly: boolean;
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
   open: boolean;
@@ -130,10 +130,10 @@ export function SidePanel({
                     <RevisionsPanel entry={entry} readOnly={readOnly} current={{ title, body }} dirty={dirty} onRestored={onRestored} />
                   </TabPanel>
                   <TabPanel value="comments">
-                    <CommentsPanel entryId={entry.id} active={activeThread} onSelect={onThreadSelect} onAnnounce={onAnnounce} />
+                    <CommentsPanel entryId={entry.id} readOnly={editReadOnly} active={activeThread} onSelect={onThreadSelect} onAnnounce={onAnnounce} />
                   </TabPanel>
                   <TabPanel value="language">
-                    <LanguagePanel entry={entry} readOnly={statusReadOnly} onBeforeTranslate={onBeforeTranslate} onMarkUpToDate={onMarkUpToDate} markingUpToDate={markingUpToDate} />
+                    <LanguagePanel entry={entry} readOnly={editReadOnly} onBeforeTranslate={onBeforeTranslate} onMarkUpToDate={onMarkUpToDate} markingUpToDate={markingUpToDate} />
                   </TabPanel>
                 </div>
               </Tabs>

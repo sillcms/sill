@@ -273,6 +273,7 @@ export function LanguagePanel({ entry, readOnly, onBeforeTranslate, onMarkUpToDa
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const group = useQuery(entryTranslationsQuery(entry.id));
+  const { data: session } = useQuery(sessionQuery);
   const members = (group.data ?? []).filter((member) => member.entry_exists && member.entry_id !== entry.id);
   const missing = (group.data ?? []).filter((member) => !member.entry_exists);
   const source = group.data?.[0];
@@ -301,7 +302,7 @@ export function LanguagePanel({ entry, readOnly, onBeforeTranslate, onMarkUpToDa
           <TranslationStatusField entry={entry} />
         </fieldset>
       )}
-      {isTranslation && source.entry_id && entry.source_changed && <Button
+      {isTranslation && source.entry_id && entry.source_changed && !readOnly && <Button
         busy={markingUpToDate || translate.isPending} onClick={onMarkUpToDate}>
         {markingUpToDate ? 'Updating…' : 'Mark as up to date'}
       </Button>}
@@ -321,7 +322,7 @@ export function LanguagePanel({ entry, readOnly, onBeforeTranslate, onMarkUpToDa
           {members.length === 0 && <li>None yet.</li>}
         </ul>
       )}
-      {missing.length > 0 && <>
+      {missing.length > 0 && can(session, 'entries:create') && <>
         <h3>Translate</h3>
         <p className="hint">Starts a draft copy of your saved content in the other language, linked to this entry.</p>
         {missing.map((member) => (

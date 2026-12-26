@@ -354,6 +354,18 @@ func TestUserResetTwoFactor(t *testing.T) {
 	if err != nil || status.Enabled {
 		t.Fatalf("status = %+v, %v; want two-step verification off", status, err)
 	}
+	// Someone whose only second step is a passkey they lost.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key)
+		VALUES ($1, $1, 'localhost', 'lost', 'key')`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code := Run([]string{"user", "reset-two-factor", "admin@example.test"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("reset of a passkey code = %d, stderr %q", code, stderr.String())
+	}
+	var passkeys int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM passkey_credentials`).Scan(&passkeys); err != nil || passkeys != 0 {
+		t.Fatalf("passkeys after the reset = %d, %v; want 0", passkeys, err)
+	}
 	if code := Run([]string{"user", "reset-two-factor", "admin@example.test"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "not enabled") {
 		t.Errorf("second reset code = %d, stderr %q; want 1 and a not-enabled error", code, stderr.String())
 	}

@@ -969,10 +969,19 @@ func TestReferencesByEscapedAddress(t *testing.T) {
 	f.wantFrom(t, "target", target.ID, want...)
 }
 
-// queryLog keeps the first argument of every query that unnests addresses.
-type queryLog struct{ paths [][]string }
+// queryLog keeps the first argument of every query that unnests addresses, and
+// counts the bytes of text in the arguments of all queries.
+type queryLog struct {
+	paths [][]string
+	bytes int
+}
 
 func (l *queryLog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	for _, arg := range q.Args {
+		if list, ok := arg.([]string); ok {
+			l.bytes += len(strings.Join(list, ""))
+		}
+	}
 	if strings.Contains(q.SQL, "AS r (path, type, lang, slug)") {
 		if paths, ok := q.Args[0].([]string); ok {
 			l.paths = append(l.paths, paths)
@@ -1049,6 +1058,56 @@ func TestSpellingsOfOneAddressAreLookedUpOnce(t *testing.T) {
 	}
 }
 
+// The addresses that lead to an entry are not sent back to PostgreSQL, which
+// takes longer than reading them.
+func TestReferencesSendNoAddressBack(t *testing.T) {
+	sent := func(links int) int {
+		f := newLinksFixture(t)
+		target, _ := publishedEntry(t, f.Store, f.editor, "target")
+		var hrefs []string
+		for i := range links {
+			hrefs = append(hrefs, fmt.Sprintf("/blog/a%d/../target/", i))
+		}
+		e := f.create(t, linking("links", linkText(hrefs...)))
+		log := f.logQueries(t)
+		f.wantFrom(t, "target", target.ID, e.ID)
+		return log.bytes
+	}
+	if few, many := sent(10), sent(1000); few == 0 || many != few {
+		t.Errorf("the queries were sent %d bytes of text for 10 links and %d for 1000, want the same", few, many)
+	}
+}
+
+// After an import, PostgreSQL can still expect the few entries a site had before
+// it. That must not make it look for the links again for each entry.
+func TestReferencesWithOldStatistics(t *testing.T) {
+	f := newLinksFixture(t)
+	target, _ := publishedEntry(t, f.Store, f.editor, "target")
+	if _, err := f.pool.Exec(t.Context(), `ANALYZE entries; ANALYZE entry_links`); err != nil {
+		t.Fatal(err)
+	}
+	f.linkingPosts(t, 10000, 1, "/other/")
+	source := f.create(t, linking("source", linkText("/blog/target/")))
+	f.wantFrom(t, "target", target.ID, source.ID)
+}
+
+// One rule can lead some of the pages it matches to an entry and not others.
+func TestReferencesThroughARuleForMissingPages(t *testing.T) {
+	f := newLinksFixture(t)
+	target, _ := publishedEntry(t, f.Store, f.editor, "target")
+	other, _ := publishedEntry(t, f.Store, f.editor, "other")
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO redirects (id, source_path, target, status, only_when_missing) VALUES (gen_random_uuid(), '/blog/:slug/', '/blog/target/', 301, true)`); err != nil {
+		t.Fatal(err)
+	}
+	toOther := f.create(t, linking("to-other", linkText("/blog/other/")))
+	var missing []uuid.UUID
+	for _, slug := range []string{"gone", "lost"} {
+		missing = append(missing, f.create(t, linking("to-"+slug, linkText("/blog/"+slug+"/"))).ID)
+	}
+	f.wantFrom(t, "target", target.ID, missing...)
+	f.wantFrom(t, "other", other.ID, toOther.ID)
+}
+
 // Addresses can be longer than an index row, and the index covers the whole of
 // each.
 func TestReferencesByLongAddresses(t *testing.T) {
@@ -1083,7 +1142,7 @@ func TestReferencesByLongAddresses(t *testing.T) {
 	}
 }
 
-// Two addresses can have one md5, so the references compare the addresses too.
+// Two addresses can have one md5, so the references compare whole addresses.
 // An md5 that is the same for every address stands in for such a pair.
 func TestReferencesByAddressesWithOneMD5(t *testing.T) {
 	f := newLinksFixture(t)

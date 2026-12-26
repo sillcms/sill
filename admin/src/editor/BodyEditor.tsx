@@ -92,7 +92,8 @@ export function BodyEditor({
   // Open review threads, whose quotes are marked in the body.
   marks: readonly Pick<ReviewThread, 'id' | 'anchor'>[];
   activeMark: string | null;
-  onComment: () => void;
+  // Undefined for a caller who may not comment on the entry.
+  onComment: (() => void) | undefined;
   onMarkSelect: (threadId: string) => void;
   // False for a caller who may only read the entry: no typing and no section controls.
   editable?: boolean;
@@ -135,7 +136,7 @@ export function BodyEditor({
         if (isCommentKey(event)) {
           event.preventDefault();
           const { from, to } = view.state.selection;
-          if (selectionAnchor(view.state.doc, from, to).ok) onComment();
+          if (selectionAnchor(view.state.doc, from, to).ok) onComment?.();
           return true;
         }
         return insert.handleKey(event);
@@ -360,24 +361,28 @@ export function BodyEditor({
         >
           Edit image
         </button>
-        <Tooltip content={state.comment.ok ? 'Comment on the selected text (Ctrl+Alt+M, ⌘⌥M)' : state.comment.reason}>
-          <button
-            type="button"
-            className="toolbar-comment"
-            aria-disabled={!state.comment.ok || undefined}
-            aria-keyshortcuts="Control+Alt+M Meta+Alt+M"
-            aria-describedby={state.comment.ok ? undefined : `${menuId}-comment-why`}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              if (state.comment.ok) onComment();
-            }}
-          >
-            Comment
-          </button>
-        </Tooltip>
-        <span id={`${menuId}-comment-why`} hidden>
-          {state.comment.ok ? '' : state.comment.reason}
-        </span>
+        {onComment && (
+          <>
+            <Tooltip content={state.comment.ok ? 'Comment on the selected text (Ctrl+Alt+M, ⌘⌥M)' : state.comment.reason}>
+              <button
+                type="button"
+                className="toolbar-comment"
+                aria-disabled={!state.comment.ok || undefined}
+                aria-keyshortcuts="Control+Alt+M Meta+Alt+M"
+                aria-describedby={state.comment.ok ? undefined : `${menuId}-comment-why`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (state.comment.ok) onComment();
+                }}
+              >
+                Comment
+              </button>
+            </Tooltip>
+            <span id={`${menuId}-comment-why`} hidden>
+              {state.comment.ok ? '' : state.comment.reason}
+            </span>
+          </>
+        )}
       </div>
       <div role="status" className="visually-hidden">
         {refused.length > 0 && refusedTitle}

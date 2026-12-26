@@ -243,7 +243,7 @@ func (w *DigestMailWorker) claimTx(ctx context.Context, tx pgx.Tx, job *river.Jo
 		}
 	}
 	err := tx.QueryRow(ctx, `
-		SELECT u.email, u.role, NOT u.can_publish, d.covered_until, p.quiet_start, p.quiet_end, COALESCE(p.time_zone, 'UTC'),
+		SELECT u.email, `+auth.RoleColumn("u.role")+`, NOT u.can_publish, d.covered_until, p.quiet_start, p.quiet_end, COALESCE(p.time_zone, 'UTC'),
 			u.deactivated_at IS NULL AND COALESCE(p.email_enabled AND (p.email_events ->> $3)::boolean, false)
 				AND NOT EXISTS (SELECT 1 FROM email_settings WHERE $3 = ANY(events_off)),
 			EXISTS (SELECT 1 FROM river_job WHERE kind = $4 AND state = 'running' AND id <> $5 AND args ->> 'user_id' = d.user_id::text)
@@ -251,7 +251,7 @@ func (w *DigestMailWorker) claimTx(ctx context.Context, tx pgx.Tx, job *river.Jo
 		JOIN users u ON u.id = d.user_id
 		LEFT JOIN notification_preferences p ON p.user_id = d.user_id
 		WHERE d.user_id = $1 AND d.day = $2 AND d.status = 'queued'`, u.ID, day, EventDraftsDigest, job.Args.Kind(), job.ID).
-		Scan(&u.Email, &u.Role, &u.PublishingWithdrawn, &since, &start, &end, &tz, &wanted, &sending)
+		Scan(&u.Email, u.ScanRole(), &u.PublishingWithdrawn, &since, &start, &end, &tz, &wanted, &sending)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, until, nil
 	}

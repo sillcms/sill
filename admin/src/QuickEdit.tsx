@@ -7,7 +7,7 @@ import { useForm } from 'react-hook-form';
 import { ApiError, errorText, type Profile } from './api';
 import { can } from './capabilities';
 import { contentModelQuery, contentType } from './content-model';
-import { canPickTags, entryStage } from './editor/view';
+import { canPickTags, canSetAuthor, entryStage } from './editor/view';
 import { type Entry, entryKeys, entryQuery } from './entries';
 import { saveEntry, StaleVersionError, typistOf } from './entry-save';
 import { applyServerErrors } from './form-errors';
@@ -330,6 +330,7 @@ function QuickEditForm({
       <AuthorField
         entry={entry}
         editable={canReassign}
+        mayPick={(person) => profile !== undefined && canSetAuthor(entry, person, profile)}
         value={watch('author_id')}
         disabled={save.isPending}
         error={errors.author_id?.message}
@@ -342,6 +343,7 @@ function QuickEditForm({
 function AuthorField({
   entry,
   editable,
+  mayPick,
   value,
   disabled,
   error,
@@ -349,6 +351,7 @@ function AuthorField({
 }: {
   entry: Entry;
   editable: boolean;
+  mayPick: (person: Person) => boolean;
   value: string | undefined;
   disabled: boolean;
   error: string | undefined;
@@ -373,7 +376,7 @@ function AuthorField({
     );
   }
 
-  const options = people.data ?? [];
+  const options = (people.data ?? []).filter(mayPick);
   const rows = chosen && !options.some((p) => p.id === chosen.id) ? [{ id: chosen.id, name: chosen.name }, ...options] : options;
   return (
     <Field label="Author" description="A different author takes effect immediately." error={error}>

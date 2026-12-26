@@ -25,6 +25,9 @@ func serveOnLoopback(t *testing.T, app *fiber.App) string {
 }
 
 func TestFrontDoorClosesSlowHeaderConnection(t *testing.T) {
+	usual := readTimeout
+	t.Cleanup(func() { readTimeout = usual })
+	readTimeout = time.Second
 	var renders atomic.Int64
 	app, _ := newTestDoor(t, htmlOrigin(&renders, ""), nil, nil)
 	conn, err := net.Dial("tcp", serveOnLoopback(t, app))

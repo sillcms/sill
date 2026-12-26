@@ -64,6 +64,12 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Cache lifetimes:** Settings → Cache sets how long each kind of page stays cached, from an entry page (one hour by default) to the search page (one minute). A CDN gets the longer times only while Sill purges it by tag. See [Cache lifetimes](docs/guides/caching-and-publishing.md#cache-lifetimes).
 - **See where a link leads:** rest the pointer or the cursor on a link in the entry editor, and a card shows the title, status and address of the entry behind it, or says that there is none. `GET /api/v1/admin/entries/link-target` answers the same for one address.
 - **Phone and mail links:** a `tel:` link works in a text, a global, and the button, cards and logos of a section, which also take `mailto:`. The editor takes the spaces out of a phone number. A phone link that was saved with spaces needs its address entered again.
+- **Trust a browser:** after a password and a second step, a person can skip the second step in that browser for 30 days. It is off until an administrator allows it on **Security**. **Account security** lists the trusted browsers and removes one or all, and a new password, a two-step reset or a changed role ends the trust.
+- **Choose the second steps that count:** on **Security** an administrator picks authenticator app, passkey or both. A person whose only method stops counting gets the usual days to set up the other. The sign-in page can ask for a passkey as the second step.
+- **Your own mail texts:** **Integrations → Email → Mails** edits the subject and text of every mail Sill sends, with placeholders, a preview and a way back to the built-in text. A text that no longer fits after an upgrade is not used, and the admin says why. See [Change what a mail says](docs/guides/email.md#change-what-a-mail-says).
+- **Daily list of agents' drafts:** one mail at 08:00 in the site's time zone with the drafts that agents left and that still wait for a review. Each person turns it on under **Notifications**, and the site can switch it off. A day without drafts sends nothing.
+- **Ready-made tasks for assistants:** the MCP server offers four prompts: check an entry for search, find internal links, refresh an old post and edit prose. None of them publishes, and the ones that save ask first. See [Ready-made tasks](docs/guides/mcp.md#ready-made-tasks).
+- **Links the site won't use:** a notice above the text in the entry editor lists them and leads to each one. Saving works as before.
 
 ### Changed
 
@@ -127,6 +133,14 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - `PUT /api/v1/admin/integrations/email` answers `409` when the sender was saved by somebody else since the form was opened. A restore from the admin keeps the running site's email settings.
 - The values that globals fill in stop at 2 MiB for one entry body, link addresses included; a global past that shows nothing.
 - An image's `blurhash` must have the form the media library makes. A save with another value is a `422` that names the image, and the public API leaves such a value out.
+- `/mcp` takes one call per request and answers `400` to a list of calls. Only protocol version 2025-03-26 has such lists.
+- MCP `list_entries` returns at most 1 MiB of entry bodies and custom fields. The first entry that doesn't fit, and every entry after it, has `body_omitted: true` instead; read it with `get_entry`. The MCP server no longer offers list-change subscriptions.
+- An API token with limited scopes can't change `email_enabled`, `quiet_hours` or the daily list of drafts (`403`).
+- A new password, by reset or change, keeps the passkeys of a person whose next sign-in asks for one. A kept passkey signs in alone again after one sign-in with the new password. Before, all passkeys were removed, and the person could be locked out.
+- `sill user reset-two-factor` also removes passkeys and ends all sessions of the person, as the reset under **Users** does.
+- A refused value of a global answers `422` on `values.<lang>` instead of `values`.
+- The address of a link in a global can have at most 2,048 characters. A longer one that is already stored keeps working.
+- A link address with a backslash is left out of the public API, as the site already did.
 
 ### Removed
 
@@ -175,6 +189,10 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - The live preview shows the globals in a section that was just changed.
 - A link with a path of more than 2,048 characters is listed without a target in the links and references lists.
 - With `PAGE_CACHE=off`, a page that was purged while it rendered is not kept by a CDN.
+- The link, button and section dialogs refuse an address that the site would leave out, such as one with a space.
+- An entry with an unusual style or block name opens in the editor, and a stored link without an address no longer makes a save fail.
+- A start of the server that runs into a deadlock while it migrates the database tries again.
+- A mail server's answer that quotes another server no longer counts as a refused sender.
 
 ### Security
 

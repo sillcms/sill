@@ -88,6 +88,7 @@ func TestDeactivationEndsAccessBeforeItWaits(t *testing.T) {
 
 // A save that names the user holds up deleting them, not the end of their access.
 func TestDeletionEndsAccessBeforeItWaits(t *testing.T) {
+	auth.LeaveLockTimeout(t, time.Second)
 	pool := testdb.Open(t)
 	store, id := userWithToken(t, pool, "author")
 	open(t, pool, `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, id)
@@ -109,6 +110,7 @@ func TestDeletionEndsAccessBeforeItWaits(t *testing.T) {
 // An administrator's access stays until the last-administrator check can run,
 // so a busy answer must not say it ended.
 func TestBusyDeletionOfAnAdministratorDoesNotClaimAccessEnded(t *testing.T) {
+	auth.LeaveLockTimeout(t, time.Second)
 	pool := testdb.Open(t)
 	testdb.User(t, pool, "administrator")
 	store, id := userWithToken(t, pool, "administrator")
@@ -202,11 +204,12 @@ func TestDeactivationWaitsForAPromotion(t *testing.T) {
 }
 
 func TestDeactivationGivesUpOnALockedAdministrator(t *testing.T) {
+	auth.LeaveLockTimeout(t, time.Second)
 	pool := testdb.Open(t)
 	testdb.User(t, pool, "administrator")
 	store, id := userWithToken(t, pool, "administrator")
 	open(t, pool, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, id)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if _, err := store.DeactivateUser(ctx, id); !errors.Is(err, db.ErrConflict) {
 		t.Fatalf("deactivate a locked administrator = %v, want a conflict", err)
@@ -217,10 +220,11 @@ func TestDeactivationGivesUpOnALockedAdministrator(t *testing.T) {
 }
 
 func TestDeactivationGivesUpOnALockedToken(t *testing.T) {
+	auth.LeaveLockTimeout(t, time.Second)
 	pool := testdb.Open(t)
 	store, id := userWithToken(t, pool, "author")
 	open(t, pool, `SELECT 1 FROM api_tokens WHERE user_id = $1 FOR UPDATE`, id)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if _, err := store.DeactivateUser(ctx, id); !errors.Is(err, db.ErrConflict) {
 		t.Fatalf("deactivate a user whose token is locked = %v, want a conflict", err)
@@ -231,5 +235,35 @@ func TestDeactivationGivesUpOnALockedToken(t *testing.T) {
 	}
 	if n := tokens(t, pool, id); !active || n != 1 {
 		t.Fatalf("after giving up: active = %v with %d tokens, want an active user with 1", active, n)
+	}
+}
+
+// Everything that ends access takes the sessions before the tokens, so that no two
+// of them can wait for each other.
+func TestDeactivationEndsSessionsBeforeTokens(t *testing.T) {
+	pool := testdb.Open(t)
+	store, id := userWithToken(t, pool, "author")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO admin_sessions (id, token_hash, user_id, expires_at)
+		VALUES (gen_random_uuid(), decode(md5('a') || md5('b'), 'hex'), $1, now() + interval '1 hour')`, id); err != nil {
+		t.Fatal(err)
+	}
+	open(t, pool, `SELECT 1 FROM admin_sessions WHERE user_id = $1 FOR UPDATE`, id)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); _, _ = store.DeactivateUser(ctx, id) }()
+	defer func() { cancel(); <-done }()
+	for waiting, end := false, time.Now().Add(5*time.Second); !waiting; {
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM admin_sessions%')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(end) {
+			t.Fatal("the deactivation never waited for the session")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := pool.Exec(t.Context(), `SELECT 1 FROM api_tokens WHERE user_id = $1 FOR UPDATE NOWAIT`, id); err != nil {
+		t.Errorf("a token is locked while the deactivation waits for a session: %v", err)
 	}
 }

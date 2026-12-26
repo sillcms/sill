@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers staying signed in, login history, sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, the live preview, the daily mail about agents' drafts, how an administrator changes what a mail says, and how an administrator views the admin as another user.
+The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers staying signed in, login history, sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, the live preview, the daily mail about agents' drafts, how an administrator changes what a mail says, how to make roles, and how an administrator views the admin as another user.
 
 ## Return to the page after sign-in
 
@@ -91,7 +91,15 @@ It does so for everyone when an administrator turns this choice off or turns off
 
 On the **Users** page, open the menu of a person without a second step and choose **Send two-step reminder**. The email holds their date, if they have one, and a link to **Account security**. Each person can get one reminder in 24 hours. The server has to [send email](email.md).
 
+### What a new password does to passkeys
+
+A password reset or a password change removes a person's passkeys, unless their next sign-in asks for one: their role needs a second step, their days are over, and a passkey is the only second step they have. Then the passkeys stay, and the person signs in with the new password and a passkey. Until a passkey was used that way, it doesn't sign in alone. If the site stops asking for a second step before that, the person removes the passkey under **Account security** and adds it again.
+
+After a password change, look at the list under **Account security** and remove a passkey you don't know. Someone who knew the old password may have added it. If they did so before the person had a second step of their own, the next sign-in asks for a passkey that the person doesn't have, and an administrator [resets their two-step verification](#help-someone-who-lost-their-device).
+
 ### Help someone who lost their device
+
+A password reset doesn't help a person whose only second step is a passkey they lost.
 
 A person who still has a recovery code can sign in with it and set up a new device. Only setting up an authenticator app gives recovery codes, so someone with only a passkey has none. If they don't, another administrator can reset their two-step verification:
 
@@ -175,6 +183,29 @@ An administrator can replace the subject and text of any mail that Sill sends, s
 3. Compare with the preview, which follows what you type, and choose **Save text**.
 
 To go back, choose **Restore the built-in text** in the same place. When you leave with unsaved changes, the admin asks first. [Email](email.md#change-what-a-mail-says) has the limits, who may change a text and what happens after an upgrade.
+
+## Make a role
+
+Every site has four roles: administrator, editor, author and contributor. When none of them fits, such as for a reviewer who corrects everyone's texts and doesn't publish, an administrator makes another one.
+
+1. Open **Users** and choose the **Roles** tab. It lists each role with what it may do and how many people have it.
+2. Choose **New role**. To start from a role that is close, open its row menu and choose **Copy…** instead.
+3. Enter a name and say what the role is for. The list of roles and the invite form show the description.
+4. Tick what the role may do, and choose **Create role**. Ticking a permission also ticks the ones it needs.
+
+You can then choose the role on the **People** tab, in an invite, and on the **Security** page. A copy of a role that has to use two-step verification doesn't have to until you choose it there too.
+
+A role you make can't manage users, other people's API tokens, settings, webhooks, deploys, backups, exports or imports. Those stay with administrators.
+
+A role without **Publish, schedule and trash their own entries** works like a contributor: its people edit their own drafts and send them for review. **Edit everyone's entries** covers published entries too. The site keeps showing the published version until someone who may publish puts the change live.
+
+### Change or delete a role
+
+**Edit…** and **Delete…** are in the row menu of the roles you made. The four built-in roles can only be copied.
+
+A change counts from the next click of everyone who has the role, and from the next request of their API tokens. Nobody is signed out. If you take a permission away, their connected apps are disconnected. If you take publishing away, [what these people scheduled stops](../reference/api.md#entries-that-go-live-later), as when one person loses it. If someone else saved the role while you had it open, the form asks you to load their version first.
+
+You can delete a role that nobody has. While people or open invites still have it, **Delete…** shows how many and links to them. When single sign-on gives the role to new people, choose another one on the **Security** page first.
 
 ## View the admin as another user
 

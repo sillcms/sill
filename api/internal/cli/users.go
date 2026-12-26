@@ -53,7 +53,8 @@ func resetLink(args []string, stdout, stderr io.Writer) error {
 }
 
 // resetTwoFactor is the way back in for an administrator who lost their
-// authenticator and recovery codes and has no other administrator to ask.
+// authenticator and recovery codes, or their only passkey, and has no other
+// administrator to ask.
 func resetTwoFactor(args []string, stdout, stderr io.Writer) error {
 	flags := newFlagSet("sill user reset-two-factor", "usage: sill user reset-two-factor <email>", stderr)
 	if err := parseFlags(flags, args); err != nil {
@@ -77,7 +78,7 @@ func resetTwoFactor(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("find user: %w", err)
 	}
-	if err := users.RemoveTwoFactor(ctx, u.ID); err != nil {
+	if err := users.ResetTwoFactor(ctx, u.ID); err != nil {
 		return fmt.Errorf("reset two-step verification: %w", err)
 	}
 	if err := writef(stdout, "user_id: %s\nemail: %s\ntwo_step_verification: removed\n", u.ID, u.Email); err != nil {
@@ -94,10 +95,10 @@ func envOr(key, fallback string) string {
 }
 
 func createUser(args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("sill user create", "usage: sill user create --email <email> --name <name> --role <administrator|editor|author|contributor>", stderr)
+	flags := newFlagSet("sill user create", "usage: sill user create --email <email> --name <name> --role <administrator|editor|author|contributor|key of a custom role>", stderr)
 	email := flags.String("email", "", "user email")
 	name := flags.String("name", "", "display name")
-	roleName := flags.String("role", "", "administrator, editor, author or contributor")
+	roleName := flags.String("role", "", "administrator, editor, author, contributor or the key of a custom role")
 	if err := parseFlags(flags, args); err != nil {
 		return err
 	}
@@ -178,7 +179,7 @@ func listUsers(args []string, stdout, stderr io.Writer) error {
 }
 
 func setUserRole(args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("sill user set-role", "usage: sill user set-role <email> <administrator|editor|author|contributor>", stderr)
+	flags := newFlagSet("sill user set-role", "usage: sill user set-role <email> <administrator|editor|author|contributor|key of a custom role>", stderr)
 	if err := parseFlags(flags, args); err != nil {
 		return err
 	}

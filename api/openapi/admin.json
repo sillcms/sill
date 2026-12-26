@@ -2005,7 +2005,7 @@
                   "author_id": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "With action set_author: an active user who may edit entries."
+                    "description": "With action set_author: an active user who may edit entries. For each entry the caller needs the right that they would gain by it."
                   }
                 }
               }
@@ -12042,6 +12042,287 @@
         }
       }
     },
+    "/api/v1/admin/roles": {
+      "get": {
+        "operationId": "listRoles",
+        "summary": "List the roles of the site with what each may do and how many people have it",
+        "description": "The built-in roles first, then the custom ones by name. There are at most 100 roles, so the list has no pages.",
+        "tags": [
+          "users"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "assignable"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RoleDetails"
+                      }
+                    },
+                    "assignable": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RoleCapability"
+                      },
+                      "description": "Every capability that a custom role may hold"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createRole",
+        "summary": "Create a custom role, from nothing or as a copy",
+        "description": "The key is made from the label once and never changes. A capability that is for administrators only, or one without those it requires, is a 422. A scoped or OAuth token gets 403 for a capability that it does not have itself. 409 when another role has the label, 422 when the site has 100 roles.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRole"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RoleDetails"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/roles/{key}": {
+      "get": {
+        "operationId": "getRole",
+        "summary": "Read a role",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RoleDetails"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateRole",
+        "summary": "Replace the label, description and capabilities of a custom role",
+        "description": "The people who have the role, and their tokens, hold the new capabilities from their next request. When the role loses a capability, the access of every app that its people connected ends. When it loses publishing, every schedule that its people made stops, as when one person loses it. A built-in role is a 409, and so is an updated_at that is not the current one. A scoped or OAuth token gets 403 when it adds a capability that it does not have itself.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Role"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RoleDetails"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRole",
+        "summary": "Delete a custom role that nobody has",
+        "description": "409 for a built-in role, while a person, an invitation that was neither used nor revoked, or the single sign-on default uses the role, and for an updated_at that is not the current one. The role also leaves the list of those that need two-step verification.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Role"
+            }
+          },
+          {
+            "name": "updated_at",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "The updated_at of the role as it was read. When it is set and the role changed since, the answer is 409"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/users": {
       "get": {
         "operationId": "listUsers",
@@ -12063,6 +12344,7 @@
           {
             "name": "role",
             "in": "query",
+            "description": "The key of a role. A role that doesn't exist gives an empty list.",
             "schema": {
               "$ref": "#/components/schemas/Role"
             }
@@ -12234,7 +12516,7 @@
       "patch": {
         "operationId": "updateUser",
         "summary": "Change a user's role, publishing permission or both in one save",
-        "description": "A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. When the change takes away the right to publish an entry, every schedule they made for it stops, and so does every schedule of an entry they wrote: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. A scoped or OAuth token gets 403.",
+        "description": "A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a role that cannot publish, such as contributor, or off for an administrator. When the change takes away the right to publish an entry, every schedule they made for it stops, and so does every schedule of an entry they wrote: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -23341,12 +23623,140 @@
       },
       "Role": {
         "type": "string",
-        "enum": [
-          "contributor",
-          "author",
-          "editor",
-          "administrator"
-        ]
+        "description": "Key of a role: administrator, editor, author, contributor or that of a custom role. GET /api/v1/admin/roles lists them."
+      },
+      "RoleCapability": {
+        "type": "object",
+        "required": [
+          "capability",
+          "requires",
+          "always"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string"
+          },
+          "requires": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a role must hold as well; a save without them is a 422"
+          },
+          "always": {
+            "type": "boolean",
+            "description": "Every custom role holds it, whether a save names it or not"
+          }
+        }
+      },
+      "RoleDetails": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "description",
+          "built_in",
+          "capabilities",
+          "people",
+          "open_invites",
+          "updated_at"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "built_in": {
+            "type": "boolean",
+            "description": "Can be copied, but not changed or deleted"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sorted"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Accounts with the role, deactivated ones included"
+          },
+          "open_invites": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Invitations with the role that were neither used nor revoked, expired ones included"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RoleInput": {
+        "type": "object",
+        "required": [
+          "label",
+          "capabilities"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "Unique, whatever the case"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Added to what every custom role holds: entries:read, tokens:manage_own and preferences:manage_own"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The updated_at that was read. When it is sent and the role changed since, the save is a 409"
+          }
+        }
+      },
+      "NewRole": {
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "Unique, whatever the case"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Added to what every custom role holds: entries:read, tokens:manage_own and preferences:manage_own"
+          },
+          "copy_of": {
+            "$ref": "#/components/schemas/Role",
+            "description": "Role to take the capabilities and the description from, where the request leaves them out. Capabilities that are for administrators only are not copied, and a role that has them gives no description. Without copy_of, capabilities is required"
+          }
+        }
       },
       "DirectoryUser": {
         "allOf": [
@@ -23356,6 +23766,10 @@
           {
             "type": "object",
             "properties": {
+              "can_edit_entries": {
+                "type": "boolean",
+                "description": "Whether the user's role may edit entries, which an author needs"
+              },
               "can_publish": {
                 "type": "boolean",
                 "description": "Whether the user can publish now: their role allows it and publishing was not withdrawn"
@@ -23397,6 +23811,7 @@
               }
             },
             "required": [
+              "can_edit_entries",
               "can_publish",
               "deactivated_at",
               "last_active_at",
@@ -23418,12 +23833,22 @@
           },
           "role": {
             "$ref": "#/components/schemas/Role"
+          },
+          "role_name": {
+            "type": "string",
+            "description": "What the site calls the role"
+          },
+          "can_edit_entries": {
+            "type": "boolean",
+            "description": "Whether the user's role may edit entries, which an author needs"
           }
         },
         "required": [
           "id",
           "name",
-          "role"
+          "role",
+          "role_name",
+          "can_edit_entries"
         ]
       },
       "User": {
@@ -23469,6 +23894,10 @@
           {
             "type": "object",
             "properties": {
+              "role_name": {
+                "type": "string",
+                "description": "What the site calls the role"
+              },
               "display_name": {
                 "type": "string"
               },
@@ -23497,7 +23926,7 @@
               },
               "edits_own_published": {
                 "type": "boolean",
-                "description": "True when the caller may edit their own entries after they leave draft: entries:edit_any, or entries:edit_own as any role but contributor. Contributors may edit only their own drafts. Follows token scopes."
+                "description": "True when the caller may edit their own entries after they leave draft: entries:edit_any, or entries:edit_own with a role that can publish its own entries. With another role they may edit only their own drafts. Follows token scopes, and withdrawn publishing does not change it."
               },
               "avatar_media_id": {
                 "type": [
@@ -24118,10 +24547,12 @@
             "type": "string"
           },
           "role": {
-            "$ref": "#/components/schemas/Role"
+            "$ref": "#/components/schemas/Role",
+            "description": "Empty when the role was deleted after the invite was used or revoked"
           },
           "can_publish": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether the person can publish once they accept: the role allows it and it was not switched off"
           },
           "note": {
             "type": "string"
@@ -24262,6 +24693,7 @@
         "required": [
           "email",
           "role",
+          "role_name",
           "can_publish",
           "invited_by_name",
           "expires_at",
@@ -24275,8 +24707,13 @@
           "role": {
             "$ref": "#/components/schemas/Role"
           },
+          "role_name": {
+            "type": "string",
+            "description": "What the site calls the role"
+          },
           "can_publish": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether the person can publish once they accept: the role allows it and it was not switched off"
           },
           "invited_by_name": {
             "type": "string"
@@ -25795,13 +26232,8 @@
             "description": "Email domains that may sign in; empty allows any."
           },
           "default_role": {
-            "type": "string",
-            "enum": [
-              "editor",
-              "author",
-              "contributor"
-            ],
-            "description": "Role of accounts created at their first sign-in."
+            "$ref": "#/components/schemas/Role",
+            "description": "Role of accounts created at their first sign-in: any but administrator."
           },
           "invite_only": {
             "type": "boolean",
@@ -25837,13 +26269,8 @@
             "description": "Email domains that may sign in; empty allows any."
           },
           "default_role": {
-            "type": "string",
-            "enum": [
-              "editor",
-              "author",
-              "contributor"
-            ],
-            "description": "Role of accounts created at their first sign-in."
+            "$ref": "#/components/schemas/Role",
+            "description": "Role of accounts created at their first sign-in: any but administrator."
           },
           "invite_only": {
             "type": "boolean",
@@ -25863,7 +26290,7 @@
         "type": "object",
         "required": ["required_roles", "grace_days", "people", "updated_at"],
         "properties": {
-          "required_roles": {"type": "array", "items": {"type": "string", "enum": ["administrator", "editor", "author", "contributor"]}},
+          "required_roles": {"type": "array", "items": {"$ref": "#/components/schemas/Role"}},
           "grace_days": {
             "type": "integer",
             "minimum": 0,
@@ -25906,7 +26333,7 @@
         "type": "object",
         "required": ["required_roles"],
         "properties": {
-          "required_roles": {"type": "array", "items": {"type": "string", "enum": ["administrator", "editor", "author", "contributor"]}},
+          "required_roles": {"type": "array", "items": {"$ref": "#/components/schemas/Role"}},
           "grace_days": {
             "type": "integer",
             "minimum": 0,

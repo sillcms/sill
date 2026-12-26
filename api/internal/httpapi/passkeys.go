@@ -56,13 +56,15 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		}
 		_ = json.Unmarshal(c.Body(), &in)
 		var waiting *auth.User
+		meta := loginMetadata(c, d)
 		if in.SecondStep {
+			var sess *auth.Session
 			var err error
-			if waiting, _, err = d.Auth.ResolvePendingSecondFactor(c.Context(), c.Cookies(auth.SessionCookieName)); err != nil {
+			if waiting, sess, err = d.Auth.ResolvePendingSecondFactor(c.Context(), c.Cookies(auth.SessionCookieName)); err != nil {
 				return err
 			}
+			meta.WaitingSession = sess.ID
 		}
-		meta := loginMetadata(c, d)
 		meta.KeepSignedIn, meta.TrustBrowser = in.KeepSignedIn, in.TrustBrowser
 		userID, passkeyID, err := d.Auth.FinishPasskeyLogin(c.Context(), c.Body(), meta)
 		if errors.Is(err, auth.ErrPasskeyLoginLimited) {
@@ -286,6 +288,8 @@ func passkeyHTTPError(err error) error {
 		return fiber.NewError(fiber.StatusUnauthorized, "passkey challenge invalid, used or expired")
 	case errors.Is(err, auth.ErrPasskeyVerification), errors.Is(err, auth.ErrPasskeyCloned), errors.Is(err, auth.ErrInvalidCredentials):
 		return fiber.NewError(fiber.StatusUnauthorized, "passkey verification failed")
+	case errors.Is(err, auth.ErrPasskeyNeedsPassword):
+		return fiber.NewError(fiber.StatusUnauthorized, "your password changed: sign in with the new password first, then use your passkey")
 	case errors.Is(err, auth.ErrPasskeyDuplicate):
 		return fiber.NewError(fiber.StatusConflict, "passkey already registered")
 	case errors.Is(err, auth.ErrPasskeyLimit):

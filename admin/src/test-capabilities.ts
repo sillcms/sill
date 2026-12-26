@@ -1,5 +1,5 @@
 import type { Profile } from './api';
-import { ROLE_NAMES } from './users';
+import type { RoleCapability, RoleDetails, RoleList } from './roles';
 
 // Test fixtures only: what GET /admin/session returns as `capabilities` for
 // each role, as auth.RoleCapabilities in api/internal/auth/auth.go defines it.
@@ -31,7 +31,7 @@ const ADMINISTRATOR = [
   'imports:manage',
 ];
 
-const BY_ROLE: Record<Profile['role'], string[]> = {
+const BY_ROLE: Record<string, string[]> = {
   contributor: CONTRIBUTOR,
   author: AUTHOR,
   editor: EDITOR,
@@ -39,7 +39,52 @@ const BY_ROLE: Record<Profile['role'], string[]> = {
 };
 
 export function capabilitiesFor(role: Profile['role']): string[] {
-  return [...BY_ROLE[role]].sort();
+  return [...(BY_ROLE[role] ?? [])].sort();
+}
+
+export const ROLE_NAMES = ['administrator', 'editor', 'author', 'contributor'] as const;
+
+// A role as GET /admin/roles returns it; without capabilities it is a built-in one.
+export function roleFixture(key: string, label: string, capabilities?: string[], people = 0): RoleDetails {
+  return {
+    key,
+    label,
+    description: `What ${label} is for`,
+    built_in: !capabilities,
+    capabilities: capabilities ?? capabilitiesFor(key),
+    people,
+    open_invites: 0,
+    updated_at: '2026-12-01T00:00:00Z',
+  };
+}
+
+const needs = (capability: string, ...requires: string[]): RoleCapability => ({ capability, requires, always: false });
+
+// GET /admin/roles with the built-in roles, then the given ones.
+export function roleList(...custom: RoleDetails[]): RoleList {
+  return {
+    data: [
+      roleFixture('administrator', 'Administrator'),
+      roleFixture('editor', 'Editor'),
+      roleFixture('author', 'Author'),
+      roleFixture('contributor', 'Contributor'),
+      ...custom,
+    ],
+    assignable: [
+      { capability: 'entries:read', requires: [], always: true },
+      needs('entries:create', 'entries:edit_own'),
+      needs('entries:edit_own'),
+      needs('entries:publish_own', 'entries:edit_own'),
+      needs('entries:delete_own', 'entries:edit_own'),
+      needs('entries:edit_any', 'entries:edit_own'),
+      needs('entries:publish_any', 'entries:publish_own', 'entries:edit_any'),
+      needs('entries:delete_any', 'entries:delete_own', 'entries:edit_any'),
+      needs('media:upload'),
+      needs('media:manage_any', 'media:upload'),
+      needs('menus:manage'),
+      { capability: 'tokens:manage_own', requires: [], always: true },
+    ],
+  };
 }
 
 // What the session's `edits_own_published` says per role: everyone but a
@@ -50,8 +95,7 @@ export function editsOwnPublished(role: Profile['role']): boolean {
 
 // An unknown role holds nothing.
 export function holder(role: string): { capabilities: string[]; edits_own_published: boolean } {
-  const known = ROLE_NAMES.find((r) => r === role);
-  return { capabilities: known ? capabilitiesFor(known) : [], edits_own_published: known ? editsOwnPublished(known) : false };
+  return { capabilities: capabilitiesFor(role), edits_own_published: role in BY_ROLE && editsOwnPublished(role) };
 }
 
 // What the session lists once publishing was withdrawn from the user.

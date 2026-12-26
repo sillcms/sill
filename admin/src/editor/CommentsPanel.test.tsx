@@ -31,10 +31,10 @@ const thread = (over: Partial<ReviewThread>): ReviewThread => ({
   ...over,
 });
 
-const render = (t: ReviewThread) =>
+const render = (t: ReviewThread, readOnly = false) =>
   renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
-      <Thread entryId="e1" thread={t} active={false} onSelect={() => {}} onAnnounce={() => {}} />
+      <Thread entryId="e1" thread={t} readOnly={readOnly} active={false} onSelect={() => {}} onAnnounce={() => {}} />
     </QueryClientProvider>,
   );
 
@@ -44,6 +44,14 @@ test('a thread is named by its state and quote, and an open one offers Resolve',
   expect(html).toContain('“first paragraph”');
   expect(html).toContain('<strong>Erin Editor</strong>');
   expect(html).toContain('>Resolve</button>');
+});
+
+test('someone who may not edit the entry reads a thread and cannot answer or resolve it', () => {
+  expect(render(thread({}))).toContain('<textarea');
+  const html = render(thread({}), true);
+  expect(html).toContain('Comment 1');
+  expect(html).not.toContain('<textarea');
+  expect(html).not.toContain('>Resolve</button>');
 });
 
 test('the API states of a changed, removed or resolved quote read as words', () => {

@@ -135,6 +135,8 @@ GET /api/v1/admin/deploy-hooks 2
 GET /api/v1/admin/users 2
 GET /api/v1/admin/users/tokens 2
 GET /api/v1/admin/users/:id/tokens 2
+GET /api/v1/admin/roles 2
+GET /api/v1/admin/roles/:key 2
 GET /api/v1/admin/invites 2
 GET /api/v1/admin/oauth/grants 2
 GET /api/v1/admin/tokens 2
@@ -270,6 +272,7 @@ POST /api/v1/admin/users/:id/deactivate 2
 POST /api/v1/admin/users/:id/reactivate 3
 POST /api/v1/admin/users/:id/password-reset 2
 POST /api/v1/admin/users/:id/two-factor-reminder 2
+POST /api/v1/admin/roles 3
 POST /api/v1/admin/invites 3
 POST /api/v1/admin/invites/:id/resend 3
 POST /api/v1/admin/invites/:id/link 3
@@ -312,6 +315,7 @@ PUT /api/v1/admin/entries/:id 3
 PUT /api/v1/admin/entries/:id/assignees 2
 PUT /api/v1/admin/releases/:id/entries/:entryId 2
 PUT /api/v1/admin/users/:id/role 3
+PUT /api/v1/admin/roles/:key 2
 DELETE / 3
 DELETE / 1
 DELETE /mcp 1
@@ -353,6 +357,7 @@ DELETE /api/v1/admin/entries/:id/review 2
 DELETE /api/v1/admin/users/:id/two-factor 3
 DELETE /api/v1/admin/users/:id 2
 DELETE /api/v1/admin/users/:id/tokens 2
+DELETE /api/v1/admin/roles/:key 2
 DELETE /api/v1/admin/invites/:id 2
 DELETE /api/v1/admin/oauth/grants/:clientID 2
 DELETE /api/v1/admin/tokens/:id 2

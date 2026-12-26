@@ -103,7 +103,7 @@ function PublishingPage() {
       <Page>
         <PageHeader title="Publishing" />
         <p className="pg-alert" role="alert">
-          Only editors and administrators can publish the site.
+          Your role cannot publish the site.
         </p>
       </Page>
     );

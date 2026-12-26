@@ -10,6 +10,8 @@ import { MARK_REASON } from '../../email';
 import { formatDate, formatDateTime } from '../../format';
 import { canViewAs, IMPERSONATIONS_PAGE_SIZE, impersonationsQuery } from '../../impersonation';
 import { InviteButton, invitedBy, InvitesTable } from '../../invites-ui';
+import { publishingIsWithdrawable, type Role, roleChangeSummary, roleKeys, roleLabel, roleOptions, rolesQuery } from '../../roles';
+import { NewRoleButton, RolesPanel } from '../../roles-ui';
 import { showToast } from '../../toast';
 import { Avatar } from '../../ui/Avatar';
 import { Badge } from '../../ui/Badge';
@@ -17,12 +19,11 @@ import { Button, IconButton } from '../../ui/Button';
 import { Menu, MenuItem } from '../../ui/Menu';
 import { Field, Input } from '../../ui/Field';
 import { Dialog, DialogClose } from '../../ui/Overlay';
-import { Card, EmptyState, LoadError, Page, PageHeader, PrevNext, SearchBox, SkeletonRows, Toolbar } from '../../ui/Page';
+import { EmptyState, LoadError, Page, PageHeader, PrevNext, SearchBox, SkeletonRows, Toolbar } from '../../ui/Page';
 import { Select } from '../../ui/Select';
 import { Table } from '../../ui/Table';
 import { TabPanel, Tabs } from '../../ui/Tabs';
 import {
-  publishingIsWithdrawable,
   deactivateUser,
   deleteUser,
   type DirectoryUser,
@@ -34,11 +35,7 @@ import {
   keepInvitesWithinStatus,
   pendingInvitesQuery,
   reactivateUser,
-  ROLE_NAMES,
-  ROLES,
-  type Role,
   resetTwoFactor,
-  roleChangeSummary,
   sendPasswordReset,
   sendTwoFactorReminder,
   setUserRole,
@@ -51,10 +48,10 @@ import '../../screens.css';
 
 export const Route = createFileRoute('/_app/users')({
   validateSearch: z.object({
-    tab: z.enum(['people', 'invites', 'view-as']).default('people').catch('people'),
+    tab: z.enum(['people', 'invites', 'roles', 'view-as']).default('people').catch('people'),
     page: z.number().int().positive().default(1).catch(1),
     q: z.string().max(200).optional().catch(undefined),
-    role: z.enum(['administrator', 'editor', 'author', 'contributor']).optional().catch(undefined),
+    role: z.string().min(1).max(60).optional().catch(undefined),
     status: z.enum(['active', 'deactivated']).optional().catch(undefined),
     secondStep: z.enum(['missing']).optional().catch(undefined),
     inviteStatus: z.enum(['pending', 'expired', 'used', 'revoked']).optional().catch(undefined),
@@ -63,6 +60,7 @@ export const Route = createFileRoute('/_app/users')({
   loader: ({ context, deps }) => {
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
     if (!me || !can(me, 'users:manage')) return;
+    void context.queryClient.query(rolesQuery).catch(noop);
     if (deps.tab === 'people') {
       void context.queryClient.query(directoryQuery(deps.page, { q: deps.q, role: deps.role, status: deps.status, secondStep: deps.secondStep })).catch(noop);
       void context.queryClient.query(pendingInvitesQuery).catch(noop);
@@ -74,8 +72,6 @@ export const Route = createFileRoute('/_app/users')({
 });
 
 type UserActionKind = 'deactivate' | 'reactivate' | 'delete' | 'unpublish' | 'reset-two-factor';
-
-const ROLE_OPTIONS = ROLE_NAMES.map((r) => ({ value: r, label: ROLES[r].label }));
 
 function UsersPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
@@ -89,6 +85,8 @@ function UsersPage() {
     enabled: allowed && tab === 'people',
   });
   const data = directory?.data;
+  const roles = useQuery({ ...rolesQuery, enabled: allowed }).data?.data;
+  const roleOf = (key: Role) => roles?.find((r) => r.key === key);
   // The filtered response carries the tab counts, so People never reads the unfiltered invite list.
   const pendingQuery = useQuery({ ...pendingInvitesQuery, enabled: allowed && tab === 'people' });
   const twoFactor = useQuery({ ...twoFactorStatusQuery, enabled: allowed && tab === 'people' });
@@ -110,11 +108,12 @@ function UsersPage() {
   const [proofError, setProofError] = useState<string>();
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: userKeys.lists() });
+    void queryClient.invalidateQueries({ queryKey: roleKeys.all });
   };
   const roleChange = useMutation({
     mutationFn: ({ id, role }: { id: string; role: Role }) => setUserRole(id, role),
     onSuccess: (user) => {
-      showToast(`${user.name} is now ${ROLES[user.role].label.toLowerCase()}.`);
+      showToast(`${user.name} now has the role ${roleLabel(roles, user.role)}.`);
       refresh();
     },
     onSettled: () => setPending(null),
@@ -198,17 +197,26 @@ function UsersPage() {
   const now = new Date();
   return (
     <Page>
-      <PageHeader title="Users" sub="Changing a role signs that user out of the admin." actions={<InviteButton />} />
+      {tab === 'roles' ? (
+        <PageHeader
+          title="Users"
+          sub="Built-in roles can be copied, but not changed or deleted. Everyone can read their own entries."
+          actions={<NewRoleButton />}
+        />
+      ) : (
+        <PageHeader title="Users" sub="Changing a role signs that user out of the admin." actions={<InviteButton />} />
+      )}
       <Tabs
         label="Users"
         tabs={[
           { value: 'people', label: 'People', ...(counts && { count: counts.people }) },
           { value: 'invites', label: 'Invites', ...(counts && { count: counts.invites }) },
+          { value: 'roles', label: 'Roles' },
           { value: 'view-as', label: 'View as log' },
         ]}
         value={tab}
         onValueChange={(next) => {
-          if (next === 'people' || next === 'invites' || next === 'view-as') void navigate({ search: { tab: next, page: 1 } });
+          if (next === 'people' || next === 'invites' || next === 'roles' || next === 'view-as') void navigate({ search: { tab: next, page: 1 } });
         }}
       >
         <TabPanel value="people">
@@ -218,12 +226,9 @@ function UsersPage() {
             <Select
               hideLabel
               label="Filter by role"
-              options={[{ value: '', label: 'All roles' }, ...ROLE_OPTIONS]}
+              options={[{ value: '', label: 'All roles' }, ...roleOptions(roles, role)]}
               value={role ?? ''}
-              onValueChange={(value) => {
-                const next = ROLE_NAMES.find((r) => r === value);
-                void navigate({ search: (prev) => ({ ...prev, role: next, page: 1 }) });
-              }}
+              onValueChange={(value) => void navigate({ search: (prev) => ({ ...prev, role: value || undefined, page: 1 }) })}
             />
             <Select
               hideLabel
@@ -288,7 +293,7 @@ function UsersPage() {
                         </div>
                       </td>
                       <td className="pg-role" data-label="Role">
-                        {ROLES[invite.role].label} <Badge tone="info">Invited</Badge>
+                        {roleLabel(roles, invite.role)} <Badge tone="info">Invited</Badge>
                       </td>
                       <td data-label="Status" className="pg-mut">Not joined yet</td>
                       <td data-label="Last active" className="pg-mut">—</td>
@@ -315,23 +320,22 @@ function UsersPage() {
                       <td className="pg-role" data-label="Role">
                         {user.id === me.id ? (
                           <>
-                            {ROLES[user.role].label}
+                            {roleLabel(roles, user.role)}
                             <span className="pg-sub">Another administrator can change your role.</span>
                           </>
                         ) : (
                           <Select
                             hideLabel
                             label={`Role of ${user.name}`}
-                            options={ROLE_OPTIONS}
+                            options={roleOptions(roles, user.role)}
                             value={user.role}
                             disabled={roleChange.isPending || user.deactivated_at !== null}
-                            onValueChange={(value) => {
-                              const next = ROLE_NAMES.find((r) => r === value);
-                              if (next && next !== user.role) setPending({ user, role: next });
+                            onValueChange={(next) => {
+                              if (next !== user.role) setPending({ user, role: next });
                             }}
                           />
                         )}
-                        {publishingIsWithdrawable(user.role) && !user.can_publish && (
+                        {publishingIsWithdrawable(roleOf(user.role)) && !user.can_publish && (
                           <span className="pg-sub">Cannot publish</span>
                         )}
                       </td>
@@ -370,7 +374,7 @@ function UsersPage() {
                             {user.id !== me.id && (
                               <>
                                 {canViewAs(me, user) && <MenuItem onClick={() => setViewAs(user)}>View as…</MenuItem>}
-                                {publishingIsWithdrawable(user.role) && !user.deactivated_at && (
+                                {publishingIsWithdrawable(roleOf(user.role)) && !user.deactivated_at && (
                                   user.can_publish ? (
                                     <MenuItem onClick={() => setConfirm({ kind: 'unpublish', user })}>Withdraw publishing…</MenuItem>
                                   ) : (
@@ -463,6 +467,9 @@ function UsersPage() {
             onNext={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page + 1 }) })}
           />
         </TabPanel>
+        <TabPanel value="roles">
+          <RolesPanel />
+        </TabPanel>
         <TabPanel value="view-as">
           {viewAsLog.isError && !viewAsLog.data ? (
             <div className="ui-tbl-wrap">
@@ -491,22 +498,12 @@ function UsersPage() {
         </TabPanel>
       </Tabs>
       {viewAs && <ViewAsDialog user={viewAs} onDone={() => setViewAs(null)} />}
-      <Card title="Roles">
-        <dl className="pg-dl">
-          {ROLE_NAMES.map((r) => (
-            <div key={r} className="pg-dl-row">
-              <dt>{ROLES[r].label}</dt>
-              <dd>{ROLES[r].description}</dd>
-            </div>
-          ))}
-        </dl>
-      </Card>
       <Dialog
         open={pending !== null}
         onOpenChange={(open) => !open && setPending(null)}
         size="sm"
         title="Change this role?"
-        description={pending && roleChangeSummary(pending.user.name, pending.user.role, pending.role)}
+        description={pending && roleChangeSummary(pending.user.name, roleLabel(roles, pending.user.role), roleLabel(roles, pending.role))}
         footer={
           <>
             <DialogClose>

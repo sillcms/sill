@@ -9,7 +9,10 @@ export type Capability =
   | 'entries:edit_any'
   | 'entries:publish_any'
   | 'entries:publish_own'
+  | 'entries:delete_own'
+  | 'entries:delete_any'
   | 'media:upload'
+  | 'media:manage_any'
   | 'menus:manage'
   | 'terms:manage'
   | 'redirects:manage'
@@ -28,7 +31,7 @@ export type Capability =
 export type HasCapabilities = { readonly capabilities: readonly string[] };
 
 // auth.CanEditEntry lets edit_any through, and otherwise an owner with
-// edit_own, except that a contributor may edit only drafts. The session's
+// edit_own, who may edit only drafts when their role cannot publish. The session's
 // `edits_own_published` is the server's answer for the non-draft case; the
 // admin does not work it out from the capabilities. Callers check ownership
 // themselves: this answers for an entry the user owns.

@@ -101,7 +101,7 @@ function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     },
   });
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Change password" description="Your other sessions, passkeys and personal API tokens are removed, and a pending email change is cancelled. This device stays signed in."
+    <Dialog open={open} onOpenChange={onOpenChange} title="Change password" description="Your other sessions and personal API tokens are removed, and a pending email change is cancelled. Your passkeys are removed too, unless your next sign-in asks for one. This device stays signed in."
       footer={<><Button onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" type="submit" form="change-password" busy={save.isPending}>{save.isPending ? 'Changing…' : 'Change password'}</Button></>}>
       <form id="change-password" className="rd-form" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
         <FormAlert errors={errors} />

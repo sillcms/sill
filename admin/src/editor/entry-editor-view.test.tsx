@@ -1164,6 +1164,61 @@ test('a scheduled entry the user may not publish is read-only as a whole', async
   }
 });
 
+// What each person finds on a published translation of their own with a working
+// draft, whose source changed and which has no French version yet.
+async function controlsFor(who: Profile): Promise<string[]> {
+  phone(false);
+  const answer = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (new URL(String(input), 'http://localhost').pathname.endsWith('/translations')) {
+        return Response.json({ data: [
+          { lang: 'de', name: 'German', entry_exists: true, entry_id: 'e0', title: 'Start' },
+          { lang: 'en', name: 'English', entry_exists: true, entry_id: 'e1', title: 'Home', translation_status: 'done' },
+          { lang: 'fr', name: 'French', entry_exists: false },
+        ] });
+      }
+      return answer(input, init);
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const page = await mount('form', { ...entry, author_id: 'u1', status: 'published', has_draft: true, source_changed: true }, who);
+  const found = ['Send for review', 'Publish', 'Comment'].filter((name) => [...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === name));
+  const openTab = async (name: string) => {
+    const tab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) => el.textContent?.trim() === name);
+    if (!tab) throw new Error(`no ${name} tab`);
+    await click(tab);
+  };
+  try {
+    await openTab('Comments');
+    if (document.body.textContent?.includes('Select text in the body and press Comment.')) found.push('how to comment');
+    await openTab('Language');
+    found.push(...['Mark as up to date', 'Create French translation'].filter((name) => button(name)));
+    await click(need('More actions'));
+    if (button('Discard draft changes')) found.push('Discard draft changes');
+    return found;
+  } finally {
+    await page.unmount();
+  }
+}
+const withRole = (capabilities: string[]): Profile => ({
+  ...me, role: 'desk', capabilities, edits_own_published: capabilities.includes('entries:edit_any'),
+});
+
+test('a role that may edit but not publish or create sends the entry for review', async () => {
+  expect(await controlsFor(withRole(['entries:read', 'entries:edit_own', 'entries:edit_any']))).toEqual([
+    'Send for review', 'Comment', 'how to comment', 'Mark as up to date', 'Discard draft changes',
+  ]);
+});
+
+test('a role that may create entries can start a translation', async () => {
+  expect(await controlsFor(withRole(['entries:read', 'entries:edit_own', 'entries:edit_any', 'entries:create']))).toContain('Create French translation');
+});
+
+test('a role that may only read the entry gets no control that the API refuses', async () => {
+  expect(await controlsFor(withRole(['entries:read', 'entries:edit_own']))).toEqual([]);
+});
+
 test('the editor names what links to the entry before it goes to the trash', async () => {
   phone(false);
   const answer = globalThis.fetch;

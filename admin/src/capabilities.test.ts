@@ -55,6 +55,19 @@ describe('navigation and entry actions from the session capabilities', () => {
     expect(canSharePreview({ ...mine, status: 'published' }, me)).toBe(true);
   });
 
+  test('a custom role shows what its permissions allow, whatever built-in role they resemble', () => {
+    const reviewer = { ...own, capabilities: ['entries:read', 'entries:edit_own', 'entries:edit_any', 'menus:manage'], edits_own_published: false };
+    expect(navIds(reviewer).filter((id) => WRITE_SCREENS.includes(id))).toEqual(['menus', 'translations']);
+    expect(canQuickEdit({ status: 'published', ...theirs }, reviewer)).toBe(true);
+    expect(canPublish(theirs, reviewer)).toBe(false);
+    expect(canPublish(mine, reviewer)).toBe(false);
+
+    const drafter = { ...own, capabilities: ['entries:read', 'entries:edit_own', 'media:upload', 'cache:purge_paths'], edits_own_published: false };
+    expect(navIds(drafter).filter((id) => WRITE_SCREENS.includes(id))).toEqual(['media', 'publishing']);
+    expect(canQuickEdit({ status: 'draft', ...mine }, drafter)).toBe(true);
+    expect(canQuickEdit({ status: 'published', ...mine }, drafter)).toBe(false);
+  });
+
   test('a token scoped to entries:read shows no write controls at all', () => {
     const me = { ...own, capabilities: ['entries:read'], edits_own_published: false };
     expect(navIds(me).filter((id) => WRITE_SCREENS.includes(id))).toEqual([]);
