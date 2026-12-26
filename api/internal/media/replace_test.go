@@ -514,7 +514,10 @@ func TestDeleteDuringReplaceLeavesNoObject(t *testing.T) {
 	}()
 	gate.wait(t, replaced)
 	deleted := make(chan error, 1)
-	go func() { deleted <- f.store.Delete(t.Context(), item.ID, f.owner) }()
+	go func() {
+		_, err := f.store.Delete(t.Context(), item.ID, f.owner)
+		deleted <- err
+	}()
 	waitForLockWait(t, f.pool, gate)
 	gate.open()
 	if err := <-replaced; err != nil {

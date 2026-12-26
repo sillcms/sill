@@ -81,6 +81,9 @@
     },
     {
       "name": "security"
+    },
+    {
+      "name": "audit"
     }
   ],
   "paths": {
@@ -18145,6 +18148,219 @@
           }
         }
       }
+    },
+    "/api/v1/admin/audit-log/export": {
+      "get": {
+        "operationId": "exportAuditLog",
+        "summary": "Export audited writes as CSV",
+        "description": "The newest 10,000 rows the filter matches. Text a client sent that a spreadsheet would run as a formula starts with an apostrophe.",
+        "tags": [
+          "audit"
+        ],
+        "parameters": [
+          {
+            "name": "user",
+            "in": "query",
+            "required": false,
+            "description": "Only writes by this user id, or by this administrator viewing the admin as somebody",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "description": "Only this action, such as entries.create",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Only this object kind, such as entry",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "item",
+            "in": "query",
+            "required": false,
+            "description": "Only rows whose object id or object name contains this text, in any case; only the id for a caller who gets no names",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Only writes at or after this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "Only writes before this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "time,actor,impersonator,impersonated,via,token_id,token_name,action,object_kind,object_id,object_name,changes rows under a header row; time is in UTC",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/audit-log": {
+      "get": {
+        "operationId": "listAuditLog",
+        "summary": "List audited writes to the admin API, newest first, with keyset pagination",
+        "description": "One row for each successful write by an administrator, an API token, a connected app or an MCP client. Rows are kept for AUDIT_LOG_DAYS (default 365). A caller who may open neither the people directory nor entries gets no names.",
+        "tags": [
+          "audit"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "required": false,
+            "description": "Only writes by this user id, or by this administrator viewing the admin as somebody",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "description": "Only this action, such as entries.create",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Only this object kind, such as entry",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "item",
+            "in": "query",
+            "required": false,
+            "description": "Only rows whose object id or object name contains this text, in any case; only the id for a caller who gets no names",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Only writes at or after this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "Only writes before this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "next_cursor",
+                    "export_limit"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AuditLogRow"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "Pass as cursor for the next page; empty when this page is the last"
+                    },
+                    "export_limit": {
+                      "type": "integer",
+                      "description": "The most rows GET /api/v1/admin/audit-log/export returns"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -18409,6 +18625,126 @@
       }
     },
     "schemas": {
+      "AuditPerson": {
+        "type": "object",
+        "description": "The user a row names.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "AuditLogRow": {
+        "type": "object",
+        "description": "One audited write. object_name is empty when the write has no meaningful name; object_id is empty for writes with no single object.",
+        "required": [
+          "id",
+          "actor",
+          "impersonator",
+          "impersonated",
+          "token_id",
+          "token_name",
+          "via",
+          "action",
+          "object_kind",
+          "object_id",
+          "object_name",
+          "changes",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "actor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuditPerson"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The user who made the write; null when the caller may not see people's names, or the user was deleted."
+          },
+          "impersonator": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuditPerson"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The administrator viewing the admin as actor when the write was made; null otherwise, and once that administrator is deleted."
+          },
+          "impersonated": {
+            "type": "boolean",
+            "description": "True when an administrator made the write while viewing the admin as actor. It stays true once that administrator is deleted."
+          },
+          "token_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Id of the API token, or of the connected app's grant; null for a browser session."
+          },
+          "token_name": {
+            "type": "string",
+            "description": "Name of the API token or connected app the write came through; empty for a browser session, and when the caller may open neither the people directory nor entries."
+          },
+          "via": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "api_token",
+              "connected_app",
+              "mcp"
+            ],
+            "description": "Where the write came from: a browser session, an API token, a connected app, or an MCP client."
+          },
+          "action": {
+            "type": "string",
+            "description": "What happened, such as entries.create or users.delete."
+          },
+          "object_kind": {
+            "type": "string",
+            "description": "The kind of object the write changed, such as entry or user."
+          },
+          "object_id": {
+            "type": "string",
+            "description": "Id of the object the write changed; empty when the write has no single object."
+          },
+          "object_name": {
+            "type": "string",
+            "description": "Name of the object when the write was recorded, at most 200 characters; empty when the write has no meaningful name, and when the caller may open neither the people directory nor entries."
+          },
+          "changes": {
+            "type": "integer",
+            "description": "How many changes the row counts; more than one for a bulk write or repeated draft saves."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When repeated draft saves last updated the row; equal to created_at otherwise."
+          }
+        }
+      },
       "ContentModel": {
         "type": "object",
         "required": [

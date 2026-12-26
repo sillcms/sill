@@ -288,7 +288,7 @@ func TestStoreCreateUpdateDeleteAndNotify(t *testing.T) {
 		t.Fatal("created redirect missing from list")
 	}
 
-	if err := store.Delete(context.Background(), r.ID); err != nil {
+	if _, err := store.Delete(context.Background(), r.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if len(notify.Calls()) != 3 {

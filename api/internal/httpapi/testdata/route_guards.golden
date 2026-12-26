@@ -42,6 +42,8 @@ GET /api/v1/admin/agents/preview none=401 administrator=passed author=403 contri
 GET /api/v1/admin/agents/reachability none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/analytics/summary none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/analytics/top-pages none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/audit-log none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/audit-log/export none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/backups none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/backups/:id none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/backups/:id/download none=401 administrator=passed author=403 contributor=403 editor=403

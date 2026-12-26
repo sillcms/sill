@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"gocms/api/internal/audit"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/media"
@@ -118,6 +119,7 @@ func newMCPTestServer(t *testing.T) mcpTestServer {
 	entryStore := content.NewStore(pool, notifier)
 	handler := NewHandler(Deps{
 		Auth:         authStore,
+		Audit:        audit.NewStore(pool),
 		Store:        entryStore,
 		Redirects:    redirects.NewStore(pool, notifier),
 		Media:        media.NewStore(pool, driver, notifier, testdb.Jobs(t, pool)),

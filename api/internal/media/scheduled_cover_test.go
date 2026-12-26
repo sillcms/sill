@@ -43,7 +43,7 @@ func TestCoverOfScheduledWorkNeedsThePublishRight(t *testing.T) {
 			if err := replace(f.uploader); !errors.Is(err, db.ErrConflict) {
 				t.Errorf("replace by the uploader = %v, want a conflict", err)
 			}
-			if err := f.store.Delete(t.Context(), f.file, f.uploader); !errors.Is(err, db.ErrConflict) {
+			if _, err := f.store.Delete(t.Context(), f.file, f.uploader); !errors.Is(err, db.ErrConflict) {
 				t.Errorf("delete by the uploader = %v, want a conflict", err)
 			}
 			if _, err := f.store.Get(t.Context(), f.file); err != nil {
@@ -53,7 +53,7 @@ func TestCoverOfScheduledWorkNeedsThePublishRight(t *testing.T) {
 			if err := replace(editor); err != nil {
 				t.Errorf("replace by an editor who may publish: %v", err)
 			}
-			if err := f.store.Delete(t.Context(), f.file, editor); err != nil {
+			if _, err := f.store.Delete(t.Context(), f.file, editor); err != nil {
 				t.Errorf("delete by an editor who may publish: %v", err)
 			}
 		})
@@ -87,11 +87,11 @@ func TestFileInScheduledWorkNeedsThePublishRight(t *testing.T) {
 				if _, err := f.store.replaceNow(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader); !errors.Is(err, db.ErrConflict) {
 					t.Errorf("replace by the uploader = %v, want a conflict", err)
 				}
-				if err := f.store.Delete(t.Context(), f.file, f.uploader); !errors.Is(err, db.ErrConflict) {
+				if _, err := f.store.Delete(t.Context(), f.file, f.uploader); !errors.Is(err, db.ErrConflict) {
 					t.Errorf("delete by the uploader = %v, want a conflict", err)
 				}
 				editor := &auth.User{ID: testdb.User(t, f.pool, "editor"), Role: auth.RoleEditor}
-				if err := f.store.Delete(t.Context(), f.file, editor); err != nil {
+				if _, err := f.store.Delete(t.Context(), f.file, editor); err != nil {
 					t.Errorf("delete by an editor who may publish: %v", err)
 				}
 			})
@@ -111,7 +111,7 @@ func TestFileIDInAnotherFieldOfAScheduledReleaseDoesNotHoldTheFile(t *testing.T)
 	if _, err := f.store.replaceNow(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader); err != nil {
 		t.Errorf("replace by the uploader: %v", err)
 	}
-	if err := f.store.Delete(t.Context(), f.file, f.uploader); err != nil {
+	if _, err := f.store.Delete(t.Context(), f.file, f.uploader); err != nil {
 		t.Errorf("delete by the uploader: %v", err)
 	}
 }
@@ -121,7 +121,7 @@ func TestCoverOfUnscheduledWorkStaysWithItsUploader(t *testing.T) {
 	if _, err := f.store.replaceNow(t.Context(), f.file, bytes.NewReader(pngOf(t, 8, 6, 9)), 1<<20, f.uploader); err != nil {
 		t.Errorf("replace: %v", err)
 	}
-	if err := f.store.Delete(t.Context(), f.file, f.uploader); err != nil {
+	if _, err := f.store.Delete(t.Context(), f.file, f.uploader); err != nil {
 		t.Errorf("delete: %v", err)
 	}
 	if _, err := f.store.Get(t.Context(), f.file); !errors.Is(err, ErrNotFound) {

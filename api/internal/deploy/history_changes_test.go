@@ -196,7 +196,8 @@ func TestWorkerDrainAndDeleteUserDoNotDeadlock(t *testing.T) {
 
 	deleteErr := make(chan error, 1)
 	go func() {
-		deleteErr <- auth.NewStore(pool).DeleteUser(ctx, actor.ID)
+		_, err := auth.NewStore(pool).DeleteUser(ctx, actor.ID)
+		deleteErr <- err
 	}()
 	waitForQueryLock(t, pool, "DELETE FROM users WHERE id")
 
@@ -674,7 +675,7 @@ func TestDeletedActorRestoresAsNullAndLeavesRunning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	if err := auth.NewStore(pool).DeleteUser(ctx, actor.ID); err != nil {
+	if _, err := auth.NewStore(pool).DeleteUser(ctx, actor.ID); err != nil {
 		t.Fatalf("delete actor: %v", err)
 	}
 	if err := worker.finishRun(ctx, run, errors.New("publish failed"), &runReport{}); err != nil {

@@ -19,6 +19,7 @@ import (
 
 	"gocms/api/internal/adminevents"
 	"gocms/api/internal/analytics"
+	"gocms/api/internal/audit"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/botauth"
@@ -142,6 +143,7 @@ func main() {
 		passkeyRP = cfg.WebAuthnRPID
 	}
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention, passkeyRP))
+	river.AddWorker(workers, audit.NewCleanupWorker(audit.NewStore(pool), time.Duration(cfg.AuditLogDays)*24*time.Hour))
 	webhookSecrets, err := webhooks.NewSecrets(sessionSecret)
 	if err != nil {
 		fatal("webhook secret key", err)
@@ -189,7 +191,7 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), notifications.DraftsDigestPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob(), emailsettings.CleanupPeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), audit.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), notifications.DraftsDigestPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob(), emailsettings.CleanupPeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault:   {MaxWorkers: 2},

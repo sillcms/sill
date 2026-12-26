@@ -92,7 +92,7 @@ func TestDeletingAUserRevokesTheirPendingInvites(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := copiedInvite(t, store, leaver.ID, "invited-by-deleted@example.test")
-	if err := store.DeleteUser(ctx, leaver.ID); err != nil {
+	if _, err := store.DeleteUser(ctx, leaver.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	var gone InviteGoneError
@@ -225,7 +225,7 @@ func TestRenewingAnInviteMakesTheRenewerItsInviter(t *testing.T) {
 	admin("Keeper")
 	deactivate := func(id uuid.UUID) error { _, err := store.DeactivateUser(ctx, id); return err }
 	demote := func(id uuid.UUID) error { _, err := store.UpdateUserRole(ctx, id, RoleEditor); return err }
-	remove := func(id uuid.UUID) error { return store.DeleteUser(ctx, id) }
+	remove := func(id uuid.UUID) error { _, err := store.DeleteUser(ctx, id); return err }
 	renewals := map[string]func(renewer, id uuid.UUID) (Invite, error){
 		"link": func(renewer, id uuid.UUID) (Invite, error) {
 			inv, _, err := store.NewInviteLink(ctx, renewer, id, nil)

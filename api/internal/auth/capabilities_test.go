@@ -76,6 +76,7 @@ var wantCapabilities = map[auth.Role][]string{
 		"backups:manage",
 		"exports:manage",
 		"imports:manage",
+		"audit:read",
 	},
 }
 

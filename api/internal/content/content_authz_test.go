@@ -52,7 +52,7 @@ func TestContributorWriteAfterEditorPublishIsRefused(t *testing.T) {
 			if op == "update" {
 				_, err = store.Update(ctx, draft.ID, Input{Type: "post", Slug: draft.Slug, Lang: "en", Title: "changed by C"}, contributor)
 			} else {
-				err = store.Delete(ctx, draft.ID, contributor)
+				_, err = store.Delete(ctx, draft.ID, contributor)
 			}
 			if !errors.Is(err, ErrForbidden) {
 				t.Fatalf("%s after publish error = %v, want ErrForbidden", op, err)

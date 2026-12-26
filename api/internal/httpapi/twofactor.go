@@ -270,6 +270,7 @@ func twoFactorUser(c fiber.Ctx, d Deps) (*auth.User, *auth.Session, error) {
 		if sess.Impersonation != nil && !auth.SafeMethod(c.Method()) {
 			return nil, nil, errViewingAs
 		}
+		noteAudit(c, auditNote{Actor: u})
 		return u, sess, nil
 	}
 	if !errors.Is(err, auth.ErrInvalidToken) {
@@ -280,6 +281,7 @@ func twoFactorUser(c fiber.Ctx, d Deps) (*auth.User, *auth.Session, error) {
 		if !typedBy(c, u, sess) {
 			return nil, nil, errUserChanged
 		}
+		noteAudit(c, auditNote{Actor: u})
 		return u, sess, nil
 	}
 	if err != nil && !errors.Is(err, auth.ErrInvalidToken) {

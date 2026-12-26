@@ -339,18 +339,16 @@ func (s *Store) UpdateFolder(ctx context.Context, id uuid.UUID, p FolderPatch) (
 // DeleteFolder removes a folder that holds no files and no subfolders.
 // Pending signed uploads count as files, so their completion cannot land in a
 // deleted folder.
-func (s *Store) DeleteFolder(ctx context.Context, id uuid.UUID) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM media_folders WHERE id=$1`, id)
+func (s *Store) DeleteFolder(ctx context.Context, id uuid.UUID) (Folder, error) {
+	deleted := Folder{ID: id}
+	err := s.pool.QueryRow(ctx, `DELETE FROM media_folders WHERE id=$1 RETURNING name`, id).Scan(&deleted.Name)
 	if db.IsForeignKeyViolation(err) {
-		return ErrFolderNotEmpty
+		return Folder{}, ErrFolderNotEmpty
 	}
-	if err != nil {
-		return err
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Folder{}, ErrFolderNotFound
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrFolderNotFound
-	}
-	return nil
+	return deleted, err
 }
 
 // Move puts the given live files into folderID, or at the root when folderID

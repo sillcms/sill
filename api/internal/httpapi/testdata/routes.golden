@@ -22,6 +22,7 @@ GET /api/public/v1/menus/:location/:lang 1
 GET /api/public/v1/globals/:lang 1
 GET /api/public/v1/openapi.json 1
 GET /api/public/v1 1
+GET /api/v1/admin 1
 GET /api/v1/admin/password-reset/requirements 1
 GET /api/v1/admin/session/options 1
 GET /api/v1/admin/security/two-factor 1
@@ -41,6 +42,8 @@ GET /api/v1/admin/security/trusted-browsers 2
 GET /api/v1/admin/security/session-policy 2
 GET /api/v1/admin/security/two-factor-policy 2
 GET /api/v1/admin/security/password-policy 1
+GET /api/v1/admin/audit-log/export 2
+GET /api/v1/admin/audit-log 2
 GET /api/v1/admin/impersonations 2
 GET /api/v1/admin/security/oidc-policy 2
 GET /api/v1/admin/session/email-change 2
@@ -167,6 +170,7 @@ HEAD /api/public/v1/menus/:location/:lang 1
 HEAD /api/public/v1/globals/:lang 1
 HEAD /api/public/v1/openapi.json 1
 HEAD /api/public/v1 1
+HEAD /api/v1/admin 1
 HEAD /api/v1/admin 3
 POST / 3
 POST / 1
@@ -176,6 +180,7 @@ POST /mcp 1
 POST /api/public/v1 1
 POST /api/public/v1/preview 1
 POST /api/public/v1 1
+POST /api/v1/admin 1
 POST /api/v1/admin/session 1
 POST /api/v1/admin/session/two-factor 1
 POST /api/v1/admin/password-reset/request 1
@@ -285,6 +290,7 @@ PUT / 1
 PUT /mcp 1
 PUT /api/public/v1 1
 PUT /api/public/v1 1
+PUT /api/v1/admin 1
 PUT /api/v1/admin 3
 PUT /api/v1/admin/session/password 1
 PUT /api/v1/admin/security/session-policy 3
@@ -323,6 +329,7 @@ DELETE / 1
 DELETE /mcp 1
 DELETE /api/public/v1 1
 DELETE /api/public/v1 1
+DELETE /api/v1/admin 1
 DELETE /api/v1/admin/security/two-factor 1
 DELETE /api/v1/admin/security/passkeys/:id 1
 DELETE /api/v1/admin 3
@@ -368,24 +375,28 @@ CONNECT / 1
 CONNECT /mcp 1
 CONNECT /api/public/v1 1
 CONNECT /api/public/v1 1
+CONNECT /api/v1/admin 1
 CONNECT /api/v1/admin 3
 OPTIONS / 3
 OPTIONS / 1
 OPTIONS /mcp 1
 OPTIONS /api/public/v1 1
 OPTIONS /api/public/v1 1
+OPTIONS /api/v1/admin 1
 OPTIONS /api/v1/admin 3
 TRACE / 3
 TRACE / 1
 TRACE /mcp 1
 TRACE /api/public/v1 1
 TRACE /api/public/v1 1
+TRACE /api/v1/admin 1
 TRACE /api/v1/admin 3
 PATCH / 3
 PATCH / 1
 PATCH /mcp 1
 PATCH /api/public/v1 1
 PATCH /api/public/v1 1
+PATCH /api/v1/admin 1
 PATCH /api/v1/admin/security/passkeys/:id 1
 PATCH /api/v1/admin 3
 PATCH /api/v1/admin/session 1
@@ -403,4 +414,5 @@ QUERY / 1
 QUERY /mcp 1
 QUERY /api/public/v1 1
 QUERY /api/public/v1 1
+QUERY /api/v1/admin 1
 QUERY /api/v1/admin 3

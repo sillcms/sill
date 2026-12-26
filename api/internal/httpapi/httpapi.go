@@ -14,6 +14,7 @@ import (
 
 	"gocms/api/internal/adminevents"
 	"gocms/api/internal/analytics"
+	"gocms/api/internal/audit"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/botauth"
@@ -128,6 +129,8 @@ type Deps struct {
 	AnalyticsAPIKeySet bool
 	// Analytics serves the stored visit reports.
 	Analytics *analytics.Store
+	// Audit records successful admin writes; New makes one when Pool is set.
+	Audit *audit.Store
 	// ReadinessLocal lets the readiness check run against a private
 	// or loopback SITE_URL, for local development.
 	ReadinessLocal bool
@@ -148,6 +151,9 @@ func New(d Deps) *fiber.App {
 	}
 	if d.Reauth == nil {
 		d.Reauth = auth.NewRateLimiter(10, 15*time.Minute)
+	}
+	if d.Audit == nil && d.Pool != nil {
+		d.Audit = audit.NewStore(d.Pool)
 	}
 	if d.SectionStyles == nil {
 		d.SectionStyles = &SectionStylesCache{}
@@ -183,6 +189,7 @@ func New(d Deps) *fiber.App {
 	registerOAuthRoutes(app, d)
 	app.All("/mcp", adaptor.HTTPHandler(mcpserver.NewHandler(mcpserver.Deps{
 		Auth:         d.Auth,
+		Audit:        d.Audit,
 		Store:        d.Store,
 		Redirects:    d.Redirects,
 		Media:        d.Media,
@@ -198,6 +205,8 @@ func New(d Deps) *fiber.App {
 	})
 	registerPublicAPIRoutes(app, d)
 
+	// Before every admin route: those of two-step sign-in and passkeys are not in the group.
+	app.Use("/api/v1/admin", auditWrites(d.Audit))
 	registerLoginRoutes(app, d)
 	registerInviteAcceptRoutes(app, d)
 	registerEmailChangeConfirmRoute(app, d)
@@ -213,6 +222,7 @@ func New(d Deps) *fiber.App {
 	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie, OnUser: creditDeployActor}),
 		requireTypist, refuseDuringImpersonation)
 	registerSessionRoutes(adm, d)
+	registerAuditRoutes(adm, d)
 	registerImpersonationRoutes(adm, d)
 	registerOIDCPolicyRoutes(adm, d)
 	registerProfileRoutes(adm, d)

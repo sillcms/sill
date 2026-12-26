@@ -107,9 +107,11 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		if err := verifyCurrentPassword(c, d, u.ID, in.CurrentPassword); err != nil {
 			return err
 		}
-		if err := d.Auth.DeleteUser(c.Context(), u.ID); err != nil {
+		name, err := d.Auth.DeleteUser(c.Context(), u.ID)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: name})
 		setSessionCookie(c, d, "", time.Unix(0, 0))
 		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
 		return c.SendStatus(fiber.StatusNoContent)

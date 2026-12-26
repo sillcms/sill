@@ -190,11 +190,10 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Global, err
 
 // Delete removes a global. Text blocks that insert it keep the reference and
 // render nothing in its place.
-func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := s.write(ctx, "Deleted", func(tx pgx.Tx) (Global, error) {
+func (s *Store) Delete(ctx context.Context, id uuid.UUID) (Global, error) {
+	return s.write(ctx, "Deleted", func(tx pgx.Tx) (Global, error) {
 		return scan(tx.QueryRow(ctx, `DELETE FROM globals WHERE id = $1 RETURNING `+cols, id))
 	})
-	return err
 }
 
 // Usage lists the entries that insert the global with this key in their body

@@ -76,6 +76,7 @@ func registerBackupRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: b.ID.String()})
 		return sendData(c, fiber.StatusAccepted, b)
 	})
 	adm.Get("/backups/status", guard, func(c fiber.Ctx) error {

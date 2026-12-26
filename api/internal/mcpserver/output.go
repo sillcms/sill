@@ -22,6 +22,10 @@ type toolOutput[T any] struct {
 
 type deletedOutput struct {
 	Deleted bool `json:"deleted"`
+	// The audit record names what was deleted without putting either field in
+	// the tool's answer.
+	objectID   string
+	objectName string
 }
 
 // menuItemDef has menus.Item's fields under another type name, so the
