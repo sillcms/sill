@@ -331,8 +331,9 @@ const PurgeChannel = "sitecache_purge"
 const SettingsChanged = "settings"
 
 // ReloadSettingsTx makes every API process reload its settings when tx commits.
-// It is for a setting that changes how the front door answers but no page; a
-// write that changes a page calls the notifier, whose purge reloads them too.
+// It is for a setting that changes how the front door answers but no page, or
+// for a settings answer that cannot wait for the debounced publish. A write
+// that changes a page calls the notifier, whose purge reloads settings too.
 func ReloadSettingsTx(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, PurgeChannel, SettingsChanged); err != nil {
 		return fmt.Errorf("announce changed settings: %w", err)

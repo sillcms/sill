@@ -4560,7 +4560,7 @@ export interface paths {
         };
         /**
          * List the active theme's section styles
-         * @description The styles the site's active theme declares for each page section type, read from the renderer. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.
+         * @description The styles the site's active theme declares for each page section type, read from the renderer. One answer is kept for up to 15 seconds, but a theme save forgets it in every API process when the save commits. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.
          */
         get: operations["getSectionStyles"];
         put?: never;

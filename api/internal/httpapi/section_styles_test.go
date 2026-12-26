@@ -1,14 +1,17 @@
 package httpapi_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/sitecache"
 	"gocms/api/internal/testdb"
 )
 
@@ -38,6 +41,86 @@ func TestSectionStylesComeFromTheRenderer(t *testing.T) {
 	scoped := tokenForUser(t, store, author, []string{string(auth.CapMediaUpload)})
 	if status, raw := request(t, app, http.MethodGet, "/api/v1/admin/section-styles", scoped, ""); status != http.StatusForbidden {
 		t.Errorf("token without entries:read: %d %s, want 403", status, raw)
+	}
+}
+
+func TestSectionStylesAreForgottenOnThemeSave(t *testing.T) {
+	var useAfter atomic.Bool
+	var hits atomic.Int32
+	renderer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		theme := "before"
+		if useAfter.Load() {
+			theme = "after"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"theme":"` + theme + `","styles":{}}`))
+	}))
+	defer renderer.Close()
+	stylesCache := &httpapi.SectionStylesCache{}
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.RenderOrigin = renderer.URL
+		d.SectionStyles = stylesCache
+	})
+	token := tokenForUser(t, auth.NewStore(pool), testdb.User(t, pool, "editor"), nil)
+	readTheme := func() (int, string) {
+		status, raw := request(t, app, http.MethodGet, "/api/v1/admin/section-styles", token, "")
+		if status != http.StatusOK {
+			return status, ""
+		}
+		return status, decodeData[httpapi.SectionStyles](t, raw).Theme
+	}
+
+	status, theme := readTheme()
+	if status != http.StatusOK || theme != "before" {
+		t.Fatalf("first section styles = %d theme %q, want the before theme", status, theme)
+	}
+	status, theme = readTheme()
+	if status != http.StatusOK || theme != "before" || hits.Load() != 1 {
+		t.Fatalf("cached section styles = %d theme %q after %d renderer reads, want the before theme from one read", status, theme, hits.Load())
+	}
+
+	channel := sitecache.NotifyChannel
+	listenerCtx, stopListener := context.WithCancel(t.Context())
+	defer stopListener()
+	listener := &sitecache.NotifyListener{
+		Pool: pool, Store: sitecache.NewMemoryStore(1 << 20), Channel: channel,
+		OnSettingsChange: stylesCache.Forget,
+	}
+	go func() { _ = listener.Run(listenerCtx) }()
+	listenQuery := `LISTEN "` + channel + `"`
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var n int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE query = $1`, listenQuery).Scan(&n); err != nil {
+			t.Fatalf("find section styles listener: %v", err)
+		}
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("section styles listener did not start listening")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if status, raw := request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, `{"theme":{"key":"business","options":{}}}`); status != http.StatusOK {
+		t.Fatalf("save theme: %d %s, want 200", status, raw)
+	}
+	useAfter.Store(true)
+
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		status, theme = readTheme()
+		if status == http.StatusOK && theme == "after" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("section styles after the theme save = %d theme %q, want the after theme", status, theme)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("renderer reads = %d, want one before and one after the save", got)
 	}
 }
 
