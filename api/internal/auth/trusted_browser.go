@@ -101,22 +101,35 @@ func trustBrowser(ctx context.Context, tx pgx.Tx, userID uuid.UUID, meta LoginMe
 		ORDER BY created_at DESC, id DESC OFFSET $2)`, userID, maxTrustedBrowsers)
 }
 
-// endTrust deletes every trusted browser of userID. A change that ends the trust
+// endTrust deletes every trusted browser of userID and ends the proofs of the
+// second step, whether or not a browser is left. A change that ends the trust
 // calls it with the user's row locked, after it deleted the user's sessions.
 func endTrust(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	if err := endSecondStepProofs(ctx, tx, userID); err != nil {
+		return err
+	}
 	return deleteTrustedBrowsers(ctx, tx, `user_id = $1`, userID)
 }
 
+func endSecondStepProofs(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `UPDATE admin_sessions SET second_step_at = NULL
+		WHERE user_id = $1 AND second_step_at IS NOT NULL`, userID)
+	return err
+}
+
 // deleteTrustedBrowsers locks the rows in one order, so that two deletes of
-// several rows at once cannot deadlock. The proofs made under that trust end with
-// it; one made after the trust had expired does not.
+// several rows at once cannot deadlock, and the sessions before the browsers, as
+// signing somebody out does. The proofs made under that trust end with it; one
+// made after the trust had expired does not.
 func deleteTrustedBrowsers(ctx context.Context, tx pgx.Tx, where string, args ...any) error {
-	_, err := tx.Exec(ctx, `WITH gone AS (
-		DELETE FROM trusted_browsers WHERE id IN (
-			SELECT id FROM trusted_browsers WHERE `+where+` ORDER BY id FOR UPDATE)
-		RETURNING user_id, expires_at)
-	UPDATE admin_sessions s SET second_step_at = NULL FROM gone
-		WHERE s.user_id = gone.user_id AND (gone.expires_at > now() OR s.second_step_at < gone.expires_at)`, args...)
+	if _, err := tx.Exec(ctx, `WITH going AS (SELECT user_id, expires_at FROM trusted_browsers WHERE `+where+`)
+		UPDATE admin_sessions s SET second_step_at = NULL WHERE s.second_step_at IS NOT NULL AND EXISTS
+			(SELECT FROM going WHERE going.user_id = s.user_id AND (going.expires_at > now() OR s.second_step_at < going.expires_at))`,
+		args...); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM trusted_browsers WHERE id IN (
+		SELECT id FROM trusted_browsers WHERE `+where+` ORDER BY id FOR UPDATE)`, args...)
 	return err
 }
 
@@ -147,6 +160,9 @@ func (s *Store) RemoveTrustedBrowser(ctx context.Context, userID, id uuid.UUID) 
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
 			return err
 		}
+		if err := endSecondStepProofs(ctx, tx, userID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `DELETE FROM trusted_browsers WHERE id = $1 AND user_id = $2`, id, userID)
 		if err != nil {
 			return err
@@ -154,8 +170,7 @@ func (s *Store) RemoveTrustedBrowser(ctx context.Context, userID, id uuid.UUID) 
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		_, err = tx.Exec(ctx, `UPDATE admin_sessions SET second_step_at = NULL WHERE user_id = $1`, userID)
-		return err
+		return nil
 	})
 }
 

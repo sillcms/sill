@@ -15,11 +15,16 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/importer"
+	"gocms/api/internal/storage"
 )
 
 type protectedAction struct {
@@ -644,6 +649,22 @@ func TestSecondStepProofEndsWithSignOutPasswordChangeAndTrust(t *testing.T) {
 		}
 	})
 
+	t.Run("password change without a trusted browser left", func(t *testing.T) {
+		cookie, secret, _ := trustedAdmin(t, app, pool, store)
+		if resp, body := browserRequest(t, app, http.MethodDelete, trustedBrowsersPath, "", cookie); resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("end trust = %d %s, want 204", resp.StatusCode, body)
+		}
+		proofSecondStep(t, app, pool, cookie, secret)
+		change := preparedAction{path: "/api/v1/admin/session/password", body: `{"current_password":"` + sessionPassword + `","new_password":"a different long password"}`}
+		if resp, body := sendProtected(t, app, cookie, change, http.MethodPut); resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("password change after proof = %d %s, want 204", resp.StatusCode, body)
+		}
+		hash := auth.HashToken(cookie.Value)
+		if n := countRows(t, pool, `SELECT count(*) FROM admin_sessions WHERE token_hash = $1 AND second_step_at IS NOT NULL`, hash[:]); n != 0 {
+			t.Errorf("the proof survived the password change")
+		}
+	})
+
 	t.Run("trust expires", func(t *testing.T) {
 		cookie, secret, actorID := trustedAdmin(t, app, pool, store)
 		proofSecondStep(t, app, pool, cookie, secret)
@@ -811,5 +832,32 @@ func TestTrustedBrowserNeedsSecondStepToDownloadABackup(t *testing.T) {
 	}
 	if resp, body := sendProtected(t, app, cookie, download, http.MethodGet); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("download of an unknown backup after the proof = %d %s, want 404", resp.StatusCode, body)
+	}
+}
+
+// An import creates an account for each author in the file.
+func TestTrustedBrowserNeedsSecondStepToStartAnImport(t *testing.T) {
+	driver, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, pool, store := twoStepApp(t, trustEveryProxy, func(d *httpapi.Deps) {
+		jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(d.Pool), &river.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Imports = importer.NewStore(d.Pool, jobs, driver)
+	})
+	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
+	cookie, secret, _ := trustedAdmin(t, app, pool, store)
+	start := preparedAction{path: scannedAuthorImport(t, app, pool, driver, adminToken), body: `{}`}
+	resp, body := sendProtected(t, app, cookie, start, http.MethodPost)
+	assertSecondStepProblem(t, resp, body)
+	if n := countRows(t, pool, `SELECT count(*) FROM wordpress_import_runs WHERE mode = 'import'`); n != 0 {
+		t.Errorf("import runs = %d, want none before the proof", n)
+	}
+	proofSecondStep(t, app, pool, cookie, secret)
+	if resp, body = sendProtected(t, app, cookie, start, http.MethodPost); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("start after the proof = %d %s, want 202", resp.StatusCode, body)
 	}
 }
