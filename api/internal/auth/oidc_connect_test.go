@@ -279,6 +279,64 @@ func TestDisconnectConnectedAccount(t *testing.T) {
 	}
 }
 
+// A second step replaces the recorded method, so a session that single sign-on
+// started and a code finished has to end too.
+func TestDisconnectEndsTheSessionsSingleSignOnMayHaveStarted(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{})
+	configureTestTwoFactor(t, store)
+	u, enrollment := enrolledUser(t, pool, store, "owner@example.test", RoleEditor)
+	keep := openTestSession(t, pool, u.ID, "verified")
+	state, start := startOIDCConnect(t, store, u.ID, keep)
+	connected, err := finishOIDCConnect(t, p, store, state, start, keep, nil)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	state, start = startOIDC(t, store, "")
+	p.Issue(start.URL, "code-sign-in", nil)
+	pending, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-sign-in", LoginMetadata{})
+	if err != nil || pending.SecondFactor != SecondFactorVerification {
+		t.Fatalf("single sign-on = %+v, %v; want it to wait for a code", pending.LoginResult, err)
+	}
+	other, err := store.CompleteTwoFactorLogin(t.Context(), pending.SessionToken, nextCode(t, enrollmentSecret(t, enrollment)), false, LoginMetadata{})
+	if err != nil {
+		t.Fatalf("code: %v", err)
+	}
+	ends := map[string]bool{"": true, "password": false, "totp": true, "recovery_code": true, "passkey": true, "oidc": true, "trusted_browser": false}
+	sessions := map[string]uuid.UUID{}
+	for method := range ends {
+		sessions[method] = openTestSession(t, pool, u.ID, "verified")
+		if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET method = $2 WHERE id = $1`, sessions[method], method); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET method = 'totp' WHERE id = $1`, keep); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.DisconnectConnectedAccount(t.Context(), u.ID, connected.IdentityID, keep); err != nil {
+		t.Fatalf("disconnect: %v", err)
+	}
+	if _, _, err := store.ResolveSession(t.Context(), other.SessionToken); !errors.Is(err, ErrInvalidToken) {
+		t.Errorf("the session of single sign-on and a code after the disconnect = %v, want ErrInvalidToken", err)
+	}
+	open := func(id uuid.UUID) (found bool) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM admin_sessions WHERE id = $1)`, id).Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	for method, end := range ends {
+		if open(sessions[method]) == end {
+			t.Errorf("session with method %q ended = %v, want %v", method, !end, end)
+		}
+	}
+	if !open(keep) {
+		t.Error("the present session ended")
+	}
+}
+
 // One account came with the user's email, another was connected by hand. Only
 // disconnecting the first gives the email back, whatever the providers are
 // called now.

@@ -15741,6 +15741,9 @@
             "application/json": {
               "schema": {
                 "type": "object",
+                "required": [
+                  "password"
+                ],
                 "properties": {
                   "password": {
                     "type": "string",
@@ -15750,7 +15753,7 @@
                     "type": "string",
                     "minLength": 6,
                     "maxLength": 6,
-                    "description": "Current six-digit authenticator code, either alone in an ordinary session or as the second proof after password in a session a trusted browser signed in"
+                    "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"
                   },
                   "passkey": {
                     "$ref": "#/components/schemas/PasskeyCredential",
@@ -15820,7 +15823,7 @@
       "delete": {
         "operationId": "disconnectConnectedAccount",
         "summary": "Disconnect one of the signed-in user's connected accounts",
-        "description": "An id of another user answers 404 like an unknown one. Disconnecting ends the user's other sessions that single sign-on started, keeps this one, and is refused with 409 when it would remove the last accepted way to sign in.",
+        "description": "An id of another user answers 404 like an unknown one. Disconnecting ends the user's other sessions that single sign-on may have started, including those that used a code or a passkey, keeps this one, and is refused with 409 when it would remove the last accepted way to sign in.",
         "tags": [
           "security"
         ],
@@ -15855,6 +15858,9 @@
             "application/json": {
               "schema": {
                 "type": "object",
+                "required": [
+                  "password"
+                ],
                 "properties": {
                   "password": {
                     "type": "string",
@@ -15864,7 +15870,7 @@
                     "type": "string",
                     "minLength": 6,
                     "maxLength": 6,
-                    "description": "Current six-digit authenticator code, either alone in an ordinary session or as the second proof after password in a session a trusted browser signed in"
+                    "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"
                   },
                   "passkey": {
                     "$ref": "#/components/schemas/PasskeyCredential",

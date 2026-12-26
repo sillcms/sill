@@ -254,6 +254,7 @@ test('a refused disconnect shows the server reason and keeps the account listed'
   await openSecurity('/account/security', [account], { enabled: true, name: 'Google' });
   await press('Disconnect');
   expect(document.body.textContent).toContain('Disconnect Google?');
+  expect(document.body.textContent).not.toContain('authenticator code');
   await act(async () => type('input[type="password"]', 'pw'));
   await press('Continue');
   expect(sent).toEqual([[`/session/identities/${account.id}`, { password: 'pw' }]]);

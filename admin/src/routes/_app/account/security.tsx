@@ -237,8 +237,7 @@ function ConnectedAccountsCard() {
       {connecting && provider.data && (
         <ProofDialog
           title={`Connect ${provider.data.name}?`}
-          description="Enter your password or authenticator code, then finish connecting at the provider. You return to this page."
-          allowCode
+          description="Enter your password, then finish connecting at the provider. You return to this page."
           submit={(proof, signal) => startConnectedAccount(proof, signal)}
           onSuccess={(url) => {
             window.location.assign(url);
@@ -249,8 +248,7 @@ function ConnectedAccountsCard() {
       {removing && (
         <ProofDialog
           title={`Disconnect ${removing.provider}?`}
-          description={`Enter your password or authenticator code to disconnect ${removing.email}. Other sessions signed in with single sign-on end; this browser stays signed in.`}
-          allowCode
+          description={`Enter your password to disconnect ${removing.email}. Your other sessions end if they may have started with single sign-on, which includes every one that used a code or a passkey. This browser stays signed in.`}
           submit={(proof) => disconnectConnectedAccount(removing.id, proof)}
           onSuccess={() => {
             setRemoving(null);

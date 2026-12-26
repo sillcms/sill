@@ -4241,7 +4241,7 @@ export interface paths {
         post?: never;
         /**
          * Disconnect one of the signed-in user's connected accounts
-         * @description An id of another user answers 404 like an unknown one. Disconnecting ends the user's other sessions that single sign-on started, keeps this one, and is refused with 409 when it would remove the last accepted way to sign in.
+         * @description An id of another user answers 404 like an unknown one. Disconnecting ends the user's other sessions that single sign-on may have started, including those that used a code or a passkey, keeps this one, and is refused with 409 when it would remove the last accepted way to sign in.
          */
         delete: operations["disconnectConnectedAccount"];
         options?: never;
@@ -17575,8 +17575,8 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
-                    password?: string;
-                    /** @description Current six-digit authenticator code, either alone in an ordinary session or as the second proof after password in a session a trusted browser signed in */
+                    password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
                     code?: string;
                     /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
                     passkey?: components["schemas"]["PasskeyCredential"];
@@ -17624,8 +17624,8 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
-                    password?: string;
-                    /** @description Current six-digit authenticator code, either alone in an ordinary session or as the second proof after password in a session a trusted browser signed in */
+                    password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
                     code?: string;
                     /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
                     passkey?: components["schemas"]["PasskeyCredential"];

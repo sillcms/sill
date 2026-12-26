@@ -35,7 +35,7 @@ func registerOIDCIdentityRoutes(adm fiber.Router, d Deps) {
 		if d.Auth.OIDCProviderName() == "" {
 			return fiber.ErrNotFound
 		}
-		if err := requireTwoFactorProof(c, d, u.ID, sess); err != nil {
+		if err := requirePasswordProof(c, d, u.ID, sess); err != nil {
 			return err
 		}
 		start, err := d.Auth.StartOIDCConnect(c.Context(), u.ID, sess.ID)
@@ -55,7 +55,7 @@ func registerOIDCIdentityRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := requireTwoFactorProof(c, d, u.ID, sess); err != nil {
+		if err := requirePasswordProof(c, d, u.ID, sess); err != nil {
 			return err
 		}
 		account, err := d.Auth.DisconnectConnectedAccount(c.Context(), u.ID, id, sess.ID)

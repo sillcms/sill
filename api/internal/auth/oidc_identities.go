@@ -141,8 +141,8 @@ func (s *Store) hasSignInWay(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (
 
 // DisconnectConnectedAccount removes one of the user's provider accounts,
 // returns the email to Sill when that provider managed it, and ends the user's
-// other sessions that single sign-on started. It refuses the removal that
-// would leave no way to sign in.
+// other sessions that single sign-on may have started. It refuses the removal
+// that would leave no way to sign in.
 func (s *Store) DisconnectConnectedAccount(ctx context.Context, userID, identityID, keepSessionID uuid.UUID) (ConnectedAccount, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (ConnectedAccount, error) {
 		// The lock waits out a sign-in or another removal in flight, as
@@ -172,7 +172,10 @@ func (s *Store) DisconnectConnectedAccount(ctx context.Context, userID, identity
 		if !way {
 			return ConnectedAccount{}, ErrLastSignInWay
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1 AND id <> $2 AND method = 'oidc'`, userID, keepSessionID); err != nil {
+		// A second step replaces the method, so only a password or a trusted
+		// browser, which follows a password, rules single sign-on out.
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions
+			WHERE user_id = $1 AND id <> $2 AND method NOT IN ('password', 'trusted_browser')`, userID, keepSessionID); err != nil {
 			return ConnectedAccount{}, err
 		}
 		out.Provider = issuer

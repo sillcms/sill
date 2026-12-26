@@ -256,13 +256,14 @@ func TestInviteAcceptWithSSO(t *testing.T) {
 	}
 	var role string
 	var canPublish bool
-	var identities int
-	if err := pool.QueryRow(t.Context(), `SELECT u.role, u.can_publish, (SELECT count(*) FROM user_identities i WHERE i.user_id = u.id AND i.manages_email)
-		FROM users u WHERE u.email = 'ada@example.test'`).Scan(&role, &canPublish, &identities); err != nil {
+	var identities, owners int
+	if err := pool.QueryRow(t.Context(), `SELECT u.role, u.can_publish, (SELECT count(*) FROM user_identities i WHERE i.user_id = u.id),
+		(SELECT count(*) FROM user_identities i WHERE i.user_id = u.id AND i.manages_email)
+		FROM users u WHERE u.email = 'ada@example.test'`).Scan(&role, &canPublish, &identities, &owners); err != nil {
 		t.Fatalf("accepted user: %v", err)
 	}
-	if role != "author" || canPublish || identities != 1 {
-		t.Fatalf("accepted user role=%s can_publish=%v identities=%d, want author, false, 1", role, canPublish, identities)
+	if role != "author" || canPublish || identities != 1 || owners != 1 {
+		t.Fatalf("accepted user role=%s can_publish=%v identities=%d owning the email=%d, want author, false, 1, 1", role, canPublish, identities, owners)
 	}
 	if status, state, _ := lookupSSO(t, app, matching); status != http.StatusGone || state != "used" {
 		t.Fatalf("lookup after accept = %d %q, want 410 used", status, state)

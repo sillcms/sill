@@ -68,7 +68,10 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 			Secure:   secureSessionCookie(c, d),
 			SameSite: fiber.CookieSameSiteLaxMode,
 		})
-		connecting := d.Auth.OIDCStateIsConnect(c.Context(), c.Query("state"))
+		// The limit comes before the state is looked up. Past it, a connect returns
+		// to the sign-in page too.
+		limited := allow(c, rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))) != nil
+		connecting := !limited && d.Auth.OIDCStateIsConnect(c.Context(), c.Query("state"))
 		fail := func(reason string) error {
 			if connecting {
 				return c.Redirect().Status(fiber.StatusSeeOther).To(withOIDCNotice(strings.TrimSuffix(loginURL, "/login")+"/account/security", reason))
@@ -79,7 +82,7 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 		if providerError == "access_denied" {
 			return fail("cancelled")
 		}
-		if err := allow(c, rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))); err != nil {
+		if limited {
 			return fail("rate_limited")
 		}
 		if providerError != "" {

@@ -238,6 +238,39 @@ func TestConnectedIdentityCallbackWritesAuditAndMail(t *testing.T) {
 	}
 }
 
+// A code alone proves a second step, not the password that a change to the ways
+// of signing in needs.
+func TestConnectedIdentityNeedsThePassword(t *testing.T) {
+	app, _, pool := oidcIdentityApp(t)
+	personWithPassword(t, pool, "owner@example.test")
+	cookie := oidcIdentityLogin(t, app)
+	for method, path := range map[string]string{
+		http.MethodPost:   "/api/v1/admin/session/identities",
+		http.MethodDelete: "/api/v1/admin/session/identities/00000000-0000-0000-0000-000000000000",
+	} {
+		resp := cookieRequest(t, app, method, path, cookie, true, `{"code":"123456"}`)
+		if body := string(readResponseBody(t, resp)); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "password is required") {
+			t.Errorf("%s with only a code = %d %s, want 422 password is required", method, resp.StatusCode, body)
+		}
+	}
+}
+
+// Past the limit the callback answers without looking up the state, so it can't
+// know that this one is a connect.
+func TestConnectedIdentityCallbackPastTheLimitReadsNoState(t *testing.T) {
+	app, p, pool := oidcIdentityApp(t)
+	personWithPassword(t, pool, "owner@example.test")
+	cookie := oidcIdentityLogin(t, app)
+	authURL, binding := startConnectedIdentity(t, app, cookie)
+	for range 30 {
+		oidcGet(t, app, "/api/v1/admin/session/oidc/callback?error=server_error")
+	}
+	resp := finishConnectedIdentity(t, app, p, authURL, binding, cookie, "connect-limited")
+	if loc := resp.Header.Get("Location"); loc != "https://admin.example.test/login?sso=rate_limited" {
+		t.Errorf("connect past the limit redirects to %q, want the sign-in page with rate_limited", loc)
+	}
+}
+
 func TestConnectedIdentityCallbackInAnotherBrowserReturnsToTheSecurityPage(t *testing.T) {
 	app, p, pool := oidcIdentityApp(t)
 	personWithPassword(t, pool, "owner@example.test")
