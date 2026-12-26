@@ -133,6 +133,9 @@ func TestCacheClearAPI(t *testing.T) {
 		if got := decodeData[settings.CacheStatus](t, raw).LastClearedBy; status != fiber.StatusOK || !reflect.DeepEqual(got, reader.want) {
 			t.Fatalf("GET /cache with %v = %d by %+v, want %+v", reader.scopes, status, got, reader.want)
 		}
+		if reader.want == nil && !strings.Contains(string(raw), `"last_cleared_by":null`) {
+			t.Fatalf("GET /cache with %v = %s, want last_cleared_by to be null and not missing", reader.scopes, raw)
+		}
 	}
 
 	// Verify the debounced River job and durable "site" tag were written in PostgreSQL.
