@@ -51,7 +51,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.JSON(fiber.Map{"data": users, "total": total})
 	})
-	adm.Post("/users", auth.Require(auth.CapUsersManage), refuseScopedToken, idempotentCreate(d), func(c fiber.Ctx) error {
+	adm.Post("/users", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), idempotentCreate(d), func(c fiber.Ctx) error {
 		type userInput struct {
 			Email string `json:"email"`
 			Name  string `json:"name"`
@@ -71,7 +71,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusCreated, u)
 	})
-	adm.Put("/users/:id/role", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Put("/users/:id/role", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -90,7 +90,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, u)
 	})
-	adm.Patch("/users/:id", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Patch("/users/:id", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
 		type userChange struct {
 			Role       *string `json:"role"`
 			CanPublish *bool   `json:"can_publish"`
@@ -129,7 +129,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		hideSecondStep(c, &u)
 		return sendData(c, fiber.StatusOK, u)
 	})
-	adm.Post("/users/:id/reactivate", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Post("/users/:id/reactivate", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -140,7 +140,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, u)
 	})
-	adm.Post("/users/:id/password-reset", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+	adm.Post("/users/:id/password-reset", auth.Require(auth.CapUsersManage), requireSecondStep(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -178,7 +178,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusAccepted)
 	})
-	adm.Delete("/users/:id/two-factor", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Delete("/users/:id/two-factor", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -300,7 +300,7 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, tokens)
 	})
-	adm.Post("/tokens", auth.Require(auth.CapTokensManageOwn), idempotentCreate(d), func(c fiber.Ctx) error {
+	adm.Post("/tokens", auth.Require(auth.CapTokensManageOwn), requireSecondStep(d), idempotentCreate(d), func(c fiber.Ctx) error {
 		type tokenInput struct {
 			Name      string           `json:"name"`
 			ExpiresAt *time.Time       `json:"expires_at"`
@@ -345,7 +345,7 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, tok)
 	})
-	adm.Post("/tokens/:id/rotate", auth.Require(auth.CapTokensManageOwn), idempotentCreate(d), func(c fiber.Ctx) error {
+	adm.Post("/tokens/:id/rotate", auth.Require(auth.CapTokensManageOwn), requireSecondStep(d), idempotentCreate(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err

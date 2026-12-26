@@ -110,8 +110,11 @@ func endTrust(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 // deleteTrustedBrowsers locks the rows in one order, so that two deletes of
 // several rows at once cannot deadlock.
 func deleteTrustedBrowsers(ctx context.Context, tx pgx.Tx, where string, args ...any) error {
-	_, err := tx.Exec(ctx, `DELETE FROM trusted_browsers WHERE id IN (
-		SELECT id FROM trusted_browsers WHERE `+where+` ORDER BY id FOR UPDATE)`, args...)
+	_, err := tx.Exec(ctx, `WITH gone AS (
+		DELETE FROM trusted_browsers WHERE id IN (
+			SELECT id FROM trusted_browsers WHERE `+where+` ORDER BY id FOR UPDATE)
+		RETURNING user_id)
+	UPDATE admin_sessions SET second_step_at = NULL WHERE user_id IN (SELECT user_id FROM gone)`, args...)
 	return err
 }
 
@@ -138,14 +141,20 @@ func (s *Store) ListTrustedBrowsers(ctx context.Context, userID uuid.UUID, curre
 // RemoveTrustedBrowser ends the trust of one of the user's browsers. Another
 // user's id is ErrNotFound, like one that does not exist.
 func (s *Store) RemoveTrustedBrowser(ctx context.Context, userID, id uuid.UUID) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM trusted_browsers WHERE id = $1 AND user_id = $2`, id, userID)
-	if err != nil {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM trusted_browsers WHERE id = $1 AND user_id = $2`, id, userID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		_, err = tx.Exec(ctx, `UPDATE admin_sessions SET second_step_at = NULL WHERE user_id = $1`, userID)
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	})
 }
 
 // RemoveTrustedBrowsers ends the trust of every browser of the user.

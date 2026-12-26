@@ -53,6 +53,13 @@ export const trustedBrowsersQuery = queryOptions({
   queryFn: async ({ signal }) => (await api<{ data: TrustedBrowser[] }>('/security/trusted-browsers?limit=100', { signal })).data,
 });
 
+export function proveSecondStep(proof: TwoFactorProof) {
+  return api<void>('/session/proof', {
+    method: 'POST',
+    body: JSON.stringify(proof),
+  });
+}
+
 export function removeTrustedBrowser(id: string) {
   return api<void>(`/security/trusted-browsers/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

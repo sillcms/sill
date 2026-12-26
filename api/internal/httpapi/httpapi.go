@@ -207,6 +207,7 @@ func New(d Deps) *fiber.App {
 	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie, OnUser: creditDeployActor}),
 		requireTypist, refuseDuringImpersonation)
 	registerSessionRoutes(adm, d)
+	registerSecondStepProofRoute(adm, d)
 	registerImpersonationRoutes(adm, d)
 	registerOIDCPolicyRoutes(adm, d)
 	registerProfileRoutes(adm, d)

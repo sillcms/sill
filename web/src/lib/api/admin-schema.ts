@@ -1495,6 +1495,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/session/proof": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prove this browser session's second step for ten minutes
+         * @description Needs a browser session cookie. The password is always required; a user with an authenticator app or a passkey also sends a current code or a passkey assertion, with the same per-user attempt limit as other reauthentication. A user with neither second method proves themselves with the password alone. A successful proof belongs only to the calling session and ends with it, with a password change, or when browser trust ends.
+         */
+        post: operations["proveSessionSecondStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/session/password": {
         parameters: {
             query?: never;
@@ -11632,6 +11652,44 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    proveSessionSecondStep: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Current account password */
+                    password: string;
+                    /** @description Current six-digit authenticator code; exactly one of code or passkey */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user; exactly one of code or passkey */
+                    passkey?: components["schemas"]["PasskeyCredential"];
+                };
+            };
+        };
+        responses: {
+            /** @description Proof accepted for this session */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };

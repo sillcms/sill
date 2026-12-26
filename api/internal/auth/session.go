@@ -149,6 +149,10 @@ type SessionPolicy struct {
 	UpdatedAt               time.Time `json:"updated_at"`
 }
 
+// SecondStepProofLifetime is how long one proof on a trusted-browser session
+// covers a lasting-access change.
+const SecondStepProofLifetime = 10 * time.Minute
+
 const (
 	DefaultSessionIdleSeconds     = 7200
 	DefaultSessionAbsoluteSeconds = 86400
@@ -598,6 +602,35 @@ func scanSessionUser(row pgx.Row) (Session, User, time.Time, error) {
 		&u.ID, &u.Email, &u.Name, u.ScanRole(), &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sess.impersonationID, &sess.idlePastPolicy)
 	copy(sess.tokenHash[:], tokenHash)
 	return sess, u, tokenCreatedAt, err
+}
+
+// MarkSecondStepProof stamps the proof on the session it was made through.
+func (s *Store) MarkSecondStepProof(ctx context.Context, sessionID, userID uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE admin_sessions SET second_step_at = clock_timestamp()
+		WHERE id = $1 AND user_id = $2 AND second_factor_state = 'verified'`, sessionID, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrInvalidToken
+	}
+	return nil
+}
+
+// HasSecondStepProof reports whether this session itself proved its second
+// step within SecondStepProofLifetime. A trusted browser that expired after
+// the proof ends it before the cleanup deletes the browser row; deleting the
+// row itself clears the proof, so an expired one cannot make it valid again.
+func (s *Store) HasSecondStepProof(ctx context.Context, sessionID, userID uuid.UUID) (bool, error) {
+	var fresh bool
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(second_step_at > now() - make_interval(secs => $3)
+			AND NOT EXISTS (SELECT 1 FROM trusted_browsers b
+				WHERE b.user_id = s.user_id AND b.expires_at <= now() AND s.second_step_at < b.expires_at), false)
+		FROM admin_sessions s WHERE s.id = $1 AND s.user_id = $2 AND s.method = 'trusted_browser'`, sessionID, userID, SecondStepProofLifetime.Seconds()).Scan(&fresh)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return fresh, err
 }
 
 // ResolveSession returns the user behind a session cookie. A session ends at

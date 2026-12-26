@@ -5451,6 +5451,80 @@
         }
       }
     },
+    "/api/v1/admin/session/proof": {
+      "post": {
+        "operationId": "proveSessionSecondStep",
+        "summary": "Prove this browser session's second step for ten minutes",
+        "description": "Needs a browser session cookie. The password is always required; a user with an authenticator app or a passkey also sends a current code or a passkey assertion, with the same per-user attempt limit as other reauthentication. A user with neither second method proves themselves with the password alone. A successful proof belongs only to the calling session and ends with it, with a password change, or when browser trust ends.",
+        "tags": ["session"],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CMS-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any non-empty value; a cross-site form cannot set it"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["password"],
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "description": "Current account password"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6,
+                    "description": "Current six-digit authenticator code; exactly one of code or passkey"
+                  },
+                  "passkey": {
+                    "$ref": "#/components/schemas/PasskeyCredential",
+                    "description": "A passkey assertion of the signed-in user; exactly one of code or passkey"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Proof accepted for this session"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/session/password": {
       "put": {
         "operationId": "changePassword",
