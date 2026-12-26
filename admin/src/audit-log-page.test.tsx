@@ -235,6 +235,16 @@ test('a repeated name in the rows gets its email from the people directory', asy
   expect(who[2]).toBe('Unique');
 });
 
+test('rows with one name stay apart after one of the two people was renamed', async () => {
+  const { host } = await open('/settings/audit-log', (path) => {
+    if (path === '/audit-log') return auditPage(sameNameRows);
+    if (path === '/users') return peopleAnswer([{ id: personId, name: 'Ada' }, { id: twinId, name: 'Grace' }]);
+    return undefined;
+  }, { ...admin, capabilities: ['audit:read', 'entries:read'] });
+  const who = [...host.querySelectorAll('tbody tr td:nth-child(2)')].map((cell) => cell.textContent?.trim());
+  expect(who.slice(0, 2)).toEqual(['Ada (9a1c3684)', 'Ada (5c83f001)']);
+});
+
 test('the email lookup goes on past the first hundred matches until it has everybody', async () => {
   const others = Array.from({ length: 100 }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: 'Ada', email: `other-${i}@example.test` }));
   const asked: string[] = [];

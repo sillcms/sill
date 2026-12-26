@@ -87,19 +87,15 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
     if (row.impersonator) peopleInRow.push(row.impersonator);
     return peopleInRow;
   });
-  const known = new Map<string, AuditPerson>();
-  for (const person of [...rowPeople, ...pickerPeople]) {
-    const previous = known.get(person.id);
-    const next: AuditPerson = { id: person.id, name: person.name };
-    const email = person.email ?? previous?.email;
-    if (email) next.email = email;
-    known.set(person.id, next);
-  }
-  const repeated = repeatedNames([...known.values()]);
+  // Every name on screen counts, also when a rename makes a row and the picker
+  // give one person two names.
+  const shown = [...rowPeople, ...pickerPeople];
+  const repeated = repeatedNames(shown);
+  const withEmail = new Set(pickerPeople.filter((person) => person.email).map((person) => person.id));
   const withoutEmail = [...repeated].sort()
-    .map((name) => ({ name, ids: [...known.values()].filter((person) => person.name === name && !person.email).map((person) => person.id).sort() }))
+    .map((name) => ({ name, ids: [...new Set(shown.filter((person) => person.name === name && !withEmail.has(person.id)).map((person) => person.id))].sort() }))
     .filter((same) => same.ids.length > 0);
-  // The lookup supplies emails only; adding its matches to `known` would widen
+  // The lookup supplies emails only; adding its matches to `shown` would widen
   // the set that decides whether a name is repeated beyond the picker and rows.
   const emailLookup = useQuery({
     ...auditPeopleEmailsQuery(withoutEmail),
