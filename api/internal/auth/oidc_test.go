@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"strings"
@@ -8,12 +9,38 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth/oidctest"
 	"gocms/api/internal/testdb"
 )
+
+// FinishOIDCSignIn finishes a state of the sign-in flow only; the server uses
+// FinishOIDCCallback, which finishes both.
+func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code string, meta LoginMetadata) (OIDCResult, error) {
+	_, st, id, err := s.finishOIDCState(ctx, state, binding, code)
+	if err != nil {
+		return OIDCResult{}, err
+	}
+	if st.connectUserID != nil {
+		return OIDCResult{}, ErrOIDCState
+	}
+	return s.finishOIDCSignIn(ctx, st, id, meta)
+}
+
+// FinishOIDCConnect finishes a state of the connect flow only.
+func (s *Store) FinishOIDCConnect(ctx context.Context, state, binding, code string, currentSessionID uuid.UUID) (OIDCConnectResult, error) {
+	o, st, id, err := s.finishOIDCState(ctx, state, binding, code)
+	if err != nil {
+		return OIDCConnectResult{}, err
+	}
+	if st.connectUserID == nil || st.connectSessionID == nil {
+		return OIDCConnectResult{}, ErrOIDCState
+	}
+	return s.connectOIDCIdentity(ctx, o, id, st.returnTo, *st.connectUserID, *st.connectSessionID, currentSessionID)
+}
 
 func oidcTestStore(t *testing.T, p *oidctest.Provider, policy OIDCPolicy) (*Store, *pgxpool.Pool) {
 	t.Helper()

@@ -163,6 +163,23 @@ func TestConnectedIdentitiesOverHTTP(t *testing.T) {
 		`{"password":"`+sessionPassword+`"}`); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("delete unknown identity = %d, want 404", resp.StatusCode)
 	}
+	personWithPassword(t, pool, "other@example.test")
+	var othersID string
+	if err := pool.QueryRow(t.Context(), `INSERT INTO user_identities (id, user_id, issuer, subject, email)
+		SELECT gen_random_uuid(), id, $1, 'subject-other', email FROM users WHERE email = 'other@example.test' RETURNING id`, p.URL()).Scan(&othersID); err != nil {
+		t.Fatal(err)
+	}
+	if resp := cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/session/identities/"+othersID, cookie, true,
+		`{"password":"`+sessionPassword+`"}`); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("delete somebody else's identity = %d, want 404", resp.StatusCode)
+	}
+	var othersLeft int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM user_identities WHERE id = $1`, othersID).Scan(&othersLeft); err != nil {
+		t.Fatal(err)
+	}
+	if othersLeft != 1 {
+		t.Fatal("somebody else's identity was removed")
+	}
 	if resp := cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/session/identities/"+accounts.Data[0].ID, cookie, true, `{}`); resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("delete without proof = %d, want 422", resp.StatusCode)
 	}
@@ -239,13 +256,10 @@ func TestConnectedIdentityCallbackInAnotherBrowserReturnsToTheSecurityPage(t *te
 func TestOIDCPolicyCountsUsersOfTheConfiguredProvider(t *testing.T) {
 	app, p, pool := oidcIdentityApp(t)
 	personWithPassword(t, pool, "owner@example.test")
-	var userID string
-	if err := pool.QueryRow(t.Context(), `SELECT id FROM users WHERE email = 'owner@example.test'`).Scan(&userID); err != nil {
-		t.Fatal(err)
-	}
+	personWithPassword(t, pool, "former@example.test")
 	if _, err := pool.Exec(t.Context(), `INSERT INTO user_identities (id, user_id, issuer, subject, email)
-		VALUES (gen_random_uuid(), $1, $2, 'subject-1', 'ada@example.test'),
-		(gen_random_uuid(), $1, 'https://old-provider.example.test', 'subject-2', 'ada@example.test')`, userID, p.URL()); err != nil {
+		SELECT gen_random_uuid(), id, CASE email WHEN 'owner@example.test' THEN $1 ELSE 'https://old-provider.example.test' END, 'subject-1', email
+		FROM users WHERE email IN ('owner@example.test', 'former@example.test')`, p.URL()); err != nil {
 		t.Fatal(err)
 	}
 	status, body := request(t, app, http.MethodGet, "/api/v1/admin/security/oidc-policy", adminToken, "")

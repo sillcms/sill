@@ -528,25 +528,6 @@ func (s *Store) verifyOIDCCode(ctx context.Context, o *oidcSignIn, code, verifie
 	return oidcIdentity{issuer: idToken.Issuer, subject: idToken.Subject, email: normalizeEmail(claims.Email), claims: claims}, nil
 }
 
-// FinishOIDCSignIn completes the provider callback and starts a session under
-// the same rules as a password sign-in: the lockout, two-step verification
-// and session policy all apply.
-//
-// The state row is spent only when binding matches the browser that started
-// the sign-in, so someone who learns a state value cannot use it up. Errors:
-// ErrOIDCDisabled, ErrOIDCState, ErrOIDCToken, *OIDCRefusal and
-// ErrAccountLocked.
-func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code string, meta LoginMetadata) (OIDCResult, error) {
-	o, st, id, err := s.finishOIDCState(ctx, state, binding, code)
-	if err != nil {
-		return OIDCResult{}, err
-	}
-	if st.connectUserID != nil {
-		return OIDCResult{}, ErrOIDCState
-	}
-	return s.finishOIDCSignIn(ctx, o, st, id, meta)
-}
-
 func (s *Store) finishOIDCState(ctx context.Context, state, binding, code string) (*oidcSignIn, oidcSpentState, oidcIdentity, error) {
 	o := s.oidc
 	if o == nil {
@@ -569,7 +550,9 @@ func (s *Store) finishOIDCState(ctx context.Context, state, binding, code string
 	return o, st, id, nil
 }
 
-func (s *Store) finishOIDCSignIn(ctx context.Context, _ *oidcSignIn, st oidcSpentState, id oidcIdentity, meta LoginMetadata) (OIDCResult, error) {
+// finishOIDCSignIn starts a session under the same rules as a password sign-in:
+// the lockout, two-step verification and session policy all apply.
+func (s *Store) finishOIDCSignIn(ctx context.Context, st oidcSpentState, id oidcIdentity, meta LoginMetadata) (OIDCResult, error) {
 	meta.keepOffs = st.keepOffs
 	meta.KeepSignedIn = st.keepOffs != nil
 	meta = cleanLoginMetadata(meta)
@@ -595,13 +578,18 @@ type OIDCCallbackResult struct {
 
 // FinishOIDCCallback finishes whichever flow state started. currentSessionID
 // is the session cookie the browser carries, or uuid.Nil when it carries none.
+//
+// The state row is spent only when binding matches the browser that started
+// the flow, so someone who learns a state value cannot use it up. Errors:
+// ErrOIDCDisabled, ErrOIDCState, ErrOIDCToken, *OIDCRefusal and
+// ErrAccountLocked.
 func (s *Store) FinishOIDCCallback(ctx context.Context, state, binding, code string, currentSessionID uuid.UUID, meta LoginMetadata) (OIDCCallbackResult, error) {
 	o, st, id, err := s.finishOIDCState(ctx, state, binding, code)
 	if err != nil {
 		return OIDCCallbackResult{}, err
 	}
 	if st.connectUserID == nil {
-		res, err := s.finishOIDCSignIn(ctx, o, st, id, meta)
+		res, err := s.finishOIDCSignIn(ctx, st, id, meta)
 		if err != nil {
 			return OIDCCallbackResult{}, err
 		}
@@ -624,21 +612,6 @@ type OIDCConnectResult struct {
 	Email       string
 	ConnectedAt time.Time
 	Changed     bool
-}
-
-// FinishOIDCConnect completes a connect started for currentSessionID. It
-// links the provider account only, never signs anyone in, and returns
-// ErrOIDCState for a sign-in state as FinishOIDCSignIn does for a connect
-// state.
-func (s *Store) FinishOIDCConnect(ctx context.Context, state, binding, code string, currentSessionID uuid.UUID) (OIDCConnectResult, error) {
-	o, st, id, err := s.finishOIDCState(ctx, state, binding, code)
-	if err != nil {
-		return OIDCConnectResult{}, err
-	}
-	if st.connectUserID == nil || st.connectSessionID == nil {
-		return OIDCConnectResult{}, ErrOIDCState
-	}
-	return s.connectOIDCIdentity(ctx, o, id, st.returnTo, *st.connectUserID, *st.connectSessionID, currentSessionID)
 }
 
 func (s *Store) connectOIDCIdentity(ctx context.Context, o *oidcSignIn, id oidcIdentity, returnTo string, userID, sessionID, currentSessionID uuid.UUID) (OIDCConnectResult, error) {

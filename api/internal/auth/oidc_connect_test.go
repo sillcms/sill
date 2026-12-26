@@ -275,6 +275,73 @@ func TestDisconnectConnectedAccount(t *testing.T) {
 	}
 }
 
+// The email goes back to Sill unless the configured provider still manages it
+// through an account that stays connected.
+func TestDisconnectReturnsTheEmailToSill(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		configured string // the provider's name now, or "" for none
+		managedBy  string
+		former     bool // disconnect the account of a former provider instead
+		want       string
+	}{
+		{name: "provider turned off", managedBy: "Test IdP"},
+		{name: "provider renamed", configured: "New name", managedBy: "Test IdP"},
+		{name: "former provider managed it", configured: "Test IdP", managedBy: "Old IdP", former: true},
+		{name: "configured provider still manages it", configured: "Test IdP", managedBy: "Test IdP", former: true, want: "Test IdP"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := oidctest.New(t)
+			store, pool := oidcTestStore(t, p, OIDCPolicy{})
+			u, sessionID := oidcConnectUser(t, pool, store, "owner@example.test")
+			state, start := startOIDCConnect(t, store, u.ID, sessionID)
+			connected, err := finishOIDCConnect(t, p, store, state, start, sessionID, nil)
+			if err != nil {
+				t.Fatalf("connect: %v", err)
+			}
+			remove := connected.IdentityID
+			if tc.former {
+				remove = uuid.New()
+				if _, err := pool.Exec(t.Context(), `INSERT INTO user_identities (id, user_id, issuer, subject, email)
+					VALUES ($1, $2, 'https://old-provider.example.test', 'subject-old', 'ada@example.test')`, remove, u.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := pool.Exec(t.Context(), `UPDATE users SET email_managed_by = $2 WHERE id = $1`, u.ID, tc.managedBy); err != nil {
+				t.Fatal(err)
+			}
+			now := NewStore(pool)
+			if tc.configured != "" {
+				cfg := store.oidc.cfg
+				cfg.Name = tc.configured
+				if err := now.ConfigureOIDC(cfg); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			accounts, err := now.ListConnectedAccounts(t.Context(), u.ID)
+			if err != nil {
+				t.Fatalf("list: %v", err)
+			}
+			for _, a := range accounts {
+				if want := tc.configured != "" && a.ID == connected.IdentityID; a.Current != want {
+					t.Errorf("account of %s current = %v, want %v", a.Provider, a.Current, want)
+				}
+			}
+			if _, err := now.DisconnectConnectedAccount(t.Context(), u.ID, remove, sessionID); err != nil {
+				t.Fatalf("disconnect: %v", err)
+			}
+			var managedBy string
+			if err := pool.QueryRow(t.Context(), `SELECT coalesce(email_managed_by, '') FROM users WHERE id = $1`, u.ID).Scan(&managedBy); err != nil {
+				t.Fatal(err)
+			}
+			if managedBy != tc.want {
+				t.Errorf("email managed by %q, want %q", managedBy, tc.want)
+			}
+		})
+	}
+}
+
 func TestDisconnectConnectedAccountRefusals(t *testing.T) {
 	p := oidctest.New(t)
 	store, pool := oidcTestStore(t, p, OIDCPolicy{})
