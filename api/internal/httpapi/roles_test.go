@@ -221,6 +221,43 @@ func TestUserListsSayWhoMayEditEntries(t *testing.T) {
 			t.Errorf("%s: can_edit_entries = %v for the reader and %v for the author, want false and true", name, may[reader], may[author])
 		}
 	}
+
+	// Filtering happens before the page is cut: eight readers sort before the
+	// writers in both lists, and still leave no short page of authors to pick.
+	for i := range 8 {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO users (id, email, name, role) VALUES ($1, $2, $3, $4)`,
+			uuid.New(), "reader0"+strconv.Itoa(i)+"@example.test", "Reader 0"+strconv.Itoa(i), role.Key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(t.Context(), `INSERT INTO users (id, email, name, role) VALUES ($1, $2, $3, 'author')`,
+			uuid.New(), "writer0"+strconv.Itoa(i)+"@example.test", "Writer 0"+strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, have := range map[string]struct {
+		token string
+		total int64
+	}{"directory": {adminToken, 10}, "people": {tokenForUser(t, store, author, nil), 10}} {
+		status, raw := request(t, app, http.MethodGet, "/api/v1/admin/users?limit=8&can_edit_entries=true", have.token, "")
+		if status != http.StatusOK {
+			t.Fatalf("%s filtered = %d %s", name, status, raw)
+		}
+		var page struct {
+			Data  []auth.Person `json:"data"`
+			Total int64         `json:"total"`
+		}
+		if err := json.Unmarshal(raw, &page); err != nil {
+			t.Fatalf("decode filtered %s: %v", name, err)
+		}
+		if len(page.Data) != 8 || page.Total != have.total {
+			t.Errorf("%s filtered page = %d of %d, want a full page of 8 of %d", name, len(page.Data), page.Total, have.total)
+		}
+		for _, person := range page.Data {
+			if !person.CanEditEntries {
+				t.Errorf("%s filtered page holds %s, who cannot edit entries", name, person.Name)
+			}
+		}
+	}
 }
 
 // A key is free again once its role is deleted, so a delete names the version

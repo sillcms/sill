@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -23,6 +24,13 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		f := auth.UserFilter{Q: c.Query("q"), Role: c.Query("role"), Status: c.Query("status"), SecondStep: c.Query("second_step"), Limit: limit, Offset: offset}
+		if raw := c.Query("can_edit_entries"); raw != "" {
+			canEdit, err := strconv.ParseBool(raw)
+			if err != nil {
+				return auth.ValidationError{Msg: "can_edit_entries must be true or false", Field: "can_edit_entries"}
+			}
+			f.CanEditEntries = &canEdit
+		}
 		u, _ := auth.UserFromContext(c)
 		if !u.Has(auth.CapUsersManage) {
 			people, total, err := d.Auth.SearchPeople(c.Context(), f)

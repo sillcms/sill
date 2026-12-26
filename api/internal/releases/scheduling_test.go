@@ -93,6 +93,42 @@ func TestSchedulingWhilePublishingIsTakenAway(t *testing.T) {
 			},
 			state: `SELECT status FROM releases WHERE id = $1`, ofRelease: true, stopped: "failed", refused: "open",
 		},
+		{
+			name: "adding an entry to a release",
+			prepare: func(fx fixture) error {
+				in := post
+				in.Slug = "filler"
+				filler, err := f.content.Create(ctx, in, f.editor)
+				if err != nil {
+					return err
+				}
+				if _, _, err := f.store.AddEntry(ctx, fx.release, filler.ID, f.editor); err != nil {
+					return err
+				}
+				_, err = f.store.Schedule(ctx, fx.release, later, nil, f.editor)
+				return err
+			},
+			schedule: func(fx fixture) error {
+				_, _, err := f.store.AddEntry(ctx, fx.release, fx.entry, fx.user)
+				return err
+			},
+			state: `SELECT status FROM releases WHERE id = $1`, ofRelease: true, stopped: "scheduled", refused: "scheduled",
+		},
+		{
+			name: "choosing a version in a release",
+			prepare: func(fx fixture) error {
+				if _, _, err := f.store.AddEntry(ctx, fx.release, fx.entry, f.editor); err != nil {
+					return err
+				}
+				_, err := f.store.Schedule(ctx, fx.release, later, nil, f.editor)
+				return err
+			},
+			schedule: func(fx fixture) error {
+				_, err := f.store.Use(ctx, fx.release, fx.entry, "latest", fx.user)
+				return err
+			},
+			state: `SELECT status FROM releases WHERE id = $1`, ofRelease: true, stopped: "scheduled", refused: "scheduled",
+		},
 	}
 	changes := map[string]func(fx fixture) error{
 		"the role": func(fx fixture) error {

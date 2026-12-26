@@ -10,6 +10,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/db"
 	"gocms/api/internal/testdb"
 )
 
@@ -126,5 +127,12 @@ func TestSafeToolErrorNamesSearchTimeout(t *testing.T) {
 	err := safeToolError(t.Context(), "search_entries", fmt.Errorf("search entries: %w", content.ErrSearchTimeout))
 	if got, want := err.Error(), "search timed out"; got != want {
 		t.Fatalf("safeToolError = %q, want %q", got, want)
+	}
+}
+
+func TestSafeToolErrorGivesAPersonFacingConflict(t *testing.T) {
+	msg := "what you may publish changed; reload the page and try again"
+	if got := safeToolError(t.Context(), "publish_entry", db.Conflict(msg)); got == nil || got.Error() != msg {
+		t.Errorf("safeToolError = %v, want %q", got, msg)
 	}
 }

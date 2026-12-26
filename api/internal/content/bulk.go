@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
@@ -115,10 +116,8 @@ func bulkError(ctx context.Context, id uuid.UUID, err error) string {
 		return "not found"
 	case errors.Is(err, ErrApprovalRequired):
 		return ErrApprovalRequired.Error()
-	case errors.Is(err, ErrConflict):
-		return ErrConflict.Error()
-	case errors.Is(err, ErrAddressReserved):
-		return ErrAddressReserved.Error()
+	case errors.Is(err, db.ErrConflict):
+		return err.Error()
 	}
 	slog.ErrorContext(ctx, "bulk entry action failed", "event", "entries.bulk_failed", "entry_id", id, "err", err)
 	return "internal error"

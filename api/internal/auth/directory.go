@@ -51,14 +51,16 @@ type Person struct {
 
 // UserFilter narrows a user listing. Status is "active", "deactivated" or ""
 // for both. SecondStep is "missing" for people without a second step, or "" for
-// everyone.
+// everyone. CanEditEntries, when set, keeps only the users whose role may or may
+// not edit entries.
 type UserFilter struct {
-	Q          string
-	Role       string
-	Status     string
-	SecondStep string
-	Limit      int
-	Offset     int
+	Q              string
+	Role           string
+	Status         string
+	SecondStep     string
+	CanEditEntries *bool
+	Limit          int
+	Offset         int
 }
 
 // UserChange holds the fields of a user to change; nil fields stay as they are.
@@ -101,10 +103,17 @@ var directoryCols = `u.id, u.email, u.name, ` + RoleColumn("u.role") + `, u.crea
 
 const directoryFrom = ` FROM users u LEFT JOIN ` + oneTwoFactorPolicy + ` ON tp.id`
 
+// canEditEntriesSQL is the role rule of CanEditEntries for the user row u. The
+// four built-in roles all hold entries:edit_own; for a custom role only its
+// stored capabilities say so.
+const canEditEntriesSQL = `(u.role IN ('administrator', 'editor', 'author', 'contributor')
+	OR EXISTS (SELECT 1 FROM roles held WHERE held.key = u.role AND 'entries:edit_own' = ANY(held.capabilities)))`
+
 var directoryWhere = `($2 = '' OR u.name ILIKE $2 OR u.email ILIKE $2)
 	AND ($3 = '' OR u.role = $3)
 	AND ($4 = '' OR ($4 = 'active') = (u.deactivated_at IS NULL))
-	AND ($5 = '' OR NOT ` + hasSecondStep("$1") + `)`
+	AND ($5 = '' OR NOT ` + hasSecondStep("$1") + `)
+	AND ($6::boolean IS NULL OR ` + canEditEntriesSQL + ` = $6)`
 
 // directoryUser reads one user inside tx.
 func (s *Store) directoryUser(ctx context.Context, tx pgx.Tx, id uuid.UUID) (DirectoryUser, error) {
@@ -134,11 +143,11 @@ func (s *Store) ListDirectory(ctx context.Context, f UserFilter) ([]DirectoryUse
 	}
 	var total int64
 	if err := s.pool.QueryRow(ctx, `SELECT count(*)`+directoryFrom+` WHERE `+directoryWhere,
-		s.passkeyRP(), pattern, f.Role, f.Status, f.SecondStep).Scan(&total); err != nil {
+		s.passkeyRP(), pattern, f.Role, f.Status, f.SecondStep, f.CanEditEntries).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+directoryCols+directoryFrom+` WHERE `+directoryWhere+`
-		ORDER BY u.email LIMIT $6 OFFSET $7`, s.passkeyRP(), pattern, f.Role, f.Status, f.SecondStep, f.Limit, f.Offset)
+		ORDER BY u.email LIMIT $7 OFFSET $8`, s.passkeyRP(), pattern, f.Role, f.Status, f.SecondStep, f.CanEditEntries, f.Limit, f.Offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -158,13 +167,14 @@ func (s *Store) SearchPeople(ctx context.Context, f UserFilter) ([]Person, int64
 	if err != nil {
 		return nil, 0, err
 	}
-	const where = `u.deactivated_at IS NULL AND ($1 = '' OR u.name ILIKE $1) AND ($2 = '' OR u.role = $2)`
+	const where = `u.deactivated_at IS NULL AND ($1 = '' OR u.name ILIKE $1) AND ($2 = '' OR u.role = $2)
+		AND ($3::boolean IS NULL OR ` + canEditEntriesSQL + ` = $3)`
 	var total int64
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users u WHERE `+where, pattern, f.Role).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users u WHERE `+where, pattern, f.Role, f.CanEditEntries).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT u.id, u.name, `+RoleColumn("u.role")+`, r.label FROM users u JOIN roles r ON r.key = u.role WHERE `+where+`
-		ORDER BY u.name, u.id LIMIT $3 OFFSET $4`, pattern, f.Role, f.Limit, f.Offset)
+		ORDER BY u.name, u.id LIMIT $4 OFFSET $5`, pattern, f.Role, f.CanEditEntries, f.Limit, f.Offset)
 	if err != nil {
 		return nil, 0, err
 	}

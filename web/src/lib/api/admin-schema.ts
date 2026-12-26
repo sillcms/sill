@@ -3233,7 +3233,7 @@ export interface paths {
         };
         /**
          * List users
-         * @description Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status and second_step are ignored.
+         * @description Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status and second_step are ignored. can_edit_entries filters both answers before limit and offset.
          */
         get: operations["listUsers"];
         put?: never;
@@ -15212,6 +15212,8 @@ export interface operations {
                 status?: "active" | "deactivated";
                 /** @description Directory only: just the users without an authenticator app or passkey. A scoped or OAuth token with users:manage gets 403 */
                 second_step?: "missing";
+                /** @description Only users whose role may edit entries (true) or only those whose role may not (false), applied before the page cut */
+                can_edit_entries?: boolean;
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
