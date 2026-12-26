@@ -22,7 +22,7 @@ export const auditKeys = {
   lists: () => [...auditKeys.all, 'list'] as const,
   list: (filters: AuditLogFilters) => [...auditKeys.lists(), filters] as const,
   people: (q: string) => [...auditKeys.all, 'people', { q }] as const,
-  peopleEmails: (names: readonly string[]) => [...auditKeys.all, 'people-emails', { names }] as const,
+  peopleEmails: (wanted: readonly SameName[]) => [...auditKeys.all, 'people-emails', { wanted }] as const,
 };
 
 // The list shows times in the browser's time zone, so its days start at that
@@ -59,8 +59,9 @@ export function exportAuditLog(filters: AuditLogFilters) {
 export type AuditPerson = Pick<components['schemas']['Person'], 'id' | 'name'> & { email?: string | undefined };
 type AuditDirectoryRow = Pick<components['schemas']['Person'], 'id' | 'name'> | Pick<components['schemas']['DirectoryUser'], 'id' | 'name' | 'email'>;
 
-async function fetchAuditPeople(q: string, limit: number, signal: AbortSignal): Promise<AuditPerson[]> {
+async function fetchAuditPeople(q: string, limit: number, signal: AbortSignal, offset = 0): Promise<AuditPerson[]> {
   const params = new URLSearchParams({ limit: String(limit) });
+  if (offset) params.set('offset', String(offset));
   if (q) params.set('q', q);
   const people = (await api<{ data: AuditDirectoryRow[] }>(`/users?${params}`, { signal })).data;
   return people.map((person): AuditPerson => {
@@ -78,11 +79,24 @@ export const auditPeopleQuery = (q: string) =>
     queryFn: ({ signal }) => fetchAuditPeople(q, 8, signal),
   });
 
-export const auditPeopleEmailsQuery = (names: readonly string[]) =>
+/** People who share a name and whose emails are missing. */
+export interface SameName { name: string; ids: string[] }
+
+const DIRECTORY_PAGE = 100;
+
+async function findPeople({ name, ids }: SameName, signal: AbortSignal): Promise<AuditPerson[]> {
+  const missing = new Set(ids);
+  const found: AuditPerson[] = [];
+  for (let offset = 0; missing.size > 0; offset += DIRECTORY_PAGE) {
+    const page = await fetchAuditPeople(name, DIRECTORY_PAGE, signal, offset);
+    for (const person of page) if (missing.delete(person.id)) found.push(person);
+    if (page.length < DIRECTORY_PAGE) break;
+  }
+  return found;
+}
+
+export const auditPeopleEmailsQuery = (wanted: readonly SameName[]) =>
   queryOptions({
-    queryKey: auditKeys.peopleEmails(names),
-    queryFn: async ({ signal }) => {
-      const groups = await Promise.all(names.map((name) => fetchAuditPeople(name, 100, signal)));
-      return groups.flat();
-    },
+    queryKey: auditKeys.peopleEmails(wanted),
+    queryFn: async ({ signal }) => (await Promise.all(wanted.map((same) => findPeople(same, signal)))).flat(),
   });

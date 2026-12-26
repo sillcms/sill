@@ -96,13 +96,14 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
     known.set(person.id, next);
   }
   const repeated = repeatedNames([...known.values()]);
-  const repeatedList = [...repeated].sort();
-  const namesNeedingEmails = repeatedList.filter((name) => [...known.values()].some((person) => person.name === name && !person.email));
+  const withoutEmail = [...repeated].sort()
+    .map((name) => ({ name, ids: [...known.values()].filter((person) => person.name === name && !person.email).map((person) => person.id).sort() }))
+    .filter((same) => same.ids.length > 0);
   // The lookup supplies emails only; adding its matches to `known` would widen
   // the set that decides whether a name is repeated beyond the picker and rows.
   const emailLookup = useQuery({
-    ...auditPeopleEmailsQuery(namesNeedingEmails),
-    enabled: mayManageUsers && people.isSuccess && namesNeedingEmails.length > 0,
+    ...auditPeopleEmailsQuery(withoutEmail),
+    enabled: mayManageUsers && people.isSuccess && withoutEmail.length > 0,
   });
   const emailById = new Map<string, string>();
   if (mayManageUsers) {

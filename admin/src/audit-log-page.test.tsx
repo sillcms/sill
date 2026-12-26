@@ -234,12 +234,35 @@ test('a repeated name in the rows gets its email from the people directory', asy
   expect(who[2]).toBe('Unique');
 });
 
+test('the email lookup goes on past the first hundred matches until it has everybody', async () => {
+  const others = Array.from({ length: 100 }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: 'Ada', email: `other-${i}@example.test` }));
+  const asked: string[] = [];
+  const { host } = await open('/settings/audit-log', (path, _method, url) => {
+    if (path === '/audit-log') return auditPage(sameNameRows);
+    if (path === '/users' && url.searchParams.get('q') === 'Ada') {
+      const offset = url.searchParams.get('offset') ?? '0';
+      asked.push(offset);
+      return peopleAnswer(offset === '0' ? others : [
+        { id: personId, name: 'Ada', email: 'ada-one@example.test' },
+        { id: twinId, name: 'Ada', email: 'ada-two@example.test' },
+      ]);
+    }
+    if (path === '/users') return peopleAnswer([]);
+    return undefined;
+  });
+  await settle();
+  const who = [...host.querySelectorAll('tbody tr td:nth-child(2)')].map((cell) => cell.textContent?.trim());
+  expect(who.slice(0, 2)).toEqual(['Ada (ada-one@example.test)', 'Ada (ada-two@example.test)']);
+  expect(asked).toEqual(['0', '100']);
+});
+
 test('a reader without users:manage tells same-named people apart by a short id and sees no email', async () => {
   const scoped = { ...admin, capabilities: ['audit:read', 'entries:read'] };
   const people = [
-    { id: personId, name: 'Ada' },
-    { id: twinId, name: 'Ada' },
-    { id: uniquePersonId, name: 'Unique' },
+    // The API leaves the emails out for this reader. The page must not show one either.
+    { id: personId, name: 'Ada', email: 'ada-one@example.test' },
+    { id: twinId, name: 'Ada', email: 'ada-two@example.test' },
+    { id: uniquePersonId, name: 'Unique', email: 'unique@example.test' },
   ];
   const { host } = await open('/settings/audit-log', (path) => {
     if (path === '/audit-log') return auditPage(sameNameRows);
