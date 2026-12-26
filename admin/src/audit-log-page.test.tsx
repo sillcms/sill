@@ -42,7 +42,8 @@ afterEach(async () => {
 const admin = profileFor('administrator');
 const entryId = '6f5f8073-90f4-4c38-a5d6-c5f24dbd3d49';
 const personId = '5ab9848d-ff10-4f5f-a40f-cd0c9a1c3684';
-const twinId = '7c19f2a4-4c8b-4f7e-9c11-7ef35c83f001';
+// Ids made in the same minute start alike.
+const twinId = '5ab9848d-4c8b-7f7e-9c11-7ef35c83f001';
 const uniquePersonId = '9f8e7d6c-5b4a-4c3d-8e2f-1a2b3c4d5e6f';
 const row: AuditLogRow = {
   id: '04e54a2f-5e42-4039-b244-4dc574b895c6',
@@ -270,14 +271,14 @@ test('a reader without users:manage tells same-named people apart by a short id 
     return undefined;
   }, scoped);
   const who = [...host.querySelectorAll('tbody tr td:nth-child(2)')].map((cell) => cell.textContent?.trim());
-  expect(who[0]).toBe('Ada (5ab9848d)');
-  expect(who[1]).toBe('Ada (7c19f2a4)');
+  expect(who[0]).toBe('Ada (9a1c3684)');
+  expect(who[1]).toBe('Ada (5c83f001)');
   expect(who[2]).toBe('Unique');
   expect(who[3]).toBe('Unique');
 
   const options = await pickerOptions();
-  expect(options).toContain('Ada (5ab9848d)');
-  expect(options).toContain('Ada (7c19f2a4)');
+  expect(options).toContain('Ada (9a1c3684)');
+  expect(options).toContain('Ada (5c83f001)');
   expect(options).toContain('Unique');
   expect(document.body.textContent).not.toContain('ada-one@example.test');
   expect(document.body.textContent).not.toContain('ada-two@example.test');

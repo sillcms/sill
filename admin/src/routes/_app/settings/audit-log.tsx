@@ -114,7 +114,9 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
   const labelPerson = (person: { id: string; name: string }) => {
     if (!repeated.has(person.name)) return person.name;
     const email = mayManageUsers ? emailById.get(person.id) : undefined;
-    return `${person.name} (${email ?? person.id.slice(0, 8)})`;
+    // The first characters of an id are its creation time, which people from one
+    // import share. The last ones are random.
+    return `${person.name} (${email ?? person.id.slice(-8)})`;
   };
   const personInRows = rowPeople.find((person) => person.id === search.user);
   const chosen = pickerPeople.find((person) => person.id === search.user);
