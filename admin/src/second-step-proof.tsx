@@ -9,7 +9,7 @@ export function ConfirmSecondStepDialog({ onSuccess, onClose }: { onSuccess?: ()
     <ProofDialog
       title="Confirm it's you"
       description="Enter your password to continue."
-      submit={(proof) => proveSecondStep(proof)}
+      submit={proveSecondStep}
       onSuccess={() => {
         finishSecondStepProof(true);
         showToast("Confirmed. You can continue for 10 minutes.");

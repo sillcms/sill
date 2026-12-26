@@ -108,13 +108,15 @@ func endTrust(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 }
 
 // deleteTrustedBrowsers locks the rows in one order, so that two deletes of
-// several rows at once cannot deadlock.
+// several rows at once cannot deadlock. The proofs made under that trust end with
+// it; one made after the trust had expired does not.
 func deleteTrustedBrowsers(ctx context.Context, tx pgx.Tx, where string, args ...any) error {
 	_, err := tx.Exec(ctx, `WITH gone AS (
 		DELETE FROM trusted_browsers WHERE id IN (
 			SELECT id FROM trusted_browsers WHERE `+where+` ORDER BY id FOR UPDATE)
-		RETURNING user_id)
-	UPDATE admin_sessions SET second_step_at = NULL WHERE user_id IN (SELECT user_id FROM gone)`, args...)
+		RETURNING user_id, expires_at)
+	UPDATE admin_sessions s SET second_step_at = NULL FROM gone
+		WHERE s.user_id = gone.user_id AND (gone.expires_at > now() OR s.second_step_at < gone.expires_at)`, args...)
 	return err
 }
 

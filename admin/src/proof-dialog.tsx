@@ -18,7 +18,7 @@ import { Dialog } from './ui/Overlay';
 const ProofSchema = z
   .object({
     method: z.enum(['password', 'code']),
-    secret: z.string().trim(),
+    secret: z.string(),
   })
   .superRefine(({ method, secret }, ctx) => {
     if (!secret) {
@@ -27,7 +27,7 @@ const ProofSchema = z
         path: ['secret'],
         message: method === 'password' ? 'Enter your password.' : 'Enter the 6-digit code from your authenticator app.',
       });
-    } else if (method === 'code' && secret.length !== 6) {
+    } else if (method === 'code' && secret.trim().length !== 6) {
       ctx.addIssue({ code: 'custom', path: ['secret'], message: 'Enter the 6-digit code from your authenticator app.' });
     }
   });
@@ -139,10 +139,10 @@ export function ProofDialog<T>({
         noValidate
         onSubmit={handleSubmit((values) => {
           const proof: TwoFactorProof = needsSecond
-            ? { password: trustedPassword, code: values.secret }
+            ? { password: trustedPassword, code: values.secret.trim() }
             : values.method === 'password'
               ? { password: values.secret }
-              : { code: values.secret };
+              : { code: values.secret.trim() };
           proofMutation.mutate(proof, { onSuccess: finish });
         })}
       >

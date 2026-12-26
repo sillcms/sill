@@ -59,9 +59,10 @@ export function checkSecondStep() {
   return api<void>('/session/proof');
 }
 
-export function proveSecondStep(proof: TwoFactorProof) {
+export function proveSecondStep(proof: TwoFactorProof, signal: AbortSignal) {
   return api<void>('/session/proof', {
     method: 'POST',
+    signal,
     body: JSON.stringify(proof),
   });
 }

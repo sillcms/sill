@@ -20,9 +20,32 @@ afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve, 60));
 });
 
+async function openGate() {
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  unmount = () => act(async () => root.unmount());
+  await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><SecondStepProofGate /></QueryClientProvider>));
+  await settle();
+}
+
+async function type(value: string) {
+  const field = document.querySelector<HTMLInputElement>('input[type="password"]');
+  if (!field) throw new Error('no password field');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function press(name: string) {
+  const button = [...document.querySelectorAll('button')].find((candidate) => candidate.textContent === name);
+  if (!button) throw new Error(`no ${name} button`);
+  await act(async () => button.click());
+  await settle();
+}
+
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
 
-function fakeFetch(answer: (path: string, init?: RequestInit) => Response) {
+function fakeFetch(answer: (path: string, init?: RequestInit) => Response | Promise<Response>) {
   const sent: { path: string; body: string; idempotency: string | null }[] = [];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -122,4 +145,50 @@ test('cancel leaves the refused write unsent and says nothing changed', async ()
 
   expect(failure).toMatchObject({ status: 403, message: 'Nothing changed.' });
   expect(sent).toHaveLength(1);
+});
+
+const refused = () => Response.json({ detail: 'second step proof is required', code: 'second_step_required' }, { status: 403 });
+
+test('a request that waits ends when the dialog goes away with its page', async () => {
+  fakeFetch(refused);
+  await openGate();
+  let first: unknown;
+  void api('/tokens', { method: 'POST' }).catch((err) => { first = err; });
+  await settle();
+  await unmount?.();
+  await settle();
+  expect(first).toMatchObject({ status: 403, message: 'Nothing changed.' });
+
+  // Signed in again: the next request opens a dialog of its own.
+  await openGate();
+  void api('/tokens', { method: 'POST' }).catch(() => undefined);
+  await settle();
+  expect(document.body.textContent).toContain("Confirm it's you");
+});
+
+test('the password is sent as it was typed', async () => {
+  const sent = fakeFetch((path) => (path === '/session/proof' ? new Response(null, { status: 204 }) : refused()));
+  await openGate();
+  void api('/tokens', { method: 'POST' }).catch(() => undefined);
+  await settle();
+  await type(' long passphrase ');
+  await press('Continue');
+  expect(sent.filter((entry) => entry.path === '/session/proof').map((entry) => entry.body)).toEqual(['{"password":" long passphrase "}']);
+});
+
+test('cancel also stops a proof that is on its way', async () => {
+  let signal: AbortSignal | null | undefined;
+  fakeFetch((path, init) => {
+    if (path !== '/session/proof') return refused();
+    signal = init?.signal;
+    return new Promise<Response>(() => undefined);
+  });
+  await openGate();
+  void api('/tokens', { method: 'POST' }).catch(() => undefined);
+  await settle();
+  await type('pw');
+  await press('Continue');
+  expect(signal?.aborted).toBe(false);
+  await press('Cancel');
+  expect(signal?.aborted).toBe(true);
 });

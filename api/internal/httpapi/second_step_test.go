@@ -662,6 +662,14 @@ func TestSecondStepProofEndsWithSignOutPasswordChangeAndTrust(t *testing.T) {
 		if resp.StatusCode != http.StatusCreated {
 			t.Fatalf("create after a new proof = %d %s, want 201", resp.StatusCode, body)
 		}
+		if err := auth.NewCleanupWorker(pool, time.Hour, "").Work(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		cleaned := preparedAction{path: "/api/v1/admin/tokens", body: `{"name":"after-cleanup-` + uuid.NewString() + `"}`}
+		resp, body = sendProtected(t, app, cookie, cleaned, http.MethodPost)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create after the cleanup deleted the expired trust = %d %s, want 201", resp.StatusCode, body)
+		}
 	})
 
 	t.Run("trust ends", func(t *testing.T) {

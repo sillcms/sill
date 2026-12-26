@@ -7,7 +7,11 @@ let proofFinishedAt = 0;
 export function listenForSecondStepProof(next: SecondStepProofListener): () => void {
   listener = next;
   return () => {
-    if (listener === next) listener = null;
+    if (listener !== next) return;
+    listener = null;
+    // Nobody can answer them any more, and a waiter that stays would keep the
+    // next page from opening its dialog.
+    finishSecondStepProof(false);
   };
 }
 
