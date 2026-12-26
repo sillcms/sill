@@ -16,7 +16,10 @@ export function isCalendarDate(value: string): boolean {
 // day, because one that has no midnight starts at 01:00 and would pass that on.
 export function localMidnight(day: string, add = 0): string {
   const [year = 0, month = 1, date = 1] = day.split('-').map(Number);
-  return new Date(year, month - 1, date + add).toISOString();
+  const value = new Date(0);
+  value.setHours(0, 0, 0, 0);
+  value.setFullYear(year, month - 1, date + add);
+  return value.toISOString();
 }
 // Scheduled times show in the site's zone when it has one, as the entry
 // editor schedules them, then the profile's, then the browser's.
