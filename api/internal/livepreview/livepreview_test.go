@@ -320,12 +320,17 @@ func TestEachThemeDraftHasItsOwnToken(t *testing.T) {
 	}
 }
 
-func TestManyThemeDraftsKeepTheEntryDraft(t *testing.T) {
+func TestThemesAndEntriesHaveTheirOwnDraftCaps(t *testing.T) {
 	s, clock := newTestStore()
 	sess, user := uuid.New(), uuid.New()
-	entryToken, _, err := s.Put(sess, user, uuid.New(), in("a post"), 10, 1)
-	if err != nil {
-		t.Fatal(err)
+	var entries []string
+	for range MaxSessionDrafts {
+		clock.t = clock.t.Add(time.Second)
+		token, _, err := s.Put(sess, user, uuid.New(), in("a post"), 10, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, token)
 	}
 	var tokens []string
 	for i := range MaxSessionDrafts + 5 {
@@ -336,8 +341,10 @@ func TestManyThemeDraftsKeepTheEntryDraft(t *testing.T) {
 		}
 		tokens = append(tokens, token)
 	}
-	if _, err := s.Open(entryToken); err != nil {
-		t.Errorf("entry draft = %v, want it kept", err)
+	for i, token := range entries {
+		if _, err := s.Open(token); err != nil {
+			t.Errorf("entry draft %d = %v, want it kept", i, err)
+		}
 	}
 	if _, err := s.Open(tokens[0]); !errors.Is(err, ErrNotFound) {
 		t.Errorf("oldest theme = %v, want ErrNotFound", err)
@@ -345,7 +352,7 @@ func TestManyThemeDraftsKeepTheEntryDraft(t *testing.T) {
 	if _, err := s.Open(tokens[len(tokens)-1]); err != nil {
 		t.Errorf("newest theme = %v, want it kept", err)
 	}
-	if len(s.drafts) != MaxSessionDrafts || len(s.tokens) != MaxSessionDrafts || s.bytes != MaxSessionDrafts*10 {
-		t.Errorf("%d drafts, %d tokens, %d bytes; want %d of 10 bytes", len(s.drafts), len(s.tokens), s.bytes, MaxSessionDrafts)
+	if want := 2 * MaxSessionDrafts; len(s.drafts) != want || len(s.tokens) != want || s.bytes != want*10 {
+		t.Errorf("%d drafts, %d tokens, %d bytes; want %d of 10 bytes", len(s.drafts), len(s.tokens), s.bytes, want)
 	}
 }

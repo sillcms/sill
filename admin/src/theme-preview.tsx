@@ -38,8 +38,10 @@ export function ThemePreview({
   const wanted = input && !isStatic ? JSON.stringify(input) : null;
   // An answer about a theme or options that are no longer on screen says nothing
   // about the ones that are.
-  const report = useEffectEvent((sent: ThemePreviewInput, refusals: Record<string, string>, url?: string) => {
-    if (JSON.stringify(sent) !== wanted) return;
+  const report = useEffectEvent((sent: ThemePreviewInput, refusals: Record<string, string>, error: unknown, url?: string) => {
+    const current = JSON.stringify(sent) === wanted;
+    setState({ pending: false, error: current ? error : null });
+    if (!current) return;
     onRefusals(refusals);
     if (url) setDrawn((last) => ({ url, n: (last?.n ?? 0) + 1, theme: theme?.name }));
   });
@@ -48,14 +50,10 @@ export function ThemePreview({
     const sender = createSender<ThemePreviewInput, LivePreview>({
       send: (next) => sendThemePreview(next),
       onStart: () => setState({ pending: true, error: null }),
-      onSuccess: ({ url }, sent) => {
-        setState({ pending: false, error: null });
-        report(sent, {}, url);
-      },
+      onSuccess: ({ url }, sent) => report(sent, {}, null, url),
       onError: (error, sent) => {
         const refusals = optionErrors(error, sent.key);
-        setState({ pending: false, error: Object.keys(refusals).length > 0 ? null : error });
-        report(sent, refusals);
+        report(sent, refusals, Object.keys(refusals).length > 0 ? null : error);
       },
     });
     senderRef.current = sender;

@@ -285,6 +285,35 @@ test('a late answer about one theme says nothing about the theme chosen since', 
   }
 });
 
+test('a late failure of a preview says nothing once another theme is chosen', async () => {
+  const failed = 'The preview could not be drawn';
+  let fail = () => {};
+  const { host, unmount } = await mount(settings({ key: 'business', options: {} }), (call) =>
+    call.path === '/themes/preview' && call.body.options?.accent === '#0a5c36'
+      ? new Promise((resolve) => {
+          fail = () => resolve(Response.json({ detail: 'the preview is busy; try again shortly' }, { status: 503 }));
+        })
+      : undefined,
+  );
+  try {
+    await type(colorField(host), '#0a5c36');
+    await wait(previewDelay);
+    await choose(host, 'Starter');
+    // Nothing is sent for a colour that is not one, so no newer answer follows.
+    await type(colorField(host), 'red');
+    await act(async () => fail());
+    await wait(previewDelay);
+    expect(host.textContent).not.toContain(failed);
+    await choose(host, 'Business');
+    await wait(previewDelay);
+    await act(async () => fail());
+    await wait(10);
+    expect(host.textContent).toContain(failed);
+  } finally {
+    await unmount();
+  }
+});
+
 test('a late refusal of a save says nothing about the colour typed since', async () => {
   const message = 'This colour is hard to read.';
   let refuse = () => {};

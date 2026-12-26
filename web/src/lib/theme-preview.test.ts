@@ -102,8 +102,10 @@ test("previewLinks reads an attribute however it is quoted", () => {
     ['<a href="/search?q=one&#x26;lang=en">', `<a href="${base}search/?q=one&amp;lang=en">`],
     ['<a href="/search?q=one&#038;lang=en&AMP=1">', `<a href="${base}search/?q=one&amp;lang=en&amp;AMP=1">`],
     ['<a href="&#47;about&#X2F;">', `<a href="${base}about/">`],
-    ['<a href="/search?q=caf&eacute;">', '<a href="/search?q=caf&eacute;">'],
-    ['<a href="/about/&#x110000;">', '<a href="/about/&#x110000;">'],
+    ['<a href="/search?q=caf&eacute;">', `<a href="${base}search/?q=caf%C3%A9">`],
+    ['<a href="&sol;about&sol;">', `<a href="${base}about/">`],
+    ['<a href="https&colon;//example.org/about/">', `<a href="${base}about/">`],
+    ['<a href="/search?a=1&copy=2&lt=3">', `<a href="${base}search/?a=1&amp;copy=2&amp;lt=3">`],
     [`<a href=/about/"/onload=alert(1)/">`, `<a href=/about/"/onload=alert(1)/">`],
     ['<a data-href="/about/" name="href">', '<a data-href="/about/" name="href">'],
   ] as const) {

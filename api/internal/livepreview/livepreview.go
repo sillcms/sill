@@ -30,9 +30,9 @@ const TokenPrefix = "lp_"
 const TTL = 30 * time.Minute
 
 // Limits on what the store holds in memory. A draft over MaxDraftBytes is
-// refused. A session holds at most MaxSessionDrafts drafts, a user's sessions
+// refused. A session holds at most MaxSessionDrafts entries and as many themes, a user's sessions
 // together at most MaxUserBytes, and the store at most MaxTotalBytes. A
-// session over its draft cap loses its own oldest drafts, themes first; a user over the byte
+// session over its draft cap loses its own oldest of that kind; a user over the byte
 // limits loses that user's oldest drafts, from any of their sessions. Another
 // user's drafts are never evicted, so one user cannot fill the store alone.
 const (
@@ -140,13 +140,13 @@ func (s *Store) put(next Draft) (string, time.Time, error) {
 		s.bytes += size - held.size
 		held.Input, held.Theme, held.size, held.Revision = next.Input, next.Theme, size, revision
 		held.ExpiresAt, held.updated = now.Add(TTL), now
-		if !s.makeRoom(sessionID, userID, token, false, 0) {
+		if !s.makeRoom(sessionID, userID, next.Theme != nil, token, false, 0) {
 			s.drop(token)
 			return "", time.Time{}, ErrFull
 		}
 		return token, held.ExpiresAt, nil
 	}
-	if !s.makeRoom(sessionID, userID, "", true, size) {
+	if !s.makeRoom(sessionID, userID, next.Theme != nil, "", true, size) {
 		return "", time.Time{}, ErrFull
 	}
 	var random [32]byte
@@ -165,12 +165,12 @@ func (s *Store) put(next Draft) (string, time.Time, error) {
 
 // makeRoom evicts drafts, never keep, until the session is under its draft
 // cap and the user and the store are under their byte limits, with room for
-// one more draft of the given size when adding. The draft cap evicts the
-// session's oldest theme, or its oldest entry when it has no theme, so trying
-// out many colours never closes an entry's preview; the byte limits evict the
-// user's oldest. It reports
+// one more draft of the given size when adding. The draft cap counts entries
+// and themes apart and evicts the session's oldest of the same kind, so trying
+// out themes never closes an entry's preview; the byte limits evict the user's
+// oldest. It reports
 // whether there is room.
-func (s *Store) makeRoom(sessionID, userID uuid.UUID, keep string, adding bool, size int) bool {
+func (s *Store) makeRoom(sessionID, userID uuid.UUID, theme bool, keep string, adding bool, size int) bool {
 	extra := 0
 	if adding {
 		extra = 1
@@ -187,11 +187,11 @@ func (s *Store) makeRoom(sessionID, userID uuid.UUID, keep string, adding bool, 
 			if evictable && (oldestOfUser == nil || d.updated.Before(oldestOfUser.updated)) {
 				oldestOfUser = d
 			}
-			if d.SessionID != sessionID {
+			if d.SessionID != sessionID || (d.Theme != nil) != theme {
 				continue
 			}
 			count++
-			if evictable && (oldestOfSession == nil || evictsBefore(d, oldestOfSession)) {
+			if evictable && (oldestOfSession == nil || d.updated.Before(oldestOfSession.updated)) {
 				oldestOfSession = d
 			}
 		}
@@ -209,13 +209,6 @@ func (s *Store) makeRoom(sessionID, userID uuid.UUID, keep string, adding bool, 
 		}
 		s.drop(victim.token)
 	}
-}
-
-func evictsBefore(a, b *Draft) bool {
-	if (a.Theme != nil) != (b.Theme != nil) {
-		return a.Theme != nil
-	}
-	return a.updated.Before(b.updated)
 }
 
 // Open returns the draft for token, or ErrNotFound. An expired draft is
