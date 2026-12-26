@@ -180,13 +180,20 @@ func entryListPaths(lang string, langs []Language, m *model.Model) []string {
 }
 
 type Store struct {
-	pool           *pgxpool.Pool
-	notify         deploy.PublicChangeNotifier
-	notFoundWrites atomic.Uint64
+	pool                  *pgxpool.Pool
+	notify                deploy.PublicChangeNotifier
+	notFoundWrites        atomic.Uint64
+	keepNotFoundEventRows bool
 }
 
 func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
 	return &Store{pool: pool, notify: deploy.RequireNotifier(notify)}
+}
+
+// KeepNotFoundEventsForArchive leaves old daily not-found rows to the archive job.
+func (s *Store) KeepNotFoundEventsForArchive() *Store {
+	s.keepNotFoundEventRows = true
+	return s
 }
 
 const selectRedirects = `SELECT r.id, r.source_path, r.target, r.status, r.match_kind, r.entry_id,
@@ -631,6 +638,15 @@ func (s *Store) RecordNotFound(ctx context.Context, hit NotFoundHit) (NotFound, 
 // and drops daily counts older than the recent window. It runs on a visitor's
 // 404, so both deletes share one statement and one round trip.
 func (s *Store) pruneNotFoundLog(ctx context.Context) error {
+	if s.keepNotFoundEventRows {
+		_, err := s.pool.Exec(ctx, `WITH ranked AS (
+			SELECT path, row_number() OVER (ORDER BY hits DESC, last_seen DESC, path) AS keep_rank
+			FROM not_found_log
+		)
+		DELETE FROM not_found_log USING ranked
+		WHERE not_found_log.path = ranked.path AND ranked.keep_rank > $1`, notFoundLogCap)
+		return err
+	}
 	_, err := s.pool.Exec(ctx, `WITH old_events AS (
 		DELETE FROM not_found_events WHERE day < (now() AT TIME ZONE 'UTC')::date - $2::int
 	), ranked AS (

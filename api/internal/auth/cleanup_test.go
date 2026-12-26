@@ -79,3 +79,20 @@ func TestCleanupWorkerDeletesExpiredSessionsAndOldLoginHistory(t *testing.T) {
 		t.Fatalf("login history %s inside retention was deleted", recentHistory)
 	}
 }
+
+func TestCleanupWorkerKeepsLoginHistoryForTheArchive(t *testing.T) {
+	ctx, pool := testPool(t)
+	id := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO login_history (id, email, success, created_at)
+		VALUES ($1, 'archive@example.test', true, now() - interval '25 hours')`, id); err != nil {
+		t.Fatalf("insert login history: %v", err)
+	}
+	worker := auth.NewCleanupWorker(pool, 24*time.Hour, "").KeepLoginHistoryForArchive()
+	if err := worker.Work(ctx, nil); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM login_history WHERE id = $1)`, id).Scan(&exists); err != nil || !exists {
+		t.Fatalf("login history exists = %v, %v; want it kept for archiving", exists, err)
+	}
+}
