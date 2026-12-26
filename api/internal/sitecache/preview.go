@@ -172,10 +172,18 @@ func hostPortForPreview(port, scheme string) string {
 	return port
 }
 
-// notPreviewed matches the site's files and the addresses that only the site itself
-// answers. A preview has pages only; keep this the same as previewedPath in
-// web/src/lib/theme-preview.ts.
-var notPreviewed = regexp.MustCompile(`^/(preview/[^/]|api/public/|_)|(?i:\.[a-z0-9]+/?$)`)
+// notPreviewed matches the site's files, the addresses that only the site itself
+// answers, and escaped tabs and line breaks, which are dropped from a path and can
+// uncover a dot segment that leaves the preview. A preview has pages only;
+// testdata/preview-pages.json keeps this and previewedPath in
+// web/src/lib/theme-preview.ts the same.
+var notPreviewed = regexp.MustCompile(`^/(preview/[^/]|api/public(/|$)|_)|(?i:\.[a-z0-9]+/?$|%0[9ad])`)
+
+// previewsPage reports whether path is one a preview can show. An address may
+// escape any character, so the names are looked for in the path as a page has it.
+func previewsPage(path string) bool {
+	return !notPreviewed.MatchString(path) && !notPreviewed.MatchString(redirects.PagePath(path))
+}
 
 func previewLocalLocation(c fiber.Ctx, u *url.URL, target string) string {
 	token, _, ok := splitPreviewSitePath(c.Path())
@@ -186,7 +194,7 @@ func previewLocalLocation(c fiber.Ctx, u *url.URL, target string) string {
 	if path == "" {
 		path = "/"
 	}
-	if !cleanPreviewTargetPath(path) || notPreviewed.MatchString(path) {
+	if !cleanPreviewTargetPath(path) || !previewsPage(path) {
 		return target
 	}
 	location := "/preview/" + token + "/site" + path

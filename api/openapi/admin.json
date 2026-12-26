@@ -27675,7 +27675,7 @@
                 "type": "null"
               }
             ],
-            "description": "The administrator who last cleared the site cache, or null if never cleared or the user was deleted"
+            "description": "The administrator who last cleared the site cache. Null if it was never cleared, if the user was deleted, and for callers with neither users:manage nor entries:read; without users:manage the email is empty"
           },
           "cdn": {
             "$ref": "#/components/schemas/CDNStatus"

@@ -85,8 +85,11 @@ func TestEmailChangesNameTheirAuthor(t *testing.T) {
 		t.Fatalf("a reader without users:manage gets author %v and email %v (present %v)", read["updated_by_name"], email, hasEmail)
 	}
 	status, out = request(t, app, http.MethodGet, emailBase, settingsOnly, "")
-	if read := dataMap(t, out); status != http.StatusOK || read["updated_by_name"] != nil || read["updated_by_email"] != nil {
-		t.Fatalf("a reader of settings alone = %d with author %v / %v, want no names", status, read["updated_by_name"], read["updated_by_email"])
+	alone := dataMap(t, out)
+	for _, field := range []string{"updated_by_name", "updated_by_email"} {
+		if value, has := alone[field]; status != http.StatusOK || !has || value != nil {
+			t.Fatalf("a reader of settings alone = %d with %s %v (present %v), want null", status, field, value, has)
+		}
 	}
 
 	status, out = putText(t, app, "invite", actor, emailsettings.TextInput{Subject: "Our invitation", Text: "Join us: {link}"})

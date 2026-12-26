@@ -8273,7 +8273,7 @@ export interface components {
              * @description When the site cache was last cleared manually, or null if never cleared
              */
             last_cleared_at: string | null;
-            /** @description The administrator who last cleared the site cache, or null if never cleared or the user was deleted */
+            /** @description The administrator who last cleared the site cache. Null if it was never cleared, if the user was deleted, and for callers with neither users:manage nor entries:read; without users:manage the email is empty */
             last_cleared_by: components["schemas"]["CacheClearActor"] | null;
             cdn: components["schemas"]["CDNStatus"];
         };
