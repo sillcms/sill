@@ -63,7 +63,12 @@ func registerOAuthRoutes(app *fiber.App, d Deps) {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid authorization request")
 		}
 		if d.Audit != nil {
-			recordWrite(c, d.Audit, u, audit.Input{Action: "tokens.oauth_grant_create", ObjectKind: "oauth_grant", ObjectID: c.FormValue("client_id")})
+			clientID := c.FormValue("client_id")
+			name, err := d.Auth.OAuthClientName(c.Context(), clientID)
+			if err != nil {
+				slog.ErrorContext(c.Context(), "read app name for the audit log failed", "event", "audit.app_name_failed", "err", err)
+			}
+			recordWrite(c, d.Audit, u, audit.Input{Action: "tokens.oauth_grant_create", ObjectKind: "oauth_grant", ObjectID: clientID, ObjectName: name})
 		}
 		return oauthRedirect(c, c.FormValue("redirect_uri"), c.FormValue("state"), code, "")
 	})

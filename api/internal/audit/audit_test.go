@@ -215,6 +215,25 @@ func TestRecordKeepsTheRowOfAPersonBeingDeleted(t *testing.T) {
 			t.Errorf("record during the delete = %v, want the row kept", err)
 		}
 	}
+	rows, _, err := store.List(t.Context(), audit.Filter{}, nil, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v, want both", rows)
+	}
+	for _, row := range rows {
+		switch row.ObjectID {
+		case byAuthor.ObjectID:
+			if row.Actor != nil {
+				t.Errorf("row of the deleted author = %+v, want no actor", row)
+			}
+		case viewedAs.ObjectID:
+			if row.Actor == nil || row.Actor.ID != admin || row.Impersonator != nil {
+				t.Errorf("row of the deleted administrator = %+v, want the actor kept and nobody behind them", row)
+			}
+		}
+	}
 }
 
 func TestDeletedUserRowsStayWithoutAName(t *testing.T) {

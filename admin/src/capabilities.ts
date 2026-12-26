@@ -25,6 +25,7 @@ export type Capability =
   | 'backups:manage'
   | 'exports:manage'
   | 'imports:manage'
+  | 'audit:read'
   | 'tokens:manage_any'
   | 'webhooks:manage';
 

@@ -90,6 +90,10 @@ func auditWrites(store *audit.Store) fiber.Handler {
 		}
 		if objectID == "" && route.objectParam != "" {
 			objectID = c.Params(route.objectParam)
+			// The routes also take an id without hyphens or in capitals.
+			if id, err := uuid.Parse(objectID); err == nil {
+				objectID = id.String()
+			}
 		}
 		objectName := note.ObjectName
 		if objectID == "" && route.kind == "user" {

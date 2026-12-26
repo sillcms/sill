@@ -232,7 +232,7 @@ func TestAuditLogRecordsTheApprovalOfAnApp(t *testing.T) {
 		t.Fatalf("allow = %d, want a redirect", status)
 	}
 	rows := auditRows(t, pool)
-	if len(rows) != 1 || rows[0].Action != "tokens.oauth_grant_create" || rows[0].ObjectKind != "oauth_grant" || rows[0].ObjectID != form.Get("client_id") || rows[0].Actor == nil || rows[0].Actor.Name != "Person" {
+	if len(rows) != 1 || rows[0].Action != "tokens.oauth_grant_create" || rows[0].ObjectKind != "oauth_grant" || rows[0].ObjectID != form.Get("client_id") || rows[0].Actor == nil || rows[0].Actor.Name != "Person" || rows[0].ObjectName != "Consent Client" {
 		t.Fatalf("rows = %+v, want one tokens.oauth_grant_create of %s", rows, form.Get("client_id"))
 	}
 }

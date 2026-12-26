@@ -232,3 +232,15 @@ func TestAuditLogSaysWhichSettingChangedAndWhatABulkActionDid(t *testing.T) {
 		t.Fatalf("rows = %q, want %q", got, want)
 	}
 }
+
+func TestAuditLogStoresAnIDInItsNormalForm(t *testing.T) {
+	app, pool := newApp(t)
+	id := testdb.User(t, pool, "editor").String()
+	if status, raw := request(t, app, http.MethodDelete, "/api/v1/admin/users/"+strings.ReplaceAll(id, "-", "")+"/tokens", adminToken, ""); status != http.StatusNoContent && status != http.StatusOK {
+		t.Fatalf("revoke = %d %s", status, raw)
+	}
+	rows := auditRows(t, pool)
+	if len(rows) != 1 || rows[0].ObjectID != id {
+		t.Fatalf("rows = %+v, want one about %s", rows, id)
+	}
+}
