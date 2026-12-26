@@ -12,6 +12,49 @@ import (
 	"gocms/api/internal/db"
 )
 
+// A failed run writes each entry's pin row. The entry write that holds the
+// entry first must not meet that write in the opposite order.
+func TestFailingAScheduledReleaseLocksItsEntriesBeforeTheirPins(t *testing.T) {
+	f := newReleaseFixture(t)
+	ctx := t.Context()
+	entry := f.entry(t, "failed-release-lock-"+uuid.NewString()[:8], "Locked")
+	r := f.releaseOf(t, entry.ID)
+	if _, err := f.store.Schedule(ctx, r.ID, time.Now().Add(time.Hour), nil, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE releases SET publish_at = now() - interval '1 minute', scheduled_by = NULL WHERE id = $1`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	writing, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writing.Rollback(ctx) }()
+	if _, err := writing.Exec(ctx, `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	failed := make(chan error, 1)
+	go func() { failed <- f.store.PublishScheduled(ctx, r.ID) }()
+	waitForReleaseLockWaiter(t, f.pool, failed)
+	if _, err := writing.Exec(ctx, `UPDATE release_entries SET pinned_version = pinned_version WHERE entry_id = $1`, entry.ID); err != nil {
+		t.Fatalf("the entry write's pin update: %v", err)
+	}
+	if err := writing.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-failed; err != nil {
+		t.Fatalf("fail the release: %v", err)
+	}
+	var status string
+	if err := f.pool.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1`, r.ID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "failed" {
+		t.Fatalf("release status = %q, want failed", status)
+	}
+}
+
 // Scheduling and taking publishing away wait for each other: a schedule that is
 // being saved is stopped by the change, and one that comes later is refused.
 func TestSchedulingWhilePublishingIsTakenAway(t *testing.T) {

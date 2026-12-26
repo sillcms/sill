@@ -99,8 +99,8 @@ func TestDeletionEndsAccessBeforeItWaits(t *testing.T) {
 	if err == nil {
 		t.Fatal("the deletion did not wait for the row that names the user")
 	}
-	if !strings.Contains(err.Error(), "sessions and tokens have already ended") {
-		t.Fatalf("deletion error = %q, want it to say sessions and tokens have already ended", err)
+	if !strings.Contains(err.Error(), "sessions and tokens have already ended") || !strings.Contains(err.Error(), "try again in a few seconds") {
+		t.Fatalf("deletion error = %q, want it to say access ended and when to try again", err)
 	}
 	if n := tokens(t, pool, id); n != 0 {
 		t.Fatalf("tokens while the deletion waits = %d, want 0", n)
@@ -213,6 +213,8 @@ func TestDeactivationGivesUpOnALockedAdministrator(t *testing.T) {
 	defer cancel()
 	if _, err := store.DeactivateUser(ctx, id); !errors.Is(err, db.ErrConflict) {
 		t.Fatalf("deactivate a locked administrator = %v, want a conflict", err)
+	} else if !strings.Contains(err.Error(), "try again in a few seconds") {
+		t.Fatalf("deactivate a locked administrator = %q, want it to say when to try again", err)
 	}
 	if n := tokens(t, pool, id); n != 1 {
 		t.Fatalf("tokens after giving up = %d, want 1", n)

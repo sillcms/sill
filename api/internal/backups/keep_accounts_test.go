@@ -390,19 +390,24 @@ func TestRestoreKeepsTheEmailSettings(t *testing.T) {
 	db := site{t, pool}
 	settings := func() []string {
 		t.Helper()
-		return db.texts(`SELECT to_jsonb(e)::text FROM email_settings e UNION ALL (SELECT to_jsonb(m)::text FROM email_texts m ORDER BY key)`)
+		return db.texts(`SELECT (to_jsonb(e) - 'updated_by')::text FROM email_settings e UNION ALL (SELECT (to_jsonb(m) - 'updated_by')::text FROM email_texts m ORDER BY key)`)
 	}
 	admin := db.user("administrator")
 	db.exec(`INSERT INTO email_settings (sender_name, sender_address, reply_to, events_off) VALUES ('Old', 'left@example.com', 'left@example.com', '{}')`)
 	db.exec(`INSERT INTO email_texts (key, subject, text) VALUES ('invite', 'Old', 'Old {link}'), ('password_reset', 'Restored since', '{link}')`)
 	backupID := backUp(t, s, pool)
-	db.exec(`UPDATE email_settings SET sender_name = 'News', sender_address = 'news@example.com', reply_to = '', events_off = '{token.expiring}'`)
+	writer := db.user("editor")
+	db.exec(`UPDATE email_settings SET sender_name = 'News', sender_address = 'news@example.com', reply_to = '', events_off = '{token.expiring}', updated_by = $1`, writer)
 	db.exec(`DELETE FROM email_texts WHERE key = 'password_reset'`)
-	db.exec(`UPDATE email_texts SET subject = 'New', text = 'New {link}'`)
+	db.exec(`UPDATE email_texts SET subject = 'New', text = 'New {link}', updated_by = $1`, writer)
 	before := settings()
 	restoreAs(t, s, pool, admin, backupID)
 	if after := settings(); !slices.Equal(after, before) {
 		t.Errorf("email settings after the restore = %v, want the ones from just before it, %v", after, before)
+	}
+	if got := db.texts(`SELECT 'yes' FROM email_settings WHERE updated_by IS NULL
+		UNION ALL SELECT 'yes' FROM email_texts WHERE updated_by IS NULL ORDER BY 1`); len(got) != 2 {
+		t.Errorf("email change authors after the restore = %v, want both cleared because the backup does not have the user", got)
 	}
 
 	db.exec(`DELETE FROM email_settings`)

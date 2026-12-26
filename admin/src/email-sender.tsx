@@ -7,6 +7,7 @@ import { errorText } from './api';
 import {
   checkEmailDomain, type EmailDomainCheck, type EmailDomainRecord, emailKeys, type EmailSettings, emailSettingsQuery, RECORD_STATUS, saveSender, SenderSchema, senderValues, type SenderValues,
 } from './email';
+import { EmailChange } from './email-change';
 import { applyServerErrors } from './form-errors';
 import { formatDateTime } from './format';
 import { settingsChanged } from './settings';
@@ -74,6 +75,7 @@ export function SenderForm({ settings }: { settings: EmailSettings }) {
             <div className="pg-row"><Button size="sm" busy={reloading} onClick={() => void reloadSettings()}>{reloading ? 'Reloading…' : 'Reload settings'}</Button></div>
           </div>
         )}
+        <EmailChange at={settings.updated_at} name={settings.updated_by_name} />
         <Field label="Name" description={fallback(settings.default_name)} error={errors.sender_name?.message}>
           <Input autoComplete="off" maxLength={100} placeholder={settings.default_name} {...register('sender_name')} />
         </Field>

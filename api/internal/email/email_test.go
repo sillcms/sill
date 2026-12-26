@@ -56,6 +56,28 @@ func TestFormatFoldsALongSubject(t *testing.T) {
 	}
 }
 
+func TestFormatEncodesASubjectThatLooksLikeAnEncodedWord(t *testing.T) {
+	for _, tc := range []struct{ subject, want string }{
+		{"=?utf-8?q?hello?=", "Subject: =?utf-8?b?PT91dGYtOD9xP2hlbGxvPz0=?=\r\n"},
+		{"Plain ASCII", "Subject: Plain ASCII\r\n"},
+	} {
+		raw, err := Format("noreply@example.test", Message{To: "ana@example.test", Subject: tc.subject, Text: "Hi"}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), tc.want) {
+			t.Errorf("subject %q went out without %q:\n%s", tc.subject, tc.want, raw)
+		}
+		m, err := mail.ReadMessage(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := new(mime.WordDecoder).DecodeHeader(m.Header.Get("Subject")); err != nil || got != tc.subject {
+			t.Errorf("a mail program reads %q, %v; want %q", got, err, tc.subject)
+		}
+	}
+}
+
 func TestFormatRejectsHeaderInjection(t *testing.T) {
 	for _, m := range []Message{
 		{To: "ana@example.test\r\nBcc: eve@example.test", Subject: "Hi"},

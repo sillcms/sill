@@ -302,10 +302,10 @@ const promotionLockKey = `hashtextextended('user_promotion:' || $1::text, 0)`
 var leaveLockTimeout = 5 * time.Second
 
 // errUserBusy reports a deactivation or deletion that did not get its locks.
-var errUserBusy = db.Conflict("the user is still active because their account or an entry of theirs is being changed; try again")
+var errUserBusy = db.Conflict("the user is still active because their account or an entry of theirs is being changed; try again in a few seconds")
 
 // errUserBusyAccessEnded is errUserBusy once endAccess has committed.
-var errUserBusyAccessEnded = db.Conflict("the user is still active because their account or an entry of theirs is being changed; their sessions and tokens have already ended, so try again")
+var errUserBusyAccessEnded = db.Conflict("the user is still active because their account or an entry of theirs is being changed; their sessions and tokens have already ended, so try again in a few seconds")
 
 func limitLeaveWaitTx(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, leaveLockTimeout.String())

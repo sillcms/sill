@@ -2396,7 +2396,7 @@ export interface paths {
         get: operations["getEmailSettings"];
         /**
          * Save the email sender
-         * @description Replaces the sender name, sender address, reply address and DKIM selector; a field left out is emptied. An empty sender name or address uses the one in MAIL_FROM. Line breaks, and a sender name too long for a mail header once encoded, are refused with 422. Send the updated_at from the last read to refuse the save with 409 when the sender was saved since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         * @description Replaces the sender name, sender address, reply address and DKIM selector; a field left out is emptied. The answer names who last saved them and when, and the email address only to a caller with users:manage. An empty sender name or address uses the one in MAIL_FROM. Line breaks, and a sender name too long for a mail header once encoded, are refused with 422. Send the updated_at from the last read to refuse the save with 409 when the sender was saved since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
          */
         put: operations["putEmailSettings"];
         post?: never;
@@ -2459,7 +2459,7 @@ export interface paths {
         };
         /**
          * Mail texts
-         * @description The subject and text of every mail as they are stored, with the placeholders that the mail has. A mail without an edited text has the built-in one. Needs settings:manage (administrators).
+         * @description The subject and text of every mail as they are stored, with the placeholders that the mail has. A mail without an edited text has the built-in one. Each answer names who last edited or restored it and when, and the email address only to a caller with users:manage. Needs settings:manage (administrators).
          */
         get: operations["listEmailTexts"];
         put?: never;
@@ -2480,13 +2480,13 @@ export interface paths {
         get?: never;
         /**
          * Edit a mail's text
-         * @description Replaces the subject and text of one mail. Mail that is queued already goes out with the new text too. An unknown placeholder, a missing required one, a brace outside a placeholder, a link or a placeholder with links in it without a space or line break on both sides, a subject of several lines and a subject or text that is too long answer 422. Send the updated_at from the last read to refuse the save with 409 when the text was saved or restored since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         * @description Replaces the subject and text of one mail. Mail that is queued already goes out with the new text too, except a notification that was already waiting when the site was upgraded from a version without editable texts. An unknown placeholder, a missing required one, a brace outside a placeholder, a link or a placeholder with links in it without a space or line break on both sides, a subject of several lines and a subject or text that is too long answer 422. Send the updated_at from the last read to refuse the save with 409 when the text was saved or restored since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
          */
         put: operations["putEmailText"];
         post?: never;
         /**
          * Restore a mail's built-in text
-         * @description Removes the edited text of one mail and answers with the built-in one, which the mail has again. Restoring a mail that was never edited changes nothing. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         * @description Removes the edited text of one mail and answers with the built-in one, which the mail has again. The restore is recorded with its user and time, but the text does not count as edited. Restoring a mail that was never edited changes nothing. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
          */
         delete: operations["restoreEmailText"];
         options?: never;
@@ -5312,6 +5312,10 @@ export interface components {
              * @description When the sender, reply address or DKIM selector were last saved; 1970-01-01T00:00:00Z when they never were. A switch or a domain check leaves it as it is
              */
             updated_at: string;
+            /** @description Name of the user who last saved the sender, reply address or DKIM selector; null when nobody did or the user was deleted */
+            updated_by_name: string | null;
+            /** @description Email address of the user who last saved the sender, reply address or DKIM selector. Null when nobody did or the user was deleted, and for callers without users:manage */
+            updated_by_email: string | null;
         };
         EmailSenderRefusal: {
             /**
@@ -5383,9 +5387,13 @@ export interface components {
             placeholders: components["schemas"]["EmailPlaceholder"][];
             /**
              * Format: date-time
-             * @description When the text was last edited; 1970-01-01T00:00:00Z for the built-in one
+             * @description When the text was last edited or restored; 1970-01-01T00:00:00Z when neither happened
              */
             updated_at: string;
+            /** @description Name of the user who last edited or restored the text; null when nobody did or the user was deleted */
+            updated_by_name: string | null;
+            /** @description Email address of the user who last edited or restored the text. Null when nobody did or the user was deleted, and for callers without users:manage */
+            updated_by_email: string | null;
         };
         EmailPlaceholder: {
             /** @description Name without the braces */

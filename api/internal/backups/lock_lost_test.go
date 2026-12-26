@@ -252,14 +252,16 @@ func TestWaitForRestoreSessionsWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = conn.Close(context.Background()) })
 	if _, err := conn.Exec(t.Context(), `SELECT 1`); err != nil {
 		t.Fatal(err)
 	}
+	closed := make(chan struct{})
 	go func() {
+		defer close(closed)
 		time.Sleep(100 * time.Millisecond)
 		_ = conn.Close(context.Background())
 	}()
+	t.Cleanup(func() { <-closed })
 	start := time.Now()
 	waitForRestoreSessions(t, pool)
 	if elapsed := time.Since(start); elapsed < 90*time.Millisecond {

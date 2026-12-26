@@ -1,6 +1,6 @@
 ---
 id: email
-sources: [admin/src/routes/_app/integrations_.email.tsx, admin/src/email.ts, admin/src/email-sender.tsx, admin/src/email-mails.tsx, admin/src/email-returns.tsx, admin/src/email-text.tsx, api/internal/emailsettings/**, api/internal/mailtexts/**, api/internal/httpapi/email.go]
+sources: [admin/src/routes/_app/integrations_.email.tsx, admin/src/email.ts, admin/src/email-sender.tsx, admin/src/email-change.tsx, admin/src/email-mails.tsx, admin/src/email-returns.tsx, admin/src/email-text.tsx, api/internal/emailsettings/**, api/internal/mailtexts/**, api/internal/httpapi/email.go]
 last-verified: 8bc26bbd 2026-12-25
 ---
 # Email settings
@@ -29,10 +29,10 @@ Preconditions:
 - `vs doctor` passes.
 
 - **Open.** `vs drive open /integrations/email --as admin`.
-- **Save the sender.** `vs drive fill --role textbox --name Name --value "Verify News"`, `vs drive click --role button --name "Save sender"`, `vs drive expect --text "Sender saved."`. Cross-check: `vs drive api GET /api/v1/admin/integrations/email` has `"sender_name":"Verify News"`.
+- **Save the sender.** `vs drive fill --role textbox --name Name --value "Verify News"`, `vs drive click --role button --name "Save sender"`, `vs drive expect --text "Sender saved."`, `vs drive expect --text "Last changed by Verify admin"`. Cross-check: `vs drive api GET /api/v1/admin/integrations/email` has `"sender_name":"Verify News"`.
 - **Domain check.** `vs drive click --role button --name "Check now"`, `vs drive expect --text "records found."`. The button then reads `Check again`.
 - **Test mail.** `vs drive click --role tab --name Mails`, `vs drive click --role button --name "Preview Password reset"`, `vs drive click --role button --name "Send me a test"`, `vs drive expect --text "The test is in the server’s log."`.
-- **Text.** `vs drive open "/integrations/email?view=mails&mail=invite" --as admin`, `vs drive fill --role textbox --name Text --value "Hello"`, `vs drive click --role button --name "Save text"`, `vs drive expect --text "text must contain {link}"`. Then `vs drive fill --role textbox --name Text --value "Hello, join us: "`, `vs drive click --role button --name "Insert {link}"`, `vs drive click --role button --name "Save text"`, `vs drive expect --text "Text saved."`. Cross-check: after `vs drive api POST /api/v1/admin/invites --body '{"email":"writer@verify.test","role":"editor"}'` the `email logged` line in the API log starts with `Hello, join us:`. `vs drive click --role button --name "Restore the built-in text"`, `vs drive click --role button --name Restore`, `vs drive expect --text "The built-in text is back."`.
+- **Text.** `vs drive open "/integrations/email?view=mails&mail=invite" --as admin`, `vs drive fill --role textbox --name Text --value "Hello"`, `vs drive click --role button --name "Save text"`, `vs drive expect --text "text must contain {link}"`. Then `vs drive fill --role textbox --name Text --value "Hello, join us: "`, `vs drive click --role button --name "Insert {link}"`, `vs drive click --role button --name "Save text"`, `vs drive expect --text "Text saved."`, `vs drive expect --text "Last changed by Verify admin"`. Cross-check: after `vs drive api POST /api/v1/admin/invites --body '{"email":"writer@verify.test","role":"editor"}'` the `email logged` line in the API log starts with `Hello, join us:`. `vs drive click --role button --name "Restore the built-in text"`, `vs drive click --role button --name Restore`, `vs drive expect --text "The built-in text is back."`.
 - **Returned mail.** `vs drive api POST /api/v1/admin/invites --body '{"email":"gone@verify.test","role":"editor"}'` sends a mail. Then report it as Resend does, with the API URL that `vs up` printed:
 
   ```sh
