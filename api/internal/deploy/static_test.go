@@ -2,6 +2,7 @@ package deploy_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
@@ -187,6 +189,54 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 	if after := currentStaticBuild(t, outputDir); after != before {
 		t.Errorf("current = %q, want %q", after, before)
 	}
+}
+
+// A build and a switch to live can overlap in any order. Whichever of the build
+// and the live publish comes last has to take the build out of service.
+func TestStaticPublisherLeavesNoBuildWhenTheSwitchToLiveMeetsABuild(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
+`)
+	gone := func(outputDir string) {
+		t.Helper()
+		if target, err := os.Readlink(filepath.Join(outputDir, "current")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("current = %q, %v, want none", target, err)
+		}
+	}
+
+	t.Run("switched as the build goes into service", func(t *testing.T) {
+		outputDir := t.TempDir()
+		publisher := staticTestPublisher(pool, outputDir, webDir, script)
+		publisher.Active = func(context.Context) (bool, error) {
+			_, err := os.Lstat(filepath.Join(outputDir, "current"))
+			return err != nil, nil
+		}
+		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+			t.Fatal(err)
+		}
+		gone(outputDir)
+	})
+
+	t.Run("published live while another server builds", func(t *testing.T) {
+		outputDir := t.TempDir()
+		publisher := staticTestPublisher(pool, outputDir, webDir, script)
+		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+			t.Fatal(err)
+		}
+		lock, err := db.LockSession(t.Context(), pool, deploy.StaticBuildLockKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.CloseSession(lock)
+		publisher.Active = func(context.Context) (bool, error) { return false, nil }
+		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+			t.Fatal(err)
+		}
+		gone(outputDir)
+	})
 }
 
 func TestStaticPublisherFailureKeepsCurrentAndRemovesPartialBuild(t *testing.T) {

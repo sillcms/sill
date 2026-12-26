@@ -64,7 +64,9 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 			return fmt.Errorf("static build: read render mode: %w", err)
 		}
 		if !active {
-			return p.retireUnlessBuilding(ctx, outputDir)
+			// A newer build can be in service if the site went back to static since
+			// the run read the mode.
+			return p.retireIfLive(ctx, outputDir)
 		}
 	}
 	if p.Pool == nil {
@@ -183,23 +185,16 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	if err := pruneImageCache(filepath.Join(imageCache, "assets"), filepath.Join(buildDir, "_astro")); err != nil {
 		slog.Warn("prune static image cache", "err", err)
 	}
-	return nil
+	// The publish of a switch to live can have run just before current was
+	// replaced, so nothing else would take this build out of service.
+	return p.retireIfLive(ctx, outputDir)
 }
 
-// retireUnlessBuilding retires the build when the site is still live. A build
-// that runs meanwhile holds the lock and reads the mode itself when it ends.
-func (p *StaticPublisher) retireUnlessBuilding(ctx context.Context, outputDir string) error {
-	if p.Pool == nil {
+// retireIfLive retires the build when the site is live now.
+func (p *StaticPublisher) retireIfLive(ctx context.Context, outputDir string) error {
+	if p.Active == nil {
 		return nil
 	}
-	lock, err := db.TryLockSession(ctx, p.Pool, staticBuildLockKey)
-	if err != nil {
-		return fmt.Errorf("static build lock: %w", err)
-	}
-	if lock == nil {
-		return nil
-	}
-	defer db.CloseSession(lock)
 	active, err := p.Active(ctx)
 	if err != nil {
 		return fmt.Errorf("static build: read render mode: %w", err)

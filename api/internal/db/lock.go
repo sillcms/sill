@@ -27,25 +27,6 @@ func LockSession(ctx context.Context, pool *pgxpool.Pool, key int64) (*pgxpool.C
 	return conn, nil
 }
 
-// TryLockSession is LockSession without the wait: conn is nil when another
-// session holds the lock.
-func TryLockSession(ctx context.Context, pool *pgxpool.Pool, key int64) (*pgxpool.Conn, error) {
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var locked bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&locked); err != nil {
-		CloseSession(conn)
-		return nil, err
-	}
-	if !locked {
-		conn.Release()
-		return nil, nil
-	}
-	return conn, nil
-}
-
 // CloseSession closes conn instead of returning it to the pool, which drops its
 // session advisory locks even when unlocking would fail.
 func CloseSession(conn *pgxpool.Conn) {
