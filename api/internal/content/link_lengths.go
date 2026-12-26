@@ -3,6 +3,7 @@ package content
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"unicode/utf8"
 
 	"gocms/api/internal/model"
@@ -158,7 +159,7 @@ func stringsOf(v any) []string {
 
 // longStoredURLs is the over-limit addresses of t's URL fields that the entry
 // itself already holds, by field. A translation source's addresses count only
-// for a field every translation shares. Broken stored JSON simply cannot
+// for a field every translation shares, and only when the entry follows it. Broken stored JSON simply cannot
 // grandfather a link.
 func (s *Store) longStoredURLs(t model.TypeDef, own []version, translations ...version) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
@@ -175,8 +176,13 @@ func (s *Store) longStoredURLs(t model.TypeDef, own []version, translations ...v
 			return
 		}
 		visible := t.Visible(values)
+		was, _ := s.model.Type(v.typ)
 		for _, f := range t.Fields {
 			if f.Kind != model.KindURL || sharedOnly && f.Translatable {
+				continue
+			}
+			// Another type can hold any text under this key.
+			if slices.ContainsFunc(was.Fields, func(old model.FieldDef) bool { return old.Key == f.Key && old.Kind != model.KindURL }) {
 				continue
 			}
 			var href string
@@ -197,13 +203,9 @@ func (s *Store) longStoredURLs(t model.TypeDef, own []version, translations ...v
 	return out
 }
 
-func checkFieldLinkLengths(t model.TypeDef, merged, changes model.Values, kept map[string]map[string]bool, checkAdminOnly bool) error {
+func checkFieldLinkLengths(t model.TypeDef, merged model.Values, kept map[string]map[string]bool, checkAdminOnly bool) error {
 	for _, f := range t.Fields {
-		if f.Kind != model.KindURL {
-			continue
-		}
-		adminOnly := f.AdminOnly && !checkAdminOnly
-		if _, sent := changes[f.Key]; adminOnly && !sent {
+		if f.Kind != model.KindURL || f.AdminOnly && !checkAdminOnly {
 			continue
 		}
 		raw, ok := merged[f.Key]
@@ -214,13 +216,7 @@ func checkFieldLinkLengths(t model.TypeDef, merged, changes model.Values, kept m
 		if err := json.Unmarshal(raw, &href); err != nil {
 			continue
 		}
-		if utf8.RuneCountInString(href) <= MaxLinkHref {
-			continue
-		}
-		if adminOnly {
-			return ValidationError{Msg: "An admin-only field's " + linkHrefLengthError(), Field: "fields"}
-		}
-		if !kept[f.Key][href] {
+		if utf8.RuneCountInString(href) > MaxLinkHref && !kept[f.Key][href] {
 			return refuseField(f, linkHrefLengthError())
 		}
 	}

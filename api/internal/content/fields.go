@@ -315,11 +315,13 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 	}
 	// A new entry does not follow one in the trash.
 	leader := group.source(base.group, t.Key, base.imported)
+	var followed []version
 	if leader != nil && leader.id != base.id && (base.id != uuid.Nil || leader.status != "trash") {
 		source, err := model.ParseValues(leader.fields)
 		if err != nil {
 			return err
 		}
+		followed = append(followed, leader.version)
 		if !base.follow {
 			if err := s.checkPendingShared(t, base, stored, changes, source); err != nil {
 				return err
@@ -336,14 +338,10 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 	}
 	if base.imported == nil {
 		own := []version{{typ: base.typ, fields: base.stored}, {typ: base.liveType, fields: base.live}}
-		var translations []version
-		if leader != nil && leader.id != base.id {
-			translations = append(translations, leader.version)
-		}
-		// Without entries:read an unchanged admin-only value cannot decide the
-		// outcome; a restored one is refused without naming its field.
+		// Without entries:read an admin-only value comes from what is stored, never
+		// from the caller, so its length must not decide the outcome.
 		checkAdminOnly := base.editor == nil || base.editor.Has(auth.CapEntriesRead)
-		if err := checkFieldLinkLengths(t, merged, changes, s.longStoredURLs(t, own, translations...), checkAdminOnly); err != nil {
+		if err := checkFieldLinkLengths(t, merged, s.longStoredURLs(t, own, followed...), checkAdminOnly); err != nil {
 			return err
 		}
 	}

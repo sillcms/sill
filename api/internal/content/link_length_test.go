@@ -294,7 +294,7 @@ func TestSaveKeepsALongURLUnderAFieldsOldKey(t *testing.T) {
 	}
 }
 
-func TestRestoreRevisionDoesNotNameAHiddenURLFieldForAWriterWithoutReadAccess(t *testing.T) {
+func TestRestoreRevisionDoesNotDependOnAHiddenURLField(t *testing.T) {
 	store, editor, pool := urlFieldsStore(t, model.URL("secret").AdminOnly())
 	entry, err := store.Create(t.Context(), validInput("hidden-url-revision", "en"), editor)
 	if err != nil {
@@ -320,16 +320,60 @@ func TestRestoreRevisionDoesNotNameAHiddenURLFieldForAWriterWithoutReadAccess(t 
 		t.Fatalf("revision count = %d, want 1", len(revisions))
 	}
 	writer := &auth.User{ID: editor.ID, Role: auth.RoleEditor, Scopes: map[auth.Capability]bool{auth.CapEntriesCreate: true, auth.CapEntriesEditAny: true}}
-	_, err = store.RestoreRevision(t.Context(), entry.ID, revisions[0].ID, writer)
+	if _, err := store.RestoreRevision(t.Context(), entry.ID, revisions[0].ID, writer); err != nil {
+		t.Fatalf("restore with a hidden long address error = %v, want it restored without a word about the address", err)
+	}
+	if got, want := storedFields(t, pool, entry.ID.String()), json.RawMessage(`{"secret":"`+long+`"}`); !sameJSONValue(t, got, want) {
+		t.Fatalf("stored fields after the restore = %s, want %s", got, want)
+	}
+}
+
+func TestSaveDoesNotUseASourceInTheTrashAsAnExemption(t *testing.T) {
+	store, editor, pool := urlFieldsStore(t, model.URL("shared_site").NotTranslatable())
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	source, err := store.Create(t.Context(), validInput("trashed-url-source", "en"), editor)
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	long := hrefOfLength(2049)
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET fields = $2::jsonb, status = 'trash' WHERE id = $1`, source.ID, `{"shared_site":"`+long+`"}`); err != nil {
+		t.Fatalf("put the source with its legacy field in the trash: %v", err)
+	}
+	for _, guess := range []string{long, long + "x"} {
+		in := validInput("trashed-url-translation", "de")
+		in.TranslationGroup = &source.TranslationGroup
+		in.Fields = json.RawMessage(`{"shared_site":"` + guess + `"}`)
+		_, err := store.Create(t.Context(), in, editor)
+		var ve content.ValidationError
+		if !errors.As(err, &ve) || ve.Field != "fields.shared_site" || !strings.Contains(ve.Msg, linkLengthProblem) {
+			t.Fatalf("a translation with a long address (%d characters) error = %#v, want a fields.shared_site refusal saying %q", len(guess), err, linkLengthProblem)
+		}
+	}
+}
+
+func TestChangingTheTypeDoesNotAvoidTheLinkLimit(t *testing.T) {
+	kind := func(key string, field model.Field) model.Type {
+		return model.Type{Key: key, Label: key, Singular: key, Plural: key + "s", Icon: "box", URLPattern: "/" + key + "s/{slug}", ListColumns: []string{"title"}, Fields: []model.Field{field}}
+	}
+	m, err := model.New(kind("post", model.Textarea("website")), kind("place", model.URL("website")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := testdb.Open(t)
+	store, editor := content.NewStore(pool, &testdb.Notifier{}).WithModel(m), &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	in := validInput("url-from-text", "en")
+	in.Fields = json.RawMessage(`{"website":"` + hrefOfLength(2049) + `"}`)
+	entry, err := store.Create(t.Context(), in, editor)
+	if err != nil {
+		t.Fatalf("create with a long text: %v", err)
+	}
+	in.Type, in.Fields = "place", nil
+	_, err = store.Update(t.Context(), entry.ID, in, nil)
 	var ve content.ValidationError
-	if !errors.As(err, &ve) || ve.Field != "fields" || !strings.Contains(ve.Msg, linkLengthProblem) {
-		t.Fatalf("restore with a hidden long address error = %#v, want a generic fields refusal saying %q", err, linkLengthProblem)
-	}
-	if strings.Contains(ve.Msg, "Secret") || ve.Field == "fields.secret" {
-		t.Fatalf("restore error = %#v, want the admin-only field unnamed", ve)
-	}
-	if got := storedFields(t, pool, entry.ID.String()); !sameJSONValue(t, got, json.RawMessage(`{}`)) {
-		t.Fatalf("stored fields after the refused restore = %s, want the hidden address unrestored", got)
+	if !errors.As(err, &ve) || ve.Field != "fields.website" || !strings.Contains(ve.Msg, linkLengthProblem) {
+		t.Fatalf("change to a type with a URL field error = %#v, want a fields.website refusal saying %q", err, linkLengthProblem)
 	}
 }
 
