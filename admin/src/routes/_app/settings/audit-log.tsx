@@ -4,7 +4,7 @@ import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { z } from 'zod';
 import { actionWords, ACTION_WORDS, kindWords, KIND_WORDS, VIA_WORDS } from '../../../audit-actions';
-import { auditLogPagesQuery, auditPeopleQuery, type AuditLogRow, exportAuditLog } from '../../../audit-log';
+import { auditLogPagesQuery, auditPeopleEmailsQuery, auditPeopleQuery, type AuditLogRow, type AuditPerson, exportAuditLog } from '../../../audit-log';
 import { sessionQuery } from '../../../api';
 import { isCalendarDate } from '../../../calendar';
 import { can, type HasCapabilities } from '../../../capabilities';
@@ -28,6 +28,16 @@ const AuditSearch = z.object({
   to: day,
 });
 type Search = z.infer<typeof AuditSearch>;
+
+function repeatedNames(people: readonly AuditPerson[]): Set<string> {
+  const idsByName = new Map<string, Set<string>>();
+  for (const person of people) {
+    const ids = idsByName.get(person.name) ?? new Set<string>();
+    ids.add(person.id);
+    idsByName.set(person.name, ids);
+  }
+  return new Set([...idsByName].flatMap(([name, ids]) => (ids.size > 1 ? [name] : [])));
+}
 
 export const Route = createFileRoute('/_app/settings/audit-log')({
   validateSearch: AuditSearch,
@@ -68,17 +78,52 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
   const pages = list.data?.pages ?? [];
   const rows = pages.flatMap((page) => page.data);
   const limit = pages[0]?.export_limit ?? 10_000;
-  const namesHidden = !can(me, 'users:manage') && !can(me, 'entries:read');
-  const personInRows = rows.flatMap((row) => [row.actor, row.impersonator]).find((person) => person?.id === search.user);
-  const chosen = people.data?.find((person) => person.id === search.user);
+  const mayManageUsers = can(me, 'users:manage');
+  const namesHidden = !mayManageUsers && !can(me, 'entries:read');
+  const pickerPeople = people.data ?? [];
+  const rowPeople = rows.flatMap((row) => {
+    const peopleInRow: AuditPerson[] = [];
+    if (row.actor) peopleInRow.push(row.actor);
+    if (row.impersonator) peopleInRow.push(row.impersonator);
+    return peopleInRow;
+  });
+  // Every name on screen counts, also when a rename makes a row and the picker
+  // give one person two names.
+  const shown = [...rowPeople, ...pickerPeople];
+  const repeated = repeatedNames(shown);
+  const withEmail = new Set(pickerPeople.filter((person) => person.email).map((person) => person.id));
+  const withoutEmail = [...repeated].sort()
+    .map((name) => ({ name, ids: [...new Set(shown.filter((person) => person.name === name && !withEmail.has(person.id)).map((person) => person.id))].sort() }))
+    .filter((same) => same.ids.length > 0);
+  // The lookup supplies emails only; adding its matches to `shown` would widen
+  // the set that decides whether a name is repeated beyond the picker and rows.
+  const emailLookup = useQuery({
+    ...auditPeopleEmailsQuery(withoutEmail),
+    enabled: mayManageUsers && people.isSuccess && withoutEmail.length > 0,
+  });
+  const emailById = new Map<string, string>();
+  if (mayManageUsers) {
+    for (const person of [...pickerPeople, ...(emailLookup.data ?? [])]) {
+      if (person.email) emailById.set(person.id, person.email);
+    }
+  }
+  const labelPerson = (person: { id: string; name: string }) => {
+    if (!repeated.has(person.name)) return person.name;
+    const email = mayManageUsers ? emailById.get(person.id) : undefined;
+    // The first characters of an id are its creation time, which people from one
+    // import share. The last ones are random.
+    return `${person.name} (${email ?? person.id.slice(-8)})`;
+  };
+  const personInRows = rowPeople.find((person) => person.id === search.user);
+  const chosen = pickerPeople.find((person) => person.id === search.user);
   const selectedPerson = search.user
     ? { id: search.user, name: chosen?.name ?? personInRows?.name ?? 'Selected person' }
     : undefined;
   const personItems = [
-    ...(selectedPerson ? [{ value: selectedPerson.id, label: selectedPerson.name }] : []),
-    ...(people.data ?? [])
+    ...(selectedPerson ? [{ value: selectedPerson.id, label: labelPerson(selectedPerson) }] : []),
+    ...pickerPeople
       .filter((person) => person.id !== selectedPerson?.id)
-      .map((person) => ({ value: person.id, label: person.name })),
+      .map((person) => ({ value: person.id, label: labelPerson(person) })),
   ];
   const actionOptions = Object.keys(ACTION_WORDS).sort().map((action) => ({ value: action, label: actionWords(action) }));
   if (search.action && !actionOptions.some((option) => option.value === search.action)) {
@@ -157,7 +202,7 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
             </thead>
             <tbody aria-busy={list.isFetching && !list.isFetchingNextPage}>
               {list.isPending && <SkeletonRows cols={6} rows={4} />}
-              {rows.map((row) => <AuditRow key={row.id} row={row} namesHidden={namesHidden} />)}
+              {rows.map((row) => <AuditRow key={row.id} row={row} namesHidden={namesHidden} labelPerson={labelPerson} />)}
             </tbody>
           </Table>
           {!list.isPending && rows.length === 0 && (
@@ -174,13 +219,13 @@ function AuditLogData({ me }: { me: HasCapabilities }) {
   );
 }
 
-function personName(person: { name: string } | null, namesHidden: boolean): string {
-  return person?.name ?? (namesHidden ? 'Hidden' : 'Deleted user');
+function personName(person: { id: string; name: string } | null, namesHidden: boolean, labelPerson: (person: { id: string; name: string }) => string): string {
+  return person ? labelPerson(person) : namesHidden ? 'Hidden' : 'Deleted user';
 }
 
-function AuditRow({ row, namesHidden }: { row: AuditLogRow; namesHidden: boolean }) {
-  const writer = row.impersonated ? personName(row.impersonator, namesHidden) : personName(row.actor, namesHidden);
-  const viewedAs = row.impersonated ? `As ${row.actor?.name ?? 'somebody'}` : undefined;
+function AuditRow({ row, namesHidden, labelPerson }: { row: AuditLogRow; namesHidden: boolean; labelPerson: (person: { id: string; name: string }) => string }) {
+  const writer = row.impersonated ? personName(row.impersonator, namesHidden, labelPerson) : personName(row.actor, namesHidden, labelPerson);
+  const viewedAs = row.impersonated ? `As ${row.actor ? labelPerson(row.actor) : 'somebody'}` : undefined;
   return (
     <tr>
       <td><time dateTime={row.created_at}>{formatDateTime(row.created_at)}</time></td>

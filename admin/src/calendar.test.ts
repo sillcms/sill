@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { calendarDay, calendarLoad, calendarDays, calendarItems, calendarWindow, isCalendarDate, moveCalendar, scheduledTime, scheduleTimeZone } from './calendar';
+import { calendarDay, calendarLoad, calendarDays, calendarItems, calendarWindow, isCalendarDate, localMidnight, moveCalendar, scheduledTime, scheduleTimeZone } from './calendar';
 import type { Entry } from './entries';
 import type { Release } from './releases';
 
@@ -7,6 +7,17 @@ test('invalid date links are rejected without throwing', () => {
   expect(isCalendarDate('not-a-date')).toBe(false);
   expect(isCalendarDate('2026-02-31')).toBe(false);
   expect(isCalendarDate('2024-02-29')).toBe(true);
+});
+
+test('a year under 100 stays the typed year at local midnight', () => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'UTC';
+  try {
+    expect(localMidnight('0098-01-02')).toBe('0098-01-02T00:00:00.000Z');
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });
 
 test('month and week grids stay on date boundaries across years', () => {
