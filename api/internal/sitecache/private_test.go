@@ -101,6 +101,9 @@ func TestCredentialedResponsesArePrivate(t *testing.T) {
 		{"empty authorization", "/about/", map[string]string{"Authorization": ""}},
 		{"preview token", "/preview/abc/", nil},
 		{"mixed-case preview", "/PreView/abc", nil},
+		{"theme preview", "/preview/abc/site/", nil},
+		{"theme preview of a page", "/preview/abc/site/blog/", nil},
+		{"mixed-case theme preview", "/preview/abc/Site/blog/hello", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,6 +141,11 @@ func TestStaticModePreviewIsPrivate(t *testing.T) {
 	status, header, _ := request(t, app, http.MethodGet, "/PreView/abc/", nil)
 	if status != http.StatusOK {
 		t.Fatalf("static preview status = %d, want 200", status)
+	}
+	assertPrivate(t, header)
+	status, header, _ = request(t, app, http.MethodGet, "/preview/abc/site/blog/", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("static theme preview status = %d, want 404", status)
 	}
 	assertPrivate(t, header)
 }
@@ -328,6 +336,7 @@ func TestCredentialedResponsesDropCDNOverrideHeaders(t *testing.T) {
 		{"session", "/about/", map[string]string{"Cookie": auth.SessionCookieName + "=abc"}},
 		{"api token", "/about/", map[string]string{"Authorization": "Bearer cms_abc"}},
 		{"preview token", "/preview/abc/", nil},
+		{"theme preview of a page", "/preview/abc/site/blog/", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, header, _ := request(t, app, http.MethodGet, tc.path, tc.headers)

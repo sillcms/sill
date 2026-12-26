@@ -4,7 +4,7 @@
 // server mode, at /preview/<token>/section/<key>/, and only for lp_ tokens: a
 // share link's page has no edit layer to swap with.
 import Section from "../components/Section.astro";
-import { previewEntry } from "../lib/cms";
+import { previewEntry, siteSettings } from "../lib/cms";
 import { markLivePreview } from "../lib/editable";
 import { withGlobals } from "../lib/globals";
 import { isSection, sectionHidden, sectionIdIsStable, uniqueSectionAnchors } from "../lib/sections";
@@ -36,5 +36,7 @@ if (status !== 200 || !block || !isSection(block) || sectionHidden(block) || !se
   return new Response(null, { status: status === 200 ? 404 : status, headers });
 }
 markLivePreview();
+// Section takes the site's theme from the settings this request has read.
+await siteSettings();
 ---
 <Section block={block} position={String(index + 1)} />

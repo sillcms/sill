@@ -1,10 +1,10 @@
 # Starter theme
 
-The default theme, used when `SITE_THEME` is empty or unknown.
+The default theme, used when no theme is chosen in the admin and `SITE_THEME` is empty or unknown, and when the chosen theme is no longer in the code. See [Themes](../../../../docs/guides/themes.md) for its options.
 
 ## Styles
 
-`Layout.astro` imports `layout.css` and `archive.astro` imports `archive.css`. Colors and fonts are custom properties from `tokens.ts`, served at `/theme/starter.css`. Keep styles in these files; inline `<style>` and `style` attributes fail `web/test/inline.test.ts`.
+`Layout.astro` imports `layout.css` and `archive.astro` imports `archive.css`. Colors and fonts are custom properties from `tokens.ts`, served at `/theme/starter.css`, or at `/theme/starter.<colour>.css` with an accent colour chosen in the admin. Keep styles in these files; inline `<style>` and `style` attributes fail `web/test/inline.test.ts`.
 
 ## Section styles
 

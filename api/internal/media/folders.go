@@ -93,7 +93,7 @@ type ListFilter struct {
 	MIME []string
 	// MissingAlt keeps only images whose alt text in Lang is empty.
 	MissingAlt bool
-	// Unused keeps only files that no entry or draft uses.
+	// Unused keeps only files that no entry, draft or theme uses.
 	Unused bool
 	// Sort is "newest" (the default when empty), "oldest", "name" or "size".
 	Sort   string
@@ -118,8 +118,9 @@ var listOrder = map[string]string{
 	"size":   `m.size DESC,m.id`,
 }
 
-// ListItem is a file in the library list with the number of entries that
-// use it, counting an entry once however many places in it show the file.
+// ListItem is a file in the library list with the number of entries and theme
+// options that use it, counting an entry once however many places in it show
+// the file.
 type ListItem struct {
 	Item
 	UseCount int `json:"use_count"`
@@ -523,7 +524,7 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 		AND ($5='' OR m.filename ILIKE $5 OR COALESCE(mt.alt,m.alt) ILIKE $5 OR COALESCE(mt.caption,m.caption) ILIKE $5)
 		AND ($6='' OR ($6='image')=(m.mime LIKE 'image/%'))
 		AND (NOT $7 OR (m.mime LIKE 'image/%' AND COALESCE(mt.alt,m.alt)=''))
-		AND (NOT $8 OR NOT EXISTS (SELECT 1 FROM media_references r WHERE r.media_id=m.id))
+		AND (NOT $8 OR NOT (EXISTS (SELECT 1 FROM media_references r WHERE r.media_id=m.id) OR EXISTS (SELECT 1 FROM theme_options o WHERE o.media_id=m.id)))
 		AND (cardinality($9::text[])=0 OR m.mime LIKE ANY($9))`
 	mimes := make([]string, len(f.MIME))
 	for i, m := range f.MIME {
@@ -590,8 +591,10 @@ func (s *Store) withUseCounts(ctx context.Context, items []Item) ([]ListItem, er
 	if len(items) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT media_id,count(DISTINCT entry_id) FROM media_references
-		WHERE media_id=ANY($1) GROUP BY media_id`, ids)
+	rows, err := s.pool.Query(ctx, `SELECT media_id,sum(n)::int FROM (
+			SELECT media_id,count(DISTINCT entry_id) AS n FROM media_references WHERE media_id=ANY($1) GROUP BY media_id
+			UNION ALL SELECT media_id,count(*) FROM theme_options WHERE media_id=ANY($1) GROUP BY media_id) u
+		GROUP BY media_id`, ids)
 	if err != nil {
 		return nil, err
 	}

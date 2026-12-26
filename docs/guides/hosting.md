@@ -67,7 +67,7 @@ A static export can also be served by another host: a CI build with `OUTPUT=stat
 
 Image placeholders (the blurred preview shown while a photo loads) are inline `data:` images. A `Content-Security-Policy` on the host must allow `data:` in `img-src`, or browsers block them and the image space stays empty until the photo arrives.
 
-When Plausible analytics is connected, every page loads `https://plausible.io/js/script.js` as an external file; there is no inline script. A `Content-Security-Policy` must allow `https://plausible.io` in both `script-src` and `connect-src` (the script sends page views there), and needs no `unsafe-inline`.
+When Plausible analytics is connected, every page except a preview loads `https://plausible.io/js/script.js` as an external file; there is no inline script. A `Content-Security-Policy` must allow `https://plausible.io` in both `script-src` and `connect-src` (the script sends page views there), and needs no `unsafe-inline`.
 
 To keep the not-found log filling, build the export with `NOT_FOUND_BEACON_URL=https://<front door>/api/public/v1/not-found`. The exported 404 page then sends the missing path and the visitor's referrer there with `navigator.sendBeacon`. Limits:
 

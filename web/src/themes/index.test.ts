@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { getTheme, getThemeKey, themes } from "./index";
+import { withRequestSettings } from "../lib/cms";
+import { activeTheme, getTheme, getThemeKey, themes } from "./index";
 import * as twentyTwentyFive from "./twentytwentyfive";
 
 test("the registry maps the starter theme contract", () => {
@@ -65,6 +66,19 @@ test("getTheme reads SITE_THEME and falls back to starter", () => {
   }
 });
 
+test("the theme chosen in the admin wins over SITE_THEME, and one that left the code gives way to starter", () => {
+  const original = process.env.SITE_THEME;
+  try {
+    process.env.SITE_THEME = "business";
+    expect(activeTheme({}).meta.key).toBe("business");
+    expect(activeTheme({ theme: { key: "twentytwentyfive", options: {} } }).meta.key).toBe("twentytwentyfive");
+    expect(activeTheme({ theme: { key: "gone", options: {} } }).meta.key).toBe("starter");
+  } finally {
+    if (original === undefined) delete process.env.SITE_THEME;
+    else process.env.SITE_THEME = original;
+  }
+});
+
 test("Sill's own themes declare no section styles, and the renderer serves the active theme's without their components", async () => {
   for (const theme of Object.values(themes)) expect(theme.sectionStyles).toBeUndefined();
   const starter = themes.starter;
@@ -74,15 +88,20 @@ test("Sill's own themes declare no section styles, and the renderer serves the a
     ...starter,
     sectionStyles: { sectionCards: [{ key: "diagram", label: "Diagram", description: "Cards joined by arrows.", component }] },
   };
-  process.env.SITE_THEME = "starter";
+  // The theme chosen in the admin has the styles; SITE_THEME is named beside it.
+  process.env.SITE_THEME = "business";
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => Response.json({ data: { languages: {}, theme: { key: "starter", options: {} } } }), { preconnect: fetchBefore.preconnect });
   try {
     const { GET } = await import("../pages/section-styles.json");
-    const response = await GET(Object.create(null));
+    const response = await withRequestSettings(() => GET(Object.create(null)));
     expect(await response.json()).toEqual({
       theme: "starter",
+      server_theme: "business",
       styles: { sectionCards: [{ key: "diagram", label: "Diagram", description: "Cards joined by arrows." }] },
     });
   } finally {
+    globalThis.fetch = fetchBefore;
     themes.starter = starter;
     if (themeBefore === undefined) delete process.env.SITE_THEME;
     else process.env.SITE_THEME = themeBefore;

@@ -1,5 +1,6 @@
 export const settingsSections = [
   { id: 'general', label: 'General', to: '/settings', description: 'The name, address and time zone for your site.' },
+  { id: 'theme', label: 'Theme', to: '/settings/theme', description: 'How your site looks: the theme, its colour, logo and texts.' },
   { id: 'languages', label: 'Languages', to: '/settings/languages', description: 'The languages your site serves and which one comes first.' },
   { id: 'globals', label: 'Globals', to: '/settings/globals', description: 'Site-wide fields such as the phone, address and footer text, per language.' },
   { id: 'seo', label: 'SEO defaults', to: '/settings/seo', description: 'What search engines and share cards see when an entry leaves a field empty.' },
@@ -9,9 +10,10 @@ export const settingsSections = [
   { id: 'cache', label: 'Cache', to: '/settings/cache', description: 'How long a stored copy of each page is served before it is rendered again.' },
 ] as const;
 
-export type SettingsSection = Exclude<typeof settingsSections[number]['id'], 'languages' | 'globals' | 'agents'>;
+export type SettingsSection = Exclude<typeof settingsSections[number]['id'], 'theme' | 'languages' | 'globals' | 'agents'>;
 
 export function settingSection(key: string): typeof settingsSections[number]['id'] {
+  if (key === 'theme') return 'theme';
   if (key === 'default_language') return 'languages';
   if (key === 'require_approval' || key === 'writing_brief') return 'editorial';
   if (key === 'scheduled_publishing' || key === 'render_mode' || key.startsWith('language_fallback')) return 'publishing';

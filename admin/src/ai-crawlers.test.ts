@@ -13,6 +13,7 @@ function settings(agent_settings: SiteSettings['agent_settings']): SiteSettings 
     google_site_verification: '',
     bing_site_verification: '',
     timezone: 'UTC',
+    theme: { key: null, options: {} },
     site_url: 'https://example.org',
     maintenance_mode: false,
     robots_txt: '',

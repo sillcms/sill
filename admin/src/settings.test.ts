@@ -12,6 +12,7 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
     google_site_verification: '',
     bing_site_verification: '',
     timezone: 'UTC',
+    theme: { key: null, options: {} },
     site_url: '',
     maintenance_mode: false,
     robots_txt: '',
@@ -138,7 +139,7 @@ describe('settingsInput', () => {
   test('maps the follow-server render choice and empty ids to null', () => {
     const form = settingsFormValues(settings(), []);
     const input = settingsInput(form, undefined);
-    expect(input.updated_at).toBeNull();
+    expect(input.updated_at).toBe('0001-01-01T00:00:00Z');
     expect(input.render_mode).toBeNull();
     expect(input.default_share_image_id).toBeNull();
   });

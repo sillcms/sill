@@ -1,0 +1,84 @@
+.th-form {
+  display: grid;
+  gap: var(--sp-24);
+}
+
+.th-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: var(--sp-12);
+}
+
+.th-work {
+  display: grid;
+  grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
+  gap: var(--sp-24);
+  align-items: start;
+}
+
+.th-save {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  padding-block: var(--sp-12);
+  background: var(--page);
+  border-block-start: 1px solid var(--line);
+}
+
+.th-color {
+  flex-wrap: wrap;
+}
+
+.th-color .ui-inp {
+  flex: 1 1 7rem;
+  min-inline-size: 0;
+}
+
+.th-swatch {
+  inline-size: 2.75rem;
+  block-size: 2.25rem;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.th-image {
+  max-inline-size: 100%;
+  max-block-size: 4rem;
+  object-fit: contain;
+  object-position: left;
+}
+
+.th-frame-box {
+  block-size: clamp(24rem, 62vh, 44rem);
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--fill);
+}
+
+.th-frame {
+  display: block;
+  margin-inline: auto;
+  block-size: calc(100% / var(--th-scale, 1));
+  border: 0;
+  background: #fff;
+  transform: scale(var(--th-scale, 1));
+  transform-origin: 0 0;
+}
+
+.th-frame[data-width='desktop'] {
+  inline-size: 1280px;
+}
+
+.th-frame[data-width='phone'] {
+  inline-size: 390px;
+}
+
+@media (max-width: 1199px) {
+  .th-work {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

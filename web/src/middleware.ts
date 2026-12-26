@@ -5,11 +5,13 @@ import { withEditScope } from "./lib/editable";
 import { rendererBuild, rendererBuildHeader } from "./lib/renderer-build";
 
 const build = rendererBuild();
+// The page at /preview/ itself is one of the site's own.
+const previewAddress = /^\/preview\/+[^/]/i;
 
-export const onRequest = defineMiddleware((context, next) => withEditScope(() => withSiteHeaders(context.locals, next, context.request.signal)));
+export const onRequest = defineMiddleware((context, next) => withEditScope(() => withSiteHeaders(context.locals, next, context.request.signal, previewAddress.test(context.url.pathname))));
 
 /** Sets the site headers on a rendered response; locals carries what the route rendered. */
-export function withSiteHeaders(locals: App.Locals, next: () => Promise<Response>, signal?: AbortSignal): Promise<Response> {
+export function withSiteHeaders(locals: App.Locals, next: () => Promise<Response>, signal?: AbortSignal, preview = false): Promise<Response> {
   return withRequestSettings(async () => {
     const response = await next();
     const contentType = response.headers.get("content-type") ?? "";
@@ -34,5 +36,5 @@ export function withSiteHeaders(locals: App.Locals, next: () => Promise<Response
       statusText: response.statusText,
       headers,
     });
-  }, signal);
+  }, signal, preview);
 }

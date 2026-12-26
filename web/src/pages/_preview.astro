@@ -8,13 +8,15 @@ import { contentModel, languages, previewEntry, siteSettings } from "../lib/cms"
 import { markLivePreview } from "../lib/editable";
 import { withGlobals } from "../lib/globals";
 import { bodiesInOneDocument } from "../lib/sections";
-import { getTheme, type EntryProps, type NotFoundProps, type ThemeComponent } from "../themes";
+import { activeTheme, type EntryProps, type NotFoundProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
 import { entryTemplateContext } from "../themes/templates";
 
 const token = Astro.params.token ?? "";
 const live = token.startsWith("lp_");
-const [found, langs, settings, model] = await Promise.all([previewEntry(token), languages(), siteSettings(), contentModel()]);
+const [found, langs, stored, model] = await Promise.all([previewEntry(token), languages(), siteSettings(), contentModel()]);
+// Previews leave analytics out.
+const settings = { ...stored, analytics: null };
 if (live && found.state === "ok") markLivePreview();
 // A live preview's draft is dropped when its session ends, so for it "not found"
 // means the editor signed out or the draft was replaced: the sign-in prompt fits.
@@ -27,7 +29,7 @@ if (preview.state === "not-found") Astro.response.status = 404;
 if (preview.state === "signed-out") Astro.response.status = 401;
 if (preview.state === "forbidden") Astro.response.status = 403;
 
-const theme = getTheme();
+const theme = activeTheme(settings);
 const ThemeLayout = theme.Layout;
 const entry = preview.state === "ok" ? await withGlobals(preview.entry, Astro.locals) : undefined;
 const templateFor = (item: EntryProps["entry"]) => themeTemplate(theme.meta.key, entryTemplateContext(item))?.component ?? theme.Entry;

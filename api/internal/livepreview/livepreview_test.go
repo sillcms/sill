@@ -2,6 +2,7 @@ package livepreview
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/settings"
 )
 
 type clock struct{ t time.Time }
@@ -272,5 +274,106 @@ func TestUserByteBudgetSpansSessionsAndSparesOtherUsers(t *testing.T) {
 	}
 	if _, err := s.Open(theirs); err != nil {
 		t.Fatalf("another user's draft was evicted: %v", err)
+	}
+}
+
+func TestEachThemeDraftHasItsOwnToken(t *testing.T) {
+	s, _ := newTestStore()
+	sess, user := uuid.New(), uuid.New()
+	entryToken, _, err := s.Put(sess, user, uuid.New(), in("a post"), 10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(session uuid.UUID, key, accent string) string {
+		t.Helper()
+		token, _, err := s.PutTheme(session, user, settings.PublicTheme{Key: key, Options: map[string]any{"accent": accent}}, 10)
+		if err != nil || !IsToken(token) {
+			t.Fatalf("theme token = %q, %v; want a live preview token", token, err)
+		}
+		return token
+	}
+	starter := put(sess, "starter", "#0057b8")
+	// Another tab, or an answer that comes too late.
+	business, green := put(sess, "business", "#0057b8"), put(sess, "starter", "#0a5c36")
+	if starter == entryToken || starter == business || starter == green || business == green {
+		t.Fatalf("tokens %q, %q, %q and the entry's %q; want one for each", starter, business, green, entryToken)
+	}
+	for token, want := range map[string][2]string{starter: {"starter", "#0057b8"}, business: {"business", "#0057b8"}, green: {"starter", "#0a5c36"}} {
+		if d, err := s.Open(token); err != nil || d.Theme == nil || d.Theme.Key != want[0] || d.Theme.Options["accent"] != want[1] {
+			t.Errorf("theme draft = %+v, %v; want %v", d, err, want)
+		}
+	}
+	if again := put(sess, "starter", "#0057b8"); again != starter {
+		t.Errorf("the same theme again = %q; want the held token %q", again, starter)
+	}
+	if d, err := s.Open(entryToken); err != nil || d.Theme != nil || d.Input.Title != "a post" {
+		t.Fatalf("entry draft = %+v, %v; want the entry untouched", d, err)
+	}
+	if other := put(uuid.New(), "starter", "#0057b8"); other == starter {
+		t.Fatal("another session got the token of this one")
+	}
+	s.ForgetSession(user, sess)
+	for _, token := range []string{starter, business, green} {
+		if _, err := s.Open(token); !errors.Is(err, ErrNotFound) {
+			t.Errorf("theme draft after its session ended = %v, want ErrNotFound", err)
+		}
+	}
+}
+
+func TestThemesAndEntriesHaveTheirOwnDraftCaps(t *testing.T) {
+	s, clock := newTestStore()
+	sess, user := uuid.New(), uuid.New()
+	var entries []string
+	for range MaxSessionDrafts {
+		clock.t = clock.t.Add(time.Second)
+		token, _, err := s.Put(sess, user, uuid.New(), in("a post"), 10, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, token)
+	}
+	var tokens []string
+	for i := range MaxSessionDrafts + 5 {
+		clock.t = clock.t.Add(time.Second)
+		token, _, err := s.PutTheme(sess, user, settings.PublicTheme{Key: "starter", Options: map[string]any{"accent": fmt.Sprintf("#%06x", i)}}, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens = append(tokens, token)
+	}
+	for i, token := range entries {
+		if _, err := s.Open(token); err != nil {
+			t.Errorf("entry draft %d = %v, want it kept", i, err)
+		}
+	}
+	if _, err := s.Open(tokens[0]); !errors.Is(err, ErrNotFound) {
+		t.Errorf("oldest theme = %v, want ErrNotFound", err)
+	}
+	if _, err := s.Open(tokens[len(tokens)-1]); err != nil {
+		t.Errorf("newest theme = %v, want it kept", err)
+	}
+	if want := 2 * MaxSessionDrafts; len(s.drafts) != want || len(s.tokens) != want || s.bytes != want*10 {
+		t.Errorf("%d drafts, %d tokens, %d bytes; want %d of 10 bytes", len(s.drafts), len(s.tokens), s.bytes, want)
+	}
+}
+
+func TestThemeDraftNeverTakesTheRoomOfAnEntry(t *testing.T) {
+	s, _ := newTestStore()
+	sess, user := uuid.New(), uuid.New()
+	var entries []string
+	for range MaxUserBytes / MaxDraftBytes {
+		token, _, err := s.Put(sess, user, uuid.New(), in("a post"), MaxDraftBytes, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, token)
+	}
+	if _, _, err := s.PutTheme(sess, user, settings.PublicTheme{Key: "starter"}, 10); !errors.Is(err, ErrFull) {
+		t.Errorf("theme with no room left = %v, want ErrFull", err)
+	}
+	for i, token := range entries {
+		if _, err := s.Open(token); err != nil {
+			t.Errorf("entry draft %d = %v, want it kept", i, err)
+		}
 	}
 }

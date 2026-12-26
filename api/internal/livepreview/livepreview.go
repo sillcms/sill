@@ -6,7 +6,9 @@ package livepreview
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/settings"
 )
 
 // TokenPrefix starts every live preview token, so the renderer's preview route
@@ -27,9 +30,9 @@ const TokenPrefix = "lp_"
 const TTL = 30 * time.Minute
 
 // Limits on what the store holds in memory. A draft over MaxDraftBytes is
-// refused. A session holds at most MaxSessionDrafts drafts, a user's sessions
+// refused. A session holds at most MaxSessionDrafts entries and as many themes, a user's sessions
 // together at most MaxUserBytes, and the store at most MaxTotalBytes. A
-// session over its draft cap loses its own oldest drafts; a user over the byte
+// session over its draft cap loses its own oldest of that kind; a user over the byte
 // limits loses that user's oldest drafts, from any of their sessions. Another
 // user's drafts are never evicted, so one user cannot fill the store alone.
 const (
@@ -52,8 +55,10 @@ var (
 	ErrFull = errors.New("live preview store is full")
 )
 
-// Draft is one editor's unsaved copy of an entry.
+// Draft is one editor's unsaved copy of an entry, or the theme an administrator
+// is trying out: then Theme is set, and EntryID and Input are empty.
 type Draft struct {
+	Theme     *settings.PublicTheme
 	EntryID   uuid.UUID
 	SessionID uuid.UUID
 	UserID    uuid.UUID
@@ -65,11 +70,14 @@ type Draft struct {
 	size    int
 	updated time.Time
 	token   string
+	key     key
 }
 
+// key names a session's draft of an entry, or by its content one of its themes.
 type key struct {
 	session uuid.UUID
 	entry   uuid.UUID
+	theme   [sha256.Size]byte
 }
 
 // Store keeps drafts by token. The zero value is not usable; call NewStore.
@@ -99,6 +107,23 @@ func IsToken(token string) bool {
 // earlier request cannot put older text over a newer draft, and the held
 // draft's token is returned.
 func (s *Store) Put(sessionID, userID, entryID uuid.UUID, in content.Input, size int, revision int64) (string, time.Time, error) {
+	return s.put(Draft{SessionID: sessionID, UserID: userID, EntryID: entryID, Input: in, size: size, Revision: revision, key: key{session: sessionID, entry: entryID}})
+}
+
+// PutTheme saves a theme the session is trying out and returns its token. Each
+// theme with its options has a token of its own, which never shows another one:
+// an open preview stays what its page says, whatever another tab or a late
+// request sends. The same theme sent again keeps its token and lasts longer.
+func (s *Store) PutTheme(sessionID, userID uuid.UUID, theme settings.PublicTheme, size int) (string, time.Time, error) {
+	content, err := json.Marshal(theme)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return s.put(Draft{SessionID: sessionID, UserID: userID, Theme: &theme, size: size, key: key{session: sessionID, theme: sha256.Sum256(content)}})
+}
+
+func (s *Store) put(next Draft) (string, time.Time, error) {
+	sessionID, userID, size, revision := next.SessionID, next.UserID, next.size, next.Revision
 	if size > MaxDraftBytes {
 		return "", time.Time{}, ErrTooLarge
 	}
@@ -106,22 +131,22 @@ func (s *Store) Put(sessionID, userID, entryID uuid.UUID, in content.Input, size
 	defer s.mu.Unlock()
 	now := s.now()
 	s.sweep(now)
-	k := key{session: sessionID, entry: entryID}
+	k := next.key
 	if token, ok := s.tokens[k]; ok {
 		held := s.drafts[token]
 		if revision < held.Revision {
 			return token, held.ExpiresAt, nil
 		}
 		s.bytes += size - held.size
-		held.Input, held.size, held.Revision = in, size, revision
+		held.Input, held.Theme, held.size, held.Revision = next.Input, next.Theme, size, revision
 		held.ExpiresAt, held.updated = now.Add(TTL), now
-		if !s.makeRoom(sessionID, userID, token, false, 0) {
+		if !s.makeRoom(sessionID, userID, next.Theme != nil, token, false, 0) {
 			s.drop(token)
 			return "", time.Time{}, ErrFull
 		}
 		return token, held.ExpiresAt, nil
 	}
-	if !s.makeRoom(sessionID, userID, "", true, size) {
+	if !s.makeRoom(sessionID, userID, next.Theme != nil, "", true, size) {
 		return "", time.Time{}, ErrFull
 	}
 	var random [32]byte
@@ -129,10 +154,8 @@ func (s *Store) Put(sessionID, userID, entryID uuid.UUID, in content.Input, size
 		return "", time.Time{}, err
 	}
 	token := TokenPrefix + hex.EncodeToString(random[:])
-	d := &Draft{
-		EntryID: entryID, SessionID: sessionID, UserID: userID, Input: in,
-		ExpiresAt: now.Add(TTL), Revision: revision, size: size, updated: now, token: token,
-	}
+	d := &next
+	d.ExpiresAt, d.updated, d.token = now.Add(TTL), now, token
 	s.drafts[token] = d
 	s.tokens[k] = token
 	s.bytes += size
@@ -142,10 +165,12 @@ func (s *Store) Put(sessionID, userID, entryID uuid.UUID, in content.Input, size
 
 // makeRoom evicts drafts, never keep, until the session is under its draft
 // cap and the user and the store are under their byte limits, with room for
-// one more draft of the given size when adding. The draft cap evicts the
-// session's oldest; the byte limits evict the user's oldest. It reports
+// one more draft of the given size when adding. The draft cap counts entries
+// and themes apart and evicts the session's oldest of the same kind, so trying
+// out themes never closes an entry's preview; the byte limits evict the user's
+// oldest, and for a theme only an older theme. It reports
 // whether there is room.
-func (s *Store) makeRoom(sessionID, userID uuid.UUID, keep string, adding bool, size int) bool {
+func (s *Store) makeRoom(sessionID, userID uuid.UUID, theme bool, keep string, adding bool, size int) bool {
 	extra := 0
 	if adding {
 		extra = 1
@@ -159,10 +184,10 @@ func (s *Store) makeRoom(sessionID, userID uuid.UUID, keep string, adding bool, 
 			}
 			userBytes += d.size
 			evictable := d.token != keep
-			if evictable && (oldestOfUser == nil || d.updated.Before(oldestOfUser.updated)) {
+			if evictable && (!theme || d.Theme != nil) && (oldestOfUser == nil || d.updated.Before(oldestOfUser.updated)) {
 				oldestOfUser = d
 			}
-			if d.SessionID != sessionID {
+			if d.SessionID != sessionID || (d.Theme != nil) != theme {
 				continue
 			}
 			count++
@@ -279,5 +304,5 @@ func (s *Store) drop(token string) {
 	}
 	s.bytes -= d.size
 	delete(s.drafts, token)
-	delete(s.tokens, key{session: d.SessionID, entry: d.EntryID})
+	delete(s.tokens, d.key)
 }
