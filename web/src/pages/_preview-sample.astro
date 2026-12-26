@@ -19,7 +19,9 @@ const headers = {
 };
 for (const [name, value] of Object.entries(headers)) Astro.response.headers.set(name, value);
 
-const [langs, settings] = await Promise.all([languages(), siteSettings()]);
+const [langs, stored] = await Promise.all([languages(), siteSettings()]);
+// Previews leave analytics out.
+const settings = { ...stored, analytics: null };
 const theme = activeTheme(settings);
 const type = Astro.params.type ?? "";
 // The style, or the section's key when the sample is of the draft.

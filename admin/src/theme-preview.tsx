@@ -106,7 +106,8 @@ export function ThemePreview({
             data-width={width}
             title={theme ? `Your site in the theme ${theme.name}` : 'Your site'}
             src={drawn.url}
-            sandbox={frameSandbox(drawn.url, window.location.origin)}
+            // The site's search is a form.
+            sandbox={`${frameSandbox(drawn.url, window.location.origin)} allow-forms`}
             referrerPolicy="no-referrer"
           />
         </div>

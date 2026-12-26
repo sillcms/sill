@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api, ApiError, type Fetcher } from './api';
 import type { LivePreview } from './preview';
-import { settingsFormValues, settingsInput, type SiteSettings, type SiteSettingsInput } from './settings';
+import { saveSettings, settingsFormValues, settingsInput, type SiteSettings, type SiteSettingsInput } from './settings';
 
 export type Theme = components['schemas']['Theme'];
 export type ThemeOption = components['schemas']['ThemeOption'];
@@ -37,23 +37,22 @@ const hexColor = /^#[0-9a-f]{6}$/i;
 
 // The checks the browser can make; whether a colour can be read on the theme's
 // background is the server's answer, which the preview brings while typing.
+function optionIssues(theme: Theme, values: ThemeFormValues): { key: string; message: string }[] {
+  return theme.options.flatMap(({ key, type, max_length: max = 0 }) => {
+    const value = (values.options[theme.key]?.[key] ?? '').trim();
+    if (type === 'color' && value !== '' && !hexColor.test(value)) return [{ key, message: 'Use a hex colour such as #0057b8.' }];
+    if (type === 'text' && [...value].length > max) return [{ key, message: `Use at most ${max} characters.` }];
+    return [];
+  });
+}
+
+// Only the options on screen can fail the form; saveTheme deals with those of the other themes.
 export function themeFormSchema(themes: readonly Theme[]) {
-  const shape: Record<string, z.ZodType<Record<string, string>, Record<string, string>>> = {};
-  for (const theme of themes) {
-    const fields: Record<string, z.ZodType<string, string>> = {};
-    for (const option of theme.options) {
-      const text = z.string();
-      const max = option.max_length ?? 0;
-      fields[option.key] =
-        option.type === 'color'
-          ? text.refine((value) => value.trim() === '' || hexColor.test(value.trim()), 'Use a hex colour such as #0057b8.')
-          : option.type === 'text'
-            ? text.refine((value) => [...value.trim()].length <= max, `Use at most ${max} characters.`)
-            : text;
-    }
-    shape[theme.key] = z.object(fields);
-  }
-  return z.object({ key: z.string(), options: z.object(shape) });
+  return z.object({ key: z.string(), options: z.record(z.string(), z.record(z.string(), z.string())) }).superRefine((values, ctx) => {
+    const shown = siteTheme(themes, values.key, undefined).theme;
+    if (!shown) return;
+    for (const { key, message } of optionIssues(shown, values)) ctx.addIssue({ code: 'custom', message, path: ['options', shown.key, key] });
+  });
 }
 
 // The theme the site has for a choice. missing is a chosen key that is not in
@@ -65,15 +64,41 @@ export function siteTheme(themes: readonly Theme[], key: string, serverTheme: st
   return { theme: chosen ?? themes.find((theme) => theme.key === FALLBACK), missing: !chosen };
 }
 
+function changedThemes(settings: SiteSettings, themes: readonly Theme[], values: ThemeFormValues): Theme[] {
+  const stored = themeFormValues(themes, settings.theme).options;
+  return themes.filter((theme) => theme.options.some(({ key }) => values.options[theme.key]?.[key] !== stored[theme.key]?.[key]));
+}
+
 // Saves the choice, and the options of only the themes whose options changed:
 // a file another theme named can be gone by now, and its field is not on screen.
 export function themeInput(settings: SiteSettings, themes: readonly Theme[], values: ThemeFormValues): SiteSettingsInput {
-  const stored = themeFormValues(themes, settings.theme).options;
-  const changed = Object.entries(values.options).filter(([theme, options]) => Object.entries(options).some(([key, value]) => value !== stored[theme]?.[key]));
   return {
     ...settingsInput(settingsFormValues(settings, []), settings.updated_at),
-    theme: { key: values.key === SERVER_CHOICE ? null : values.key, options: Object.fromEntries(changed) },
+    theme: {
+      key: values.key === SERVER_CHOICE ? null : values.key,
+      options: Object.fromEntries(changedThemes(settings, themes, values).map(({ key }) => [key, values.options[key] ?? {}])),
+    },
   };
+}
+
+// A theme whose fields are not on screen must not stop a save, because nobody
+// would see what to correct. While one of its new options is not valid, it keeps
+// its stored ones and is in leftOut.
+export async function saveTheme(settings: SiteSettings, themes: readonly Theme[], values: ThemeFormValues): Promise<{ saved: SiteSettings; leftOut: Theme[] }> {
+  const shown = siteTheme(themes, values.key, undefined).theme;
+  const hidden = changedThemes(settings, themes, values).filter((theme) => theme !== shown);
+  const leftOut = hidden.filter((theme) => optionIssues(theme, values).length > 0);
+  for (;;) {
+    try {
+      const { data: saved } = await saveSettings(themeInput(settings, themes.filter((theme) => !leftOut.includes(theme)), values));
+      return { saved, leftOut };
+    } catch (err) {
+      // The server stops at the first option it refuses, so the next try can name another theme.
+      const refused = hidden.find((theme) => !leftOut.includes(theme) && Object.keys(optionErrors(err, theme.key)).length > 0);
+      if (!refused) throw err;
+      leftOut.push(refused);
+    }
+  }
 }
 
 export type ThemePreviewInput = { key: string; options: Record<string, string> };

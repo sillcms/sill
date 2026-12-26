@@ -33,6 +33,8 @@ Preconditions:
 - **Options.** Fill `Accent colour` with `#9b1c1c` and `Opening hours` with two lines, then `vs drive click --role button --name "Choose…"` and click the button with the file's name. The preview shows all three. Cross-check: `vs drive http GET /theme/business.9b1c1c.css` is 200, and `vs drive api GET /api/public/v1/settings` has no `theme`.
 - **Save.** `vs drive click --role button --name "Save theme"`, `vs drive expect --text "Theme saved. Your site shows it in a few seconds."`. After about five seconds `vs drive open / --site` shows Business with the logo and the hours.
 - **Restore.** Open the screen again, choose Starter, save, choose `<Business>`: the colour, the logo and the hours are back before a save.
+- **Hidden theme.** Choose `<Business>`, fill `Accent colour` with `red`, choose Starter and save. The save goes through, the note under the button says that the new options of Business were not saved, and `<Business>` still has `red` with its error.
+- **Links in the preview.** In the frame, follow a menu link and use `Search`: the address stays under `/preview/<token>/site/` and the theme stays the one on screen.
 - **Preview link.** Take the address of `Open in a new tab` from a snapshot. `curl -sI <address>` has `Cache-Control: private, no-store` and `X-Robots-Tag: noindex, nofollow`. After `Sign out` in the account menu the same address answers 404.
 - **Logo in use.** `vs drive open /media --as admin`, open the logo's details, `vs drive click --role button --name "Delete"`: the dialog says `The theme Business uses it (Logo).` Choose `Cancel`.
 - **Refused.** `vs drive open /settings/theme --as editor`, `vs drive expect --text "Only administrators can manage settings."`.

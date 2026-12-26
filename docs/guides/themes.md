@@ -20,7 +20,9 @@ installed from the admin; [adding one](#add-options-to-a-theme) is a code change
 In server mode a save clears every cached page, and the site shows the theme within a few seconds. In
 [static mode](hosting.md#static-mode) it queues a build, and the site changes when the build is live.
 
-Each theme keeps its own options. When you switch to another theme and back, they are as you left them.
+Each theme keeps its own options. When you switch to another theme and back, they are as you left them. A save also
+stores what you changed in the other themes. If one of those values is not valid, that theme keeps its stored options, and
+the page says so.
 
 ### Set on the server
 
@@ -54,7 +56,8 @@ the theme; the header then goes back to the site name.
 ## Preview
 
 The preview in Settings → Theme draws the site's own published pages with the theme and options on screen, saved or
-not. Its links lead to other pages in the same preview. Visitors keep seeing the saved theme.
+not. Its links and its search lead to other pages in the same preview; links to other sites lead there. Visitors keep
+seeing the saved theme.
 
 It works like the editor's [live preview](admin.md#live-preview). Its address is a link with a random token that opens only while
 the session that made it is signed in, for up to 30 minutes after the last change. Anyone who has the link can open
@@ -64,7 +67,8 @@ A static site has no previews, so there the page says so instead.
 
 ## Who can change it
 
-Reading and changing the theme needs `settings:manage`, which only administrators have. An
+Reading and changing the theme needs `settings:manage`, which only administrators have. The logo is a file in the
+media library like any other: whoever uploaded it can still replace or delete it there, and every page changes with it. An
 [API token](../reference/api.md#users-roles-and-tokens) can save the theme with the other site settings when it has that scope, but the preview
 needs a browser session. See [Theme choice](../reference/api.md#theme-choice).
 

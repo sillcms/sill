@@ -52,7 +52,7 @@ afterEach(() => {
 type Sent = { path: string; body: { key?: string; options?: Record<string, string>; theme?: SiteSettings['theme']; updated_at?: string } };
 const previewURL = 'https://site.example/preview/lp_x/site/';
 
-async function mount(saved: SiteSettings, answer: (sent: Sent) => Response | undefined = () => undefined) {
+async function mount(saved: SiteSettings, answer: (sent: Sent) => Response | Promise<Response> | undefined = () => undefined) {
   const sent: Sent[] = [];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -61,7 +61,7 @@ async function mount(saved: SiteSettings, answer: (sent: Sent) => Response | und
       const call: Sent = { path, body: JSON.parse(String(init.body)) };
       sent.push(call);
       return (
-        answer(call) ??
+        (await answer(call)) ??
         (path === '/themes/preview'
           ? Response.json({ data: { token: 'lp_x', url: previewURL, expires_at: '2026-12-26T10:30:00Z' } })
           : Response.json({ data: { ...saved, theme: call.body.theme, updated_at: '2026-12-26T11:00:00Z' }, home_redirects: [] }))
@@ -99,9 +99,14 @@ const colorField = (host: HTMLElement) => {
   if (!input) throw new Error('no accent field');
   return input;
 };
-async function type(input: HTMLInputElement, value: string) {
+const hoursField = (host: HTMLElement) => {
+  const input = host.querySelector('textarea');
+  if (!input) throw new Error('no opening hours field');
+  return input;
+};
+async function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set?.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
@@ -133,7 +138,7 @@ test('choosing a theme previews it unsaved, and saving sends the choice and its 
     expect(previews().at(-1)?.body).toEqual({ key: 'starter', options: { accent: '#9b1c1c' } });
     const frame = host.querySelector('iframe');
     expect(frame?.getAttribute('src')).toBe(previewURL);
-    expect(frame?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin');
+    expect(frame?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms');
     expect(frame?.getAttribute('referrerpolicy')).toBe('no-referrer');
     expect(sent.some((call) => call.path === '/settings')).toBe(false);
     expect(host.textContent).toContain('Visitors still see the saved theme.');
@@ -145,6 +150,87 @@ test('choosing a theme previews it unsaved, and saving sends the choice and its 
     expect(save?.body.updated_at).toBe('2026-12-26T10:00:00Z');
     expect(card(host, 'Starter')?.textContent).toContain('In use');
     expect(card(host, 'Business')?.textContent).not.toContain('In use');
+  } finally {
+    await unmount();
+  }
+});
+
+const storedAs = (saved: SiteSettings, theme: SiteSettings['theme']) => Response.json({ data: { ...saved, theme, updated_at: '2026-12-26T11:00:00Z' }, home_redirects: [] });
+const saves = (sent: Sent[]) => sent.filter((call) => call.path === '/settings').map((call) => call.body.theme);
+
+test('what is typed while a save runs stays in its field and is still to be saved', async () => {
+  const saved = settings({ key: 'business', options: {} });
+  let respond: (response: Response) => void = () => {};
+  const { host, sent, unmount } = await mount(saved, (call) =>
+    call.path === '/settings' && saves(sent).length === 1 ? new Promise<Response>((resolve) => (respond = resolve)) : undefined,
+  );
+  try {
+    await type(colorField(host), '#9B1C1C');
+    await type(hoursField(host), 'Mon');
+    await act(async () => button(host, 'Save theme')?.click());
+    await wait(10);
+    await type(hoursField(host), 'Mon to Fri');
+    await act(async () => respond(storedAs(saved, { key: 'business', options: { business: { accent: '#9b1c1c', opening_hours: 'Mon' } } })));
+    await wait(10);
+    expect(hoursField(host).value).toBe('Mon to Fri');
+    expect(colorField(host).value).toBe('#9b1c1c');
+    expect(host.textContent).toContain('Unsaved changes.');
+
+    await act(async () => button(host, 'Save theme')?.click());
+    await wait(10);
+    expect(saves(sent)).toEqual([
+      { key: 'business', options: { business: { accent: '#9B1C1C', opening_hours: 'Mon' } } },
+      { key: 'business', options: { business: { accent: '#9b1c1c', opening_hours: 'Mon to Fri' } } },
+    ]);
+    expect(host.textContent).not.toContain('Unsaved changes.');
+  } finally {
+    await unmount();
+  }
+});
+
+test('a wrong value in a theme that is not on screen stops neither the preview nor the save, and is not lost', async () => {
+  const { host, sent, previews, unmount } = await mount(settings({ key: 'business', options: {} }));
+  try {
+    await type(colorField(host), 'red');
+    await choose(host, 'Starter');
+    expect(host.querySelector('.ui-error')).toBeNull();
+    await wait(previewDelay);
+    expect(previews().at(-1)?.body).toEqual({ key: 'starter', options: { accent: '' } });
+    await act(async () => button(host, 'Save theme')?.click());
+    await wait(10);
+    expect(saves(sent)).toEqual([{ key: 'starter', options: {} }]);
+    expect(card(host, 'Starter')?.textContent).toContain('In use');
+    expect(host.textContent).toContain('The new options of Business were not saved, because one of them was not valid.');
+
+    await choose(host, 'Business');
+    await wait(10);
+    expect(colorField(host).value).toBe('red');
+    expect(host.querySelector('.ui-error')?.textContent).toContain('Use a hex colour');
+  } finally {
+    await unmount();
+  }
+});
+
+test('a colour only the server refuses in a theme that is not on screen does not stop the save either', async () => {
+  const message = '#ffdd00 is hard to read as text on the theme’s background.';
+  const { host, sent, unmount } = await mount(settings({ key: 'business', options: {} }), (call) =>
+    (call.path === '/themes/preview' ? call.body.options?.accent : call.body.theme?.options.business?.accent) === '#ffdd00'
+      ? Response.json({ detail: message, errors: [{ field: 'theme.options.business.accent', message }] }, { status: 422 })
+      : undefined,
+  );
+  try {
+    await type(colorField(host), '#ffdd00');
+    await wait(previewDelay);
+    expect(host.querySelector('.ui-error')?.textContent).toContain(message);
+    await choose(host, 'Starter');
+    // The refusal was about the field of Business.
+    expect(host.querySelector('.ui-error')).toBeNull();
+    await type(colorField(host), '#9b1c1c');
+    await act(async () => button(host, 'Save theme')?.click());
+    await wait(10);
+    expect(saves(sent).at(-1)).toEqual({ key: 'starter', options: { starter: { accent: '#9b1c1c' } } });
+    expect(card(host, 'Starter')?.textContent).toContain('In use');
+    expect(host.textContent).toContain('The new options of Business were not saved');
   } finally {
     await unmount();
   }

@@ -445,8 +445,8 @@ export function withRequestSettings<T>(fn: () => T, signal?: AbortSignal): T {
 }
 
 /**
- * Draws the rest of this request with theme instead of the site's own. The
- * page then holds a preview's address, so it leaves analytics out.
+ * Draws the rest of this request with theme instead of the site's own.
+ * Previews leave analytics out.
  */
 export function previewWithTheme(theme: SiteTheme): void {
   const scope = requestSettings.getStore();

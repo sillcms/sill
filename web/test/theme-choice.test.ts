@@ -11,7 +11,8 @@ import { startRenderer } from "./renderer-server";
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
 const logo = { url: "/media/2026/12/logo.png", width: 300, height: 100, version: "01234567" };
-const business = { key: "business", options: { accent: "#0057b8", logo, opening_hours: "Mon to Fri\n9 to 17" } };
+// Not the theme's own accent, so a stylesheet that ignores the choice shows.
+const business = { key: "business", options: { accent: "#6b21a8", logo, opening_hours: "Mon to Fri\n9 to 17" } };
 const post = {
   id: "00000000-0000-4000-8000-000000000201",
   type: "post",
@@ -19,12 +20,33 @@ const post = {
   lang: "en",
   translation_group: "00000000-0000-4000-8000-000000000211",
   title: "Fixture post",
-  body: [{ _type: "block", _key: "a", style: "normal", markDefs: [], children: [{ _type: "span", text: "Fixture body" }] }],
+  body: [
+    {
+      _type: "block",
+      _key: "a",
+      style: "normal",
+      markDefs: [
+        { _key: "own", _type: "link", href: "https://choice.test/blog?a=1&b=2#top" },
+        { _key: "other", _type: "link", href: "https://example.com/blog" },
+      ],
+      children: [{ _type: "span", text: "Fixture body" }, { _type: "span", text: "own", marks: ["own"] }, { _type: "span", text: "other", marks: ["other"] }],
+    },
+  ],
   seo: {},
   published_at: "2026-01-02T00:00:00Z",
   updated_at: "2026-01-02T00:00:00Z",
   translations: [],
   terms: [],
+};
+const menu = {
+  location: "main",
+  lang: "en",
+  name: "Main",
+  items: [
+    { label: "About", href: "/about", new_tab: false },
+    { label: "Team", href: "https://choice.test/about#team", new_tab: false },
+    { label: "Elsewhere", href: "https://example.com/about", new_tab: false },
+  ],
 };
 const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
@@ -45,6 +67,7 @@ function answer(path: string): unknown {
   if (path === "/redirects") return { data: [] };
   if (path === "/entries") return { data: [post], next_cursor: null, counts: { en: 1 } };
   if (path === "/entries/post/en/hello") return { data: post };
+  if (path === "/menus/main/en") return { data: menu };
   if (path === "/terms") return { data: [], next_cursor: null };
   return undefined;
 }
@@ -107,7 +130,7 @@ const stylesheet = (html: string) => /<link rel="stylesheet" href="(\/theme\/[^"
 
 function expectBusiness(html: string): void {
   expect(themeOf(html)).toBe("business");
-  expect(stylesheet(html)).toBe("/theme/business.0057b8.css");
+  expect(stylesheet(html)).toBe("/theme/business.6b21a8.css");
   const header = /<a class="business-brand"[^>]*>(.*?)<\/a>/s.exec(html)?.[1] ?? "";
   expect(header).toMatch(/<img[^>]* alt="Fixture site"/);
   expect(header).toContain("logo");
@@ -124,12 +147,12 @@ test("a served page has the chosen theme and options, with one settings read", a
   expect(settingsReads).toBe(1);
 
   settingsReads = 0;
-  const css = await get("/theme/business.0057b8.css");
+  const css = await get("/theme/business.6b21a8.css");
   expect(css.headers.get("content-type")).toBe("text/css; charset=utf-8");
-  expect(await css.text()).toMatch(/--color-accent-light: #0057b8;/);
+  expect(await css.text()).toMatch(/--color-accent-light: #6b21a8;/);
   expect(settingsReads).toBe(0);
   expect((await get("/theme/business.red.css")).status).toBe(404);
-  expect((await get("/theme/gone.0057b8.css")).status).toBe(404);
+  expect((await get("/theme/gone.6b21a8.css")).status).toBe(404);
 });
 
 test("SITE_THEME decides while no theme is chosen", async () => {
@@ -152,11 +175,17 @@ test("a theme preview draws the site's own pages in the other theme and changes 
     expect(res.headers.get("cache-control"), path).toBe("private, no-store");
     expect(res.headers.get("x-robots-tag"), path).toBe("noindex, nofollow");
     expect(res.headers.get("referrer-policy"), path).toBe("no-referrer");
-    // The visitor's page loads the provider's script, which would send the preview's address away.
+    // Previews leave analytics out.
     expect(html, path).not.toContain('data-domain="fixture.test"');
-    expect(html, path).not.toMatch(/<a [^>]*href="\/(?!preview\/lp_theme\/site\/)[^"]*\/"/);
+    // Only files keep the address visitors get.
+    expect(html, path).not.toMatch(/<a [^>]*href="(?:https:\/\/choice\.test|\/(?!preview\/lp_theme\/site\/))[^".]*"/);
+    for (const link of [`${base}about/`, `${base}about/#team`, "https://example.com/about"]) expect(html, path).toContain(`href="${link}"`);
   }
-  expect(await (await get(`${base}blog/hello/`)).text()).toContain("Fixture body");
+  const page = await (await get(`${base}blog/hello/`)).text();
+  expect(page).toContain("Fixture body");
+  expect(page).toContain(`<a href="${base}blog/?a=1&amp;b=2#top">own</a>`);
+  expect(page).toContain('<a href="https://example.com/blog">other</a>');
+  expect((await get(`${base}blog/page/1/`)).headers.get("location")).toBe(`${base}blog/`);
   const live = await (await get("/blog/hello/")).text();
   expectBusiness(live);
   expect(live).toContain('data-domain="fixture.test"');
@@ -183,7 +212,7 @@ test("a static export has the chosen theme, its stylesheet and no preview", () =
   const file = (path: string) => readFileSync(join(out, path), "utf8");
   expectBusiness(file("blog/hello/index.html"));
   expectBusiness(file("404.html"));
-  expect(file("theme/business.0057b8.css")).toMatch(/--color-accent-light: #0057b8;/);
+  expect(file("theme/business.6b21a8.css")).toMatch(/--color-accent-light: #6b21a8;/);
   expect(existsSync(join(out, "theme/starter.css"))).toBe(true);
   expect(existsSync(join(out, "preview"))).toBe(false);
 });

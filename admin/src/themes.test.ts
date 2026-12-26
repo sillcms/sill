@@ -70,13 +70,24 @@ test('siteTheme follows the choice, then SITE_THEME, and falls back to starter f
 
 test('the schema takes what the server takes and names what it would refuse', () => {
   const schema = themeFormSchema(themes);
-  const values = themeFormValues(themes, { key: null, options: {} });
+  const values = themeFormValues(themes, { key: 'business', options: {} });
   const messages = (options: Record<string, string>) =>
     schema.safeParse({ ...values, options: { ...values.options, business: { ...values.options.business, ...options } } }).error?.issues.map((issue) => [issue.path.join('.'), issue.message]) ?? [];
   expect(messages({})).toEqual([]);
   expect(messages({ accent: ' #0057B8 ', opening_hours: 'ממש פתוח ' })).toEqual([]);
   expect(messages({ accent: 'red' })).toEqual([['options.business.accent', 'Use a hex colour such as #0057b8.']]);
   expect(messages({ opening_hours: 'x'.repeat(11) })).toEqual([['options.business.opening_hours', 'Use at most 10 characters.']]);
+});
+
+test('only the options on screen can fail the form', () => {
+  const schema = themeFormSchema(themes);
+  const values = themeFormValues(themes, { key: null, options: { business: { accent: 'red' } } });
+  const valid = (key: string) => schema.safeParse({ ...values, key }).success;
+  expect(valid('business')).toBe(false);
+  expect(valid('starter')).toBe(true);
+  expect(valid(SERVER_CHOICE)).toBe(true);
+  // A theme that left the code shows the options of starter.
+  expect(schema.safeParse({ key: 'gone', options: { ...values.options, starter: { accent: 'red', logo: '' } } }).success).toBe(false);
 });
 
 test('optionErrors keeps the messages of one theme', () => {

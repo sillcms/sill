@@ -2,16 +2,16 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
 import { Save } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { type Control, Controller, useForm } from 'react-hook-form';
 import { errorText } from './api';
 import { MediaPicker } from './editor/MediaPicker';
 import { sectionStylesQuery } from './editor/section-styles';
 import { applyServerErrors } from './form-errors';
 import { mediaDetailQuery } from './media';
-import { saveSettings, settingsChanged, settingsQuery, type SiteSettings } from './settings';
+import { settingsChanged, settingsQuery, type SiteSettings } from './settings';
 import { ThemePreview } from './theme-preview';
-import { optionErrors, SERVER_CHOICE, siteTheme, type Theme, themeFormSchema, type ThemeFormValues, themeFormValues, themeInput, type ThemeOption } from './themes';
+import { optionErrors, saveTheme, SERVER_CHOICE, siteTheme, type Theme, themeFormSchema, type ThemeFormValues, themeFormValues, type ThemeOption } from './themes';
 import { showToast } from './toast';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -34,9 +34,12 @@ export function ThemeForm({ settings, themes }: { settings: SiteSettings; themes
   const schema = useMemo(() => themeFormSchema(themes), [themes]);
   const {
     control,
+    getValues,
     handleSubmit,
     reset,
     setError,
+    setValue,
+    trigger,
     watch,
     formState: { errors, isDirty },
   } = useForm<ThemeFormValues>({
@@ -45,6 +48,9 @@ export function ThemeForm({ settings, themes }: { settings: SiteSettings; themes
     mode: 'onBlur',
   });
   const values = watch();
+  // A theme can come back with a value that a save left out. The form skips fields that are not
+  // mounted yet, so this waits until they are.
+  useEffect(() => void trigger(), [values.key, trigger]);
   const { theme, missing } = siteTheme(themes, values.key, serverTheme);
   const inUse = siteTheme(themes, base.theme.key ?? SERVER_CHOICE, serverTheme).theme;
   const serverName = themes.find((item) => item.key === serverTheme)?.name;
@@ -53,14 +59,22 @@ export function ThemeForm({ settings, themes }: { settings: SiteSettings; themes
   const valid = schema.safeParse(values).success;
 
   const save = useMutation({
-    mutationFn: (next: ThemeFormValues) => saveSettings(themeInput(base, themes, next)),
+    mutationFn: (next: ThemeFormValues) => saveTheme(base, themes, next),
     meta: { errorToast: false },
-    onSuccess: ({ data: saved }) => {
+    onSuccess: ({ saved, leftOut }, sent) => {
       queryClient.setQueryData(settingsQuery.queryKey, saved);
       void queryClient.invalidateQueries({ queryKey: sectionStylesQuery.queryKey });
       setBase(saved);
       setConflict(false);
+      const typed = getValues();
       reset(themeFormValues(themes, saved.theme));
+      // What was typed while the save ran, or was left out of it, is not saved yet.
+      for (const theme of themes) {
+        for (const { key } of theme.options) {
+          const value = typed.options[theme.key]?.[key] ?? '';
+          if (leftOut.includes(theme) || value !== sent.options[theme.key]?.[key]) setValue(`options.${theme.key}.${key}`, value, { shouldDirty: true });
+        }
+      }
       showToast(saved.effective_render_mode === 'static' ? 'Theme saved. The site is rebuilding with it.' : 'Theme saved. Your site shows it in a few seconds.');
     },
     onError: (err) => {
@@ -79,6 +93,7 @@ export function ThemeForm({ settings, themes }: { settings: SiteSettings; themes
   });
 
   const unsaved = isDirty || save.isPending;
+  const leftOut = save.data?.leftOut.map(({ name }) => name).join(' and ');
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => unsaved && next.pathname !== current.pathname,
     enableBeforeUnload: () => unsaved,
@@ -122,7 +137,17 @@ export function ThemeForm({ settings, themes }: { settings: SiteSettings; themes
           control={control}
           name="key"
           render={({ field }) => (
-            <RadioGroup label="Theme" className="th-cards" value={field.value} onValueChange={field.onChange} disabled={save.isPending}>
+            <RadioGroup
+              label="Theme"
+              className="th-cards"
+              value={field.value}
+              onValueChange={(key) => {
+                field.onChange(key);
+                // The refusals are about the options that were on screen until now.
+                setRefusals({});
+              }}
+              disabled={save.isPending}
+            >
               {themes.map((item) => (
                 <RadioCard
                   key={item.key}
@@ -177,6 +202,7 @@ export function ThemeForm({ settings, themes }: { settings: SiteSettings; themes
         </Button>
         <span aria-live="polite" className="pg-note">
           {save.isPending ? 'Saving…' : isDirty ? 'Unsaved changes. Visitors still see the saved theme.' : ''}
+          {!save.isPending && isDirty && leftOut && ` The new options of ${leftOut} were not saved, because one of them was not valid.`}
         </span>
       </div>
       <Dialog

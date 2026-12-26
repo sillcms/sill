@@ -29,11 +29,12 @@ export const GET: APIRoute = async (context) => {
   previewWithTheme(preview.theme);
   const page = await context.rewrite(`${path}${context.url.search}`);
   const base = `/preview/${token}/site/`;
+  const site = context.site ?? context.url;
   for (const [name, value] of page.headers) {
     if (!headers.has(name) && name !== "content-length") headers.set(name, value);
   }
   const location = page.headers.get("Location");
-  if (location) headers.set("Location", previewHref(location, base));
+  if (location) headers.set("Location", previewHref(location, base, site));
   const html = page.headers.get("Content-Type")?.includes("text/html");
-  return new Response(html ? previewLinks(await page.text(), base) : page.body, { status: page.status, headers });
+  return new Response(html ? previewLinks(await page.text(), base, site) : page.body, { status: page.status, headers });
 };

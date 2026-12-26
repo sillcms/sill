@@ -2,23 +2,61 @@ import { expect, test } from "bun:test";
 import { previewedPath, previewHref, previewLinks } from "./theme-preview";
 
 const base = "/preview/lp_x/site/";
+const site = new URL("https://example.org/");
 
 test("previewedPath takes the site's pages and no other address", () => {
   expect(previewedPath("")).toBe("/");
   expect(previewedPath("blog/hello/")).toBe("/blog/hello/");
-  expect(previewedPath("he/שלום")).toBe("/he/שלום/");
-  for (const path of ["preview/pv_x", "preview/pv_x/site/", "theme/starter.css", "_astro/a.js", "_image", "sitemap.xml", "blog/feed.xml", "section-styles.json"]) {
+  expect(previewedPath("he/שלום")).toBe(encodeURI("/he/שלום/"));
+  // A page may have either word as its slug.
+  expect(previewedPath("theme")).toBe("/theme/");
+  expect(previewedPath("preview")).toBe("/preview/");
+  for (const path of ["preview/pv_x", "preview/pv_x/site/", "theme/starter.css", "_astro/a.js", "_image", "sitemap.xml", "blog/feed.xml", "section-styles.json", "api/public/v1/settings"]) {
     expect(previewedPath(path), path).toBe("");
   }
 });
 
-test("links to the site's pages stay in the preview and every other link is left alone", () => {
-  expect(previewHref("/", base)).toBe(base);
-  expect(previewHref("/blog/?page=2#top", base)).toBe(`${base}blog/?page=2#top`);
-  for (const href of ["//evil.example/", "https://example.com/", "#content", "mailto:a@example.com", "/media/a.pdf", "/feed.xml", "/preview/pv_x/"]) {
-    expect(previewHref(href, base), href).toBe(href);
+test("previewedPath checks the path a URL resolves to", () => {
+  for (const path of ["x\\..\\_image", "x/../_image", "x\\..\\preview\\pv_x", "x/%2e%2e/preview/pv_x", "/\\preview/pv_x", ".//_image", "\\\\_image", "pre\tview/pv_x", "x\\..\\theme\\starter.css"]) {
+    expect(previewedPath(path), path).toBe("");
   }
-  expect(previewLinks('<link href="/theme/starter.css"><a class="b" href="/blog/">Blog</a><img src="/a/"><a href="/a.pdf">PDF</a><form role="search" action="/search/" method="get">', base)).toBe(
-    `<link href="/theme/starter.css"><a class="b" href="${base}blog/">Blog</a><img src="/a/"><a href="/a.pdf">PDF</a><form role="search" action="${base}search/" method="get">`,
-  );
+  expect(previewedPath("blog/../about")).toBe("/about/");
+  expect(previewedPath("\\\\evil/about")).toBe("/evil/about/");
+});
+
+test("a link to a page stays in the preview however it is written", () => {
+  for (const [href, path] of [
+    ["/", ""],
+    ["https://example.org", ""],
+    ["/about/", "about/"],
+    ["/about", "about/"],
+    ["https://example.org/about/", "about/"],
+    ["https://example.org/about", "about/"],
+    ["http://EXAMPLE.org/about", "about/"],
+    ["//example.org/about", "about/"],
+    ["/blog/?page=2#top", "blog/?page=2#top"],
+    ["/blog?page=2", "blog/?page=2"],
+    ["/about#team", "about/#team"],
+    ["https://example.org/search?q=a&lang=en#hits", "search/?q=a&lang=en#hits"],
+    ["/he/שלום", encodeURI("he/שלום/")],
+  ] as const) {
+    expect(previewHref(href, base, site), href).toBe(base + path);
+  }
+});
+
+test("links to other sites, files and places on the page are left alone", () => {
+  for (const href of [
+    "//evil.example/", "https://example.com/", "https://example.com/about", "https://example.org.evil.example/about/", "https://example.org:8443/about/", "mailto:a@example.com", "tel:+15550100",
+    "/media/a.pdf", "https://example.org/media/a.pdf", "/feed.xml", "/preview/pv_x/", "#content", "?page=2", "https://", "http://[",
+  ]) {
+    expect(previewHref(href, base, site), href).toBe(href);
+  }
+});
+
+test("previewLinks rewrites the links and forms of a page and nothing else", () => {
+  const page = (blog: string, about: string, search: string) =>
+    `<link href="/theme/starter.css"><a class="b" href="${blog}">Blog</a><img src="/a/"><a href="/a.pdf">PDF</a><a title="1 > 0" href="${about}">About</a><form role="search" action="${search}" method="get"><a href="https://example.com/?a=1&amp;b=2">Other</a>`;
+  expect(previewLinks(page("/blog/", "https://example.org/about?a=1&#38;b=2", "/search/"), base, site)).toBe(page(`${base}blog/`, `${base}about/?a=1&amp;b=2`, `${base}search/`));
+  // An escaped apostrophe is not a fragment.
+  expect(previewLinks('<a href="/it&#39;s">', base, site)).toBe(`<a href="${base}it's/">`);
 });

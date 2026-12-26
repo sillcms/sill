@@ -14,7 +14,9 @@ import { entryTemplateContext } from "../themes/templates";
 
 const token = Astro.params.token ?? "";
 const live = token.startsWith("lp_");
-const [found, langs, settings, model] = await Promise.all([previewEntry(token), languages(), siteSettings(), contentModel()]);
+const [found, langs, stored, model] = await Promise.all([previewEntry(token), languages(), siteSettings(), contentModel()]);
+// Previews leave analytics out.
+const settings = { ...stored, analytics: null };
 if (live && found.state === "ok") markLivePreview();
 // A live preview's draft is dropped when its session ends, so for it "not found"
 // means the editor signed out or the draft was replaced: the sign-in prompt fits.

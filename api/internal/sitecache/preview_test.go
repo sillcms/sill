@@ -235,6 +235,10 @@ func TestPreviewParamsMarkOnlyPreviewRoutes(t *testing.T) {
 		"lp_a/sample//_default":            false,
 		"lp_a/other/sectionHero/x":         false,
 		"lp_a/sample/sectionHero/x/y":      false,
+		"lp_a/site":                        true,
+		"lp_a/site/blog/hello":             true,
+		"/site/blog":                       false,
+		"lp_a/sites/blog":                  false,
 	} {
 		if got := previewParams(rest); got != want {
 			t.Errorf("previewParams(%q) = %v, want %v", rest, got, want)

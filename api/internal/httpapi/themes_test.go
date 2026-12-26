@@ -24,7 +24,7 @@ const (
 )
 
 func TestThemesAreForThoseWhoManageSettings(t *testing.T) {
-	app, pool := newApp(t)
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.LivePreviews = livepreview.NewStore() })
 	store := auth.NewStore(pool)
 	admin := testdb.User(t, pool, "administrator")
 
@@ -44,11 +44,19 @@ func TestThemesAreForThoseWhoManageSettings(t *testing.T) {
 		"a token without the scope":     tokenForUser(t, store, admin, []string{string(auth.CapEntriesRead)}),
 		"an editor with a scoped token": tokenForUser(t, store, testdb.User(t, pool, "editor"), []string{string(auth.CapEntriesRead)}),
 	}
+	calls := [][3]string{{http.MethodGet, themesPath, ""}, {http.MethodPut, themePreviewPath, `{"key":"business"}`}, {http.MethodPut, settingsPath, save}}
 	for name, token := range refused {
-		for _, call := range [][3]string{{http.MethodGet, themesPath, ""}, {http.MethodPut, themePreviewPath, `{"key":"business"}`}, {http.MethodPut, settingsPath, save}} {
+		for _, call := range calls {
 			if status, raw := request(t, app, call[0], call[1], token, call[2]); status != http.StatusForbidden {
 				t.Errorf("%s: %s %s = %d %s, want 403", name, call[0], call[1], status, raw)
 			}
+		}
+	}
+	// The preview refuses every token, so only a session shows that it checks the role.
+	_, _, editor := passwordUser(t, app, pool, auth.RoleEditor)
+	for _, call := range calls {
+		if status, raw := cookieCall(t, app, call[0], call[1], editor, call[2]); status != http.StatusForbidden {
+			t.Errorf("an editor's session: %s %s = %d %s, want 403", call[0], call[1], status, raw)
 		}
 	}
 	if status, raw := request(t, app, http.MethodPut, settingsPath, tokenForUser(t, store, admin, []string{string(auth.CapSettingsManage)}), save); status != http.StatusOK {
