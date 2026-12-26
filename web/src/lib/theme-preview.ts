@@ -27,14 +27,15 @@ export function previewHref(href: string, base: string, from: URL): string {
 const entities: Record<string, string> = { "&amp;": "&", "&#38;": "&", "&quot;": '"', "&#34;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
 
 const tags = /<[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi;
-const target = /^(<(?:a\s(?:[^"']|"[^"]*"|'[^']*')*?(?<=\s)href|form\s(?:[^"']|"[^"]*"|'[^']*')*?(?<=\s)action)=")([^"]*)(?=")/i;
+const target = /^(<(?:a\s(?:[^"']|"[^"]*"|'[^']*')*?(?<=[\s"'])href|form\s(?:[^"']|"[^"]*"|'[^']*')*?(?<=[\s"'])action)\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
 
 // Text in an attribute can hold "<a href=" as it is. Every tag is therefore read
 // to its end, so that such text is never taken for a link.
 export function previewLinks(html: string, base: string, from: URL): string {
-  return html.replace(tags, (tag) => tag.replace(target, (link, before: string, value: string) => {
+  return html.replace(tags, (tag) => tag.replace(target, (link, before: string, double?: string, single?: string, bare?: string) => {
+    const value = double ?? single ?? bare ?? "";
     const href = value.replace(/&(?:amp|quot|lt|gt|#3[489]);/g, (entity) => entities[entity] ?? entity);
     const kept = previewHref(href, base, from);
-    return kept === href ? link : before + kept.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+    return kept === href ? link : `${before}"${kept.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`;
   }));
 }

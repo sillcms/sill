@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ApiError } from './api';
-import { settingsFormValues, settingsInput, type SiteSettings } from './settings';
+import type { SiteSettings } from './settings';
 import { optionErrors, sendThemePreview, SERVER_CHOICE, siteTheme, type Theme, themeFormSchema, themeFormValues, themeInput } from './themes';
 
 const accent = { key: 'accent', type: 'color', label: 'Accent colour', description: '', default: '#0057b8' } as const;
@@ -53,11 +53,25 @@ test('the form holds every theme, so options of a theme that is not chosen are k
 });
 
 test('a theme save sends the other settings as they are', () => {
-  const saved = settings({ key: null, options: {} });
+  const languages = {
+    en: { site_name: 'Example', tagline: 'Tag', description: 'About us', home_entry_id: '01a2afe5-0000-7000-8000-000000000001' },
+    de: { site_name: 'Beispiel', tagline: '', description: '', home_entry_id: null },
+  };
+  const saved: SiteSettings = { ...settings({ key: null, options: {} }), languages, render_mode: 'static', robots_txt: 'User-agent: *', cache_lifetime_seconds: { home: 60 }, seo_templates: { title: '{title}' } };
   const { theme, ...rest } = themeInput(saved, themes, themeFormValues(themes, saved.theme));
   expect(theme).toEqual({ key: null, options: {} });
-  expect(rest).toEqual(settingsInput(settingsFormValues(saved, []), saved.updated_at));
-  expect(rest.google_site_verification).toBe('token');
+  expect(rest).toMatchObject({
+    updated_at: '2026-12-26T10:00:00Z',
+    google_site_verification: 'token',
+    timezone: 'Europe/Berlin',
+    scheduled_publishing: true,
+    robots_txt: 'User-agent: *',
+    render_mode: 'static',
+    language_fallback: { post: 'hide', page: 'hide' },
+    cache_lifetime_seconds: { home: 60 },
+    seo_templates: { title: '{title}' },
+    languages,
+  });
 });
 
 test('siteTheme follows the choice, then SITE_THEME, and falls back to starter for a theme that left the code', () => {

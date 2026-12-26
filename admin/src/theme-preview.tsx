@@ -31,15 +31,17 @@ export function ThemePreview({
 }) {
   const [width, setWidth] = useState(() => (window.matchMedia('(width < 768px)').matches ? 'phone' : 'desktop'));
   // n goes up with every accepted send, so the frame loads the same address again.
-  const [drawn, setDrawn] = useState<{ url: string; n: number } | null>(null);
+  const [drawn, setDrawn] = useState<{ url: string; n: number; theme: string | undefined } | null>(null);
   const [state, setState] = useState<{ pending: boolean; error: unknown }>({ pending: false, error: null });
   const senderRef = useRef<{ submit: (input: ThemePreviewInput) => void } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const wanted = input && !isStatic ? JSON.stringify(input) : null;
   // An answer about a theme or options that are no longer on screen says nothing
   // about the ones that are.
-  const report = useEffectEvent((sent: ThemePreviewInput, refusals: Record<string, string>) => {
-    if (JSON.stringify(sent) === wanted) onRefusals(refusals);
+  const report = useEffectEvent((sent: ThemePreviewInput, refusals: Record<string, string>, url?: string) => {
+    if (JSON.stringify(sent) !== wanted) return;
+    onRefusals(refusals);
+    if (url) setDrawn((last) => ({ url, n: (last?.n ?? 0) + 1, theme: theme?.name }));
   });
 
   useEffect(() => {
@@ -48,8 +50,7 @@ export function ThemePreview({
       onStart: () => setState({ pending: true, error: null }),
       onSuccess: ({ url }, sent) => {
         setState({ pending: false, error: null });
-        report(sent, {});
-        setDrawn((last) => ({ url, n: (last?.n ?? 0) + 1 }));
+        report(sent, {}, url);
       },
       onError: (error, sent) => {
         const refusals = optionErrors(error, sent.key);
@@ -108,7 +109,7 @@ export function ThemePreview({
             key={drawn.n}
             className="th-frame"
             data-width={width}
-            title={theme ? `Your site in the theme ${theme.name}` : 'Your site'}
+            title={drawn.theme ? `Your site in the theme ${drawn.theme}` : 'Your site'}
             src={drawn.url}
             // The site's search is a form, and a menu item can open in a new tab.
             sandbox={`${frameSandbox(drawn.url, window.location.origin)} allow-forms allow-popups`}

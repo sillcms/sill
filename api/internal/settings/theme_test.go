@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -201,6 +202,49 @@ func TestDeletedLogoLeavesTheTheme(t *testing.T) {
 	}
 	if got := publicThemeJSON(t, store); got != `{"key":"starter","options":{"accent":"#0057b8"}}` {
 		t.Fatalf("public theme after deleting the logo = %s", got)
+	}
+}
+
+// The delete of a file locks it and then the options that name it. A save of the
+// same options at that moment has to take them in the same order.
+func TestThemeSaveWaitsForTheDeleteOfItsLogo(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	logo := insertMedia(t, pool, "image/png", "live")
+	putTheTheme(t, store, &ThemeSettings{Key: new("business"), Options: themeValues{"business": {"logo": logo.String()}}})
+
+	deletion, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = deletion.Rollback(t.Context()) }()
+	var pid int
+	if err := deletion.QueryRow(t.Context(), `SELECT pg_backend_pid() FROM media WHERE id = $1 FOR UPDATE`, logo).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := store.Put(t.Context(), uuid.Nil, Input{Theme: &ThemeSettings{Key: new("business"), Options: themeValues{"business": {"logo": logo.String(), "accent": "#9b1c1c"}}}})
+		done <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for waiting := false; !waiting; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the save did not wait for the delete within 10 seconds")
+		}
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND $1::int = ANY (pg_blocking_pids(pid)))`, pid).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := deletion.Exec(t.Context(), `DELETE FROM media WHERE id = $1`, logo); err != nil {
+		t.Fatalf("delete the logo during a save: %v", err)
+	}
+	if err := deletion.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.As(err, new(ValidationError)) {
+		t.Errorf("save with a logo that is gone = %v, want a refusal of the logo", err)
 	}
 }
 

@@ -285,6 +285,32 @@ test('a late answer about one theme says nothing about the theme chosen since', 
   }
 });
 
+test('a late preview of one theme is not drawn once another is chosen', async () => {
+  const late: Array<() => void> = [];
+  const { host, unmount } = await mount(settings({ key: 'business', options: {} }), (call) =>
+    call.path === '/themes/preview' && call.body.options?.accent === '#0a5c36'
+      ? new Promise((resolve) => late.push(() => resolve(Response.json({ data: { token: 'lp_x', url: previewURL, expires_at: '2026-12-26T10:30:00Z' } }))))
+      : undefined,
+  );
+  try {
+    await wait(previewDelay);
+    const frame = host.querySelector('iframe');
+    expect(frame?.title).toBe('Your site in the theme Business');
+    await type(colorField(host), '#0a5c36');
+    await wait(previewDelay);
+    await choose(host, 'Starter');
+    // Nothing is sent for a colour that is not one, so no newer answer follows.
+    await type(colorField(host), 'red');
+    await act(async () => late.forEach((answer) => answer()));
+    await wait(previewDelay);
+    expect(late).toHaveLength(1);
+    expect(host.querySelector('iframe') === frame).toBe(true);
+    expect(frame?.title).toBe('Your site in the theme Business');
+  } finally {
+    await unmount();
+  }
+});
+
 test('a chosen theme that left the code is named, with the theme visitors see instead', async () => {
   const { host, previews, unmount } = await mount(settings({ key: 'gone', options: { starter: { accent: '#0057b8' } } }));
   try {

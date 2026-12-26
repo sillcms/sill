@@ -86,8 +86,8 @@ func (in *ThemeSettings) normalize() error {
 }
 
 // themeImage returns the image an option names. The error is a ValidationError
-// for field when value is not a live image. suffix is the row lock to take.
-func themeImage(ctx context.Context, q querier, value, field, suffix string) (uuid.UUID, ThemeImage, error) {
+// for field when value is not a live image.
+func themeImage(ctx context.Context, q querier, value, field string) (uuid.UUID, ThemeImage, error) {
 	invalid := ValidationError{Msg: "choose an image from the media library", Field: field}
 	id, err := uuid.Parse(value)
 	if err != nil {
@@ -95,7 +95,7 @@ func themeImage(ctx context.Context, q querier, value, field, suffix string) (uu
 	}
 	var img ThemeImage
 	err = q.QueryRow(ctx, `SELECT '/media/' || storage_key, width, height, left(sha256, 8) FROM media
-		WHERE id = $1 AND status = 'live' AND mime LIKE 'image/%'`+suffix, id).Scan(&img.URL, &img.Width, &img.Height, &img.Version)
+		WHERE id = $1 AND status = 'live' AND mime LIKE 'image/%'`, id).Scan(&img.URL, &img.Width, &img.Height, &img.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, ThemeImage{}, invalid
 	}
@@ -121,6 +121,9 @@ func putTheme(ctx context.Context, tx pgx.Tx, in ThemeSettings) error {
 	if _, err := tx.Exec(ctx, `UPDATE site_settings SET theme = $1`, in.Key); err != nil {
 		return err
 	}
+	if err := lockThemeImagesTx(ctx, tx, in.Options); err != nil {
+		return err
+	}
 	for _, key := range slices.Sorted(maps.Keys(in.Options)) {
 		if _, err := tx.Exec(ctx, `DELETE FROM theme_options WHERE theme = $1`, key); err != nil {
 			return err
@@ -130,7 +133,7 @@ func putTheme(ctx context.Context, tx pgx.Tx, in ThemeSettings) error {
 			value := in.Options[key][option]
 			var media *uuid.UUID
 			if o, _ := theme.Option(option); o.Type == themes.Image {
-				id, _, err := themeImage(ctx, tx, value, themeOptionField(key, option), ` FOR SHARE`)
+				id, _, err := themeImage(ctx, tx, value, themeOptionField(key, option))
 				if err != nil {
 					return err
 				}
@@ -143,6 +146,28 @@ func putTheme(ctx context.Context, tx pgx.Tx, in ThemeSettings) error {
 		}
 	}
 	return nil
+}
+
+// lockThemeImagesTx locks the images that the options name now and those they are
+// about to name. It comes before the first change to an option: deleting a file
+// locks the file and then the options that name it.
+func lockThemeImagesTx(ctx context.Context, tx pgx.Tx, options map[string]map[string]string) error {
+	ids := []uuid.UUID{}
+	for key, values := range options {
+		theme, _ := themes.Find(key)
+		for option, value := range values {
+			if o, _ := theme.Option(option); o.Type != themes.Image {
+				continue
+			}
+			if id, err := uuid.Parse(value); err == nil {
+				ids = append(ids, id)
+			}
+		}
+	}
+	_, err := tx.Exec(ctx, `SELECT 1 FROM media WHERE id = ANY($1)
+			OR id IN (SELECT media_id FROM theme_options WHERE theme = ANY($2))
+		ORDER BY id FOR SHARE`, ids, slices.Collect(maps.Keys(options)))
+	return err
 }
 
 // PreviewTheme checks a choice as Put does and returns the theme the site would
@@ -162,7 +187,7 @@ func (s *Store) PreviewTheme(ctx context.Context, key string, values map[string]
 			out.Options[option] = value
 			continue
 		}
-		_, img, err := themeImage(ctx, s.pool, value, themeOptionField(key, option), "")
+		_, img, err := themeImage(ctx, s.pool, value, themeOptionField(key, option))
 		if err != nil {
 			return PublicTheme{}, err
 		}

@@ -92,6 +92,18 @@ test("text in an attribute is never taken for a link", () => {
   expect(previewLinks('<img alt="<a href="><A class="b" HREF="/about/">', base, site)).toBe(`<img alt="<a href="><A class="b" HREF="${base}about/">`);
 });
 
+test("previewLinks reads an attribute however it is quoted", () => {
+  for (const [html, kept] of [
+    ["<a href='/about/' class='b'>", `<a href="${base}about/" class='b'>`],
+    ['<a class="b" href = "/about/">', `<a class="b" href = "${base}about/">`],
+    ["<a href=/about/ class=b>", `<a href="${base}about/" class=b>`],
+    ["<form action='/search/'>", `<form action="${base}search/">`],
+    ['<a data-href="/about/" name="href">', '<a data-href="/about/" name="href">'],
+  ] as const) {
+    expect(previewLinks(html, base, site), html).toBe(kept);
+  }
+});
+
 test("previewLinks rewrites the links and forms of a page and nothing else", () => {
   const page = (blog: string, about: string, search: string) =>
     `<link href="/theme/starter.css"><a class="b" href="${blog}">Blog</a><img src="/a/"><a href="/a.pdf">PDF</a><a title="1 > 0" href="${about}">About</a><form role="search" action="${search}" method="get"><a href="https://example.com/?a=1&amp;b=2">Other</a>`;
