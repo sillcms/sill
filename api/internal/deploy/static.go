@@ -33,7 +33,7 @@ type StaticPublisher struct {
 	APIURL    string
 	// Active reports whether the site is in static mode; when it is set and
 	// reports false, a publish builds nothing, so live mode never waits for a
-	// build.
+	// build, and takes the last build out of service.
 	Active func(context.Context) (bool, error)
 }
 
@@ -48,6 +48,10 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	if event.PathsOnly() {
 		return nil
 	}
+	outputDir, err := filepath.Abs(staticValueOr(p.OutputDir, "./data/site"))
+	if err != nil {
+		return fmt.Errorf("static build output dir: %w", err)
+	}
 	if p.Active != nil {
 		var active bool
 		var err error
@@ -60,15 +64,11 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 			return fmt.Errorf("static build: read render mode: %w", err)
 		}
 		if !active {
-			return nil
+			return retireStaticBuild(outputDir)
 		}
 	}
 	if p.Pool == nil {
 		return errors.New("static build: database pool is not configured")
-	}
-	outputDir, err := filepath.Abs(staticValueOr(p.OutputDir, "./data/site"))
-	if err != nil {
-		return fmt.Errorf("static build output dir: %w", err)
 	}
 	webDir := staticValueOr(p.WebDir, "../web")
 	buildCmd := staticValueOr(p.BuildCmd, "bun run build")
@@ -151,6 +151,19 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	}
 	event.report.setPages(&progress.done, &progress.done)
 
+	if p.Active != nil {
+		// The site can have gone live during the build.
+		active, err := p.Active(ctx)
+		if err != nil {
+			_ = os.RemoveAll(buildDir)
+			return fmt.Errorf("static build: read render mode: %w", err)
+		}
+		if !active {
+			_ = os.RemoveAll(buildDir)
+			return retireStaticBuild(outputDir)
+		}
+	}
+
 	current := filepath.Join(outputDir, "current")
 	tmpLink := filepath.Join(outputDir, ".current-"+id)
 	_ = os.Remove(tmpLink)
@@ -169,6 +182,16 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	}
 	if err := pruneImageCache(filepath.Join(imageCache, "assets"), filepath.Join(buildDir, "_astro")); err != nil {
 		slog.Warn("prune static image cache", "err", err)
+	}
+	return nil
+}
+
+// retireStaticBuild takes the last build out of service. It holds pages that
+// may be changed or unpublished while the site is live, and a switch back to
+// static would serve them until the next build is done.
+func retireStaticBuild(outputDir string) error {
+	if err := os.Remove(filepath.Join(outputDir, "current")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("retire static build: %w", err)
 	}
 	return nil
 }
