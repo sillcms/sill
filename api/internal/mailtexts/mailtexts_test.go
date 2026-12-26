@@ -109,7 +109,7 @@ func TestFillReplacesEachPlaceholderOnce(t *testing.T) {
 // one it is has to be decided for each new mail, so the lists are written out here.
 func TestEveryMailIsInAGroup(t *testing.T) {
 	want := map[Group][]string{
-		Access: {"password_reset", "invite", "email_change", "email_change_notice", "two_factor_reminder", "two_factor_reset",
+		Access: {"password_reset", "invite", "email_change", "email_change_notice", "two_factor_reminder", "two_factor_reset", "oidc_account_connected", "oidc_account_disconnected",
 			"sign_in.suspicious", "sign_in.after_failures"},
 		Notice: {"token.expiring", "invite.renewal_requested", "drafts.digest"},
 	}

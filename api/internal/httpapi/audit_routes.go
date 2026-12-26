@@ -62,6 +62,8 @@ var auditRoutes = map[string]auditRoute{
 	"POST /api/v1/admin/session/email-change/resend":        audited("users.email_change_resend", "user"),
 	"PUT /api/v1/admin/session/password":                    audited("users.password", "user"),
 	"POST /api/v1/admin/session/proof":                      unaudited("changes nothing; the write it allows is recorded"),
+	"POST /api/v1/admin/session/identities":                 unaudited("starts a provider redirect; the callback records the connect"),
+	"DELETE /api/v1/admin/session/identities/:id":           auditedParam("users.identity_disconnect", "identity", "id"),
 	"PUT /api/v1/admin/security/session-policy":             auditedSetting("session-policy"),
 	"PUT /api/v1/admin/security/two-factor-policy":          auditedSetting("two-factor-policy"),
 	"PUT /api/v1/admin/security/password-policy":            auditedSetting("password-policy"),

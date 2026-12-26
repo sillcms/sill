@@ -417,7 +417,7 @@ func (s *Store) ResetUnreadableTwoFactor(ctx context.Context, userID, keepSessio
 // removeAuthenticator runs del and ends the sessions a code from the
 // authenticator, or one of its recovery codes, signed in.
 func (s *Store) removeAuthenticator(ctx context.Context, userID, keepSessionID uuid.UUID, del string, args ...any) error {
-	removed, err := s.removeSignInMethod(ctx, userID, keepSessionID, []string{"totp", "recovery_code"}, del, args...)
+	removed, err := s.removeSignInMethod(ctx, userID, keepSessionID, false, []string{"totp", "recovery_code"}, del, args...)
 	if err != nil {
 		return err
 	}
@@ -430,9 +430,9 @@ func (s *Store) removeAuthenticator(ctx context.Context, userID, keepSessionID u
 // removeSignInMethod runs del, whose $1 is userID, and ends the trust of the
 // user's browsers and the sessions signed in by one of methods, except
 // keepSessionID. A session with no recorded method and one of a trusted browser
-// may come from one of them, so they end too. It reports whether del removed
-// anything.
-func (s *Store) removeSignInMethod(ctx context.Context, userID, keepSessionID uuid.UUID, methods []string, del string, args ...any) (bool, error) {
+// may come from one of them, so they end too. requireWay refuses the removal
+// that leaves no way in. It reports whether del removed anything.
+func (s *Store) removeSignInMethod(ctx context.Context, userID, keepSessionID uuid.UUID, requireWay bool, methods []string, del string, args ...any) (bool, error) {
 	var removed bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The lock waits out a sign-in in flight (see insertLoginSession), so its
@@ -448,6 +448,15 @@ func (s *Store) removeSignInMethod(ctx context.Context, userID, keepSessionID uu
 			return err
 		}
 		removed = true
+		if requireWay {
+			way, err := s.hasSignInWay(ctx, tx, userID)
+			if err != nil {
+				return err
+			}
+			if !way {
+				return ErrLastSignInWay
+			}
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions
 			WHERE user_id = $1 AND id <> $2 AND (method IN ('', 'trusted_browser') OR method = ANY ($3))`, userID, keepSessionID, methods); err != nil {
 			return err

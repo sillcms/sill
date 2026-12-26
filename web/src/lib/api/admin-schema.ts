@@ -4205,6 +4205,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/session/identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in user's connected accounts
+         * @description Returns only safe account fields: never the provider subject or other claims. The list is empty when no provider is configured and nothing is connected.
+         */
+        get: operations["listConnectedAccounts"];
+        put?: never;
+        /**
+         * Start connecting the configured provider account
+         * @description Starts a browser redirect flow after fresh proof. Open the returned provider address in the same browser; the existing OpenID Connect callback completes the connection and never signs anyone in.
+         */
+        post: operations["startConnectedAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/identities/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect one of the signed-in user's connected accounts
+         * @description An id of another user answers 404 like an unknown one. Disconnecting ends the user's other sessions that single sign-on may have started, including those that used a code or a passkey, keeps this one, and is refused with 409 when it would remove the last accepted way to sign in.
+         */
+        delete: operations["disconnectConnectedAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/session/oidc": {
         parameters: {
             query?: never;
@@ -4787,7 +4831,7 @@ export interface paths {
         post?: never;
         /**
          * Delete one of the signed-in user's passkeys after confirming the current password
-         * @description Also ends the trust in the user's browsers and their other sessions that a passkey signed in, and those with no recorded method.
+         * @description Also ends the trust in the user's browsers and their other sessions that a passkey signed in, and those with no recorded method. The delete is refused with 409 when it would leave no password, accepted passkey or account of the configured single sign-on provider to sign in with.
          */
         delete: operations["deletePasskey"];
         options?: never;
@@ -7902,6 +7946,22 @@ export interface components {
              */
             succeeded_at: string | null;
         };
+        /** @description A connected provider account. The provider subject and other claims are never exposed. */
+        ConnectedAccount: {
+            /** Format: uuid */
+            id: string;
+            /** @description Provider display name for the configured provider, or its issuer for one no longer configured. */
+            provider: string;
+            /**
+             * Format: email
+             * @description Verified email the provider gave when the account was connected or last used.
+             */
+            email: string;
+            /** Format: date-time */
+            connected_at: string;
+            /** @description Whether the account is of the provider configured now. */
+            current: boolean;
+        };
         Passkey: {
             /** Format: uuid */
             id: string;
@@ -8037,6 +8097,8 @@ export interface components {
         OIDCSettings: {
             /** @description Provider name from the server configuration; empty when single sign-on is off. */
             provider: string;
+            /** @description Number of users with an account of the configured provider. */
+            users: number;
             /** @description Email domains that may sign in; empty allows any. */
             allowed_domains: string[];
             /** @description Role of accounts created at their first sign-in: any but administrator. */
@@ -17474,6 +17536,120 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listConnectedAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ConnectedAccount"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    startConnectedAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
+                    password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
+                };
+            };
+        };
+        responses: {
+            /** @description Provider address to open */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uri */
+                            url: string;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    disconnectConnectedAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
+                    password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
+                };
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getOIDCProvider: {
         parameters: {
             query?: never;
@@ -18714,6 +18890,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];

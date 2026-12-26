@@ -28,6 +28,7 @@ DELETE /api/v1/admin/session none=401 administrator=passed author=passed contrib
 DELETE /api/v1/admin/session/account none=401 administrator=403 author=403 contributor=403 editor=403
 DELETE /api/v1/admin/session/avatar none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/session/email-change none=401 administrator=403 author=403 contributor=403 editor=403
+DELETE /api/v1/admin/session/identities/:id none=401 administrator=403 author=403 contributor=403 editor=403
 DELETE /api/v1/admin/sessions none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/sessions/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/terms/:id none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -143,6 +144,7 @@ GET /api/v1/admin/seo-check none=401 administrator=passed author=passed contribu
 GET /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/session/email-change none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/session/expiry none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/session/identities none=401 administrator=403 author=403 contributor=403 editor=403
 GET /api/v1/admin/session/oidc none=passed administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/session/oidc/callback none=passed administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/session/oidc/start none=passed administrator=passed author=passed contributor=passed editor=passed
@@ -257,6 +259,7 @@ POST /api/v1/admin/security/two-factor/verify none=401 administrator=403 author=
 POST /api/v1/admin/session none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/session/email-change none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/session/email-change/resend none=401 administrator=403 author=403 contributor=403 editor=403
+POST /api/v1/admin/session/identities none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/session/passkey/begin none=passed administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/session/passkey/finish none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/session/proof none=401 administrator=403 author=403 contributor=403 editor=403

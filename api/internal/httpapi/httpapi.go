@@ -226,6 +226,7 @@ func New(d Deps) *fiber.App {
 	registerAuditRoutes(adm, d)
 	registerImpersonationRoutes(adm, d)
 	registerOIDCPolicyRoutes(adm, d)
+	registerOIDCIdentityRoutes(adm, d)
 	registerProfileRoutes(adm, d)
 	registerPreferenceRoutes(adm, d)
 	registerSectionStyleRoutes(adm, d)
