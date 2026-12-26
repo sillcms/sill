@@ -15823,7 +15823,7 @@
       "delete": {
         "operationId": "disconnectConnectedAccount",
         "summary": "Disconnect one of the signed-in user's connected accounts",
-        "description": "An id of another user answers 404 like an unknown one. Disconnecting ends the user's other sessions that single sign-on may have started, including those that used a code or a passkey, keeps this one, and is refused with 409 when it would remove the last accepted way to sign in.",
+        "description": "An id of another user answers 404 like an unknown one. Disconnecting ends the user's trust in every browser and all their other sessions except password sessions, including trusted-browser sessions and those with no recorded method; it keeps this one and is refused with 409 when it would remove the last accepted way to sign in.",
         "tags": [
           "security"
         ],

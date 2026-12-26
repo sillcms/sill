@@ -15,12 +15,13 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/auth/oidctest"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/sitecache"
 )
 
-func oidcIdentityApp(t *testing.T) (*fiber.App, *oidctest.Provider, *pgxpool.Pool) {
+func oidcIdentityApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *oidctest.Provider, *pgxpool.Pool) {
 	t.Helper()
 	p := oidctest.New(t)
-	app, pool := newApp(t, func(d *httpapi.Deps) {
+	configure := func(d *httpapi.Deps) {
 		if err := d.Auth.ConfigureOIDC(auth.OIDCConfig{
 			Name: "Test IdP", IssuerURL: p.URL(), ClientID: p.ClientID, ClientSecret: "secret",
 			CallbackURL: "https://admin.example.test/api/v1/admin/session/oidc/callback",
@@ -31,7 +32,8 @@ func oidcIdentityApp(t *testing.T) (*fiber.App, *oidctest.Provider, *pgxpool.Poo
 		if _, err := d.Auth.PutOIDCPolicy(t.Context(), auth.OIDCPolicy{DefaultRole: auth.RoleContributor}); err != nil {
 			t.Fatal(err)
 		}
-	})
+	}
+	app, pool := newApp(t, append([]func(*httpapi.Deps){configure}, opts...)...)
 	return app, p, pool
 }
 
@@ -67,7 +69,7 @@ func startConnectedIdentity(t *testing.T, app *fiber.App, cookie string) (string
 	return out.Data.URL, binding
 }
 
-func finishConnectedIdentity(t *testing.T, app *fiber.App, p *oidctest.Provider, authURL string, binding *http.Cookie, sessionCookieValue, code string) *http.Response {
+func finishConnectedIdentity(t *testing.T, app *fiber.App, p *oidctest.Provider, authURL string, binding *http.Cookie, sessionCookieValue, code string, clientIP ...string) *http.Response {
 	t.Helper()
 	p.Issue(authURL, code, nil)
 	u, err := url.Parse(authURL)
@@ -76,6 +78,9 @@ func finishConnectedIdentity(t *testing.T, app *fiber.App, p *oidctest.Provider,
 	}
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/v1/admin/session/oidc/callback?code="+url.QueryEscape(code)+"&state="+url.QueryEscape(u.Query().Get("state")), nil)
+	if len(clientIP) == 1 {
+		req.Header.Set("X-Forwarded-For", clientIP[0])
+	}
 	req.AddCookie(&http.Cookie{Name: auth.OIDCBindingCookieName, Value: binding.Value})
 	if sessionCookieValue != "" {
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: sessionCookieValue})
@@ -203,6 +208,59 @@ func TestConnectedIdentitiesOverHTTP(t *testing.T) {
 	}
 }
 
+func TestConnectedIdentityWrongPasswordDisconnectKeepsTrust(t *testing.T) {
+	app, p, pool := oidcIdentityApp(t)
+	personWithPassword(t, pool, "owner@example.test")
+	cookie := oidcIdentityLogin(t, app)
+	var userID uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users WHERE email = 'owner@example.test'`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	identityID := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO user_identities (id, user_id, issuer, subject, email)
+		VALUES ($1, $2, $3, 'subject-1', 'ada@example.test')`, identityID, userID, p.URL()); err != nil {
+		t.Fatal(err)
+	}
+	trustedSession := uuid.New()
+	sessionHash := auth.HashToken("session" + trustedSession.String())
+	if _, err := pool.Exec(t.Context(), `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, method)
+		VALUES ($1, $2, $3, now() + interval '1 hour', 'trusted_browser')`, trustedSession, userID, sessionHash[:]); err != nil {
+		t.Fatal(err)
+	}
+	trustHash := auth.HashToken("browser" + trustedSession.String())
+	if _, err := pool.Exec(t.Context(), `INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at)
+		VALUES ($1, $2, $3, now() + interval '30 days')`, uuid.New(), userID, trustHash[:]); err != nil {
+		t.Fatal(err)
+	}
+	left := func() (sessions, browsers, identities int) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM admin_sessions WHERE id = $1),
+			(SELECT count(*) FROM trusted_browsers WHERE user_id = $2),
+			(SELECT count(*) FROM user_identities WHERE id = $3)`, trustedSession, userID, identityID).
+			Scan(&sessions, &browsers, &identities); err != nil {
+			t.Fatal(err)
+		}
+		return sessions, browsers, identities
+	}
+
+	resp := cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/session/identities/"+identityID.String(), cookie, true,
+		`{"password":"wrong password!!"}`)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong password disconnect = %d, want 401", resp.StatusCode)
+	}
+	if sessions, browsers, identities := left(); sessions != 1 || browsers != 1 || identities != 1 {
+		t.Fatalf("wrong password left sessions = %d, trusted browsers = %d, identities = %d; want one of each", sessions, browsers, identities)
+	}
+	resp = cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/session/identities/"+identityID.String(), cookie, true,
+		`{"password":"`+sessionPassword+`"}`)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("disconnect = %d %s, want 204", resp.StatusCode, readResponseBody(t, resp))
+	}
+	if sessions, browsers, identities := left(); sessions != 0 || browsers != 0 || identities != 0 {
+		t.Errorf("disconnect left sessions = %d, trusted browsers = %d, identities = %d; want none", sessions, browsers, identities)
+	}
+}
+
 func TestConnectedIdentityCallbackWritesAuditAndMail(t *testing.T) {
 	app, p, pool := oidcIdentityApp(t)
 	personWithPassword(t, pool, "owner@example.test")
@@ -255,10 +313,14 @@ func TestConnectedIdentityNeedsThePassword(t *testing.T) {
 	}
 }
 
-// Past the limit the callback answers without looking up the state, so it can't
-// know that this one is a connect.
-func TestConnectedIdentityCallbackPastTheLimitReadsNoState(t *testing.T) {
-	app, p, pool := oidcIdentityApp(t)
+// Past the limit the callback leaves the state usable; another client under
+// the limit connects with it.
+func TestConnectedIdentityCallbackPastTheLimitLeavesTheStateUsable(t *testing.T) {
+	trusted, err := sitecache.ParseTrustedProxies([]string{"0.0.0.0/32"}) // app.Test connects from 0.0.0.0
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, p, pool := oidcIdentityApp(t, func(d *httpapi.Deps) { d.TrustedProxies = trusted })
 	personWithPassword(t, pool, "owner@example.test")
 	cookie := oidcIdentityLogin(t, app)
 	authURL, binding := startConnectedIdentity(t, app, cookie)
@@ -268,6 +330,17 @@ func TestConnectedIdentityCallbackPastTheLimitReadsNoState(t *testing.T) {
 	resp := finishConnectedIdentity(t, app, p, authURL, binding, cookie, "connect-limited")
 	if loc := resp.Header.Get("Location"); loc != "https://admin.example.test/login?sso=rate_limited" {
 		t.Errorf("connect past the limit redirects to %q, want the sign-in page with rate_limited", loc)
+	}
+	var states int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM oidc_sign_in_states`).Scan(&states); err != nil {
+		t.Fatal(err)
+	}
+	if states != 1 {
+		t.Fatalf("states left past the limit = %d, want 1", states)
+	}
+	resp = finishConnectedIdentity(t, app, p, authURL, binding, cookie, "connect-after-limit", "198.51.100.10")
+	if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || loc != "https://admin.example.test/account/security?identity=connected" {
+		t.Errorf("the same state from another client = %d %q, want the connected notice", resp.StatusCode, loc)
 	}
 }
 

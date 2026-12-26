@@ -481,13 +481,14 @@ func main() {
 	}
 	if cfg.OIDC.IssuerURL != "" {
 		if err := authStore.ConfigureOIDC(auth.OIDCConfig{
-			Name:          cfg.OIDC.ProviderName,
-			IssuerURL:     cfg.OIDC.IssuerURL,
-			ClientID:      cfg.OIDC.ClientID,
-			ClientSecret:  string(cfg.OIDC.ClientSecret),
-			CallbackURL:   cfg.OIDC.CallbackURL,
-			AdminURL:      cfg.AdminURL,
-			ReturnOrigins: cfg.OIDC.ReturnOrigins,
+			Name:              cfg.OIDC.ProviderName,
+			IssuerURL:         cfg.OIDC.IssuerURL,
+			ClientID:          cfg.OIDC.ClientID,
+			ClientSecret:      string(cfg.OIDC.ClientSecret),
+			CallbackURL:       cfg.OIDC.CallbackURL,
+			AdminURL:          cfg.AdminURL,
+			ReturnOrigins:     cfg.OIDC.ReturnOrigins,
+			OmitSelectAccount: !cfg.OIDC.SelectAccount,
 		}); err != nil {
 			fatal("single sign-on configuration", err)
 		}

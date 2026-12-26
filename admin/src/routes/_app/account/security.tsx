@@ -248,7 +248,7 @@ function ConnectedAccountsCard() {
       {removing && (
         <ProofDialog
           title={`Disconnect ${removing.provider}?`}
-          description={`Enter your password to disconnect ${removing.email}. Your other sessions end if they may have started with single sign-on, which includes every one that used a code or a passkey. This browser stays signed in.`}
+          description={`Enter your password to disconnect ${removing.email}. Your trust in every browser ends, and so do sessions those browsers started. Your other sessions end if they may have started with single sign-on, which includes every one that used a code or a passkey. This browser stays signed in.`}
           submit={(proof) => disconnectConnectedAccount(removing.id, proof)}
           onSuccess={() => {
             setRemoving(null);

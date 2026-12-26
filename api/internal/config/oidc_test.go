@@ -31,6 +31,19 @@ func TestLoadOIDC(t *testing.T) {
 	if cfg.OIDC.ClientSecret.LogValue().String() == "shh" {
 		t.Fatal("client secret is not redacted")
 	}
+	if !cfg.OIDC.SelectAccount {
+		t.Error("OIDC.SelectAccount = false, want the default true")
+	}
+	t.Setenv("OIDC_SELECT_ACCOUNT", "false")
+	cfg, err = Load()
+	if err != nil || cfg.OIDC.SelectAccount {
+		t.Fatalf("OIDC_SELECT_ACCOUNT=false loaded %+v, %v; want false and no error", cfg.OIDC, err)
+	}
+	t.Setenv("OIDC_SELECT_ACCOUNT", "perhaps")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OIDC_SELECT_ACCOUNT must be a boolean") {
+		t.Fatalf("OIDC_SELECT_ACCOUNT=perhaps err = %v, want a boolean refusal", err)
+	}
+	t.Setenv("OIDC_SELECT_ACCOUNT", "true")
 
 	t.Setenv("OIDC_ISSUER_URL", "https://login.example.test")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OIDC_PROVIDER_NAME") {
