@@ -29,6 +29,7 @@ import (
 
 const (
 	batchSize       = 500
+	dirBatchSize    = 32
 	advisoryLockKey = int64(731758751884371)
 )
 
@@ -57,6 +58,7 @@ type Store struct {
 	afterFirstBatch func()
 	afterRename     func() error
 	afterDay        func()
+	afterDirBatch   func()
 	beforeFile      func()
 }
 
@@ -738,6 +740,46 @@ func (c fileCleanup) warn(ctx context.Context) {
 		"directories", c.directories, "files", c.files, "removed", c.removed)
 }
 
+// ReadDir on a directory inside an os.Root stats each entry as it reads it.
+// On Linux and macOS the entry is already consumed when that fstatat fails, so
+// reading can continue; a readdir error is a failure of the directory stream.
+// https://github.com/sillcms/sill/issues/1160
+func entryDetailsError(err error) bool {
+	var pathErr *os.PathError
+	return errors.As(err, &pathErr) && pathErr.Op == "fstatat"
+}
+
+func (s *Store) readDirEntries(ctx context.Context, root *os.Root, dir string) ([]fs.DirEntry, error) {
+	handle, err := root.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = handle.Close() }()
+	var entries []fs.DirEntry
+	var errs []error
+	for {
+		if ctx.Err() != nil {
+			return nil, errors.Join(errs...)
+		}
+		batch, readErr := handle.ReadDir(dirBatchSize)
+		if s.afterDirBatch != nil {
+			s.afterDirBatch()
+		}
+		entries = append(entries, batch...)
+		fatal := readErr != nil && !errors.Is(readErr, io.EOF) && !entryDetailsError(readErr)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			errs = append(errs, readErr)
+		}
+		if ctx.Err() != nil {
+			return nil, errors.Join(errs...)
+		}
+		if errors.Is(readErr, io.EOF) || fatal {
+			break
+		}
+	}
+	return entries, errors.Join(errs...)
+}
+
 // removeFiles removes the files in the store's directories whose name matches
 // and that expired accepts. Other files are left alone.
 // It uses at most an eighth of the time that is left, so that many files or a
@@ -765,10 +807,17 @@ func (s *Store) removeFiles(ctx context.Context, name *regexp.Regexp, expired fu
 			cleanup.cutShort = errors.Is(ctx.Err(), context.DeadlineExceeded)
 			break
 		}
-		files, err := fs.ReadDir(root.FS(), dir)
+		// Entries are collected before any file in the directory is removed:
+		// deleting while a directory stream is open can move entries the stream
+		// has not reached on Linux and macOS.
+		// https://github.com/sillcms/sill/issues/1160
+		files, err := s.readDirEntries(ctx, root, dir)
 		if err != nil {
 			errs = append(errs, err)
-			continue
+		}
+		if ctx.Err() != nil {
+			cleanup.cutShort = errors.Is(ctx.Err(), context.DeadlineExceeded)
+			break
 		}
 		for _, file := range files {
 			if ctx.Err() != nil {
