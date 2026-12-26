@@ -52,6 +52,13 @@ func registerOAuthRoutes(app *fiber.App, d Deps) {
 			return errViewingAs
 		}
 		scopes := strings.Fields(c.FormValue("scope"))
+		if c.FormValue("decision") == "allow" {
+			// This check comes before the one-time form state is consumed, so a
+			// refused allow can be sent again after the proof.
+			if err := secondStepMissing(c, d); err != nil {
+				return err
+			}
+		}
 		if err := d.Auth.ConsumeOAuthState(c.Context(), u, sess.ID, c.FormValue("client_id"), c.FormValue("redirect_uri"), scopes, c.FormValue("code_challenge"), c.FormValue("csrf_token")); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid authorization request")
 		}
@@ -99,7 +106,7 @@ func registerOAuthRoutes(app *fiber.App, d Deps) {
 	})
 }
 
-var consentPage = template.Must(template.New("oauth-consent").Parse(`<!doctype html><html><body><main><h1>Authorize {{.ClientName}}</h1><p>Redirect host: {{.RedirectHost}}</p><p>Requested scopes: {{.Scope}}</p><form method="post"><input type="hidden" name="client_id" value="{{.ClientID}}"><input type="hidden" name="redirect_uri" value="{{.RedirectURI}}"><input type="hidden" name="scope" value="{{.Scope}}"><input type="hidden" name="state" value="{{.State}}"><input type="hidden" name="code_challenge" value="{{.Challenge}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button name="decision" value="allow">Allow</button><button name="decision" value="deny">Deny</button></form></main></body></html>`))
+var consentPage = template.Must(template.New("oauth-consent").Parse(`<!doctype html><html><body><main><h1>Authorize {{.ClientName}}</h1><p>Redirect host: {{.RedirectHost}}</p><p>Requested scopes: {{.Scope}}</p><form method="post"><input type="hidden" name="client_id" value="{{.ClientID}}"><input type="hidden" name="redirect_uri" value="{{.RedirectURI}}"><input type="hidden" name="scope" value="{{.Scope}}"><input type="hidden" name="state" value="{{.State}}"><input type="hidden" name="code_challenge" value="{{.Challenge}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}">{{if .NeedsProof}}<p>Before allowing this app, open <a href="{{.ProofURL}}">Account security</a>, choose “Confirm it’s you”, then reload this page.</p>{{else}}<button name="decision" value="allow">Allow</button>{{end}}<button name="decision" value="deny">Deny</button></form></main></body></html>`))
 
 func oauthConsent(c fiber.Ctx, d Deps) error {
 	if c.Query("response_type") != "code" || c.Query("code_challenge_method") != "S256" || c.Query("state") == "" {
@@ -123,9 +130,19 @@ func oauthConsent(c fiber.Ctx, d Deps) error {
 	c.Set("Content-Security-Policy", "frame-ancestors 'none'")
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
+	needsProof := false
+	if err := secondStepMissing(c, d); err != nil {
+		if !errors.Is(err, errSecondStepRequired) {
+			return err
+		}
+		needsProof = true
+	}
 	return consentPage.Execute(c.Response().BodyWriter(), struct {
 		ClientID, ClientName, RedirectURI, RedirectHost, Scope, State, Challenge, CSRFToken string
-	}{c.Query("client_id"), clientName, c.Query("redirect_uri"), redirect.Host, c.Query("scope"), c.Query("state"), c.Query("code_challenge"), csrf})
+		NeedsProof                                                                          bool
+		ProofURL                                                                            string
+	}{c.Query("client_id"), clientName, c.Query("redirect_uri"), redirect.Host, c.Query("scope"), c.Query("state"), c.Query("code_challenge"), csrf,
+		needsProof, strings.TrimRight(d.Auth.AdminURL, "/") + "/account/security?proof=second-step"})
 }
 
 func oauthRedirect(c fiber.Ctx, redirectURI, state, code, oauthError string) error {

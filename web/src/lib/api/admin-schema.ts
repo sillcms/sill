@@ -1495,6 +1495,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/session/proof": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check whether this browser session may make a lasting access change
+         * @description Needs a browser session cookie. 204 when it may; 403 with problem code second_step_required when it needs a proof first. Meant for a client that is about to follow a link, such as a backup download.
+         */
+        get: operations["checkSessionSecondStep"];
+        put?: never;
+        /**
+         * Prove this browser session's second step for ten minutes
+         * @description Needs a browser session cookie. The password is always required; a user with an authenticator app or a passkey also sends a current code or a passkey assertion, with the same per-user attempt limit as other reauthentication. A user with neither second method proves themselves with the password alone. A successful proof belongs only to the calling session and ends with it, with a password change, or when browser trust ends.
+         */
+        post: operations["proveSessionSecondStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/session/password": {
         parameters: {
             query?: never;
@@ -2267,7 +2291,7 @@ export interface paths {
         };
         /**
          * Download a backup
-         * @description The pg_dump custom-format file. 409 before the backup succeeded, 410 once its file expired or was deleted. Needs backups:manage (administrators).
+         * @description The pg_dump custom-format file. 409 before the backup succeeded, 410 once its file expired or was deleted. Needs backups:manage (administrators). A session of a trusted browser needs a second-step proof first.
          */
         get: operations["downloadBackup"];
         put?: never;
@@ -2803,7 +2827,7 @@ export interface paths {
         put?: never;
         /**
          * Import the content of a scanned WordPress export
-         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages, and applies the author rules below; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Permalinks the scan classified as kept create no redirect; representable moved permalinks become exact 301 redirects in the same resumable run, while collisions, loops, unsafe paths and unavailable mappings are listed in permalink_conflicts and never overwrite an editor's redirect. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. When the import run is started by a browser session or an unscoped token, an author whose email already exists in Sill is linked to that account unchanged; every other author with a usable email address is created as a contributor without a usable password and listed in account_follow_up for a password reset. An author without a usable email address gets no account and is listed in account_follow_up to create or complete by hand. When it is started by a scoped personal token or an OAuth token, authors that no earlier import linked are not linked or created: their entries stay authorless and account_follow_up reports them as skipped. That decision is stored with the run, so a retry by another caller cannot widen it. An unfinished import from before Sill stored the decision creates no accounts when it is retried. A later import of the same site handles skipped authors again, under its own decision. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
+         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages, and applies the author rules below; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Permalinks the scan classified as kept create no redirect; representable moved permalinks become exact 301 redirects in the same resumable run, while collisions, loops, unsafe paths and unavailable mappings are listed in permalink_conflicts and never overwrite an editor's redirect. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. When the import run is started by a browser session or an unscoped token, an author whose email already exists in Sill is linked to that account unchanged; every other author with a usable email address is created as a contributor without a usable password and listed in account_follow_up for a password reset. An author without a usable email address gets no account and is listed in account_follow_up to create or complete by hand. When it is started by a scoped personal token or an OAuth token, authors that no earlier import linked are not linked or created: their entries stay authorless and account_follow_up reports them as skipped. That decision is stored with the run, so a retry by another caller cannot widen it. An unfinished import from before Sill stored the decision creates no accounts when it is retried. A later import of the same site handles skipped authors again, under its own decision. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators). A session of a trusted browser needs a second-step proof first.
          */
         post: operations["startWordPressImport"];
         delete?: never;
@@ -11718,6 +11742,65 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    checkSessionSecondStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No proof needed now */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    proveSessionSecondStep: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Current account password */
+                    password: string;
+                    /** @description Current six-digit authenticator code; exactly one of code or passkey */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user; exactly one of code or passkey */
+                    passkey?: components["schemas"]["PasskeyCredential"];
+                };
+            };
+        };
+        responses: {
+            /** @description Proof accepted for this session */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };

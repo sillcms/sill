@@ -61,6 +61,7 @@ var auditRoutes = map[string]auditRoute{
 	"POST /api/v1/admin/session/email-change":               audited("users.email_change", "user"),
 	"POST /api/v1/admin/session/email-change/resend":        audited("users.email_change_resend", "user"),
 	"PUT /api/v1/admin/session/password":                    audited("users.password", "user"),
+	"POST /api/v1/admin/session/proof":                      unaudited("changes nothing; the write it allows is recorded"),
 	"PUT /api/v1/admin/security/session-policy":             auditedSetting("session-policy"),
 	"PUT /api/v1/admin/security/two-factor-policy":          auditedSetting("two-factor-policy"),
 	"PUT /api/v1/admin/security/password-policy":            auditedSetting("password-policy"),

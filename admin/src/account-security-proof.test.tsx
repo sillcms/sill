@@ -49,7 +49,7 @@ const status: TwoFactorStatus = {
   allow_trusted_browsers: true,
 };
 
-async function openSecurity() {
+async function openSecurity(path = '/account/security') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, profile);
   client.setQueryData(twoFactorStatusQuery.queryKey, status);
@@ -60,7 +60,7 @@ async function openSecurity() {
   const page = createRoute({ getParentRoute: () => root, path: '/account/security', component });
   const router = createRouter({
     routeTree: root.addChildren([page]),
-    history: createMemoryHistory({ initialEntries: ['/account/security'] }),
+    history: createMemoryHistory({ initialEntries: [path] }),
     context: { queryClient: client },
   });
   const host = document.body.appendChild(document.createElement('div'));
@@ -208,4 +208,39 @@ test('cancelling Add a passkey keeps a late answer of the server from opening th
   } finally {
     device.restore();
   }
+});
+
+test('the consent link opens the same proof from Account security', async () => {
+  const sent: [string, unknown][] = [];
+  let trustedAnswered = false;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace('/api/v1/admin', '');
+      if (path === '/session/proof') {
+        sent.push([path, init?.body ? JSON.parse(String(init.body)) : null]);
+        if (!trustedAnswered) {
+          trustedAnswered = true;
+          return trustedAnswer();
+        }
+        return new Response(null, { status: 204 });
+      }
+      if (path === '/security/two-factor') return Response.json({ data: status });
+      if (path === '/security/passkeys') return Response.json({ data: [] });
+      if (path.startsWith('/security/trusted-browsers')) return Response.json({ data: [] });
+      return new Response(null, { status: 404 });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  await openSecurity('/account/security?proof=second-step');
+  expect(document.body.textContent).toContain('Confirm it\'s you before allowing an app');
+  await press("Confirm it's you");
+  await act(async () => type('input[type="password"]', 'pw'));
+  await press('Continue');
+  await act(async () => type('input[inputmode="numeric"]', '123456'));
+  await press('Continue');
+  expect(sent).toEqual([
+    ['/session/proof', { password: 'pw' }],
+    ['/session/proof', { password: 'pw', code: '123456' }],
+  ]);
+  expect(document.body.textContent).not.toContain('Confirm it\'s you before allowing an app');
 });
