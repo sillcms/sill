@@ -2,9 +2,11 @@ package sitecache
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -219,17 +221,36 @@ func TestThemePreviewRedirectFollowsOneStepOfALoop(t *testing.T) {
 	}
 }
 
-// Links in a preview keep a file's own address too: the preview has pages only.
-func TestThemePreviewRedirectToAFileKeepsItsAddress(t *testing.T) {
-	for _, target := range []string{"/media/file.pdf", "https://example.com/media/File.PDF?v=2", "/_astro/site.css", "/api/public/entries"} {
-		t.Run(strings.ReplaceAll(target, "/", "_"), func(t *testing.T) {
-			rule := previewRule("/old/", target, http.StatusFound)
-			app, _, _ := newThemePreviewDoor(t, themePreviewOrigin("ok", http.StatusOK, nil), rule)
-			status, header, _ := request(t, app, http.MethodGet, "/preview/lp_test/site/old/", nil)
-			if status != http.StatusFound || header.Get("Location") != target {
-				t.Fatalf("preview redirect to a file = %d location %q, want 302 to %q", status, header.Get("Location"), target)
-			}
-		})
+// web/src/lib/theme-preview.test.ts reads the same list for the links of a preview.
+func TestThemePreviewRedirectsOnlyToPages(t *testing.T) {
+	raw, err := os.ReadFile("testdata/preview-pages.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Pages    []string `json:"pages"`
+		NotPages []string `json:"not_pages"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Pages) == 0 || len(list.NotPages) == 0 {
+		t.Fatal("the list of examples is empty")
+	}
+	check := func(target, want string) {
+		t.Helper()
+		app, _, _ := newThemePreviewDoor(t, themePreviewOrigin("ok", http.StatusOK, nil), previewRule("/old/", target, http.StatusFound))
+		status, header, _ := request(t, app, http.MethodGet, "/preview/lp_test/site/old/", nil)
+		if status != http.StatusFound || header.Get("Location") != want {
+			t.Errorf("preview redirect to %q = %d location %q, want 302 to %q", target, status, header.Get("Location"), want)
+		}
+	}
+	for _, target := range list.Pages {
+		check(target, "/preview/lp_test/site"+target)
+	}
+	for _, target := range list.NotPages {
+		check(target, target)
+		check("https://example.com"+target+"?v=2", "https://example.com"+target+"?v=2")
 	}
 }
 
