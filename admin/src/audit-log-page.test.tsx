@@ -118,14 +118,24 @@ const sameNameRows: AuditLogRow[] = [
   { ...row, id: 'c8d1c94e-5c06-4df0-96bb-97309f5f76c7', actor: { id: uniquePersonId, name: 'Unique' } },
 ];
 
-async function pickerOptions(): Promise<string[]> {
+async function openPicker() {
   const input = document.querySelector<HTMLInputElement>('input[placeholder="Person"]');
   await act(async () => {
     input?.focus();
     input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
   });
   await settle();
-  return [...document.querySelectorAll('[role="option"]')].map((option) => option.textContent ?? '');
+}
+
+type PickerOption = { label: string; meta: string | null; text: string };
+
+async function pickerOptions(): Promise<PickerOption[]> {
+  await openPicker();
+  return [...document.querySelectorAll('[role="option"]')].map((option) => ({
+    label: option.querySelector('.ui-mi-label')?.textContent ?? '',
+    meta: option.querySelector('.ui-mi-meta')?.textContent ?? null,
+    text: option.textContent ?? '',
+  }));
 }
 
 test('days in the filter run from local midnight to the midnight after the last day', () => {
@@ -204,16 +214,48 @@ test('a user manager tells same-named people apart by email in rows and the pick
     return undefined;
   });
   const who = [...host.querySelectorAll('tbody tr td:nth-child(2)')].map((cell) => cell.textContent?.trim());
-  expect(who[0]).toBe('Ada (ada-one@example.test)');
-  expect(who[1]).toBe('Ada (ada-two@example.test)');
+  expect(who[0]).toBe('Ada ada-one@example.test');
+  expect(who[1]).toBe('Ada ada-two@example.test');
   expect(who[2]).toBe('Unique');
   expect(who[3]).toBe('Unique');
 
   const options = await pickerOptions();
-  expect(options).toContain('Ada (ada-one@example.test)');
-  expect(options).toContain('Ada (ada-two@example.test)');
-  expect(options).toContain('Unique');
-  expect(options.some((text) => text.includes('unique@example.test'))).toBe(false);
+  expect(options.map((option) => [option.label, option.meta])).toEqual([
+    ['Ada', 'ada-one@example.test'],
+    ['Ada', 'ada-two@example.test'],
+    ['Unique', null],
+  ]);
+});
+
+test('a typed name cannot copy the email shown beside a repeated name', async () => {
+  const copycatId = '3f35b7a6-5f0a-4f31-bd01-2e4a6b8c9d0e';
+  const copycatName = 'Ada (ada-one@example.test)';
+  const copycatRows: AuditLogRow[] = [
+    row,
+    { ...row, id: '4bd58d13-c18e-4c06-90e8-67421dbb3f9d', actor: { id: twinId, name: 'Ada' } },
+    { ...row, id: 'a594b157-df38-4fc6-949f-a9a1cbf45ef5', actor: { id: copycatId, name: copycatName } },
+  ];
+  const { host } = await open('/settings/audit-log', (path) => {
+    if (path === '/audit-log') return auditPage(copycatRows);
+    if (path === '/users') return peopleAnswer([
+      { id: personId, name: 'Ada', email: 'ada-one@example.test' },
+      { id: twinId, name: 'Ada', email: 'ada-two@example.test' },
+      { id: copycatId, name: copycatName, email: 'copycat@example.test' },
+    ]);
+    return undefined;
+  });
+  const cells = [...host.querySelectorAll('tbody tr td:nth-child(2)')];
+  expect(cells[0]?.firstChild?.textContent).toBe('Ada');
+  expect(cells[0]?.querySelector('.pg-mut')?.textContent).toBe('ada-one@example.test');
+  expect(cells[0]?.textContent).toBe('Ada ada-one@example.test');
+  expect(cells[2]?.querySelector('.pg-mut')).toBeNull();
+  expect(cells[2]?.textContent).toBe(copycatName);
+
+  const options = await pickerOptions();
+  const real = options.find((option) => option.meta === 'ada-one@example.test');
+  expect(real?.label).toBe('Ada');
+  const copycat = options.find((option) => option.text === copycatName);
+  expect(copycat?.meta).toBeNull();
 });
 
 test('a repeated name in the rows gets its email from the people directory', async () => {
@@ -230,8 +272,8 @@ test('a repeated name in the rows gets its email from the people directory', asy
   });
   await settle();
   const who = [...host.querySelectorAll('tbody tr td:nth-child(2)')].map((cell) => cell.textContent?.trim());
-  expect(who[0]).toBe('Ada (ada-one@example.test)');
-  expect(who[1]).toBe('Ada (ada-two@example.test)');
+  expect(who[0]).toBe('Ada ada-one@example.test');
+  expect(who[1]).toBe('Ada ada-two@example.test');
   expect(who[2]).toBe('Unique');
 });
 
@@ -242,7 +284,7 @@ test('rows with one name stay apart after one of the two people was renamed', as
     return undefined;
   }, { ...admin, capabilities: ['audit:read', 'entries:read'] });
   const who = [...host.querySelectorAll('tbody tr td:nth-child(2)')].map((cell) => cell.textContent?.trim());
-  expect(who.slice(0, 2)).toEqual(['Ada (9a1c3684)', 'Ada (5c83f001)']);
+  expect(who.slice(0, 2)).toEqual(['Ada 9a1c3684', 'Ada 5c83f001']);
 });
 
 test('the email lookup goes on past the first hundred matches until it has everybody', async () => {
@@ -263,7 +305,7 @@ test('the email lookup goes on past the first hundred matches until it has every
   });
   await settle();
   const who = [...host.querySelectorAll('tbody tr td:nth-child(2)')].map((cell) => cell.textContent?.trim());
-  expect(who.slice(0, 2)).toEqual(['Ada (ada-one@example.test)', 'Ada (ada-two@example.test)']);
+  expect(who.slice(0, 2)).toEqual(['Ada ada-one@example.test', 'Ada ada-two@example.test']);
   expect(asked).toEqual(['0', '100']);
 });
 
@@ -281,15 +323,17 @@ test('a reader without users:manage tells same-named people apart by a short id 
     return undefined;
   }, scoped);
   const who = [...host.querySelectorAll('tbody tr td:nth-child(2)')].map((cell) => cell.textContent?.trim());
-  expect(who[0]).toBe('Ada (9a1c3684)');
-  expect(who[1]).toBe('Ada (5c83f001)');
+  expect(who[0]).toBe('Ada 9a1c3684');
+  expect(who[1]).toBe('Ada 5c83f001');
   expect(who[2]).toBe('Unique');
   expect(who[3]).toBe('Unique');
 
   const options = await pickerOptions();
-  expect(options).toContain('Ada (9a1c3684)');
-  expect(options).toContain('Ada (5c83f001)');
-  expect(options).toContain('Unique');
+  expect(options.map((option) => [option.label, option.meta])).toEqual([
+    ['Ada', '9a1c3684'],
+    ['Ada', '5c83f001'],
+    ['Unique', null],
+  ]);
   expect(document.body.textContent).not.toContain('ada-one@example.test');
   expect(document.body.textContent).not.toContain('ada-two@example.test');
 });
