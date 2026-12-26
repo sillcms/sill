@@ -29,13 +29,15 @@ describe('navGroups', () => {
     expect(ids('administrator')).toContain('redirects');
   });
 
-  test('only an administrator sees language and security settings', () => {
+  test('only an administrator sees language, security and audit settings', () => {
     expect(ids('administrator')).toContain('settings');
     expect(ids('administrator')).toContain('languages');
     expect(ids('administrator')).toContain('security');
+    expect(ids('administrator')).toContain('audit-log');
     expect(ids('editor')).not.toContain('settings');
     expect(ids('editor')).not.toContain('languages');
     expect(ids('editor')).not.toContain('security');
+    expect(ids('editor')).not.toContain('audit-log');
   });
 
   test('editors and administrators see Publishing; authors and contributors do not', () => {
@@ -168,6 +170,7 @@ describe('activeItem', () => {
   test('the nested languages screen activates Languages rather than Settings', () => {
     expect(activeItem(groups, '/settings', undefined)?.id).toBe('settings');
     expect(activeItem(groups, '/settings/languages', undefined)?.id).toBe('languages');
+    expect(activeItem(groups, '/settings/audit-log', undefined)?.id).toBe('audit-log');
   });
 });
 
@@ -185,6 +188,7 @@ describe('crumbs', () => {
     expect(crumbs(groups, '/settings/seo', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'SEO defaults' }]);
     expect(crumbs(groups, '/settings/editorial', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Editorial' }]);
     expect(crumbs(groups, '/settings/publishing', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Publishing' }]);
+    expect(crumbs(groups, '/settings/audit-log', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Audit log' }]);
   });
 
   test('account security pages name their destination', () => {
