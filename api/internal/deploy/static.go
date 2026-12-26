@@ -162,7 +162,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		}
 		if !active {
 			_ = os.RemoveAll(buildDir)
-			return retireStaticBuild(outputDir)
+			return p.retireIfLive(ctx, outputDir)
 		}
 	}
 
@@ -190,7 +190,12 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	return p.retireIfLive(ctx, outputDir)
 }
 
-// retireIfLive retires the build when the site is live now.
+// retireIfLive takes the last build out of service when the site is live. The
+// build holds pages that may be changed or unpublished while the site is live,
+// and a switch back to static would serve them until the next build is done.
+// The site can go back to static, with a new build in service, at any moment
+// before current is gone. So the mode is read again after that, and a static
+// site gets its build back.
 func (p *StaticPublisher) retireIfLive(ctx context.Context, outputDir string) error {
 	if p.Active == nil {
 		return nil
@@ -202,15 +207,28 @@ func (p *StaticPublisher) retireIfLive(ctx context.Context, outputDir string) er
 	if active {
 		return nil
 	}
-	return retireStaticBuild(outputDir)
-}
-
-// retireStaticBuild takes the last build out of service. It holds pages that
-// may be changed or unpublished while the site is live, and a switch back to
-// static would serve them until the next build is done.
-func retireStaticBuild(outputDir string) error {
-	if err := os.Remove(filepath.Join(outputDir, "current")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	current := filepath.Join(outputDir, "current")
+	retired := filepath.Join(outputDir, ".retired-"+uuid.NewString()[:8])
+	if err := os.Rename(current, retired); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
 		return fmt.Errorf("retire static build: %w", err)
+	}
+	defer func() { _ = os.Remove(retired) }()
+	active, modeErr := p.Active(ctx)
+	if modeErr == nil && !active {
+		return nil
+	}
+	target, err := os.Readlink(retired)
+	if err == nil {
+		err = os.Symlink(target, current)
+	}
+	// A build that finished meanwhile has its own link there.
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("restore static build: %w", err)
+	}
+	if modeErr != nil {
+		return fmt.Errorf("static build: read render mode: %w", modeErr)
 	}
 	return nil
 }

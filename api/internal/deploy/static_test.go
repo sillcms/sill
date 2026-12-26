@@ -181,13 +181,19 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 	}
 	before := currentStaticBuild(t, outputDir)
 
-	reads := 0
-	publisher.Active = func(context.Context) (bool, error) { reads++; return reads > 1, nil }
-	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
-		t.Fatal(err)
+	// The site is static again from the second read on, or from the third.
+	for _, from := range []int{2, 3} {
+		reads := 0
+		publisher.Active = func(context.Context) (bool, error) { reads++; return reads >= from, nil }
+		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+			t.Fatal(err)
+		}
+		if after := currentStaticBuild(t, outputDir); after != before {
+			t.Errorf("static from read %d: current = %q, want %q", from, after, before)
+		}
 	}
-	if after := currentStaticBuild(t, outputDir); after != before {
-		t.Errorf("current = %q, want %q", after, before)
+	if left, _ := filepath.Glob(filepath.Join(outputDir, ".retired-*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }
 
@@ -210,9 +216,12 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 	t.Run("switched as the build goes into service", func(t *testing.T) {
 		outputDir := t.TempDir()
 		publisher := staticTestPublisher(pool, outputDir, webDir, script)
+		live := false
 		publisher.Active = func(context.Context) (bool, error) {
-			_, err := os.Lstat(filepath.Join(outputDir, "current"))
-			return err != nil, nil
+			if _, err := os.Lstat(filepath.Join(outputDir, "current")); err == nil {
+				live = true
+			}
+			return !live, nil
 		}
 		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
 			t.Fatal(err)
