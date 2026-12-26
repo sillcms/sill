@@ -6872,6 +6872,11 @@ export interface components {
             email_managed_by: string | null;
             /** @description True when the password policy's change_every_days is set and the user's password is older than that. A reminder only; sign-in never depends on it. Always false for a user without a password. */
             password_change_due: boolean;
+            /**
+             * Format: date-time
+             * @description When the password was last set; absent for a user without a password
+             */
+            password_changed_at?: string;
             /** @description Whole days since the password was set; null unless password_change_due is true */
             password_age_days: number | null;
             /**

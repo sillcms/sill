@@ -59,6 +59,9 @@ function AccountSecurityPage() {
 
   return (
     <AccountLayout profile={profile} title="Account security" sub="Protect your sign-in with an authenticator app and passkeys.">
+      {profile?.password_changed_at && !profile.impersonation && (
+        <p className="pg-note">Password last changed: {formatDate(profile.password_changed_at)}</p>
+      )}
       {status.isPending ? (
         <Card title="Authenticator app">
           <p className="pg-note">Loading…</p>

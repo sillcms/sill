@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -291,6 +292,30 @@ func TestLockoutHoldsBackSignInsByEmail(t *testing.T) {
 	}
 	if r := login(t, app, "locked@example.test", sessionPassword); r.StatusCode != http.StatusOK {
 		t.Fatalf("login after the lockout window = %d, want 200", r.StatusCode)
+	}
+}
+
+func TestSessionCarriesPasswordChangeDate(t *testing.T) {
+	app, pool := newApp(t)
+	id, _, cookie := passwordUser(t, app, pool, auth.RoleEditor)
+	changed := time.Date(2026, time.January, 2, 15, 4, 5, 0, time.UTC)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET password_changed_at = $1 WHERE id = $2`, changed, id); err != nil {
+		t.Fatal(err)
+	}
+	status, body := cookieCall(t, app, http.MethodGet, "/api/v1/admin/session", cookie, "")
+	if status != http.StatusOK {
+		t.Fatalf("session = %d %s", status, body)
+	}
+	var out struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := out.Data["password_changed_at"].(string)
+	parsed, parseErr := time.Parse(time.RFC3339, got)
+	if !ok || parseErr != nil || !parsed.Equal(changed) {
+		t.Fatalf("password_changed_at in the session = %q, want the stored time", got)
 	}
 }
 

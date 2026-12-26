@@ -39,6 +39,9 @@ type Profile struct {
 	EmailManagedBy *string `json:"email_managed_by"`
 	// PasswordChangeDue is a reminder only: sign-in never depends on it.
 	PasswordChangeDue bool `json:"password_change_due"`
+	// PasswordChangedAt is when the password was last set, null for a person
+	// without one.
+	PasswordChangedAt *time.Time `json:"password_changed_at,omitempty"`
 	// PasswordAgeDays is set only when PasswordChangeDue is true.
 	PasswordAgeDays *int `json:"password_age_days"`
 	// TwoFactorDeadline is when sign-in will start to ask this user to set up
@@ -105,6 +108,7 @@ func (s *Store) Profile(ctx context.Context, userID uuid.UUID) (Profile, error) 
 	p.CanPublish = p.Has(CapEntriesPublishAny) || p.Has(CapEntriesPublishOwn)
 	p.Capabilities = p.EffectiveCapabilities()
 	p.EditsOwnPublished = p.User.EditsOwnPublished()
+	p.PasswordChangedAt = passwordChangedAt
 	if due, days := PasswordChangeDue(passwordChangedAt, changeEveryDays, now); due {
 		p.PasswordChangeDue = true
 		p.PasswordAgeDays = &days
