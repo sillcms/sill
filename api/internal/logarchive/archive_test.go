@@ -290,6 +290,9 @@ func TestUnwritableDirectoryDeletesNothing(t *testing.T) {
 	ctx := context.Background()
 	store, pool, now := testStore(t, 0)
 	insertOldRows(t, ctx, pool, oldDay(now))
+	if os.Geteuid() == 0 {
+		t.Skip("root can write in any directory")
+	}
 	if err := os.Chmod(store.dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -760,11 +763,109 @@ func TestCreateRootRefusesAFileAndLeavesItAlone(t *testing.T) {
 	if err := os.WriteFile(path, []byte("not a directory"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := createRoot(path, syncDirectory); err == nil {
 		t.Fatal("createRoot accepted a regular file")
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
-		t.Fatalf("file mode = %v, err %v, want 0644 unchanged", info.Mode(), err)
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Mode() != before.Mode() {
+		t.Fatalf("file mode = %v, want %v unchanged", after.Mode(), before.Mode())
+	}
+}
+
+func TestReplacedOrMissingRootKeepsTheRows(t *testing.T) {
+	remove := func(t *testing.T, store *Store) {
+		if err := os.Rename(store.dir, store.dir+"-unmounted"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace := func(t *testing.T, store *Store) {
+		remove(t, store)
+		if err := os.Mkdir(store.dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*testing.T, *Store)
+		during bool
+	}{
+		{"missing before the run", remove, false},
+		{"replaced before the run", replace, false},
+		{"replaced before the delete", replace, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, pool, now := testStore(t, 0)
+			insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", oldDay(now).Add(13*time.Hour))
+			if tc.during {
+				store.afterRename = func() error {
+					store.afterRename = nil
+					tc.change(t, store)
+					return nil
+				}
+			} else {
+				tc.change(t, store)
+			}
+			if err := store.Run(ctx); err == nil || !strings.Contains(err.Error(), "log archive directory") {
+				t.Errorf("archive run err = %v, want the directory refused", err)
+			}
+			if got := countRows(t, ctx, pool, "audit_log"); got != 1 {
+				t.Fatalf("audit rows = %d, want the row kept", got)
+			}
+		})
+	}
+}
+
+func TestLinkedTableDirectoryIsRefused(t *testing.T) {
+	ctx := context.Background()
+	store, pool, now := testStore(t, 0)
+	insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", oldDay(now).Add(13*time.Hour))
+	target := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(store.dir, "audit_log")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Run(ctx); err == nil {
+		t.Fatal("archive run followed a linked table directory")
+	}
+	if got := countRows(t, ctx, pool, "audit_log"); got != 1 {
+		t.Fatalf("audit rows = %d, want the row kept", got)
+	}
+	if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
+		t.Fatalf("linked directory = %v, err %v, want it empty", entries, err)
+	}
+}
+
+func TestDamagedBitsNeverPanic(t *testing.T) {
+	good := filepath.Join(t.TempDir(), "good.parquet")
+	rows := []hitRow{{RedirectID: "a", Hits: 1}, {RedirectID: "b", Hits: 2}}
+	if err := parquet.WriteFile(good, rows); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(t.TempDir(), "bad.parquet")
+	for i := range content {
+		for bit := range 8 {
+			damaged := bytes.Clone(content)
+			damaged[i] ^= 1 << bit
+			if err := os.WriteFile(bad, damaged, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := parquetFilesEqual(good, bad, hitRowsEqual)
+			var part damagedPartError
+			if err != nil && !errors.As(err, &part) {
+				t.Fatalf("byte %d bit %d: err = %v, want a damaged part", i, bit, err)
+			}
+		}
 	}
 }
 

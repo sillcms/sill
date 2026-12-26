@@ -257,7 +257,7 @@ The not-found log keeps [at most 5,000 paths](caching-and-publishing.md), also w
 
 The files are not part of a Sill backup: copy the directory separately if you keep off-site backups. Archiving to S3 is not supported; the archive stays on local disk. Never put the directory under media storage or the public site.
 
-One server archives at a time. With several API servers, use shared storage for the directory; without it each server keeps its own partial archive, as with `BACKUP_DIR`. DuckDB reads the files directly:
+One server archives at a time. With several API servers, use shared storage for the directory; without it each server keeps its own partial archive, as with `BACKUP_DIR`. When the directory disappears or is replaced while the server runs, for example because shared storage was unmounted, the job fails and the rows stay in PostgreSQL until the server restarts with the right directory in place. DuckDB reads the files directly:
 
 ```sql
 SELECT created_at, action, object_kind, object_name

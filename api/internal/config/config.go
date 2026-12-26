@@ -324,8 +324,10 @@ func Load() (Config, error) {
 		if err != nil {
 			return c, errors.New("LOG_ARCHIVE_DAYS: " + err.Error())
 		}
-		if days < 0 {
-			return c, errors.New("LOG_ARCHIVE_DAYS must be 0 (keep archives) or a positive integer")
+		// The same limit as AUDIT_LOG_DAYS; a far larger number would overflow the
+		// date it is counted back to.
+		if days < 0 || days > 36500 {
+			return c, errors.New("LOG_ARCHIVE_DAYS must be between 0 (keep archives) and 36500")
 		}
 		c.LogArchiveDays = days
 	}

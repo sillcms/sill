@@ -197,7 +197,7 @@ func TestLoadReadsLogArchiveSettings(t *testing.T) {
 	if err != nil || cfg.LogArchiveDir != "./data/log-archive" || cfg.LogArchiveDays != 90 {
 		t.Fatalf("log archive settings = %q %d, err %v", cfg.LogArchiveDir, cfg.LogArchiveDays, err)
 	}
-	for _, bad := range []string{"-1", "soon"} {
+	for _, bad := range []string{"-1", "soon", "36501", "144115188075855871"} {
 		t.Setenv("LOG_ARCHIVE_DAYS", bad)
 		if _, err := Load(); err == nil {
 			t.Fatalf("Load accepted LOG_ARCHIVE_DAYS=%s", bad)

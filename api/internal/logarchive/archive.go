@@ -42,6 +42,7 @@ type Retention struct {
 type Store struct {
 	pool      *pgxpool.Pool
 	dir       string
+	root      fs.FileInfo // the directory at dir when the server started
 	keepDays  int
 	retention Retention
 	now       func() time.Time
@@ -62,8 +63,12 @@ func NewStore(pool *pgxpool.Pool, dir string, keepDays int, retention Retention)
 	if err != nil {
 		return nil, err
 	}
+	rootInfo, err := os.Stat(real)
+	if err != nil {
+		return nil, err
+	}
 	return &Store{
-		pool: pool, dir: real, keepDays: keepDays, retention: retention,
+		pool: pool, dir: real, root: rootInfo, keepDays: keepDays, retention: retention,
 		now: func() time.Time { return time.Now().UTC() }, syncDir: syncDirectory,
 	}, nil
 }
@@ -95,6 +100,36 @@ func privateDir(path string) error {
 		return err
 	}
 	return os.Chmod(path, 0o700)
+}
+
+// subDir creates a private directory below an existing one. It refuses a link,
+// which could lead into a directory that is served publicly.
+func subDir(path string) error {
+	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", filepath.Base(path))
+	}
+	return os.Chmod(path, 0o700)
+}
+
+// checkRoot fails when the archive directory is not the one the server started
+// with. After an unmount, files would land on the disk below and rows would
+// leave PostgreSQL for an archive that the next mount hides.
+func (s *Store) checkRoot() error {
+	info, err := os.Stat(s.dir)
+	if err != nil {
+		return fmt.Errorf("log archive directory: %w", err)
+	}
+	if !os.SameFile(info, s.root) {
+		return errors.New("log archive directory was replaced since the server started; restart the server to use the new one")
+	}
+	return nil
 }
 
 func syncDirectory(path string) (err error) {
@@ -138,6 +173,9 @@ func (s *Store) Run(ctx context.Context) (err error) {
 		}
 	}()
 
+	if err := s.checkRoot(); err != nil {
+		return err
+	}
 	var errs []error
 	if err := s.removeTempFiles(); err != nil {
 		errs = append(errs, fmt.Errorf("remove interrupted log archive files: %w", err))
@@ -307,11 +345,14 @@ type tableSpec[T any] struct {
 func archiveOneDay[T any](ctx context.Context, s *Store, db txBeginner, spec tableSpec[T], day time.Time) error {
 	dateName := "date=" + day.Format("2006-01-02")
 	tableDir := filepath.Join(s.dir, spec.name)
-	if err := privateDir(tableDir); err != nil {
+	if err := s.checkRoot(); err != nil {
+		return err
+	}
+	if err := subDir(tableDir); err != nil {
 		return fmt.Errorf("create %s archive directory: %w", spec.name, err)
 	}
 	dir := filepath.Join(tableDir, dateName)
-	if err := privateDir(dir); err != nil {
+	if err := subDir(dir); err != nil {
 		return fmt.Errorf("create %s archive directory: %w", spec.name, err)
 	}
 	return pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
@@ -396,6 +437,9 @@ func archiveOneDay[T any](ctx context.Context, s *Store, db txBeginner, spec tab
 			if err := s.afterRename(); err != nil {
 				return err
 			}
+		}
+		if err := s.checkRoot(); err != nil {
+			return err
 		}
 		deleted, err := spec.deleteDay(ctx, tx, day)
 		if err != nil {
@@ -512,7 +556,13 @@ func openParquet(file *os.File) (*parquet.File, error) {
 
 // parquetFilesEqual compares a new archive file with an existing part. It
 // returns a damagedPartError when the part cannot be read.
-func parquetFilesEqual[T any](aPath, bPath string, equal func(a, b T) bool) (bool, error) {
+func parquetFilesEqual[T any](aPath, bPath string, equal func(a, b T) bool) (same bool, err error) {
+	// The library panics on some damaged files instead of returning an error.
+	defer func() {
+		if p := recover(); p != nil {
+			same, err = false, damagedPartError{fmt.Errorf("parquet reader panic: %v", p)}
+		}
+	}()
 	a, err := os.Open(aPath)
 	if err != nil {
 		return false, err
