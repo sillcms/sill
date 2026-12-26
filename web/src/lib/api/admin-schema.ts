@@ -1832,7 +1832,7 @@ export interface paths {
         put?: never;
         /**
          * Clear all cached public pages
-         * @description Publishes the site tag through the debounced deploy pipeline inside a transaction and records who pressed it. Requires settings:manage. Rate-limited to once a minute.
+         * @description Publishes the site tag through the debounced deploy pipeline inside a transaction and records who pressed it. The answer always names the caller in last_cleared_by, also a caller who may open neither the users nor the entries. Requires settings:manage. Rate-limited to once a minute.
          */
         post: operations["clearCache"];
         delete?: never;
