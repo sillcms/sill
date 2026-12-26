@@ -227,6 +227,32 @@ test('a user manager tells same-named people apart by email in rows and the pick
   ]);
 });
 
+test('the picked person shows the addition only when the name is repeated', async () => {
+  const people = [
+    { id: personId, name: 'Ada', email: 'ada-one@example.test' },
+    { id: twinId, name: 'Ada', email: 'ada-two@example.test' },
+    { id: uniquePersonId, name: 'Unique', email: 'unique@example.test' },
+  ];
+  const answer = (path: string) => {
+    if (path === '/audit-log') return auditPage(sameNameRows);
+    if (path === '/users') return peopleAnswer(people);
+    return undefined;
+  };
+  const repeatedPick = await open(`/settings/audit-log?user=${personId}`, answer);
+  const chip = repeatedPick.host.querySelector('.ui-chip');
+  expect(chip?.textContent).toBe('Ada ada-one@example.test');
+  expect(chip?.querySelector('.ui-mi-sub')?.textContent).toBe('ada-one@example.test');
+  expect(chip?.getAttribute('aria-label')).toBe('Ada ada-one@example.test');
+  expect(chip?.querySelector('button')?.getAttribute('aria-label')).toBe('Remove Ada ada-one@example.test');
+
+  const uniquePick = await open(`/settings/audit-log?user=${uniquePersonId}`, answer);
+  const plain = uniquePick.host.querySelector('.ui-chip');
+  expect(plain?.textContent).toBe('Unique');
+  expect(plain?.querySelector('.ui-mi-sub')).toBeNull();
+  expect(plain?.getAttribute('aria-label')).toBe('Unique');
+  expect(plain?.querySelector('button')?.getAttribute('aria-label')).toBe('Remove Unique');
+});
+
 for (const copycatName of ['Ada (ada-one@example.test)', 'Ada ada-one@example.test', 'Ada ADA-ONE@example.test']) test(`the typed name "${copycatName}" reads differently from the real person`, async () => {
   const copycatId = '3f35b7a6-5f0a-4f31-bd01-2e4a6b8c9d0e';
   const copycatRows: AuditLogRow[] = [

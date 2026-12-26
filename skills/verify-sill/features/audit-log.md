@@ -13,7 +13,7 @@ Administrators read every successful write in the admin, newest first, filter it
 - `audit-filters` filters by person, action, kind, object text and dates, with the filters in the address.
 - `audit-load-more` reads older rows with the cursor.
 - `audit-export` downloads the filtered rows as CSV.
-- `audit-duplicate-people` adds the email, or the short id without `users:manage`, when two people the page knows share a name.
+- `audit-duplicate-people` adds the email, or the short id without `users:manage`, when two people the page knows share a name, in rows, picker options and a picked person's chip.
 - `audit-denied` shows a missing-permission page to people without `audit:read` and keeps the item out of their navigation.
 
 ## How to get to it (user POV)
@@ -40,4 +40,4 @@ The recipe changes nothing.
 
 - Seed writes share the administrator. For the person filter to mean something, first write as another user, e.g. `vs drive api POST /api/v1/admin/entries --as editor --body '{"type":"post","title":"Probe","slug":"probe","status":"draft","lang":"en"}'`, open the log again as admin, click `combobox "Filter by person"` and pick the editor.
 - The CSV is capped by the server at the newest 10,000 matching rows; the screen states that cap because the list answer has no total. It ends with `actor_id` and `impersonator_id`.
-- Two people with one name show their emails to an administrator. To set that state, give two baseline users the same name with `PATCH /api/v1/admin/session` through `vs drive api`, then write once as each; the unit tests cover the short ids of a reader without `users:manage`.
+- Two people with one name show their emails to an administrator. To set that state, give two baseline users the same name with `PATCH /api/v1/admin/session` through `vs drive api`, then write once as each. Picking one keeps the email in the chip and in the remove button's name; the unit tests cover the short ids of a reader without `users:manage`.
