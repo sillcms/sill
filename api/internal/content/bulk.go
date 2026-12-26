@@ -116,6 +116,11 @@ func bulkError(ctx context.Context, id uuid.UUID, err error) string {
 		return "not found"
 	case errors.Is(err, ErrApprovalRequired):
 		return ErrApprovalRequired.Error()
+	case errors.Is(err, ErrConflict):
+		return ErrConflict.Error()
+	// Its own text names the other entry.
+	case errors.Is(err, ErrAddressReserved):
+		return ErrAddressReserved.Error()
 	case errors.Is(err, db.ErrConflict):
 		return err.Error()
 	}
