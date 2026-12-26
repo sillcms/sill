@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { errorText, type Profile } from './api';
 import { EMAIL_FAILURES_SHOWN, emailFailuresQuery, emailKeys, type EmailMail, emailMailsQuery, emailPreviewsQuery, type EmailSettings, type EmailText, emailTextsQuery, saveEmailEvents, senderLine, sendTestEmail } from './email';
+import { WebhooksCard } from './email-returns';
 import { formatDateTime } from './format';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -112,34 +113,44 @@ function PreviewDialog({ mail, settings, to, onClose }: { mail: EmailMail; setti
   );
 }
 
-export function FailuresPanel() {
+// marksFirst puts the marks above the mail, for a link that leads to one of them.
+export function FailuresPanel({ settings: { webhooks }, marks, marksFirst }: { settings: EmailSettings; marks: ReactNode; marksFirst: boolean }) {
+  const client = useQueryClient();
   const failures = useQuery(emailFailuresQuery);
+  // A report of a returned mail changes the marks too.
+  const refresh = () => {
+    void failures.refetch();
+    void client.invalidateQueries({ queryKey: emailKeys.marks() });
+  };
   return (
     <div className="email-panel pg-stack">
+      {marksFirst && marks}
       <div className="pg-row">
-        <p className="pg-note email-grow">Mail the mail server did not take in the last week, at most {EMAIL_FAILURES_SHOWN}. A mail it took and returned later is not listed here: that answer goes to the sender address.</p>
-        <Button busy={failures.isFetching} onClick={() => void failures.refetch()}>Refresh</Button>
+        <p className="pg-note email-grow">Mail of the last week that was not delivered, at most {EMAIL_FAILURES_SHOWN}. {!webhooks.some((w) => w.secret_set) && 'A mail that the mail server took and returned later is listed only when your mail provider reports it, see Returned mail below.'}</p>
+        <Button busy={failures.isFetching} onClick={refresh}>Refresh</Button>
       </div>
       {failures.isError ? (
         <LoadError what="the failed mail" onRetry={() => void failures.refetch()} />
       ) : failures.data?.length === 0 ? (
-        <EmptyState title="No failed mail"><p>Sill lists a mail here when its last try failed.</p></EmptyState>
+        <EmptyState title="No failed mail"><p>Sill lists a mail here when its last try failed, or when it came back.</p></EmptyState>
       ) : (
         <Table label="Failed mail">
-          <thead><tr>{['Mail', 'Reason', 'Last try', 'State'].map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
+          <thead><tr>{['Mail', 'Reason', 'When', 'State'].map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
           <tbody>
             {failures.isPending && <SkeletonRows cols={4} />}
             {failures.data?.map((f, i) => (
               <tr key={`${f.failed_at}-${i}`}>
-                <td>{f.name}</td>
-                <td data-label="Reason">{f.reason}</td>
-                <td className="pg-mut" data-label="Last try">{formatDateTime(f.failed_at)}</td>
-                <td>{f.retrying ? <Badge tone="info">Trying again</Badge> : <Badge tone="err">Given up</Badge>}</td>
+                <td>{f.name}{f.address && <bdi className="pg-sub email-long">{f.address}</bdi>}</td>
+                <td className="email-long" data-label="Reason">{f.reason}</td>
+                <td className="pg-mut" data-label="When">{formatDateTime(f.failed_at)}</td>
+                <td>{f.returned ? <Badge tone="err">Returned</Badge> : f.retrying ? <Badge tone="info">Trying again</Badge> : <Badge tone="err">Given up</Badge>}</td>
               </tr>
             ))}
           </tbody>
         </Table>
       )}
+      {!marksFirst && marks}
+      <WebhooksCard webhooks={webhooks} />
     </div>
   );
 }

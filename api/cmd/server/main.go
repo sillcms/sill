@@ -26,6 +26,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/email"
 	"gocms/api/internal/emailsettings"
 	"gocms/api/internal/exports"
 	"gocms/api/internal/globals"
@@ -164,7 +165,13 @@ func main() {
 	}
 	river.AddWorker(workers, exports.NewCleanupWorker(pool, exportDriver))
 	mailer := newMailer(cfg)
-	emailStore := emailsettings.NewStore(pool, emailsettings.Config{Driver: cfg.MailDriver, From: cfg.MailFrom, AdminURL: cfg.AdminURL}, mailer)
+	emailStore := emailsettings.NewStore(pool, emailsettings.Config{
+		Driver: cfg.MailDriver, From: cfg.MailFrom, AdminURL: cfg.AdminURL,
+		WebhookSecrets: map[string]logging.Secret{
+			email.Resend.Key: cfg.ResendWebhookSecret, email.Mailgun.Key: cfg.MailgunWebhookKey,
+		},
+	}, mailer)
+	river.AddWorker(workers, emailsettings.NewCleanupWorker(pool))
 	notificationStore := notifications.NewStore(pool, cfg.AdminURL)
 	river.AddWorker(workers, notifications.NewTokenExpiryWorker(notificationStore))
 	river.AddWorker(workers, notifications.NewDraftsDigestWorker(notificationStore))
@@ -182,7 +189,7 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), notifications.DraftsDigestPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), notifications.DraftsDigestPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob(), emailsettings.CleanupPeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault:   {MaxWorkers: 2},

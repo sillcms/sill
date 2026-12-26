@@ -137,10 +137,15 @@ function CheckSummary({ check }: { check: EmailDomainCheck }) {
   return <>{found} of {check.records.length} records found. Checked <time dateTime={check.checked_at}>{formatDateTime(check.checked_at)}</time>. A change in DNS can take hours to show.</>;
 }
 
-function DomainRecord({ record: r }: { record: EmailDomainRecord }) {
+// A value to enter somewhere else.
+export function ValueToSet({ value, copyLabel }: { value: string; copyLabel: string }) {
   const copy = () =>
     // navigator.clipboard is undefined outside a secure context.
-    Promise.resolve().then(() => navigator.clipboard.writeText(r.value)).then(() => showToast('Value copied.'), () => showToast('Could not copy. Copy the value by hand.'));
+    Promise.resolve().then(() => navigator.clipboard.writeText(value)).then(() => showToast('Value copied.'), () => showToast('Could not copy. Copy the value by hand.'));
+  return <div className="email-set"><p className="email-value"><bdi>{value}</bdi></p><Button size="sm" aria-label={copyLabel} onClick={copy}>Copy</Button></div>;
+}
+
+function DomainRecord({ record: r }: { record: EmailDomainRecord }) {
   return (
     <li>
       <div className="email-record-h"><h3>{r.type}</h3><Badge tone={RECORD_STATUS[r.status].tone}>{RECORD_STATUS[r.status].label}</Badge></div>
@@ -150,7 +155,7 @@ function DomainRecord({ record: r }: { record: EmailDomainRecord }) {
       {r.value && (
         <>
           <h4>Value to set</h4>
-          <div className="email-set"><p className="email-value"><bdi>{r.value}</bdi></p><Button size="sm" aria-label={`Copy the ${r.type} value`} onClick={copy}>Copy</Button></div>
+          <ValueToSet value={r.value} copyLabel={`Copy the ${r.type} value`} />
         </>
       )}
     </li>

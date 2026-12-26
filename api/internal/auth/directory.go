@@ -36,6 +36,9 @@ type DirectoryUser struct {
 	// counts under the site's rules. It is nil where the reader has no need to
 	// know that a password alone opens the account.
 	HasSecondStep *bool `json:"has_second_step,omitempty"`
+	// EmailMark is why Email gets no notification mail: "returned" for mail that
+	// came back for good, "spam" when its owner marked one as spam, or nil.
+	EmailMark *string `json:"email_mark"`
 }
 
 // Person is the part of a user that anyone signed in to the admin may see,
@@ -99,7 +102,8 @@ var directoryCols = `u.id, u.email, u.name, ` + RoleColumn("u.role") + `, u.crea
 		(SELECT max(s.last_seen_at) FROM admin_sessions s WHERE s.user_id = u.id),
 		(SELECT max(l.created_at) FROM login_history l WHERE l.user_id = u.id AND l.success)),
 	(SELECT t.secret_ciphertext FROM user_totp t WHERE t.user_id = u.id AND t.enabled),
-	` + hasSecondStep("$1")
+	` + hasSecondStep("$1") + `,
+	(SELECT m.kind FROM marked_addresses m WHERE m.address = lower(u.email))`
 
 const directoryFrom = ` FROM users u LEFT JOIN ` + oneTwoFactorPolicy + ` ON tp.id`
 
@@ -124,7 +128,7 @@ func (s *Store) scanDirectoryUser(row pgx.Row) (DirectoryUser, error) {
 	var d DirectoryUser
 	var sealed *string
 	err := row.Scan(&d.ID, &d.Email, &d.Name, d.ScanRole(), &d.CreatedAt, &d.UpdatedAt, &d.PublishingWithdrawn,
-		&d.DeactivatedAt, &d.LastActiveAt, &sealed, &d.HasSecondStep)
+		&d.DeactivatedAt, &d.LastActiveAt, &sealed, &d.HasSecondStep, &d.EmailMark)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DirectoryUser{}, ErrNotFound
 	}

@@ -29,6 +29,9 @@ import (
 // Key names the mail in mailtexts, and Values are what its placeholders stand
 // for. With them the email settings put an administrator's own text in the place
 // of Subject and Text, which hold the built-in one. The drivers read neither.
+//
+// MessageID is the Message-ID header without its angle brackets, one of
+// NewMessageID. While it is empty, Format makes one.
 type Message struct {
 	To      string
 	From    string
@@ -37,6 +40,15 @@ type Message struct {
 	Text    string
 	Key     string
 	Values  map[string]string
+
+	MessageID string
+}
+
+// NewMessageID makes the id of one mail from address. Nobody can guess it.
+func NewMessageID(address string) string {
+	id := make([]byte, 16)
+	_, _ = rand.Read(id) // crypto/rand.Read never returns an error
+	return hex.EncodeToString(id) + "@" + address[strings.LastIndexByte(address, '@')+1:]
 }
 
 // SendTimeout bounds a whole SMTP conversation when the caller's context
@@ -178,6 +190,11 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 	return nil
 }
 
+// ErrAddressMarked is matched by the error of a notification that is not sent,
+// because mail to its address came back or was marked as spam. Another try would
+// end the same way.
+var ErrAddressMarked = errors.New("mail to this address came back or was marked as spam")
+
 // Log writes each message, body included, to the log instead of sending it.
 // It is for development only: bodies can hold sign-in and reset links.
 type Log struct{}
@@ -195,7 +212,7 @@ func Format(from string, m Message, now time.Time) ([]byte, error) {
 	if err != nil || to.Address != m.To {
 		return nil, errors.New("recipient must be a single email address")
 	}
-	if strings.ContainsAny(m.Subject, "\r\n") || strings.ContainsAny(from, "\r\n") {
+	if strings.ContainsAny(m.Subject+m.MessageID, "\r\n") || strings.ContainsAny(from, "\r\n") {
 		return nil, errors.New("headers must not contain line breaks")
 	}
 	sender, err := netmail.ParseAddress(from)
@@ -207,9 +224,10 @@ func Format(from string, m Message, now time.Time) ([]byte, error) {
 			return nil, errors.New("reply address must be a single email address")
 		}
 	}
-	id := make([]byte, 16)
-	_, _ = rand.Read(id) // crypto/rand.Read never returns an error
-	domain := sender.Address[strings.LastIndexByte(sender.Address, '@')+1:]
+	id := m.MessageID
+	if id == "" {
+		id = NewMessageID(sender.Address)
+	}
 
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "From: %s\r\n", sender.String())
@@ -222,7 +240,7 @@ func Format(from string, m Message, now time.Time) ([]byte, error) {
 	subject := strings.ReplaceAll(mime.QEncoding.Encode("utf-8", m.Subject), "?= =?", "?=\r\n =?")
 	fmt.Fprintf(&b, "Subject: %s\r\n", subject)
 	fmt.Fprintf(&b, "Date: %s\r\n", now.Format(time.RFC1123Z))
-	fmt.Fprintf(&b, "Message-ID: <%s@%s>\r\n", hex.EncodeToString(id), domain)
+	fmt.Fprintf(&b, "Message-ID: <%s>\r\n", id)
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
 	b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")

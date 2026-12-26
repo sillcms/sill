@@ -2,6 +2,8 @@ package mailtexts
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -100,5 +102,25 @@ func TestFillReplacesEachPlaceholderOnce(t *testing.T) {
 	values["inviter"] = strings.Repeat("信", 400)
 	if subject, _ = Invite.Fill("{inviter}", "Hi", values); len([]rune(subject)) != maxFilledSubject || !strings.HasSuffix(subject, "…") {
 		t.Errorf("a long value makes a subject of %d characters", len([]rune(subject)))
+	}
+}
+
+// A mail without a group would go to a marked address, or lock somebody out. Which
+// one it is has to be decided for each new mail, so the lists are written out here.
+func TestEveryMailIsInAGroup(t *testing.T) {
+	want := map[Group][]string{
+		Access: {"password_reset", "invite", "email_change", "email_change_notice", "two_factor_reminder", "two_factor_reset",
+			"sign_in.suspicious", "sign_in.after_failures"},
+		Notice: {"token.expiring", "invite.renewal_requested", "drafts.digest"},
+	}
+	got := map[Group][]string{}
+	for _, m := range All() {
+		if m.Group != Access && m.Group != Notice {
+			t.Errorf("mail %s has the group %q: say whether it goes to an address that returned mail, with Access or Notice", m.Key, m.Group)
+		}
+		got[m.Group] = append(got[m.Group], m.Key)
+	}
+	if !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("mails by group = %v, want %v", got, want)
 	}
 }
