@@ -65,7 +65,7 @@ func main() {
 	}
 	logTime := logFlushTime
 	defer func() { flushLogs(logTime) }()
-	cfg, err := config.Load()
+	cfg, err := loadStartupConfig()
 	if err != nil {
 		fatal("config", err)
 	}
@@ -615,6 +615,17 @@ func publishModelOnListen(ctx context.Context, app *fiber.App, store *content.St
 		})
 		return nil
 	})
+}
+
+func loadStartupConfig() (config.Config, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return cfg, err
+	}
+	if err := cfg.CheckPrivateDirs(); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
 }
 
 var shutdownLogs = func(context.Context) error { return nil }
