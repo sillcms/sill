@@ -749,6 +749,25 @@ func entryDetailsError(err error) bool {
 	return errors.As(err, &pathErr) && pathErr.Op == "fstatat"
 }
 
+func joinDirEntryErrors(errs []error) error {
+	var kept []error
+	entryErrors := 0
+	for _, err := range errs {
+		if !entryDetailsError(err) {
+			kept = append(kept, err)
+			continue
+		}
+		entryErrors++
+		if entryErrors <= 3 {
+			kept = append(kept, err)
+		}
+	}
+	if entryErrors > 3 {
+		kept = append(kept, fmt.Errorf("%d more errors reading entries", entryErrors-3))
+	}
+	return errors.Join(kept...)
+}
+
 func (s *Store) readDirEntries(ctx context.Context, root *os.Root, dir string) ([]fs.DirEntry, error) {
 	handle, err := root.Open(dir)
 	if err != nil {
@@ -759,7 +778,7 @@ func (s *Store) readDirEntries(ctx context.Context, root *os.Root, dir string) (
 	var errs []error
 	for {
 		if ctx.Err() != nil {
-			return nil, errors.Join(errs...)
+			return nil, joinDirEntryErrors(errs)
 		}
 		batch, readErr := handle.ReadDir(dirBatchSize)
 		if s.afterDirBatch != nil {
@@ -771,13 +790,13 @@ func (s *Store) readDirEntries(ctx context.Context, root *os.Root, dir string) (
 			errs = append(errs, readErr)
 		}
 		if ctx.Err() != nil {
-			return nil, errors.Join(errs...)
+			return nil, joinDirEntryErrors(errs)
 		}
 		if errors.Is(readErr, io.EOF) || fatal {
 			break
 		}
 	}
-	return entries, errors.Join(errs...)
+	return entries, joinDirEntryErrors(errs)
 }
 
 // removeFiles removes the files in the store's directories whose name matches
