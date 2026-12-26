@@ -476,7 +476,10 @@ func (w *Worker) WithModel(hash string) *Worker {
 	return w
 }
 
-var errOtherModel = errors.New("the site is published under another content model")
+var (
+	errOtherModel  = errors.New("the site is published under another content model")
+	errModeChanged = errors.New("the render mode changed as the publish started")
+)
 
 // checkModelTx returns errOtherModel when a static build is due and the site is
 // published under a model this server does not run. startRun calls it with the
@@ -524,6 +527,9 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	if errors.Is(err, errOtherModel) {
 		slog.InfoContext(ctx, "deploy left to a server with the published content model", "event", "deploy.other_model")
 		return river.JobSnooze(max(w.settings.Debounce, 10*time.Second))
+	}
+	if errors.Is(err, errModeChanged) {
+		return river.JobSnooze(time.Second)
 	}
 	if err != nil {
 		return err
@@ -716,6 +722,11 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 	err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		if err := lockPendingTx(ctx, tx); err != nil {
 			return err
+		}
+		// A switch saved since Work read the mode has its change in the pending
+		// work. A run in the old mode would collect it and build nothing.
+		if _, builds := w.readStaticMode(ctx); builds != buildsStatic {
+			return errModeChanged
 		}
 		if err := w.checkModelTx(ctx, tx, buildsStatic); err != nil {
 			return err

@@ -387,3 +387,31 @@ func TestStaticBuiltImagesAreCachedLong(t *testing.T) {
 		t.Fatalf("page Cache-Control = %q, want the short page lifetime", header.Get("Cache-Control"))
 	}
 }
+
+type switchingRedirects struct {
+	fakeRedirects
+	during func()
+}
+
+func (r switchingRedirects) GetBySourcePath(ctx context.Context, path string) (redirects.Redirect, error) {
+	r.during()
+	return r.fakeRedirects.GetBySourcePath(ctx, path)
+}
+
+// The site goes live between the choice of the build and the file.
+func TestStaticAnswersFromOneBuildWhenItIsRetiredDuringARequest(t *testing.T) {
+	files := staticFixtureFiles()
+	files["_headers"] = "/*\n  X-Robots-Tag: noindex\n"
+	outputDir, _ := staticSite(t, files)
+	app, err := NewApp(Config{
+		Origin: "http://renderer.invalid", Timeout: 100 * time.Millisecond, StaticDir: outputDir,
+		Redirects: switchingRedirects{during: func() { _ = os.Remove(filepath.Join(outputDir, "current")) }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, header, body := request(t, app, http.MethodGet, "/about/", nil)
+	if status != http.StatusOK || string(body) != "<h1>about</h1>" || header.Get("X-Robots-Tag") != "noindex" {
+		t.Errorf("page = %d %q with X-Robots-Tag %q, want the build's page and header", status, body, header.Get("X-Robots-Tag"))
+	}
+}

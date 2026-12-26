@@ -703,7 +703,13 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 	path, sent := c.Path(), pathAsSent(c)
 	readsPage := method == http.MethodGet || method == http.MethodHead
-	static := d.servesStatic(c)
+	// One build answers the whole request: a switch to live can retire it at
+	// any moment.
+	build := ""
+	if d.staticMode(c) {
+		build, _ = d.static.currentRoot()
+	}
+	static := build != ""
 	if !static {
 		if otherImagePath(sent.raw, sent.routed) {
 			c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
@@ -738,7 +744,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			// A new build can put a file at path, and every build purges site.
 			missing = func() error { return d.serveFallbackRedirect(c, rule, path, "site") }
 		}
-		return d.static.serve(c, path, method == http.MethodHead, d.notFound, missing)
+		return d.static.serve(c, build, path, method == http.MethodHead, d.notFound, missing)
 	}
 
 	upstreamPath, cacheKey := markdownPaths(path, c.Get(fiber.HeaderAccept))

@@ -64,7 +64,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 			return fmt.Errorf("static build: read render mode: %w", err)
 		}
 		if !active {
-			return retireStaticBuild(outputDir)
+			return p.retireUnlessBuilding(ctx, outputDir)
 		}
 	}
 	if p.Pool == nil {
@@ -184,6 +184,30 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		slog.Warn("prune static image cache", "err", err)
 	}
 	return nil
+}
+
+// retireUnlessBuilding retires the build when the site is still live. A build
+// that runs meanwhile holds the lock and reads the mode itself when it ends.
+func (p *StaticPublisher) retireUnlessBuilding(ctx context.Context, outputDir string) error {
+	if p.Pool == nil {
+		return nil
+	}
+	lock, err := db.TryLockSession(ctx, p.Pool, staticBuildLockKey)
+	if err != nil {
+		return fmt.Errorf("static build lock: %w", err)
+	}
+	if lock == nil {
+		return nil
+	}
+	defer db.CloseSession(lock)
+	active, err := p.Active(ctx)
+	if err != nil {
+		return fmt.Errorf("static build: read render mode: %w", err)
+	}
+	if active {
+		return nil
+	}
+	return retireStaticBuild(outputDir)
 }
 
 // retireStaticBuild takes the last build out of service. It holds pages that

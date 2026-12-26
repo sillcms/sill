@@ -553,16 +553,32 @@ func TestWorkerRecordsStaticBuilds(t *testing.T) {
 		t.Fatal("a server-mode deploy was recorded as a static build")
 	}
 
-	// The mode flips to static after the worker read it: the run reads it once,
-	// so it builds nothing and is recorded as no build, instead of building
-	// (here: failing for want of a pool) under a server-mode record.
+	// The mode flips to static after the worker read it. The run leaves the
+	// change of the switch to one that builds, instead of collecting it without
+	// a build.
+	if _, err := pool.Exec(ctx, `INSERT INTO pending_publish_tags (tag, changed_at) VALUES ('mode-flip', now()) ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT coalesce(max(id), 0) FROM deploys`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
 	var reads atomic.Int32
 	flips := &StaticPublisher{Active: func(context.Context) (bool, error) { return reads.Add(1) > 1, nil }}
-	if err := NewWorker(pool, Settings{}, flips).Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "manual"}}); err != nil {
-		t.Fatalf("deploy with a mode flip: %v", err)
+	err := NewWorker(pool, Settings{}, flips).Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "manual"}})
+	var snooze *river.JobSnoozeError
+	if !errors.As(err, &snooze) {
+		t.Errorf("deploy with a mode flip = %v, want it to run again", err)
 	}
-	if got := reads.Load(); got != 1 {
-		t.Fatalf("render mode read %d times in one deploy, want 1", got)
+	var waiting, deploys int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM pending_publish_tags WHERE tag = 'mode-flip'),
+		(SELECT count(*) FROM deploys WHERE id > $1)`, before).Scan(&waiting, &deploys); err != nil {
+		t.Fatal(err)
+	}
+	if waiting != 1 || deploys != 0 {
+		t.Errorf("%d changes waiting and %d deploys recorded, want 1 and 0", waiting, deploys)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM pending_publish_tags WHERE tag = 'mode-flip'`); err != nil {
+		t.Fatal(err)
 	}
 }
 

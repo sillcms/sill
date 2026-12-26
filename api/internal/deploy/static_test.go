@@ -163,6 +163,32 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 	noCurrent("after a build that ended in live mode")
 }
 
+// Another server builds for the switch back while a publish that read live mode
+// is still under way.
+func TestStaticPublisherKeepsABuildNewerThanTheModeItRead(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
+`)
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	before := currentStaticBuild(t, outputDir)
+
+	reads := 0
+	publisher.Active = func(context.Context) (bool, error) { reads++; return reads > 1, nil }
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if after := currentStaticBuild(t, outputDir); after != before {
+		t.Errorf("current = %q, want %q", after, before)
+	}
+}
+
 func TestStaticPublisherFailureKeepsCurrentAndRemovesPartialBuild(t *testing.T) {
 	pool := testdb.Open(t)
 	webDir := t.TempDir()
