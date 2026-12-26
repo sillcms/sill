@@ -340,3 +340,29 @@ func TestAnImpersonatedSaveStaysMarkedWhenTheAdministratorIsGone(t *testing.T) {
 		t.Errorf("impersonated = %v, %v; want only the older row", rows[0].Impersonated, rows[1].Impersonated)
 	}
 }
+
+func TestALateSaveJoinsTheRowOfItsOwnDraft(t *testing.T) {
+	pool := testdb.Open(t)
+	store := audit.NewStore(pool)
+	first, second := uuid.New(), uuid.New()
+	save := input(testdb.User(t, pool, "author"), "entries.save", uuid.NewString())
+	save.CoalesceDraft = true
+	// The first draft's second save is recorded only after the entry was
+	// published and its next draft saved.
+	for _, s := range []struct {
+		draft uuid.UUID
+		title string
+	}{{first, "First"}, {second, "Second"}, {first, "First again"}} {
+		save.DraftID, save.ObjectName = &s.draft, s.title
+		if err := store.Record(t.Context(), save); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, _, err := store.List(t.Context(), audit.Filter{}, nil, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].ObjectName != "Second" || rows[0].Changes != 1 || rows[1].ObjectName != "First again" || rows[1].Changes != 2 {
+		t.Fatalf("rows = %+v, want Second once and First again twice", rows)
+	}
+}

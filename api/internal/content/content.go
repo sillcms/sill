@@ -107,9 +107,9 @@ type Entry struct {
 	// WasHomepage is set only on the entry Delete removed: the settings chose
 	// it as homepage, which the delete itself clears there.
 	WasHomepage bool `json:"-"`
-	// DraftStartedAt is set only on what a save of a published entry returns:
-	// when its working draft began.
-	DraftStartedAt *time.Time `json:"-"`
+	// DraftID is set only on what a save returns: the draft it saved. The next
+	// draft after a publication has another one.
+	DraftID *uuid.UUID `json:"-"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
 	// edits waiting in its working draft. Live holds the published fields the
 	// draft replaces. DraftPublishAt, DraftNeedsReview and
@@ -900,7 +900,8 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		if before.Status == "scheduled" && in.PublishAt != nil && !in.PublishAt.After(time.Now()) {
 			return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 		}
-		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
+		var draftID *uuid.UUID
+		e, err := scanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
 			body = $6, seo = $7, publish_at = coalesce($8, publish_at),
 			translation_status = CASE WHEN $10 = '' THEN translation_status ELSE $10 END,
 			source_changed = CASE WHEN $10 = 'done' THEN false ELSE source_changed END,
@@ -909,9 +910,10 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 				AND $8::timestamptz IS NOT NULL THEN $14 ELSE scheduled_by END,
 			fields = $15, fields_text = $16, fields_admin_text = $17,
 			version = version + 1, updated_at = now()
-			WHERE id = $1 AND ($9 = 0 OR version = $9) RETURNING `+EntryCols,
+			WHERE id = $1 AND ($9 = 0 OR version = $9) RETURNING `+EntryCols+`, draft_id`,
 			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt, opts.IfVersion, in.TranslationStatus,
-			in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, editorID(editor), in.fields, text, adminText))
+			in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, editorID(editor), in.fields, text, adminText), &draftID)
+		e.DraftID = draftID
 		if errors.Is(err, ErrNotFound) {
 			return Entry{}, staleOrMissingTx(ctx, tx, id)
 		}
@@ -1027,6 +1029,7 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 		// whoever published or scheduled the entry last time.
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
 			published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
+			draft_id = CASE WHEN $2 = 'published' THEN gen_random_uuid() ELSE draft_id END,
 			published_by = CASE WHEN $2 = 'published' AND status <> 'published' THEN $4 ELSE published_by END,
 			publish_at = CASE WHEN $2 = 'scheduled' THEN $3 ELSE publish_at END,
 			scheduled_by = CASE WHEN $2 = 'scheduled' THEN $4 ELSE scheduled_by END,

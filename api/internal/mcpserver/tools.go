@@ -452,16 +452,16 @@ func auditWrite(ctx context.Context, store *audit.Store, u *auth.User, tool stri
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	if err := store.Record(recordCtx, audit.Input{
-		UserID:         u.ID,
-		TokenID:        tokenID,
-		TokenName:      u.Agent,
-		Via:            audit.ViaMCP,
-		Action:         action,
-		ObjectKind:     a.kind,
-		ObjectID:       objectID,
-		ObjectName:     objectName,
-		CoalesceDraft:  a.coalesceDraft,
-		DraftStartedAt: entry.DraftStartedAt,
+		UserID:        u.ID,
+		TokenID:       tokenID,
+		TokenName:     u.Agent,
+		Via:           audit.ViaMCP,
+		Action:        action,
+		ObjectKind:    a.kind,
+		ObjectID:      objectID,
+		ObjectName:    objectName,
+		CoalesceDraft: a.coalesceDraft,
+		DraftID:       entry.DraftID,
 	}); err != nil {
 		slog.ErrorContext(recordCtx, "audit record failed", "event", "audit.record_failed", "err", err)
 	}

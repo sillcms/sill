@@ -422,7 +422,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title, DraftStartedAt: e.DraftStartedAt})
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title, DraftID: e.DraftID})
 		return entryWithETag(c, e)
 	})
 	adm.Post("/entries/:id/status", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny), func(c fiber.Ctx) error {

@@ -642,7 +642,7 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, p releasePi
 	return s.writeLockedResultTx(ctx, tx, before, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
 		text, adminText := s.fieldsText(in.Type, in.fields)
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
-			body = $6, seo = $7, cover_media_id = $8, excerpt = $9, status = 'published',
+			body = $6, seo = $7, cover_media_id = $8, excerpt = $9, status = 'published', draft_id = gen_random_uuid(),
 			published_at = coalesce(published_at, now()), published_by = $10, version = version + 1, updated_at = now(),
 			fields = $11, fields_text = $12, fields_admin_text = $13
 			WHERE id = $1 RETURNING `+EntryCols,

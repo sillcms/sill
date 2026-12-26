@@ -29,8 +29,8 @@ type auditNote struct {
 	ObjectName string
 	Changes    int
 	Skip       bool
-	// DraftStartedAt is when the saved working draft began.
-	DraftStartedAt *time.Time
+	// DraftID names the draft that was saved.
+	DraftID *uuid.UUID
 	// Actor is who a route outside the admin group answered.
 	Actor *auth.User
 }
@@ -105,13 +105,13 @@ func auditWrites(store *audit.Store) fiber.Handler {
 			objectName = u.Name
 		}
 		recordWrite(c, store, u, audit.Input{
-			Action:         action,
-			ObjectKind:     route.kind,
-			ObjectID:       objectID,
-			ObjectName:     objectName,
-			Changes:        note.Changes,
-			CoalesceDraft:  route.coalesceDraft,
-			DraftStartedAt: note.DraftStartedAt,
+			Action:        action,
+			ObjectKind:    route.kind,
+			ObjectID:      objectID,
+			ObjectName:    objectName,
+			Changes:       note.Changes,
+			CoalesceDraft: route.coalesceDraft,
+			DraftID:       note.DraftID,
 		})
 		return nil
 	}
