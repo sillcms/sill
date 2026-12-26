@@ -1071,3 +1071,48 @@ func TestCommandForAPointInTimeRecovery(t *testing.T) {
 		t.Errorf("backup = %+v, err %v, file stored %v; want it failed and its file kept", b, err, fileStored(t, s.driver, id))
 	}
 }
+
+// Nobody can take a write, a sign-in or a view-as session out of the records by
+// restoring a backup from before it.
+func TestRestoreKeepsTheRecordsOfWhoDidWhat(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	records := func() []string {
+		t.Helper()
+		return db.texts(`SELECT (to_jsonb(a) - 'user_id' - 'impersonator_id')::text FROM audit_log a
+			UNION ALL SELECT (to_jsonb(h) - 'user_id')::text FROM login_history h
+			UNION ALL SELECT (to_jsonb(i) - 'session_id')::text FROM impersonations i ORDER BY 1`)
+	}
+	add := func(who uuid.UUID, name string) {
+		t.Helper()
+		db.exec(`INSERT INTO audit_log (user_id, impersonator_id, impersonated, via, action, object_kind, object_name) VALUES ($1, $1, true, 'admin', 'entries.publish', 'entry', $2)`, who, name)
+		db.exec(`INSERT INTO login_history (id, user_id, email, success) VALUES (gen_random_uuid(), $1, $2, true)`, who, name)
+		db.exec(`WITH s AS (INSERT INTO admin_sessions (id, token_hash, user_id, expires_at)
+				VALUES (gen_random_uuid(), sha256($2::text::bytea), $1, now() + interval '1 day') RETURNING id)
+			INSERT INTO impersonations (id, administrator_id, administrator_name, target_id, target_name, reason, session_id)
+			SELECT gen_random_uuid(), $1, $2, $1, $2, 'help', id FROM s`, who, name)
+	}
+	admin := db.user("administrator")
+	add(admin, "expired since")
+	backupID := backUp(t, s, pool)
+	db.exec(`DELETE FROM audit_log`)
+	db.exec(`DELETE FROM login_history`)
+	db.exec(`DELETE FROM impersonations`)
+	later := db.user("editor")
+	add(admin, "by the administrator")
+	add(later, "by somebody the backup does not have")
+	before := records()
+	if len(before) != 6 {
+		t.Fatalf("before the restore: %v, want 6 records", before)
+	}
+	restoreAs(t, s, pool, admin, backupID)
+	if after := records(); !slices.Equal(after, before) {
+		t.Errorf("records after the restore = %v, want the ones from just before it, %v", after, before)
+	}
+	want := []string{admin.String(), admin.String(), admin.String(), "nobody", "nobody", "nobody"}
+	if got := db.texts(`SELECT coalesce(user_id::text, 'nobody') FROM audit_log
+		UNION ALL SELECT coalesce(impersonator_id::text, 'nobody') FROM audit_log
+		UNION ALL SELECT coalesce(user_id::text, 'nobody') FROM login_history ORDER BY 1`); !slices.Equal(got, want) {
+		t.Errorf("people of the records = %v, want %v", got, want)
+	}
+}
