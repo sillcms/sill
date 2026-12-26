@@ -1164,7 +1164,7 @@ func TestADayThatIsTooLargeDoesNotStarveTheOtherTables(t *testing.T) {
 		store.afterFirstBatch = nil
 		time.Sleep(2100 * time.Millisecond)
 	}
-	if err := store.Run(ctx); err == nil || !strings.Contains(err.Error(), "too many rows") {
+	if err := store.Run(ctx); err == nil || !strings.Contains(err.Error(), "more than its share") {
 		t.Errorf("archive run err = %v, want the large day reported", err)
 	}
 	if got := countRows(t, ctx, pool, "audit_log"); got != batchSize+1 {
@@ -1177,36 +1177,44 @@ func TestADayThatIsTooLargeDoesNotStarveTheOtherTables(t *testing.T) {
 	}
 }
 
-func TestATableThatUsedUpTheRunGoesLastInTheNextOne(t *testing.T) {
+func TestSlowQueriesDoNotStarveTheOtherTables(t *testing.T) {
 	ctx := context.Background()
 	store, pool, now := testStore(t, 0)
 	insertOldRows(t, ctx, pool, oldDay(now))
-	run := func() error {
-		runCtx, cancel := context.WithTimeout(ctx, time.Second)
-		defer cancel()
-		// The audit log never finishes; its temporary file shows that it is its turn.
-		store.afterFirstBatch = func() {
-			writing, err := filepath.Glob(filepath.Join(store.dir, "audit_log", "*", ".part-*.tmp"))
-			if err != nil {
-				t.Error(err)
-			}
-			if len(writing) > 0 {
-				<-runCtx.Done()
-			}
-		}
-		return store.Run(runCtx)
+	other, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for range 2 {
-		if err := run(); err == nil {
-			t.Fatal("run succeeded, want the audit log to use up its time")
+	defer func() { _ = other.Rollback(ctx) }()
+	// Deleting these rows waits for as long as the other transaction is open.
+	for _, table := range []string{"audit_log", "login_history"} {
+		if _, err := other.Exec(ctx, `SELECT 1 FROM `+table+` FOR UPDATE`); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if got := countRows(t, ctx, pool, "audit_log"); got != 1 {
-		t.Errorf("audit rows = %d, want the row kept", got)
+	runCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	if err := store.Run(runCtx); err == nil {
+		t.Error("run succeeded, want the two slow tables reported")
 	}
-	for _, table := range []string{"login_history", "redirect_hit_days", "not_found_events"} {
+	for table, want := range map[string]int{"audit_log": 1, "login_history": 1, "redirect_hit_days": 0, "not_found_events": 0} {
+		if got := countRows(t, ctx, pool, table); got != want {
+			t.Errorf("%s rows = %d, want %d", table, got, want)
+		}
+	}
+	if err := other.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Run(ctx); err != nil {
+		t.Fatalf("next run: %v", err)
+	}
+	for _, table := range []string{"audit_log", "login_history"} {
 		if got := countRows(t, ctx, pool, table); got != 0 {
-			t.Errorf("%s rows = %d, want them archived in the second run", table, got)
+			t.Errorf("%s rows = %d after the next run, want 0", table, got)
+		}
+		dir := filepath.Dir(archivePath(store, table, oldDay(now)))
+		if parts, err := filepath.Glob(filepath.Join(dir, "part-*.parquet")); err != nil || len(parts) != 1 {
+			t.Errorf("%s parts = %v, err %v, want the first one used again", table, parts, err)
 		}
 	}
 }

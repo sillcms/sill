@@ -48,7 +48,6 @@ type Store struct {
 	retention Retention
 	now       func() time.Time
 	syncDir   func(string) error
-	slowTable string // used up the time of an earlier run; the job runs one at a time
 
 	afterFirstBatch func()
 	afterRename     func() error
@@ -282,12 +281,6 @@ func (s *Store) archiveExpired(ctx context.Context, conn *pgxpool.Conn, now time
 			if state.done {
 				continue
 			}
-			// The table that used up an earlier run waits for the others, so a day
-			// that never fits cannot keep them from being archived.
-			if state.table.name == s.slowTable && !allDone(states, i) {
-				progress = true
-				continue
-			}
 			if ctx.Err() != nil {
 				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 					deadline = true
@@ -319,16 +312,14 @@ func (s *Store) archiveExpired(ctx context.Context, conn *pgxpool.Conn, now time
 				deadline = true
 				break
 			}
-			// Between batches, a day stops once it used half of the time that was left.
+			// One day may use half of the time that is left. Otherwise a day that
+			// never fits would keep the other tables from being archived, on every run.
 			var stop time.Time
 			if deadline, ok := ctx.Deadline(); ok {
 				stop = time.Now().Add(time.Until(deadline) / 2)
 			}
 			if err := state.table.archiveDay(ctx, s, conn, day, stop); err != nil {
 				errs = append(errs, fmt.Errorf("archive %s rows for %s: %w", state.table.name, day.Format("2006-01-02"), err))
-				if ctx.Err() != nil {
-					s.slowTable = state.table.name
-				}
 			}
 			state.after = day.AddDate(0, 0, 1)
 			progress = true
@@ -345,16 +336,6 @@ func (s *Store) archiveExpired(ctx context.Context, conn *pgxpool.Conn, now time
 	}
 }
 
-// allDone reports whether every table but the one at index is done.
-func allDone(states []tableState, index int) bool {
-	for i := range states {
-		if i != index && !states[i].done {
-			return false
-		}
-	}
-	return true
-}
-
 type rowCursor struct {
 	at    time.Time
 	key   string
@@ -368,6 +349,21 @@ type tableSpec[T any] struct {
 	key       func(T) rowCursor
 	scanBatch func(context.Context, pgx.Tx, time.Time, rowCursor, int) ([]T, error)
 	deleteDay func(context.Context, pgx.Tx, time.Time) (int64, error)
+}
+
+// limitStatement lets the next statement run until stop, when stop is set.
+// PostgreSQL ends it then and the connection stays usable. A canceled context
+// would close the connection, which also holds the archive lock.
+func limitStatement(ctx context.Context, tx pgx.Tx, stop time.Time) error {
+	if stop.IsZero() {
+		return nil
+	}
+	left := time.Until(stop).Milliseconds()
+	if left <= 0 {
+		return errors.New("the day takes more than its share of the run")
+	}
+	_, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, strconv.FormatInt(left, 10))
+	return err
 }
 
 func archiveOneDay[T any](ctx context.Context, s *Store, db txBeginner, spec tableSpec[T], day, stop time.Time) error {
@@ -465,6 +461,9 @@ func archiveOneDay[T any](ctx context.Context, s *Store, db txBeginner, spec tab
 		if err := s.checkRoot(); err != nil {
 			return err
 		}
+		if err := limitStatement(ctx, tx, stop); err != nil {
+			return fmt.Errorf("delete archived %s rows: %w", spec.name, err)
+		}
 		deleted, err := spec.deleteDay(ctx, tx, day)
 		if err != nil {
 			return fmt.Errorf("delete archived %s rows: %w", spec.name, err)
@@ -508,8 +507,6 @@ func newWriter[T any](w io.Writer) *parquet.GenericWriter[T] {
 	)
 }
 
-// writeRows gives up at stop, when stop is set. It checks between batches: a
-// canceled query would close the connection that holds the archive lock.
 func writeRows[T any](ctx context.Context, s *Store, tx pgx.Tx, spec tableSpec[T], day, stop time.Time, file *os.File) (written int64, err error) {
 	writer := newWriter[T](file)
 	defer func() {
@@ -520,6 +517,9 @@ func writeRows[T any](ctx context.Context, s *Store, tx pgx.Tx, spec tableSpec[T
 	var cursor rowCursor
 	first := true
 	for {
+		if err := limitStatement(ctx, tx, stop); err != nil {
+			return written, fmt.Errorf("read %s rows for %s: %w", spec.name, day.Format("2006-01-02"), err)
+		}
 		rows, err := spec.scanBatch(ctx, tx, day, cursor, batchSize)
 		if err != nil {
 			return written, fmt.Errorf("read %s rows for %s: %w", spec.name, day.Format("2006-01-02"), err)
@@ -541,9 +541,6 @@ func writeRows[T any](ctx context.Context, s *Store, tx pgx.Tx, spec tableSpec[T
 		first = false
 		if len(rows) < batchSize {
 			return written, nil
-		}
-		if !stop.IsZero() && time.Now().After(stop) {
-			return written, fmt.Errorf("%s has too many rows for %s to archive in the time of one run", spec.name, day.Format("2006-01-02"))
 		}
 	}
 }
