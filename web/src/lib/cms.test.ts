@@ -305,6 +305,7 @@ describe("previewTheme", () => {
         });
       });
       expect(previewed).toEqual({ languages: {}, theme, analytics: null });
+      expect(await withRequestSettings(() => withRequestSettings(() => siteSettings()), undefined, true)).toEqual({ ...saved, analytics: null });
       expect(await withRequestSettings(() => siteSettings())).toEqual(saved);
     } finally {
       globalThis.fetch = original;

@@ -53,6 +53,13 @@ test("links to other sites, files and places on the page are left alone", () => 
   }
 });
 
+test("a long text in an attribute does not hold up the page", () => {
+  const link = (href: string) => `<img alt="${"<a ".repeat(10_000)}"><a href="${href}">About</a>`;
+  const started = performance.now();
+  expect(previewLinks(link("/about"), base, site) === link(`${base}about/`)).toBe(true);
+  expect(performance.now() - started).toBeLessThan(200);
+});
+
 test("previewLinks rewrites the links and forms of a page and nothing else", () => {
   const page = (blog: string, about: string, search: string) =>
     `<link href="/theme/starter.css"><a class="b" href="${blog}">Blog</a><img src="/a/"><a href="/a.pdf">PDF</a><a title="1 > 0" href="${about}">About</a><form role="search" action="${search}" method="get"><a href="https://example.com/?a=1&amp;b=2">Other</a>`;

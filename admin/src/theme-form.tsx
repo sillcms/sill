@@ -93,7 +93,11 @@ export function ThemeForm({ settings, themes }: { settings: SiteSettings; themes
   });
 
   const unsaved = isDirty || save.isPending;
-  const leftOut = save.data?.leftOut.map(({ name }) => name).join(' and ');
+  const stored = themeFormValues(themes, base.theme).options;
+  const leftOut = save.data?.leftOut
+    .filter(({ key, options }) => options.some((option) => values.options[key]?.[option.key] !== stored[key]?.[option.key]))
+    .map(({ name }) => name)
+    .join(' and ');
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => unsaved && next.pathname !== current.pathname,
     enableBeforeUnload: () => unsaved,

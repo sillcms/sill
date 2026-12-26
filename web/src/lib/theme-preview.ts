@@ -23,8 +23,10 @@ export function previewHref(href: string, base: string, site: URL): string {
 
 const entities: Record<string, string> = { "&amp;": "&", "&#38;": "&", "&quot;": '"', "&#34;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
 
+// Text in an attribute can hold any number of "<a", so a tag that has not ended
+// stops at the next "<" instead of reading on to the end of the attribute.
 export function previewLinks(html: string, base: string, site: URL): string {
-  return html.replace(/(<(?:a\b(?:[^>"]|"[^"]*")*?\shref|form\b(?:[^>"]|"[^"]*")*?\saction)=")([^"]*)(")/g, (link, before: string, value: string, after: string) => {
+  return html.replace(/(<(?:a\b(?:[^<>"]|"[^"]*")*?\shref|form\b(?:[^<>"]|"[^"]*")*?\saction)=")([^"]*)(")/g, (link, before: string, value: string, after: string) => {
     const href = value.replace(/&(?:amp|quot|lt|gt|#3[489]);/g, (entity) => entities[entity] ?? entity);
     const kept = previewHref(href, base, site);
     return kept === href ? link : before + kept.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + after;

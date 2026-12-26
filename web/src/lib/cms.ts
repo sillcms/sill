@@ -397,7 +397,7 @@ let loadedBuildSettings: SiteSettings | undefined;
 // AI policy for Content-Signal and must not add a second read to the page's.
 // signal aborts when the front door stops waiting, which ends the request's reads.
 // theme is what a theme preview draws the site with; a rewritten request keeps it.
-const requestSettings = new AsyncLocalStorage<{ signal: AbortSignal | undefined; theme?: SiteTheme | undefined; settings?: SettingsRead; loaded?: SiteSettings; aiPolicy?: Promise<SiteAIPolicy> }>();
+const requestSettings = new AsyncLocalStorage<{ signal: AbortSignal | undefined; theme?: SiteTheme | undefined; preview: boolean; settings?: SettingsRead; loaded?: SiteSettings; aiPolicy?: Promise<SiteAIPolicy> }>();
 
 function startSettingsRead(): SettingsRead {
   const read = ++readsStarted;
@@ -440,24 +440,24 @@ function currentSettingsRead(): SettingsRead {
   return scope.settings;
 }
 
-export function withRequestSettings<T>(fn: () => T, signal?: AbortSignal): T {
-  return requestSettings.run({ signal, theme: requestSettings.getStore()?.theme }, fn);
+/** preview marks a request for a preview's address, whose pages leave analytics out. */
+export function withRequestSettings<T>(fn: () => T, signal?: AbortSignal, preview = false): T {
+  const outer = requestSettings.getStore();
+  return requestSettings.run({ signal, theme: outer?.theme, preview: preview || outer?.preview === true }, fn);
 }
 
-/**
- * Draws the rest of this request with theme instead of the site's own.
- * Previews leave analytics out.
- */
+/** Draws the rest of this request with theme instead of the site's own, as a preview. */
 export function previewWithTheme(theme: SiteTheme): void {
   const scope = requestSettings.getStore();
   if (!scope) throw new Error("a theme preview needs a request");
   scope.theme = theme;
+  scope.preview = true;
 }
 
 export async function siteSettings(): Promise<SiteSettings> {
   const read = await currentSettingsRead().settings;
   const scope = requestSettings.getStore();
-  const settings = scope?.theme ? { ...read, theme: scope.theme, analytics: null } : read;
+  const settings = scope?.preview ? { ...read, ...(scope.theme && { theme: scope.theme }), analytics: null } : read;
   if (isStaticOutput) loadedBuildSettings = settings;
   else if (scope) scope.loaded = settings;
   return settings;

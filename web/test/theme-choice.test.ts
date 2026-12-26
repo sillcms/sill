@@ -197,6 +197,7 @@ test("a theme preview opens only with the link of a theme preview", async () => 
     ["/preview/lp_other/site/", 404],
     ["/preview/lp_signedout/site/", 401],
     ["/preview/lp_theme/site/preview/pv_entry/", 404],
+    ["/preview/lp_theme/site/%2570review/pv_entry/%25zz/%252e%252e/", 404],
     // The editor's live preview asks to sign in for every token it does not know.
     ["/preview/lp_theme/", 401],
   ] as const) {
@@ -205,6 +206,13 @@ test("a theme preview opens only with the link of a theme preview", async () => 
     expect(res.headers.get("cache-control"), path).toContain("no-store");
     expect(await res.text(), path).not.toContain("Fixture body");
   }
+});
+
+test("no page below a preview's address has analytics", async () => {
+  for (const path of ["pv_entry/", "pv_entry/other/", "pv_entry/section/missing/", "lp_theme/section/missing/", "lp_theme/sample/_draft/missing/", "lp_theme/sample/sectionHero/missing/"]) {
+    expect(await (await get(`/preview/${path}`)).text(), path).not.toContain('data-domain="fixture.test"');
+  }
+  expect(await (await get("/missing/")).text()).toContain('data-domain="fixture.test"');
 });
 
 test("a static export has the chosen theme, its stylesheet and no preview", () => {

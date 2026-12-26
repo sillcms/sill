@@ -19,7 +19,9 @@ export const GET: APIRoute = async (context) => {
     "Referrer-Policy": "no-referrer",
   });
   const token = context.params.token ?? "";
-  const path = previewedPath(context.params.path ?? "");
+  // Astro has decoded the path once and decodes it again for the page it rewrites to.
+  const asked = context.params.path ?? "";
+  const path = /%[0-7][0-9a-f]/i.test(asked) ? "" : previewedPath(asked);
   const preview = await previewTheme(token);
   if (preview.state !== "ok" || !path) {
     const [status, message] = messages[preview.state === "ok" ? "not-found" : preview.state];

@@ -206,6 +206,12 @@ test('a wrong value in a theme that is not on screen stops neither the preview n
     await wait(10);
     expect(colorField(host).value).toBe('red');
     expect(host.querySelector('.ui-error')?.textContent).toContain('Use a hex colour');
+
+    await type(colorField(host), '');
+    await choose(host, 'Starter');
+    await type(colorField(host), '#9b1c1c');
+    expect(host.textContent).toContain('Unsaved changes.');
+    expect(host.textContent).not.toContain('were not saved');
   } finally {
     await unmount();
   }
