@@ -24,8 +24,8 @@ administrators have. An API token needs the `settings:manage` scope as well.
 A token with chosen scopes can't save the sender or the text of a mail, not even with
 `settings:manage`. Mail that can't be delivered, password reset links included, can come back to the
 sender address, and people act on what a password reset or a sign-in alert tells them. Use the admin or
-a token without scopes. Such a token can't take a [mark](#marked-addresses) off an address either. It can
-still change the switches, check the domain and read the texts, the marks and the mail that was not
+a token without scopes. A token with chosen scopes can't take a [mark](#marked-addresses) off an address
+either. It can still change the switches, check the domain and read the texts, the marks and the mail that was not
 delivered. Without `users:manage`, it doesn't get the addresses in them, nor the provider's reasons, which
 can repeat an address. An administrator who is viewing the admin as someone else can't change any of it.
 
