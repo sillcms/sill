@@ -158,7 +158,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - A theme preview follows the site's redirects, and a redirect to another page of the site stays in the preview.
 - The page cache status names who cleared the cache only to callers with `users:manage` or `entries:read`, and gives the email address only with `users:manage`.
 - The API refuses to start when `BACKUP_DIR` or `EXPORT_DIR` leads into or through a publicly served directory (`MEDIA_DIR` on local disk, `STATIC_OUTPUT_DIR`, `WEB_DIR`), also over a symlink or in other letter case. It also stops when it can't tell where one of these directories is, such as a link to a missing target, even for a `STATIC_OUTPUT_DIR` or `WEB_DIR` that is not in use. The message names the setting.
-- Migration 171 adds an index to the login history, so the daily cleanup and the archive no longer read the whole table. Sign-ins wait while it is built, which can take a moment on a large table.
+- Migration 171 adds an index to the login history, so the daily cleanup and the archive can find old rows without reading the whole table. Sign-ins wait while it is built, which can take a moment on a large table.
 
 ### Removed
 
