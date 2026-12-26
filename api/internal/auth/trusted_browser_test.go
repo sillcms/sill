@@ -395,7 +395,8 @@ func TestTwoSignInsKeepTheLimitOfTrustedBrowsers(t *testing.T) {
 			return
 		}
 		started <- conn.Conn().PgConn().PID()
-		if err := trust(tx); err == nil {
+		err = trust(tx)
+		if err == nil {
 			err = tx.Commit(t.Context())
 		} else {
 			_ = tx.Rollback(t.Context())
