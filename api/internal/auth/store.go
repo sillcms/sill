@@ -210,13 +210,11 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 			WHERE invited_by = $1 AND used_at IS NULL AND revoked_at IS NULL`, id); err != nil {
 			return err
 		}
-		// A mark belongs to an address, so it stays while somebody else has the
-		// address or an open request to move to it.
-		if _, err := tx.Exec(ctx, `DELETE FROM marked_addresses m
-			USING (SELECT email AS address FROM users WHERE id = $1 UNION SELECT new_email FROM email_changes WHERE user_id = $1) theirs
-			WHERE m.address = lower(theirs.address)
-				AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id <> $1 AND lower(u.email) = m.address)
-				AND NOT EXISTS (SELECT 1 FROM email_changes c WHERE c.user_id <> $1 AND c.expires_at > now() AND lower(c.new_email) = m.address)`, id); err != nil {
+		var theirs []string
+		if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT email FROM users WHERE id = $1 UNION SELECT new_email FROM email_changes WHERE user_id = $1)`, id).Scan(&theirs); err != nil {
+			return err
+		}
+		if err := dropMarksTx(ctx, tx, id, theirs...); err != nil {
 			return err
 		}
 		res, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
@@ -404,5 +402,16 @@ func mapErr(err error) error {
 	if db.IsUniqueViolation(err) {
 		return ErrConflict
 	}
+	return err
+}
+
+// dropMarksTx removes the marks on addresses that the user gives up. A mark belongs
+// to an address, so it stays while somebody else has the address or an open request
+// to move to it.
+func dropMarksTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, addresses ...string) error {
+	_, err := tx.Exec(ctx, `DELETE FROM marked_addresses m
+		WHERE m.address IN (SELECT lower(a) FROM unnest($2::text[]) a)
+			AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id <> $1 AND lower(u.email) = m.address)
+			AND NOT EXISTS (SELECT 1 FROM email_changes c WHERE c.user_id <> $1 AND c.expires_at > now() AND lower(c.new_email) = m.address)`, userID, addresses)
 	return err
 }

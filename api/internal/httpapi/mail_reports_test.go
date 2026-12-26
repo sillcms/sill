@@ -286,8 +286,22 @@ func TestTheUsersListShowsAMarkWhateverItsCase(t *testing.T) {
 }
 
 func TestAMarkGoesAwayWithAConfirmedNewAddress(t *testing.T) {
+	t.Run("nobody else has the old address", func(t *testing.T) { confirmNewAddress(t, false) })
+	t.Run("another user has it in capitals", func(t *testing.T) { confirmNewAddress(t, true) })
+}
+
+func confirmNewAddress(t *testing.T, shared bool) {
+	t.Helper()
 	app, pool, _, _ := newReportApp(t)
 	_, old, session := passwordUser(t, app, pool, auth.RoleEditor)
+	want := []string{"other@example.test"}
+	if shared {
+		want = append(want, old)
+		slices.Sort(want)
+		if _, err := pool.Exec(t.Context(), `UPDATE users SET email = upper($2) WHERE id = $1`, testdb.User(t, pool, "author"), old); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, address := range []string{old, "new@example.test", "other@example.test"} {
 		mark(t, pool, address)
 	}
@@ -308,7 +322,7 @@ func TestAMarkGoesAwayWithAConfirmedNewAddress(t *testing.T) {
 			t.Fatalf("confirm = %d", resp.StatusCode)
 		}
 	}
-	if got, want := marked(t, pool), []string{"other@example.test"}; !slices.Equal(got, want) {
+	if got := marked(t, pool); !slices.Equal(got, want) {
 		t.Errorf("marks after the confirmation = %v, want %v", got, want)
 	}
 }

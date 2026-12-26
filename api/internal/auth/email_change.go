@@ -227,8 +227,11 @@ func (s *Store) ConfirmEmailChange(ctx context.Context, token string) (User, err
 		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, userID); err != nil {
 			return User{}, err
 		}
-		// The link arrived at the new address, and the old one has nobody now.
-		if _, err := tx.Exec(ctx, `DELETE FROM marked_addresses WHERE address IN (lower($1), lower($2))`, oldEmail, newEmail); err != nil {
+		// The link arrived at the new address, so mail does.
+		if _, err := tx.Exec(ctx, `DELETE FROM marked_addresses WHERE address = lower($1)`, newEmail); err != nil {
+			return User{}, err
+		}
+		if err := dropMarksTx(ctx, tx, userID, oldEmail); err != nil {
 			return User{}, err
 		}
 		return u, nil

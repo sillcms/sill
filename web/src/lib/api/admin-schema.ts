@@ -5391,7 +5391,7 @@ export interface components {
              * @enum {string}
              */
             kind: "returned" | "spam";
-            /** @description What the provider gave as the reason, as plain text; empty when it gave none, and for a token without users:manage */
+            /** @description What the provider gave as the reason, as plain text; empty when it gave none, a week after marked_at, and for a token without users:manage */
             reason: string;
             /** Format: date-time */
             marked_at: string;

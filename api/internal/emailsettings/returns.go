@@ -137,32 +137,21 @@ func (s *Store) TakeReport(ctx context.Context, provider string, header func(str
 	if err != nil {
 		return err
 	}
-	// The address has to be the recipient of the mail that is found, also when the
-	// mail is found by its id. ON CONFLICT covers both a report that came before and
-	// a second report of the same kind about one mail.
 	marked, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (bool, error) {
 		// Without the lock, two reports at once would both choose the latest mail.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('mail_reports:' || lower($1::text), 0))`, r.Recipient); err != nil {
 			return false, err
 		}
+		stored, err := storeReportTx(ctx, tx, from.Key+":"+r.ID, r)
+		if err != nil || !stored {
+			return false, err
+		}
 		// A newer report gives the mark another id, so that RemoveMark takes off only
 		// the mark that its caller has seen.
-		tag, err := tx.Exec(ctx, `
-			WITH mail AS (
-				SELECT s.message_id, lower(s.to_address) AS address FROM sent_mails s
-				WHERE lower(s.to_address) = lower($2) AND s.sent_at > now() - make_interval(secs => $8)
-					AND (s.message_id = $3 OR $4 AND NOT EXISTS (
-						SELECT 1 FROM mail_reports r WHERE r.message_id = s.message_id AND r.kind = $5))
-				ORDER BY s.message_id = $3 DESC, s.sent_at DESC LIMIT 1
-			), stored AS (
-				INSERT INTO mail_reports (id, message_id, kind, reason) SELECT $1, message_id, $5, $6 FROM mail
-				ON CONFLICT DO NOTHING RETURNING message_id
-			)
-			INSERT INTO marked_addresses (id, address, kind, reason)
-			SELECT $7, mail.address, $5, $6 FROM stored JOIN mail USING (message_id)
+		_, err = tx.Exec(ctx, `INSERT INTO marked_addresses (id, address, kind, reason) VALUES ($1, lower($2), $3, $4)
 			ON CONFLICT (address) DO UPDATE SET id = EXCLUDED.id, kind = EXCLUDED.kind, reason = EXCLUDED.reason, marked_at = now()`,
-			from.Key+":"+r.ID, r.Recipient, r.MessageID, r.ByRecipient, r.Kind, r.Reason, id, sentMailRetention.Seconds())
-		return tag.RowsAffected() > 0, err
+			id, r.Recipient, r.Kind, r.Reason)
+		return err == nil, err
 	})
 	if err != nil {
 		return fmt.Errorf("store mail report: %w", err)
@@ -173,9 +162,52 @@ func (s *Store) TakeReport(ctx context.Context, provider string, header func(str
 	return nil
 }
 
+// storeReportTx stores r under id with the mail it is about, and reports whether it
+// says something new about a mail. The caller holds the lock of the recipient.
+func storeReportTx(ctx context.Context, tx pgx.Tx, id string, r email.Report) (bool, error) {
+	var known, mailed, exact bool
+	// The address has to be the recipient of the mail, also when the id finds it.
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mail_reports WHERE id = $1), count(*) > 0, COALESCE(bool_or(message_id = $3), false)
+		FROM sent_mails WHERE lower(to_address) = lower($2) AND sent_at > now() - make_interval(secs => $4)`,
+		id, r.Recipient, r.MessageID, sentMailRetention.Seconds()).Scan(&known, &mailed, &exact); err != nil {
+		return false, err
+	}
+	if known || !mailed || !exact && !r.ByRecipient {
+		return false, nil
+	}
+	latestWithout := `(SELECT s.message_id FROM sent_mails s
+		WHERE lower(s.to_address) = lower($1) AND s.sent_at > now() - make_interval(secs => $2)
+			AND NOT EXISTS (SELECT 1 FROM mail_reports o WHERE o.message_id = s.message_id AND o.kind = $3)
+		ORDER BY s.sent_at DESC LIMIT 1)`
+	if exact {
+		// An earlier report that named no mail may have got this one. It is about
+		// another mail then.
+		if _, err := tx.Exec(ctx, `UPDATE mail_reports SET message_id = `+latestWithout+`
+			WHERE message_id = $4 AND kind = $3 AND by_recipient`, r.Recipient, sentMailRetention.Seconds(), r.Kind, r.MessageID); err != nil {
+			return false, err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO mail_reports (id, message_id, kind, reason) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+			id, r.MessageID, r.Kind, r.Reason)
+		return tag.RowsAffected() > 0, err
+	}
+	var messageID *string
+	if err := tx.QueryRow(ctx, `SELECT `+latestWithout, r.Recipient, sentMailRetention.Seconds(), r.Kind).Scan(&messageID); err != nil {
+		return false, err
+	}
+	if messageID == nil {
+		// Every mail has its report. The id is kept, or the same report would be about
+		// the next mail when the provider sends it again.
+		_, err := tx.Exec(ctx, `INSERT INTO mail_reports (id, reason, received_at) VALUES ($1, '', NULL) ON CONFLICT DO NOTHING`, id)
+		return false, err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO mail_reports (id, message_id, kind, reason, by_recipient) VALUES ($1, $2, $3, $4, true) ON CONFLICT DO NOTHING`,
+		id, *messageID, r.Kind, r.Reason)
+	return tag.RowsAffected() > 0, err
+}
+
 // Mark is an address that gets no notification mail, because a mail to it came
 // back for good (Kind "returned") or its owner marked one as spam ("spam").
-// Reason is what the provider gave, or empty. Address is nil only in WithoutAddress.
+// Reason is what the provider gave, and empty a week later. Address is nil only in WithoutAddress.
 type Mark struct {
 	ID       uuid.UUID `json:"id"`
 	Address  *string   `json:"address"`
@@ -240,7 +272,8 @@ type CleanupWorker struct {
 }
 
 // NewCleanupWorker deletes the record of old mails, but of one that came back only
-// once Failures no longer lists it. It leaves the marks. Of a report whose mail is
+// once Failures no longer lists it. It leaves the marks and empties their reasons as
+// it does those of the reports. Of a report whose mail is
 // gone it keeps only the id, without which TakeReport would take an old report that
 // is sent again for one about a newer mail.
 func NewCleanupWorker(pool *pgxpool.Pool) *CleanupWorker { return &CleanupWorker{pool: pool} }
@@ -250,12 +283,16 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) err
 		WHERE reason <> '' AND received_at <= now() - make_interval(secs => $1)`, returnedShown.Seconds()); err != nil {
 		return err
 	}
+	if _, err := w.pool.Exec(ctx, `UPDATE marked_addresses SET reason = ''
+		WHERE reason <> '' AND marked_at <= now() - make_interval(secs => $1)`, returnedShown.Seconds()); err != nil {
+		return err
+	}
 	if _, err := w.pool.Exec(ctx, `DELETE FROM sent_mails s WHERE s.sent_at < now() - make_interval(secs => $1)
 		AND NOT EXISTS (SELECT 1 FROM mail_reports r WHERE r.message_id = s.message_id AND r.received_at > now() - make_interval(secs => $2))`,
 		sentMailRetention.Seconds(), returnedShown.Seconds()); err != nil {
 		return err
 	}
-	_, err := w.pool.Exec(ctx, `UPDATE mail_reports SET kind = NULL, reason = '', received_at = NULL
+	_, err := w.pool.Exec(ctx, `UPDATE mail_reports SET kind = NULL, reason = '', received_at = NULL, by_recipient = false
 		WHERE message_id IS NULL AND received_at IS NOT NULL`)
 	return err
 }

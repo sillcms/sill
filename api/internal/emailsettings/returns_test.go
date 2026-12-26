@@ -168,6 +168,49 @@ func TestAReportWithoutSillsMessageIDIsAboutTheLatestMail(t *testing.T) {
 	wantStored(t, pool, "a third report", second, invite, reset, mark)
 	send("msg_4", "theirs-3@resend.example")
 	wantStored(t, pool, "a report too many", second, invite, reset, mark)
+
+	// The provider repeats that report after the mark was taken off and a mail followed.
+	if _, err := pool.Exec(t.Context(), `DELETE FROM marked_addresses`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Send(t.Context(), email.Message{To: "ana@example.com", Key: "password_changed"}); err != nil {
+		t.Fatal(err)
+	}
+	send("msg_4", "theirs-3@resend.example")
+	wantStored(t, pool, "the report too many again", second, invite, reset)
+}
+
+// The first report names no mail of Sill and gets the latest one. The second names
+// that mail, so the first was about the one before.
+func TestAReportThatNamesItsMailMovesAnEarlierGuess(t *testing.T) {
+	pool := testdb.Open(t)
+	mailer := &recordingMailer{}
+	s := NewStore(pool, reportConfig(), mailer)
+	for _, key := range []string{"invite", "password_reset"} {
+		if err := s.Send(t.Context(), email.Message{To: "ana@example.com", Key: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const invite, reset, mark = "report returned invite ana@example.com " + noSuchUser, "report returned password_reset ana@example.com " + noSuchUser, "mark returned ana@example.com " + noSuchUser
+	send := func(id, messageID string) {
+		t.Helper()
+		if err := fromResend(t, s, id, email.ReportReturned, "ana@example.com", messageID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("msg_1", "theirs@resend.example")
+	wantStored(t, pool, "a report without Sill's id", reset, mark)
+	if _, err := pool.Exec(t.Context(), `DELETE FROM marked_addresses`); err != nil {
+		t.Fatal(err)
+	}
+	send("msg_2", mailer.sent[1].MessageID)
+	wantStored(t, pool, "a report with it", invite, reset, mark)
+	if _, err := pool.Exec(t.Context(), `DELETE FROM marked_addresses`); err != nil {
+		t.Fatal(err)
+	}
+	// Another report that names the same mail says nothing new.
+	send("msg_3", mailer.sent[1].MessageID)
+	wantStored(t, pool, "a second report with it", invite, reset)
 }
 
 // Two reports that arrive at once are about two mails, not both about the latest.
@@ -289,8 +332,12 @@ func TestCleanupKeepsAReturnedMailForAWeekAndItsReportsID(t *testing.T) {
 		t.Errorf("%d mails are listed 6 days after the return, want 1", listed())
 	}
 	exec(`UPDATE mail_reports SET received_at = now() - interval '8 days'`)
-	exec(`DELETE FROM marked_addresses`)
+	exec(`UPDATE marked_addresses SET marked_at = now() - interval '8 days'`)
 	clean()
+	if marks, err := s.Marks(t.Context(), "", 50, 0); err != nil || len(marks) != 1 || marks[0].Reason != "" {
+		t.Errorf("after 8 days: marks %+v, %v, want the mark without its reason", marks, err)
+	}
+	exec(`DELETE FROM marked_addresses`)
 	var mails, words int
 	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM sent_mails), (SELECT count(*) FROM mail_reports WHERE reason <> '')`).Scan(&mails, &words); err != nil || mails != 0 || words != 0 {
 		t.Errorf("after 8 days: %d mails and %d reasons are kept, %v, want none", mails, words, err)
