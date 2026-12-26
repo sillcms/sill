@@ -16,6 +16,14 @@ test("previewedPath takes the site's pages and no other address", () => {
   }
 });
 
+// The front door reads the same list for the redirects of a preview.
+test("links and the front door's redirects agree on what is a page", async () => {
+  const list: { pages: string[]; not_pages: string[] } = await Bun.file(new URL("../../../api/internal/sitecache/testdata/preview-pages.json", import.meta.url)).json();
+  expect(list.pages.length * list.not_pages.length).toBeGreaterThan(0);
+  for (const path of list.pages) expect(previewHref(path, base, site), path).toBe(base + path.slice(1));
+  for (const path of list.not_pages) expect(previewHref(path, base, site), path).toBe(path);
+});
+
 test("previewedPath checks the path a URL resolves to", () => {
   for (const path of ["x\\..\\_image", "x/../_image", "x\\..\\preview\\pv_x", "x/%2e%2e/preview/pv_x", "/\\preview/pv_x", ".//_image", "\\\\_image", "pre\tview/pv_x", "x\\..\\theme\\starter.css"]) {
     expect(previewedPath(path), path).toBe("");
