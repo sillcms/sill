@@ -290,11 +290,12 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, name string, u *auth.U
 }
 
 // Delete removes an open release. Its entries themselves are unchanged.
-func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) (Release, error) {
+	deleted := Release{ID: id}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var status string
 		var ownerID *uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT status, owner_id FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status, &ownerID)
+		err := tx.QueryRow(ctx, `SELECT status, owner_id, name FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status, &ownerID, &deleted.Name)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -310,6 +311,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 		_, err = tx.Exec(ctx, `DELETE FROM releases WHERE id = $1`, id)
 		return err
 	})
+	return deleted, err
 }
 
 // mayChangeMember reports whether u may add, re-pin or remove an entry by

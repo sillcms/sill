@@ -1,7 +1,7 @@
 // The site's own pages in a theme an administrator is trying out, at
 // /preview/TOKEN/site/PATH. The page itself is drawn by the route visitors get.
 // Served only in server mode and only for the token of a theme preview.
-import type { APIRoute } from "astro";
+import type { APIContext, APIRoute } from "astro";
 import { previewTheme, previewWithTheme } from "../lib/cms";
 import { previewedPath, previewHref, previewLinks } from "../lib/theme-preview";
 
@@ -12,7 +12,9 @@ const messages = {
   "not-found": [404, "This preview has ended. Open it again from the admin."],
 } as const;
 
-export const GET: APIRoute = async (context) => {
+export type ThemePreviewContext = Pick<APIContext, "params" | "url" | "site" | "rewrite">;
+
+export async function themePreviewResponse(context: ThemePreviewContext): Promise<Response> {
   const headers = new Headers({
     "Cache-Control": "private, no-store",
     "X-Robots-Tag": "noindex, nofollow",
@@ -23,6 +25,7 @@ export const GET: APIRoute = async (context) => {
   const asked = context.params.path ?? "";
   const path = /%[0-7][0-9a-f]/i.test(asked) ? "" : previewedPath(asked);
   const preview = await previewTheme(token);
+  headers.set("X-Sill-Preview-State", preview.state);
   if (preview.state !== "ok" || !path) {
     const [status, message] = messages[preview.state === "ok" ? "not-found" : preview.state];
     headers.set("Content-Type", "text/plain; charset=utf-8");
@@ -39,4 +42,6 @@ export const GET: APIRoute = async (context) => {
   if (location) headers.set("Location", previewHref(location, base, from));
   const html = page.headers.get("Content-Type")?.includes("text/html");
   return new Response(html ? previewLinks(await page.text(), base, from) : page.body, { status: page.status, headers });
-};
+}
+
+export const GET: APIRoute = (context) => themePreviewResponse(context);

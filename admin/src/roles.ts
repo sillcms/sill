@@ -119,6 +119,7 @@ const GROUPS: { title: string; items: (Permission & { covers?: Capability })[] }
       { capability: 'backups:manage', label: 'Manage backups', short: 'backups' },
       { capability: 'exports:manage', label: 'Manage exports', short: 'exports' },
       { capability: 'imports:manage', label: 'Manage imports', short: 'imports' },
+      { capability: 'audit:read', label: 'Read the audit log', short: 'audit log' },
     ],
   },
 ];

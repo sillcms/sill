@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
@@ -141,13 +143,13 @@ func TestOAuthAuthorizeRendersConsentPage(t *testing.T) {
 	}
 }
 
-func TestOAuthConsentPostRejectsIdleExpiredSession(t *testing.T) {
-	app, pool := newApp(t)
-	personWithPassword(t, pool, "oauth-idle@example.test")
-	cookie := sessionCookie(t, login(t, app, "oauth-idle@example.test", sessionPassword))
-	clientID := "idle-consent-" + uuid.NewString()
+// openConsent opens the consent page of a new app and returns the form that
+// approves it.
+func openConsent(t *testing.T, app *fiber.App, pool *pgxpool.Pool, cookie *http.Cookie) url.Values {
+	t.Helper()
+	clientID := "consent-" + uuid.NewString()
 	redirectURI := "https://agent.example/callback"
-	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_clients (client_id, name, redirect_uris) VALUES ($1, 'Idle Consent Client', $2)`, clientID, []string{redirectURI}); err != nil {
+	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_clients (client_id, name, redirect_uris) VALUES ($1, 'Consent Client', $2)`, clientID, []string{redirectURI}); err != nil {
 		t.Fatalf("create OAuth client: %v", err)
 	}
 	query := url.Values{
@@ -180,24 +182,57 @@ func TestOAuthConsentPostRejectsIdleExpiredSession(t *testing.T) {
 		t.Fatalf("csrf token is not terminated: %s", body)
 	}
 	csrf := string(body)[start : start+end]
-
-	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET last_seen_at = now() - interval '2 hours 1 second'`); err != nil {
-		t.Fatalf("idle out session: %v", err)
-	}
-	form := url.Values{
+	return url.Values{
 		"client_id": {clientID}, "redirect_uri": {redirectURI}, "scope": {string(auth.CapEntriesRead)},
 		"state": {"request-state"}, "code_challenge": {query.Get("code_challenge")},
 		"csrf_token": {csrf}, "decision": {"allow"},
 	}
-	req = httptest.NewRequest(http.MethodPost, "/oauth/authorize", strings.NewReader(form.Encode()))
+}
+
+func postConsent(t *testing.T, app *fiber.App, cookie *http.Cookie, form url.Values) int {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/oauth/authorize", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(cookie)
-	resp, err = app.Test(req)
+	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatalf("POST /oauth/authorize: %v", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("idle-expired consent approval = %d, want 401", resp.StatusCode)
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestOAuthConsentPostRejectsIdleExpiredSession(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "oauth-idle@example.test")
+	cookie := sessionCookie(t, login(t, app, "oauth-idle@example.test", sessionPassword))
+	form := openConsent(t, app, pool, cookie)
+	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET last_seen_at = now() - interval '2 hours 1 second'`); err != nil {
+		t.Fatalf("idle out session: %v", err)
+	}
+	if status := postConsent(t, app, cookie, form); status != http.StatusUnauthorized {
+		t.Fatalf("idle-expired consent approval = %d, want 401", status)
+	}
+}
+
+func TestAuditLogRecordsTheApprovalOfAnApp(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "oauth-audit@example.test")
+	cookie := sessionCookie(t, login(t, app, "oauth-audit@example.test", sessionPassword))
+	denied := openConsent(t, app, pool, cookie)
+	denied.Set("decision", "deny")
+	if status := postConsent(t, app, cookie, denied); status != http.StatusSeeOther && status != http.StatusFound {
+		t.Fatalf("deny = %d, want a redirect", status)
+	}
+	if rows := auditRows(t, pool); len(rows) != 0 {
+		t.Fatalf("rows after a denial = %+v, want none", rows)
+	}
+	form := openConsent(t, app, pool, cookie)
+	if status := postConsent(t, app, cookie, form); status != http.StatusSeeOther && status != http.StatusFound {
+		t.Fatalf("allow = %d, want a redirect", status)
+	}
+	rows := auditRows(t, pool)
+	if len(rows) != 1 || rows[0].Action != "tokens.oauth_grant_create" || rows[0].ObjectKind != "oauth_grant" || rows[0].ObjectID != form.Get("client_id") || rows[0].Actor == nil || rows[0].Actor.Name != "Person" || rows[0].ObjectName != "Consent Client" {
+		t.Fatalf("rows = %+v, want one tokens.oauth_grant_create of %s", rows, form.Get("client_id"))
 	}
 }

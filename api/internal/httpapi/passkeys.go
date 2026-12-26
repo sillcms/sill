@@ -155,6 +155,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return passkeyHTTPError(err)
 		}
+		noteAudit(c, auditNote{ObjectID: passkey.ID.String()})
 		return sendData(c, fiber.StatusCreated, passkey)
 	})
 
@@ -236,6 +237,7 @@ func passkeyUser(c fiber.Ctx, d Deps) (*auth.User, *auth.Session, error) {
 	if sess.Impersonation != nil && !auth.SafeMethod(c.Method()) {
 		return nil, nil, errViewingAs
 	}
+	noteAudit(c, auditNote{Actor: u})
 	return u, sess, nil
 }
 

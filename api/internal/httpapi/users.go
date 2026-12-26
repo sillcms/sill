@@ -69,6 +69,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: u.Name})
 		return sendData(c, fiber.StatusCreated, u)
 	})
 	adm.Put("/users/:id/role", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
@@ -88,6 +89,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: u.Name})
 		return sendData(c, fiber.StatusOK, u)
 	})
 	adm.Patch("/users/:id", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
@@ -115,6 +117,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: u.Name})
 		return sendData(c, fiber.StatusOK, u)
 	})
 	adm.Post("/users/:id/deactivate", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
@@ -126,6 +129,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: u.Name})
 		hideSecondStep(c, &u)
 		return sendData(c, fiber.StatusOK, u)
 	})
@@ -138,6 +142,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: u.Name})
 		return sendData(c, fiber.StatusOK, u)
 	})
 	adm.Post("/users/:id/password-reset", auth.Require(auth.CapUsersManage), requireSecondStep(d), func(c fiber.Ctx) error {
@@ -224,9 +229,11 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.Auth.DeleteUser(c.Context(), id); err != nil {
+		name, err := d.Auth.DeleteUser(c.Context(), id)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: id.String(), ObjectName: name})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 
@@ -324,6 +331,7 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: tok.ID.String(), ObjectName: tok.Name})
 		return sendData(c, fiber.StatusCreated, createdToken{Token: tok, Plaintext: plaintext})
 	})
 	adm.Patch("/tokens/:id", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
@@ -343,6 +351,7 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: tok.ID.String(), ObjectName: tok.Name})
 		return sendData(c, fiber.StatusOK, tok)
 	})
 	adm.Post("/tokens/:id/rotate", auth.Require(auth.CapTokensManageOwn), requireSecondStep(d), idempotentCreate(d), func(c fiber.Ctx) error {
@@ -358,6 +367,7 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: tok.ID.String(), ObjectName: tok.Name})
 		return sendData(c, fiber.StatusCreated, createdToken{Token: tok, Plaintext: plaintext})
 	})
 	adm.Delete("/tokens/:id", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
@@ -366,9 +376,11 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		if err := d.Auth.RevokeToken(c.Context(), u.ID, id); err != nil {
+		tok, err := d.Auth.RevokeToken(c.Context(), u.ID, id)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: tok.ID.String(), ObjectName: tok.Name})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 }

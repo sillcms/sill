@@ -67,22 +67,23 @@ func bindEntryInput(c fiber.Ctx) (content.Input, error) {
 	return bindBody[content.Input](c)
 }
 
-// assignableEntryID reads the entry id of an assignment route and checks that
-// the caller may edit that entry.
-func assignableEntryID(c fiber.Ctx, d Deps) (uuid.UUID, error) {
+// assignableEntry reads the entry of an assignment route and checks that the
+// caller may edit it.
+func assignableEntry(c fiber.Ctx, d Deps) (content.Entry, error) {
+	var zero content.Entry
 	id, err := uuidParam(c, "id")
 	if err != nil {
-		return id, err
+		return zero, err
 	}
 	e, err := d.Store.Get(c.Context(), id)
 	if err != nil {
-		return id, err
+		return zero, err
 	}
 	u, _ := auth.UserFromContext(c)
 	if !auth.CanEditEntry(u, e.AuthorID, e.Status) {
-		return id, fiber.NewError(fiber.StatusForbidden, "forbidden")
+		return zero, fiber.NewError(fiber.StatusForbidden, "forbidden")
 	}
-	return id, nil
+	return e, nil
 }
 
 // maxLinkIDs keeps the address of GET /entries/links well under Fiber's 4096
@@ -361,6 +362,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title})
 		return sendEntry(c, fiber.StatusCreated, e)
 	})
 	adm.Post("/entries/bulk", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny,
@@ -374,6 +376,17 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		changed := 0
+		for _, result := range results {
+			if result.OK {
+				changed++
+			}
+		}
+		action := in.Action
+		if action == content.BulkStatus {
+			action = statusChange(in.Status)
+		}
+		noteAudit(c, auditNote{Action: "entries.bulk_" + action, Changes: changed, Skip: changed == 0})
 		return c.JSON(fiber.Map{"results": results})
 	})
 	registerEntryMarkdownRoutes(adm, d, saveLimit)
@@ -387,6 +400,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title})
 		return sendEntry(c, fiber.StatusCreated, e)
 	})
 	adm.Put("/entries/:id", auth.RequireAny(auth.CapEntriesEditOwn, auth.CapEntriesEditAny), saveLimit, func(c fiber.Ctx) error {
@@ -408,6 +422,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title, DraftStartedAt: e.DraftStartedAt})
 		return entryWithETag(c, e)
 	})
 	adm.Post("/entries/:id/status", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny), func(c fiber.Ctx) error {
@@ -443,10 +458,11 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{Action: "entries." + statusChange(e.Status), ObjectID: e.ID.String(), ObjectName: e.Title})
 		return sendEntry(c, fiber.StatusOK, e)
 	})
 	adm.Put("/entries/:id/assignees", auth.RequireAny(auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
-		id, err := assignableEntryID(c, d)
+		entry, err := assignableEntry(c, d)
 		if err != nil {
 			return err
 		}
@@ -455,14 +471,15 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		a, err := d.Store.Assign(c.Context(), id, in, u)
+		a, err := d.Store.Assign(c.Context(), entry.ID, in, u)
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: entry.ID.String(), ObjectName: entry.Title})
 		return sendData(c, fiber.StatusOK, a)
 	})
 	adm.Delete("/entries/:id/assignees/:userId", auth.RequireAny(auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
-		id, err := assignableEntryID(c, d)
+		entry, err := assignableEntry(c, d)
 		if err != nil {
 			return err
 		}
@@ -471,10 +488,11 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		a, err := d.Store.Unassign(c.Context(), id, userID, u)
+		a, err := d.Store.Unassign(c.Context(), entry.ID, userID, u)
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: entry.ID.String(), ObjectName: entry.Title})
 		return sendData(c, fiber.StatusOK, a)
 	})
 	adm.Delete("/entries/:id", auth.RequireAny(auth.CapEntriesDeleteOwn, auth.CapEntriesDeleteAny), func(c fiber.Ctx) error {
@@ -490,9 +508,25 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if !auth.CanDeleteEntry(u, current.AuthorID, current.Status) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		if err := d.Store.Delete(c.Context(), id, u); err != nil {
+		deleted, err := d.Store.Delete(c.Context(), id, u)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: id.String(), ObjectName: deleted.Title})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+}
+
+// statusChange is the audit log's word for giving an entry a status.
+func statusChange(status string) string {
+	switch status {
+	case "published":
+		return "publish"
+	case "draft":
+		return "unpublish"
+	case "scheduled":
+		return "schedule"
+	default:
+		return status
+	}
 }

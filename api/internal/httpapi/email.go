@@ -43,9 +43,7 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if !seesAddresses(c) {
-			o.UpdatedByEmail = nil
-		}
+		hideAuthor(c, &o.UpdatedByName, &o.UpdatedByEmail)
 		return sendData(c, fiber.StatusOK, o)
 	})
 	adm.Put("/integrations/email", manage, refuseScopedSettings, func(c fiber.Ctx) error {
@@ -58,9 +56,7 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if !seesAddresses(c) {
-			o.UpdatedByEmail = nil
-		}
+		hideAuthor(c, &o.UpdatedByName, &o.UpdatedByEmail)
 		return sendData(c, fiber.StatusOK, o)
 	})
 	adm.Get("/integrations/email/events", manage, func(c fiber.Ctx) error {
@@ -96,10 +92,8 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if !seesAddresses(c) {
-			for i := range list {
-				list[i].UpdatedByEmail = nil
-			}
+		for i := range list {
+			hideAuthor(c, &list[i].UpdatedByName, &list[i].UpdatedByEmail)
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
@@ -113,9 +107,7 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if !seesAddresses(c) {
-			t.UpdatedByEmail = nil
-		}
+		hideAuthor(c, &t.UpdatedByName, &t.UpdatedByEmail)
 		return sendData(c, fiber.StatusOK, t)
 	})
 	adm.Delete("/integrations/email/texts/:key", manage, refuseScopedSettings, func(c fiber.Ctx) error {
@@ -132,9 +124,7 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if !seesAddresses(c) {
-			t.UpdatedByEmail = nil
-		}
+		hideAuthor(c, &t.UpdatedByName, &t.UpdatedByEmail)
 		return sendData(c, fiber.StatusOK, t)
 	})
 	adm.Post("/integrations/email/texts/:key/preview", manage, func(c fiber.Ctx) error {
@@ -229,4 +219,17 @@ func registerEmailRoutes(adm fiber.Router, d Deps) {
 func seesAddresses(c fiber.Ctx) bool {
 	u, _ := auth.UserFromContext(c)
 	return u.Has(auth.CapUsersManage)
+}
+
+// hideAuthor clears what the caller may not see elsewhere: the email address
+// without users:manage, as in the users list, and the name without that or
+// entries:read, as in the deploy history.
+func hideAuthor(c fiber.Ctx, name, email **string) {
+	if seesAddresses(c) {
+		return
+	}
+	*email = nil
+	if u, _ := auth.UserFromContext(c); !u.Has(auth.CapEntriesRead) {
+		*name = nil
+	}
 }

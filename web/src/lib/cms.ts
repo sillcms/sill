@@ -454,6 +454,11 @@ export function previewWithTheme(theme: SiteTheme): void {
   scope.preview = true;
 }
 
+/** Reads outside this request's shared settings, for an internal answer that must reflect a just-saved theme. */
+export async function freshSiteSettings(): Promise<SiteSettings> {
+  return startSettingsRead().settings;
+}
+
 export async function siteSettings(): Promise<SiteSettings> {
   const read = await currentSettingsRead().settings;
   const scope = requestSettings.getStore();

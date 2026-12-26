@@ -184,11 +184,11 @@ func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (Us
 	})
 }
 
-// DeleteUser removes a user and what is theirs alone. Like DeactivateUser it
+// DeleteUser removes a user and what is theirs alone, and returns their name. Like DeactivateUser it
 // ends their access first and is a conflict when another write keeps them or an
 // entry that names them locked. The last active administrator cannot be deleted.
-func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
-	return s.afterEndingAccess(ctx, id, func(tx pgx.Tx) error {
+func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) (name string, err error) {
+	err = s.afterEndingAccess(ctx, id, func(tx pgx.Tx) error {
 		work, err := lockScheduledWorkTx(ctx, tx, []uuid.UUID{id}, true)
 		if err != nil {
 			return err
@@ -217,15 +217,13 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 		if err := dropMarksTx(ctx, tx, id, theirs...); err != nil {
 			return err
 		}
-		res, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
-		if err != nil {
-			return err
-		}
-		if res.RowsAffected() == 0 {
+		err = tx.QueryRow(ctx, `DELETE FROM users WHERE id = $1 RETURNING name`, id).Scan(&name)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
-		return nil
+		return err
 	})
+	return name, err
 }
 
 // keepAnAdministrator refuses a change that would take away the last active
@@ -275,15 +273,9 @@ func (s *Store) ListTokens(ctx context.Context, userID uuid.UUID) ([]Token, erro
 		WHERE user_id = $1 ORDER BY created_at DESC`, userID))
 }
 
-func (s *Store) RevokeToken(ctx context.Context, userID, tokenID uuid.UUID) error {
-	res, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE id = $1 AND user_id = $2`, tokenID, userID)
-	if err != nil {
-		return err
-	}
-	if res.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+func (s *Store) RevokeToken(ctx context.Context, userID, tokenID uuid.UUID) (Token, error) {
+	return scanToken(s.pool.QueryRow(ctx, `DELETE FROM api_tokens WHERE id = $1 AND user_id = $2
+		RETURNING `+tokenCols, tokenID, userID))
 }
 
 // RevokeAllTokens deletes every token the user holds and every unused app

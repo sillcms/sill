@@ -50,7 +50,10 @@ func (f coverFixture) exec(t *testing.T, sql string, args ...any) {
 // deleteWhile runs a delete while another transaction holds the row lock names.
 func (f coverFixture) deleteWhile(t *testing.T, u *auth.User, lock string, id uuid.UUID) error {
 	t.Helper()
-	return f.while(t, lock, id, func(ctx context.Context) error { return f.store.Delete(ctx, f.file, u) })
+	return f.while(t, lock, id, func(ctx context.Context) error {
+		_, err := f.store.Delete(ctx, f.file, u)
+		return err
+	})
 }
 
 func (f coverFixture) while(t *testing.T, lock string, id uuid.UUID, op func(context.Context) error) error {
@@ -105,7 +108,7 @@ func TestDeleteGivesUpOnAFileInUse(t *testing.T) {
 		t.Errorf("delete of a file another write holds = %v, want a conflict", err)
 	}
 	f.requireUnchanged(t)
-	if err := f.store.Delete(t.Context(), f.file, f.uploader); err != nil {
+	if _, err := f.store.Delete(t.Context(), f.file, f.uploader); err != nil {
 		t.Errorf("delete once the file is free: %v", err)
 	}
 }
@@ -122,14 +125,14 @@ func TestDeleteGivesUpWhenTheMediaTableIsLocked(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	if err := f.store.Delete(ctx, f.file, f.uploader); !errors.Is(err, db.ErrConflict) {
+	if _, err := f.store.Delete(ctx, f.file, f.uploader); !errors.Is(err, db.ErrConflict) {
 		t.Errorf("delete with the media table locked = %v, want a conflict", err)
 	}
 	if err := tx.Commit(context.WithoutCancel(t.Context())); err != nil {
 		t.Fatal(err)
 	}
 	f.requireUnchanged(t)
-	if err := f.store.Delete(t.Context(), f.file, f.uploader); err != nil {
+	if _, err := f.store.Delete(t.Context(), f.file, f.uploader); err != nil {
 		t.Errorf("delete once the table is free: %v", err)
 	}
 }

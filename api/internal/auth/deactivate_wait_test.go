@@ -95,7 +95,7 @@ func TestDeletionEndsAccessBeforeItWaits(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 	defer cancel()
-	err := store.DeleteUser(ctx, id)
+	_, err := store.DeleteUser(ctx, id)
 	if err == nil {
 		t.Fatal("the deletion did not wait for the row that names the user")
 	}
@@ -118,7 +118,7 @@ func TestBusyDeletionOfAnAdministratorDoesNotClaimAccessEnded(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 	defer cancel()
-	err := store.DeleteUser(ctx, id)
+	_, err := store.DeleteUser(ctx, id)
 	if err == nil {
 		t.Fatal("the deletion did not wait for the row that names the administrator")
 	}

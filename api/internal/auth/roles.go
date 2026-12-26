@@ -484,11 +484,12 @@ func (s *Store) UpdateRole(ctx context.Context, by *User, key Role, in RoleInput
 // built-in role (ErrRoleBuiltIn) and while a person, an open invitation or
 // single sign-on uses the role (ErrRoleInUse). When updatedAt is set, it is
 // ErrRoleStale if the role changed since.
-func (s *Store) DeleteRole(ctx context.Context, key Role, updatedAt *time.Time) error {
+func (s *Store) DeleteRole(ctx context.Context, key Role, updatedAt *time.Time) (RoleDetails, error) {
 	if key.BuiltIn() {
-		return ErrRoleBuiltIn
+		return RoleDetails{}, ErrRoleBuiltIn
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	var deleted RoleDetails
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// Whoever gives somebody the role holds this row until they commit, or
 		// waits here and then finds no such role.
 		tag, err := tx.Exec(ctx, `SELECT 1 FROM roles WHERE key = $1 FOR UPDATE`, string(key))
@@ -521,7 +522,11 @@ func (s *Store) DeleteRole(ctx context.Context, key Role, updatedAt *time.Time) 
 			WHERE $1 = ANY (required_roles)`, string(key)); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM roles WHERE key = $1`, string(key))
-		return err
+		if _, err := tx.Exec(ctx, `DELETE FROM roles WHERE key = $1`, string(key)); err != nil {
+			return err
+		}
+		deleted = d
+		return nil
 	})
+	return deleted, err
 }

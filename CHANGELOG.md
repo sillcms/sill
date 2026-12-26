@@ -60,7 +60,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Trash retention:** trashed entries are deleted after 30 days, with a countdown in the admin.
 - **MCP:** a `search_entries` tool over the entry full-text index.
 - **Guides:** server requirements for each service and deployment size.
-- **Email settings:** **Integrations → Email** sets the sender's name, address and reply-to, checks the domain's SPF, DKIM and DMARC records, shows a preview of every mail Sill sends and sends a test to yourself. The mails about an expiring API token and a requested invite can be switched off for the whole site, and mail that was not delivered is listed. The mail server itself stays in the environment. See [Email](docs/guides/email.md).
+- **Email settings:** **Integrations → Email** sets the sender's name, address and reply-to, checks the domain's SPF, DKIM and DMARC records, shows a preview of every mail Sill sends and sends a test to yourself. The mails about an expiring API token and a requested invite can be switched off for the whole site, and mail that was not delivered is listed. The mail server itself stays in the environment. The sender and each mail text show who changed them last, and when. See [Email](docs/guides/email.md).
 - **Cache lifetimes:** Settings → Cache sets how long each kind of page stays cached, from an entry page (one hour by default) to the search page (one minute). A CDN gets the longer times only while Sill purges it by tag. See [Cache lifetimes](docs/guides/caching-and-publishing.md#cache-lifetimes).
 - **See where a link leads:** rest the pointer or the cursor on a link in the entry editor, and a card shows the title, status and address of the entry behind it, or says that there is none. `GET /api/v1/admin/entries/link-target` answers the same for one address.
 - **Phone and mail links:** a `tel:` link works in a text, a global, and the button, cards and logos of a section, which also take `mailto:`. The editor takes the spaces out of a phone number. A phone link that was saved with spaces needs its address entered again.
@@ -149,6 +149,10 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - MCP `list_entries` also counts `seo` and `excerpt` toward its 1 MiB of texts. Entries past the limit still carry both, and `imported_html_count`.
 - Lists of possible authors leave out people whose role can't edit entries. `GET /api/v1/admin/users` takes `can_edit_entries=true` or `false`.
 - Buttons that the API would refuse no longer show, such as **Duplicate** or **Send for review** for a person without that permission.
+- A browser you trust asks for your password and then a code or a passkey before you set up or turn off the authenticator app, make new recovery codes, or add or remove a passkey. Until now the password was enough. API clients that use such a session: see the [upgrade notes](docs/api/upgrading.md).
+- The first sign-in step says with `can_use_recovery_code` whether a recovery code works, and the sign-in page offers one only then.
+- **Account security** shows when you last changed your password.
+- A theme preview follows the site's redirects, and a redirect to another page of the site stays in the preview.
 
 ### Removed
 
@@ -205,6 +209,11 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Of two people who save site settings that were never saved before, the second gets a `409`. Until now the first save was lost without a word.
 - A scheduling conflict in a bulk action or over MCP gives its reason instead of `internal error`.
 - The daily list of agents' drafts also waits for quiet hours that begin while it is being prepared.
+- A logo smaller than the space a theme gives it is drawn at its own size and no longer enlarged.
+- A mail subject that contains `=?` arrives as it was typed.
+- Two failures of scheduled releases that share entries no longer block each other.
+- Closing the dialog that confirms it's you also ends its passkey prompt.
+- The section styles in the page editor match a newly saved theme at once. Until now they could be up to 15 seconds behind.
 
 ### Security
 
@@ -234,3 +243,6 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - An app approval that is under way while the person's role changes gets only what the new role allows.
 - Adding an entry to a scheduled release, and choosing its version there, check the person's rights again when they are saved.
 - Previews of entries, releases and sections leave the site's analytics script out.
+- API tokens limited to `settings:manage` no longer see who last changed the mail settings.
+- A person whose authenticator app stopped counting under the two-step rules is still asked for its code at sign-in, until they set up a method that counts.
+- The sign-in code step keeps a person signed in only while the site allows **Keep me signed in**.

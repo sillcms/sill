@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"gocms/api/internal/audit"
 	cmsauth "gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/media"
@@ -26,6 +27,7 @@ const (
 
 type Deps struct {
 	Auth      *cmsauth.Store
+	Audit     *audit.Store
 	Store     *content.Store
 	Redirects *redirects.Store
 	Media     *media.Store

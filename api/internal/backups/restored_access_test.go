@@ -109,7 +109,7 @@ func addCredentials(t *testing.T, pool *pgxpool.Pool) []credential {
 	_, tokensLinkWorks := shareLink(&auth.User{ID: linkUser, APITokenID: &linkTokenID})
 
 	return []credential{
-		{"API token", apiTokenWorks(token), func() error { return users.RevokeToken(ctx, owner, tokenID) }},
+		{"API token", apiTokenWorks(token), func() error { _, err := users.RevokeToken(ctx, owner, tokenID); return err }},
 		{"API token of a deactivated user", apiTokenWorks(leaversToken), func() error {
 			_, err := pool.Exec(ctx, `UPDATE users SET deactivated_at = now() WHERE id = $1`, leaver)
 			return err
@@ -131,7 +131,7 @@ func addCredentials(t *testing.T, pool *pgxpool.Pool) []credential {
 			_, err := links.Revoke(ctx, entry, link)
 			return err
 		}},
-		{"share link made with an API token", tokensLinkWorks, func() error { return users.RevokeToken(ctx, linkUser, linkTokenID) }},
+		{"share link made with an API token", tokensLinkWorks, func() error { _, err := users.RevokeToken(ctx, linkUser, linkTokenID); return err }},
 	}
 }
 

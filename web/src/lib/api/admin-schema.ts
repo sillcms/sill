@@ -2076,7 +2076,7 @@ export interface paths {
         get?: never;
         /**
          * Preview the site in a theme without saving it
-         * @description Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after it was last sent, and the address opens only while the session that sent it is signed in and its user may change the settings. Each theme with its options has its own token, which never shows another one; sending the same again keeps it. A session holds at most 20 theme previews; one more ends the oldest. The address has no page while the site is served as a static build.
+         * @description Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after it was last sent, and the address opens only while the session that sent it is signed in and its user may change the settings. Each theme with its options has its own token, which never shows another one; sending the same again keeps it. A session holds at most 20 theme previews; one more ends the oldest. The site's redirects apply at the address, with a target on the site rewritten into the preview and a permanent move answered as 302; no redirect hit is counted. The address has no page while the site is served as a static build.
          */
         put: operations["putThemePreview"];
         post?: never;
@@ -4584,7 +4584,7 @@ export interface paths {
         };
         /**
          * List the active theme's section styles
-         * @description The styles the site's active theme declares for each page section type, read from the renderer. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.
+         * @description The styles the site's active theme declares for each page section type, read from the renderer. One answer is kept for up to 15 seconds, but a theme save forgets it in every API process when the save commits. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.
          */
         get: operations["getSectionStyles"];
         put?: never;
@@ -4965,10 +4965,96 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/audit-log/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export audited writes as CSV
+         * @description The newest 10,000 rows the filter matches. Text a client sent that a spreadsheet would run as a formula starts with an apostrophe.
+         */
+        get: operations["exportAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/audit-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List audited writes to the admin API, newest first, with keyset pagination
+         * @description One row for each successful write by an administrator, an API token, a connected app or an MCP client. Rows are kept for AUDIT_LOG_DAYS (default 365). A caller who may open neither the people directory nor entries gets no names.
+         */
+        get: operations["listAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description The user a row names. */
+        AuditPerson: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @description One audited write. object_name is empty when the write has no meaningful name; object_id is empty for writes with no single object. */
+        AuditLogRow: {
+            /** Format: uuid */
+            id: string;
+            /** @description The user who made the write; null when the caller may not see people's names, or the user was deleted. */
+            actor: components["schemas"]["AuditPerson"] | null;
+            /** @description The administrator viewing the admin as actor when the write was made; null otherwise, and once that administrator is deleted. */
+            impersonator: components["schemas"]["AuditPerson"] | null;
+            /** @description True when an administrator made the write while viewing the admin as actor. It stays true once that administrator is deleted. */
+            impersonated: boolean;
+            /**
+             * Format: uuid
+             * @description Id of the API token, or of the connected app's grant; null for a browser session.
+             */
+            token_id: string | null;
+            /** @description Name of the API token or connected app the write came through; empty for a browser session, and when the caller may open neither the people directory nor entries. */
+            token_name: string;
+            /**
+             * @description Where the write came from: a browser session, an API token, a connected app, or an MCP client.
+             * @enum {string}
+             */
+            via: "admin" | "api_token" | "connected_app" | "mcp";
+            /** @description What happened, such as entries.create or users.delete. */
+            action: string;
+            /** @description The kind of object the write changed, such as entry or user. */
+            object_kind: string;
+            /** @description Id of the object the write changed; empty when the write has no single object. */
+            object_id: string;
+            /** @description Name of the object when the write was recorded, at most 200 characters; empty when the write has no meaningful name, and when the caller may open neither the people directory nor entries. */
+            object_name: string;
+            /** @description How many changes the row counts; more than one for a bulk write or repeated draft saves. */
+            changes: number;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When repeated draft saves last updated the row; equal to created_at otherwise.
+             */
+            updated_at: string;
+        };
         ContentModel: {
             /** @description SHA-256 of the types, and of the taxonomies when there are any, in hex; changes with any change to them. */
             model_hash: string;
@@ -5336,7 +5422,7 @@ export interface components {
              * @description When the sender, reply address or DKIM selector were last saved; 1970-01-01T00:00:00Z when they never were. A switch or a domain check leaves it as it is
              */
             updated_at: string;
-            /** @description Name of the user who last saved the sender, reply address or DKIM selector; null when nobody did or the user was deleted */
+            /** @description Name of the user who last saved the sender, reply address or DKIM selector. Null when nobody did, when the user was deleted, for a save from before Sill recorded this, and for callers with neither users:manage nor entries:read */
             updated_by_name: string | null;
             /** @description Email address of the user who last saved the sender, reply address or DKIM selector. Null when nobody did or the user was deleted, and for callers without users:manage */
             updated_by_email: string | null;
@@ -5414,7 +5500,7 @@ export interface components {
              * @description When the text was last edited or restored; 1970-01-01T00:00:00Z when neither happened
              */
             updated_at: string;
-            /** @description Name of the user who last edited or restored the text; null when nobody did or the user was deleted */
+            /** @description Name of the user who last edited or restored the text. Null when nobody did, when the user was deleted, for an edit from before Sill recorded this, and for callers with neither users:manage nor entries:read */
             updated_by_name: string | null;
             /** @description Email address of the user who last edited or restored the text. Null when nobody did or the user was deleted, and for callers without users:manage */
             updated_by_email: string | null;
@@ -8218,7 +8304,7 @@ export interface components {
              * @description When the site cache was last cleared manually, or null if never cleared
              */
             last_cleared_at: string | null;
-            /** @description The administrator who last cleared the site cache, or null if never cleared or the user was deleted */
+            /** @description The administrator who last cleared the site cache. Null if it was never cleared, if the user was deleted, and for callers with neither users:manage nor entries:read; without users:manage the email is empty */
             last_cleared_by: components["schemas"]["CacheClearActor"] | null;
             cdn: components["schemas"]["CDNStatus"];
         };
@@ -19084,6 +19170,90 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    exportAuditLog: {
+        parameters: {
+            query?: {
+                /** @description Only writes by this user id, or by this administrator viewing the admin as somebody */
+                user?: string;
+                /** @description Only this action, such as entries.create */
+                action?: string;
+                /** @description Only this object kind, such as entry */
+                kind?: string;
+                /** @description Only rows whose object id or object name contains this text, in any case; only the id for a caller who gets no names */
+                item?: string;
+                /** @description Only writes at or after this time */
+                from?: string;
+                /** @description Only writes before this time */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description time,actor,impersonator,impersonated,via,token_id,token_name,action,object_kind,object_id,object_name,changes rows under a header row; time is in UTC */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listAuditLog: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                /** @description Lists what follows an earlier page: its next_cursor. It needs the order that starts with the newest and no offset; anything else is a 422. While pages are read by cursor, no edit makes the list repeat or leave out an item. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Only writes by this user id, or by this administrator viewing the admin as somebody */
+                user?: string;
+                /** @description Only this action, such as entries.create */
+                action?: string;
+                /** @description Only this object kind, such as entry */
+                kind?: string;
+                /** @description Only rows whose object id or object name contains this text, in any case; only the id for a caller who gets no names */
+                item?: string;
+                /** @description Only writes at or after this time */
+                from?: string;
+                /** @description Only writes before this time */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AuditLogRow"][];
+                        /** @description Pass as cursor for the next page; empty when this page is the last */
+                        next_cursor: string;
+                        /** @description The most rows GET /api/v1/admin/audit-log/export returns */
+                        export_limit: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };

@@ -711,6 +711,11 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 			if err := putTheme(ctx, tx, *in.Theme); err != nil {
 				return Settings{}, err
 			}
+			// A theme also decides the styles the admin lists; those listeners
+			// cannot wait for the debounced publish.
+			if err := deploy.ReloadSettingsTx(ctx, tx); err != nil {
+				return Settings{}, err
+			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
 			return Settings{}, err

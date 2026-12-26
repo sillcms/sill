@@ -61,6 +61,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: item.ID.String(), ObjectName: item.Filename})
 		return sendData(c, fiber.StatusCreated, item)
 	})
 	adm.Post("/media/uploads", auth.Require(auth.CapMediaUpload), idempotentCreate(d), func(c fiber.Ctx) error {
@@ -103,6 +104,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: item.ID.String(), ObjectName: item.Filename})
 		return sendData(c, fiber.StatusOK, item)
 	})
 	adm.Get("/media", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
@@ -164,6 +166,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: f.ID.String(), ObjectName: f.Name})
 		return sendData(c, fiber.StatusCreated, f)
 	})
 	adm.Get("/media/folders/:id", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
@@ -194,6 +197,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: f.ID.String(), ObjectName: f.Name})
 		return sendData(c, fiber.StatusOK, f)
 	})
 	adm.Delete("/media/folders/:id", auth.Require(auth.CapMediaManageAny), func(c fiber.Ctx) error {
@@ -201,9 +205,11 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.Media.DeleteFolder(c.Context(), id); err != nil {
+		f, err := d.Media.DeleteFolder(c.Context(), id)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: f.ID.String(), ObjectName: f.Name})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Post("/media/move", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
@@ -222,6 +228,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err := d.Media.Move(c.Context(), body.IDs, body.FolderID.ID, u); err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{Changes: len(body.IDs)})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Get("/media/:id", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
@@ -255,6 +262,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: item.ID.String(), ObjectName: item.Filename})
 		return sendData(c, fiber.StatusOK, item)
 	})
 	adm.Put("/media/:id/file", auth.Require(auth.CapMediaUpload), fileToReplace(d), receiveUpload(d), func(c fiber.Ctx) error {
@@ -283,6 +291,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: item.ID.String(), ObjectName: item.Filename})
 		return sendData(c, fiber.StatusOK, item)
 	})
 	adm.Get("/media/:id/usage", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
@@ -329,6 +338,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: item.ID.String(), ObjectName: item.Filename})
 		return sendData(c, fiber.StatusOK, media.Text{Lang: c.Params("lang"), Alt: item.Alt, Caption: item.Caption})
 	})
 	adm.Delete("/media/:id", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
@@ -337,9 +347,11 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		if err := d.Media.Delete(c.Context(), id, u); err != nil {
+		item, err := d.Media.Delete(c.Context(), id, u)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: item.ID.String(), ObjectName: item.Filename})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 }

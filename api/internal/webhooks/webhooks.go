@@ -232,15 +232,13 @@ func holdAddress(ctx context.Context, tx pgx.Tx, id uuid.UUID, address string) e
 	return nil
 }
 
-func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM webhook_endpoints WHERE id = $1`, id)
-	if err != nil {
-		return err
+func (s *Store) Delete(ctx context.Context, id uuid.UUID) (Endpoint, error) {
+	deleted := Endpoint{ID: id}
+	err := s.pool.QueryRow(ctx, `DELETE FROM webhook_endpoints WHERE id = $1 RETURNING name`, id).Scan(&deleted.Name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Endpoint{}, ErrNotFound
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return deleted, err
 }
 
 // Disable switches an endpoint off. Its events wait until it is back on.

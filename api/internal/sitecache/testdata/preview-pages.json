@@ -1,0 +1,4 @@
+{
+  "pages": ["/", "/about/", "/blog/hello/", "/theme/", "/preview/", "/%61bout/", "/api/", "/api/publications/", "/v1.2/intro/", "/what%3F/"],
+  "not_pages": ["/media/file.pdf", "/media/File.PDF", "/media/file%2Epdf", "/sitemap.xml", "/_astro/site.css", "/_image", "/%5Fimage", "/api/public", "/api/public/", "/api/public/v1/settings", "/%61pi/public/v1/settings", "/preview/pv_x/", "/.%09./.%09./x/", "/.%0A./x/", "/x/.%0d%0A./y/", "/a%09b/"]
+}

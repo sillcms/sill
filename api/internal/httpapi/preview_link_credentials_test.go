@@ -131,7 +131,7 @@ func TestPreviewLinksEndWithTheirAPIToken(t *testing.T) {
 					t.Fatalf("delete API token row: %v", err)
 				}
 			case "revoke":
-				if err := store.RevokeToken(t.Context(), userID, meta.ID); err != nil {
+				if _, err := store.RevokeToken(t.Context(), userID, meta.ID); err != nil {
 					t.Fatalf("revoke API token: %v", err)
 				}
 			case "expire":

@@ -258,7 +258,7 @@ func TestLinkStates(t *testing.T) {
 	trashed := f.create(t, validInput("trashed", "en"))
 	f.status(t, trashed.ID, "trash")
 	deleted := f.create(t, validInput("deleted", "en"))
-	if err := f.Delete(t.Context(), deleted.ID, f.editor); err != nil {
+	if _, err := f.Delete(t.Context(), deleted.ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
 	e := f.create(t, linking("states", linkText("/blog/live/", "/blog/draft", "https://SITE.test/blog/trashed/?a=1#b", "/blog/deleted/", "/blog/", "https://other.test/blog/live/")))
@@ -310,7 +310,7 @@ func TestLinkToReadsAsTheSavedLink(t *testing.T) {
 	linkedPost(t, f.pool, "mine", "draft", author)
 	f.create(t, validInput("shalom", "he"))
 	gone := f.create(t, validInput("gone", "en"))
-	if err := f.Delete(t.Context(), gone.ID, f.editor); err != nil {
+	if _, err := f.Delete(t.Context(), gone.ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.pool.Exec(t.Context(), `INSERT INTO redirects (id, source_path, target, status) VALUES (gen_random_uuid(), '/old', '/blog/live/', 301)`); err != nil {
@@ -413,7 +413,7 @@ func TestIndexFollowsEveryWrite(t *testing.T) {
 	f.wantFrom(t, "a when the source is in the trash", a.ID)
 	f.status(t, e.ID, "draft")
 	f.wantFrom(t, "a when the source is restored", a.ID, e.ID)
-	if err := f.Delete(t.Context(), e.ID, f.editor); err != nil {
+	if _, err := f.Delete(t.Context(), e.ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
 	f.wantFrom(t, "a when the source is deleted", a.ID)
@@ -676,7 +676,7 @@ func TestLinksToDeletedEntriesOfOthers(t *testing.T) {
 	in.Fields = json.RawMessage(fmt.Sprintf(`{"speakers":[%q,%q]}`, theirs, mine))
 	talk := f.create(t, in)
 	for _, id := range []uuid.UUID{theirs, mine} {
-		if err := f.Delete(t.Context(), id, f.editor); err != nil {
+		if _, err := f.Delete(t.Context(), id, f.editor); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -750,7 +750,7 @@ func TestLinksInCustomFields(t *testing.T) {
 	f.wantFrom(t, "grace", people["grace"].ID, talk.ID)
 	f.wantFrom(t, "joan", people["joan"].ID, talk.ID)
 
-	if err := f.Delete(t.Context(), people["grace"].ID, f.editor); err != nil {
+	if _, err := f.Delete(t.Context(), people["grace"].ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
@@ -1231,7 +1231,7 @@ func TestAPathOverTheLimitLeadsToNoEntry(t *testing.T) {
 			}
 			f.wantFrom(t, "target", target.ID, want...)
 			for _, e := range sources {
-				if err := f.Delete(t.Context(), e.ID, f.editor); err != nil {
+				if _, err := f.Delete(t.Context(), e.ID, f.editor); err != nil {
 					t.Fatal(err)
 				}
 			}

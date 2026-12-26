@@ -195,10 +195,10 @@ func TestRenameAndDeleteNeedTheOwnerOrAnyEntryEditor(t *testing.T) {
 	if release.Name != "After rename" {
 		t.Fatalf("renamed release = %q", release.Name)
 	}
-	if err := f.store.Delete(t.Context(), release.ID, author); !errors.Is(err, content.ErrForbidden) {
+	if _, err := f.store.Delete(t.Context(), release.ID, author); !errors.Is(err, content.ErrForbidden) {
 		t.Fatalf("author delete error = %v, want forbidden", err)
 	}
-	if err := f.store.Delete(t.Context(), release.ID, f.editor); err != nil {
+	if _, err := f.store.Delete(t.Context(), release.ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.store.Get(t.Context(), release.ID, f.editor); !errors.Is(err, releases.ErrNotFound) {
@@ -499,7 +499,10 @@ func TestDeleteRechecksTheReleaseUnderItsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	deleted := make(chan error, 1)
-	go func() { deleted <- f.store.Delete(t.Context(), release.ID, f.editor) }()
+	go func() {
+		_, err := f.store.Delete(t.Context(), release.ID, f.editor)
+		deleted <- err
+	}()
 	waitForReleaseLockWaiter(t, f.pool, deleted)
 	if err := publishing.Commit(t.Context()); err != nil {
 		t.Fatal(err)

@@ -279,7 +279,7 @@ func deletedMediaTagsWithHash(t *testing.T, pool *pgxpool.Pool, id uuid.UUID, ke
 	}
 	notifier := deploy.NotifierFunc(deploy.RecordTagsTx)
 	store := media.NewStore(pool, driver, notifier, testdb.Jobs(t, pool))
-	if err := store.Delete(t.Context(), id, &auth.User{Role: auth.RoleAdministrator}); err != nil {
+	if _, err := store.Delete(t.Context(), id, &auth.User{Role: auth.RoleAdministrator}); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	purge := media.NewPurgeWorker(pool, driver, notifier)

@@ -29,6 +29,7 @@ const ADMINISTRATOR = [
   'backups:manage',
   'exports:manage',
   'imports:manage',
+  'audit:read',
 ];
 
 const BY_ROLE: Record<string, string[]> = {

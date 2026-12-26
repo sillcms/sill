@@ -7,8 +7,15 @@ export function previewedPath(path: string): string {
   // A URL reads a backslash as a slash and resolves dot segments, so the check
   // needs the path the renderer ends up with, not the one it was sent.
   const page = new URL(`http://site.invalid/${path}/`).pathname.replace(/\/{2,}/g, "/");
-  // Only the site itself answers these addresses, and none of them is a page.
-  return /^\/(preview\/[^/]|api\/public\/|_)/.test(page) || /\.[a-z0-9]+\/$/i.test(page) ? "" : page;
+  // An address may escape any character, such as the underscore of "/%5Fimage".
+  const plain = page.replace(/%[2-7][0-9a-f]/gi, (escape) => {
+    const character = String.fromCharCode(parseInt(escape.slice(1), 16));
+    return /[\w.~-]/.test(character) ? character : escape;
+  });
+  // Only the site itself answers these addresses, and none of them is a page. An
+  // escaped tab or line break is dropped later, which can uncover a dot segment that
+  // leaves the preview.
+  return /^\/(preview\/[^/]|api\/public\/|_)/.test(plain) || /\.[a-z0-9]+\/$|%0[9ad]/i.test(plain) ? "" : page;
 }
 
 /**

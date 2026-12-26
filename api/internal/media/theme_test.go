@@ -85,7 +85,7 @@ func TestChangingALogoPurgesEveryPage(t *testing.T) {
 	}
 
 	f.notify.Reset()
-	if err := f.store.Delete(t.Context(), logo.ID, f.owner); err != nil {
+	if _, err := f.store.Delete(t.Context(), logo.ID, f.owner); err != nil {
 		t.Fatal(err)
 	}
 	if calls := f.notify.Calls(); len(calls) != 1 || !slices.Contains(calls[0], "site") {
@@ -116,7 +116,10 @@ func TestDeletingAFileThatIsBecomingALogoPurgesEveryPage(t *testing.T) {
 	}
 	f.notify.Reset()
 	deleted := make(chan error, 1)
-	go func() { deleted <- f.store.Delete(t.Context(), logo.ID, f.owner) }()
+	go func() {
+		_, err := f.store.Delete(t.Context(), logo.ID, f.owner)
+		deleted <- err
+	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for waiting := false; !waiting; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
