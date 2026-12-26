@@ -211,40 +211,42 @@ func (s *Store) RestoreText(ctx context.Context, key string, readAt *time.Time, 
 	if mail == nil {
 		return Text{}, ErrNoText
 	}
-	var changedAt, currentAt *time.Time
-	var wasEdited *bool
-	var currentName, currentEmail *string
-	err := s.pool.QueryRow(ctx, `
-		WITH current AS (
-			SELECT t.edited, t.updated_at, u.name, u.email FROM email_texts t
-			LEFT JOIN users u ON u.id = t.updated_by WHERE t.key = $1
-		), changed AS (
-			UPDATE email_texts SET subject = '', text = '', edited = false, updated_at = now(), updated_by = $3
-			WHERE key = $1 AND edited AND ($2::timestamptz IS NULL OR updated_at = $2)
-			RETURNING updated_at
-		)
-		SELECT (SELECT updated_at FROM changed), (SELECT edited FROM current), (SELECT updated_at FROM current),
-			(SELECT name FROM current), (SELECT email FROM current)`, key, readAt, authorID(actor)).
-		Scan(&changedAt, &wasEdited, &currentAt, &currentName, &currentEmail)
+	var changedAt *time.Time
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var edited bool
+		var at time.Time
+		// The lock comes first: a save that commits while this waits is then the row
+		// that gets compared.
+		err := tx.QueryRow(ctx, `SELECT edited, updated_at FROM email_texts WHERE key = $1 FOR UPDATE`, key).Scan(&edited, &at)
+		if errors.Is(err, pgx.ErrNoRows) {
+			at, err = never, nil
+		}
+		if err != nil {
+			return err
+		}
+		if readAt != nil && !readAt.Equal(at) && (edited || !readAt.Equal(never)) {
+			return ErrStaleText
+		}
+		if !edited {
+			return nil
+		}
+		return tx.QueryRow(ctx, `UPDATE email_texts SET subject = '', text = '', edited = false, updated_at = now(), updated_by = $2
+			WHERE key = $1 RETURNING updated_at`, key, authorID(actor)).Scan(&changedAt)
+	})
+	if errors.Is(err, ErrStaleText) {
+		return Text{}, ErrStaleText
+	}
 	if err != nil {
 		return Text{}, fmt.Errorf("restore mail text: %w", err)
 	}
-	if changedAt != nil {
-		saved := savedText{Key: key, UpdatedAt: *changedAt}
-		saved.UpdatedByName, saved.UpdatedByEmail = authorNames(actor)
-		return s.text(mail, map[string]savedText{key: saved}), nil
+	if changedAt == nil {
+		texts, err := s.savedTexts(ctx, key)
+		if err != nil {
+			return Text{}, err
+		}
+		return s.text(mail, texts), nil
 	}
-	stale := false
-	if wasEdited == nil {
-		stale = readAt != nil && !readAt.Equal(never)
-	} else if readAt != nil && (currentAt == nil || !readAt.Equal(*currentAt)) {
-		stale = *wasEdited || !readAt.Equal(never)
-	}
-	if stale {
-		return Text{}, ErrStaleText
-	}
-	if currentAt != nil {
-		return s.text(mail, map[string]savedText{key: {Key: key, UpdatedAt: *currentAt, UpdatedByName: currentName, UpdatedByEmail: currentEmail}}), nil
-	}
-	return s.text(mail, nil), nil
+	saved := savedText{Key: key, UpdatedAt: *changedAt}
+	saved.UpdatedByName, saved.UpdatedByEmail = authorNames(actor)
+	return s.text(mail, map[string]savedText{key: saved}), nil
 }

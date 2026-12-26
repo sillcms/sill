@@ -253,8 +253,8 @@ test('the sender and a mail text say who last changed them', async () => {
   if (!original) throw new Error('the test needs the password reset text');
   fakeApi({ texts: textsApi([{ ...original, edited: true, updated_at: when, updated_by_name: null }]) });
   const editor = await mount('/integrations/email?view=mails&mail=password_reset');
-  await until(() => text().includes('Last changed by'), 'the text change');
-  expect(text()).toContain(`Last changed by a deleted user, ${formatDateTime(when)}`);
+  await until(() => text().includes('Last changed'), 'the text change');
+  expect(text()).toContain(`Last changed ${formatDateTime(when)}`);
   await editor.unmount();
 });
 

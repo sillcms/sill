@@ -46,7 +46,7 @@ count. Sill refuses a name that would not fit and asks for a shorter one.
 Your mail server must be allowed to send for the address. Many providers refuse an address they don't
 know. Sill then [uses `MAIL_FROM`](#when-the-mail-server-refuses-the-sender).
 
-The change applies to the next mail that goes out, including mail that is already queued. The tab says who last changed the sender and when, or that a deleted user did.
+The change applies to the next mail that goes out, including mail that is already queued. The tab says when the sender was last changed and by whom. The name is missing when that user was deleted, or when the change is older than Sill's record of names.
 
 If someone else saved the sender after you opened the page, or you did in another tab, Sill refuses
 your save, so that it doesn't undo theirs. What you typed stays in the form. **Reload settings** puts
@@ -202,7 +202,7 @@ Choose **Restore the built-in text** in the editor and confirm. Your text is del
 the built-in text again, with the changes that later versions of Sill make to it. While a mail is
 edited, it doesn't get those changes.
 
-The editor says who last saved or restored the text and when, or that a deleted user did. If someone else saved or restored the text after you opened it, Sill refuses your save or restore. What
+The editor says when the text was last saved or restored and by whom, [with the same exception](#set-the-sender). If someone else saved or restored the text after you opened it, Sill refuses your save or restore. What
 you typed stays in the form. **Reload text** puts the saved text in its place.
 
 ### A text that no longer fits
