@@ -29,7 +29,7 @@ func TestPathsOnly(t *testing.T) {
 // carrying a content tag still does.
 func TestAddressPurgeSkipsStaticBuild(t *testing.T) {
 	// No pool: a build that starts fails at once.
-	static := &StaticPublisher{Active: func(context.Context) (bool, error) { return true, nil }}
+	static := &StaticPublisher{Active: func(context.Context, RowQuerier) (bool, error) { return true, nil }}
 	purge := PublishEvent{AddressPurge: true, Tags: []string{PathTag("/about")}}
 	if err := static.Publish(t.Context(), purge); err != nil {
 		t.Fatalf("static publish for an address purge = %v, want no build", err)

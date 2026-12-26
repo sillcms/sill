@@ -476,7 +476,10 @@ func (w *Worker) WithModel(hash string) *Worker {
 	return w
 }
 
-var errOtherModel = errors.New("the site is published under another content model")
+var (
+	errOtherModel  = errors.New("the site is published under another content model")
+	errModeChanged = errors.New("the render mode changed as the publish started")
+)
 
 // checkModelTx returns errOtherModel when a static build is due and the site is
 // published under a model this server does not run. startRun calls it with the
@@ -512,7 +515,7 @@ func (w *Worker) Timeout(*river.Job[StaticDeployArgs]) time.Duration {
 }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) error {
-	mode, buildsStatic := w.readStaticMode(ctx)
+	mode, buildsStatic := w.readStaticMode(ctx, w.pool)
 	if buildsStatic {
 		lock, err := db.LockSession(ctx, w.pool, staticBuildLockKey)
 		if err != nil {
@@ -524,6 +527,9 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	if errors.Is(err, errOtherModel) {
 		slog.InfoContext(ctx, "deploy left to a server with the published content model", "event", "deploy.other_model")
 		return river.JobSnooze(max(w.settings.Debounce, 10*time.Second))
+	}
+	if errors.Is(err, errModeChanged) {
+		return river.JobSnooze(time.Second)
 	}
 	if err != nil {
 		return err
@@ -716,6 +722,14 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 	err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		if err := lockPendingTx(ctx, tx); err != nil {
 			return err
+		}
+		// A switch saved since Work read the mode has its change in the pending
+		// work. A run in the old mode would collect it and build nothing.
+		// The read uses tx: saves that wait for the lock can hold the rest of the pool.
+		if mode, builds := w.readStaticMode(ctx, tx); mode != nil && mode.err != nil {
+			return fmt.Errorf("read render mode: %w", mode.err)
+		} else if builds != buildsStatic {
+			return errModeChanged
 		}
 		if err := w.checkModelTx(ctx, tx, buildsStatic); err != nil {
 			return err
@@ -1139,11 +1153,11 @@ func pendingWork(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
 	return count != 0, nil
 }
 
-// readStaticMode reads the render mode once for a run and reports whether the
+// readStaticMode reads the render mode through q and reports whether a
 // run builds the static site: a static publisher is configured and the site is
 // in static mode. The mode is nil when no static publisher reads one. A failed
 // read counts as no build; the static publisher then fails the deploy itself.
-func (w *Worker) readStaticMode(ctx context.Context) (*staticMode, bool) {
+func (w *Worker) readStaticMode(ctx context.Context, q RowQuerier) (*staticMode, bool) {
 	var mode *staticMode
 	builds := false
 	for _, p := range w.publishers {
@@ -1156,7 +1170,7 @@ func (w *Worker) readStaticMode(ctx context.Context) (*staticMode, bool) {
 			continue
 		}
 		if mode == nil {
-			active, err := sp.Active(ctx)
+			active, err := sp.Active(ctx, q)
 			mode = &staticMode{active: active, err: err}
 		}
 		if mode.err == nil && mode.active {

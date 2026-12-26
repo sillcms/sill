@@ -147,10 +147,10 @@ func newStaticFiles(dir string) (*staticFiles, error) {
 	return &staticFiles{root: abs}, nil
 }
 
-// serve answers from the static build. When the build has nothing for the
+// serve answers from the static build in root. When the build has nothing for the
 // path, missing (if set) answers instead of the 404 page.
-func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound NotFoundRecorder, missing func() error) error {
-	file, err := s.resolve(c.OriginalURL())
+func (s *staticFiles) serve(c fiber.Ctx, root, requestPath string, head bool, notFound NotFoundRecorder, missing func() error) error {
+	file, err := s.resolve(root, c.OriginalURL())
 	if errors.Is(err, errStaticNeedsSlash) {
 		target := requestPath + "/"
 		if q := string(c.Request().URI().QueryString()); q != "" {
@@ -159,18 +159,13 @@ func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound
 		c.Set(fiber.HeaderLocation, target)
 		return c.SendStatus(fiber.StatusMovedPermanently)
 	}
-	if errors.Is(err, errStaticUnavailable) {
-		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
-		return c.Status(fiber.StatusServiceUnavailable).SendString("Static site is not built yet\n")
-	}
-	root, _ := s.currentRoot()
 	headers := s.siteHeaders(root)
 	if err == nil {
 		if strings.HasSuffix(requestPath, ".md") {
 			c.Append(fiber.HeaderVary, "Accept")
 			c.Append(fiber.HeaderLink, `<`+requestPath+`>; rel="alternate"; type="text/markdown"`)
 		} else if mirror := markdownMirrorPath(requestPath); mirror != "" {
-			if markdownFile := s.resolveOne(strings.TrimPrefix(mirror, "/")); markdownFile != "" {
+			if markdownFile := s.resolveCandidate(root, strings.TrimPrefix(mirror, "/")); markdownFile != "" {
 				c.Append(fiber.HeaderVary, "Accept")
 				c.Append(fiber.HeaderLink, `<`+mirror+`>; rel="alternate"; type="text/markdown"`)
 				if prefersMarkdown(c.Get(fiber.HeaderAccept)) {
@@ -187,7 +182,7 @@ func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound
 		return missing()
 	}
 	recordStaticNotFound(notFound, notFoundHit(c, requestPath))
-	if file := s.resolveOne("404.html"); file != "" {
+	if file := s.resolveCandidate(root, "404.html"); file != "" {
 		if data, readErr := os.ReadFile(file); readErr == nil {
 			return writeStaticFile(c, fiber.StatusNotFound, file, data, head, headers.site, false)
 		}
@@ -278,12 +273,7 @@ func staticContentType(file string, data []byte) string {
 	return http.DetectContentType(data)
 }
 
-func (s *staticFiles) resolve(originalURL string) (string, error) {
-	root, err := s.currentRoot()
-	if err != nil {
-		return "", err
-	}
-
+func (s *staticFiles) resolve(root, originalURL string) (string, error) {
 	urlPath, ok := staticRequestPath(originalURL)
 	if !ok {
 		return "", os.ErrNotExist
@@ -310,14 +300,6 @@ func (s *staticFiles) resolve(originalURL string) (string, error) {
 
 // buildOnlyFiles are read by the front door itself; live mode does not serve them.
 var buildOnlyFiles = map[string]bool{"_headers": true, "_redirects": true, "404.html": true}
-
-func (s *staticFiles) resolveOne(rel string) string {
-	root, err := s.currentRoot()
-	if err != nil {
-		return ""
-	}
-	return s.resolveCandidate(root, rel)
-}
 
 func (s *staticFiles) built() bool {
 	_, err := s.currentRoot()
