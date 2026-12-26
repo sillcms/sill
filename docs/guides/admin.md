@@ -241,4 +241,38 @@ The audit log records every successful write to the admin API and each approval 
 
 Only administrators read the log. In the admin it is **Settings → Audit log**, also linked from **Security**: rows are newest first, can be filtered by person, action, object kind, object and time, and **Download CSV** downloads the newest 10,000 rows the filters match. When two people share a name, the log shows the person's email after the name to a reader who may manage users. Other readers who may see names get the last characters of the person's id instead, as does everyone when the email is not found. The same goes for a person whose name contains such an email or id. The CSV ends with `actor_id` and `impersonator_id`, so it can tell those people apart. Over the API, `GET /api/v1/admin/audit-log` lists rows and `GET /api/v1/admin/audit-log/export` downloads the CSV. [The API reference](../reference/api.md) describes both.
 
-The daily cleanup deletes rows older than [`AUDIT_LOG_DAYS`](../reference/configuration.md), 365 days by default. A row stays when its user is deleted, without who wrote it. Rows about that person, such as a change of their role, keep their name until the cleanup. [Restoring a backup](backups.md) from the admin takes nothing out of the log; `scripts/restore.sh` puts back the log of the dump.
+The daily cleanup deletes rows older than [`AUDIT_LOG_DAYS`](../reference/configuration.md), 365 days by default, or archives them when [`LOG_ARCHIVE_DIR`](../reference/configuration.md) is set. A row stays when its user is deleted, without who wrote it. Rows about that person, such as a change of their role, keep their name until the cleanup. [Restoring a backup](backups.md) from the admin takes nothing out of the log; `scripts/restore.sh` puts back the log of the dump.
+
+## Keep expired log rows as Parquet files
+
+Set [`LOG_ARCHIVE_DIR`](../reference/configuration.md) to a private directory to keep expired rows as Parquet files before they leave PostgreSQL. The daily job archives `audit_log` rows after `AUDIT_LOG_DAYS`, `login_history` rows after `SESSION_RETENTION`, and `redirect_hit_days` and `not_found_events` rows after their fixed 30-day window. A whole UTC day is archived only when all of it is past retention, and the job runs once a day, so a row can stay in PostgreSQL up to two days longer than when archiving is off.
+
+The files are `<LOG_ARCHIVE_DIR>/<table>/date=YYYY-MM-DD/part-<number>.parquet`, starting at `part-0.parquet`. A run never changes an existing file: when rows for the day are not exactly one of its parts, they go to the next free number. Deleting a user, deleting a redirect or restoring a backup can therefore put a row in two parts of a day, sometimes with different values. Directories are mode `0700` and files `0600`. A `login_history` file has `id`, `user_id`, `email`, `success`, `method` and `created_at`; it never has the IP address, client key or user agent. Timestamps are UTC microsecond timestamps, dates are Parquet dates, UUIDs are text, `impersonated` and `success` are `0` or `1`, and files use zstd compression. [`LOG_ARCHIVE_DAYS`](../reference/configuration.md) deletes every part file that many days after it was written, going by the file's modification time; the default `0` keeps files forever, and other files in the directory are left alone.
+
+The server compares a day's rows with its part files byte by byte and never changes or repairs a part. Rows that meet a damaged part, or one written by another version of Sill, go to the next part, so the day can hold them twice. DuckDB stops at a damaged file, so move it away before you query the day.
+
+The files hold personal data, including names and email addresses. Deleting a user changes nothing in files already written, so remove that person's rows from the files yourself when you have to. Rows leave PostgreSQL only after their file is safely on disk: while archiving keeps failing, for example on a full disk, or on storage without hard links, `login_history` rows stay past `SESSION_RETENTION` with their IP addresses, and the server log shows the error. A run lasts at most 30 minutes. The database work for one day of one table is stopped once it has used half of the time that is left, so a day that is too large leaves time for the other tables. It stays in PostgreSQL and the log names it. Another table goes first each day, and with it gets the most time.
+
+The not-found log keeps [at most 5,000 paths](caching-and-publishing.md), also with archiving on. A path that drops out takes its daily counts with it, and those are not archived.
+
+The files are not part of a Sill backup: copy the directory separately if you keep off-site backups. Archiving to S3 is not supported; the archive stays on local disk. Never put the directory under media storage or the public site.
+
+One server archives at a time. With several API servers, use shared storage for the directory; without it each server keeps its own partial archive, as with `BACKUP_DIR`. When the directory disappears or is replaced while the server runs, for example because shared storage was unmounted, the job fails and the rows stay in PostgreSQL. It goes on by itself once the original directory is back; a new directory needs a server restart. DuckDB reads the files directly:
+
+```sql
+SELECT created_at, action, object_kind, object_name
+FROM read_parquet('./data/log-archive/audit_log/date=*/part-*.parquet', hive_partitioning = true)
+ORDER BY created_at;
+```
+
+Because a row can be in two parts, remove repeats when a query covers a whole day. Partition `audit_log` and `login_history` by `id`, `redirect_hit_days` by `(redirect_id, day)` and `not_found_events` by `(path, day)`. This audit query keeps one copy of each id:
+
+```sql
+SELECT created_at, action, object_kind, object_name
+FROM (
+    SELECT *, row_number() OVER (PARTITION BY id ORDER BY filename) AS rn
+    FROM read_parquet('./data/log-archive/audit_log/date=*/part-*.parquet', hive_partitioning = true, filename = true)
+)
+WHERE rn = 1
+ORDER BY created_at;
+```

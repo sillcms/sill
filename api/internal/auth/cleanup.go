@@ -26,15 +26,22 @@ func (CleanupArgs) InsertOpts() river.InsertOpts {
 
 type CleanupWorker struct {
 	river.WorkerDefaults[CleanupArgs]
-	pool      *pgxpool.Pool
-	retention time.Duration
-	passkeyRP string
+	pool                 *pgxpool.Pool
+	retention            time.Duration
+	passkeyRP            string
+	keepLoginHistoryRows bool
 }
 
 // NewCleanupWorker deletes ended sessions and what is older than retention.
 // passkeyRP is as in NewTwoFactorReminderWorker.
 func NewCleanupWorker(pool *pgxpool.Pool, retention time.Duration, passkeyRP string) *CleanupWorker {
 	return &CleanupWorker{pool: pool, retention: retention, passkeyRP: passkeyRP}
+}
+
+// KeepLoginHistoryForArchive leaves login history retention to the archive job.
+func (w *CleanupWorker) KeepLoginHistoryForArchive() *CleanupWorker {
+	w.keepLoginHistoryRows = true
+	return w
 }
 
 func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) error {
@@ -45,8 +52,10 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) err
 		if err := deleteTrustedBrowsers(ctx, tx, `expires_at <= now()`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM login_history WHERE created_at < now() - make_interval(secs => $1)`, w.retention.Seconds()); err != nil {
-			return err
+		if !w.keepLoginHistoryRows {
+			if _, err := tx.Exec(ctx, `DELETE FROM login_history WHERE created_at < now() - make_interval(secs => $1)`, w.retention.Seconds()); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM sign_in_alerts WHERE last_failed_at < now() - make_interval(secs => $1)`, w.retention.Seconds()); err != nil {
 			return err

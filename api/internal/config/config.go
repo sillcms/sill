@@ -68,6 +68,8 @@ type Config struct {
 	BackupInterval         time.Duration
 	BackupRetention        time.Duration
 	ExportDir              string
+	LogArchiveDir          string
+	LogArchiveDays         int
 	LogRequests            bool
 	WebhookAllowPrivate    bool
 	MediaS3Endpoint        string
@@ -192,6 +194,7 @@ func Load() (Config, error) {
 		BackupDir:              getenv("BACKUP_DIR", "./data/backups"),
 		BackupRetention:        30 * 24 * time.Hour,
 		ExportDir:              getenv("EXPORT_DIR", "./data/exports"),
+		LogArchiveDir:          os.Getenv("LOG_ARCHIVE_DIR"),
 		LogRequests:            true,
 		MediaS3Endpoint:        os.Getenv("MEDIA_S3_ENDPOINT"),
 		MediaS3Region:          os.Getenv("MEDIA_S3_REGION"),
@@ -315,6 +318,18 @@ func Load() (Config, error) {
 			return c, errors.New("AUDIT_LOG_DAYS must be between 1 and 36500")
 		}
 		c.AuditLogDays = days
+	}
+	if v := os.Getenv("LOG_ARCHIVE_DAYS"); v != "" {
+		days, err := strconv.Atoi(v)
+		if err != nil {
+			return c, errors.New("LOG_ARCHIVE_DAYS: " + err.Error())
+		}
+		// The same limit as AUDIT_LOG_DAYS; a far larger number would overflow the
+		// date it is counted back to.
+		if days < 0 || days > 36500 {
+			return c, errors.New("LOG_ARCHIVE_DAYS must be between 0 (keep archives) and 36500")
+		}
+		c.LogArchiveDays = days
 	}
 	if v := os.Getenv("BACKUP_INTERVAL"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -661,6 +676,29 @@ func Load() (Config, error) {
 			return c, errors.New("BACKUP_DIR must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
 		}
 	}
+	if c.LogArchiveDir != "" {
+		archiveDir, err := resolvedPath(c.LogArchiveDir)
+		if err != nil {
+			return c, errors.New("LOG_ARCHIVE_DIR: " + err.Error())
+		}
+		for _, dir := range served {
+			if dir == "" {
+				continue
+			}
+			public, err := resolvedPath(dir)
+			if err != nil {
+				return c, fmt.Errorf("compare LOG_ARCHIVE_DIR with %s: %w", dir, err)
+			}
+			// A parent is refused too: the archive directory becomes private, which
+			// would close the served directory to a separate web server.
+			// Letter case is ignored: some disks do, and the directories may not
+			// exist yet.
+			a, b := strings.ToLower(archiveDir), strings.ToLower(public)
+			if within(a, b) || within(b, a) {
+				return c, errors.New("LOG_ARCHIVE_DIR must not overlap MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
+			}
+		}
+	}
 	return c, nil
 }
 
@@ -761,6 +799,28 @@ func realDir(p string) (string, error) {
 		return "", err
 	}
 	return filepath.EvalSymlinks(abs)
+}
+
+// resolvedPath returns p as an absolute path with every symlink resolved. The
+// part of p that does not exist yet is kept as written. A link to a missing
+// target is an error, because where it will lead is not known.
+func resolvedPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	missing := ""
+	for {
+		real, err := filepath.EvalSymlinks(abs)
+		if err == nil {
+			return filepath.Join(real, missing), nil
+		}
+		if _, statErr := os.Lstat(abs); !errors.Is(statErr, os.ErrNotExist) {
+			return "", err
+		}
+		missing = filepath.Join(filepath.Base(abs), missing)
+		abs = filepath.Dir(abs)
+	}
 }
 
 // within reports whether dir is root or below it.
