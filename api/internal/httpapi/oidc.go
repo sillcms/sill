@@ -68,18 +68,25 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 		}
 		loginURL := d.Auth.OIDCLoginURL()
 		binding := c.Cookies(auth.OIDCBindingCookieName)
-		c.Cookie(&fiber.Cookie{
-			Name:     auth.OIDCBindingCookieName,
-			Path:     oidcCookiePath,
-			Expires:  time.Unix(0, 0),
-			HTTPOnly: true,
-			Secure:   secureSessionCookie(c, d),
-			SameSite: fiber.CookieSameSiteLaxMode,
-		})
 		// The limit comes before the state is looked up. Past it, a connect returns
 		// to the sign-in page too.
 		limited := allow(c, rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))) != nil
-		connecting := !limited && d.Auth.OIDCStateIsConnect(c.Context(), providerKey, c.Query("state"))
+		var connecting, otherProvider bool
+		if !limited {
+			connecting, otherProvider = d.Auth.OIDCStateKind(c.Context(), providerKey, c.Query("state"))
+		}
+		// A sign-in started at another provider can still finish there, so it
+		// keeps its binding.
+		if !otherProvider {
+			c.Cookie(&fiber.Cookie{
+				Name:     auth.OIDCBindingCookieName,
+				Path:     oidcCookiePath,
+				Expires:  time.Unix(0, 0),
+				HTTPOnly: true,
+				Secure:   secureSessionCookie(c, d),
+				SameSite: fiber.CookieSameSiteLaxMode,
+			})
+		}
 		fail := func(reason string) error {
 			if connecting {
 				return c.Redirect().Status(fiber.StatusSeeOther).To(withOIDCNotice(strings.TrimSuffix(loginURL, "/login")+"/account/security", reason))

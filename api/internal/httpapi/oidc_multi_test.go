@@ -182,3 +182,32 @@ func TestOIDCFurtherProviderConnectAndSignInOverHTTP(t *testing.T) {
 		t.Fatal("team sign-in callback set no session cookie")
 	}
 }
+
+// A callback at the wrong provider leaves both halves of the sign-in in place:
+// the state in the database and the binding cookie in the browser.
+func TestOIDCCallbackAtTheWrongProviderKeepsTheSignIn(t *testing.T) {
+	app, main, _, _ := oidcTwoProviderApp(t)
+	resp := oidcGet(t, app, "/api/v1/admin/session/oidc/start?redirect=/media")
+	binding := responseCookie(resp, auth.OIDCBindingCookieName)
+	signInURL := resp.Header.Get("Location")
+	started, err := url.Parse(signInURL)
+	if err != nil || binding == nil {
+		t.Fatalf("start = %q, binding %v, err %v", signInURL, binding, err)
+	}
+	cookie := &http.Cookie{Name: auth.OIDCBindingCookieName, Value: binding.Value}
+	query := "?code=signin-main&state=" + url.QueryEscape(started.Query().Get("state"))
+
+	resp = oidcGet(t, app, "/api/v1/admin/session/oidc/callback/team"+query, cookie)
+	if loc := resp.Header.Get("Location"); resp.StatusCode != fiber.StatusSeeOther || loc != "https://admin.example.test/login?sso=expired" {
+		t.Fatalf("wrong callback = %d %q, want the sign-in page", resp.StatusCode, loc)
+	}
+	if c := responseCookie(resp, auth.OIDCBindingCookieName); c != nil {
+		t.Fatalf("the wrong callback changed the binding cookie: %v", c)
+	}
+
+	main.Issue(signInURL, "signin-main", nil)
+	resp = oidcGet(t, app, "/api/v1/admin/session/oidc/callback"+query, cookie)
+	if c := responseCookie(resp, auth.OIDCBindingCookieName); c == nil || c.Value != "" {
+		t.Errorf("binding cookie after its own callback = %v, want it cleared", c)
+	}
+}

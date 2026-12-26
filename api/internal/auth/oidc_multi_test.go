@@ -254,8 +254,12 @@ func TestOIDCFurtherProviderNeverLinksCreatesOrAcceptsAnInvite(t *testing.T) {
 	if users != 2 || identities != 0 || managed != 0 {
 		t.Errorf("users, identities, managed = %d, %d, %d; want 2, 0, 0", users, identities, managed)
 	}
-	if existing.Email != "existing@example.test" {
-		t.Errorf("existing account changed: %+v", existing)
+	var email string
+	if err := pool.QueryRow(t.Context(), `SELECT email FROM users WHERE id = $1`, existing.ID).Scan(&email); err != nil {
+		t.Fatal(err)
+	}
+	if email != "existing@example.test" {
+		t.Errorf("existing account's email = %q, want it unchanged", email)
 	}
 
 	inviteStart, err := store.StartOIDCInviteSignIn(t.Context(), inviteToken)
@@ -264,6 +268,41 @@ func TestOIDCFurtherProviderNeverLinksCreatesOrAcceptsAnInvite(t *testing.T) {
 	}
 	if !strings.HasPrefix(inviteStart.URL, main.URL()+"/authorize?") {
 		t.Errorf("invite sign-in URL = %q, want the main provider", inviteStart.URL)
+	}
+}
+
+// A former main provider listed as a further one keeps identities that manage
+// the email. Signing in with one still leaves the account's email alone.
+func TestOIDCFurtherProviderNeverChangesAManagedEmail(t *testing.T) {
+	main, extra := oidctest.New(t), oidctest.New(t)
+	store, pool := oidcTwoProviderStore(t, main, extra, OIDCPolicy{LinkVerifiedEmail: true})
+	u, err := store.CreateUser(t.Context(), "managed@example.test", "Managed", RoleEditor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO user_identities (id, user_id, issuer, subject, email, manages_email)
+		VALUES ($1, $2, $3, 'former-main', $4, true)`, uuid.New(), u.ID, extra.URL(), u.Email); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET email_managed_by = 'Team IdP' WHERE id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	state, start := startOIDCForProvider(t, store, "team", "/")
+	res, err := finishOIDCSignInForProvider(t, extra, store, "team", state, start, "code-managed",
+		map[string]any{"sub": "former-main", "email": "renamed@example.test"})
+	if err != nil {
+		t.Fatalf("sign in with the former main provider: %v", err)
+	}
+	if res.User.ID != u.ID {
+		t.Fatalf("signed in as %s, want %s", res.User.ID, u.ID)
+	}
+	var email string
+	if err := pool.QueryRow(t.Context(), `SELECT email FROM users WHERE id = $1`, u.ID).Scan(&email); err != nil {
+		t.Fatal(err)
+	}
+	if email != "managed@example.test" {
+		t.Errorf("email = %q after the sign-in, want it unchanged", email)
 	}
 }
 

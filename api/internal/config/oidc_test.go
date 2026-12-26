@@ -147,6 +147,12 @@ func TestLoadOIDCFurtherProviderValidation(t *testing.T) {
 	}{
 		{"key with capitals", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "Other") }, "lower-case"},
 		{"main key reserved", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "main") }, "reserved"},
+		{"key whose name setting is the main provider's", func(t *testing.T) {
+			t.Setenv("OIDC_PROVIDERS", "provider")
+			t.Setenv("OIDC_PROVIDER_ISSUER_URL", "https://other.example.test")
+			t.Setenv("OIDC_PROVIDER_CLIENT_ID", "other-client")
+			t.Setenv("OIDC_PROVIDER_CLIENT_SECRET", "other-secret")
+		}, "reserved"},
 		{"duplicate key", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "other,other") }, "listed twice"},
 		{"too many", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "a,b,c,d,e,f") }, "at most 5"},
 		{"missing issuer", func(t *testing.T) { t.Setenv("OIDC_OTHER_ISSUER_URL", "") }, "OIDC_OTHER_ISSUER_URL is required"},

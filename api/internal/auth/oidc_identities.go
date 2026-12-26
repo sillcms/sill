@@ -65,20 +65,20 @@ func (s *Store) oidcProviderForIssuer(issuer string) *oidcSignIn {
 	return nil
 }
 
-// OIDCStateIsConnect reports whether state started as a connect. The callback
-// uses it only to choose where a refusal sends the browser; finishing the
-// state checks it again.
-func (s *Store) OIDCStateIsConnect(ctx context.Context, providerKey, state string) bool {
+// OIDCStateKind reports whether state started as a connect at this provider,
+// and whether it started at another provider. The callback uses it only to
+// choose where a refusal sends the browser and whether the binding cookie is
+// still needed; finishing the state checks it again.
+func (s *Store) OIDCStateKind(ctx context.Context, providerKey, state string) (connect, otherProvider bool) {
 	if state == "" || s.oidcProvider(providerKey) == nil {
-		return false
+		return false, false
 	}
 	hash := HashToken(state)
-	var connect bool
-	if err := s.pool.QueryRow(ctx, `SELECT connect_user_id IS NOT NULL FROM oidc_sign_in_states
-		WHERE state_hash = $1 AND provider_key = $2`, hash[:], providerKey).Scan(&connect); err != nil {
-		return false
+	if err := s.pool.QueryRow(ctx, `SELECT connect_user_id IS NOT NULL AND provider_key = $2, provider_key <> $2
+		FROM oidc_sign_in_states WHERE state_hash = $1`, hash[:], providerKey).Scan(&connect, &otherProvider); err != nil {
+		return false, false
 	}
-	return connect
+	return connect, otherProvider
 }
 
 // StartOIDCConnect records a single-use connect state for the user's current
