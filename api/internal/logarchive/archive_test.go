@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/parquet-go/parquet-go"
 	"github.com/parquet-go/parquet-go/format"
+	"github.com/riverqueue/river"
 
 	"gocms/api/internal/testdb"
 )
@@ -251,6 +252,12 @@ func TestStopBetweenRenameAndDeleteIsCompletedByTheNextRun(t *testing.T) {
 	if got := countRows(t, ctx, pool, "audit_log"); got != 1 {
 		t.Fatalf("audit rows after the stop = %d, want 1", got)
 	}
+	part := archivePath(store, "audit_log", day)
+	probe := filepath.Join(filepath.Dir(part), "probe.parquet")
+	if err := os.Link(part, probe); err != nil {
+		t.Fatalf("link the archived part: %v", err)
+	}
+	defer func() { _ = os.Remove(probe) }()
 	store.afterRename = nil
 	if err := store.Run(ctx); err != nil {
 		t.Fatalf("second run: %v", err)
@@ -258,7 +265,22 @@ func TestStopBetweenRenameAndDeleteIsCompletedByTheNextRun(t *testing.T) {
 	if got := countRows(t, ctx, pool, "audit_log"); got != 0 {
 		t.Fatalf("audit rows after the second run = %d, want 0", got)
 	}
-	if rows := readRows[auditRow](t, archivePath(store, "audit_log", day)); len(rows) != 1 {
+	matches, err := filepath.Glob(filepath.Join(filepath.Dir(part), "part-*.parquet"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("archive parts = %v, %v; want only the existing one", matches, err)
+	}
+	partInfo, err := os.Stat(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probeInfo, err := os.Stat(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(partInfo, probeInfo) {
+		t.Fatal("second run replaced the archive file whose rows already matched")
+	}
+	if rows := readRows[auditRow](t, part); len(rows) != 1 {
 		t.Fatalf("archive rows = %+v, want the original row", rows)
 	}
 }
@@ -282,7 +304,7 @@ func TestUnwritableDirectoryDeletesNothing(t *testing.T) {
 	}
 }
 
-func TestExistingFileWithMoreRowsIsNotReplacedOrDeletedFrom(t *testing.T) {
+func TestDifferentRowsAreWrittenToTheNextPart(t *testing.T) {
 	ctx := context.Background()
 	store, pool, now := testStore(t, 0)
 	day := oldDay(now)
@@ -299,15 +321,20 @@ func TestExistingFileWithMoreRowsIsNotReplacedOrDeletedFrom(t *testing.T) {
 		VALUES ($1, NULL, false, '', 'admin', 'entries.save', 'entry', 'entry-1', 'Entry', 2, $2, $2)`, auditID, at); err != nil {
 		t.Fatalf("restore one archived row: %v", err)
 	}
-	err := store.Run(ctx)
-	if err == nil || !strings.Contains(err.Error(), "different rows") {
-		t.Fatalf("second run err = %v, want a differing-archive refusal", err)
+	if err := store.Run(ctx); err != nil {
+		t.Fatalf("second run: %v", err)
 	}
-	if got := countRows(t, ctx, pool, "audit_log"); got != 1 {
-		t.Fatalf("audit rows = %d, want the differing row kept", got)
+	if got := countRows(t, ctx, pool, "audit_log"); got != 0 {
+		t.Fatalf("audit rows = %d, want the differing rows archived", got)
 	}
-	if rows := readRows[auditRow](t, archivePath(store, "audit_log", day)); len(rows) != 2 {
-		t.Fatalf("archive rows = %d, want the original two rows", len(rows))
+	part0 := archivePath(store, "audit_log", day)
+	if rows := readRows[auditRow](t, part0); len(rows) != 2 {
+		t.Fatalf("part-0 rows = %d, want the original two rows", len(rows))
+	}
+	part1 := filepath.Join(filepath.Dir(part0), "part-1.parquet")
+	rows := readRows[auditRow](t, part1)
+	if len(rows) != 1 || rows[0].ID != auditID.String() {
+		t.Fatalf("part-1 rows = %+v, want the restored row", rows)
 	}
 }
 
@@ -334,6 +361,17 @@ func TestRowAddedDuringRunStaysInTheTable(t *testing.T) {
 	rows := readRows[auditRow](t, archivePath(store, "audit_log", day))
 	if len(rows) != 1 {
 		t.Fatalf("archive rows = %+v, want only the row visible when the run began", rows)
+	}
+	if err := store.Run(ctx); err != nil {
+		t.Fatalf("second run with a row missing from part-0: %v", err)
+	}
+	if got := countRows(t, ctx, pool, "audit_log"); got != 0 {
+		t.Fatalf("audit rows after the second run = %d, want 0", got)
+	}
+	part1 := filepath.Join(filepath.Dir(archivePath(store, "audit_log", day)), "part-1.parquet")
+	rows = readRows[auditRow](t, part1)
+	if len(rows) != 1 || rows[0].ID != added.String() {
+		t.Fatalf("part-1 rows = %+v, want the row added during the first run", rows)
 	}
 }
 
@@ -408,31 +446,6 @@ func TestRunReadsLargeDaysInBatches(t *testing.T) {
 	_ = file.Close()
 }
 
-func TestRunArchivesAtMostItsDayBudget(t *testing.T) {
-	ctx := context.Background()
-	store, pool, now := testStore(t, 0)
-	older := oldDay(now)
-	newer := older.AddDate(0, 0, 1)
-	insertOldRows(t, ctx, pool, older)
-	insertOldRows(t, ctx, pool, newer)
-	store.daysPerRun = 1
-	if err := store.Run(ctx); err != nil {
-		t.Fatalf("archive run: %v", err)
-	}
-	if got := countRows(t, ctx, pool, "audit_log"); got != 1 {
-		t.Fatalf("audit rows = %d, want one day left for the next run", got)
-	}
-	if got := countRows(t, ctx, pool, "login_history"); got != 2 {
-		t.Fatalf("login rows = %d, want both days left after the budget was spent", got)
-	}
-	if _, err := os.Stat(archivePath(store, "audit_log", older)); err != nil {
-		t.Fatalf("oldest day was not archived: %v", err)
-	}
-	if _, err := os.Stat(archivePath(store, "audit_log", newer)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("second day archive stat err = %v, want no file yet", err)
-	}
-}
-
 func TestRunWithoutTheAdvisoryLockDoesNothing(t *testing.T) {
 	ctx := context.Background()
 	store, pool, now := testStore(t, 0)
@@ -459,5 +472,366 @@ func TestRunWithoutTheAdvisoryLockDoesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(archivePath(store, "audit_log", day)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("archive stat err = %v, want no file from the locked run", err)
+	}
+}
+
+func insertAuditRow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id uuid.UUID, action string, at time.Time) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, `INSERT INTO audit_log (id, impersonated, token_name, via, action, object_kind, object_id, object_name, changes, created_at, updated_at)
+		VALUES ($1, false, '', 'admin', $2, 'entry', 'entry-1', 'Entry', 1, $3, $3)`, id, action, at); err != nil {
+		t.Fatalf("insert audit row %s: %v", id, err)
+	}
+}
+
+func insertRedirectHit(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id uuid.UUID, day time.Time) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status) VALUES ($1, $2, '/', 301)`,
+		id, "/hit-"+strings.ReplaceAll(id.String(), "-", "")+"/"); err != nil {
+		t.Fatalf("insert redirect %s: %v", id, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO redirect_hit_days (redirect_id, day, hits) VALUES ($1, $2, 4)`, id, day); err != nil {
+		t.Fatalf("insert redirect hit %s: %v", id, err)
+	}
+}
+
+func TestLowestKeysAreArchived(t *testing.T) {
+	ctx := context.Background()
+	store, pool, now := testStore(t, 0)
+	day := oldDay(now)
+	auditZero, auditOther := uuid.Nil, uuid.New()
+	loginZero, loginOther := uuid.Nil, uuid.New()
+	redirectZero, redirectOther := uuid.Nil, uuid.New()
+	at := day.Add(13 * time.Hour)
+	insertAuditRow(t, ctx, pool, auditZero, "entries.create", at)
+	insertAuditRow(t, ctx, pool, auditOther, "entries.save", at.Add(time.Minute))
+	for _, id := range []uuid.UUID{loginZero, loginOther} {
+		if _, err := pool.Exec(ctx, `INSERT INTO login_history (id, email, success, method, created_at)
+			VALUES ($1, $2, true, 'password', $3)`, id, id.String()+"@example.test", at); err != nil {
+			t.Fatalf("insert login row %s: %v", id, err)
+		}
+	}
+	insertRedirectHit(t, ctx, pool, redirectZero, day)
+	insertRedirectHit(t, ctx, pool, redirectOther, day)
+
+	if err := store.Run(ctx); err != nil {
+		t.Fatalf("archive run: %v", err)
+	}
+	audits := readRows[auditRow](t, archivePath(store, "audit_log", day))
+	if len(audits) != 2 {
+		t.Fatalf("audit archive rows = %+v, want the zero UUID and ordinary rows", audits)
+	}
+	seenAudit := map[string]bool{}
+	for _, row := range audits {
+		seenAudit[row.ID] = true
+	}
+	if !seenAudit[auditZero.String()] || !seenAudit[auditOther.String()] {
+		t.Fatalf("audit archive ids = %v, want %s and %s", seenAudit, auditZero, auditOther)
+	}
+	logins := readRows[loginRow](t, archivePath(store, "login_history", day))
+	seenLogin := map[string]bool{}
+	for _, row := range logins {
+		seenLogin[row.ID] = true
+	}
+	if len(logins) != 2 || !seenLogin[loginZero.String()] || !seenLogin[loginOther.String()] {
+		t.Fatalf("login archive rows = %+v, want the zero UUID and ordinary rows", logins)
+	}
+	hits := readRows[hitRow](t, archivePath(store, "redirect_hit_days", day))
+	seenHit := map[string]bool{}
+	for _, row := range hits {
+		seenHit[row.RedirectID] = true
+	}
+	if len(hits) != 2 || !seenHit[redirectZero.String()] || !seenHit[redirectOther.String()] {
+		t.Fatalf("redirect hit archive rows = %+v, want the zero UUID and ordinary rows", hits)
+	}
+}
+
+func TestNotFoundPathCannotBeEmpty(t *testing.T) {
+	ctx := context.Background()
+	_, pool, _ := testStore(t, 0)
+	_, err := pool.Exec(ctx, `INSERT INTO not_found_log (path, hits) VALUES ('', 1)`)
+	if err == nil || !strings.Contains(err.Error(), "not_found_log_path_check") {
+		t.Fatalf("empty not-found path err = %v, want the path check to reject it", err)
+	}
+}
+
+func TestFailingTablesDoNotStopOtherTablesOrFileCleanup(t *testing.T) {
+	ctx := context.Background()
+	store, pool, now := testStore(t, 30)
+	day := oldDay(now)
+	insertOldRows(t, ctx, pool, day)
+	for _, table := range []string{"audit_log", "login_history"} {
+		if err := os.WriteFile(filepath.Join(store.dir, table), []byte("blocked"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expiredDay := now.AddDate(0, 0, -30).Truncate(24 * time.Hour)
+	expiredDir := filepath.Join(store.dir, "redirect_hit_days", "date="+expiredDay.Format("2006-01-02"))
+	if err := os.MkdirAll(expiredDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	expired := filepath.Join(expiredDir, "part-0.parquet")
+	if err := os.WriteFile(expired, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := store.Run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "audit_log") || !strings.Contains(err.Error(), "login_history") {
+		t.Fatalf("archive run err = %v, want both table errors", err)
+	}
+	if got := countRows(t, ctx, pool, "audit_log"); got != 1 {
+		t.Fatalf("audit rows = %d, want the failed table kept", got)
+	}
+	if got := countRows(t, ctx, pool, "redirect_hit_days"); got != 0 {
+		t.Fatalf("redirect hit rows = %d, want the later table archived despite the failures", got)
+	}
+	if _, err := os.Stat(archivePath(store, "redirect_hit_days", day)); err != nil {
+		t.Fatalf("redirect hit archive was not written: %v", err)
+	}
+	if _, err := os.Stat(expired); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired archive stat err = %v, want cleanup despite the failures", err)
+	}
+}
+
+func TestFailingDayDoesNotStopTheNextDay(t *testing.T) {
+	ctx := context.Background()
+	store, pool, now := testStore(t, 0)
+	first := oldDay(now).AddDate(0, 0, -1)
+	second := oldDay(now)
+	insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", first.Add(13*time.Hour))
+	insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", second.Add(13*time.Hour))
+	store.afterRename = func() error {
+		store.afterRename = nil
+		return errors.New("stopped")
+	}
+	err := store.Run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "stopped") {
+		t.Fatalf("archive run err = %v, want the injected failure", err)
+	}
+	if got := countRows(t, ctx, pool, "audit_log"); got != 1 {
+		t.Fatalf("audit rows = %d, want only the failed first day left", got)
+	}
+	if _, err := os.Stat(archivePath(store, "audit_log", second)); err != nil {
+		t.Fatalf("second day archive was not written after the first day failed: %v", err)
+	}
+}
+
+func TestExpiredArchivePartsAreDeletedWithoutTouchingOtherFiles(t *testing.T) {
+	ctx := context.Background()
+	store, _, now := testStore(t, 30)
+	expiredDay := now.AddDate(0, 0, -30).Truncate(24 * time.Hour)
+	expiredDir := filepath.Join(store.dir, "audit_log", "date="+expiredDay.Format("2006-01-02"))
+	if err := os.MkdirAll(expiredDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	parts := []string{}
+	for _, name := range []string{"part-0.parquet", "part-1.parquet", "part-2.parquet"} {
+		path := filepath.Join(expiredDir, name)
+		if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		parts = append(parts, path)
+	}
+	other := filepath.Join(expiredDir, "notes.parquet")
+	if err := os.WriteFile(other, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Run(ctx); err != nil {
+		t.Fatalf("archive run: %v", err)
+	}
+	for _, path := range parts {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expired part %s stat err = %v, want it deleted", path, err)
+		}
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("other file was removed: %v", err)
+	}
+}
+
+func TestTemporaryFilesAreRemovedAtRunStart(t *testing.T) {
+	ctx := context.Background()
+	store, _, now := testStore(t, 0)
+	dir := filepath.Join(store.dir, "audit_log", "date="+oldDay(now).Format("2006-01-02"))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	leftovers := []string{}
+	for _, name := range []string{".part-0-abc.parquet.tmp", ".part-12-def.parquet.tmp"} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("personal data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		leftovers = append(leftovers, path)
+	}
+	other := filepath.Join(dir, "other.tmp")
+	if err := os.WriteFile(other, []byte("not ours"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Run(ctx); err != nil {
+		t.Fatalf("archive run: %v", err)
+	}
+	for _, path := range leftovers {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("temporary file %s stat err = %v, want it removed", path, err)
+		}
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("unrelated temporary file was removed: %v", err)
+	}
+}
+
+func TestRunHasNoDayBudgetAndDoesNotStarveLaterTables(t *testing.T) {
+	ctx := context.Background()
+	store, pool, now := testStore(t, 0)
+	first := oldDay(now).AddDate(0, 0, -8)
+	for i := range 9 {
+		day := first.AddDate(0, 0, i)
+		insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", day.Add(13*time.Hour))
+	}
+	loginDay := oldDay(now)
+	if _, err := pool.Exec(ctx, `INSERT INTO login_history (id, email, success, method, created_at)
+		VALUES ($1, 'person@example.test', true, 'password', $2)`, uuid.New(), loginDay.Add(13*time.Hour)); err != nil {
+		t.Fatalf("insert login row: %v", err)
+	}
+	if err := store.Run(ctx); err != nil {
+		t.Fatalf("archive run: %v", err)
+	}
+	if got := countRows(t, ctx, pool, "audit_log"); got != 0 {
+		t.Fatalf("audit rows = %d, want every expired day archived in one run", got)
+	}
+	if got := countRows(t, ctx, pool, "login_history"); got != 0 {
+		t.Fatalf("login rows = %d, want login history not starved by audit days", got)
+	}
+}
+
+func TestRunWithOnePooledConnectionArchives(t *testing.T) {
+	ctx := context.Background()
+	_, pool, now := testStore(t, 0)
+	day := oldDay(now)
+	insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", day.Add(13*time.Hour))
+	single := testdb.OpenWithParam(t, pool, "pool_max_conns", "1")
+	store, err := NewStore(single, filepath.Join(t.TempDir(), "archive"), 0, Retention{
+		AuditLog: 24 * time.Hour, LoginHistory: 24 * time.Hour,
+		RedirectHits: 24 * time.Hour, NotFoundEvents: 24 * time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("new archive store: %v", err)
+	}
+	store.now = func() time.Time { return now }
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := store.Run(runCtx); err != nil {
+		t.Fatalf("archive run with one pooled connection: %v", err)
+	}
+	if got := countRows(t, ctx, pool, "audit_log"); got != 0 {
+		t.Fatalf("audit rows = %d, want 0", got)
+	}
+}
+
+func TestDeleteCountMismatchRollsBack(t *testing.T) {
+	ctx := context.Background()
+	store, pool, now := testStore(t, 0)
+	day := oldDay(now)
+	insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", day.Add(13*time.Hour))
+	insertAuditRow(t, ctx, pool, uuid.New(), "skip-delete", day.Add(14*time.Hour))
+	if _, err := pool.Exec(ctx, `CREATE OR REPLACE FUNCTION logarchive_skip_audit_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF OLD.action = 'skip-delete' THEN RETURN NULL; END IF;
+			RETURN OLD;
+		END; $$`); err != nil {
+		t.Fatalf("create trigger function: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `CREATE TRIGGER logarchive_skip_audit_delete BEFORE DELETE ON audit_log
+		FOR EACH ROW EXECUTE FUNCTION logarchive_skip_audit_delete()`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS logarchive_skip_audit_delete ON audit_log`)
+		_, _ = pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS logarchive_skip_audit_delete()`)
+	})
+
+	err := store.Run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "deleted 1 rows after writing 2") {
+		t.Fatalf("archive run err = %v, want a delete count mismatch", err)
+	}
+	if got := countRows(t, ctx, pool, "audit_log"); got != 2 {
+		t.Fatalf("audit rows = %d, want the mismatched delete rolled back", got)
+	}
+}
+
+func TestArchiveJobUsesItsOwnQueueAndTimeout(t *testing.T) {
+	if got := (Args{}).InsertOpts().Queue; got != "log-archive" {
+		t.Fatalf("archive queue = %q, want log-archive", got)
+	}
+	withTimeout, ok := any(NewWorker(nil)).(interface {
+		Timeout(*river.Job[Args]) time.Duration
+	})
+	if !ok {
+		t.Fatal("archive worker has no timeout of its own")
+	}
+	if got := withTimeout.Timeout(nil); got != 30*time.Minute {
+		t.Fatalf("archive timeout = %s, want 30m", got)
+	}
+}
+
+func TestRenamedArchiveSyncsItsDirectoriesBeforeDelete(t *testing.T) {
+	ctx := context.Background()
+	store, pool, now := testStore(t, 0)
+	day := oldDay(now)
+	insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", day.Add(13*time.Hour))
+	tableDir := filepath.Join(store.dir, "audit_log")
+	dateDir := filepath.Join(tableDir, "date="+day.Format("2006-01-02"))
+	synced := []string{}
+	store.syncDir = func(path string) error {
+		synced = append(synced, path)
+		return syncDirectory(path)
+	}
+	store.afterRename = func() error {
+		store.afterRename = nil
+		seenTable, seenDate := false, false
+		for _, path := range synced {
+			seenTable = seenTable || path == tableDir
+			seenDate = seenDate || path == dateDir
+		}
+		if !seenTable || !seenDate {
+			t.Errorf("synced directories before delete = %v, want %s and %s", synced, tableDir, dateDir)
+		}
+		return nil
+	}
+	if err := store.Run(ctx); err != nil {
+		t.Fatalf("archive run: %v", err)
+	}
+	if got := countRows(t, ctx, pool, "audit_log"); got != 0 {
+		t.Fatalf("audit rows = %d, want 0", got)
+	}
+}
+
+func TestDeadlineBetweenDaysIsNotAnError(t *testing.T) {
+	ctx := context.Background()
+	store, pool, now := testStore(t, 0)
+	first := oldDay(now).AddDate(0, 0, -1)
+	second := oldDay(now)
+	insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", first.Add(13*time.Hour))
+	insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", second.Add(13*time.Hour))
+	runCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	slept := false
+	store.afterDay = func() {
+		if !slept {
+			slept = true
+			time.Sleep(400 * time.Millisecond)
+		}
+	}
+	if err := store.Run(runCtx); err != nil {
+		t.Fatalf("archive run stopped at its deadline between days: %v", err)
+	}
+	if _, err := os.Stat(archivePath(store, "audit_log", first)); err != nil {
+		t.Fatalf("first day archive: %v", err)
+	}
+	if _, err := os.Stat(archivePath(store, "audit_log", second)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("second day archive stat err = %v, want it left for the next run", err)
+	}
+	if got := countRows(t, ctx, pool, "audit_log"); got != 1 {
+		t.Fatalf("audit rows = %d, want the second day left for the next run", got)
 	}
 }

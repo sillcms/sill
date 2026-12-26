@@ -8,13 +8,15 @@ import (
 	"github.com/riverqueue/river/rivertype"
 )
 
+const Queue = "log-archive"
+
 type Args struct{}
 
 func (Args) Kind() string { return "archive_log_rows" }
 
 func (Args) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
-		Queue: "deploy", MaxAttempts: 5,
+		Queue: Queue, MaxAttempts: 5,
 		UniqueOpts: river.UniqueOpts{ByState: []rivertype.JobState{
 			rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRetryable,
 			rivertype.JobStateRunning, rivertype.JobStateScheduled,
@@ -30,6 +32,8 @@ type Worker struct {
 func NewWorker(store *Store) *Worker {
 	return &Worker{store: store}
 }
+
+func (w *Worker) Timeout(*river.Job[Args]) time.Duration { return 30 * time.Minute }
 
 func (w *Worker) Work(ctx context.Context, _ *river.Job[Args]) error {
 	return w.store.Run(ctx)

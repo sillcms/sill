@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,8 +22,12 @@ import (
 
 const (
 	batchSize       = 500
-	maxDaysPerRun   = 8
 	advisoryLockKey = int64(731758751884371)
+)
+
+var (
+	partFileName = regexp.MustCompile(`^part-[0-9]+\.parquet$`)
+	tempFileName = regexp.MustCompile(`^\.part-[0-9]+-.+\.parquet\.tmp$`)
 )
 
 // Retention is how long each table's rows stay only in PostgreSQL.
@@ -33,15 +39,16 @@ type Retention struct {
 }
 
 type Store struct {
-	pool       *pgxpool.Pool
-	dir        string
-	keepDays   int
-	retention  Retention
-	now        func() time.Time
-	daysPerRun int
+	pool      *pgxpool.Pool
+	dir       string
+	keepDays  int
+	retention Retention
+	now       func() time.Time
+	syncDir   func(string) error
 
 	afterFirstBatch func()
 	afterRename     func() error
+	afterDay        func()
 }
 
 // NewStore creates the archive directory and returns a store that writes below it.
@@ -55,7 +62,7 @@ func NewStore(pool *pgxpool.Pool, dir string, keepDays int, retention Retention)
 	}
 	return &Store{
 		pool: pool, dir: abs, keepDays: keepDays, retention: retention,
-		now: func() time.Time { return time.Now().UTC() }, daysPerRun: maxDaysPerRun,
+		now: func() time.Time { return time.Now().UTC() }, syncDir: syncDirectory,
 	}, nil
 }
 
@@ -66,9 +73,33 @@ func privateDir(path string) error {
 	return os.Chmod(path, 0o700)
 }
 
-// Run archives expired days, at most daysPerRun in one run, and removes files
-// whose archive retention has passed. Another server holding the advisory lock
-// makes the run a no-op.
+func ensurePrivateDir(path string) (created bool, err error) {
+	_, statErr := os.Stat(path)
+	switch {
+	case statErr == nil:
+	case errors.Is(statErr, fs.ErrNotExist):
+		created = true
+	default:
+		return false, statErr
+	}
+	return created, privateDir(path)
+}
+
+func syncDirectory(path string) (err error) {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := dir.Close(); err == nil && closeErr != nil {
+			err = closeErr
+		}
+	}()
+	return dir.Sync()
+}
+
+// Run archives expired days and removes files whose archive retention has
+// passed. Another server holding the advisory lock makes the run a no-op.
 func (s *Store) Run(ctx context.Context) (err error) {
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
@@ -95,24 +126,18 @@ func (s *Store) Run(ctx context.Context) (err error) {
 		}
 	}()
 
+	var errs []error
+	if err := s.removeTempFiles(); err != nil {
+		errs = append(errs, fmt.Errorf("remove interrupted log archive files: %w", err))
+	}
 	now := s.now().UTC()
-	budget := s.daysPerRun
-	for _, table := range s.tables() {
-		if budget == 0 {
-			break
-		}
-		before := cutoffDay(now, table.retention)
-		var used int
-		used, err = table.archive(ctx, s, before, budget)
-		if err != nil {
-			return err
-		}
-		budget -= used
+	if err := s.archiveExpired(ctx, conn, now); err != nil {
+		errs = append(errs, err)
 	}
 	if err := s.deleteExpiredFiles(now); err != nil {
-		return err
+		errs = append(errs, err)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func cutoffDay(now time.Time, retention time.Duration) time.Time {
@@ -120,89 +145,178 @@ func cutoffDay(now time.Time, retention time.Duration) time.Time {
 	return time.Date(cutoff.Year(), cutoff.Month(), cutoff.Day(), 0, 0, 0, 0, time.UTC)
 }
 
+func utcDay(at time.Time) time.Time {
+	at = at.UTC()
+	return time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func dayBounds(day time.Time) (start, end time.Time) {
+	start = utcDay(day)
+	return start, start.AddDate(0, 0, 1)
+}
+
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+type txBeginner interface {
+	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
+}
+
 type archiveTable struct {
-	name      string
-	retention time.Duration
-	archive   func(context.Context, *Store, time.Time, int) (int, error)
+	name       string
+	retention  time.Duration
+	nextDay    func(context.Context, rowQuerier, time.Time) (time.Time, bool, error)
+	archiveDay func(context.Context, *Store, txBeginner, time.Time) error
+}
+
+func tableArchive[T any](spec tableSpec[T], retention time.Duration) archiveTable {
+	return archiveTable{
+		name:      spec.name,
+		retention: retention,
+		nextDay: func(ctx context.Context, q rowQuerier, after time.Time) (time.Time, bool, error) {
+			query := spec.firstDay
+			args := []any{}
+			if !after.IsZero() {
+				query = spec.nextDay
+				args = append(args, after)
+			}
+			var at time.Time
+			err := q.QueryRow(ctx, query, args...).Scan(&at)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return time.Time{}, false, nil
+			}
+			if err != nil {
+				return time.Time{}, false, err
+			}
+			return at, true, nil
+		},
+		archiveDay: func(ctx context.Context, s *Store, db txBeginner, day time.Time) error {
+			return archiveOneDay(ctx, s, db, spec, day)
+		},
+	}
 }
 
 func (s *Store) tables() []archiveTable {
 	return []archiveTable{
-		{name: "audit_log", retention: s.retention.AuditLog, archive: func(ctx context.Context, s *Store, before time.Time, budget int) (int, error) {
-			return archiveDays(ctx, s, auditSpec, before, budget)
-		}},
-		{name: "login_history", retention: s.retention.LoginHistory, archive: func(ctx context.Context, s *Store, before time.Time, budget int) (int, error) {
-			return archiveDays(ctx, s, loginSpec, before, budget)
-		}},
-		{name: "redirect_hit_days", retention: s.retention.RedirectHits, archive: func(ctx context.Context, s *Store, before time.Time, budget int) (int, error) {
-			return archiveDays(ctx, s, redirectHitsSpec, before, budget)
-		}},
-		{name: "not_found_events", retention: s.retention.NotFoundEvents, archive: func(ctx context.Context, s *Store, before time.Time, budget int) (int, error) {
-			return archiveDays(ctx, s, notFoundSpec, before, budget)
-		}},
+		tableArchive(auditSpec, s.retention.AuditLog),
+		tableArchive(loginSpec, s.retention.LoginHistory),
+		tableArchive(redirectHitsSpec, s.retention.RedirectHits),
+		tableArchive(notFoundSpec, s.retention.NotFoundEvents),
 	}
+}
+
+type tableState struct {
+	table archiveTable
+	after time.Time
+	done  bool
+}
+
+func (s *Store) archiveExpired(ctx context.Context, conn *pgxpool.Conn, now time.Time) error {
+	tables := s.tables()
+	states := make([]tableState, 0, len(tables))
+	for _, table := range tables {
+		states = append(states, tableState{table: table})
+	}
+	var errs []error
+	for {
+		progress := false
+		deadline := false
+		for i := range states {
+			state := &states[i]
+			if state.done {
+				continue
+			}
+			if ctx.Err() != nil {
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					deadline = true
+					break
+				}
+				errs = append(errs, ctx.Err())
+				return errors.Join(errs...)
+			}
+			at, ok, err := state.table.nextDay(ctx, conn, state.after)
+			if err != nil {
+				if errors.Is(err, context.DeadlineExceeded) {
+					deadline = true
+					break
+				}
+				errs = append(errs, fmt.Errorf("list %s archive days: %w", state.table.name, err))
+				state.done = true
+				continue
+			}
+			if !ok {
+				state.done = true
+				continue
+			}
+			day := utcDay(at)
+			if !day.Before(cutoffDay(now, state.table.retention)) {
+				state.done = true
+				continue
+			}
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				deadline = true
+				break
+			}
+			if err := state.table.archiveDay(ctx, s, conn, day); err != nil {
+				errs = append(errs, fmt.Errorf("archive %s rows for %s: %w", state.table.name, day.Format("2006-01-02"), err))
+			}
+			state.after = day.AddDate(0, 0, 1)
+			progress = true
+			if s.afterDay != nil {
+				s.afterDay()
+			}
+		}
+		if deadline {
+			return errors.Join(errs...)
+		}
+		if !progress {
+			return errors.Join(errs...)
+		}
+	}
+}
+
+type rowCursor struct {
+	at    time.Time
+	key   string
+	valid bool
 }
 
 type tableSpec[T any] struct {
 	name        string
-	listDays    string
-	initial     string
-	key         func(T) string
-	scanBatch   func(context.Context, pgx.Tx, time.Time, string, int) ([]T, error)
-	deleteDay   func(context.Context, pgx.Tx, time.Time) error
+	firstDay    string
+	nextDay     string
+	key         func(T) rowCursor
+	scanBatch   func(context.Context, pgx.Tx, time.Time, rowCursor, int) ([]T, error)
+	deleteDay   func(context.Context, pgx.Tx, time.Time) (int64, error)
 	compareRows func(a, b T) bool
 }
 
-func archiveDays[T any](ctx context.Context, s *Store, spec tableSpec[T], before time.Time, budget int) (int, error) {
-	rows, err := s.pool.Query(ctx, spec.listDays, before, budget)
-	if err != nil {
-		return 0, fmt.Errorf("list %s archive days: %w", spec.name, err)
-	}
-	days := []time.Time{}
-	for rows.Next() {
-		var day time.Time
-		if err := rows.Scan(&day); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("list %s archive days: %w", spec.name, err)
-		}
-		days = append(days, day.UTC())
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("list %s archive days: %w", spec.name, err)
-	}
-	for _, day := range days {
-		if err := archiveDay(ctx, s, spec, day); err != nil {
-			return 0, err
-		}
-	}
-	return len(days), nil
-}
-
-func archiveDay[T any](ctx context.Context, s *Store, spec tableSpec[T], day time.Time) error {
+func archiveOneDay[T any](ctx context.Context, s *Store, db txBeginner, spec tableSpec[T], day time.Time) error {
 	dateName := "date=" + day.Format("2006-01-02")
 	tableDir := filepath.Join(s.dir, spec.name)
-	if err := privateDir(tableDir); err != nil {
+	tableCreated, err := ensurePrivateDir(tableDir)
+	if err != nil {
 		return fmt.Errorf("create %s archive directory: %w", spec.name, err)
 	}
 	dir := filepath.Join(tableDir, dateName)
-	if err := privateDir(dir); err != nil {
+	dateCreated, err := ensurePrivateDir(dir)
+	if err != nil {
 		return fmt.Errorf("create %s archive directory: %w", spec.name, err)
 	}
-	final := filepath.Join(dir, "part-0.parquet")
-	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+	return pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
 		tmp, err := os.CreateTemp(dir, ".part-0-*.parquet.tmp")
 		if err != nil {
 			return fmt.Errorf("create %s archive file: %w", spec.name, err)
 		}
 		tmpName := tmp.Name()
 		closed := false
-		renamed := false
+		removeTmp := true
 		defer func() {
 			if !closed {
 				_ = tmp.Close()
 			}
-			if !renamed {
+			if removeTmp {
 				_ = os.Remove(tmpName)
 			}
 		}()
@@ -228,31 +342,82 @@ func archiveDay[T any](ctx context.Context, s *Store, spec tableSpec[T], day tim
 		if count != written {
 			return fmt.Errorf("%s archive file holds %d rows after %d were written", spec.name, count, written)
 		}
-		if _, err := os.Stat(final); err == nil {
-			same, err := parquetFilesEqual[T](tmpName, final, spec.compareRows)
+		parts, nextPart, err := archiveParts(dir)
+		if err != nil {
+			return fmt.Errorf("list existing %s archive files: %w", spec.name, err)
+		}
+		matched := false
+		for _, part := range parts {
+			same, err := parquetFilesEqual[T](tmpName, part, spec.compareRows)
 			if err != nil {
 				return fmt.Errorf("compare existing %s archive file: %w", spec.name, err)
 			}
-			if !same {
-				return fmt.Errorf("%s archive file for %s already exists with different rows; refusing to replace it", spec.name, day.Format("2006-01-02"))
-			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("check existing %s archive file: %w", spec.name, err)
-		}
-		if err := os.Rename(tmpName, final); err != nil {
-			return fmt.Errorf("rename %s archive file: %w", spec.name, err)
-		}
-		renamed = true
-		if s.afterRename != nil {
-			if err := s.afterRename(); err != nil {
-				return err
+			if same {
+				matched = true
+				break
 			}
 		}
-		if err := spec.deleteDay(ctx, tx, day); err != nil {
+		if !matched {
+			final := filepath.Join(dir, "part-"+strconv.Itoa(nextPart)+".parquet")
+			if err := os.Link(tmpName, final); err != nil {
+				return fmt.Errorf("rename %s archive file: %w", spec.name, err)
+			}
+			if err := os.Remove(tmpName); err != nil {
+				return fmt.Errorf("remove temporary %s archive file: %w", spec.name, err)
+			}
+			removeTmp = false
+			if err := s.syncDir(dir); err != nil {
+				return fmt.Errorf("sync %s archive date directory: %w", spec.name, err)
+			}
+			if dateCreated {
+				if err := s.syncDir(tableDir); err != nil {
+					return fmt.Errorf("sync %s archive table directory: %w", spec.name, err)
+				}
+			}
+			if tableCreated {
+				if err := s.syncDir(s.dir); err != nil {
+					return fmt.Errorf("sync log archive root directory: %w", err)
+				}
+			}
+			if s.afterRename != nil {
+				if err := s.afterRename(); err != nil {
+					return err
+				}
+			}
+		} else if err := s.syncDir(dir); err != nil {
+			return fmt.Errorf("sync %s archive date directory: %w", spec.name, err)
+		}
+		deleted, err := spec.deleteDay(ctx, tx, day)
+		if err != nil {
 			return fmt.Errorf("delete archived %s rows: %w", spec.name, err)
+		}
+		if deleted != written {
+			return fmt.Errorf("delete archived %s rows: deleted %d rows after writing %d", spec.name, deleted, written)
 		}
 		return nil
 	})
+}
+
+func archiveParts(dir string) (parts []string, next int, err error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !partFileName.MatchString(entry.Name()) {
+			continue
+		}
+		numberText := strings.TrimSuffix(strings.TrimPrefix(entry.Name(), "part-"), ".parquet")
+		number, err := strconv.Atoi(numberText)
+		if err != nil {
+			continue
+		}
+		parts = append(parts, filepath.Join(dir, entry.Name()))
+		if number >= next {
+			next = number + 1
+		}
+	}
+	return parts, next, nil
 }
 
 func writeRows[T any](ctx context.Context, s *Store, tx pgx.Tx, spec tableSpec[T], day time.Time, file *os.File) (written int64, err error) {
@@ -265,7 +430,7 @@ func writeRows[T any](ctx context.Context, s *Store, tx pgx.Tx, spec tableSpec[T
 			err = fmt.Errorf("write %s archive file: %w", spec.name, closeErr)
 		}
 	}()
-	cursor := spec.initial
+	var cursor rowCursor
 	first := true
 	for {
 		rows, err := spec.scanBatch(ctx, tx, day, cursor, batchSize)
@@ -400,6 +565,26 @@ func notFoundRowsEqual(a, b notFoundRow) bool {
 	return a.Path == b.Path && a.Day.Equal(b.Day) && a.Hits == b.Hits
 }
 
+func (s *Store) removeTempFiles() error {
+	var errs []error
+	if err := filepath.WalkDir(s.dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			errs = append(errs, walkErr)
+			return nil
+		}
+		if entry.IsDir() || !tempFileName.MatchString(entry.Name()) {
+			return nil
+		}
+		if err := os.Remove(path); err != nil {
+			errs = append(errs, err)
+		}
+		return nil
+	}); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
 // deleteExpiredFiles removes only the archive files this store writes. Other
 // files in the directory are left alone.
 func (s *Store) deleteExpiredFiles(now time.Time) error {
@@ -407,6 +592,7 @@ func (s *Store) deleteExpiredFiles(now time.Time) error {
 		return nil
 	}
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	var errs []error
 	for _, table := range []string{"audit_log", "login_history", "redirect_hit_days", "not_found_events"} {
 		root := filepath.Join(s.dir, table)
 		entries, err := os.ReadDir(root)
@@ -414,7 +600,8 @@ func (s *Store) deleteExpiredFiles(now time.Time) error {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("read %s archives: %w", table, err)
+			errs = append(errs, fmt.Errorf("read %s archives: %w", table, err))
+			continue
 		}
 		for _, entry := range entries {
 			if !entry.IsDir() {
@@ -431,10 +618,21 @@ func (s *Store) deleteExpiredFiles(now time.Time) error {
 			if today.Before(day.AddDate(0, 0, s.keepDays)) {
 				continue
 			}
-			if err := os.Remove(filepath.Join(root, entry.Name(), "part-0.parquet")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("delete expired %s archive: %w", table, err)
+			dayDir := filepath.Join(root, entry.Name())
+			files, err := os.ReadDir(dayDir)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("read expired %s archive: %w", table, err))
+				continue
+			}
+			for _, file := range files {
+				if file.IsDir() || !partFileName.MatchString(file.Name()) {
+					continue
+				}
+				if err := os.Remove(filepath.Join(dayDir, file.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					errs = append(errs, fmt.Errorf("delete expired %s archive: %w", table, err))
+				}
 			}
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }

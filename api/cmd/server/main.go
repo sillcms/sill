@@ -234,6 +234,7 @@ func main() {
 			exports.Queue:        {MaxWorkers: 1},
 			importer.Queue:       {MaxWorkers: 1},
 			backups.Queue:        {MaxWorkers: 1},
+			logarchive.Queue:     {MaxWorkers: 1},
 		},
 		Workers:                     workers,
 		DiscardedJobRetentionPeriod: media.DiscardedJobRetention,

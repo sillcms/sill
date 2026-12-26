@@ -247,7 +247,7 @@ The daily cleanup deletes rows older than [`AUDIT_LOG_DAYS`](../reference/config
 
 Set [`LOG_ARCHIVE_DIR`](../reference/configuration.md) to a private directory to keep expired rows as Parquet files before they leave PostgreSQL. The daily job archives `audit_log` rows after `AUDIT_LOG_DAYS`, `login_history` rows after `SESSION_RETENTION`, and `redirect_hit_days` and `not_found_events` rows after their fixed 30-day window. A whole UTC day is archived only when all of it is past retention, so a row can stay in PostgreSQL up to a day longer than when archiving is off.
 
-Each file is `<LOG_ARCHIVE_DIR>/<table>/date=YYYY-MM-DD/part-0.parquet`. Directories are mode `0700` and files `0600`. A `login_history` file has `id`, `user_id`, `email`, `success`, `method` and `created_at`; it never has the IP address, client key or user agent. Timestamps are UTC microsecond timestamps, dates are Parquet dates, UUIDs are text, and files use zstd compression. [`LOG_ARCHIVE_DAYS`](../reference/configuration.md) deletes a file after that many days counted from the date in its path; the default `0` keeps files forever, and other files in the directory are left alone.
+The files are `<LOG_ARCHIVE_DIR>/<table>/date=YYYY-MM-DD/part-<number>.parquet`, starting at `part-0.parquet`. A run never changes an existing file: when rows for the day are not exactly one of its parts, they go to the next free number. Deleting a user, deleting a redirect or restoring a backup can therefore put a row in two parts of a day, sometimes with different values. Directories are mode `0700` and files `0600`. A `login_history` file has `id`, `user_id`, `email`, `success`, `method` and `created_at`; it never has the IP address, client key or user agent. Timestamps are UTC microsecond timestamps, dates are Parquet dates, UUIDs are text, and files use zstd compression. [`LOG_ARCHIVE_DAYS`](../reference/configuration.md) deletes every part file after that many days counted from the date in its path; the default `0` keeps files forever, and other files in the directory are left alone.
 
 The files hold personal data, including names and email addresses. They are not part of a Sill backup: copy the directory separately if you keep off-site backups. Archiving to S3 is not supported; the archive stays on local disk. Never put the directory under media storage or the public site.
 
@@ -255,6 +255,18 @@ One server archives at a time. With several API servers, use shared storage for 
 
 ```sql
 SELECT created_at, action, object_kind, object_name
-FROM read_parquet('./data/log-archive/audit_log/date=*/part-0.parquet', hive_partitioning = true)
+FROM read_parquet('./data/log-archive/audit_log/date=*/part-*.parquet', hive_partitioning = true)
+ORDER BY created_at;
+```
+
+Because a row can be in two parts, remove repeats when a query covers a whole day. Partition `audit_log` and `login_history` by `id`, `redirect_hit_days` by `(redirect_id, day)` and `not_found_events` by `(path, day)`. This audit query keeps one copy of each id:
+
+```sql
+SELECT created_at, action, object_kind, object_name
+FROM (
+    SELECT *, row_number() OVER (PARTITION BY id ORDER BY filename) AS rn
+    FROM read_parquet('./data/log-archive/audit_log/date=*/part-*.parquet', hive_partitioning = true, filename = true)
+)
+WHERE rn = 1
 ORDER BY created_at;
 ```
