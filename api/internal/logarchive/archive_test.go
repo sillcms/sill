@@ -1201,6 +1201,80 @@ func TestFinishedFileCleanupLogsNoWarning(t *testing.T) {
 	}
 }
 
+func TestBatchedFileCleanupStopsAndFinishes(t *testing.T) {
+	now := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
+	setup := func(t *testing.T) (store *Store, dir string, expired int) {
+		t.Helper()
+		store, err := NewStore(nil, filepath.Join(t.TempDir(), "archive"), 30, Retention{})
+		if err != nil {
+			t.Fatalf("new archive store: %v", err)
+		}
+		dir = filepath.Join(store.dir, "audit_log", "date=2025-01-01")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		expired = 3*dirBatchSize + 1
+		for i := range expired {
+			writeFileAt(t, filepath.Join(dir, "part-"+strconv.Itoa(i)+".parquet"), now.AddDate(-1, 0, 0))
+		}
+		writeFileAt(t, filepath.Join(dir, "part-99999.parquet"), now)
+		writeFileAt(t, filepath.Join(dir, "notes.parquet"), now.AddDate(-1, 0, 0))
+		return store, dir, expired
+	}
+
+	t.Run("short share", func(t *testing.T) {
+		store, _, _ := setup(t)
+		batches := 0
+		store.afterDirBatch = func() {
+			batches++
+			time.Sleep(500 * time.Millisecond)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3200*time.Millisecond)
+		cleanup, err := store.deleteExpiredFiles(ctx, now)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cleanup.cutShort {
+			t.Fatal("cleanup did not say it was cut short")
+		}
+		if batches != 1 {
+			t.Fatalf("cleanup read %d batches, want 1 before stopping", batches)
+		}
+		if cleanup.files != 0 || cleanup.removed != 0 {
+			t.Fatalf("short cleanup reached %d files and removed %d, want none before the listing stopped", cleanup.files, cleanup.removed)
+		}
+	})
+
+	t.Run("enough time", func(t *testing.T) {
+		store, dir, expired := setup(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cleanup, err := store.deleteExpiredFiles(ctx, now)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cleanup.cutShort {
+			t.Fatal("cleanup with enough time said it was cut short")
+		}
+		if cleanup.removed != expired {
+			t.Fatalf("removed %d expired files, want %d", cleanup.removed, expired)
+		}
+		for _, name := range []string{"part-99999.parquet", "notes.parquet"} {
+			if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+				t.Errorf("%s was removed: %v", name, err)
+			}
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 2 {
+			t.Errorf("files left = %d, want only the unexpired and non-matching files", len(entries))
+		}
+	})
+}
+
 func TestRootReplacedBeforeExpiryKeepsTheReplacementFiles(t *testing.T) {
 	ctx := context.Background()
 	store, _, now := testStore(t, 30)
@@ -1247,11 +1321,13 @@ func TestRootReplacedDuringExpiryKeepsTheReplacementFiles(t *testing.T) {
 	}
 	part := filepath.Join(dayDir, "part-0.parquet")
 	writeFileAt(t, part, now.AddDate(-1, 0, 0))
+	replaced := false
 	store.beforeFile = func() {
 		if err := os.Rename(store.dir, store.dir+"-old"); err != nil {
 			t.Errorf("replace the archive directory: %v", err)
 			return
 		}
+		replaced = true
 		if err := os.MkdirAll(dayDir, 0o700); err != nil {
 			t.Errorf("create the replacement directory: %v", err)
 			return
@@ -1260,6 +1336,13 @@ func TestRootReplacedDuringExpiryKeepsTheReplacementFiles(t *testing.T) {
 	}
 	if _, err := store.deleteExpiredFiles(context.Background(), now); err != nil {
 		t.Fatal(err)
+	}
+	if !replaced {
+		t.Fatal("cleanup never reached the expired file")
+	}
+	oldPart := filepath.Join(store.dir+"-old", "audit_log", "date=2025-01-01", "part-0.parquet")
+	if _, err := os.Stat(oldPart); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired file in the renamed directory stat err = %v, want it deleted", err)
 	}
 	if _, err := os.Stat(part); err != nil {
 		t.Fatalf("replacement archive file: %v, want it kept", err)
