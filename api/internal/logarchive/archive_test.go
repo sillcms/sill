@@ -1099,20 +1099,35 @@ func TestReadingBackADamagedFileIsAnError(t *testing.T) {
 	}
 }
 
-func TestFileCleanupStopsWithTheRun(t *testing.T) {
-	store, _, now := testStore(t, 30)
-	old := filepath.Join(store.dir, "audit_log", "date=2025-01-01", "part-0.parquet")
-	if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
+func TestSlowFileCleanupLeavesTimeToArchive(t *testing.T) {
+	ctx := context.Background()
+	store, pool, now := testStore(t, 30)
+	insertOldRows(t, ctx, pool, oldDay(now))
+	dir := filepath.Join(store.dir, "audit_log", "date=2025-01-01")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeFileAt(t, old, now.AddDate(-1, 0, 0))
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := store.deleteExpiredFiles(ctx, now); err != nil {
+	for i := range 40 {
+		writeFileAt(t, filepath.Join(dir, "part-"+strconv.Itoa(i)+".parquet"), now.AddDate(-1, 0, 0))
+	}
+	// Two passes over 40 files would take 8 seconds.
+	store.beforeFile = func() { time.Sleep(100 * time.Millisecond) }
+	runCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	if err := store.Run(runCtx); err != nil {
+		t.Fatalf("archive run: %v", err)
+	}
+	for _, table := range []string{"audit_log", "login_history", "redirect_hit_days", "not_found_events"} {
+		if got := countRows(t, ctx, pool, table); got != 0 {
+			t.Errorf("%s rows = %d, want them archived", table, got)
+		}
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(old); err != nil {
-		t.Fatalf("expired file after the run ended: %v, want it left for the next run", err)
+	if len(files) == 0 || len(files) == 40 {
+		t.Fatalf("expired files left = %d of 40, want some deleted and the rest left for the next run", len(files))
 	}
 }
 

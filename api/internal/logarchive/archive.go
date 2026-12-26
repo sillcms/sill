@@ -55,6 +55,7 @@ type Store struct {
 	afterFirstBatch func()
 	afterRename     func() error
 	afterDay        func()
+	beforeFile      func()
 }
 
 // NewStore creates the archive directory and returns a store that writes below it.
@@ -657,9 +658,12 @@ func filesEqual(aPath, bPath string) (bool, error) {
 }
 
 // dayDirs lists the directories this store writes files in.
-func (s *Store) dayDirs() (dirs []string, err error) {
+func (s *Store) dayDirs(ctx context.Context) (dirs []string, err error) {
 	var errs []error
 	for _, table := range s.tables() {
+		if ctx.Err() != nil {
+			break
+		}
 		root := filepath.Join(s.dir, table.name)
 		info, err := os.Lstat(root)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -693,8 +697,15 @@ func (s *Store) dayDirs() (dirs []string, err error) {
 
 // removeFiles removes the files in the store's directories whose name matches
 // and that expired accepts. Other files are left alone.
+// It uses at most an eighth of the time that is left, so that many files or a
+// slow disk leave time for archiving; the next run goes on.
 func (s *Store) removeFiles(ctx context.Context, name *regexp.Regexp, expired func(fs.FileInfo) bool) error {
-	dirs, err := s.dayDirs()
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Until(deadline)/8)
+		defer cancel()
+	}
+	dirs, err := s.dayDirs(ctx)
 	errs := []error{err}
 	for _, dir := range dirs {
 		if ctx.Err() != nil {
@@ -706,6 +717,12 @@ func (s *Store) removeFiles(ctx context.Context, name *regexp.Regexp, expired fu
 			continue
 		}
 		for _, file := range files {
+			if ctx.Err() != nil {
+				break
+			}
+			if s.beforeFile != nil {
+				s.beforeFile()
+			}
 			if file.IsDir() || !name.MatchString(file.Name()) {
 				continue
 			}
