@@ -664,13 +664,14 @@ func Load() (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	backups, err := locate("BACKUP_DIR", c.BackupDir)
+	// The files are written to this directory below BACKUP_DIR (see backups.backupKey).
+	backups, err := locate("BACKUP_DIR", filepath.Join(c.BackupDir, "backups"))
 	if err != nil {
 		return c, err
 	}
 	for _, public := range served {
 		if backups.within(public) {
-			return c, errors.New("BACKUP_DIR must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
+			return c, errors.New("BACKUP_DIR and its backups directory must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
 		}
 	}
 	if c.LogArchiveDir != "" {
