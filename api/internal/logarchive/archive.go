@@ -79,7 +79,7 @@ func createRoot(path string, syncDir func(string) error) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.Chmod(root, 0o700); err != nil {
+	if err := privateDir(root); err != nil {
 		return "", err
 	}
 	for _, dir := range []string{root, filepath.Dir(root)} {

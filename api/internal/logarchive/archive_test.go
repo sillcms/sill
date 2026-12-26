@@ -755,6 +755,19 @@ func TestCreateRootSyncsTheDirectoryAndItsParentOnEveryStart(t *testing.T) {
 	}
 }
 
+func TestCreateRootRefusesAFileAndLeavesItAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "logs")
+	if err := os.WriteFile(path, []byte("not a directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := createRoot(path, syncDirectory); err == nil {
+		t.Fatal("createRoot accepted a regular file")
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("file mode = %v, err %v, want 0644 unchanged", info.Mode(), err)
+	}
+}
+
 func TestSymlinkedArchiveDirIsCleaned(t *testing.T) {
 	ctx := context.Background()
 	target, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
