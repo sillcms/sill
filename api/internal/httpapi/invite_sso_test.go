@@ -257,7 +257,7 @@ func TestInviteAcceptWithSSO(t *testing.T) {
 	var role string
 	var canPublish bool
 	var identities int
-	if err := pool.QueryRow(t.Context(), `SELECT u.role, u.can_publish, (SELECT count(*) FROM user_identities i WHERE i.user_id = u.id)
+	if err := pool.QueryRow(t.Context(), `SELECT u.role, u.can_publish, (SELECT count(*) FROM user_identities i WHERE i.user_id = u.id AND i.manages_email)
 		FROM users u WHERE u.email = 'ada@example.test'`).Scan(&role, &canPublish, &identities); err != nil {
 		t.Fatalf("accepted user: %v", err)
 	}

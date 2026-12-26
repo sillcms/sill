@@ -155,9 +155,10 @@ func (s *Store) DisconnectConnectedAccount(ctx context.Context, userID, identity
 		}
 		var out ConnectedAccount
 		var issuer string
+		var managedEmail bool
 		err := tx.QueryRow(ctx, `DELETE FROM user_identities WHERE id = $1 AND user_id = $2
-			RETURNING id, issuer, email, created_at`, identityID, userID).
-			Scan(&out.ID, &issuer, &out.Email, &out.ConnectedAt)
+			RETURNING id, issuer, email, created_at, manages_email`, identityID, userID).
+			Scan(&out.ID, &issuer, &out.Email, &out.ConnectedAt, &managedEmail)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ConnectedAccount{}, ErrConnectedAccountNotFound
 		}
@@ -179,13 +180,10 @@ func (s *Store) DisconnectConnectedAccount(ctx context.Context, userID, identity
 		if out.Current {
 			out.Provider = s.oidc.cfg.Name
 		}
-		// Only a connected account of the configured provider can still manage
-		// the email. Any other name is a provider that was renamed or removed.
-		if _, err := tx.Exec(ctx, `UPDATE users SET email_managed_by = NULL, updated_at = now()
-			WHERE id = $1 AND email_managed_by IS NOT NULL AND NOT (email_managed_by = $2
-				AND EXISTS (SELECT 1 FROM user_identities WHERE user_id = $1 AND issuer = ANY($3)))`,
-			userID, s.OIDCProviderName(), s.oidcIssuers()); err != nil {
-			return ConnectedAccount{}, err
+		if managedEmail {
+			if _, err := tx.Exec(ctx, `UPDATE users SET email_managed_by = NULL, updated_at = now() WHERE id = $1`, userID); err != nil {
+				return ConnectedAccount{}, err
+			}
 		}
 		if s.emailJobs != nil {
 			if _, err := s.emailJobs.InsertTx(ctx, tx, OIDCDisconnectedMailArgs{UserID: userID, Provider: out.Provider, Email: out.Email}, nil); err != nil {

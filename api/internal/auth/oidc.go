@@ -876,6 +876,10 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIdentity, 
 		if Role(role) == RoleAdministrator {
 			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotLinked}
 		}
+		// The account linked below takes the email over.
+		if _, err := tx.Exec(ctx, `UPDATE user_identities SET manages_email = false WHERE user_id = $1 AND manages_email`, userID); err != nil {
+			return uuid.Nil, err
+		}
 	case errors.Is(err, pgx.ErrNoRows):
 		if policy.InviteOnly {
 			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotInvited}
@@ -898,8 +902,8 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIdentity, 
 	if err != nil {
 		return uuid.Nil, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email)
-		VALUES ($1, $2, $3, $4, $5)`, identityID, userID, issuers[0], id.subject, email)
+	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email, manages_email)
+		VALUES ($1, $2, $3, $4, $5, true)`, identityID, userID, issuers[0], id.subject, email)
 	return userID, mapErr(err)
 }
 
@@ -960,8 +964,8 @@ func oidcInviteUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIden
 	if err != nil {
 		return uuid.Nil, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email)
-		VALUES ($1, $2, $3, $4, $5)`, identityID, userID, id.issuers()[0], id.subject, email)
+	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email, manages_email)
+		VALUES ($1, $2, $3, $4, $5, true)`, identityID, userID, id.issuers()[0], id.subject, email)
 	return userID, mapErr(err)
 }
 

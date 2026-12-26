@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"maps"
 	"net/url"
 	"sync"
 	"testing"
@@ -249,6 +250,9 @@ func TestDisconnectConnectedAccount(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE users SET email_managed_by = 'Test IdP' WHERE id = $1`, u.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(t.Context(), `UPDATE user_identities SET manages_email = true WHERE id = $1`, connected.IdentityID); err != nil {
+		t.Fatal(err)
+	}
 	otherOIDC := openTestSession(t, pool, u.ID, "verified")
 	passwordSession := openTestSession(t, pool, u.ID, "verified")
 	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET method = 'oidc' WHERE id = $1`, otherOIDC); err != nil {
@@ -275,20 +279,24 @@ func TestDisconnectConnectedAccount(t *testing.T) {
 	}
 }
 
-// The email goes back to Sill unless the configured provider still manages it
-// through an account that stays connected.
+// One account came with the user's email, another was connected by hand. Only
+// disconnecting the first gives the email back, whatever the providers are
+// called now.
 func TestDisconnectReturnsTheEmailToSill(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		configured string // the provider's name now, or "" for none
-		managedBy  string
-		former     bool // disconnect the account of a former provider instead
-		want       string
+		name         string
+		configured   string // the provider's name now, or "" for none
+		managedBy    string
+		formerOwns   bool // the former provider's account came with the email
+		removeFormer bool
+		want         string
 	}{
 		{name: "provider turned off", managedBy: "Test IdP"},
 		{name: "provider renamed", configured: "New name", managedBy: "Test IdP"},
-		{name: "former provider managed it", configured: "Test IdP", managedBy: "Old IdP", former: true},
-		{name: "configured provider still manages it", configured: "Test IdP", managedBy: "Test IdP", former: true, want: "Test IdP"},
+		{name: "renamed provider stays", configured: "New name", managedBy: "Test IdP", removeFormer: true, want: "Test IdP"},
+		{name: "former provider", configured: "Test IdP", managedBy: "Old IdP", formerOwns: true, removeFormer: true},
+		{name: "former provider of the same name", configured: "Test IdP", managedBy: "Test IdP", formerOwns: true, removeFormer: true},
+		{name: "former provider stays", configured: "Test IdP", managedBy: "Test IdP", formerOwns: true, want: "Test IdP"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := oidctest.New(t)
@@ -299,13 +307,20 @@ func TestDisconnectReturnsTheEmailToSill(t *testing.T) {
 			if err != nil {
 				t.Fatalf("connect: %v", err)
 			}
-			remove := connected.IdentityID
-			if tc.former {
-				remove = uuid.New()
-				if _, err := pool.Exec(t.Context(), `INSERT INTO user_identities (id, user_id, issuer, subject, email)
-					VALUES ($1, $2, 'https://old-provider.example.test', 'subject-old', 'ada@example.test')`, remove, u.ID); err != nil {
-					t.Fatal(err)
-				}
+			former := uuid.New()
+			if _, err := pool.Exec(t.Context(), `INSERT INTO user_identities (id, user_id, issuer, subject, email)
+				VALUES ($1, $2, 'https://old-provider.example.test', 'subject-old', 'ada@example.test')`, former, u.ID); err != nil {
+				t.Fatal(err)
+			}
+			owner, remove := connected.IdentityID, connected.IdentityID
+			if tc.formerOwns {
+				owner = former
+			}
+			if tc.removeFormer {
+				remove = former
+			}
+			if _, err := pool.Exec(t.Context(), `UPDATE user_identities SET manages_email = true WHERE id = $1`, owner); err != nil {
+				t.Fatal(err)
 			}
 			if _, err := pool.Exec(t.Context(), `UPDATE users SET email_managed_by = $2 WHERE id = $1`, u.ID, tc.managedBy); err != nil {
 				t.Fatal(err)
@@ -323,10 +338,12 @@ func TestDisconnectReturnsTheEmailToSill(t *testing.T) {
 			if err != nil {
 				t.Fatalf("list: %v", err)
 			}
+			current := map[uuid.UUID]bool{}
 			for _, a := range accounts {
-				if want := tc.configured != "" && a.ID == connected.IdentityID; a.Current != want {
-					t.Errorf("account of %s current = %v, want %v", a.Provider, a.Current, want)
-				}
+				current[a.ID] = a.Current
+			}
+			if want := map[uuid.UUID]bool{connected.IdentityID: tc.configured != "", former: false}; !maps.Equal(current, want) {
+				t.Errorf("listed accounts and whether they are current = %v, want %v", current, want)
 			}
 			if _, err := now.DisconnectConnectedAccount(t.Context(), u.ID, remove, sessionID); err != nil {
 				t.Fatalf("disconnect: %v", err)
@@ -339,6 +356,45 @@ func TestDisconnectReturnsTheEmailToSill(t *testing.T) {
 				t.Errorf("email managed by %q, want %q", managedBy, tc.want)
 			}
 		})
+	}
+}
+
+// A sign-in that links an account by email makes it the only owner; connecting
+// by hand does not.
+func TestLinkedAccountOwnsTheEmail(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{LinkVerifiedEmail: true})
+	u := userWithTestPassword(t, pool, store, "ada@example.test", RoleEditor)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO user_identities (id, user_id, issuer, subject, email, manages_email)
+		VALUES (gen_random_uuid(), $1, 'https://old-provider.example.test', 'subject-old', 'ada@example.test', true)`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	owner := func() (issuer string) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT coalesce(string_agg(issuer, ' '), '') FROM user_identities WHERE user_id = $1 AND manages_email`, u.ID).Scan(&issuer); err != nil {
+			t.Fatal(err)
+		}
+		return issuer
+	}
+	state, start := startOIDC(t, store, "")
+	p.Issue(start.URL, "code-link", nil)
+	if _, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-link", LoginMetadata{}); err != nil {
+		t.Fatalf("sign in: %v", err)
+	}
+	if got := owner(); got != p.URL() {
+		t.Errorf("the email came with the account of %q, want %q", got, p.URL())
+	}
+
+	if _, err := pool.Exec(t.Context(), `DELETE FROM user_identities WHERE user_id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	sessionID := openTestSession(t, pool, u.ID, "verified")
+	state, start = startOIDCConnect(t, store, u.ID, sessionID)
+	if _, err := finishOIDCConnect(t, p, store, state, start, sessionID, nil); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	if got := owner(); got != "" {
+		t.Errorf("connecting by hand made the account of %q own the email", got)
 	}
 }
 
