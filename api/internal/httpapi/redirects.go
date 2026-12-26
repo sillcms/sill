@@ -14,6 +14,20 @@ import (
 	"gocms/api/internal/redirects"
 )
 
+func noteRedirectImport(c fiber.Ctx, results []redirects.RowResult, dryRun bool) {
+	if dryRun {
+		noteAudit(c, auditNote{Skip: true})
+		return
+	}
+	created := 0
+	for _, result := range results {
+		if result.Result == redirects.RowCreated {
+			created++
+		}
+	}
+	noteAudit(c, auditNote{Changes: created, Skip: created == 0})
+}
+
 func registerRedirectRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/redirects", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)
@@ -61,6 +75,7 @@ func registerRedirectRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: saved.Redirect.ID.String(), ObjectName: saved.Redirect.SourcePath})
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": saved.Redirect, "check": redirectTestFor(c, saved.Check)})
 	})
 	adm.Post("/redirects/test", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
@@ -79,10 +94,12 @@ func registerRedirectRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		results, err := d.Redirects.Import(c.Context(), rows, currentUserID(c), c.Query("dry_run") == "true")
+		dryRun := c.Query("dry_run") == "true"
+		results, err := d.Redirects.Import(c.Context(), rows, currentUserID(c), dryRun)
 		if err != nil {
 			return err
 		}
+		noteRedirectImport(c, results, dryRun)
 		return sendData(c, fiber.StatusOK, results)
 	})
 	adm.Post("/redirects/bulk", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
@@ -98,6 +115,7 @@ func registerRedirectRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteRedirectImport(c, results, in.DryRun)
 		return sendData(c, fiber.StatusOK, results)
 	})
 	adm.Put("/redirects/:id", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
@@ -113,6 +131,7 @@ func registerRedirectRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: saved.Redirect.ID.String(), ObjectName: saved.Redirect.SourcePath})
 		return c.JSON(fiber.Map{"data": saved.Redirect, "check": redirectTestFor(c, saved.Check)})
 	})
 	adm.Delete("/redirects/:id", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
@@ -120,9 +139,11 @@ func registerRedirectRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.Redirects.Delete(c.Context(), id); err != nil {
+		deleted, err := d.Redirects.Delete(c.Context(), id)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: deleted.ID.String(), ObjectName: deleted.SourcePath})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Get("/redirects/counts", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {

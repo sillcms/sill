@@ -165,10 +165,10 @@ func TestCreateValidates(t *testing.T) {
 	if strings.Contains(string(raw), testSecret) {
 		t.Errorf("listed endpoint leaks the secret: %s", raw)
 	}
-	if err := store.Delete(t.Context(), e.ID); err != nil {
+	if _, err := store.Delete(t.Context(), e.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if err := store.Delete(t.Context(), e.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := store.Delete(t.Context(), e.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("second Delete = %v, want ErrNotFound", err)
 	}
 }

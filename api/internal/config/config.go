@@ -99,6 +99,7 @@ type Config struct {
 	TrustedProxies   []string
 	TokenMaxLifetime time.Duration
 	SessionRetention time.Duration
+	AuditLogDays     int
 	Environment      string
 	// MailDriver is "" (no email), smtp or log.
 	MailDriver   string
@@ -180,6 +181,7 @@ func Load() (Config, error) {
 		AdminSearchRate:    120,
 		EntrySaveRate:      120,
 		SessionRetention:   90 * 24 * time.Hour,
+		AuditLogDays:       365,
 		Environment:        getenv("APP_ENV", "production"),
 		MailDriver:         os.Getenv("MAIL_DRIVER"),
 		SMTPHost:           os.Getenv("SMTP_HOST"),
@@ -267,6 +269,16 @@ func Load() (Config, error) {
 			return c, errors.New("SESSION_RETENTION must be positive")
 		}
 		c.SessionRetention = d
+	}
+	if v := os.Getenv("AUDIT_LOG_DAYS"); v != "" {
+		days, err := strconv.Atoi(v)
+		if err != nil {
+			return c, errors.New("AUDIT_LOG_DAYS: " + err.Error())
+		}
+		if days <= 0 {
+			return c, errors.New("AUDIT_LOG_DAYS must be positive")
+		}
+		c.AuditLogDays = days
 	}
 	if v := os.Getenv("BACKUP_INTERVAL"); v != "" {
 		d, err := time.ParseDuration(v)

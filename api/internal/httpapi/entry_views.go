@@ -61,6 +61,7 @@ func registerEntryViewRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: v.ID.String(), ObjectName: v.Name})
 		return sendData(c, fiber.StatusCreated, v)
 	})
 	adm.Put("/entry-views/default", read, write, func(c fiber.Ctx) error {
@@ -70,8 +71,12 @@ func registerEntryViewRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := views.SetDefault(c.Context(), actor(c), in.ViewID); err != nil {
+		v, err := views.SetDefault(c.Context(), actor(c), in.ViewID)
+		if err != nil {
 			return err
+		}
+		if in.ViewID != nil {
+			noteAudit(c, auditNote{ObjectID: v.ID.String(), ObjectName: v.Name})
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
@@ -122,6 +127,11 @@ func registerEntryViewRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return fail(err)
 		}
+		action := "views.rename"
+		if in.Config != nil {
+			action = "views.overwrite"
+		}
+		noteAudit(c, auditNote{Action: action, ObjectID: v.ID.String(), ObjectName: v.Name})
 		return sendData(c, fiber.StatusOK, v)
 	})
 	adm.Delete("/entry-views/:id", read, write, func(c fiber.Ctx) error {
@@ -129,9 +139,11 @@ func registerEntryViewRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := views.Delete(c.Context(), actor(c), id); err != nil {
+		v, err := views.Delete(c.Context(), actor(c), id)
+		if err != nil {
 			return fail(err)
 		}
+		noteAudit(c, auditNote{ObjectID: v.ID.String(), ObjectName: v.Name})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 }

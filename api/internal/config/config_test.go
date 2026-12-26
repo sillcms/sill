@@ -700,6 +700,29 @@ func TestLoadEnvironment(t *testing.T) {
 	}
 }
 
+func TestLoadAuditLogDays(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.AuditLogDays != 365 {
+		t.Fatalf("default audit log days = %d, want 365", cfg.AuditLogDays)
+	}
+	t.Setenv("AUDIT_LOG_DAYS", "30")
+	cfg, err = Load()
+	if err != nil || cfg.AuditLogDays != 30 {
+		t.Fatalf("audit log days = %d, %v; want 30", cfg.AuditLogDays, err)
+	}
+	for _, bad := range []string{"0", "-1", "1.5", "forever"} {
+		t.Setenv("AUDIT_LOG_DAYS", bad)
+		if _, err := Load(); err == nil {
+			t.Fatalf("AUDIT_LOG_DAYS=%q: want an error", bad)
+		}
+	}
+}
+
 func TestLoadSessionRetention(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("PUBLIC_TOKEN", "1234567890123456")

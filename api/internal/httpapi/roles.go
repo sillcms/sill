@@ -53,6 +53,7 @@ func registerRoleRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: string(role.Key), ObjectName: role.Label})
 		return sendData(c, fiber.StatusCreated, role)
 	})
 	adm.Put("/roles/:key", manage, func(c fiber.Ctx) error {
@@ -69,6 +70,7 @@ func registerRoleRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: string(role.Key), ObjectName: role.Label})
 		return sendData(c, fiber.StatusOK, role)
 	})
 	adm.Delete("/roles/:key", manage, func(c fiber.Ctx) error {
@@ -84,9 +86,11 @@ func registerRoleRoutes(adm fiber.Router, d Deps) {
 			}
 			updatedAt = &t
 		}
-		if err := d.Auth.DeleteRole(c.Context(), key, updatedAt); err != nil {
+		role, err := d.Auth.DeleteRole(c.Context(), key, updatedAt)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: string(role.Key), ObjectName: role.Label})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 }

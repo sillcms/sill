@@ -241,7 +241,7 @@ func TestPreviewLinkEndsWithItsCreatorsAccess(t *testing.T) {
 			_, err := store.DeactivateUser(t.Context(), creator)
 			return err
 		}, http.StatusNotFound},
-		{"deleted", auth.RoleEditor, func(creator, _ uuid.UUID) error { return store.DeleteUser(t.Context(), creator) }, http.StatusNotFound},
+		{"deleted", auth.RoleEditor, func(creator, _ uuid.UUID) error { _, err := store.DeleteUser(t.Context(), creator); return err }, http.StatusNotFound},
 		{"demoted", auth.RoleEditor, func(creator, _ uuid.UUID) error {
 			_, err := store.UpdateUserRole(t.Context(), creator, auth.RoleAuthor)
 			return err

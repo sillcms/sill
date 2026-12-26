@@ -17,7 +17,10 @@ func TestTermRemovalLocksEntriesBeforeTheTerm(t *testing.T) {
 				_, err := s.Merge(t.Context(), id, kept, true)
 				return err
 			},
-			"delete": func(s *terms.Store, id, _ uuid.UUID) error { return s.Delete(t.Context(), id, true) },
+			"delete": func(s *terms.Store, id, _ uuid.UUID) error {
+				_, err := s.Delete(t.Context(), id, true)
+				return err
+			},
 			"bulk delete": func(s *terms.Store, id, _ uuid.UUID) error {
 				return s.BulkDelete(t.Context(), []uuid.UUID{id}, true)
 			},

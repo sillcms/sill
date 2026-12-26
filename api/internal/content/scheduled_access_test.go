@@ -545,7 +545,8 @@ func TestSourceSaveAgainstWritesThatLockItsTranslation(t *testing.T) {
 			return err
 		}},
 		{"delete the author", scheduled, func(ctx context.Context, f scheduledFixture, id uuid.UUID) error {
-			return auth.NewStore(f.pool).DeleteUser(ctx, id)
+			_, err := auth.NewStore(f.pool).DeleteUser(ctx, id)
+			return err
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -583,7 +584,10 @@ func TestDeletingAUserLocksTheirReleasesBeforeTheirEntries(t *testing.T) {
 	if _, _, err := f.releases.AddEntry(t.Context(), r.ID, e.ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
-	testdb.LocksInOrder(t, f.pool, func() error { return auth.NewStore(f.pool).DeleteUser(t.Context(), f.author.ID) },
+	testdb.LocksInOrder(t, f.pool, func() error {
+		_, err := auth.NewStore(f.pool).DeleteUser(t.Context(), f.author.ID)
+		return err
+	},
 		`SELECT 1 FROM releases WHERE id = $1 FOR NO KEY UPDATE`, r.ID, `SELECT 1 FROM entries WHERE id = $1 FOR NO KEY UPDATE`, e.ID)
 	var owned bool
 	if err := f.pool.QueryRow(t.Context(), `SELECT owner_id IS NOT NULL FROM releases WHERE id = $1`, r.ID).Scan(&owned); err != nil || owned {

@@ -189,7 +189,9 @@ func TestRestoreGivesNobodyMoreAccessThanJustBefore(t *testing.T) {
 	no := false
 	must(users.UpdateUser(t.Context(), withdrawn, auth.UserChange{CanPublish: &no}))
 	must(users.DeactivateUser(t.Context(), disabled))
-	must(nil, users.DeleteUser(t.Context(), deleted))
+	if _, err := users.DeleteUser(t.Context(), deleted); err != nil {
+		t.Fatal(err)
+	}
 	must(users.ReactivateUser(t.Context(), reactivated))
 	restoreAs(t, s, pool, admin, backupID)
 
@@ -326,7 +328,7 @@ func TestRestoreChangesNobodysWayToSignIn(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `SELECT email FROM users WHERE id = $1`, deleted).Scan(&address); err != nil {
 		t.Fatal(err)
 	}
-	if err := users.DeleteUser(t.Context(), deleted); err != nil {
+	if _, err := users.DeleteUser(t.Context(), deleted); err != nil {
 		t.Fatal(err)
 	}
 	db.exec(`UPDATE users SET email = $2 WHERE id = $1`, heir, address)
@@ -811,7 +813,7 @@ func TestRestoreNeverLeavesTheSiteWithoutAnAdministrator(t *testing.T) {
 			if err := db.pool.QueryRow(db.Context(), `SELECT email FROM users WHERE id = $1`, ids[0]).Scan(&email); err != nil {
 				db.Fatal(err)
 			}
-			if err := users.DeleteUser(db.Context(), ids[0]); err != nil {
+			if _, err := users.DeleteUser(db.Context(), ids[0]); err != nil {
 				db.Fatal(err)
 			}
 			db.exec(`UPDATE users SET email = $2 WHERE id = $1`, starter, email)
@@ -985,7 +987,7 @@ func TestRestoreFindsAFreeAddressForADeletedAccount(t *testing.T) {
 			}
 			backupID := backUp(t, s, pool)
 
-			if err := users.DeleteUser(t.Context(), deleted); err != nil {
+			if _, err := users.DeleteUser(t.Context(), deleted); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := users.DeactivateUser(t.Context(), disabled); err != nil {

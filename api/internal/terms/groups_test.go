@@ -77,7 +77,7 @@ func TestDeleteTermPurgesChildren(t *testing.T) {
 	}
 
 	notifier.Reset()
-	if err := store.Delete(ctx, parent.ID, false); err != nil {
+	if _, err := store.Delete(ctx, parent.ID, false); err != nil {
 		t.Fatalf("delete parent: %v", err)
 	}
 	if len(notifier.Calls()) != 1 {

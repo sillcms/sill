@@ -30,6 +30,7 @@ type SignedUpload struct {
 	Method    string            `json:"method"`
 	Headers   map[string]string `json:"headers"`
 	ExpiresAt time.Time         `json:"expires_at"`
+	Filename  string            `json:"-"`
 }
 
 // Browser uploads land under this prefix and are never served; completion copies
@@ -77,12 +78,13 @@ func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType st
 	if err != nil {
 		return SignedUpload{}, err
 	}
+	cleaned := cleanFilename(filename, ext)
 	_, err = s.pool.Exec(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,created_at,status,folder_id) VALUES ($1,$2,$3,$4,$5,'','',$6,$7,'pending',$8)`,
-		id, key, cleanFilename(filename, ext), contentType, size, user.ID, now, folderID)
+		id, key, cleaned, contentType, size, user.ID, now, folderID)
 	if err != nil {
 		return SignedUpload{}, mapFolderErr(err)
 	}
-	return SignedUpload{ID: id, UploadURL: grant.URL, Method: grant.Method, Headers: grant.Headers, ExpiresAt: grant.ExpiresAt}, nil
+	return SignedUpload{ID: id, UploadURL: grant.URL, Method: grant.Method, Headers: grant.Headers, ExpiresAt: grant.ExpiresAt, Filename: cleaned}, nil
 }
 
 // attemptKey names a stored upload YYYY/MM/<attempt>/<id>.<ext>. The file

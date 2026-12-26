@@ -285,14 +285,15 @@ func (s *Store) Update(ctx context.Context, a Actor, id uuid.UUID, in Input) (Vi
 }
 
 // Delete removes a view, and with it every user's default pointing at it.
-func (s *Store) Delete(ctx context.Context, a Actor, id uuid.UUID) error {
-	if _, err := s.editable(ctx, a, id); err != nil {
-		return err
+func (s *Store) Delete(ctx context.Context, a Actor, id uuid.UUID) (View, error) {
+	v, err := s.editable(ctx, a, id)
+	if err != nil {
+		return View{}, err
 	}
 	if _, err := s.pool.Exec(ctx, `DELETE FROM entry_views WHERE id = $1`, id); err != nil {
-		return fmt.Errorf("delete entry view: %w", err)
+		return View{}, fmt.Errorf("delete entry view: %w", err)
 	}
-	return nil
+	return v, nil
 }
 
 // ErrForbidden is returned when the caller sees a view but may not change it.
@@ -310,26 +311,27 @@ func (s *Store) editable(ctx context.Context, a Actor, id uuid.UUID) (View, erro
 }
 
 // SetDefault makes id the caller's default view, or clears it when id is nil.
-func (s *Store) SetDefault(ctx context.Context, a Actor, id *uuid.UUID) error {
+func (s *Store) SetDefault(ctx context.Context, a Actor, id *uuid.UUID) (View, error) {
 	if id == nil {
 		if _, err := s.pool.Exec(ctx, `DELETE FROM entry_view_defaults WHERE user_id = $1`, a.ID); err != nil {
-			return fmt.Errorf("clear default entry view: %w", err)
+			return View{}, fmt.Errorf("clear default entry view: %w", err)
 		}
-		return nil
+		return View{}, nil
 	}
-	if _, err := s.Get(ctx, a, *id); err != nil {
-		return err
+	v, err := s.Get(ctx, a, *id)
+	if err != nil {
+		return View{}, err
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO entry_view_defaults (user_id, view_id) VALUES ($1, $2)
+	_, err = s.pool.Exec(ctx, `INSERT INTO entry_view_defaults (user_id, view_id) VALUES ($1, $2)
 		ON CONFLICT (user_id) DO UPDATE SET view_id = EXCLUDED.view_id`, a.ID, *id)
 	if db.IsForeignKeyViolation(err) {
 		// The view was deleted after Get saw it.
-		return db.NotFound("entry view not found")
+		return View{}, db.NotFound("entry view not found")
 	}
 	if err != nil {
-		return fmt.Errorf("set default entry view: %w", err)
+		return View{}, fmt.Errorf("set default entry view: %w", err)
 	}
-	return nil
+	return v, nil
 }
 
 // Columns returns the columns the user chose for a content type ('all', 'post'

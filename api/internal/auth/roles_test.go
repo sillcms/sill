@@ -488,7 +488,7 @@ func TestRoleLifecycle(t *testing.T) {
 	}
 	if author, err := store.CreateRole(ctx, admin, RoleInput{Label: "Writer"}, RoleAuthor); err != nil || author.Description == "" {
 		t.Errorf("copy of the author = %+v, %v; want its description", author, err)
-	} else if err := store.DeleteRole(ctx, author.Key, nil); err != nil {
+	} else if _, err := store.DeleteRole(ctx, author.Key, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.CreateRole(ctx, admin, RoleInput{Label: "x"}, "nobody"); err == nil {
@@ -512,7 +512,7 @@ func TestRoleLifecycle(t *testing.T) {
 		if _, err := store.UpdateRole(ctx, admin, key, RoleInput{Label: "Mine", Capabilities: []Capability{}}); !errors.Is(err, ErrRoleBuiltIn) {
 			t.Errorf("change %s = %v, want ErrRoleBuiltIn", key, err)
 		}
-		if err := store.DeleteRole(ctx, key, nil); !errors.Is(err, ErrRoleBuiltIn) {
+		if _, err := store.DeleteRole(ctx, key, nil); !errors.Is(err, ErrRoleBuiltIn) {
 			t.Errorf("delete %s = %v, want ErrRoleBuiltIn", key, err)
 		}
 	}
@@ -580,7 +580,7 @@ func TestDeleteRole(t *testing.T) {
 	d := newTestRole(t, store, "Desk", CapEntriesEditOwn)
 	refused := func(why string) {
 		t.Helper()
-		if err := store.DeleteRole(ctx, d.Key, nil); !errors.Is(err, ErrRoleInUse) || !errors.Is(err, db.ErrConflict) {
+		if _, err := store.DeleteRole(ctx, d.Key, nil); !errors.Is(err, ErrRoleInUse) || !errors.Is(err, db.ErrConflict) {
 			t.Errorf("delete a role %s = %v, want ErrRoleInUse", why, err)
 		}
 		if _, err := store.GetRole(ctx, d.Key); err != nil {
@@ -616,10 +616,10 @@ func TestDeleteRole(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := store.DeleteRole(ctx, d.Key, nil); err != nil {
+	if _, err := store.DeleteRole(ctx, d.Key, nil); err != nil {
 		t.Fatalf("delete a role that nobody has: %v", err)
 	}
-	if err := store.DeleteRole(ctx, d.Key, nil); !errors.Is(err, ErrRoleNotFound) {
+	if _, err := store.DeleteRole(ctx, d.Key, nil); !errors.Is(err, ErrRoleNotFound) {
 		t.Errorf("delete it again = %v, want ErrRoleNotFound", err)
 	}
 	var required []string
@@ -674,7 +674,7 @@ func TestARoleIsNotDeletedWhileSomebodyGetsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	deleted := make(chan error, 1)
-	go func() { deleted <- store.DeleteRole(ctx, d.Key, nil) }()
+	go func() { _, err := store.DeleteRole(ctx, d.Key, nil); deleted <- err }()
 	waitForRoleLock(t, pool, deleted)
 	if err := giving.Commit(ctx); err != nil {
 		t.Fatal(err)

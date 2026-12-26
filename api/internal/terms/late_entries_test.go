@@ -23,7 +23,10 @@ func TestAnEntryTaggedWhileATermWriteWaits(t *testing.T) {
 			_, err := s.Merge(ctx, id, into, true)
 			return err
 		},
-		"delete": func(ctx context.Context, s *terms.Store, id, _ uuid.UUID) error { return s.Delete(ctx, id, true) },
+		"delete": func(ctx context.Context, s *terms.Store, id, _ uuid.UUID) error {
+			_, err := s.Delete(ctx, id, true)
+			return err
+		},
 		"bulk delete": func(ctx context.Context, s *terms.Store, id, into uuid.UUID) error {
 			return s.BulkDelete(ctx, []uuid.UUID{id, into}, true)
 		},
@@ -80,7 +83,10 @@ func TestAnEntryTaggedWhileATermWriteWaits(t *testing.T) {
 
 func TestDeletingATermWhileItsChildIsRenamed(t *testing.T) {
 	for name, write := range map[string]func(context.Context, *terms.Store, uuid.UUID) error{
-		"delete": func(ctx context.Context, s *terms.Store, id uuid.UUID) error { return s.Delete(ctx, id, true) },
+		"delete": func(ctx context.Context, s *terms.Store, id uuid.UUID) error {
+			_, err := s.Delete(ctx, id, true)
+			return err
+		},
 		"bulk delete": func(ctx context.Context, s *terms.Store, id uuid.UUID) error {
 			return s.BulkDelete(ctx, []uuid.UUID{id}, true)
 		},
@@ -109,7 +115,10 @@ func TestAChildAddedWhileATermWriteWaits(t *testing.T) {
 			_, err := s.Merge(ctx, id, into, true)
 			return err
 		},
-		"delete": func(ctx context.Context, s *terms.Store, id, _ uuid.UUID) error { return s.Delete(ctx, id, true) },
+		"delete": func(ctx context.Context, s *terms.Store, id, _ uuid.UUID) error {
+			_, err := s.Delete(ctx, id, true)
+			return err
+		},
 		"bulk delete": func(ctx context.Context, s *terms.Store, id, into uuid.UUID) error {
 			return s.BulkDelete(ctx, []uuid.UUID{id, into}, true)
 		},

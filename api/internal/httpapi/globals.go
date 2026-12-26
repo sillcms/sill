@@ -62,6 +62,7 @@ func registerGlobalRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: g.ID.String(), ObjectName: g.Label})
 		return sendData(c, fiber.StatusCreated, g)
 	})
 	adm.Put("/globals/:id", manage, func(c fiber.Ctx) error {
@@ -77,6 +78,7 @@ func registerGlobalRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: g.ID.String(), ObjectName: g.Label})
 		return sendData(c, fiber.StatusOK, g)
 	})
 	adm.Delete("/globals/:id", manage, func(c fiber.Ctx) error {
@@ -84,9 +86,11 @@ func registerGlobalRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.Globals.Delete(c.Context(), id); err != nil {
+		g, err := d.Globals.Delete(c.Context(), id)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: g.ID.String(), ObjectName: g.Label})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 }

@@ -316,7 +316,7 @@ func TestHiddenTermsFillNoArchivePages(t *testing.T) {
 	for range redirects.ArchivePageSize {
 		tagEntry(t, pool, "page", topic.ID)
 	}
-	if err := store.Delete(t.Context(), topic.ID, true); err != nil {
+	if _, err := store.Delete(t.Context(), topic.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := pool.Query(t.Context(), `SELECT source_path FROM redirects ORDER BY source_path`)

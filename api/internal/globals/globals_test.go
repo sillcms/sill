@@ -39,14 +39,14 @@ func TestPublicFallsBackToTheDefaultLanguageAndHidesPrivateFields(t *testing.T) 
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	t.Cleanup(func() { _ = store.Delete(t.Context(), g.ID) })
+	t.Cleanup(func() { _, _ = store.Delete(t.Context(), g.ID) })
 	hidden := false
 	p, err := store.Create(ctx, globals.Input{Key: private, Label: "Private", Type: globals.TypeText, Public: &hidden,
 		Values: map[string]json.RawMessage{"en": raw("secret")}})
 	if err != nil {
 		t.Fatalf("create private: %v", err)
 	}
-	t.Cleanup(func() { _ = store.Delete(t.Context(), p.ID) })
+	t.Cleanup(func() { _, _ = store.Delete(t.Context(), p.ID) })
 
 	if calls := notifier.Calls(); len(calls) != 2 || !slices.Equal(calls[0], []string{"site"}) {
 		t.Fatalf("notifier calls = %v, want one site purge per write", calls)
@@ -138,7 +138,7 @@ func TestLinkAddressLimitLeavesStoredAddressesAlone(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create with 2,048 characters: %v", err)
 			}
-			t.Cleanup(func() { _ = store.Delete(context.Background(), g.ID) })
+			t.Cleanup(func() { _, _ = store.Delete(context.Background(), g.ID) })
 
 			long := value(address(3000))
 			if _, err := pool.Exec(ctx, `UPDATE globals SET "values" = jsonb_build_object('en', $2::jsonb) WHERE id = $1`, g.ID, long); err != nil {

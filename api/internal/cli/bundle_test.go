@@ -925,7 +925,8 @@ func TestEntriesImportBundleRechecksReusedMediaInItsWriteTransaction(t *testing.
 		change func(*testing.T, *media.Store, collisionFixture, *auth.User) error
 	}{
 		{"deleted", func(t *testing.T, store *media.Store, fixture collisionFixture, admin *auth.User) error {
-			return store.Delete(context.Background(), fixture.posterTargetID, admin)
+			_, err := store.Delete(context.Background(), fixture.posterTargetID, admin)
+			return err
 		}},
 		{"replaced", func(t *testing.T, store *media.Store, fixture collisionFixture, admin *auth.User) error {
 			other := testPNG(t, color.RGBA{R: 4, G: 3, B: 2, A: 255})

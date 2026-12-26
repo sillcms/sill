@@ -1,0 +1,244 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"log/slog"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+
+	"gocms/api/internal/audit"
+	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
+)
+
+const auditExportLimit = 10000
+
+type auditNoteKey struct{}
+
+type auditNote struct {
+	Action     string
+	ObjectID   string
+	ObjectName string
+	Changes    int
+	Skip       bool
+}
+
+// noteAudit adds what the handler knows and the route cannot read from its
+// template: a created id, the name read before a delete, a bulk count, or the
+// operation when one route performs more than one.
+func noteAudit(c fiber.Ctx, note auditNote) {
+	old := fiber.Locals[auditNote](c, auditNoteKey{})
+	if note.Action == "" {
+		note.Action = old.Action
+	}
+	if note.ObjectID == "" {
+		note.ObjectID = old.ObjectID
+	}
+	if note.ObjectName == "" {
+		note.ObjectName = old.ObjectName
+	}
+	if note.Changes == 0 {
+		note.Changes = old.Changes
+	}
+	fiber.Locals(c, auditNoteKey{}, note)
+}
+
+// auditWrites records a successful write after its handler has answered. The
+// insert gets a short context the finished request cannot cancel; its failure
+// is logged and never changes that answer.
+func auditWrites(store *audit.Store) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if store == nil || c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead || c.Method() == fiber.MethodOptions {
+			return c.Next()
+		}
+		if err := c.Next(); err != nil {
+			return err
+		}
+		status := c.Response().StatusCode()
+		if status < 200 || status >= 300 {
+			return nil
+		}
+		route, ok := auditRoutes[c.Method()+" "+c.Route().Path]
+		if !ok || route.exclude != "" {
+			return nil
+		}
+		u, ok := auth.UserFromContext(c)
+		if !ok {
+			return nil
+		}
+		note := fiber.Locals[auditNote](c, auditNoteKey{})
+		if note.Skip {
+			return nil
+		}
+		action := note.Action
+		if action == "" {
+			action = route.action
+		}
+		objectID := note.ObjectID
+		if objectID == "" && route.objectParam != "" {
+			objectID = c.Params(route.objectParam)
+		}
+		objectName := note.ObjectName
+		if objectID == "" && route.kind == "user" {
+			objectID = u.ID.String()
+			objectName = u.Name
+		}
+		via := audit.ViaAdmin
+		tokenName := ""
+		if u.APITokenID != nil {
+			via, tokenName = audit.ViaAPIToken, u.Agent
+		} else if u.OAuthFamilyID != nil {
+			via, tokenName = audit.ViaConnectedApp, u.Agent
+		}
+		in := audit.Input{
+			UserID:         u.ID,
+			ImpersonatorID: deploy.ImpersonatorFrom(c.Context()),
+			TokenName:      tokenName,
+			Via:            via,
+			Action:         action,
+			ObjectKind:     route.kind,
+			ObjectID:       objectID,
+			ObjectName:     objectName,
+			Changes:        note.Changes,
+			CoalesceDraft:  route.coalesceDraft,
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Context()), 2*time.Second)
+		defer cancel()
+		if err := store.Record(ctx, in); err != nil {
+			slog.ErrorContext(ctx, "audit record failed", "event", "audit.record_failed", "err", err)
+		}
+		return nil
+	}
+}
+
+func registerAuditRoutes(adm fiber.Router, d Deps) {
+	read := auth.Require(auth.CapAuditRead)
+	adm.Get("/audit-log/export", read, func(c fiber.Ctx) error {
+		filter, err := auditFilter(c)
+		if err != nil {
+			return err
+		}
+		rows, _, err := d.Audit.List(c.Context(), filter, nil, auditExportLimit)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		for i := range rows {
+			rows[i] = auditRowFor(u, rows[i])
+		}
+		body, err := auditCSV(rows)
+		if err != nil {
+			return err
+		}
+		c.Set(fiber.HeaderContentType, "text/csv; charset=utf-8")
+		c.Set(fiber.HeaderContentDisposition, `attachment; filename="audit-log.csv"`)
+		c.Set(fiber.HeaderCacheControl, "no-store")
+		return c.Send(body)
+	})
+	adm.Get("/audit-log", read, func(c fiber.Ctx) error {
+		filter, err := auditFilter(c)
+		if err != nil {
+			return err
+		}
+		limit, err := listLimit(c)
+		if err != nil {
+			return err
+		}
+		var cursor *audit.Cursor
+		if raw := c.Query("cursor"); raw != "" {
+			var parsed db.Cursor
+			if err := parsed.UnmarshalText([]byte(raw)); err != nil {
+				return fiber.NewError(fiber.StatusBadRequest, "invalid cursor")
+			}
+			cursor = &parsed
+		}
+		rows, next, err := d.Audit.List(c.Context(), filter, cursor, limit)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		for i := range rows {
+			rows[i] = auditRowFor(u, rows[i])
+		}
+		nextCursor := ""
+		if next != nil {
+			encoded, _ := next.MarshalText()
+			nextCursor = string(encoded)
+		}
+		return c.JSON(fiber.Map{"data": rows, "next_cursor": nextCursor, "export_limit": auditExportLimit})
+	})
+}
+
+// auditRowFor follows deploy history's rule: a caller who can open neither the
+// people directory nor entries does not receive people's names.
+func auditRowFor(u *auth.User, row audit.Row) audit.Row {
+	if !u.Has(auth.CapUsersManage) && !u.Has(auth.CapEntriesRead) {
+		row.Actor, row.Impersonator = nil, nil
+	}
+	return row
+}
+
+func auditFilter(c fiber.Ctx) (audit.Filter, error) {
+	var f audit.Filter
+	person := c.Query("user")
+	if person == "" {
+		person = c.Query("person")
+	}
+	if person != "" {
+		id, err := uuid.Parse(person)
+		if err != nil {
+			return f, fiber.NewError(fiber.StatusBadRequest, "user must be a UUID")
+		}
+		f.UserID = &id
+	}
+	f.Action = c.Query("action")
+	f.Kind = c.Query("kind")
+	f.Item = c.Query("item")
+	for _, bound := range []struct {
+		name string
+		dst  **time.Time
+	}{{"from", &f.From}, {"to", &f.To}} {
+		if raw := c.Query(bound.name); raw != "" {
+			at, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				return f, fiber.NewError(fiber.StatusBadRequest, bound.name+" must be an RFC 3339 time such as 2026-01-31T00:00:00Z")
+			}
+			*bound.dst = &at
+		}
+	}
+	return f, nil
+}
+
+func auditCSV(rows []audit.Row) ([]byte, error) {
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	out := [][]string{{"time", "actor", "impersonator", "via", "token_name", "action", "object_kind", "object_id", "object_name", "changes"}}
+	for _, row := range rows {
+		actor, impersonator := "", ""
+		if row.Actor != nil {
+			actor = row.Actor.Name
+		}
+		if row.Impersonator != nil {
+			impersonator = row.Impersonator.Name
+		}
+		cells := []string{row.CreatedAt.UTC().Format(time.RFC3339), actor, impersonator, row.Via, row.TokenName,
+			row.Action, row.ObjectKind, row.ObjectID, row.ObjectName, jsonNumber(row.Changes)}
+		for i := range cells {
+			cells[i] = csvText(cells[i])
+		}
+		out = append(out, cells)
+	}
+	err := w.WriteAll(out)
+	return buf.Bytes(), err
+}
+
+func jsonNumber(n int) string {
+	raw, _ := json.Marshal(n)
+	return string(raw)
+}

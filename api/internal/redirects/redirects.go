@@ -447,23 +447,22 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, summary string
 	})
 }
 
-func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (struct{}, error) {
-		var source string
-		err := tx.QueryRow(ctx, `DELETE FROM redirects WHERE id = $1 RETURNING source_path`, id).Scan(&source)
+func (s *Store) Delete(ctx context.Context, id uuid.UUID) (Redirect, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Redirect, error) {
+		deleted := Redirect{ID: id}
+		err := tx.QueryRow(ctx, `DELETE FROM redirects WHERE id = $1 RETURNING source_path`, id).Scan(&deleted.SourcePath)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return struct{}{}, ErrNotFound
+			return Redirect{}, ErrNotFound
 		}
 		if err != nil {
-			return struct{}{}, err
+			return Redirect{}, err
 		}
-		change := deploy.ChangeFor(ctx, fmt.Sprintf("Deleted redirect '%s'", source))
+		change := deploy.ChangeFor(ctx, fmt.Sprintf("Deleted redirect '%s'", deleted.SourcePath))
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}, change); err != nil {
-			return struct{}{}, fmt.Errorf("queue publish: %w", err)
+			return Redirect{}, fmt.Errorf("queue publish: %w", err)
 		}
-		return struct{}{}, nil
+		return deleted, nil
 	})
-	return err
 }
 
 // Querier runs a query; pgx.Tx and *pgxpool.Pool both satisfy it.
