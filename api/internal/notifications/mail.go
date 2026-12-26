@@ -47,7 +47,8 @@ func NewMailWorker(pool *pgxpool.Pool, mailer Mailer) *MailWorker {
 // Work sends the email unless it was already sent, or the user has since turned
 // email off, or the site has for this event. During the user's quiet hours it
 // snoozes the job until they end, which River does not count as an attempt.
-// IgnorePreferences overrides all three.
+// IgnorePreferences overrides all three, but not a mark on the address, which the
+// mailer reports.
 func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	var (
 		status     string
@@ -80,7 +81,9 @@ func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	if wait := quietFor(w.now(), start, end, tz); wait > 0 && !job.Args.IgnorePreferences {
 		return river.JobSnooze(wait)
 	}
-	if err := w.mailer.Send(ctx, m); err != nil {
+	if err := w.mailer.Send(ctx, m); errors.Is(err, email.ErrAddressMarked) {
+		return w.finish(ctx, job.Args.OutboxID, "cancelled", "")
+	} else if err != nil {
 		if job.Attempt >= job.MaxAttempts {
 			if ferr := w.finish(ctx, job.Args.OutboxID, "failed", err.Error()); ferr != nil {
 				return errors.Join(err, ferr)

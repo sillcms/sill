@@ -34,8 +34,15 @@
   margin-inline-end: var(--sp-4);
 }
 
-.email-state code {
+.email-state code,
+.email-records code {
   font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+/* An address, or an answer from outside, can be long without a space. */
+.email-long {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 

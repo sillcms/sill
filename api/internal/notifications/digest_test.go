@@ -711,6 +711,22 @@ func TestDigestIsNotSentTwiceAfterATryThatMayHaveWorked(t *testing.T) {
 	}
 }
 
+func TestDigestToAMarkedAddressIsSkippedAndItsDraftsStayForTheNextOne(t *testing.T) {
+	s := newDigestSite(t)
+	editor := s.person(auth.RoleEditor, true)
+	s.draft(s.writer, "Waiting", "Claude", s.now.Add(-time.Hour))
+	s.mailer.err = email.ErrAddressMarked
+	if err := s.work(s.queue()[0], 1); err != nil || s.state(editor) != "skipped" {
+		t.Fatalf("a mail to a marked address = %v, state %s, want it skipped without a retry", err, s.state(editor))
+	}
+	s.mailer.err = nil
+	s.exec(`DELETE FROM river_job`)
+	s.now = s.now.Add(24 * time.Hour)
+	if mails := s.day(); len(mails) != 1 || !strings.Contains(mails[0].Text, "Waiting") {
+		t.Fatalf("the day after the mark is gone = %+v, want the drafts that waited", mails)
+	}
+}
+
 func TestDigestCapsTheListAndKeepsTitlesOnTheirLine(t *testing.T) {
 	s := newDigestSite(t)
 	s.person(auth.RoleEditor, true)

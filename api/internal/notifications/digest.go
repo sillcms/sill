@@ -166,9 +166,10 @@ func NewDigestMailWorker(pool *pgxpool.Pool, drafts *content.Store, mailer Maile
 
 // Work writes the digest and sends it, from what the person may see and wants
 // when it is claimed. It sends nothing when no draft waits, when the person or the
-// site has turned the digest off, and when the account is deactivated. During the
-// person's quiet hours it snoozes the job until they end, and while the person's
-// mail of an earlier day is being sent until that one is done.
+// site has turned the digest off, when the account is deactivated and when the
+// address is marked. During the person's quiet hours it snoozes the job until they
+// end, and while the person's mail of an earlier day is being sent until that one
+// is done.
 //
 // A digest leaves the state 'queued' before it is sent and comes back to it only
 // when the mail server surely did not take the mail. So one whose job broke off,
@@ -200,6 +201,9 @@ func (w *DigestMailWorker) Work(ctx context.Context, job *river.Job[DigestMailAr
 			return fmt.Errorf("mark digest sent: %w", err)
 		}
 		return nil
+	case errors.Is(err, email.ErrAddressMarked):
+		_, err := moveDigest(ctx, w.pool, userID, day, "sending", "skipped")
+		return err
 	case errors.Is(err, email.ErrUnconfirmed):
 		slog.WarnContext(ctx, "digest not confirmed", "event", "email.digest_not_confirmed", "user_id", userID, "err", err)
 		return nil
