@@ -260,6 +260,14 @@ func (s *Store) tables() []archiveTable {
 	}
 }
 
+// tablesInTurn starts with another table every day. The first day of a run gets
+// the most time, so each table regularly gets that much.
+func (s *Store) tablesInTurn(now time.Time) []archiveTable {
+	tables := s.tables()
+	first := int(now.Unix()/int64((24*time.Hour).Seconds())) % len(tables)
+	return append(tables[first:], tables[:first]...)
+}
+
 type tableState struct {
 	table archiveTable
 	after time.Time
@@ -267,7 +275,7 @@ type tableState struct {
 }
 
 func (s *Store) archiveExpired(ctx context.Context, conn *pgxpool.Conn, now time.Time) error {
-	tables := s.tables()
+	tables := s.tablesInTurn(now)
 	states := make([]tableState, 0, len(tables))
 	for _, table := range tables {
 		states = append(states, tableState{table: table})

@@ -1177,6 +1177,29 @@ func TestADayThatIsTooLargeDoesNotStarveTheOtherTables(t *testing.T) {
 	}
 }
 
+func TestEveryTableGoesFirstOnceInFourDays(t *testing.T) {
+	ctx := context.Background()
+	first := map[string]bool{}
+	for i := range 4 {
+		store, pool, now := testStore(t, 0)
+		insertOldRows(t, ctx, pool, oldDay(now))
+		store.now = func() time.Time { return now.AddDate(0, 0, i) }
+		runCtx, cancel := context.WithCancel(ctx)
+		store.afterDay = cancel
+		if err := store.Run(runCtx); err == nil {
+			t.Fatal("run succeeded, want it stopped after the first day")
+		}
+		for _, table := range store.tables() {
+			if countRows(t, ctx, pool, table.name) == 0 {
+				first[table.name] = true
+			}
+		}
+	}
+	if len(first) != 4 {
+		t.Fatalf("tables archived first = %v, want each of the four", first)
+	}
+}
+
 func TestSlowQueriesDoNotStarveTheOtherTables(t *testing.T) {
 	ctx := context.Background()
 	store, pool, now := testStore(t, 0)
