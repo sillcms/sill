@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -698,7 +699,8 @@ func (s *Store) dayDirs(ctx context.Context) (dirs []string, err error) {
 // removeFiles removes the files in the store's directories whose name matches
 // and that expired accepts. Other files are left alone.
 // It uses at most an eighth of the time that is left, so that many files or a
-// slow disk leave time for archiving; the next run goes on.
+// slow disk leave time for archiving. The order is random, so that every
+// directory gets its turn when a run never reaches all of them.
 func (s *Store) removeFiles(ctx context.Context, name *regexp.Regexp, expired func(fs.FileInfo) bool) error {
 	if deadline, ok := ctx.Deadline(); ok {
 		var cancel context.CancelFunc
@@ -707,6 +709,7 @@ func (s *Store) removeFiles(ctx context.Context, name *regexp.Regexp, expired fu
 	}
 	dirs, err := s.dayDirs(ctx)
 	errs := []error{err}
+	rand.Shuffle(len(dirs), func(i, j int) { dirs[i], dirs[j] = dirs[j], dirs[i] })
 	for _, dir := range dirs {
 		if ctx.Err() != nil {
 			break

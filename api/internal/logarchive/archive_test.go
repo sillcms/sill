@@ -1131,6 +1131,36 @@ func TestSlowFileCleanupLeavesTimeToArchive(t *testing.T) {
 	}
 }
 
+func TestCutOffCleanupReachesEveryDirectory(t *testing.T) {
+	store, _, now := testStore(t, 30)
+	for i := range 40 {
+		path := archivePath(store, "audit_log", now.AddDate(0, 0, -i))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFileAt(t, path, now)
+	}
+	old := archivePath(store, "not_found_events", now)
+	if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFileAt(t, old, now.AddDate(-1, 0, 0))
+	store.beforeFile = func() { time.Sleep(10 * time.Millisecond) }
+	// One run reaches about 10 of the 41 directories.
+	for range 80 {
+		ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+		err := store.deleteExpiredFiles(ctx, now)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(old); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+	}
+	t.Fatal("80 cleanup runs never reached the expired file in the last directory")
+}
+
 func TestDeleteCountMismatchRollsBack(t *testing.T) {
 	ctx := context.Background()
 	store, pool, now := testStore(t, 0)
