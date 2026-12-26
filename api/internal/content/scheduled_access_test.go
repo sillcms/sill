@@ -165,7 +165,8 @@ func TestWritesOnScheduledWorkNeedThePublishRight(t *testing.T) {
 			return err
 		}},
 		{"delete", func(t *testing.T, e content.Entry, u *auth.User) error {
-			return f.store.Delete(t.Context(), e.ID, u)
+			_, err := f.store.Delete(t.Context(), e.ID, u)
+			return err
 		}},
 		{"assign a reviewer", func(t *testing.T, e content.Entry, u *auth.User) error {
 			_, err := f.store.Assign(t.Context(), e.ID, content.AssignmentInput{ReviewerID: &u.ID}, u)

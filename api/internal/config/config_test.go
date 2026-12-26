@@ -701,6 +701,7 @@ func TestLoadEnvironment(t *testing.T) {
 }
 
 func TestLoadAuditLogDays(t *testing.T) {
+	t.Setenv("AUDIT_LOG_DAYS", "")
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	cfg, err := Load()

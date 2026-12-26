@@ -41,6 +41,9 @@ type Input struct {
 	// person in the same way share one row for ten minutes, with Changes counting
 	// the saves.
 	CoalesceDraft bool
+	// DraftStartedAt is when the saved working draft began; nil for an entry
+	// that is not published.
+	DraftStartedAt *time.Time
 }
 
 type Person struct {
@@ -49,9 +52,11 @@ type Person struct {
 }
 
 type Row struct {
-	ID           uuid.UUID  `json:"id"`
-	Actor        *Person    `json:"actor"`
-	Impersonator *Person    `json:"impersonator"`
+	ID           uuid.UUID `json:"id"`
+	Actor        *Person   `json:"actor"`
+	Impersonator *Person   `json:"impersonator"`
+	// Impersonated stays true when the administrator is gone.
+	Impersonated bool       `json:"impersonated"`
 	TokenID      *uuid.UUID `json:"token_id"`
 	TokenName    string     `json:"token_name"`
 	Via          string     `json:"via"`
@@ -85,8 +90,8 @@ type Store struct {
 // deleted later is: deleting one's own account is a write too. The lookups lock
 // the person, or one who is being deleted would still fail the foreign key.
 const insertRow = `INSERT INTO audit_log
-	(user_id, impersonator_id, token_id, token_name, via, action, object_kind, object_id, object_name, changes)
-	VALUES ((SELECT id FROM users WHERE id = $1 FOR KEY SHARE), (SELECT id FROM users WHERE id = $2 FOR KEY SHARE), $3, $4, $5, $6, $7, $8, $9, $10)`
+	(user_id, impersonator_id, impersonated, token_id, token_name, via, action, object_kind, object_id, object_name, changes)
+	VALUES ((SELECT id FROM users WHERE id = $1 FOR KEY SHARE), (SELECT id FROM users WHERE id = $2 FOR KEY SHARE), $2 IS NOT NULL, $3, $4, $5, $6, $7, $8, $9, $10)`
 
 func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
@@ -115,14 +120,19 @@ func (s *Store) Record(ctx context.Context, in Input) error {
 			return fmt.Errorf("lock audit draft save: %w", err)
 		}
 		var id uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT id FROM audit_log
+		// A publication ends the row: it starts another working draft, or left
+		// a row about the entry itself or, from a bulk write, about no entry.
+		err := tx.QueryRow(ctx, `SELECT id FROM audit_log a
 			WHERE user_id = $1 AND action = $2 AND object_kind = $3 AND object_id = $4
-			AND impersonator_id IS NOT DISTINCT FROM $5 AND token_id IS NOT DISTINCT FROM $6 AND via = $7
+			AND ($8::timestamptz IS NULL OR created_at >= $8)
+			AND NOT EXISTS (SELECT 1 FROM audit_log b WHERE b.object_kind = $3 AND b.object_id IN ($4, '')
+				AND b.action <> $2 AND b.created_at > a.created_at)
+			AND impersonator_id IS NOT DISTINCT FROM $5 AND impersonated = ($5::uuid IS NOT NULL) AND token_id IS NOT DISTINCT FROM $6 AND via = $7
 			AND created_at > now() - interval '10 minutes'
 			ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`,
-			in.UserID, in.Action, in.ObjectKind, in.ObjectID, in.ImpersonatorID, in.TokenID, in.Via).Scan(&id)
+			in.UserID, in.Action, in.ObjectKind, in.ObjectID, in.ImpersonatorID, in.TokenID, in.Via, in.DraftStartedAt).Scan(&id)
 		if err == nil {
-			_, err = tx.Exec(ctx, `UPDATE audit_log SET object_name = $2, changes = changes + $3, updated_at = now()
+			_, err = tx.Exec(ctx, `UPDATE audit_log SET object_name = $2, changes = changes + $3, updated_at = clock_timestamp()
 				WHERE id = $1`, id, in.ObjectName, in.Changes)
 			return err
 		}
@@ -136,7 +146,7 @@ func (s *Store) Record(ctx context.Context, in Input) error {
 }
 
 const rowColumns = `audit_log.id, audit_log.user_id, users.name,
-	audit_log.impersonator_id, impersonator.name,
+	audit_log.impersonator_id, impersonator.name, audit_log.impersonated,
 	audit_log.token_id, audit_log.token_name, audit_log.via, audit_log.action, audit_log.object_kind,
 	audit_log.object_id, audit_log.object_name, audit_log.changes, audit_log.created_at, audit_log.updated_at`
 
@@ -144,7 +154,7 @@ func scanRow(row pgx.Row) (Row, error) {
 	var out Row
 	var actorID, impersonatorID *uuid.UUID
 	var actorName, impersonatorName *string
-	err := row.Scan(&out.ID, &actorID, &actorName, &impersonatorID, &impersonatorName,
+	err := row.Scan(&out.ID, &actorID, &actorName, &impersonatorID, &impersonatorName, &out.Impersonated,
 		&out.TokenID, &out.TokenName, &out.Via, &out.Action, &out.ObjectKind, &out.ObjectID, &out.ObjectName,
 		&out.Changes, &out.CreatedAt, &out.UpdatedAt)
 	if actorID != nil && actorName != nil {

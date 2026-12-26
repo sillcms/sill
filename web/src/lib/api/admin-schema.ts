@@ -4997,8 +4997,10 @@ export interface components {
             id: string;
             /** @description The user who made the write; null when the caller may not see people's names, or the user was deleted. */
             actor: components["schemas"]["AuditPerson"] | null;
-            /** @description The administrator viewing the admin as actor when the write was made; null otherwise. */
+            /** @description The administrator viewing the admin as actor when the write was made; null otherwise, and once that administrator is deleted. */
             impersonator: components["schemas"]["AuditPerson"] | null;
+            /** @description True when an administrator made the write while viewing the admin as actor. It stays true once that administrator is deleted. */
+            impersonated: boolean;
             /**
              * Format: uuid
              * @description Id of the API token, or of the connected app's grant; null for a browser session.
@@ -19110,7 +19112,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description time,actor,impersonator,via,token_id,token_name,action,object_kind,object_id,object_name,changes rows under a header row; time is in UTC */
+            /** @description time,actor,impersonator,impersonated,via,token_id,token_name,action,object_kind,object_id,object_name,changes rows under a header row; time is in UTC */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -311,3 +311,32 @@ func TestCleanupWorkerDeletesExpiredRows(t *testing.T) {
 		t.Fatalf("rows left = %d, want 1", count)
 	}
 }
+
+func TestAnImpersonatedSaveStaysMarkedWhenTheAdministratorIsGone(t *testing.T) {
+	pool := testdb.Open(t)
+	store := audit.NewStore(pool)
+	user, admin := testdb.User(t, pool, "author"), testdb.User(t, pool, "administrator")
+	own := input(user, "entries.save", uuid.NewString())
+	own.CoalesceDraft = true
+	viewedAs := own
+	viewedAs.ImpersonatorID = &admin
+	if err := store.Record(t.Context(), viewedAs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `DELETE FROM users WHERE id = $1`, admin); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Record(t.Context(), own); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := store.List(t.Context(), audit.Filter{}, nil, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v, want the author's own save apart from the administrator's", rows)
+	}
+	if rows[0].Impersonated || !rows[1].Impersonated {
+		t.Errorf("impersonated = %v, %v; want only the older row", rows[0].Impersonated, rows[1].Impersonated)
+	}
+}

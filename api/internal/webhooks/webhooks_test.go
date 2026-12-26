@@ -247,7 +247,7 @@ func TestContentWritesQueueDeliveriesInTheirTransaction(t *testing.T) {
 		t.Fatalf("rolled-back event left %d deliveries, want 2", len(got))
 	}
 
-	if err := entries.Delete(ctx, entry.ID, nil); err != nil {
+	if _, err := entries.Delete(ctx, entry.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	got = deliveries(t, pool)
@@ -381,7 +381,7 @@ func TestDeliveryOfAHomepageHasTheLanguageRootAsURL(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := entries.Delete(t.Context(), entry.ID, nil); err != nil {
+			if _, err := entries.Delete(t.Context(), entry.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			want := map[string]string{"en": "https://site.example.test/", "de": "https://site.example.test/de/"}[home.Lang]
@@ -428,7 +428,7 @@ func TestDeliveryInASwitchedOffLanguageNeverNamesTheSiteHomepage(t *testing.T) {
 			if _, err := entries.SetStatus(t.Context(), entry.ID, "published"); err != nil {
 				t.Fatal(err)
 			}
-			if err := entries.Delete(t.Context(), entry.ID, nil); err != nil {
+			if _, err := entries.Delete(t.Context(), entry.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			got := deliveries(t, pool)

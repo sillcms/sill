@@ -383,10 +383,11 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			if !auth.CanDeleteEntry(u, current.AuthorID, current.Status) {
 				return deletedOutput{}, errForbidden
 			}
-			if err := d.Store.Delete(ctx, id, u); err != nil {
+			deleted, err := d.Store.Delete(ctx, id, u)
+			if err != nil {
 				return deletedOutput{}, err
 			}
-			return deletedOutput{Deleted: true, objectID: id.String(), objectName: current.Title}, nil
+			return deletedOutput{Deleted: true, objectID: id.String(), objectName: deleted.Title}, nil
 		})
 
 	addTool(server, d, &tools, "delete_redirect", "Delete a redirect rule, removing it from the public front door after the publish purge.", idSchema, destructive,
@@ -440,7 +441,8 @@ func auditWrite(ctx context.Context, store *audit.Store, u *auth.User, tool stri
 	}
 	objectID, objectName := mcpObject(in, out)
 	action := a.action
-	if entry, ok := out.(content.Entry); ok && action == "entries.publish" && entry.Status == "pending_review" {
+	entry, _ := out.(content.Entry)
+	if action == "entries.publish" && entry.Status == "pending_review" {
 		action = "entries.review"
 	}
 	tokenID := u.APITokenID
@@ -450,15 +452,16 @@ func auditWrite(ctx context.Context, store *audit.Store, u *auth.User, tool stri
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	if err := store.Record(recordCtx, audit.Input{
-		UserID:        u.ID,
-		TokenID:       tokenID,
-		TokenName:     u.Agent,
-		Via:           audit.ViaMCP,
-		Action:        action,
-		ObjectKind:    a.kind,
-		ObjectID:      objectID,
-		ObjectName:    objectName,
-		CoalesceDraft: a.coalesceDraft,
+		UserID:         u.ID,
+		TokenID:        tokenID,
+		TokenName:      u.Agent,
+		Via:            audit.ViaMCP,
+		Action:         action,
+		ObjectKind:     a.kind,
+		ObjectID:       objectID,
+		ObjectName:     objectName,
+		CoalesceDraft:  a.coalesceDraft,
+		DraftStartedAt: entry.DraftStartedAt,
 	}); err != nil {
 		slog.ErrorContext(recordCtx, "audit record failed", "event", "audit.record_failed", "err", err)
 	}

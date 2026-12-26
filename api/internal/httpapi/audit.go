@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -28,6 +29,8 @@ type auditNote struct {
 	ObjectName string
 	Changes    int
 	Skip       bool
+	// DraftStartedAt is when the saved working draft began.
+	DraftStartedAt *time.Time
 	// Actor is who a route outside the admin group answered.
 	Actor *auth.User
 }
@@ -90,8 +93,9 @@ func auditWrites(store *audit.Store) fiber.Handler {
 		}
 		if objectID == "" && route.objectParam != "" {
 			objectID = c.Params(route.objectParam)
-			// The routes also take an id without hyphens or in capitals.
-			if id, err := uuid.Parse(objectID); err == nil {
+			// The routes also take an id without hyphens or in capitals. An app's
+			// id is any text.
+			if id, err := uuid.Parse(objectID); err == nil && route.kind != "oauth_grant" {
 				objectID = id.String()
 			}
 		}
@@ -101,12 +105,13 @@ func auditWrites(store *audit.Store) fiber.Handler {
 			objectName = u.Name
 		}
 		recordWrite(c, store, u, audit.Input{
-			Action:        action,
-			ObjectKind:    route.kind,
-			ObjectID:      objectID,
-			ObjectName:    objectName,
-			Changes:       note.Changes,
-			CoalesceDraft: route.coalesceDraft,
+			Action:         action,
+			ObjectKind:     route.kind,
+			ObjectID:       objectID,
+			ObjectName:     objectName,
+			Changes:        note.Changes,
+			CoalesceDraft:  route.coalesceDraft,
+			DraftStartedAt: note.DraftStartedAt,
 		})
 		return nil
 	}
@@ -237,7 +242,7 @@ func auditFilter(c fiber.Ctx) (audit.Filter, error) {
 func auditCSV(rows []audit.Row) ([]byte, error) {
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
-	out := [][]string{{"time", "actor", "impersonator", "via", "token_id", "token_name", "action", "object_kind", "object_id", "object_name", "changes"}}
+	out := [][]string{{"time", "actor", "impersonator", "impersonated", "via", "token_id", "token_name", "action", "object_kind", "object_id", "object_name", "changes"}}
 	for _, row := range rows {
 		actor, impersonator := "", ""
 		if row.Actor != nil {
@@ -250,7 +255,7 @@ func auditCSV(rows []audit.Row) ([]byte, error) {
 		if row.TokenID != nil {
 			tokenID = row.TokenID.String()
 		}
-		cells := []string{row.CreatedAt.UTC().Format(time.RFC3339), actor, impersonator, row.Via, tokenID, row.TokenName,
+		cells := []string{row.CreatedAt.UTC().Format(time.RFC3339), actor, impersonator, strconv.FormatBool(row.Impersonated), row.Via, tokenID, row.TokenName,
 			row.Action, row.ObjectKind, row.ObjectID, row.ObjectName, jsonNumber(row.Changes)}
 		for i := range cells {
 			cells[i] = csvText(cells[i])

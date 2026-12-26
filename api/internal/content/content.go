@@ -107,6 +107,9 @@ type Entry struct {
 	// WasHomepage is set only on the entry Delete removed: the settings chose
 	// it as homepage, which the delete itself clears there.
 	WasHomepage bool `json:"-"`
+	// DraftStartedAt is set only on what a save of a published entry returns:
+	// when its working draft began.
+	DraftStartedAt *time.Time `json:"-"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
 	// edits waiting in its working draft. Live holds the published fields the
 	// draft replaces. DraftPublishAt, DraftNeedsReview and
@@ -1067,8 +1070,8 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 // Delete removes an entry. One that is due to go live, by itself or in a
 // release, needs the right to publish it. A nil user is an internal caller and
 // skips the permission check.
-func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
-	_, err := s.write(ctx, id, u, true, nil, false, func(tx pgx.Tx) (Entry, error) {
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, error) {
+	return s.write(ctx, id, u, true, nil, false, func(tx pgx.Tx) (Entry, error) {
 		if err := checkDeleteTx(ctx, tx, id, u); err != nil {
 			return Entry{}, err
 		}
@@ -1077,7 +1080,6 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 		e.WasHomepage = home
 		return e, err
 	})
-	return err
 }
 
 // mayPublish is the check write makes for a change that puts an entry on the

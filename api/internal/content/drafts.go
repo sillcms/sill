@@ -27,6 +27,7 @@ var errNotLive = errors.New("entry is not published")
 type draft struct {
 	in                Input
 	updatedAt         time.Time
+	startedAt         time.Time
 	publishAt         *time.Time
 	scheduledVersion  *int
 	scheduledBy       *uuid.UUID
@@ -228,10 +229,10 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 				needs_review_reason = CASE WHEN entry_drafts.publish_at IS NULL THEN NULL
 					WHEN coalesce((SELECT require_approval FROM site_settings), false) THEN $11
 					ELSE 'the draft changed after it was scheduled' END
-			RETURNING updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`,
+			RETURNING updated_at, started_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`,
 			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, editorID, in.CoverMediaID.ID, *in.Excerpt,
 			ErrApprovalRequired.Error(), in.fields).Scan(
-			&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason); err != nil {
+			&d.updatedAt, &d.startedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason); err != nil {
 			return Entry{}, mapErr(err)
 		}
 		// Terms are per language: a draft that changes language drops the
@@ -260,7 +261,9 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		if err := publishEntryChangedTx(ctx, tx, e, editor); err != nil {
 			return Entry{}, err
 		}
-		return overlay(e, d), nil
+		e = overlay(e, d)
+		e.DraftStartedAt = &d.startedAt
+		return e, nil
 	})
 }
 

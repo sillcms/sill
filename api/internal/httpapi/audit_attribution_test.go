@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -242,5 +244,104 @@ func TestAuditLogStoresAnIDInItsNormalForm(t *testing.T) {
 	rows := auditRows(t, pool)
 	if len(rows) != 1 || rows[0].ObjectID != id {
 		t.Fatalf("rows = %+v, want one about %s", rows, id)
+	}
+}
+
+func createEntry(t *testing.T, app *fiber.App, slug string) string {
+	t.Helper()
+	status, raw := request(t, app, http.MethodPost, "/api/v1/admin/entries", adminToken, `{"type":"post","slug":"`+slug+`","lang":"en","title":"First"}`)
+	var created struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil || status != http.StatusCreated {
+		t.Fatalf("create = %d %s: %v", status, raw, err)
+	}
+	return created.Data.ID
+}
+
+func TestSavesBeforeAndAfterAPublicationAreTwoRows(t *testing.T) {
+	app, pool := newApp(t)
+	id := createEntry(t, app, "saved-twice")
+	must := func(method, path, body string) {
+		t.Helper()
+		var version int
+		if err := pool.QueryRow(t.Context(), `SELECT version FROM entries WHERE id = $1`, id).Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(method, "/api/v1/admin/entries"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("If-Match", fmt.Sprintf(`"%d"`, version))
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s = %d", method, path, resp.StatusCode)
+		}
+	}
+	save := func(title string) {
+		t.Helper()
+		must(http.MethodPut, "/"+id, `{"type":"post","slug":"saved-twice","lang":"en","title":"`+title+`"}`)
+	}
+	save("Unpublished")
+	save("Unpublished 2")
+	must(http.MethodPost, "/"+id+"/status", `{"status":"published"}`)
+	save("Change 1")
+	save("Change 1 again")
+	must(http.MethodPost, "/"+id+"/draft/publish", `{}`)
+	save("Change 2")
+	// One bulk row names no entry.
+	must(http.MethodPost, "/bulk", `{"action":"status","status":"draft","ids":["`+id+`"]}`)
+	save("Taken off")
+	var got []string
+	for _, row := range auditRows(t, pool) {
+		if row.Action == "entries.save" {
+			got = append(got, fmt.Sprintf("%s x%d", row.ObjectName, row.Changes))
+		}
+	}
+	if want := []string{"Taken off x1", "Change 2 x1", "Change 1 again x2", "Unpublished 2 x2"}; !slices.Equal(got, want) {
+		t.Fatalf("saves = %q, want %q", got, want)
+	}
+}
+
+func TestAuditLogNamesTheEntryThatWasDeleted(t *testing.T) {
+	app, pool := newApp(t)
+	id := createEntry(t, app, "renamed")
+	err := testdb.ChangeDuring(t, pool, func() error {
+		if status, raw := request(t, app, http.MethodDelete, "/api/v1/admin/entries/"+id, adminToken, ""); status != http.StatusNoContent {
+			return fmt.Errorf("delete = %d %s", status, raw)
+		}
+		return nil
+	}, `UPDATE entries SET title = 'Renamed meanwhile' WHERE id = $1`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := auditRows(t, pool); rows[0].Action != "entries.delete" || rows[0].ObjectName != "Renamed meanwhile" {
+		t.Fatalf("row = %+v, want the name of the entry that was deleted", rows[0])
+	}
+}
+
+func TestRevokingAnAppKeepsItsID(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "oauth-hex@example.test")
+	cookie := sessionCookie(t, login(t, app, "oauth-hex@example.test", sessionPassword))
+	clientID := strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_clients (client_id, name, redirect_uris) VALUES ($1, 'Hex', '{https://agent.example/callback}')`, clientID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_refresh_tokens (token_hash, client_id, user_id, scopes, family_id, expires_at)
+		SELECT '\x00', $1, id, '{entries:read}', gen_random_uuid(), now() + interval '1 day' FROM users WHERE email = 'oauth-hex@example.test'`, clientID); err != nil {
+		t.Fatal(err)
+	}
+	resp, body := browserRequest(t, app, http.MethodDelete, "/api/v1/admin/oauth/grants/"+clientID, "", cookie)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("revoke = %d %s", resp.StatusCode, body)
+	}
+	if rows := auditRows(t, pool); len(rows) != 1 || rows[0].ObjectID != clientID {
+		t.Fatalf("rows = %+v, want one about %s", rows, clientID)
 	}
 }

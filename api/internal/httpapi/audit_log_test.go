@@ -250,7 +250,7 @@ func TestAuditLogFiltersCursorCSVAndScopedToken(t *testing.T) {
 		t.Fatalf("csv = %d %s", status, raw)
 	}
 	text := string(raw)
-	if !strings.Contains(text, "time,actor,impersonator,via,token_id,token_name,action,object_kind,object_id,object_name,changes") {
+	if !strings.Contains(text, "time,actor,impersonator,impersonated,via,token_id,token_name,action,object_kind,object_id,object_name,changes") {
 		t.Fatalf("csv header missing: %q", text)
 	}
 	if !strings.Contains(text, ",'=HYPERLINK(1),") {

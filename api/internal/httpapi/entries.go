@@ -422,7 +422,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title})
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title, DraftStartedAt: e.DraftStartedAt})
 		return entryWithETag(c, e)
 	})
 	adm.Post("/entries/:id/status", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny), func(c fiber.Ctx) error {
@@ -508,10 +508,11 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if !auth.CanDeleteEntry(u, current.AuthorID, current.Status) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		noteAudit(c, auditNote{ObjectID: current.ID.String(), ObjectName: current.Title})
-		if err := d.Store.Delete(c.Context(), id, u); err != nil {
+		deleted, err := d.Store.Delete(c.Context(), id, u)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: id.String(), ObjectName: deleted.Title})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 }
