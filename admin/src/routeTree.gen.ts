@@ -43,6 +43,7 @@ import { Route as AppReleasesIndexRouteImport } from './routes/_app/releases/ind
 import { Route as AppReleasesIdRouteImport } from './routes/_app/releases/$id'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsAgentsRouteImport } from './routes/_app/settings/agents'
+import { Route as AppSettingsAuditLogRouteImport } from './routes/_app/settings/audit-log'
 import { Route as AppSettingsCacheRouteImport } from './routes/_app/settings/cache'
 import { Route as AppSettingsEditorialRouteImport } from './routes/_app/settings/editorial'
 import { Route as AppSettingsGlobalsRouteImport } from './routes/_app/settings/globals'
@@ -224,6 +225,11 @@ const AppSettingsAgentsRoute = AppSettingsAgentsRouteImport.update({
   path: '/settings/agents',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsAuditLogRoute = AppSettingsAuditLogRouteImport.update({
+  id: '/settings/audit-log',
+  path: '/settings/audit-log',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsCacheRoute = AppSettingsCacheRouteImport.update({
   id: '/settings/cache',
   path: '/settings/cache',
@@ -309,6 +315,7 @@ export interface FileRoutesByFullPath {
   '/menus/$id': typeof AppMenusIdRoute
   '/releases/$id': typeof AppReleasesIdRoute
   '/settings/agents': typeof AppSettingsAgentsRoute
+  '/settings/audit-log': typeof AppSettingsAuditLogRoute
   '/settings/cache': typeof AppSettingsCacheRoute
   '/settings/editorial': typeof AppSettingsEditorialRoute
   '/settings/globals': typeof AppSettingsGlobalsRoute
@@ -355,6 +362,7 @@ export interface FileRoutesByTo {
   '/menus/$id': typeof AppMenusIdRoute
   '/releases/$id': typeof AppReleasesIdRoute
   '/settings/agents': typeof AppSettingsAgentsRoute
+  '/settings/audit-log': typeof AppSettingsAuditLogRoute
   '/settings/cache': typeof AppSettingsCacheRoute
   '/settings/editorial': typeof AppSettingsEditorialRoute
   '/settings/globals': typeof AppSettingsGlobalsRoute
@@ -403,6 +411,7 @@ export interface FileRoutesById {
   '/_app/menus/$id': typeof AppMenusIdRoute
   '/_app/releases/$id': typeof AppReleasesIdRoute
   '/_app/settings/agents': typeof AppSettingsAgentsRoute
+  '/_app/settings/audit-log': typeof AppSettingsAuditLogRoute
   '/_app/settings/cache': typeof AppSettingsCacheRoute
   '/_app/settings/editorial': typeof AppSettingsEditorialRoute
   '/_app/settings/globals': typeof AppSettingsGlobalsRoute
@@ -451,6 +460,7 @@ export interface FileRouteTypes {
     | '/menus/$id'
     | '/releases/$id'
     | '/settings/agents'
+    | '/settings/audit-log'
     | '/settings/cache'
     | '/settings/editorial'
     | '/settings/globals'
@@ -497,6 +507,7 @@ export interface FileRouteTypes {
     | '/menus/$id'
     | '/releases/$id'
     | '/settings/agents'
+    | '/settings/audit-log'
     | '/settings/cache'
     | '/settings/editorial'
     | '/settings/globals'
@@ -544,6 +555,7 @@ export interface FileRouteTypes {
     | '/_app/menus/$id'
     | '/_app/releases/$id'
     | '/_app/settings/agents'
+    | '/_app/settings/audit-log'
     | '/_app/settings/cache'
     | '/_app/settings/editorial'
     | '/_app/settings/globals'
@@ -810,6 +822,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsAgentsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings/audit-log': {
+      id: '/_app/settings/audit-log'
+      path: '/settings/audit-log'
+      fullPath: '/settings/audit-log'
+      preLoaderRoute: typeof AppSettingsAuditLogRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/settings/cache': {
       id: '/_app/settings/cache'
       path: '/settings/cache'
@@ -915,6 +934,7 @@ interface AppRouteChildren {
   AppMenusIdRoute: typeof AppMenusIdRoute
   AppReleasesIdRoute: typeof AppReleasesIdRoute
   AppSettingsAgentsRoute: typeof AppSettingsAgentsRoute
+  AppSettingsAuditLogRoute: typeof AppSettingsAuditLogRoute
   AppSettingsCacheRoute: typeof AppSettingsCacheRoute
   AppSettingsEditorialRoute: typeof AppSettingsEditorialRoute
   AppSettingsGlobalsRoute: typeof AppSettingsGlobalsRoute
@@ -958,6 +978,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppMenusIdRoute: AppMenusIdRoute,
   AppReleasesIdRoute: AppReleasesIdRoute,
   AppSettingsAgentsRoute: AppSettingsAgentsRoute,
+  AppSettingsAuditLogRoute: AppSettingsAuditLogRoute,
   AppSettingsCacheRoute: AppSettingsCacheRoute,
   AppSettingsEditorialRoute: AppSettingsEditorialRoute,
   AppSettingsGlobalsRoute: AppSettingsGlobalsRoute,

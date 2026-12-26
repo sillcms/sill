@@ -68,3 +68,10 @@ test('the note goes once the rules let someone in, or while no provider is set',
   expect(await renderPage({ link_verified_email: true })).not.toContain(NOTE);
   expect(await renderPage({ provider: '' })).not.toContain('These rules let nobody');
 });
+
+
+test('the security page links to the audit log', async () => {
+  const html = await renderPage({});
+  expect(html).toContain('Open audit log');
+  expect(html).toContain('href="/settings/audit-log"');
+});

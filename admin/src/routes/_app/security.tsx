@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
-import { createFileRoute, useBlocker } from '@tanstack/react-router';
+import { createFileRoute, Link, useBlocker } from '@tanstack/react-router';
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -120,6 +120,9 @@ function SecurityPage() {
       ) : sessionPolicy.data ? (
         <SessionPolicyCard policy={sessionPolicy.data} />
       ) : null}
+      <Card title="Audit log" description="Every successful write in the admin: who made it, what changed and how.">
+        <Link to="/settings/audit-log" className="ui-btn ui-btn-sm">Open audit log</Link>
+      </Card>
     </AccountSecurityPage>
   );
 }
