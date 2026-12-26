@@ -11,6 +11,15 @@ import (
 	"time"
 )
 
+func checkPrivateDirsFromEnv(t *testing.T) error {
+	t.Helper()
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return cfg.CheckPrivateDirs()
+}
+
 func TestConfigNeverMarshalsSecrets(t *testing.T) {
 	secrets := map[string]string{
 		"DATABASE_URL":               "postgres://user:db-pass-value@host/db",
@@ -205,21 +214,21 @@ func TestLoadReadsLogArchiveSettings(t *testing.T) {
 	}
 }
 
-func TestLoadRefusesLogArchiveDirInsideAServedDirectory(t *testing.T) {
+func TestCheckPrivateDirsRefusesLogArchiveDirInsideAServedDirectory(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	for _, dir := range []string{"./data/media", "./data/media/logs", "./data/MEDIA/logs", "./data/site/logs", "../web/logs", "./data"} {
 		t.Setenv("LOG_ARCHIVE_DIR", dir)
-		if _, err := Load(); err == nil {
-			t.Fatalf("Load accepted LOG_ARCHIVE_DIR=%s", dir)
+		if err := checkPrivateDirsFromEnv(t); err == nil {
+			t.Fatalf("CheckPrivateDirs accepted LOG_ARCHIVE_DIR=%s", dir)
 		}
 	}
 	t.Setenv("LOG_ARCHIVE_DIR", "./data/media-log-archives")
-	if _, err := Load(); err != nil {
-		t.Fatalf("Load refused a sibling of MEDIA_DIR: %v", err)
+	if err := checkPrivateDirsFromEnv(t); err != nil {
+		t.Fatalf("CheckPrivateDirs refused a sibling of MEDIA_DIR: %v", err)
 	}
 }
 
-func TestLoadResolvesSymlinksOfTheLogArchiveDir(t *testing.T) {
+func TestCheckPrivateDirsResolvesSymlinksOfTheLogArchiveDir(t *testing.T) {
 	root := t.TempDir()
 	at := func(p string) string { return filepath.Join(root, p) }
 	if err := os.MkdirAll(at("media"), 0o755); err != nil {
@@ -250,28 +259,46 @@ func TestLoadResolvesSymlinksOfTheLogArchiveDir(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("MEDIA_DIR", at(tc.media))
 			t.Setenv("LOG_ARCHIVE_DIR", at(tc.archive))
-			if _, err := Load(); (err != nil) != tc.refused {
-				t.Fatalf("Load err = %v, want refused %v", err, tc.refused)
+			if err := checkPrivateDirsFromEnv(t); (err != nil) != tc.refused {
+				t.Fatalf("CheckPrivateDirs err = %v, want refused %v", err, tc.refused)
 			}
 		})
 	}
 }
 
-func TestLoadRefusesBackupDirInsideAServedDirectory(t *testing.T) {
+func TestLoadAcceptsABackupDirTheStartupCheckRefuses(t *testing.T) {
+	root := t.TempDir()
+	at := func(p string) string { return filepath.Join(root, p) }
 	t.Setenv("DATABASE_URL", "postgres://example")
-	for _, dir := range []string{"./data/media", "./data/media/backups", "./data/MEDIA/backups", "./data/site/x"} {
-		t.Setenv("BACKUP_DIR", dir)
-		if _, err := Load(); err == nil {
-			t.Fatalf("Load accepted BACKUP_DIR=%s", dir)
-		}
+	t.Setenv("MEDIA_DRIVER", "local")
+	t.Setenv("MEDIA_DIR", at("media"))
+	t.Setenv("STATIC_OUTPUT_DIR", at("site"))
+	t.Setenv("WEB_DIR", at("web"))
+	t.Setenv("BACKUP_DIR", at("media/backups"))
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
 	}
-	t.Setenv("BACKUP_DIR", "./data/media-backups")
-	if _, err := Load(); err != nil {
-		t.Fatalf("Load refused a sibling of MEDIA_DIR: %v", err)
+	if err := cfg.CheckPrivateDirs(); err == nil || err.Error() != "BACKUP_DIR and its backups directory must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly" {
+		t.Fatalf("CheckPrivateDirs err = %v, want the public-directory refusal", err)
 	}
 }
 
-func TestLoadResolvesSymlinksOfTheBackupDir(t *testing.T) {
+func TestCheckPrivateDirsRefusesBackupDirInsideAServedDirectory(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, dir := range []string{"./data/media", "./data/media/backups", "./data/MEDIA/backups", "./data/site/x"} {
+		t.Setenv("BACKUP_DIR", dir)
+		if err := checkPrivateDirsFromEnv(t); err == nil {
+			t.Fatalf("CheckPrivateDirs accepted BACKUP_DIR=%s", dir)
+		}
+	}
+	t.Setenv("BACKUP_DIR", "./data/media-backups")
+	if err := checkPrivateDirsFromEnv(t); err != nil {
+		t.Fatalf("CheckPrivateDirs refused a sibling of MEDIA_DIR: %v", err)
+	}
+}
+
+func TestCheckPrivateDirsResolvesSymlinksOfTheBackupDir(t *testing.T) {
 	root := t.TempDir()
 	at := func(p string) string { return filepath.Join(root, p) }
 	if err := os.MkdirAll(at("media"), 0o755); err != nil {
@@ -314,15 +341,15 @@ func TestLoadResolvesSymlinksOfTheBackupDir(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("MEDIA_DIR", at(tc.media))
 			t.Setenv("BACKUP_DIR", at(tc.backups))
-			if _, err := Load(); (err != nil) != tc.refused {
-				t.Fatalf("Load err = %v, want refused %v", err, tc.refused)
+			if err := checkPrivateDirsFromEnv(t); (err != nil) != tc.refused {
+				t.Fatalf("CheckPrivateDirs err = %v, want refused %v", err, tc.refused)
 			}
 		})
 	}
 }
 
 // The defaults apply when nobody set the variable, so the error has to name it.
-func TestLoadNamesThePublicDirectoryItCannotResolve(t *testing.T) {
+func TestCheckPrivateDirsNamesThePublicDirectoryItCannotResolve(t *testing.T) {
 	dangling := filepath.Join(t.TempDir(), "dangling")
 	if err := os.Symlink(dangling+"-target", dangling); err != nil {
 		t.Fatal(err)
@@ -331,8 +358,8 @@ func TestLoadNamesThePublicDirectoryItCannotResolve(t *testing.T) {
 	for _, name := range []string{"MEDIA_DIR", "STATIC_OUTPUT_DIR", "WEB_DIR", "BACKUP_DIR"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, dangling)
-			if _, err := Load(); err == nil || !strings.HasPrefix(err.Error(), name+": ") {
-				t.Fatalf("Load err = %v, want it to start with %s", err, name)
+			if err := checkPrivateDirsFromEnv(t); err == nil || !strings.HasPrefix(err.Error(), name+": ") {
+				t.Fatalf("CheckPrivateDirs err = %v, want it to start with %s", err, name)
 			}
 		})
 	}

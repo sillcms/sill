@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"gocms/api/internal/email"
 	"gocms/api/internal/logging"
+	"io/fs"
 	"net"
 	"net/mail"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -660,34 +662,41 @@ func Load() (Config, error) {
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")
 	}
+	return c, nil
+}
+
+// CheckPrivateDirs compares the backup and log archive directories with the
+// directories served to anyone. Symlinks are resolved for the comparison, and
+// the error names the setting whose path cannot be resolved.
+func (c Config) CheckPrivateDirs() error {
 	served, err := c.servedDirs()
 	if err != nil {
-		return c, err
+		return err
 	}
 	// The files are written to this directory below BACKUP_DIR (see backups.backupKey).
 	backups, err := locate("BACKUP_DIR", filepath.Join(c.BackupDir, "backups"))
 	if err != nil {
-		return c, err
+		return err
 	}
 	for _, public := range served {
 		if backups.within(public) {
-			return c, errors.New("BACKUP_DIR and its backups directory must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
+			return errors.New("BACKUP_DIR and its backups directory must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
 		}
 	}
 	if c.LogArchiveDir != "" {
 		archive, err := locate("LOG_ARCHIVE_DIR", c.LogArchiveDir)
 		if err != nil {
-			return c, err
+			return err
 		}
 		for _, public := range served {
 			// A parent is refused too: the archive directory becomes private, which
 			// would close the served directory to a separate web server.
 			if archive.within(public) || public.within(archive) {
-				return c, errors.New("LOG_ARCHIVE_DIR must not overlap MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
+				return errors.New("LOG_ARCHIVE_DIR must not overlap MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
 			}
 		}
 	}
-	return c, nil
+	return nil
 }
 
 var deployHookName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -753,14 +762,17 @@ func getenv(k, def string) string {
 // resolved for the comparison, so creating the directories first is what
 // makes a link to a missing target resolvable or an error. Without the static
 // publisher nothing is written to or served from the static output directory,
-// so it is checked only when it already exists.
+// so it is skipped when it does not exist. Any other error, such as a parent
+// that can't be entered, is returned.
 func (c Config) CheckExportDir(objectPrefix string) error {
 	objects, err := createdDir("EXPORT_DIR", filepath.Join(c.ExportDir, objectPrefix))
 	if err != nil {
 		return err
 	}
 	var public []struct{ name, dir string }
-	if _, err := os.Stat(c.StaticOutputDir); err == nil || slices.Contains(c.Publishers, "static") {
+	_, err = os.Stat(c.StaticOutputDir)
+	missing := errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+	if !missing || slices.Contains(c.Publishers, "static") {
 		public = append(public, struct{ name, dir string }{"STATIC_OUTPUT_DIR", c.StaticOutputDir})
 	}
 	if c.MediaDriver == "local" {
