@@ -1137,12 +1137,13 @@ func TestCutShortFileCleanupLogsOneWarning(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for i := range 40 {
+	// Cleanup may use half a second of the run, and the files need a second.
+	for i := range 100 {
 		writeFileAt(t, filepath.Join(dir, "part-"+strconv.Itoa(i)+".parquet"), now.AddDate(-1, 0, 0))
 	}
 	store.beforeFile = func() { time.Sleep(10 * time.Millisecond) }
 	lines := archiveLogs(t)
-	runCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	runCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	if err := store.Run(runCtx); err != nil {
 		t.Fatalf("archive run: %v", err)
@@ -1155,19 +1156,20 @@ func TestCutShortFileCleanupLogsOneWarning(t *testing.T) {
 	if line["msg"] != "log archive file cleanup stopped early" {
 		t.Errorf("warning message = %q", line["msg"])
 	}
-	allowed := map[string]bool{
-		"time": true, "level": true, "msg": true, "event": true,
-		"directories": true, "files": true, "removed": true,
+	if line["level"] != "WARN" {
+		t.Errorf("warning level = %v", line["level"])
 	}
-	for key, value := range line {
-		if !allowed[key] {
-			t.Errorf("warning has non-count attribute %s", key)
+	for _, key := range []string{"directories", "files", "removed"} {
+		if n, ok := line[key].(float64); !ok || n < 1 {
+			t.Errorf("warning attribute %s = %v, want a count", key, line[key])
 		}
-		if key == "directories" || key == "files" || key == "removed" {
-			if _, ok := value.(float64); !ok {
-				t.Errorf("warning attribute %s = %T, want a count", key, value)
-			}
-		}
+		delete(line, key)
+	}
+	for _, key := range []string{"time", "level", "msg", "event"} {
+		delete(line, key)
+	}
+	if len(line) != 0 {
+		t.Errorf("warning has more than counts: %v", line)
 	}
 }
 
@@ -1233,6 +1235,34 @@ func TestRootReplacedBeforeExpiryKeepsTheReplacementFiles(t *testing.T) {
 	}
 	if _, statErr := os.Stat(replaced); statErr != nil {
 		t.Fatalf("replacement archive file: %v, want it kept", statErr)
+	}
+}
+
+// The directory is replaced after the check, while expired files are deleted.
+func TestRootReplacedDuringExpiryKeepsTheReplacementFiles(t *testing.T) {
+	store, _, now := testStore(t, 30)
+	dayDir := filepath.Join(store.dir, "audit_log", "date=2025-01-01")
+	if err := os.MkdirAll(dayDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	part := filepath.Join(dayDir, "part-0.parquet")
+	writeFileAt(t, part, now.AddDate(-1, 0, 0))
+	store.beforeFile = func() {
+		if err := os.Rename(store.dir, store.dir+"-old"); err != nil {
+			t.Errorf("replace the archive directory: %v", err)
+			return
+		}
+		if err := os.MkdirAll(dayDir, 0o700); err != nil {
+			t.Errorf("create the replacement directory: %v", err)
+			return
+		}
+		writeFileAt(t, part, now.AddDate(-1, 0, 0))
+	}
+	if _, err := store.deleteExpiredFiles(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(part); err != nil {
+		t.Fatalf("replacement archive file: %v, want it kept", err)
 	}
 }
 

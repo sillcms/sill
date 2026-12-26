@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -128,14 +129,28 @@ func subDir(path string) error {
 // with. After an unmount, files would land on the disk below and rows would
 // leave PostgreSQL for an archive that the next mount hides.
 func (s *Store) checkRoot() error {
-	info, err := os.Stat(s.dir)
+	root, err := s.openRoot()
 	if err != nil {
-		return fmt.Errorf("log archive directory: %w", err)
+		return err
 	}
-	if !os.SameFile(info, s.root) {
-		return errors.New("log archive directory was replaced since the server started; restart the server to use the new one")
+	return root.Close()
+}
+
+// openRoot opens the archive directory and checks it as checkRoot describes.
+// Work through the result stays in that directory when the path is replaced.
+func (s *Store) openRoot() (*os.Root, error) {
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return nil, fmt.Errorf("log archive directory: %w", err)
 	}
-	return nil
+	info, err := root.Stat(".")
+	if err == nil && !os.SameFile(info, s.root) {
+		err = errors.New("replaced since the server started; restart the server to use the new one")
+	}
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("log archive directory: %w", err), root.Close())
+	}
+	return root, nil
 }
 
 func syncDirectory(path string) (err error) {
@@ -190,14 +205,10 @@ func (s *Store) Run(ctx context.Context) (err error) {
 		errs = append(errs, fmt.Errorf("remove interrupted log archive files: %w", err))
 	}
 	now := s.now().UTC()
-	if err := s.checkRoot(); err != nil {
+	expiredCleanup, err := s.deleteExpiredFiles(ctx, now)
+	cleanup.add(expiredCleanup)
+	if err != nil {
 		errs = append(errs, err)
-	} else {
-		expiredCleanup, err := s.deleteExpiredFiles(ctx, now)
-		cleanup.add(expiredCleanup)
-		if err != nil {
-			errs = append(errs, err)
-		}
 	}
 	cleanup.warn(ctx)
 	if err := s.archiveExpired(ctx, conn, now); err != nil {
@@ -668,15 +679,14 @@ func filesEqual(aPath, bPath string) (bool, error) {
 	return true, nil
 }
 
-// dayDirs lists the directories this store writes files in.
-func (s *Store) dayDirs(ctx context.Context) (dirs []string, err error) {
+// dayDirs lists the directories this store writes files in, relative to root.
+func (s *Store) dayDirs(ctx context.Context, root *os.Root) (dirs []string, err error) {
 	var errs []error
 	for _, table := range s.tables() {
 		if ctx.Err() != nil {
 			break
 		}
-		root := filepath.Join(s.dir, table.name)
-		info, err := os.Lstat(root)
+		info, err := root.Lstat(table.name)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -687,7 +697,7 @@ func (s *Store) dayDirs(ctx context.Context) (dirs []string, err error) {
 			errs = append(errs, fmt.Errorf("read %s archives: %w", table.name, err))
 			continue
 		}
-		entries, err := os.ReadDir(root)
+		entries, err := fs.ReadDir(root.FS(), table.name)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("read %s archives: %w", table.name, err))
 			continue
@@ -700,7 +710,7 @@ func (s *Store) dayDirs(ctx context.Context) (dirs []string, err error) {
 			if _, err := time.Parse("2006-01-02", dateText); err != nil {
 				continue
 			}
-			dirs = append(dirs, filepath.Join(root, entry.Name()))
+			dirs = append(dirs, path.Join(table.name, entry.Name()))
 		}
 	}
 	return dirs, errors.Join(errs...)
@@ -740,7 +750,12 @@ func (s *Store) removeFiles(ctx context.Context, name *regexp.Regexp, expired fu
 		ctx, cancel = context.WithTimeout(ctx, time.Until(deadline)/8)
 		defer cancel()
 	}
-	dirs, err := s.dayDirs(ctx)
+	root, err := s.openRoot()
+	if err != nil {
+		return cleanup, err
+	}
+	defer func() { _ = root.Close() }()
+	dirs, err := s.dayDirs(ctx, root)
 	cleanup.directories = len(dirs)
 	cleanup.cutShort = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	errs := []error{err}
@@ -750,7 +765,7 @@ func (s *Store) removeFiles(ctx context.Context, name *regexp.Regexp, expired fu
 			cleanup.cutShort = errors.Is(ctx.Err(), context.DeadlineExceeded)
 			break
 		}
-		files, err := os.ReadDir(dir)
+		files, err := fs.ReadDir(root.FS(), dir)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -769,7 +784,7 @@ func (s *Store) removeFiles(ctx context.Context, name *regexp.Regexp, expired fu
 			cleanup.files++
 			info, err := file.Info()
 			if err == nil && expired(info) {
-				err = os.Remove(filepath.Join(dir, file.Name()))
+				err = root.Remove(path.Join(dir, file.Name()))
 				if err == nil {
 					cleanup.removed++
 				}
