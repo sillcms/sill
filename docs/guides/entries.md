@@ -74,7 +74,7 @@ The link leaves the list when its address works. If the link is in a collapsed s
 
 The editor takes some links out when the entry opens, such as one with a backslash or one that starts with `javascript:`. The list names those too, until you correct them or leave the entry.
 
-A link address can have at most 2,048 characters. This covers links in text, buttons and page sections, and URL custom fields. When an entry already holds a longer address, you can save the entry while that address stays unchanged; a new or replacement address over the limit is refused. Imports keep longer addresses as they are.
+A link address can have at most 2,048 characters. This covers links in text, buttons and page sections, and URL custom fields. When an entry already holds a longer address, you can save the entry while that address stays unchanged; a new or replacement address over the limit is refused. `sill entries import` keeps longer addresses as they are. Import Markdown, duplicating an entry, creating a translation and restoring a revision follow the limit.
 
 ## See what links to an entry
 

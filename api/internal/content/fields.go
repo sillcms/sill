@@ -335,14 +335,15 @@ func (s *Store) resolveFieldsTx(ctx context.Context, tx pgx.Tx, in *Input, base 
 		merged = t.WithShared(merged, source)
 	}
 	if base.imported == nil {
-		versions := []version{{typ: base.typ, fields: base.stored}, {typ: base.liveType, fields: base.live}}
-		for _, m := range group.members {
-			versions = append(versions, m.version)
-			if m.draft != nil {
-				versions = append(versions, *m.draft)
-			}
+		own := []version{{typ: base.typ, fields: base.stored}, {typ: base.liveType, fields: base.live}}
+		var translations []version
+		if leader != nil && leader.id != base.id {
+			translations = append(translations, leader.version)
 		}
-		if err := checkFieldLinkLengths(t, merged, s.longStoredURLs(t, versions...)); err != nil {
+		// Without entries:read an unchanged admin-only value cannot decide the
+		// outcome; a restored one is refused without naming its field.
+		checkAdminOnly := base.editor == nil || base.editor.Has(auth.CapEntriesRead)
+		if err := checkFieldLinkLengths(t, merged, changes, s.longStoredURLs(t, own, translations...), checkAdminOnly); err != nil {
 			return err
 		}
 	}
