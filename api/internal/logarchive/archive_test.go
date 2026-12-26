@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -749,14 +750,38 @@ func TestCreateRootSyncsEveryParentItAddedTo(t *testing.T) {
 			}
 		}
 	}
-	_, err = createRoot(filepath.Join(base, "c"), func(path string) error {
-		if path == base {
-			return errors.New("disk error")
+}
+
+func TestCreateRootRefusesTheSameFailedSyncOnEveryStart(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	failBase := func(err error) func(string) error {
+		return func(path string) error {
+			if path == base {
+				return err
+			}
+			return nil
 		}
-		return nil
-	})
-	if err == nil {
-		t.Fatal("createRoot ignored a failed sync of the parent it added to")
+	}
+	for _, syncErr := range []error{syscall.EIO, syscall.EACCES} {
+		for start := 1; start <= 2; start++ {
+			if _, err := createRoot(filepath.Join(base, "new", "logs"), failBase(syncErr)); !errors.Is(err, syncErr) {
+				t.Fatalf("start %d: createRoot err = %v, want %v", start, err, syncErr)
+			}
+		}
+	}
+
+	existing := filepath.Join(base, "existing")
+	if err := os.Mkdir(existing, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := createRoot(existing, failBase(syscall.EIO)); !errors.Is(err, syscall.EIO) {
+		t.Fatalf("existing directory: createRoot err = %v, want the disk error", err)
+	}
+	if _, err := createRoot(existing, failBase(syscall.EACCES)); err != nil {
+		t.Fatalf("existing directory below an unreadable one: %v", err)
 	}
 }
 
@@ -929,8 +954,8 @@ func TestRenamedArchiveSyncsItsDirectoriesBeforeDelete(t *testing.T) {
 	store.afterRename = func() error {
 		checked = true
 		// Fails when the run has already deleted the row and holds its lock.
-		if _, err := pool.Exec(ctx, `SELECT 1 FROM audit_log FOR SHARE NOWAIT`); err != nil {
-			t.Errorf("rows were deleted before the directories were synced: %v", err)
+		if tag, err := pool.Exec(ctx, `SELECT 1 FROM audit_log FOR SHARE NOWAIT`); err != nil || tag.RowsAffected() != 1 {
+			t.Errorf("rows were deleted before the directories were synced: %d left, err %v", tag.RowsAffected(), err)
 		}
 		seenTable, seenDate := false, false
 		for _, path := range synced {

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -88,15 +89,25 @@ func createRoot(path string, syncDir func(string) error) (string, error) {
 	}
 	for p, level := root, 0; ; p, level = filepath.Dir(p), level+1 {
 		// Directories above those are synced for an earlier start that stopped
-		// before its sync. They can be unreadable to this user, so an error there
-		// does not stop the server.
-		if err := syncDir(p); err != nil && level <= created {
+		// before its sync. One that this user cannot open, or that cannot be synced
+		// at all, does not stop the server.
+		if err := syncDir(p); err != nil && (level <= created || !cannotSync(err)) {
+			// Without the directories the next start creates and syncs them again
+			// instead of trusting them.
+			for q, i := root, 0; i < created; q, i = filepath.Dir(q), i+1 {
+				_ = os.Remove(q)
+			}
 			return "", fmt.Errorf("sync log archive directory: %w", err)
 		}
 		if p == filepath.Dir(p) {
 			return root, nil
 		}
 	}
+}
+
+func cannotSync(err error) bool {
+	return errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) ||
+		errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP)
 }
 
 func privateDir(path string) error {
