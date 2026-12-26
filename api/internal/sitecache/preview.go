@@ -3,6 +3,7 @@ package sitecache
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -171,6 +172,11 @@ func hostPortForPreview(port, scheme string) string {
 	return port
 }
 
+// notPreviewed matches the site's files and the addresses that only the site itself
+// answers. A preview has pages only; keep this the same as previewedPath in
+// web/src/lib/theme-preview.ts.
+var notPreviewed = regexp.MustCompile(`^/(preview/[^/]|api/public/|_)|(?i:\.[a-z0-9]+/?$)`)
+
 func previewLocalLocation(c fiber.Ctx, u *url.URL, target string) string {
 	token, _, ok := splitPreviewSitePath(c.Path())
 	if !ok {
@@ -180,7 +186,7 @@ func previewLocalLocation(c fiber.Ctx, u *url.URL, target string) string {
 	if path == "" {
 		path = "/"
 	}
-	if !cleanPreviewTargetPath(path) {
+	if !cleanPreviewTargetPath(path) || notPreviewed.MatchString(path) {
 		return target
 	}
 	location := "/preview/" + token + "/site" + path

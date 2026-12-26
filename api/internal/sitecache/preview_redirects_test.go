@@ -219,16 +219,43 @@ func TestThemePreviewRedirectFollowsOneStepOfALoop(t *testing.T) {
 	}
 }
 
-func TestThemePreviewDoesNotRevealRedirectsForEndedPreview(t *testing.T) {
-	rule := previewRule("/old/", "/new/", http.StatusFound)
-	app, _, hits := newThemePreviewDoor(t, themePreviewOrigin("expired", http.StatusGone, nil), rule)
-
-	status, header, body := request(t, app, http.MethodGet, "/preview/lp_test/site/old/", nil)
-	if status != http.StatusGone || header.Get("Location") != "" || !strings.Contains(string(body), "preview 410") {
-		t.Fatalf("expired preview = %d location %q body %q, want the expired answer and no redirect", status, header.Get("Location"), body)
+// Links in a preview keep a file's own address too: the preview has pages only.
+func TestThemePreviewRedirectToAFileKeepsItsAddress(t *testing.T) {
+	for _, target := range []string{"/media/file.pdf", "https://example.com/media/File.PDF?v=2", "/_astro/site.css", "/api/public/entries"} {
+		t.Run(strings.ReplaceAll(target, "/", "_"), func(t *testing.T) {
+			rule := previewRule("/old/", target, http.StatusFound)
+			app, _, _ := newThemePreviewDoor(t, themePreviewOrigin("ok", http.StatusOK, nil), rule)
+			status, header, _ := request(t, app, http.MethodGet, "/preview/lp_test/site/old/", nil)
+			if status != http.StatusFound || header.Get("Location") != target {
+				t.Fatalf("preview redirect to a file = %d location %q, want 302 to %q", status, header.Get("Location"), target)
+			}
+		})
 	}
-	if len(hits.hits) != 0 {
-		t.Errorf("recorded redirect hits = %v, want none", hits.hits)
+}
+
+func TestThemePreviewDoesNotRevealRedirectsForEndedPreview(t *testing.T) {
+	for _, ended := range []struct {
+		state  string
+		status int
+	}{
+		{"expired", http.StatusGone},
+		{"signed-out", http.StatusUnauthorized},
+		{"forbidden", http.StatusForbidden},
+		{"not-found", http.StatusNotFound},
+		{"", http.StatusNotFound},
+	} {
+		t.Run("state "+ended.state, func(t *testing.T) {
+			rule := previewRule("/old/", "/new/", http.StatusFound)
+			app, _, hits := newThemePreviewDoor(t, themePreviewOrigin(ended.state, ended.status, nil), rule)
+
+			status, header, body := request(t, app, http.MethodGet, "/preview/lp_test/site/old/", nil)
+			if want := fmt.Sprintf("preview %d", ended.status); status != ended.status || header.Get("Location") != "" || !strings.Contains(string(body), want) {
+				t.Fatalf("ended preview = %d location %q body %q, want %q and no redirect", status, header.Get("Location"), body, want)
+			}
+			if len(hits.hits) != 0 {
+				t.Errorf("recorded redirect hits = %v, want none", hits.hits)
+			}
+		})
 	}
 }
 
