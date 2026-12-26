@@ -758,25 +758,23 @@ func (s *Store) readDirEntries(ctx context.Context, root *os.Root, dir string) (
 	var entries []fs.DirEntry
 	var errs []error
 	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		if ctx.Err() != nil {
+			return nil, errors.Join(errs...)
 		}
 		batch, readErr := handle.ReadDir(dirBatchSize)
 		if s.afterDirBatch != nil {
 			s.afterDirBatch()
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		entries = append(entries, batch...)
-		if errors.Is(readErr, io.EOF) {
-			break
-		}
-		if readErr != nil {
+		fatal := readErr != nil && !errors.Is(readErr, io.EOF) && !entryDetailsError(readErr)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			errs = append(errs, readErr)
-			if !entryDetailsError(readErr) {
-				break
-			}
+		}
+		if ctx.Err() != nil {
+			return nil, errors.Join(errs...)
+		}
+		if errors.Is(readErr, io.EOF) || fatal {
+			break
 		}
 	}
 	return entries, errors.Join(errs...)
@@ -814,12 +812,12 @@ func (s *Store) removeFiles(ctx context.Context, name *regexp.Regexp, expired fu
 		// has not reached on Linux and macOS.
 		// https://github.com/sillcms/sill/issues/1160
 		files, err := s.readDirEntries(ctx, root, dir)
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			cleanup.cutShort = errors.Is(err, context.DeadlineExceeded)
-			break
-		}
 		if err != nil {
 			errs = append(errs, err)
+		}
+		if ctx.Err() != nil {
+			cleanup.cutShort = errors.Is(ctx.Err(), context.DeadlineExceeded)
+			break
 		}
 		for _, file := range files {
 			if ctx.Err() != nil {
