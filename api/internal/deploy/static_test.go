@@ -115,6 +115,54 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 	currentStaticBuild(t, outputDir)
 }
 
+// A page that was unpublished while the site was live is still in the build
+// from before the switch.
+func TestStaticPublisherRetiresTheBuildInLiveMode(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
+`)
+	static := true
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	publisher.Active = func(context.Context) (bool, error) { return static, nil }
+	publish := func() {
+		t.Helper()
+		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	noCurrent := func(when string) {
+		t.Helper()
+		if _, err := os.Lstat(filepath.Join(outputDir, "current")); !os.IsNotExist(err) {
+			t.Fatalf("%s: a build is still served (current: %v)", when, err)
+		}
+	}
+
+	publish()
+	old := currentStaticBuild(t, outputDir)
+	static = false
+	publish()
+	noCurrent("after a publish in live mode")
+	publish()
+
+	static = true
+	publish()
+	if current := currentStaticBuild(t, outputDir); current == old {
+		t.Fatalf("current = %q, want a build made after the switch back", current)
+	}
+
+	// The site goes live while a build runs.
+	static = false
+	publish()
+	reads := 0
+	publisher.Active = func(context.Context) (bool, error) { reads++; return reads == 1, nil }
+	publish()
+	noCurrent("after a build that ended in live mode")
+}
+
 func TestStaticPublisherFailureKeepsCurrentAndRemovesPartialBuild(t *testing.T) {
 	pool := testdb.Open(t)
 	webDir := t.TempDir()
