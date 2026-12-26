@@ -2,6 +2,7 @@ package deploy_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
@@ -99,7 +101,7 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 `)
 	static := false
 	publisher := staticTestPublisher(pool, outputDir, webDir, script)
-	publisher.Active = func(context.Context) (bool, error) { return static, nil }
+	publisher.Active = func(context.Context, deploy.RowQuerier) (bool, error) { return static, nil }
 
 	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
 		t.Fatalf("Publish in live mode: %v", err)
@@ -127,7 +129,7 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 `)
 	static := true
 	publisher := staticTestPublisher(pool, outputDir, webDir, script)
-	publisher.Active = func(context.Context) (bool, error) { return static, nil }
+	publisher.Active = func(context.Context, deploy.RowQuerier) (bool, error) { return static, nil }
 	publish := func() {
 		t.Helper()
 		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
@@ -158,9 +160,78 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 	static = false
 	publish()
 	reads := 0
-	publisher.Active = func(context.Context) (bool, error) { reads++; return reads == 1, nil }
+	publisher.Active = func(context.Context, deploy.RowQuerier) (bool, error) { reads++; return reads == 1, nil }
 	publish()
 	noCurrent("after a build that ended in live mode")
+}
+
+// Another server builds for the switch back while a publish that read live mode
+// is still under way.
+func TestStaticPublisherKeepsABuildNewerThanTheModeItRead(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
+`)
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	before := currentStaticBuild(t, outputDir)
+
+	reads := 0
+	publisher.Active = func(context.Context, deploy.RowQuerier) (bool, error) { reads++; return reads > 1, nil }
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if after := currentStaticBuild(t, outputDir); after != before {
+		t.Errorf("current = %q, want %q", after, before)
+	}
+}
+
+// A build can put its result in service after a switch to live, when it read the
+// mode just before the switch.
+func TestStaticPublisherRetiresTheBuildThatWasFinishingDuringTheSwitchToLive(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	building, err := db.LockSession(t.Context(), pool, deploy.StaticBuildLockKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if building != nil {
+			db.CloseSession(building)
+		}
+	}()
+	publisher := staticTestPublisher(pool, outputDir, t.TempDir(), "")
+	publisher.Active = func(context.Context, deploy.RowQuerier) (bool, error) { return false, nil }
+	published := make(chan error, 1)
+	go func() { published <- publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}) }()
+	for waiting := false; !waiting; {
+		select {
+		case err := <-published:
+			t.Fatalf("the publish did not wait for the build: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := filepath.Join(outputDir, "current")
+	if err := os.Symlink(t.TempDir(), current); err != nil {
+		t.Fatal(err)
+	}
+	db.CloseSession(building)
+	building = nil
+	if err := <-published; err != nil {
+		t.Fatal(err)
+	}
+	if target, err := os.Readlink(current); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("current = %q, %v, want none", target, err)
+	}
 }
 
 func TestStaticPublisherFailureKeepsCurrentAndRemovesPartialBuild(t *testing.T) {

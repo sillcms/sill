@@ -129,8 +129,8 @@ func main() {
 	// The hook store needs the River client so each delivery job and its deploy
 	// row commit together; the deploy worker is registered after both exist.
 	var settingsStore *sitesettings.Store
-	staticActive := func(ctx context.Context) (bool, error) {
-		mode, err := settingsStore.RenderMode(ctx)
+	staticActive := func(ctx context.Context, q deploy.RowQuerier) (bool, error) {
+		mode, err := settingsStore.RenderModeFrom(ctx, q)
 		return mode == sitesettings.RenderStatic, err
 	}
 	workers := river.NewWorkers()

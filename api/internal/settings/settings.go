@@ -810,8 +810,13 @@ func (s *Store) SetMaintenanceTx(ctx context.Context, tx pgx.Tx, on bool) error 
 
 // RenderMode reads the effective render mode.
 func (s *Store) RenderMode(ctx context.Context) (string, error) {
+	return s.RenderModeFrom(ctx, s.pool)
+}
+
+// RenderModeFrom is RenderMode through q, for a caller that is in a transaction.
+func (s *Store) RenderModeFrom(ctx context.Context, q deploy.RowQuerier) (string, error) {
 	var stored *string
-	err := s.pool.QueryRow(ctx, `SELECT render_mode FROM site_settings`).Scan(&stored)
+	err := q.QueryRow(ctx, `SELECT render_mode FROM site_settings`).Scan(&stored)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
@@ -32,9 +33,18 @@ type StaticPublisher struct {
 	Timeout   time.Duration
 	APIURL    string
 	// Active reports whether the site is in static mode; when it is set and
-	// reports false, a publish builds nothing, so live mode never waits for a
-	// build, and takes the last build out of service.
-	Active func(context.Context) (bool, error)
+	// reports false, a publish builds nothing and takes the last build out of
+	// service.
+	Active ModeReader
+}
+
+// ModeReader reports whether the site is in static mode. It reads through q, so a
+// caller inside a transaction needs no second connection.
+type ModeReader func(ctx context.Context, q RowQuerier) (bool, error)
+
+// RowQuerier is the pool or a transaction.
+type RowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 func (p *StaticPublisher) buildTimeout() time.Duration {
@@ -58,13 +68,13 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		if event.static != nil {
 			active, err = event.static.active, event.static.err
 		} else {
-			active, err = p.Active(ctx)
+			active, err = p.Active(ctx, p.Pool)
 		}
 		if err != nil {
 			return fmt.Errorf("static build: read render mode: %w", err)
 		}
 		if !active {
-			return retireStaticBuild(outputDir)
+			return p.retireIfLive(ctx, outputDir)
 		}
 	}
 	if p.Pool == nil {
@@ -153,7 +163,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 
 	if p.Active != nil {
 		// The site can have gone live during the build.
-		active, err := p.Active(ctx)
+		active, err := p.Active(ctx, p.Pool)
 		if err != nil {
 			_ = os.RemoveAll(buildDir)
 			return fmt.Errorf("static build: read render mode: %w", err)
@@ -184,6 +194,28 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		slog.Warn("prune static image cache", "err", err)
 	}
 	return nil
+}
+
+// retireIfLive waits for a build that is running, which can have read the mode
+// before the switch to live, and retires the last build. The site can be static
+// again by then, with a build that has to stay.
+func (p *StaticPublisher) retireIfLive(ctx context.Context, outputDir string) error {
+	if p.Pool == nil {
+		return errors.New("static build: database pool is not configured")
+	}
+	lock, err := db.LockSession(ctx, p.Pool, staticBuildLockKey)
+	if err != nil {
+		return fmt.Errorf("static build lock: %w", err)
+	}
+	defer db.CloseSession(lock)
+	active, err := p.Active(ctx, p.Pool)
+	if err != nil {
+		return fmt.Errorf("static build: read render mode: %w", err)
+	}
+	if active {
+		return nil
+	}
+	return retireStaticBuild(outputDir)
 }
 
 // retireStaticBuild takes the last build out of service. It holds pages that

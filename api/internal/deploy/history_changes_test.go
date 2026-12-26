@@ -602,7 +602,7 @@ func TestRecoveredFullRunKeepsStaticBuild(t *testing.T) {
 	clearPendingWork(t, pool)
 	seedTags(t, pool, PathTag("/static-recovery"))
 	firstJob := staticJob(time.Now().UnixNano(), "manual")
-	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond}, &StaticPublisher{})
 	if _, err := worker.startRun(ctx, firstJob, true); err != nil {
 		t.Fatalf("start abandoned static publish: %v", err)
 	}
