@@ -1,6 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import type { components, operations } from '../../web/src/lib/api/admin-schema';
 import { api, apiFile } from './api';
+import { localMidnight } from './calendar';
 import type { Person } from './users';
 
 export type AuditLogRow = components['schemas']['AuditLogRow'];
@@ -27,18 +28,13 @@ export const auditKeys = {
 // The list shows times in the browser's time zone, so its days start at that
 // zone's midnight. The API leaves out the end of the range, hence the day after.
 export function auditLogParams({ user, action, kind, item, from, to }: AuditLogFilters): URLSearchParams {
-  const midnight = (day: string, add = 0) => {
-    const at = new Date(`${day}T00:00:00`);
-    at.setDate(at.getDate() + add);
-    return at.toISOString();
-  };
   return new URLSearchParams({
     ...(user && { user }),
     ...(action && { action }),
     ...(kind && { kind }),
     ...(item && { item }),
-    ...(from && { from: midnight(from) }),
-    ...(to && { to: midnight(to, 1) }),
+    ...(from && { from: localMidnight(from) }),
+    ...(to && { to: localMidnight(to, 1) }),
   });
 }
 

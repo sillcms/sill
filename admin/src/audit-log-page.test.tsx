@@ -7,6 +7,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ACTION_WORDS, actionWords } from './audit-actions';
 import { auditLogParams, type AuditLogRow } from './audit-log';
+import { loginHistoryParams } from './account-security';
 import { type Profile, sessionQuery } from './api';
 import { routeTree } from './routeTree.gen';
 import { profileFor } from './test-capabilities';
@@ -110,6 +111,22 @@ test('days in the filter run from local midnight to the midnight after the last 
   const query = auditLogParams({ from: '2026-12-01', to: '2026-12-03' });
   expect(query.get('from')).toBe(new Date(2026, 11, 1).toISOString());
   expect(query.get('to')).toBe(new Date(2026, 11, 4).toISOString());
+});
+
+test('a day without a midnight does not reach into the next one', () => {
+  const zone = process.env.TZ;
+  // Clocks go from 00:00 to 01:00 on this day.
+  process.env.TZ = 'America/Santiago';
+  try {
+    const day = { from: '2026-09-06', to: '2026-09-06' };
+    for (const query of [auditLogParams(day), loginHistoryParams(day)]) {
+      expect(query.get('from')).toBe('2026-09-06T04:00:00.000Z');
+      expect(query.get('to')).toBe('2026-09-07T03:00:00.000Z');
+    }
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });
 
 test('the filters in the address make the list request and survive the round trip', async () => {
@@ -273,16 +290,15 @@ test('a reader who may see no names gets Hidden and no person picker', async () 
 test('every action in the admin route table and the MCP table has plain words', async () => {
   const routeText = await Bun.file(new URL('../../api/internal/httpapi/audit_routes.go', import.meta.url)).text();
   const mcpText = await Bun.file(new URL('../../api/internal/mcpserver/tools.go', import.meta.url)).text();
-  const actions = new Set<string>();
-  const addMatches = (matches: Iterable<RegExpMatchArray>) => {
-    for (const match of matches) if (match[1]) actions.add(match[1]);
-  };
-  addMatches(routeText.matchAll(/\baudited(?:Param)?\("([^"]+)"/g));
-  addMatches(routeText.matchAll(/action:\s*"([^"]+)"/g));
+  const names = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].flatMap((match) => match[1] ?? []);
+  const routeActions = [...names(routeText, /\baudited(?:Param)?\("([^"]+)"/g), ...names(routeText, /action:\s*"([^"]+)"/g)];
   const mcpStart = mcpText.indexOf('var mcpAuditActions');
   const mcpEnd = mcpText.indexOf('\n}', mcpStart);
-  addMatches(mcpText.slice(mcpStart, mcpEnd).matchAll(/action:\s*"([^"]+)"/g));
-  expect([...actions].filter((action) => !ACTION_WORDS[action])).toEqual([]);
+  const mcpActions = names(mcpText.slice(mcpStart, mcpEnd), /action:\s*"([^"]+)"/g);
+  // Both tables were read, so a renamed one can't pass as an empty list.
+  expect(routeActions).toContain('users.role');
+  expect(mcpActions).toContain('entries.create');
+  expect([...routeActions, ...mcpActions].filter((action) => !ACTION_WORDS[action])).toEqual([]);
 });
 
 test('actions recorded dynamically have words, and an unknown action stays raw', () => {
