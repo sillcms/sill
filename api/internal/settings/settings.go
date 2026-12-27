@@ -70,17 +70,18 @@ const (
 // Settings is the admin view. DefaultLanguage is read-only here: it is the
 // language served without a URL prefix, so changing it moves every URL.
 type Settings struct {
-	SEOTemplates           SEOTemplates `json:"seo_templates"`
-	DefaultShareImageID    *uuid.UUID   `json:"default_share_image_id"`
-	DefaultLanguage        string       `json:"default_language"`
-	GoogleSiteVerification string       `json:"google_site_verification"`
-	BingSiteVerification   string       `json:"bing_site_verification"`
-	Timezone               string       `json:"timezone"`
-	SiteURL                string       `json:"site_url"`
-	MaintenanceMode        bool         `json:"maintenance_mode"`
-	RobotsTxt              string       `json:"robots_txt"`
-	ScheduledPublishing    bool         `json:"scheduled_publishing"`
-	RequireApproval        bool         `json:"require_approval"`
+	SEOTemplates           SEOTemplates     `json:"seo_templates"`
+	Comments               CommentsSettings `json:"comments"`
+	DefaultShareImageID    *uuid.UUID       `json:"default_share_image_id"`
+	DefaultLanguage        string           `json:"default_language"`
+	GoogleSiteVerification string           `json:"google_site_verification"`
+	BingSiteVerification   string           `json:"bing_site_verification"`
+	Timezone               string           `json:"timezone"`
+	SiteURL                string           `json:"site_url"`
+	MaintenanceMode        bool             `json:"maintenance_mode"`
+	RobotsTxt              string           `json:"robots_txt"`
+	ScheduledPublishing    bool             `json:"scheduled_publishing"`
+	RequireApproval        bool             `json:"require_approval"`
 	// WritingBrief is what the entry editor tells the people who write: voice,
 	// audience, words to avoid. Public leaves it out.
 	WritingBrief        string                      `json:"writing_brief"`
@@ -102,6 +103,21 @@ type Settings struct {
 	// HomeRedirects, set by Put only, names the redirects a person manages that
 	// hide a chosen homepage.
 	HomeRedirects []redirects.HomeRedirect `json:"-"`
+}
+
+// CommentsSettings holds who comments are open to and the literal strings a
+// submission may not contain. It is off everywhere by default.
+type CommentsSettings struct {
+	Enabled      bool     `json:"enabled"`
+	Types        []string `json:"types"`
+	BlockedWords []string `json:"blocked_words"`
+}
+
+// PublicCommentsSettings is the part of CommentsSettings a renderer may show:
+// never the blocked words.
+type PublicCommentsSettings struct {
+	Enabled bool     `json:"enabled"`
+	Types   []string `json:"types"`
 }
 
 // LanguageFallback says, per content type, what a language shows for an entry
@@ -173,6 +189,7 @@ type LanguageSettings struct {
 type Input struct {
 	RefuseApprovalOff      error                       `json:"-"`
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
+	Comments               *CommentsSettings           `json:"comments"`
 	DefaultShareImageID    *uuid.UUID                  `json:"default_share_image_id"`
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
@@ -208,6 +225,7 @@ const saveLockTimeout = 2 * time.Second
 // share image, set only while that media item is live.
 type Public struct {
 	SEOTemplates           SEOTemplates              `json:"seo_templates"`
+	Comments               PublicCommentsSettings    `json:"comments"`
 	Analytics              *PublicAnalytics          `json:"analytics"`
 	DefaultShareImage      string                    `json:"default_share_image,omitempty"`
 	GoogleSiteVerification string                    `json:"google_site_verification,omitempty"`
@@ -535,7 +553,7 @@ type querier interface {
 func get(ctx context.Context, q querier) (Settings, error) {
 	out := Settings{Languages: map[string]LanguageSettings{}}
 	var google, bing *string
-	var rawAgents, rawLifetimes []byte
+	var rawAgents, rawLifetimes, rawComments []byte
 	var themeOptions map[string]map[string]string
 	err := q.QueryRow(ctx, `SELECT
 			COALESCE((SELECT code FROM languages WHERE is_default), ''),
@@ -551,7 +569,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			COALESCE(s.site_url, ''), COALESCE(s.maintenance_mode, false), COALESCE(s.robots_txt, ''),
 			COALESCE(s.scheduled_publishing, true), COALESCE(s.require_approval, false), COALESCE(s.writing_brief, ''), s.render_mode,
 			COALESCE(s.post_language_fallback, $2), COALESCE(s.page_language_fallback, $2),
-			COALESCE(s.agent_settings, '{}'), COALESCE(s.cache_lifetime_seconds, '{}'), s.updated_at,
+			COALESCE(s.agent_settings, '{}'), COALESCE(s.cache_lifetime_seconds, '{}'), COALESCE(s.comments, '{}'), s.updated_at,
 			s.theme, `+storedThemeOptions+`
 		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone, FallbackHide).
 		Scan(&out.DefaultLanguage, &google, &bing, &out.Timezone,
@@ -564,7 +582,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			&out.SEOTemplates.Post.Noindex, &out.SEOTemplates.Page.Noindex,
 			&out.DefaultShareImageID,
 			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.RequireApproval, &out.WritingBrief, &out.RenderMode,
-			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &rawAgents, &rawLifetimes, &out.UpdatedAt,
+			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &rawAgents, &rawLifetimes, &rawComments, &out.UpdatedAt,
 			&out.Theme.Key, &themeOptions)
 	if err != nil {
 		return out, err
@@ -582,6 +600,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 	}
 	// The same holds here; Public logs what cannot be read.
 	out.CacheLifetimeSeconds, _ = cachelifetime.Decode(rawLifetimes)
+	out.Comments = decodeComments(rawComments)
 	out.GoogleSiteVerification = deref(google)
 	out.BingSiteVerification = deref(bing)
 	rows, err := q.Query(ctx, `SELECT lang, site_name, tagline, description, home_entry_id FROM site_language_settings ORDER BY lang`)
@@ -598,6 +617,56 @@ func get(ctx context.Context, q querier) (Settings, error) {
 		out.Languages[lang] = ls
 	}
 	return out, rows.Err()
+}
+
+// decodeComments reads the stored object. Anything missing takes the default:
+// off, no types and no blocked words.
+func decodeComments(raw []byte) CommentsSettings {
+	out := CommentsSettings{Types: []string{}, BlockedWords: []string{}}
+	if len(raw) != 0 {
+		_ = json.Unmarshal(raw, &out)
+	}
+	if out.Types == nil {
+		out.Types = []string{}
+	}
+	if out.BlockedWords == nil {
+		out.BlockedWords = []string{}
+	}
+	return out
+}
+
+// checkComments validates the comment settings against the declared content
+// model. Only types with public pages can take comments.
+func (s *Store) checkComments(in *CommentsSettings) error {
+	if in == nil {
+		return nil
+	}
+	if in.Types == nil {
+		in.Types = []string{}
+	}
+	if in.BlockedWords == nil {
+		in.BlockedWords = []string{}
+	}
+	pageTypes := map[string]bool{}
+	for _, typ := range s.model.PageTypeKeys() {
+		pageTypes[typ] = true
+	}
+	seen := map[string]bool{}
+	for _, typ := range in.Types {
+		if !pageTypes[typ] || seen[typ] {
+			return ValidationError{Msg: "comments.types holds only declared types with public pages, once each", Field: "comments.types"}
+		}
+		seen[typ] = true
+	}
+	if len(in.BlockedWords) > 1000 {
+		return ValidationError{Msg: "comments.blocked_words may contain at most 1000 strings", Field: "comments.blocked_words"}
+	}
+	for _, word := range in.BlockedWords {
+		if !utf8.ValidString(word) || utf8.RuneCountInString(word) < 1 || utf8.RuneCountInString(word) > 80 || strings.IndexFunc(word, unicode.IsControl) >= 0 {
+			return ValidationError{Msg: "comments.blocked_words holds strings of 1 to 80 characters", Field: "comments.blocked_words"}
+		}
+	}
+	return nil
 }
 
 // deref returns the value v points to, or the zero value for nil.
@@ -624,6 +693,9 @@ func nullable(s string) *string {
 // ErrBusy when another write, such as a long import, keeps what it needs locked.
 func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, error) {
 	if err := in.normalize(); err != nil {
+		return Settings{}, err
+	}
+	if err := s.checkComments(in.Comments); err != nil {
 		return Settings{}, err
 	}
 	if in.RenderMode != nil && *in.RenderMode == RenderStatic && !s.StaticBuilds {
@@ -658,6 +730,14 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 			}
 			agents = new(string(b))
 		}
+		var commentsJSON *string
+		if in.Comments != nil {
+			b, err := json.Marshal(in.Comments)
+			if err != nil {
+				return Settings{}, err
+			}
+			commentsJSON = new(string(b))
+		}
 		var lifetimes *string
 		if in.CacheLifetimeSeconds != nil {
 			b, err := json.Marshal(in.CacheLifetimeSeconds)
@@ -674,9 +754,9 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				seo_category_noindex, seo_tag_noindex, seo_post_noindex, seo_page_noindex, seo_share_image_id,
 				site_url, maintenance_mode, robots_txt, scheduled_publishing, render_mode,
 				post_language_fallback, page_language_fallback, require_approval, agent_settings, writing_brief,
-				cache_lifetime_seconds)
+				cache_lifetime_seconds, comments)
 			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
-				coalesce($26, false), coalesce($27::jsonb, '{}'), coalesce($28, ''), coalesce($29::jsonb, '{}'))
+				coalesce($26, false), coalesce($27::jsonb, '{}'), coalesce($28, ''), coalesce($29::jsonb, '{}'), coalesce($30::jsonb, '{"enabled": false, "types": [], "blocked_words": []}'))
 			ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
 				bing_site_verification = EXCLUDED.bing_site_verification, timezone = EXCLUDED.timezone,
 				seo_title_template = EXCLUDED.seo_title_template, seo_description_template = EXCLUDED.seo_description_template,
@@ -698,13 +778,14 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				require_approval = coalesce($26, site_settings.require_approval),
 				agent_settings = coalesce($27::jsonb, site_settings.agent_settings),
 				writing_brief = coalesce($28, site_settings.writing_brief),
-				cache_lifetime_seconds = coalesce($29::jsonb, site_settings.cache_lifetime_seconds), updated_at = now()`,
+				cache_lifetime_seconds = coalesce($29::jsonb, site_settings.cache_lifetime_seconds),
+				comments = coalesce($30::jsonb, site_settings.comments), updated_at = now()`,
 			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification), in.Timezone,
 			t.Title, t.Description, t.Category.Title, t.Category.Description, t.Tag.Title, t.Tag.Description,
 			t.Post.Title, t.Post.Description, t.Page.Title, t.Page.Description,
 			t.Category.Noindex, t.Tag.Noindex, t.Post.Noindex, t.Page.Noindex, in.DefaultShareImageID,
 			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing, in.RenderMode,
-			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents, in.WritingBrief, lifetimes); err != nil {
+			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents, in.WritingBrief, lifetimes, commentsJSON); err != nil {
 			return Settings{}, mapErr(err, "home_entry_id")
 		}
 		if in.Theme != nil {
@@ -852,7 +933,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	var shareKey, renderMode *string
 	var analyticsProvider, analyticsSiteID, theme *string
 	var themeOptions map[string]any
-	var rawAgents, rawLifetimes []byte
+	var rawAgents, rawLifetimes, rawComments []byte
 	t := &out.SEOTemplates
 	err := s.pool.QueryRow(ctx, `SELECT s.google_site_verification, s.bing_site_verification,
 			s.seo_title_template, s.seo_description_template, s.seo_category_title_template, s.seo_category_description_template,
@@ -861,7 +942,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 			s.seo_category_noindex, s.seo_tag_noindex, s.seo_post_noindex, s.seo_page_noindex, m.storage_key,
 			s.site_url, s.maintenance_mode, s.robots_txt, s.render_mode,
 			s.post_language_fallback, s.page_language_fallback,
-			s.analytics_provider, s.analytics_site_id, s.agent_settings, s.cache_lifetime_seconds, NOT s.cdn_purge_enabled,
+			s.analytics_provider, s.analytics_site_id, s.agent_settings, s.cache_lifetime_seconds, s.comments, NOT s.cdn_purge_enabled,
 			s.theme, `+publicThemeOptions+`
 		FROM site_settings s
 		LEFT JOIN media m ON m.id = s.seo_share_image_id AND m.status = 'live'`, themeKeys(), themes.Fallback).Scan(&google, &bing,
@@ -870,7 +951,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey,
 		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &renderMode,
 		&out.LanguageFallback.Post, &out.LanguageFallback.Page,
-		&analyticsProvider, &analyticsSiteID, &rawAgents, &rawLifetimes, &out.CDNPurgeOff, &theme, &themeOptions)
+		&analyticsProvider, &analyticsSiteID, &rawAgents, &rawLifetimes, &rawComments, &out.CDNPurgeOff, &theme, &themeOptions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		out.LanguageFallback = LanguageFallback{Post: FallbackHide, Page: FallbackHide}
 		out.AgentSettings = &AgentSettings{AICrawlers: map[string]string{}}
@@ -886,12 +967,17 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 		} else {
 			out.AgentSettings = &agents
 		}
+		comments := decodeComments(rawComments)
+		out.Comments = PublicCommentsSettings{Enabled: comments.Enabled, Types: comments.Types}
 		if out.CacheLifetimes, err = cachelifetime.Decode(rawLifetimes); err != nil {
 			s.cacheLifetimesWarned.Do(func() {
 				logging.FromContext(ctx).WarnContext(ctx, "stored cache lifetimes unreadable; those kinds use their default",
 					"event", "settings.cache_lifetimes_invalid", "err", err)
 			})
 		}
+	}
+	if out.Comments.Types == nil {
+		out.Comments.Types = []string{}
 	}
 	out.Theme = s.publicTheme(ctx, theme, themeOptions)
 	out.RenderMode = s.renderMode(renderMode)

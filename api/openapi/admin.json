@@ -26,6 +26,9 @@
       "name": "entries"
     },
     {
+      "name": "comments"
+    },
+    {
       "name": "releases"
     },
     {
@@ -3072,6 +3075,356 @@
           }
         }
       }
+    },
+    "/api/v1/admin/comments": {
+        "get": {
+            "operationId": "listComments",
+            "summary": "List comments awaiting moderation or in another state",
+            "tags": [
+                "comments"
+            ],
+            "description": "Filters combine with AND. Without state the list is pending. email matches the normalized address exactly; it is visible only because every caller of this route has comments:moderate.",
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/Limit"
+                },
+                {
+                    "$ref": "#/components/parameters/Offset"
+                },
+                {
+                    "name": "state",
+                    "in": "query",
+                    "schema": {
+                        "type": "string",
+                        "enum": [
+                            "pending",
+                            "approved",
+                            "spam",
+                            "trash"
+                        ],
+                        "default": "pending"
+                    }
+                },
+                {
+                    "name": "entry_id",
+                    "in": "query",
+                    "schema": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                {
+                    "name": "lang",
+                    "in": "query",
+                    "schema": {
+                        "type": "string"
+                    },
+                    "description": "Language code of the comment's entry"
+                },
+                {
+                    "name": "email",
+                    "in": "query",
+                    "schema": {
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "description": "Exact email address, compared after trimming and lowercasing"
+                }
+            ],
+            "responses": {
+                "200": {
+                    "description": "OK",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "data",
+                                    "total"
+                                ],
+                                "properties": {
+                                    "data": {
+                                        "type": "array",
+                                        "items": {
+                                            "$ref": "#/components/schemas/Comment"
+                                        }
+                                    },
+                                    "total": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "400": {
+                    "$ref": "#/components/responses/BadRequest"
+                },
+                "422": {
+                    "$ref": "#/components/responses/ValidationError"
+                },
+                "401": {
+                    "$ref": "#/components/responses/Unauthorized"
+                },
+                "403": {
+                    "$ref": "#/components/responses/Forbidden"
+                },
+                "500": {
+                    "$ref": "#/components/responses/InternalError"
+                }
+            }
+        }
+    },
+    "/api/v1/admin/comments/{id}": {
+        "get": {
+            "operationId": "getComment",
+            "summary": "Read one comment with its entry",
+            "tags": [
+                "comments"
+            ],
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/Id"
+                }
+            ],
+            "responses": {
+                "200": {
+                    "description": "OK",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "data"
+                                ],
+                                "properties": {
+                                    "data": {
+                                        "$ref": "#/components/schemas/Comment"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "404": {
+                    "$ref": "#/components/responses/NotFound"
+                },
+                "400": {
+                    "$ref": "#/components/responses/BadRequest"
+                },
+                "422": {
+                    "$ref": "#/components/responses/ValidationError"
+                },
+                "401": {
+                    "$ref": "#/components/responses/Unauthorized"
+                },
+                "403": {
+                    "$ref": "#/components/responses/Forbidden"
+                },
+                "500": {
+                    "$ref": "#/components/responses/InternalError"
+                }
+            }
+        },
+        "patch": {
+            "operationId": "moderateComment",
+            "summary": "Change one comment's state",
+            "tags": [
+                "comments"
+            ],
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/Id"
+                }
+            ],
+            "requestBody": {
+                "required": true,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/CommentStateInput"
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {
+                    "description": "Changed",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "data"
+                                ],
+                                "properties": {
+                                    "data": {
+                                        "$ref": "#/components/schemas/Comment"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "404": {
+                    "$ref": "#/components/responses/NotFound"
+                },
+                "409": {
+                    "$ref": "#/components/responses/Conflict"
+                },
+                "400": {
+                    "$ref": "#/components/responses/BadRequest"
+                },
+                "422": {
+                    "$ref": "#/components/responses/ValidationError"
+                },
+                "401": {
+                    "$ref": "#/components/responses/Unauthorized"
+                },
+                "403": {
+                    "$ref": "#/components/responses/Forbidden"
+                },
+                "500": {
+                    "$ref": "#/components/responses/InternalError"
+                }
+            }
+        }
+    },
+    "/api/v1/admin/comments/bulk": {
+        "post": {
+            "operationId": "moderateComments",
+            "summary": "Change many comments to one state",
+            "tags": [
+                "comments"
+            ],
+            "description": "Changes all items or none. A repeated or missing id is a 404 or 422 as appropriate, and one stale version is a 409 with nothing changed.",
+            "requestBody": {
+                "required": true,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/CommentBulkInput"
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {
+                    "description": "Changed",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "data"
+                                ],
+                                "properties": {
+                                    "data": {
+                                        "type": "object",
+                                        "required": [
+                                            "changed"
+                                        ],
+                                        "properties": {
+                                            "changed": {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "maximum": 100
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "404": {
+                    "$ref": "#/components/responses/NotFound"
+                },
+                "409": {
+                    "$ref": "#/components/responses/Conflict"
+                },
+                "400": {
+                    "$ref": "#/components/responses/BadRequest"
+                },
+                "422": {
+                    "$ref": "#/components/responses/ValidationError"
+                },
+                "401": {
+                    "$ref": "#/components/responses/Unauthorized"
+                },
+                "403": {
+                    "$ref": "#/components/responses/Forbidden"
+                },
+                "500": {
+                    "$ref": "#/components/responses/InternalError"
+                }
+            }
+        }
+    },
+    "/api/v1/admin/comments/delete-by-email": {
+        "post": {
+            "operationId": "deleteCommentsByEmail",
+            "summary": "Delete every comment with an email address",
+            "tags": [
+                "comments"
+            ],
+            "description": "Deletes the comments for good in every state and language. Replies of a deleted first comment become first comments. The audit row holds only the number deleted, never the address.",
+            "requestBody": {
+                "required": true,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/CommentDeleteByEmailInput"
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {
+                    "description": "Deleted",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "data"
+                                ],
+                                "properties": {
+                                    "data": {
+                                        "type": "object",
+                                        "required": [
+                                            "deleted"
+                                        ],
+                                        "properties": {
+                                            "deleted": {
+                                                "type": "integer",
+                                                "minimum": 0
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "400": {
+                    "$ref": "#/components/responses/BadRequest"
+                },
+                "422": {
+                    "$ref": "#/components/responses/ValidationError"
+                },
+                "401": {
+                    "$ref": "#/components/responses/Unauthorized"
+                },
+                "403": {
+                    "$ref": "#/components/responses/Forbidden"
+                },
+                "500": {
+                    "$ref": "#/components/responses/InternalError"
+                }
+            }
+        }
     },
     "/api/v1/admin/media": {
       "get": {
@@ -22013,6 +22366,267 @@
           }
         }
       },
+      "CommentEntry": {
+          "type": "object",
+          "description": "The entry a comment belongs to.",
+          "required": [
+              "id",
+              "type",
+              "slug",
+              "lang",
+              "title",
+              "status"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "type": {
+                  "type": "string"
+              },
+              "slug": {
+                  "type": "string"
+              },
+              "lang": {
+                  "type": "string"
+              },
+              "title": {
+                  "type": "string"
+              },
+              "status": {
+                  "type": "string",
+                  "enum": [
+                      "draft",
+                      "scheduled",
+                      "published",
+                      "private",
+                      "trash"
+                  ]
+              }
+          }
+      },
+      "Comment": {
+          "type": "object",
+          "required": [
+              "id",
+              "entry_id",
+              "name",
+              "body",
+              "state",
+              "version",
+              "created_at",
+              "updated_at",
+              "state_changed_at",
+              "entry"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "entry_id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "parent_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "First comment this reply belongs to; absent on a first comment"
+              },
+              "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+              },
+              "email": {
+                  "type": "string",
+                  "format": "email",
+                  "maxLength": 254,
+                  "description": "Private moderator-only address; absent when the comment has none"
+              },
+              "body": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 5000
+              },
+              "state": {
+                  "type": "string",
+                  "enum": [
+                      "pending",
+                      "approved",
+                      "spam",
+                      "trash"
+                  ]
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 1
+              },
+              "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+              },
+              "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+              },
+              "state_changed_at": {
+                  "type": "string",
+                  "format": "date-time"
+              },
+              "source": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "description": "Import source; absent when empty"
+              },
+              "original_id": {
+                  "type": "string",
+                  "maxLength": 255,
+                  "description": "Id in the import source; absent when empty"
+              },
+              "original_date": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Creation time in the import source; absent when unknown"
+              },
+              "entry": {
+                  "$ref": "#/components/schemas/CommentEntry"
+              }
+          }
+      },
+      "CommentStateInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "state",
+              "version"
+          ],
+          "properties": {
+              "state": {
+                  "type": "string",
+                  "enum": [
+                      "pending",
+                      "approved",
+                      "spam",
+                      "trash"
+                  ]
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Version read from the comment; a stale one is a 409"
+              }
+          }
+      },
+      "CommentBulkInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "items",
+              "state"
+          ],
+          "properties": {
+              "items": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                          "id",
+                          "version"
+                      ],
+                      "properties": {
+                          "id": {
+                              "type": "string",
+                              "format": "uuid"
+                          },
+                          "version": {
+                              "type": "integer",
+                              "minimum": 1
+                          }
+                      }
+                  }
+              },
+              "state": {
+                  "type": "string",
+                  "enum": [
+                      "pending",
+                      "approved",
+                      "spam",
+                      "trash"
+                  ]
+              }
+          }
+      },
+      "CommentDeleteByEmailInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "email"
+          ],
+          "properties": {
+              "email": {
+                  "type": "string",
+                  "format": "email",
+                  "maxLength": 254
+              }
+          }
+      },
+      "CommentsSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "enabled",
+              "types",
+              "blocked_words"
+          ],
+          "description": "Comment moderation settings. The object replaces all three values when saved; types may hold only declared content types with public pages.",
+          "properties": {
+              "enabled": {
+                  "type": "boolean",
+                  "description": "Whether visitor comments are enabled where a type allows them; false on a new site"
+              },
+              "types": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                      "type": "string"
+                  },
+                  "description": "Declared content types with public pages whose entries take comments"
+              },
+              "blocked_words": {
+                  "type": "array",
+                  "maxItems": 1000,
+                  "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                  },
+                  "description": "Literal strings a later public submission check refuses"
+              }
+          }
+      },
+      "PublicCommentsSettings": {
+          "type": "object",
+          "required": [
+              "enabled",
+              "types"
+          ],
+          "properties": {
+              "enabled": {
+                  "type": "boolean"
+              },
+              "types": {
+                  "type": "array",
+                  "items": {
+                      "type": "string"
+                  }
+              }
+          }
+      },
       "Entry": {
         "type": "object",
         "properties": {
@@ -22159,6 +22773,10 @@
           "excerpt": {
             "type": "string",
             "description": "Short summary for lists and previews; empty when not set."
+          },
+          "comments_closed": {
+            "type": "boolean",
+            "description": "True closes comments on this entry. False does not open them when the site or type settings have comments off."
           },
           "focus_keyword": {
             "type": "string",
@@ -22311,13 +22929,14 @@
           "version",
           "translation_status",
           "source_changed",
-          "excerpt"
+          "excerpt",
+          "comments_closed"
         ]
       },
       "EntryLive": {
         "type": "object",
         "description": "The published content fields a working draft replaces. Present with has_draft on admin reads of one entry.",
-        "required": ["title", "slug", "body", "seo", "excerpt"],
+        "required": ["title", "slug", "body", "seo", "excerpt", "comments_closed"],
         "properties": {
           "title": {"type": "string"},
           "slug": {"type": "string"},
@@ -22329,6 +22948,7 @@
             "description": "The live entry's cover image; absent when it has none."
           },
           "excerpt": {"type": "string"},
+          "comments_closed": {"type": "boolean"},
           "fields": {
             "type": "object",
             "description": "The live entry's custom field values, by field key.",
@@ -22426,6 +23046,10 @@
             "type": "string",
             "maxLength": 1000,
             "description": "Omitted keeps the current excerpt; an empty string clears it."
+          },
+          "comments_closed": {
+            "type": "boolean",
+            "description": "Omitted keeps the current value. true closes comments on this entry; false allows them again where the site and type settings allow them."
           },
           "focus_keyword": {
             "type": "string",
@@ -22981,6 +23605,10 @@
             "enum": ["person", "agent"],
             "description": "agent when that save used an API token or OAuth app."
           },
+          "comments_closed": {
+            "type": "boolean",
+            "description": "Whether comments were closed on the entry at this revision"
+          },
           "impersonator": {
             "$ref": "#/components/schemas/Impersonator",
             "description": "Absent unless an administrator made the save while viewing as its author."
@@ -22995,7 +23623,8 @@
           "created_at",
           "author_name",
           "note",
-          "actor_type"
+          "actor_type",
+          "comments_closed"
         ],
         "description": "List responses omit body, seo and fields"
       },
@@ -26323,7 +26952,8 @@
           "render_mode",
           "effective_render_mode",
           "language_fallback",
-          "theme"
+          "theme",
+          "comments"
         ],
         "properties": {
           "agent_settings": {
@@ -26428,6 +27058,9 @@
           },
           "theme": {
             "$ref": "#/components/schemas/ThemeSettings"
+          },
+          "comments": {
+            "$ref": "#/components/schemas/CommentsSettings"
           }
         }
       },
@@ -26574,6 +27207,10 @@
                 "maximum": 86400
               }
             }
+          },
+          "comments": {
+            "$ref": "#/components/schemas/CommentsSettings",
+            "description": "Missing keeps the saved values. An object replaces them all."
           },
           "render_mode": {
             "type": [
@@ -26839,7 +27476,8 @@
         "required": [
           "analytics",
           "seo_templates",
-          "languages"
+          "languages",
+          "comments"
         ],
         "properties": {
           "agent_settings": {
@@ -26917,6 +27555,9 @@
           },
           "seo_templates": {
             "$ref": "#/components/schemas/SeoTemplates"
+          },
+          "comments": {
+            "$ref": "#/components/schemas/PublicCommentsSettings"
           }
         }
       },

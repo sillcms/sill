@@ -49,6 +49,7 @@ type publicEntry struct {
 	Fields           json.RawMessage     `json:"fields"`
 	SEO              json.RawMessage     `json:"seo"`
 	Excerpt          string              `json:"excerpt"`
+	CommentsClosed   bool                `json:"comments_closed"`
 	Cover            *content.Cover      `json:"cover"`
 	PublishedAt      *time.Time          `json:"published_at"`
 	UpdatedAt        time.Time           `json:"updated_at"`
@@ -665,6 +666,7 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 		Fields:           fields,
 		SEO:              absoluteSEOImage(entry.SEO, urls.site),
 		Excerpt:          entry.Excerpt,
+		CommentsClosed:   entry.CommentsClosed,
 		Cover:            cover,
 		PublishedAt:      entry.PublishedAt,
 		UpdatedAt:        entry.UpdatedAt,

@@ -4,7 +4,8 @@ import { z } from 'zod';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api, ApiError } from './api';
 
-export type SiteSettings = components['schemas']['SiteSettings'];
+// comments arrives with the comment settings screen (#1193); until then the admin does not read it.
+export type SiteSettings = Omit<components['schemas']['SiteSettings'], 'comments'> & { comments?: components['schemas']['CommentsSettings'] };
 export type SiteSettingsInput = components['schemas']['SiteSettingsInput'];
 export type HomeRedirect = components['schemas']['HomeRedirect'];
 type SeoTypeTemplates = components['schemas']['SeoTypeTemplates'];

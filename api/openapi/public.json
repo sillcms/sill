@@ -1462,11 +1462,32 @@
           }
         }
       },
+      "PublicCommentsSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "types"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether visitor comments are enabled where the entry type allows them"
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Content types whose entries take comments"
+          }
+        }
+      },
       "PublicSiteSettings": {
         "type": "object",
         "required": [
           "analytics",
-          "languages"
+          "languages",
+          "comments"
         ],
         "properties": {
           "agent_settings": {
@@ -1544,6 +1565,9 @@
           },
           "theme": {
             "$ref": "#/components/schemas/PublicTheme"
+          },
+          "comments": {
+            "$ref": "#/components/schemas/PublicCommentsSettings"
           }
         }
       },

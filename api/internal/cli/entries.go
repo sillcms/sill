@@ -429,17 +429,18 @@ func readImportEntry(line []byte) (content.ImportEntry, error) {
 	}
 
 	in := content.Input{
-		Type:         entry.Type,
-		Slug:         entry.Slug,
-		Lang:         entry.Lang,
-		Title:        entry.Title,
-		Body:         entry.Body,
-		SEO:          entry.SEO,
-		PublishAt:    entry.PublishAt,
-		CoverMediaID: content.OptionalID{Set: true, ID: entry.CoverMediaID},
-		Excerpt:      &entry.Excerpt,
-		Fields:       entry.Fields,
-		FocusKeyword: &entry.FocusKeyword,
+		Type:           entry.Type,
+		Slug:           entry.Slug,
+		Lang:           entry.Lang,
+		Title:          entry.Title,
+		Body:           entry.Body,
+		SEO:            entry.SEO,
+		PublishAt:      entry.PublishAt,
+		CoverMediaID:   content.OptionalID{Set: true, ID: entry.CoverMediaID},
+		Excerpt:        &entry.Excerpt,
+		CommentsClosed: &entry.CommentsClosed,
+		Fields:         entry.Fields,
+		FocusKeyword:   &entry.FocusKeyword,
 	}
 	if entry.TranslationGroup != uuid.Nil {
 		in.TranslationGroup = &entry.TranslationGroup

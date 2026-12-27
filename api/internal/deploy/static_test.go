@@ -111,7 +111,7 @@ printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 	}
 
 	static = true
-	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "comments", Tags: []string{"comments:00000000-0000-4000-8000-000000000001"}}); err != nil {
 		t.Fatalf("Publish in static mode: %v", err)
 	}
 	currentStaticBuild(t, outputDir)

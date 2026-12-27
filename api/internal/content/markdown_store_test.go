@@ -58,6 +58,8 @@ func TestMarkdownRoundTrip(t *testing.T) {
 	in.Title = `Title: "quoted" # שלום`
 	excerpt := "Two\nlines"
 	in.Excerpt = &excerpt
+	closed := true
+	in.CommentsClosed = &closed
 	in.SEO = json.RawMessage(`{"title":"SEO title","description":"No: yes"}`)
 	in.Body = json.RawMessage(`[
 		{"_type":"block","_key":"m1","style":"h2","markDefs":[],"children":[{"_type":"span","_key":"m2","text":"Heading","marks":[]}]},
@@ -80,6 +82,7 @@ type: post
 excerpt: |-
   Two
   lines
+comments_closed: true
 seo:
   title: SEO title
   description: 'No: yes'
@@ -108,8 +111,8 @@ seo:
 	for _, slug := range []string{"a-post-copy", "a-post-copy-2"} {
 		e, notes := f.importFile(t, file)
 		wantNotes(t, notes)
-		if e.Slug != slug || e.Status != "draft" || e.Title != src.Title || e.Excerpt != excerpt || e.AuthorID == nil || *e.AuthorID != f.editor.ID || e.TranslationGroup == src.TranslationGroup {
-			t.Errorf("imported %+v, want a draft %s of the editor", e, slug)
+		if e.Slug != slug || e.Status != "draft" || e.Title != src.Title || e.Excerpt != excerpt || !e.CommentsClosed || e.AuthorID == nil || *e.AuthorID != f.editor.ID || e.TranslationGroup == src.TranslationGroup {
+			t.Errorf("imported %+v, want a draft %s of the editor with comments closed", e, slug)
 		}
 		var seo map[string]string
 		if err := json.Unmarshal(e.SEO, &seo); err != nil || seo["title"] != "SEO title" || seo["description"] != "No: yes" {

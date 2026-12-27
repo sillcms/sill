@@ -209,9 +209,9 @@ func (s *Store) Use(ctx context.Context, releaseID, entryID uuid.UUID, use strin
 				kind = "update"
 			}
 			_, err = tx.Exec(ctx, `UPDATE release_entries SET kind = $3, pinned_version = $4, pinned_terms_version = $5,
-				type = $6, lang = $7, title = $8, slug = $9, body = $10, seo = $11, cover_media_id = $12, excerpt = $13, fields = $14
+				type = $6, lang = $7, title = $8, slug = $9, body = $10, seo = $11, cover_media_id = $12, excerpt = $13, comments_closed = $15, fields = $14
 				WHERE release_id = $1 AND entry_id = $2`,
-				releaseID, entryID, kind, entry.Version, termsVersion, entry.Type, entry.Lang, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, entry.StoredFields())
+				releaseID, entryID, kind, entry.Version, termsVersion, entry.Type, entry.Lang, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, entry.StoredFields(), entry.CommentsClosed)
 		}
 		if err != nil {
 			return err

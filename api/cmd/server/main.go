@@ -23,6 +23,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/botauth"
+	"gocms/api/internal/comments"
 	"gocms/api/internal/config"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
@@ -215,7 +216,7 @@ func main() {
 	if err != nil {
 		fatal("backup storage", err)
 	}
-	periodicJobs := []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), notifications.DraftsDigestPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob(), emailsettings.CleanupPeriodicJob()}
+	periodicJobs := []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), notifications.DraftsDigestPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), comments.PurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob(), emailsettings.CleanupPeriodicJob()}
 	if logArchiveEnabled {
 		periodicJobs = append(periodicJobs, logarchive.PeriodicJob())
 	} else {
@@ -273,6 +274,7 @@ func main() {
 		river.AddWorker(workers, notifications.NewDigestMailWorker(pool, contentStore, emailStore, cfg.AdminURL))
 	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
+	river.AddWorker(workers, comments.NewPurgeWorker(pool, notifier))
 	river.AddWorker(workers, content.NewLinkIndexWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))

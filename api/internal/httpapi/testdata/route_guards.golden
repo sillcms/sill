@@ -54,6 +54,8 @@ GET /api/v1/admin/backups/drills/:id none=401 administrator=passed author=403 co
 GET /api/v1/admin/backups/status none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/cache none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/cache/stats none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/comments none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/comments/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/content-model none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/counts none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/deploy-hooks none=401 administrator=passed author=403 contributor=403 editor=403
@@ -169,6 +171,7 @@ GET /api/v1/admin/users/tokens none=401 administrator=passed author=403 contribu
 GET /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/webhooks/deliveries none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/webhooks/deliveries/:id none=401 administrator=passed author=403 contributor=403 editor=passed
+PATCH /api/v1/admin/comments/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 PATCH /api/v1/admin/deploy-hooks/:name none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/languages/:code none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -187,6 +190,8 @@ POST /api/v1/admin/backups/drills none=401 administrator=passed author=403 contr
 POST /api/v1/admin/cache/cdn/test none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/cache/clear none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/cache/purge none=401 administrator=passed author=403 contributor=403 editor=passed
+POST /api/v1/admin/comments/bulk none=401 administrator=passed author=403 contributor=403 editor=passed
+POST /api/v1/admin/comments/delete-by-email none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/deploy-hooks/:name/run none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/deploys none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/deploys/:id/retry none=401 administrator=passed author=403 contributor=403 editor=403

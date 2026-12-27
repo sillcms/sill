@@ -106,6 +106,7 @@ const GROUPS: { title: string; items: (Permission & { covers?: Capability })[] }
       { capability: 'integrations:read', label: 'See integrations and visitor numbers', short: 'see integrations' },
       { capability: 'deploys:run', label: 'Rebuild the site', short: 'rebuilds' },
       { capability: 'cache:purge_paths', label: 'Clear single pages from the cache', short: 'clear single cached pages' },
+      { capability: 'comments:moderate', label: 'Moderate comments', short: 'moderate comments' },
     ],
   },
   {

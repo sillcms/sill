@@ -18,6 +18,7 @@ const EDITOR = [
   'integrations:read',
   'deploys:run',
   'cache:purge_paths',
+  'comments:moderate',
 ];
 const ADMINISTRATOR = [
   ...EDITOR,
@@ -82,6 +83,7 @@ export function roleList(...custom: RoleDetails[]): RoleList {
       needs('entries:delete_any', 'entries:delete_own', 'entries:edit_any'),
       needs('media:upload'),
       needs('media:manage_any', 'media:upload'),
+      needs('comments:moderate'),
       needs('menus:manage'),
       { capability: 'tokens:manage_own', requires: [], always: true },
     ],

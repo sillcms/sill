@@ -72,6 +72,7 @@ var customRoleCapabilities = []RoleCapability{
 	{Capability: CapIntegrationsRead},
 	{Capability: CapDeploysRun},
 	{Capability: CapCachePurgePaths},
+	{Capability: CapCommentsModerate},
 	{Capability: CapTokensManageOwn, Always: true},
 	{Capability: CapPreferencesManageOwn, Always: true},
 }

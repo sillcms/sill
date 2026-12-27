@@ -55,6 +55,52 @@ func TestUpdateRevisionAndNoOp(t *testing.T) {
 	}
 }
 
+func TestCommentsClosedIsSavedVersionedAndRestored(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	closed := true
+	original := validInput("comments-closed-history", "en")
+	original.CommentsClosed = &closed
+	entry, err := store.Create(t.Context(), original, editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !entry.CommentsClosed {
+		t.Fatal("create did not save comments_closed")
+	}
+
+	open := false
+	changed := original
+	changed.Title = "Changed"
+	changed.CommentsClosed = &open
+	updated, err := store.Update(t.Context(), entry.ID, changed, editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.CommentsClosed {
+		t.Fatal("update did not save comments_closed false")
+	}
+	revisions, err := store.ListRevisions(t.Context(), entry.ID)
+	if err != nil || len(revisions) != 1 {
+		t.Fatalf("revisions = %d, %v, want 1", len(revisions), err)
+	}
+	full, err := store.GetRevision(t.Context(), entry.ID, revisions[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !full.CommentsClosed {
+		t.Fatalf("revision comments_closed = false, want the saved true value")
+	}
+	restored, err := store.RestoreRevision(t.Context(), entry.ID, revisions[0].ID, editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !restored.CommentsClosed {
+		t.Fatal("restore did not bring comments_closed back")
+	}
+}
+
 func TestRevisionLimitAndRestore(t *testing.T) {
 	pool := testdb.Open(t)
 	notifier := &testdb.Notifier{}

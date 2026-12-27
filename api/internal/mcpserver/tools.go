@@ -65,6 +65,7 @@ type entryInput struct {
 	SEO              json.RawMessage `json:"seo,omitempty"`
 	Fields           json.RawMessage `json:"fields,omitempty"`
 	PublishAt        *time.Time      `json:"publish_at,omitempty"`
+	CommentsClosed   *bool           `json:"comments_closed,omitempty"`
 }
 
 type updateEntryInput struct {
@@ -596,14 +597,15 @@ func revisionEntry(ctx context.Context, d Deps, rawID string) (content.Entry, er
 
 func (in entryInput) contentInput() (content.Input, error) {
 	out := content.Input{
-		Type:      in.Type,
-		Slug:      in.Slug,
-		Lang:      in.Lang,
-		Title:     in.Title,
-		Body:      in.Body,
-		SEO:       in.SEO,
-		Fields:    in.Fields,
-		PublishAt: in.PublishAt,
+		Type:           in.Type,
+		Slug:           in.Slug,
+		Lang:           in.Lang,
+		Title:          in.Title,
+		Body:           in.Body,
+		SEO:            in.SEO,
+		Fields:         in.Fields,
+		PublishAt:      in.PublishAt,
+		CommentsClosed: in.CommentsClosed,
 	}
 	if in.TranslationGroup != "" {
 		group, err := parseUUID(in.TranslationGroup)
@@ -691,6 +693,7 @@ var entrySchema = schema(map[string]any{
 	"seo":               map[string]any{"type": "object", "description": "SEO metadata"},
 	"fields":            map[string]any{"type": "object", "description": "custom field values by field key; one left out keeps its value, null clears it"},
 	"publish_at":        map[string]any{"type": "string", "format": "date-time", "description": "optional scheduled publish time"},
+	"comments_closed":   map[string]any{"type": "boolean", "description": "optional: true closes comments on this entry"},
 }, "type", "slug", "lang", "title")
 
 var updateEntrySchema = schema(map[string]any{
@@ -704,6 +707,7 @@ var updateEntrySchema = schema(map[string]any{
 	"seo":               map[string]any{"type": "object", "description": "SEO metadata"},
 	"fields":            map[string]any{"type": "object", "description": "custom field values by field key; one left out keeps its value, null clears it"},
 	"publish_at":        map[string]any{"type": "string", "format": "date-time", "description": "optional scheduled publish time"},
+	"comments_closed":   map[string]any{"type": "boolean", "description": "optional: true closes comments on this entry"},
 	"expected_version":  map[string]any{"type": "integer", "minimum": 1, "description": "optional version read from get_entry; a stale one fails"},
 }, "id", "type", "slug", "lang", "title")
 

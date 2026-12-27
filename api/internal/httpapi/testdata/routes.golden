@@ -82,6 +82,8 @@ GET /api/v1/admin/terms 2
 GET /api/v1/admin/terms/:id 2
 GET /api/v1/admin/entries/:id/terms 2
 GET /api/v1/admin/settings 2
+GET /api/v1/admin/comments 2
+GET /api/v1/admin/comments/:id 2
 GET /api/v1/admin/themes 2
 GET /api/v1/admin/agents/reachability 2
 GET /api/v1/admin/agents/preview 3
@@ -234,6 +236,8 @@ POST /api/v1/admin/terms/bulk-delete 2
 POST /api/v1/admin/terms/bulk-translate 2
 POST /api/v1/admin/terms 3
 POST /api/v1/admin/terms/:id/merge 2
+POST /api/v1/admin/comments/bulk 2
+POST /api/v1/admin/comments/delete-by-email 2
 POST /api/v1/admin/agent-readiness/run 2
 POST /api/v1/admin/cache/clear 2
 POST /api/v1/admin/cache/purge 3
@@ -410,6 +414,7 @@ PATCH /api/v1/admin/me/preferences 2
 PATCH /api/v1/admin/notifications 2
 PATCH /api/v1/admin/media/folders/:id 2
 PATCH /api/v1/admin/media/:id 2
+PATCH /api/v1/admin/comments/:id 2
 PATCH /api/v1/admin/languages/:code 2
 PATCH /api/v1/admin/releases/:id 2
 PATCH /api/v1/admin/deploy-hooks/:name 2

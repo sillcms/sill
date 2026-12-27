@@ -439,6 +439,12 @@ export interface components {
                 breadcrumbs?: boolean;
             };
         };
+        PublicCommentsSettings: {
+            /** @description Whether visitor comments are enabled where the entry type allows them */
+            enabled: boolean;
+            /** @description Content types whose entries take comments */
+            types: string[];
+        };
         PublicSiteSettings: {
             agent_settings?: components["schemas"]["AgentSettings"];
             /** @description True when agent settings are stored but cannot be read; absent otherwise. agent_settings is then left out, which does not mean that nothing is stored. */
@@ -466,6 +472,7 @@ export interface components {
             /** @description Public analytics script settings; null when disconnected. No credentials or connection state are exposed */
             analytics: components["schemas"]["PublicAnalytics"] | null;
             theme?: components["schemas"]["PublicTheme"];
+            comments: components["schemas"]["PublicCommentsSettings"];
         };
         /** @description The theme chosen in the admin and its options; absent while none is chosen, when the renderer follows its own SITE_THEME */
         PublicTheme: {

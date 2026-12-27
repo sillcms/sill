@@ -30,6 +30,7 @@ type exportedEntrySnapshot struct {
 	PublishedAt      string
 	PublishAt        string
 	Excerpt          string
+	CommentsClosed   bool
 	CoverMediaID     *uuid.UUID
 }
 
@@ -57,11 +58,12 @@ func TestEntriesExportImportRoundTrip(t *testing.T) {
 	}
 	addCover()
 	excerpt := "Stored custom excerpt"
+	closed := true
 	body := json.RawMessage(`[{"_type":"block","children":[{"_type":"span","text":"Hello"}]}]`)
 	english, err := store.Create(ctx, content.Input{
 		Type: "post", Slug: "hello", Lang: "en", Title: "Hello",
 		Body: body, SEO: json.RawMessage(`{"description":"Hello description"}`),
-		CoverMediaID: content.OptionalID{Set: true, ID: &cover}, Excerpt: &excerpt,
+		CoverMediaID: content.OptionalID{Set: true, ID: &cover}, Excerpt: &excerpt, CommentsClosed: &closed,
 	}, &author)
 	if err != nil {
 		t.Fatalf("create English entry: %v", err)
@@ -167,6 +169,7 @@ func snapshotsByPath(t *testing.T, entries []content.Entry) map[string]exportedE
 			PublishedAt:      exportTime(entry.PublishedAt),
 			PublishAt:        exportTime(entry.PublishAt),
 			Excerpt:          entry.Excerpt,
+			CommentsClosed:   entry.CommentsClosed,
 			CoverMediaID:     entry.CoverMediaID,
 		}
 	}

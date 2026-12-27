@@ -7,6 +7,9 @@ export const ACTION_WORDS: Record<string, string> = {
   'backups.restore': 'Restored a backup',
   'cache.clear': 'Cleared the cache',
   'cache.purge': 'Purged cached pages',
+  'comments.bulk': 'Changed comments in bulk',
+  'comments.delete_by_email': 'Deleted comments by email',
+  'comments.moderate': 'Moderated a comment',
   'deploy_hooks.run': 'Ran a deploy hook',
   'deploy_hooks.save': 'Saved a deploy hook',
   'deploys.publish': 'Published the site',
@@ -171,6 +174,7 @@ export function actionWords(action: string): string {
 export const KIND_WORDS: Record<string, string> = {
   backup: 'Backup',
   cache: 'Cache',
+  comment: 'Comment',
   deploy: 'Deploy',
   deploy_hook: 'Deploy hook',
   email_mark: 'Email mark',
