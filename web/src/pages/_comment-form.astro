@@ -6,7 +6,7 @@ import "../components/comments.css";
 
 type Values = { name: string; email: string; body: string; website: string };
 type Problem = { field: string; message: string };
-type ProblemBody = { detail?: string; errors?: Problem[]; token?: string };
+type ProblemBody = { detail?: string; errors?: Problem[]; code?: string; token?: string };
 
 const entry = Astro.params.entry ?? "";
 const replyTo = Astro.url.searchParams.get("reply_to");
@@ -40,7 +40,7 @@ if (Astro.request.method === "POST") {
   if (answer.status === 404) return notFound();
   if (answer.status !== 409 && answer.status !== 422) throw new Error(`CMS comment submit: ${answer.status}`);
   const problem: ProblemBody = await answer.json().catch(() => ({}));
-  if (answer.status === 409) {
+  if (answer.status === 409 && problem.code === "comment_form_token") {
     keptToken = problem.token ?? "";
     tokenError = "The form was open too long or changed. Check your comment and send it again.";
   } else {

@@ -139,9 +139,19 @@ test("a validation refusal renders the typed fields with a field error, aria wir
 });
 
 test("an old form comes back with the successor the API signed for it", async () => {
-  submitAnswer = () => json({ detail: "the comment form token is old or changed", token: "token-renewed" }, 409);
+  submitAnswer = () => json({ detail: "the comment form token is old or changed", code: "comment_form_token", token: "token-renewed" }, 409);
   const html = await (await postForm("token=old&name=A+visitor&email=person%40example.com&body=Still+here&website=")).text();
   expect(html).toContain('name="token" value="token-renewed"');
+});
+
+test("a busy entry gives the form back with its text and token", async () => {
+  submitAnswer = () => json({ detail: "The site is busy.", code: "conflict" }, 409);
+  const response = await postForm("token=token-kept&name=A+visitor&email=person%40example.com&body=Still+here&website=");
+  expect(response.status).toBe(422);
+  const html = await response.text();
+  expect(html).toContain("The site is busy.");
+  expect(html).toContain("Still here");
+  expect(html).toContain('name="token" value="token-kept"');
 });
 
 test("the browser lets every text through that the API accepts, emoji included", async () => {
@@ -151,7 +161,7 @@ test("the browser lets every text through that the API accepts, emoji included",
 });
 
 test("an old or changed token stores nothing more and re-renders the text with a fresh token", async () => {
-  submitAnswer = () => json({ detail: "the comment form token is old or changed" }, 409);
+  submitAnswer = () => json({ detail: "the comment form token is old or changed", code: "comment_form_token" }, 409);
   formAnswer = () => json({ data: { ...target, token: "token-fresh" } });
   const response = await postForm("token=old&name=A+visitor&email=person%40example.com&body=Still+here&website=");
   expect(response.status).toBe(422);

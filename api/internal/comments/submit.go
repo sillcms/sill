@@ -1,6 +1,7 @@
 package comments
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -30,11 +31,16 @@ const FormTokenLifetime = 12 * time.Hour
 // minFormAge is the time under which a sent form counts as a bot's.
 const minFormAge = 3 * time.Second
 
+// submitLockTimeout is how long a visitor's comment waits for the entry's row.
+// Each waiting comment holds a database connection that editors need.
+const submitLockTimeout = 2 * time.Second
+
 var (
 	ErrBadToken = errors.New("the comment form token is old or changed")
 	// ErrOldToken is an ErrBadToken whose signature still holds.
 	ErrOldToken = fmt.Errorf("%w: past its lifetime", ErrBadToken)
 	ErrNotOpen  = db.NotFound("comments are not open for this entry")
+	errBusy     = db.Conflict("The site is busy, so your comment was not sent. Send it again in a moment.")
 )
 
 // TokenSigner signs and verifies the form token. The token carries no writer
@@ -279,6 +285,10 @@ func decodeFormSettings(raw []byte) (storedFormSettings, error) {
 // entry stopped accepting comments. The entry row is locked in the inserting
 // transaction, so a close or deletion that commits first is seen; one that
 // commits after the insert is ordered after it. Nothing is published here.
+//
+// The entry's row is the only lock a visitor's text can make this wait for. An
+// advisory lock on a hash of the text would not be: hashtextextended can be run
+// backwards, so a visitor could aim at a lock the server uses itself.
 func (s *Store) Submit(ctx context.Context, in SubmissionInput) (SubmissionResult, error) {
 	name := strings.TrimSpace(StripControls(in.Name))
 	body := strings.TrimSpace(StripControls(in.Body))
@@ -287,14 +297,24 @@ func (s *Store) Submit(ctx context.Context, in SubmissionInput) (SubmissionResul
 	if now.IsZero() {
 		now = time.Now()
 	}
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (SubmissionResult, error) {
+	if err := cmp.Or(checkLength("name", "name", name, 1, 80), checkEmail(email), checkLength("body", "comment", body, 1, 5000)); err != nil {
+		// A form that is gone says so before it says what is wrong with the text.
+		if _, gone := s.FormTarget(ctx, in.Token.EntryID, in.Token.ParentID); gone != nil {
+			return SubmissionResult{}, gone
+		}
+		return SubmissionResult{}, err
+	}
+	result, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (SubmissionResult, error) {
+		if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, submitLockTimeout.String()); err != nil {
+			return SubmissionResult{}, err
+		}
 		var typ string
 		var raw []byte
 		err := tx.QueryRow(ctx, `SELECT e.type,
 			COALESCE((SELECT comments FROM site_settings WHERE id = true), '{"enabled": false, "types": [], "blocked_words": []}'::jsonb)
 			FROM entries e JOIN languages l ON l.code = e.lang
 			WHERE e.id = $1 AND e.status = 'published' AND l.active AND NOT e.comments_closed
-			FOR UPDATE OF e`, in.Token.EntryID).Scan(&typ, &raw)
+			FOR NO KEY UPDATE OF e`, in.Token.EntryID).Scan(&typ, &raw)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SubmissionResult{}, ErrNotOpen
 		}
@@ -319,24 +339,10 @@ func (s *Store) Submit(ctx context.Context, in SubmissionInput) (SubmissionResul
 				return SubmissionResult{}, ErrNotOpen
 			}
 		}
-		if err := checkLength("name", "name", name, 1, 80); err != nil {
-			return SubmissionResult{}, err
-		}
-		if err := checkEmail(email); err != nil {
-			return SubmissionResult{}, err
-		}
-		if err := checkLength("body", "comment", body, 1, 5000); err != nil {
-			return SubmissionResult{}, err
-		}
-		// Identical submissions serialize on this key, so a concurrent pair cannot
-		// both pass the existence check. A collision only makes two different
-		// submissions take turns.
-		dedupeKey := in.Token.EntryID.String() + "\x1f" + email + "\x1f" + body
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, dedupeKey); err != nil {
-			return SubmissionResult{}, err
-		}
+		// Comments of one entry take turns on its row, so of two identical ones
+		// the second sees the first here. lower(email) is what the index holds.
 		var existing uuid.UUID
-		err = tx.QueryRow(ctx, `SELECT id FROM comments WHERE entry_id = $1 AND email = $2 AND body = $3 LIMIT 1`, in.Token.EntryID, email, body).Scan(&existing)
+		err = tx.QueryRow(ctx, `SELECT id FROM comments WHERE entry_id = $1 AND lower(email) = lower($2) AND body = $3 LIMIT 1`, in.Token.EntryID, email, body).Scan(&existing)
 		if err == nil {
 			return SubmissionResult{State: StatePending, Duplicate: true}, nil
 		}
@@ -353,4 +359,8 @@ func (s *Store) Submit(ctx context.Context, in SubmissionInput) (SubmissionResul
 		}
 		return SubmissionResult{State: state}, nil
 	})
+	if db.IsLockTimeout(err) {
+		return SubmissionResult{}, errBusy
+	}
+	return result, err
 }

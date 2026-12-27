@@ -1,6 +1,7 @@
 package comments_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/comments"
+	"gocms/api/internal/db"
 	"gocms/api/internal/testdb"
 )
 
@@ -297,6 +299,53 @@ func TestTwoIdenticalPostsAtOnceStoreOneComment(t *testing.T) {
 	_, _, _, _, count := storedComment(t, pool, entryID)
 	if count != 1 {
 		t.Fatalf("stored comments = %d, want 1", count)
+	}
+}
+
+// A visitor's text must not choose what the server waits for.
+func TestSubmitWaitsForNoLockTheTextCanName(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "submit-text-lock")
+	openComments(t, pool, []string{"post"})
+	in := submission(entryID, time.Now().Add(-time.Minute))
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	key := entryID.String() + "\x1f" + comments.NormalizeEmail(in.Email) + "\x1f" + in.Body
+	if _, err := tx.Exec(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := store(pool).Submit(ctx, in); err != nil {
+		t.Fatalf("Submit while another session holds the hash of its text: %v", err)
+	}
+}
+
+func TestSubmitDoesNotQueueBehindABusyEntry(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "submit-busy-entry")
+	openComments(t, pool, []string{"post"})
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, entryID); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	in := submission(entryID, time.Now().Add(-time.Minute))
+	if _, err := store(pool).Submit(ctx, in); !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("Submit on a locked entry = %v, want a conflict before the pool's ten seconds", err)
+	}
+	in.Name = ""
+	var validation comments.ValidationError
+	if _, err := store(pool).Submit(ctx, in); !errors.As(err, &validation) || validation.Field != "name" {
+		t.Fatalf("empty name on a locked entry = %v, want the name refused without waiting", err)
 	}
 }
 

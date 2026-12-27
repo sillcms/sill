@@ -169,8 +169,8 @@ func TestCommentFormExactPathsMethodsContentTypeAndBodyLimit(t *testing.T) {
 		"/_comments/" + entryID + "/new/extra",
 	} {
 		before := renders.Load()
-		if status, _, _ := commentRequest(t, app, http.MethodGet, path, nil, nil); status != http.StatusNotFound {
-			t.Fatalf("%s status = %d, want 404", path, status)
+		if status, header, _ := commentRequest(t, app, http.MethodGet, path, nil, nil); status != http.StatusNotFound || header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s = %d Cache-Control %q, want 404 no-store", path, status, header.Get("Cache-Control"))
 		}
 		if renders.Load() != before {
 			t.Fatalf("%s reached the renderer", path)
@@ -185,7 +185,7 @@ func TestCommentFormExactPathsMethodsContentTypeAndBodyLimit(t *testing.T) {
 		{http.MethodDelete, "/_comments/" + entryID + "/new", "GET, HEAD, POST"},
 	} {
 		status, header, _ := commentRequest(t, app, tc.method, tc.path, nil, postHeaders())
-		if status != http.StatusMethodNotAllowed || header.Get("Allow") != tc.allow {
+		if status != http.StatusMethodNotAllowed || header.Get("Allow") != tc.allow || header.Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s %s = %d Allow %q, want 405 %q", tc.method, tc.path, status, header.Get("Allow"), tc.allow)
 		}
 	}
@@ -348,8 +348,8 @@ func TestCommentFormIsGoneInMaintenanceAndStaticModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
-		if status, _, _ := commentRequest(t, static, method, path, strings.NewReader("x=1"), postHeaders()); status != http.StatusNotFound {
-			t.Fatalf("static form %s status = %d, want 404", method, status)
+		if status, header, _ := commentRequest(t, static, method, path, strings.NewReader("x=1"), postHeaders()); status != http.StatusNotFound || header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("static form %s = %d Cache-Control %q, want 404 no-store", method, status, header.Get("Cache-Control"))
 		}
 	}
 	if staticRenders.Load() != 0 {

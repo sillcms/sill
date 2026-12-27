@@ -53,6 +53,7 @@ func commentFormPath(path string) (entryID, page string, ok bool) {
 // handleComments is the only uncached visitor-writing path of the front door.
 // It deliberately repeats no redirect, page-cache or static-file logic.
 func (d *frontDoor) handleComments(c fiber.Ctx) error {
+	c.Set(fiber.HeaderCacheControl, "no-store")
 	entryID, page, ok := commentFormPath(c.Path())
 	if !ok {
 		return c.SendStatus(fiber.StatusNotFound)
