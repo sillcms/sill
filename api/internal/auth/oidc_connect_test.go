@@ -301,8 +301,8 @@ func TestOIDCConnectAllowsOnlyOneAccountOfAProvider(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connecting the same account again: %v", err)
 	}
-	if again.Changed || again.IdentityID != first.IdentityID {
-		t.Errorf("same account again = %+v, want unchanged identity %s", again, first.IdentityID)
+	if again.Changed || again.IdentityID != first.IdentityID || again.Email != "ada@example.test" {
+		t.Errorf("same account again = %+v, want unchanged identity %s with the stored email", again, first.IdentityID)
 	}
 	var count int
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM user_identities WHERE user_id = $1`, u.ID).Scan(&count); err != nil {

@@ -860,10 +860,11 @@ func (s *Store) connectOIDCIdentity(ctx context.Context, o *oidcSignIn, id oidcI
 
 		issuers := id.issuers()
 		var identityID, owner uuid.UUID
+		var storedEmail, storedUsername string
 		var connectedAt time.Time
-		err = tx.QueryRow(ctx, `SELECT id, user_id, created_at FROM user_identities
+		err = tx.QueryRow(ctx, `SELECT id, user_id, created_at, email, username FROM user_identities
 			WHERE issuer = ANY($1) AND subject = $2 ORDER BY issuer <> $3 LIMIT 1 FOR UPDATE`, issuers, id.subject, id.issuer).
-			Scan(&identityID, &owner, &connectedAt)
+			Scan(&identityID, &owner, &connectedAt, &storedEmail, &storedUsername)
 		switch {
 		case err == nil && owner != userID:
 			return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedAlreadyConnected}
@@ -874,8 +875,9 @@ func (s *Store) connectOIDCIdentity(ctx context.Context, o *oidcSignIn, id oidcI
 				if _, err := tx.Exec(ctx, `UPDATE user_identities SET username = $2 WHERE id = $1`, identityID, id.username); err != nil {
 					return OIDCConnectResult{}, err
 				}
+				storedUsername = id.username
 			}
-			return OIDCConnectResult{ReturnTo: returnTo, User: u, IdentityID: identityID, Provider: o.cfg.Name, Email: id.email, Username: id.username, ConnectedAt: connectedAt}, nil
+			return OIDCConnectResult{ReturnTo: returnTo, User: u, IdentityID: identityID, Provider: o.cfg.Name, Email: storedEmail, Username: storedUsername, ConnectedAt: connectedAt}, nil
 		case !errors.Is(err, pgx.ErrNoRows):
 			return OIDCConnectResult{}, err
 		}
