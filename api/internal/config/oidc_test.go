@@ -86,3 +86,104 @@ func TestLoadOIDCRefusesPlainHTTPOutsideLoopback(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadOIDCFurtherProviders(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("ADMIN_URL", "https://admin.example.test/")
+	t.Setenv("OIDC_ISSUER_URL", "https://main.example.test")
+	t.Setenv("OIDC_CLIENT_ID", "main-client")
+	t.Setenv("OIDC_CLIENT_SECRET", "main-secret")
+	t.Setenv("OIDC_PROVIDER_NAME", "Main SSO")
+	t.Setenv("OIDC_PROVIDERS", "microsoft,okta-dev")
+	t.Setenv("OIDC_MICROSOFT_ISSUER_URL", "https://login.microsoft.example.test")
+	t.Setenv("OIDC_MICROSOFT_CLIENT_ID", "microsoft-client")
+	t.Setenv("OIDC_MICROSOFT_CLIENT_SECRET", "microsoft-secret")
+	t.Setenv("OIDC_MICROSOFT_NAME", "Microsoft")
+	t.Setenv("OIDC_MICROSOFT_SELECT_ACCOUNT", "false")
+	t.Setenv("OIDC_OKTA_DEV_ISSUER_URL", "https://okta.example.test")
+	t.Setenv("OIDC_OKTA_DEV_CLIENT_ID", "okta-client")
+	t.Setenv("OIDC_OKTA_DEV_CLIENT_SECRET", "okta-secret")
+	t.Setenv("OIDC_OKTA_DEV_NAME", "Okta")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.OIDC.Providers) != 2 {
+		t.Fatalf("further providers = %+v, want two", cfg.OIDC.Providers)
+	}
+	first, second := cfg.OIDC.Providers[0], cfg.OIDC.Providers[1]
+	if first.Key != "microsoft" || first.ProviderName != "Microsoft" || first.IssuerURL != "https://login.microsoft.example.test" ||
+		first.CallbackURL != "https://admin.example.test/api/v1/admin/session/oidc/callback/microsoft" || first.SelectAccount {
+		t.Errorf("first provider = %+v", first)
+	}
+	if second.Key != "okta-dev" || second.CallbackURL != "https://admin.example.test/api/v1/admin/session/oidc/callback/okta-dev" || !second.SelectAccount {
+		t.Errorf("second provider = %+v", second)
+	}
+	if second.ClientSecret.LogValue().String() == "okta-secret" {
+		t.Error("further provider client secret is not redacted")
+	}
+}
+
+func TestLoadOIDCFurtherProviderValidation(t *testing.T) {
+	base := func(t *testing.T) {
+		t.Helper()
+		t.Setenv("DATABASE_URL", "postgres://example")
+		t.Setenv("ADMIN_URL", "https://admin.example.test")
+		t.Setenv("OIDC_ISSUER_URL", "https://main.example.test")
+		t.Setenv("OIDC_CLIENT_ID", "main-client")
+		t.Setenv("OIDC_CLIENT_SECRET", "main-secret")
+		t.Setenv("OIDC_PROVIDER_NAME", "Main SSO")
+		t.Setenv("OIDC_PROVIDERS", "other")
+		t.Setenv("OIDC_OTHER_ISSUER_URL", "https://other.example.test")
+		t.Setenv("OIDC_OTHER_CLIENT_ID", "other-client")
+		t.Setenv("OIDC_OTHER_CLIENT_SECRET", "other-secret")
+		t.Setenv("OIDC_OTHER_NAME", "Other")
+	}
+	for _, tc := range []struct {
+		name    string
+		change  func(t *testing.T)
+		wantErr string
+	}{
+		{"key with capitals", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "Other") }, "lower-case"},
+		{"main key reserved", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "main") }, "reserved"},
+		{"key whose name setting is the main provider's", func(t *testing.T) {
+			t.Setenv("OIDC_PROVIDERS", "provider")
+			t.Setenv("OIDC_PROVIDER_ISSUER_URL", "https://other.example.test")
+			t.Setenv("OIDC_PROVIDER_CLIENT_ID", "other-client")
+			t.Setenv("OIDC_PROVIDER_CLIENT_SECRET", "other-secret")
+		}, "reserved"},
+		{"duplicate key", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "other,other") }, "listed twice"},
+		{"too many", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "a,b,c,d,e,f") }, "at most 5"},
+		{"missing issuer", func(t *testing.T) { t.Setenv("OIDC_OTHER_ISSUER_URL", "") }, "OIDC_OTHER_ISSUER_URL is required"},
+		{"plain http issuer", func(t *testing.T) { t.Setenv("OIDC_OTHER_ISSUER_URL", "http://other.example.test") }, "OIDC_OTHER_ISSUER_URL must use https"},
+		{"missing secret", func(t *testing.T) { t.Setenv("OIDC_OTHER_CLIENT_SECRET", "") }, "OIDC_OTHER_CLIENT_SECRET"},
+		{"missing name", func(t *testing.T) { t.Setenv("OIDC_OTHER_NAME", "") }, "OIDC_OTHER_NAME is required"},
+		{"bad select account", func(t *testing.T) { t.Setenv("OIDC_OTHER_SELECT_ACCOUNT", "perhaps") }, "OIDC_OTHER_SELECT_ACCOUNT must be a boolean"},
+		{"same issuer without slash", func(t *testing.T) { t.Setenv("OIDC_OTHER_ISSUER_URL", "https://main.example.test/") }, "same issuer"},
+		{"same issuer with slash", func(t *testing.T) {
+			t.Setenv("OIDC_ISSUER_URL", "https://main.example.test/")
+			t.Setenv("OIDC_OTHER_ISSUER_URL", "https://main.example.test")
+		}, "same issuer"},
+		{"same issuer with nested trailing slashes", func(t *testing.T) {
+			t.Setenv("OIDC_ISSUER_URL", "https://main.example.test/")
+			t.Setenv("OIDC_OTHER_ISSUER_URL", "https://main.example.test//")
+		}, "same issuer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base(t)
+			tc.change(t)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("Load err = %v, want one containing %q", err, tc.wantErr)
+			}
+		})
+	}
+
+	t.Run("further provider without main", func(t *testing.T) {
+		base(t)
+		t.Setenv("OIDC_ISSUER_URL", "")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OIDC_PROVIDERS requires OIDC_ISSUER_URL") {
+			t.Fatalf("Load err = %v, want the main-provider requirement", err)
+		}
+	})
+}

@@ -179,7 +179,7 @@ function SSOCard({ settings, roles }: { settings: OIDCSettings; roles: readonly 
         title="Single sign-on"
         description={
           provider
-            ? `People can sign in with ${provider} (${settings.users} connected ${settings.users === 1 ? 'user' : 'users'}). The provider is set in the server configuration.`
+            ? 'The providers are set in the server configuration. A further provider signs in only an account connected on Account security.'
             : 'No provider is configured. Set OIDC_ISSUER_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET on the server to turn it on; these rules apply once it is.'
         }
         footer={
@@ -188,6 +188,21 @@ function SSOCard({ settings, roles }: { settings: OIDCSettings; roles: readonly 
           </Button>
         }
       >
+        {settings.providers.length > 0 && (
+          <dl className="pg-dl">
+            {settings.providers.map((ssoProvider) => (
+              <div className="pg-dl-row" key={ssoProvider.key}>
+                <dt>
+                  {ssoProvider.name}
+                  {ssoProvider.key === 'main' ? ' (main)' : ''}
+                </dt>
+                <dd>
+                  {ssoProvider.users} connected {ssoProvider.users === 1 ? 'user' : 'users'}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
         <Field
           label="Allowed email domains"
           description="One per line, such as example.com. Leave empty to allow any domain. For Google Workspace, enter every domain your people's email addresses use."

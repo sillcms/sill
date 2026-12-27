@@ -3,6 +3,7 @@ import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 
 export type OIDCProvider = components['schemas']['OIDCProvider'];
+export type OIDCProviderSummary = components['schemas']['OIDCProviderSummary'];
 export type OIDCSettings = components['schemas']['OIDCSettings'];
 export type OIDCPolicyInput = components['schemas']['OIDCPolicyInput'];
 
@@ -31,8 +32,12 @@ export function saveSSOPolicy(input: OIDCPolicyInput) {
 
 // The start route is a browser navigation, not an API call: it sets the
 // binding cookie and redirects to the provider.
-export function ssoStartURL(returnPath = '/', keepSignedIn = false): string {
-  const query = new URLSearchParams({ redirect: returnPath, ...(keepSignedIn && { keep_signed_in: 'true' }) });
+export function ssoStartURL(returnPath = '/', keepSignedIn = false, providerKey?: string): string {
+  const query = new URLSearchParams({
+    redirect: returnPath,
+    ...(keepSignedIn && { keep_signed_in: 'true' }),
+    ...(providerKey && providerKey !== 'main' && { provider: providerKey }),
+  });
   return `/api/v1/admin/session/oidc/start?${query}`;
 }
 

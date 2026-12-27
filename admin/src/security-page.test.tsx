@@ -35,6 +35,7 @@ async function renderPage(policy: Partial<OIDCSettings>, capabilities = capabili
   client.setQueryData(ssoPolicyQuery.queryKey, {
     provider: 'Google',
     users: 0,
+    providers: [{ key: 'main', name: 'Google', users: 0 }],
     allowed_domains: [],
     default_role: 'contributor',
     invite_only: true,
@@ -67,14 +68,22 @@ test('the default rules say that nobody can start using single sign-on', async (
 test('the note goes once the rules let someone in, or while no provider is set', async () => {
   expect(await renderPage({ invite_only: false })).not.toContain(NOTE);
   expect(await renderPage({ link_verified_email: true })).not.toContain(NOTE);
-  expect(await renderPage({ provider: '' })).not.toContain('These rules let nobody');
+  expect(await renderPage({ provider: '', providers: [] })).not.toContain('These rules let nobody');
 });
 
 
 
-test('the provider answer shows how many users have a connected account beside its name', async () => {
-  const html = await renderPage({ users: 3 });
-  expect(html).toContain('with Google (3 connected users)');
+test('the security page lists every provider with its connected user count', async () => {
+  const html = await renderPage({
+    providers: [
+      { key: 'main', name: 'Google', users: 3 },
+      { key: 'team', name: 'Okta', users: 2 },
+    ],
+  });
+  expect(html).toContain('Google');
+  expect(html).toContain('3 connected users');
+  expect(html).toContain('Okta');
+  expect(html).toContain('2 connected users');
 });
 
 test('the security page links to the audit log', async () => {

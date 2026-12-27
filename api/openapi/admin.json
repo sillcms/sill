@@ -15714,8 +15714,8 @@
       },
       "post": {
         "operationId": "startConnectedAccount",
-        "summary": "Start connecting the configured provider account",
-        "description": "Starts a browser redirect flow after fresh proof. Open the returned provider address in the same browser; the existing OpenID Connect callback completes the connection and never signs anyone in.",
+        "summary": "Start connecting a configured provider account",
+        "description": "Starts a browser redirect flow after fresh proof. Open the returned provider address in the same browser; the provider callback completes the connection and never signs anyone in.",
         "tags": [
           "security"
         ],
@@ -15758,6 +15758,10 @@
                   "passkey": {
                     "$ref": "#/components/schemas/PasskeyCredential",
                     "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"
+                  },
+                  "provider": {
+                    "type": "string",
+                    "description": "Key of the provider to connect. Defaults to main; an unknown key is 404."
                   }
                 }
               }
@@ -15956,6 +15960,16 @@
         "security": [],
         "parameters": [
           {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "description": "Key of the provider to sign in with. Defaults to main. An unknown key is 404.",
+            "schema": {
+              "type": "string",
+              "default": "main"
+            }
+          },
+          {
             "name": "redirect",
             "in": "query",
             "required": false,
@@ -16011,6 +16025,67 @@
         ],
         "security": [],
         "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirect to the next page of the sign-in",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/session/oidc/callback/{key}": {
+      "get": {
+        "operationId": "finishOIDCSignInWithProvider",
+        "summary": "A further provider's redirect back: verifies the sign-in and starts a session",
+        "description": "Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure, as the main provider's callback does. The key must name a configured further provider; a state started for another provider is refused before any request goes to a provider.",
+        "tags": [
+          "session"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "Key of the further provider.",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "state",
             "in": "query",
@@ -18049,7 +18124,7 @@
       "delete": {
         "operationId": "deletePasskey",
         "summary": "Delete one of the signed-in user's passkeys after confirming the current password",
-        "description": "Also ends the trust in the user's browsers and their other sessions that a passkey signed in, and those with no recorded method. The delete is refused with 409 when it would leave no password, accepted passkey or account of the configured single sign-on provider to sign in with.",
+        "description": "Also ends the trust in the user's browsers and their other sessions that a passkey signed in, and those with no recorded method. The delete is refused with 409 when it would leave no password, accepted passkey or account of any configured single sign-on provider to sign in with.",
         "tags": [
           "security"
         ],
@@ -27012,7 +27087,11 @@
           },
           "provider": {
             "type": "string",
-            "description": "Provider display name for the configured provider, or its issuer for one no longer configured."
+            "description": "Provider display name for a provider configured now, or its issuer for one no longer configured."
+          },
+          "provider_key": {
+            "type": "string",
+            "description": "Key of the configured provider this account belongs to; absent for an issuer no longer configured."
           },
           "email": {
             "type": "string",
@@ -27025,7 +27104,7 @@
           },
           "current": {
             "type": "boolean",
-            "description": "Whether the account is of the provider configured now."
+            "description": "Whether the account is of a provider configured now."
           }
         }
       },
@@ -27248,7 +27327,8 @@
         "type": "object",
         "required": [
           "enabled",
-          "name"
+          "name",
+          "providers"
         ],
         "properties": {
           "enabled": {
@@ -27256,7 +27336,54 @@
           },
           "name": {
             "type": "string",
-            "description": "Provider name for the sign-in button; empty when single sign-on is off."
+            "description": "Main provider name for the sign-in button; empty when single sign-on is off."
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OIDCProviderSummary"
+            },
+            "description": "Every configured provider, main first. Issuer addresses are never exposed to anonymous callers."
+          }
+        }
+      },
+      "OIDCProviderSummary": {
+        "type": "object",
+        "required": [
+          "key",
+          "name"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Provider key: main for the provider OIDC_ISSUER_URL configures, otherwise a key from OIDC_PROVIDERS."
+          },
+          "name": {
+            "type": "string",
+            "description": "Provider name for the sign-in button."
+          }
+        }
+      },
+      "OIDCProviderUsage": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "users"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Provider key."
+          },
+          "name": {
+            "type": "string",
+            "description": "Provider name from the server configuration."
+          },
+          "users": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of users with an account of this provider."
           }
         }
       },
@@ -27296,6 +27423,7 @@
         "required": [
           "provider",
           "users",
+          "providers",
           "allowed_domains",
           "default_role",
           "invite_only",
@@ -27305,12 +27433,19 @@
         "properties": {
           "provider": {
             "type": "string",
-            "description": "Provider name from the server configuration; empty when single sign-on is off."
+            "description": "Main provider name from the server configuration; empty when single sign-on is off."
           },
           "users": {
             "type": "integer",
             "minimum": 0,
-            "description": "Number of users with an account of the configured provider."
+            "description": "Number of users with an account of the main provider."
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OIDCProviderUsage"
+            },
+            "description": "Every configured provider with its user count, main first."
           },
           "allowed_domains": {
             "type": "array",

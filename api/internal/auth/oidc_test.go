@@ -20,19 +20,19 @@ import (
 // FinishOIDCSignIn finishes a state of the sign-in flow only; the server uses
 // FinishOIDCCallback, which finishes both.
 func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code string, meta LoginMetadata) (OIDCResult, error) {
-	_, st, id, err := s.finishOIDCState(ctx, state, binding, code)
+	_, st, id, err := s.finishOIDCState(ctx, OIDCMainProviderKey, state, binding, code)
 	if err != nil {
 		return OIDCResult{}, err
 	}
 	if st.connectUserID != nil {
 		return OIDCResult{}, ErrOIDCState
 	}
-	return s.finishOIDCSignIn(ctx, st, id, meta)
+	return s.finishOIDCSignIn(ctx, s.oidc, st, id, meta)
 }
 
 // FinishOIDCConnect finishes a state of the connect flow only.
 func (s *Store) FinishOIDCConnect(ctx context.Context, state, binding, code string, currentSessionID uuid.UUID) (OIDCConnectResult, error) {
-	o, st, id, err := s.finishOIDCState(ctx, state, binding, code)
+	o, st, id, err := s.finishOIDCState(ctx, OIDCMainProviderKey, state, binding, code)
 	if err != nil {
 		return OIDCConnectResult{}, err
 	}

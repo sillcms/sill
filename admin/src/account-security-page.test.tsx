@@ -16,7 +16,7 @@ import {
 import { type Profile, sessionQuery } from './api';
 import { formatDate } from './format';
 import { Route as AccountSecurityRoute } from './routes/_app/account/security';
-import { ssoProviderQuery } from './sso';
+import { type OIDCProvider, ssoProviderQuery } from './sso';
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 
 const bothMethods = { allowed_methods: ['totp', 'passkey'], allow_trusted_browsers: false } satisfies Partial<TwoFactorStatus>;
@@ -47,7 +47,7 @@ async function renderPage(
   browsers: TrustedBrowser[] = [],
   me = profile,
   accounts: ConnectedAccount[] = [],
-  provider = { enabled: false, name: '' },
+  provider: OIDCProvider = { enabled: false, name: '', providers: [] },
 ): Promise<string> {
   const client = new QueryClient();
   client.setQueryData(sessionQuery.queryKey, me);
@@ -176,6 +176,7 @@ test('Account security shows the password change date only for the person themse
 const googleAccount: ConnectedAccount = {
   id: 'oidc-1',
   provider: 'Google',
+  provider_key: 'main',
   email: 'ada@example.test',
   connected_at: '2026-01-03T12:00:00Z',
   current: true,
@@ -190,16 +191,31 @@ test('the section offers connect when a provider is configured but none is conne
   const html = await renderPage({ enabled: false, required: false, recovery_codes_remaining: 0, ...bothMethods }, [], [], profile, [], {
     enabled: true,
     name: 'Google',
+    providers: [{ key: 'main', name: 'Google' }],
   });
   expect(html).toContain('Connected accounts');
   expect(html).toContain('No connected accounts.');
   expect(html).toContain('Connect Google');
 });
 
+test('each unconnected provider offers a connect button', async () => {
+  const html = await renderPage({ enabled: false, required: false, recovery_codes_remaining: 0, ...bothMethods }, [], [], profile, [googleAccount], {
+    enabled: true,
+    name: 'Google',
+    providers: [
+      { key: 'main', name: 'Google' },
+      { key: 'team', name: 'Okta' },
+    ],
+  });
+  expect(html).not.toContain('Connect Google');
+  expect(html).toContain('Connect Okta');
+});
+
 test('one connected account lists only its safe fields', async () => {
   const html = await renderPage({ enabled: false, required: false, recovery_codes_remaining: 0, ...bothMethods }, [], [], profile, [googleAccount], {
     enabled: true,
     name: 'Google',
+    providers: [{ key: 'main', name: 'Google' }],
   });
   expect(html).toContain('Google');
   expect(html).toContain('ada@example.test');

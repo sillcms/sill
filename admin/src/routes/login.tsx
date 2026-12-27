@@ -217,9 +217,15 @@ function LoginPage() {
         {provider.data?.enabled && (
           <>
             <p className="auth-or">or</p>
-            <a className="ui-btn ui-btn-lg auth-submit auth-sso" href={ssoStartURL(redirect, keepSignedIn)}>
-              Sign in with {provider.data.name}
-            </a>
+            {provider.data.providers.map((ssoProvider) => (
+              <a
+                key={ssoProvider.key}
+                className="ui-btn ui-btn-lg auth-submit auth-sso"
+                href={ssoStartURL(redirect, keepSignedIn, ssoProvider.key)}
+              >
+                Sign in with {ssoProvider.name}
+              </a>
+            ))}
           </>
         )}
       </form>

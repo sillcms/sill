@@ -32,7 +32,7 @@ import {
 } from '../../../account-security';
 import { AccountSecurityPage as AccountLayout } from '../../../account-security-layout';
 import { sessionQuery, startTwoFactorEnrollment } from '../../../api';
-import { ssoProviderQuery } from '../../../sso';
+import { type OIDCProviderSummary, ssoProviderQuery } from '../../../sso';
 import { setupKey } from '../../../auth';
 import { applyServerErrors } from '../../../form-errors';
 import { formatDate } from '../../../format';
@@ -157,7 +157,7 @@ function ConnectedAccountsCard() {
   const queryClient = useQueryClient();
   const provider = useQuery(ssoProviderQuery);
   const accounts = useQuery(connectedAccountsQuery);
-  const [connecting, setConnecting] = useState(false);
+  const [connecting, setConnecting] = useState<OIDCProviderSummary | null>(null);
   const [removing, setRemoving] = useState<ConnectedAccount | null>(null);
   const visible = provider.isError || accounts.isError || provider.data?.enabled || (accounts.data?.length ?? 0) > 0;
   if (!visible) return null;
@@ -166,17 +166,25 @@ function ConnectedAccountsCard() {
     void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.connectedAccounts() });
     void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
   };
-  const canConnect = Boolean(provider.data?.enabled) && !accounts.data?.some((account) => account.current);
+  const unconnectedProviders = accounts.data
+    ? (provider.data?.providers ?? []).filter(
+        (ssoProvider) => !accounts.data.some((account) => account.current && account.provider_key === ssoProvider.key),
+      )
+    : [];
 
   return (
     <Card
       title="Connected accounts"
       description="Use an account at your single sign-on provider to sign in. Connecting one never changes your email, name or role here."
-      actions={
-        canConnect && provider.data ? (
-          <Button variant="primary" onClick={() => setConnecting(true)}>
-            Connect {provider.data.name}
-          </Button>
+      footer={
+        unconnectedProviders.length > 0 ? (
+          <>
+            {unconnectedProviders.map((ssoProvider) => (
+              <Button key={ssoProvider.key} variant="primary" onClick={() => setConnecting(ssoProvider)}>
+                Connect {ssoProvider.name}
+              </Button>
+            ))}
+          </>
         ) : undefined
       }
     >
@@ -234,15 +242,15 @@ function ConnectedAccountsCard() {
         </div>
       )}
 
-      {connecting && provider.data && (
+      {connecting && (
         <ProofDialog
-          title={`Connect ${provider.data.name}?`}
+          title={`Connect ${connecting.name}?`}
           description="Enter your password, then finish connecting at the provider. You return to this page."
-          submit={(proof, signal) => startConnectedAccount(proof, signal)}
+          submit={(proof, signal) => startConnectedAccount(proof, connecting.key, signal)}
           onSuccess={(url) => {
             window.location.assign(url);
           }}
-          onClose={() => setConnecting(false)}
+          onClose={() => setConnecting(null)}
         />
       )}
       {removing && (

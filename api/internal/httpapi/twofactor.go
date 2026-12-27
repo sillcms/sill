@@ -168,6 +168,10 @@ func requirePasswordProof(c fiber.Ctx, d Deps, userID uuid.UUID, sess *auth.Sess
 	if err != nil {
 		return err
 	}
+	return verifyPasswordProof(c, d, userID, sess, in)
+}
+
+func verifyPasswordProof(c fiber.Ctx, d Deps, userID uuid.UUID, sess *auth.Session, in twoFactorProofInput) error {
 	if sess.Method == "trusted_browser" {
 		return verifyTrustedProof(c, d, userID, in)
 	}
