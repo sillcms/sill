@@ -101,23 +101,24 @@ func TestLoginHistoryIncludesProviderKey(t *testing.T) {
 	personWithPassword(t, pool, "me@example.test")
 	cookie := sessionCookie(t, login(t, app, "me@example.test", sessionPassword)).Value
 	entryID := uuid.New()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO login_history (id, user_id, email, success, method, provider_key, created_at)
-		VALUES ($1, $2, 'me@example.test', true, 'oidc', 'team', now() + interval '1 minute')`, entryID, userIDByEmail(t, pool, "me@example.test")); err != nil {
+	if _, err := pool.Exec(t.Context(), `INSERT INTO login_history (id, user_id, email, success, method, provider_key, provider_name, created_at)
+		VALUES ($1, $2, 'me@example.test', true, 'oidc', 'team', 'Team IdP', now() + interval '1 minute')`, entryID, userIDByEmail(t, pool, "me@example.test")); err != nil {
 		t.Fatal(err)
 	}
 
 	var got struct {
 		Data []struct {
-			ID          string `json:"id"`
-			Method      string `json:"method"`
-			ProviderKey string `json:"provider_key"`
+			ID           string `json:"id"`
+			Method       string `json:"method"`
+			ProviderKey  string `json:"provider_key"`
+			ProviderName string `json:"provider_name"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(getBody(t, app, "/api/v1/admin/login-history", cookie, http.StatusOK), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Data) == 0 || got.Data[0].ID != entryID.String() || got.Data[0].Method != "oidc" || got.Data[0].ProviderKey != "team" {
-		t.Fatalf("first login history row = %+v, want the oidc row with provider key team", got.Data)
+	if len(got.Data) == 0 || got.Data[0].ID != entryID.String() || got.Data[0].Method != "oidc" || got.Data[0].ProviderKey != "team" || got.Data[0].ProviderName != "Team IdP" {
+		t.Fatalf("first login history row = %+v, want the oidc row with provider team/Team IdP", got.Data)
 	}
 }
 
@@ -125,8 +126,8 @@ func TestLoginHistoryExportIncludesProviderKey(t *testing.T) {
 	app, pool := newApp(t)
 	personWithPassword(t, pool, "me@example.test")
 	cookie := sessionCookie(t, login(t, app, "me@example.test", sessionPassword)).Value
-	if _, err := pool.Exec(t.Context(), `INSERT INTO login_history (id, user_id, email, success, method, provider_key, created_at)
-		VALUES (gen_random_uuid(), $1, 'me@example.test', true, 'oidc', 'team', now() + interval '1 minute')`, userIDByEmail(t, pool, "me@example.test")); err != nil {
+	if _, err := pool.Exec(t.Context(), `INSERT INTO login_history (id, user_id, email, success, method, provider_key, provider_name, created_at)
+		VALUES (gen_random_uuid(), $1, 'me@example.test', true, 'oidc', 'team', 'Team IdP', now() + interval '1 minute')`, userIDByEmail(t, pool, "me@example.test")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,11 +135,11 @@ func TestLoginHistoryExportIncludesProviderKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) < 2 || !slices.Equal(rows[0], []string{"time", "result", "method", "device", "ip_address", "user_agent", "provider_key"}) {
-		t.Fatalf("export header = %q, want provider_key after the existing columns", rows)
+	if len(rows) < 2 || !slices.Equal(rows[0], []string{"time", "result", "method", "device", "ip_address", "user_agent", "provider_key", "provider_name"}) {
+		t.Fatalf("export header = %q, want the provider columns after the existing columns", rows)
 	}
-	if rows[1][2] != "oidc" || rows[1][6] != "team" {
-		t.Errorf("first export row = %q, want method oidc and provider key team", rows[1])
+	if rows[1][2] != "oidc" || rows[1][6] != "team" || rows[1][7] != "Team IdP" {
+		t.Errorf("first export row = %q, want method oidc and provider team/Team IdP", rows[1])
 	}
 }
 
@@ -175,7 +176,7 @@ func TestLoginHistoryExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 4 || !slices.Equal(rows[0], []string{"time", "result", "method", "device", "ip_address", "user_agent", "provider_key"}) {
+	if len(rows) != 4 || !slices.Equal(rows[0], []string{"time", "result", "method", "device", "ip_address", "user_agent", "provider_key", "provider_name"}) {
 		t.Fatalf("export rows = %q, want the header and my three failures", rows)
 	}
 	if got := rows[1]; got[1] != "failed" || got[2] != "password" || got[5] != "'"+formula {

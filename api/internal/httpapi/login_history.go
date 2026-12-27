@@ -114,13 +114,13 @@ func loginHistoryFilter(c fiber.Ctx) (auth.LoginHistoryFilter, error) {
 func loginHistoryCSV(history []auth.LoginHistoryEntry) ([]byte, error) {
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
-	rows := [][]string{{"time", "result", "method", "device", "ip_address", "user_agent", "provider_key"}}
+	rows := [][]string{{"time", "result", "method", "device", "ip_address", "user_agent", "provider_key", "provider_name"}}
 	for _, e := range history {
 		result := "failed"
 		if e.Success {
 			result = "signed_in"
 		}
-		row := []string{e.CreatedAt.UTC().Format(time.RFC3339), result, e.Method, e.Device, e.IPAddress, e.UserAgent, e.ProviderKey}
+		row := []string{e.CreatedAt.UTC().Format(time.RFC3339), result, e.Method, e.Device, e.IPAddress, e.UserAgent, e.ProviderKey, e.ProviderName}
 		for i, cell := range row {
 			row[i] = csvText(cell)
 		}

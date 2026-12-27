@@ -16,7 +16,6 @@ import {
 } from '../../../account-security';
 import { AccountSecurityPage } from '../../../account-security-layout';
 import { sessionQuery } from '../../../api';
-import { type OIDCProviderSummary, ssoProviderQuery } from '../../../sso';
 import { isCalendarDate } from '../../../calendar';
 import { saveFile } from '../../../entry-markdown';
 import { formatDateTime } from '../../../format';
@@ -47,7 +46,6 @@ function LoginHistoryPage() {
   const { page, ...filters } = search;
   const history = useQuery({ ...loginHistoryQuery(search), placeholderData: keepPreviousData });
   const alerts = useQuery(signInAlertsQuery);
-  const sso = useQuery(ssoProviderQuery);
   const download = useMutation({
     mutationFn: () => exportLoginHistory(filters),
     onSuccess: saveFile,
@@ -122,7 +120,7 @@ function LoginHistoryPage() {
                 <span className="security-meta">{entry.ip_address || 'Not recorded'}</span>
                 <span className="security-meta history-method">
                   {LOGIN_METHODS[entry.method]}
-                  {loginProviderSuffix(entry.provider_key, sso.data?.providers)}
+                  {loginProviderSuffix(entry)}
                 </span>
                 <span>{entry.success ? <Badge tone="ok">Signed in</Badge> : <Badge tone="err">Failed</Badge>}</span>
               </div>
@@ -142,9 +140,9 @@ function LoginHistoryPage() {
   );
 }
 
-function loginProviderSuffix(key: LoginHistoryEntry['provider_key'], providers: OIDCProviderSummary[] | undefined): string {
-  if (!key) return '';
-  return ' · ' + (providers?.find((provider) => provider.key === key)?.name ?? key);
+function loginProviderSuffix(entry: LoginHistoryEntry): string {
+  const provider = entry.provider_name || entry.provider_key;
+  return provider ? ' · ' + provider : '';
 }
 
 function AlertNote({ alert, viewingAs }: { alert: SignInAlert; viewingAs: boolean }) {

@@ -164,10 +164,10 @@ func TestOIDCFurtherProviderConnectSignInAndDisconnect(t *testing.T) {
 	if res.User.ID != u.ID {
 		t.Fatalf("signed in user = %s, want %s", res.User.ID, u.ID)
 	}
-	var providerKey string
-	if err := pool.QueryRow(t.Context(), `SELECT provider_key FROM login_history WHERE user_id = $1 AND method = 'oidc' AND success
-		ORDER BY created_at DESC, id DESC LIMIT 1`, u.ID).Scan(&providerKey); err != nil || providerKey != "team" {
-		t.Errorf("sign-in history provider = %q, %v; want team", providerKey, err)
+	var providerKey, providerName string
+	if err := pool.QueryRow(t.Context(), `SELECT provider_key, provider_name FROM login_history WHERE user_id = $1 AND method = 'oidc' AND success
+		ORDER BY created_at DESC, id DESC LIMIT 1`, u.ID).Scan(&providerKey, &providerName); err != nil || providerKey != "team" || providerName != "Team IdP" {
+		t.Errorf("sign-in history provider = %q/%q, %v; want team/Team IdP", providerKey, providerName, err)
 	}
 	var managedBy *string
 	var identityManaged bool
@@ -187,9 +187,9 @@ func TestOIDCFurtherProviderConnectSignInAndDisconnect(t *testing.T) {
 	if got := refusalReason(err); got != OIDCRefusedNotLinked {
 		t.Fatalf("sign-in after disconnect refusal = %q (err %v), want %q", got, err, OIDCRefusedNotLinked)
 	}
-	if err := pool.QueryRow(t.Context(), `SELECT provider_key FROM login_history WHERE email = $1 AND method = 'oidc' AND NOT success
-		ORDER BY created_at DESC, id DESC LIMIT 1`, u.Email).Scan(&providerKey); err != nil || providerKey != "team" {
-		t.Errorf("refusal history provider = %q, %v; want team", providerKey, err)
+	if err := pool.QueryRow(t.Context(), `SELECT provider_key, provider_name FROM login_history WHERE email = $1 AND method = 'oidc' AND NOT success
+		ORDER BY created_at DESC, id DESC LIMIT 1`, u.Email).Scan(&providerKey, &providerName); err != nil || providerKey != "team" || providerName != "Team IdP" {
+		t.Errorf("refusal history provider = %q/%q, %v; want team/Team IdP", providerKey, providerName, err)
 	}
 }
 

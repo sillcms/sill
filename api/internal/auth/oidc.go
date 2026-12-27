@@ -696,6 +696,7 @@ func (s *Store) finishOIDCSignIn(ctx context.Context, o *oidcSignIn, st oidcSpen
 	meta.keepOffs = st.keepOffs
 	meta.KeepSignedIn = st.keepOffs != nil
 	meta.oidcProviderKey = o.key
+	meta.oidcProviderName = o.cfg.Name
 	meta = cleanLoginMetadata(meta)
 	res, err := s.signInWithOIDC(ctx, o, id, st.inviteID, st.inviteHash, meta)
 	if refusal, ok := errors.AsType[*OIDCRefusal](err); ok && id.email != "" {

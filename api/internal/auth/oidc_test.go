@@ -131,6 +131,74 @@ func TestOIDCSignInCreatesUserAndSession(t *testing.T) {
 	}
 }
 
+func TestOIDCLoginHistoryKeepsTheProviderNameOfEachSignIn(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{})
+
+	state, start := startOIDC(t, store, "/")
+	p.Issue(start.URL, "code-1", nil)
+	first, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-1", LoginMetadata{})
+	if err != nil {
+		t.Fatalf("first sign-in: %v", err)
+	}
+	var firstID uuid.UUID
+	var key, name string
+	if err := pool.QueryRow(t.Context(), `SELECT id, provider_key, provider_name FROM login_history
+		WHERE user_id = $1 AND method = 'oidc' AND success`, first.User.ID).Scan(&firstID, &key, &name); err != nil {
+		t.Fatal(err)
+	}
+	if key != OIDCMainProviderKey || name != "Test IdP" {
+		t.Fatalf("first sign-in provider = %q/%q, want main/Test IdP", key, name)
+	}
+
+	if err := store.ConfigureOIDC(OIDCConfig{
+		Name: "Renamed IdP", IssuerURL: p.URL(), ClientID: p.ClientID, ClientSecret: "secret",
+		CallbackURL: "https://admin.example.test/api/v1/admin/session/oidc/callback",
+		AdminURL:    "https://admin.example.test", ReturnOrigins: []string{"https://site.example.test"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, start = startOIDC(t, store, "/")
+	p.Issue(start.URL, "code-2", nil)
+	second, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-2", LoginMetadata{})
+	if err != nil {
+		t.Fatalf("second sign-in: %v", err)
+	}
+	if first.User.ID != second.User.ID {
+		t.Fatalf("sign-ins used users %s and %s, want one account", first.User.ID, second.User.ID)
+	}
+
+	rows, err := pool.Query(t.Context(), `SELECT id, provider_key, provider_name FROM login_history
+		WHERE user_id = $1 AND method = 'oidc' AND success`, first.User.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type historyProvider struct {
+		id        uuid.UUID
+		key, name string
+	}
+	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (historyProvider, error) {
+		var out historyProvider
+		err := r.Scan(&out.id, &out.key, &out.name)
+		return out, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("oidc history has %d rows, want 2", len(got))
+	}
+	for _, row := range got {
+		wantName := "Renamed IdP"
+		if row.id == firstID {
+			wantName = "Test IdP"
+		}
+		if row.key != OIDCMainProviderKey || row.name != wantName {
+			t.Errorf("oidc history row %s provider = %q/%q, want main/%s", row.id, row.key, row.name, wantName)
+		}
+	}
+}
+
 func TestOIDCStateIsSingleUseAndBrowserBound(t *testing.T) {
 	p := oidctest.New(t)
 	store, _ := oidcTestStore(t, p, OIDCPolicy{})

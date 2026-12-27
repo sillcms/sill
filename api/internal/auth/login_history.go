@@ -17,15 +17,16 @@ var LoginMethods = []string{"password", "totp", "recovery_code", "reauth_passwor
 
 // LoginHistoryEntry is one recorded authentication attempt.
 type LoginHistoryEntry struct {
-	ID          uuid.UUID `json:"id"`
-	Email       string    `json:"email"`
-	Success     bool      `json:"success"`
-	Device      string    `json:"device"`
-	IPAddress   string    `json:"ip_address,omitempty"`
-	UserAgent   string    `json:"user_agent,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	Method      string    `json:"method"`
-	ProviderKey string    `json:"provider_key,omitempty"`
+	ID           uuid.UUID `json:"id"`
+	Email        string    `json:"email"`
+	Success      bool      `json:"success"`
+	Device       string    `json:"device"`
+	IPAddress    string    `json:"ip_address,omitempty"`
+	UserAgent    string    `json:"user_agent,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	Method       string    `json:"method"`
+	ProviderKey  string    `json:"provider_key,omitempty"`
+	ProviderName string    `json:"provider_name,omitempty"`
 }
 
 // LoginHistoryFilter narrows the login history. The zero value matches every
@@ -59,7 +60,7 @@ func (f LoginHistoryFilter) args(userID uuid.UUID) []any {
 // ListLoginHistory returns the user's authentication attempts that match f,
 // newest first.
 func (s *Store) ListLoginHistory(ctx context.Context, userID uuid.UUID, f LoginHistoryFilter, limit, offset int) ([]LoginHistoryEntry, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, email, success, ip_address, user_agent, created_at, method, provider_key
+	rows, err := s.pool.Query(ctx, `SELECT id, email, success, ip_address, user_agent, created_at, method, provider_key, provider_name
 		FROM login_history WHERE `+loginHistoryWhere+`
 		ORDER BY created_at DESC, id DESC LIMIT $6 OFFSET $7`, append(f.args(userID), limit, offset)...)
 	if err != nil {
@@ -67,7 +68,7 @@ func (s *Store) ListLoginHistory(ctx context.Context, userID uuid.UUID, f LoginH
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LoginHistoryEntry, error) {
 		var out LoginHistoryEntry
-		err := row.Scan(&out.ID, &out.Email, &out.Success, &out.IPAddress, &out.UserAgent, &out.CreatedAt, &out.Method, &out.ProviderKey)
+		err := row.Scan(&out.ID, &out.Email, &out.Success, &out.IPAddress, &out.UserAgent, &out.CreatedAt, &out.Method, &out.ProviderKey, &out.ProviderName)
 		out.Device = DeviceLabel(out.UserAgent)
 		return out, err
 	})

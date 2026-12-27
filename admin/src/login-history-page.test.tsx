@@ -141,10 +141,10 @@ test('the server filters, counts and pages the history the address asks for', as
   expect(button('Next')?.disabled).toBe(true);
 });
 
-test('a configured provider is named and a removed one falls back to its key', async () => {
+test('the recorded provider name is shown and an empty one falls back to the key', async () => {
   const rows: LoginHistoryEntry[] = [
-    { ...attempt, id: 'l1', provider_key: 'team' },
-    { ...attempt, id: 'l2', provider_key: 'old-team' },
+    { ...attempt, id: 'l1', provider_key: 'main', provider_name: 'Google Workspace' },
+    { ...attempt, id: 'l2', provider_key: 'old-team', provider_name: '' },
     { ...attempt, id: 'l3' },
   ];
   const { host } = await open('/account/login-history', (path) => {
@@ -166,7 +166,8 @@ test('a configured provider is named and a removed one falls back to its key', a
   const shown = [...host.querySelectorAll('.history-row:not(.security-row-head)')].map((row) =>
     [...row.querySelectorAll('.security-meta')].at(-1)?.textContent,
   );
-  expect(shown).toEqual(['Single sign-on · Team IdP', 'Single sign-on · old-team', 'Single sign-on']);
+  expect(shown).toEqual(['Single sign-on · Google Workspace', 'Single sign-on · old-team', 'Single sign-on']);
+  expect(lastAsked('/session/oidc')).toBeUndefined();
 });
 
 test('changing the result starts at page 1 and keeps the other filters', async () => {
