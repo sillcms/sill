@@ -140,6 +140,23 @@ func TestAReturnedMailIsListedAndItsAddressMarked(t *testing.T) {
 	wantStored(t, pool, "the first report again, without its mark", report)
 }
 
+// The server's own locks have one-number keys, which a recipient must not reach.
+func TestAReportWaitsForNoLockItsRecipientCanName(t *testing.T) {
+	pool := testdb.Open(t)
+	s := NewStore(pool, reportConfig(), &recordingMailer{})
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended('mail_reports:ana@example.com', 0))`); err != nil {
+		t.Fatal(err)
+	}
+	if err := fromMailgun(t, s, "evt_1", "ana@example.com", "some-mail@env.example"); err != nil {
+		t.Fatalf("a report while another session holds the one-number hash of its recipient = %v, want no error", err)
+	}
+}
+
 // Resend may give a mail a Message-ID of its own, so the recipient decides.
 func TestAReportWithoutSillsMessageIDIsAboutTheLatestMail(t *testing.T) {
 	pool := testdb.Open(t)

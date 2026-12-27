@@ -139,7 +139,7 @@ func (s *Store) TakeReport(ctx context.Context, provider string, header func(str
 	}
 	marked, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (bool, error) {
 		// Without the lock, two reports at once would both choose the latest mail.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('mail_reports:' || lower($1::text), 0))`, r.Recipient); err != nil {
+		if err := db.LockTextTx(ctx, tx, "mail_reports", strings.ToLower(r.Recipient)); err != nil {
 			return false, err
 		}
 		stored, err := storeReportTx(ctx, tx, from.Key+":"+r.ID, r)

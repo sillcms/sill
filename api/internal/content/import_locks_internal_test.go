@@ -9,7 +9,8 @@ import (
 	"gocms/api/internal/testdb"
 )
 
-// PostgreSQL refuses a transaction that holds too many locks.
+// PostgreSQL refuses a transaction that holds too many locks. A lock with a
+// one-number key (objsubid 1) could be one of the server's own, so none counts.
 func TestImportLocksAtMostAFixedNumberOfAddresses(t *testing.T) {
 	pool := testdb.Open(t)
 	for _, tc := range []struct{ entries, locks int }{
@@ -30,7 +31,7 @@ func TestImportLocksAtMostAFixedNumberOfAddresses(t *testing.T) {
 			t.Fatal(err)
 		}
 		var locks int
-		if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()`).Scan(&locks); err != nil {
+		if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2 AND pid = pg_backend_pid()`).Scan(&locks); err != nil {
 			t.Fatal(err)
 		}
 		if err := tx.Rollback(t.Context()); err != nil {

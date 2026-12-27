@@ -116,7 +116,7 @@ func (s *Store) Record(ctx context.Context, in Input) error {
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		lockKey := in.UserID.String() + "|" + in.Action + "|" + in.ObjectKind + "|" + in.ObjectID
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+		if err := db.LockTextTx(ctx, tx, "audit_draft", lockKey); err != nil {
 			return fmt.Errorf("lock audit draft save: %w", err)
 		}
 		var id uuid.UUID

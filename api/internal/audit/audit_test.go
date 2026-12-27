@@ -156,6 +156,24 @@ func TestDraftSavesCoalesceOnceAcrossConcurrentWriters(t *testing.T) {
 	}
 }
 
+// The server's own locks have one-number keys, which an object's id must not reach.
+func TestADraftSaveWaitsForNoLockItsObjectCanName(t *testing.T) {
+	pool := testdb.Open(t)
+	in := input(testdb.User(t, pool, "editor"), "entries.save", "an id")
+	in.CoalesceDraft = true
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, in.UserID.String()+"|entries.save|entry|an id"); err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.NewStore(pool).Record(t.Context(), in); err != nil {
+		t.Fatalf("a save while another session holds the one-number hash of its object = %v, want no error", err)
+	}
+}
+
 func TestDraftSavesByAnotherWayAreAnotherRow(t *testing.T) {
 	pool := testdb.Open(t)
 	store := audit.NewStore(pool)
