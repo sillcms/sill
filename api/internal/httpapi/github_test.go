@@ -182,7 +182,15 @@ func TestGitHubConnectOverHTTPAuditsTheUsername(t *testing.T) {
 		t.Fatalf("connect audit object name = %q, want GitHub: octocat", objectName)
 	}
 
-	list := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session/identities", cookie, false, "")
+	// Clients from before GitHub sign-in rely on an email in every item.
+	old := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session/identities", cookie, false, "")
+	var emailed struct{ Data []auth.ConnectedAccount }
+	err = json.NewDecoder(old.Body).Decode(&emailed)
+	_ = old.Body.Close()
+	if err != nil || old.StatusCode != http.StatusOK || emailed.Data == nil || len(emailed.Data) != 0 {
+		t.Fatalf("list without include = %d, %+v, %v; want an empty list without the GitHub account", old.StatusCode, emailed.Data, err)
+	}
+	list := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session/identities?include=without_email", cookie, false, "")
 	listBody := string(readResponseBody(t, list))
 	if list.StatusCode != http.StatusOK {
 		t.Fatalf("list identities = %d %s, want 200", list.StatusCode, listBody)

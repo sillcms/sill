@@ -49,7 +49,7 @@ Sill does not ask the single sign-on provider again while a session is open. Whe
 
 ## Sign in with GitHub
 
-GitHub can be a connected sign-in provider beside the OpenID Connect providers, or the only provider. It signs in only an account already connected on **Account security**: it never creates an account, links one by email, accepts an invite or manages an email address. Sill reads only GitHub's numeric account id and username. The id identifies the account; a renamed username signs in to the same account, while another id under the same username is another account. No email address is read or stored, and the username is what connected accounts, audit rows and login history show.
+GitHub can be a connected sign-in provider beside the OpenID Connect providers, or the only provider. It signs in only an account already connected on **Account security**: it never creates an account, links one by email, accepts an invite or manages an email address. Sill reads only GitHub's numeric account id and username. The id identifies the account; a renamed username signs in to the same account, while another id under the same username is another account. No email address is read or stored, and the username is what connected accounts and audit rows show.
 
 Register an OAuth app before turning it on:
 

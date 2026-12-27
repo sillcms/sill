@@ -162,8 +162,8 @@ func TestGitHubConnectAndSignInWithoutMainProvider(t *testing.T) {
 	}
 	var historyEmail, providerKey, providerName string
 	if err := pool.QueryRow(t.Context(), `SELECT email, provider_key, provider_name FROM login_history WHERE user_id = $1 AND method = 'oidc' AND success
-		ORDER BY created_at DESC, id DESC LIMIT 1`, u.ID).Scan(&historyEmail, &providerKey, &providerName); err != nil || historyEmail != "octocat" || providerKey != "github" || providerName != "GitHub" {
-		t.Errorf("login history account/provider = %q %q/%q, %v; want octocat github/GitHub", historyEmail, providerKey, providerName, err)
+		ORDER BY created_at DESC, id DESC LIMIT 1`, u.ID).Scan(&historyEmail, &providerKey, &providerName); err != nil || historyEmail != u.Email || providerKey != "github" || providerName != "GitHub" {
+		t.Errorf("login history account/provider = %q %q/%q, %v; want the account email with github/GitHub", historyEmail, providerKey, providerName, err)
 	}
 	var managedBy *string
 	if err := pool.QueryRow(t.Context(), `SELECT email_managed_by FROM users WHERE id = $1`, u.ID).Scan(&managedBy); err != nil {

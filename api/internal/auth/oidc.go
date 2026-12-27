@@ -1029,11 +1029,7 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 			return LoginResult{}, err
 		}
 		if step.state == "verified" {
-			historyEmail := u.Email
-			if id.github {
-				historyEmail = id.username
-			}
-			if err := s.recordLoginTx(ctx, tx, &u.ID, historyEmail, true, "oidc", meta); err != nil {
+			if err := s.recordLoginTx(ctx, tx, &u.ID, u.Email, true, "oidc", meta); err != nil {
 				return LoginResult{}, err
 			}
 		}

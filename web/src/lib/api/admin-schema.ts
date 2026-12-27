@@ -4214,7 +4214,7 @@ export interface paths {
         };
         /**
          * List the signed-in user's connected accounts
-         * @description Returns only safe account fields: never the provider subject or other claims. The list is empty when no provider is configured and nothing is connected.
+         * @description Returns only safe account fields: never the provider subject or other claims. The list is empty when no provider is configured and nothing is connected. An account of a provider that gives no email, such as GitHub, is left out unless `include=without_email` is sent.
          */
         get: operations["listConnectedAccounts"];
         put?: never;
@@ -7937,7 +7937,7 @@ export interface components {
         LoginHistoryEntry: {
             /** Format: uuid */
             id: string;
-            /** @description Email of the account the attempt belongs to, or the username of a provider account without one, such as GitHub. */
+            /** Format: email */
             email: string;
             success: boolean;
             device: string;
@@ -7978,8 +7978,8 @@ export interface components {
             provider: string;
             /** @description Key of the configured provider this account belongs to; absent for an issuer no longer configured. */
             provider_key?: string;
-            /** @description Verified email the provider gave when the account was connected or last used; empty for a provider without one, such as GitHub. */
-            email: string;
+            /** @description Verified email the provider gave when the account was connected or last used. Empty only for an account without one, which `include=without_email` adds to the list. */
+            email: string | "";
             /** Format: date-time */
             connected_at: string;
             /** @description Whether the account is of a provider configured now. */
@@ -17581,7 +17581,10 @@ export interface operations {
     };
     listConnectedAccounts: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `without_email` also lists accounts whose provider gives no email; their `email` is empty and `username` names them. */
+                include?: "without_email";
+            };
             header?: never;
             path?: never;
             cookie?: never;

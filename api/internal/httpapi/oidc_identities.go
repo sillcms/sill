@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -24,6 +25,11 @@ func registerOIDCIdentityRoutes(adm fiber.Router, d Deps) {
 		accounts, err := d.Auth.ListConnectedAccounts(c.Context(), u.ID)
 		if err != nil {
 			return err
+		}
+		// API v1 promises an email in every item, so accounts without one are
+		// listed only to a client that asks for them.
+		if c.Query("include") != "without_email" {
+			accounts = slices.DeleteFunc(accounts, func(a auth.ConnectedAccount) bool { return a.Email == "" })
 		}
 		return sendData(c, fiber.StatusOK, accounts)
 	})
