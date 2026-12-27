@@ -4,9 +4,16 @@ import type { components, paths } from '../../web/src/lib/api/admin-schema';
 import { api, apiFile, storedIdSegment } from './api';
 import { explainRefusal } from './entry-save';
 
+// comments_closed arrives with the comment screen (#1193); until then the admin does not read it.
+type EntryLive = Omit<components['schemas']['EntryLive'], 'comments_closed'> & { comments_closed?: boolean };
 // version arrives with the autosave API (#22); until then it is absent.
 // terms_version arrives with Require approval (#364).
-export type Entry = components['schemas']['Entry'] & { version?: number; terms_version?: number };
+export type Entry = Omit<components['schemas']['Entry'], 'comments_closed' | 'live'> & {
+  comments_closed?: boolean;
+  live?: EntryLive;
+  version?: number;
+  terms_version?: number;
+};
 export type EntryInput = components['schemas']['EntryInput'];
 export type EntryStatus = Entry['status'];
 export type Revision = components['schemas']['Revision'];
@@ -50,8 +57,8 @@ export type EntryListFilters = {
   inTrash?: boolean | undefined;
 };
 
-export type EntryPage =
-  paths['/api/v1/admin/entries']['get']['responses'][200]['content']['application/json'];
+type EntryPageResponse = paths['/api/v1/admin/entries']['get']['responses'][200]['content']['application/json'];
+export type EntryPage = Omit<EntryPageResponse, 'data'> & { data: Entry[] };
 
 export const entryKeys = {
   all: ['entries'] as const,

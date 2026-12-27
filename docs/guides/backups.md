@@ -115,6 +115,8 @@ scripts/restore.sh --keep-tokens backups/cms-backup-20261208T094225Z.dump
 
 With `--keep-tokens`, revoke by hand every token and link that ended after the dump was taken; until then it works again.
 
+If comments were deleted by email after the dump was taken, the restore brings them back. Repeat each deletion with `POST /api/v1/admin/comments/delete-by-email` for that address.
+
 When a step fails, the script prints PostgreSQL's error only up to the part that can quote a table row, because a row can hold a password hash or a private entry. The log of the PostgreSQL server has the full error.
 
 The script also clears the shared page cache in Redis, if you use one: the next API server to start purges every page in it. A dump of a backup from the admin lists that backup as still running. The script marks it failed in the restored database, so that the server does not delete its file after `BACKUP_RETENTION`. `pg_restore` alone does none of this, so use the script.

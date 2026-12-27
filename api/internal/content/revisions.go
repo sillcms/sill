@@ -27,9 +27,10 @@ type Revision struct {
 	// Body and SEO.
 	Fields json.RawMessage `json:"fields,omitempty"`
 	// FocusKeyword is set with Body too.
-	FocusKeyword string     `json:"focus_keyword,omitempty"`
-	AuthorID     *uuid.UUID `json:"author_id,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
+	FocusKeyword   string     `json:"focus_keyword,omitempty"`
+	CommentsClosed bool       `json:"comments_closed"`
+	AuthorID       *uuid.UUID `json:"author_id,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
 	// AuthorName, Note and ActorType describe the save that replaced this
 	// version: who made it, what they said it changed, and whether they
 	// worked through an API token or OAuth app ("agent") or not ("person").
@@ -54,7 +55,7 @@ const (
 // revisionCols reads a revision joined with its author as users u.
 // and with its impersonator as users iu (revisionFrom).
 const revisionCols = `r.id, r.entry_id, r.title, r.slug, r.status, r.author_id, r.created_at,
-	coalesce(nullif(u.display_name, ''), u.name, ''), r.note, r.actor_type,
+	coalesce(nullif(u.display_name, ''), u.name, ''), r.note, r.actor_type, r.comments_closed,
 	iu.id, coalesce(nullif(iu.display_name, ''), iu.name, '')`
 
 const revisionFrom = ` FROM entry_revisions r LEFT JOIN users u ON u.id = r.author_id
@@ -62,7 +63,7 @@ const revisionFrom = ` FROM entry_revisions r LEFT JOIN users u ON u.id = r.auth
 
 func scanRevisionFields(r *Revision) []any {
 	r.Impersonator = &Impersonator{}
-	return []any{&r.ID, &r.EntryID, &r.Title, &r.Slug, &r.Status, &r.AuthorID, &r.CreatedAt, &r.AuthorName, &r.Note, &r.ActorType,
+	return []any{&r.ID, &r.EntryID, &r.Title, &r.Slug, &r.Status, &r.AuthorID, &r.CreatedAt, &r.AuthorName, &r.Note, &r.ActorType, &r.CommentsClosed,
 		&r.Impersonator.ID, &r.Impersonator.Name}
 }
 
@@ -76,7 +77,7 @@ func dropEmptyImpersonator(r *Revision) {
 
 func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in Input, editor *auth.User) error {
 	if before.Title == in.Title && before.Slug == in.Slug && jsonEqual(before.Body, in.Body) && jsonEqual(before.SEO, in.SEO) &&
-		fieldsEqual(before.fields, in.fields) {
+		before.CommentsClosed == *in.CommentsClosed && fieldsEqual(before.fields, in.fields) {
 		return nil
 	}
 	var authorID *uuid.UUID
@@ -92,10 +93,10 @@ func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in 
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO entry_revisions
-		(id, entry_id, title, slug, status, body, seo, author_id, note, actor_type, impersonator_id, fields, fields_type)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`, id, before.ID, before.Title,
+		(id, entry_id, title, slug, status, body, seo, author_id, note, actor_type, impersonator_id, fields, fields_type, comments_closed)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`, id, before.ID, before.Title,
 		before.Slug, before.Status, before.Body, before.SEO, authorID, *in.revisionNote(false), actorType,
-		deploy.ImpersonatorFrom(ctx), before.fields, before.Type); err != nil {
+		deploy.ImpersonatorFrom(ctx), before.fields, before.Type, before.CommentsClosed); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `DELETE FROM entry_revisions WHERE id IN (
@@ -169,5 +170,5 @@ func (s *Store) RestoreRevision(ctx context.Context, entryID, revisionID uuid.UU
 	group := current.TranslationGroup
 	return s.Update(ctx, entryID, Input{Type: current.Type, Slug: r.Slug, Lang: current.Lang,
 		TranslationGroup: &group, Title: r.Title, Body: r.Body, SEO: r.SEO, Fields: fields,
-		FocusKeyword: &r.FocusKeyword, restore: true}, editor)
+		FocusKeyword: &r.FocusKeyword, CommentsClosed: &r.CommentsClosed, restore: true}, editor)
 }

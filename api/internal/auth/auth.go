@@ -72,6 +72,7 @@ const (
 	CapExportsManage     Capability = "exports:manage"
 	CapImportsManage     Capability = "imports:manage"
 	CapAuditRead         Capability = "audit:read"
+	CapCommentsModerate  Capability = "comments:moderate"
 )
 
 // RoleCapabilities follows WordPress' roles: contributors write drafts,
@@ -116,6 +117,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapIntegrationsRead,
 		CapDeploysRun,
 		CapCachePurgePaths,
+		CapCommentsModerate,
 	),
 	RoleAdministrator: capabilitySet(
 		CapEntriesRead,
@@ -145,6 +147,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapExportsManage,
 		CapImportsManage,
 		CapAuditRead,
+		CapCommentsModerate,
 	),
 }
 

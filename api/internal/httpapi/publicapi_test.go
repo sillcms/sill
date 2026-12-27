@@ -67,6 +67,9 @@ func TestPublicAPIEntryDetailShape(t *testing.T) {
 	if _, err := pool.Exec(context.Background(), `UPDATE entries SET translation_group = $1 WHERE lang = $2 AND slug = 'detail-entry'`, group, otherLang); err != nil {
 		t.Fatalf("join translation group: %v", err)
 	}
+	if _, err := pool.Exec(context.Background(), `UPDATE entries SET comments_closed = true WHERE id = $1`, id); err != nil {
+		t.Fatalf("close comments: %v", err)
+	}
 	termID := uuid.New()
 	if _, err := pool.Exec(context.Background(), `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group)
 		VALUES ($1, 'category', $2, 'news', 'News', $3)`, termID, lang, uuid.New()); err != nil {
@@ -85,7 +88,7 @@ func TestPublicAPIEntryDetailShape(t *testing.T) {
 	if !ok {
 		t.Fatalf("entry data = %v", payload["data"])
 	}
-	allowed := []string{"body", "cover", "excerpt", "fields", "id", "lang", "published_at", "seo", "slug", "terms", "title", "translation_group", "translations", "type", "updated_at", "url"}
+	allowed := []string{"body", "comments_closed", "cover", "excerpt", "fields", "id", "lang", "published_at", "seo", "slug", "terms", "title", "translation_group", "translations", "type", "updated_at", "url"}
 	keys := make([]string, 0, len(entry))
 	for key := range entry {
 		keys = append(keys, key)
@@ -93,6 +96,9 @@ func TestPublicAPIEntryDetailShape(t *testing.T) {
 	sort.Strings(keys)
 	if fmt.Sprint(keys) != fmt.Sprint(allowed) {
 		t.Fatalf("entry keys = %v, want %v", keys, allowed)
+	}
+	if entry["comments_closed"] != true {
+		t.Fatalf("comments_closed = %v, want true", entry["comments_closed"])
 	}
 	if entry["url"] != "https://example.test/"+lang+"/blog/detail-entry/" {
 		t.Fatalf("url = %v", entry["url"])

@@ -26,6 +26,7 @@ export type Capability =
   | 'exports:manage'
   | 'imports:manage'
   | 'audit:read'
+  | 'comments:moderate'
   | 'tokens:manage_any'
   | 'webhooks:manage';
 

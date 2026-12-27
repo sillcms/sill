@@ -762,3 +762,55 @@ func TestWritingBrief(t *testing.T) {
 		t.Errorf("an empty brief leaves %q, %v, want none", cleared.WritingBrief, err)
 	}
 }
+
+func TestCommentsSettingsDefaultAndValidation(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	got, err := store.Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Comments.Enabled || len(got.Comments.Types) != 0 || len(got.Comments.BlockedWords) != 0 {
+		t.Fatalf("default comments settings = %+v, want off with empty types and blocked words", got.Comments)
+	}
+	pub, err := store.Public(ctx)
+	if err != nil {
+		t.Fatalf("public: %v", err)
+	}
+	if pub.Comments.Enabled || len(pub.Comments.Types) != 0 {
+		t.Fatalf("default public comments settings = %+v, want off with empty types", pub.Comments)
+	}
+
+	post := model.Type{Key: "post", Label: "Posts", Singular: "post", Plural: "posts", Icon: "newspaper", URLPattern: "/blog/{slug}", ListColumns: []string{"title"}}
+	note := post
+	note.Key = "event"
+	note.URLPattern = ""
+	m, err := model.New(post, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store = store.WithModel(m)
+	_, err = store.Put(ctx, uuid.Nil, Input{Comments: &CommentsInput{Enabled: new(true), Types: []string{"event"}, BlockedWords: []string{}}})
+	var v ValidationError
+	if !errors.As(err, &v) || v.Field != "comments.types" {
+		t.Fatalf("type without public pages error = %v, want ValidationError on comments.types", err)
+	}
+
+	valid := &CommentsInput{Enabled: new(true), Types: []string{"post"}, BlockedWords: []string{"spam word"}}
+	got, err = store.Put(ctx, uuid.Nil, Input{Comments: valid})
+	if err != nil {
+		t.Fatalf("put valid comments settings: %v", err)
+	}
+	if !got.Comments.Enabled || !reflect.DeepEqual(got.Comments.Types, []string{"post"}) || !reflect.DeepEqual(got.Comments.BlockedWords, []string{"spam word"}) {
+		t.Fatalf("saved comments settings = %+v", got.Comments)
+	}
+	pub, err = store.Public(ctx)
+	if err != nil {
+		t.Fatalf("public after save: %v", err)
+	}
+	if !pub.Comments.Enabled || !reflect.DeepEqual(pub.Comments.Types, []string{"post"}) {
+		t.Fatalf("public comments settings = %+v", pub.Comments)
+	}
+}

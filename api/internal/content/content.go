@@ -84,6 +84,7 @@ type Entry struct {
 	SEO               json.RawMessage `json:"seo"`
 	CoverMediaID      *uuid.UUID      `json:"cover_media_id,omitempty"`
 	Excerpt           string          `json:"excerpt"`
+	CommentsClosed    bool            `json:"comments_closed"`
 	// Fields holds the custom fields the entry's type declares, by key. It is
 	// set on admin reads and exports only.
 	Fields json.RawMessage `json:"fields,omitempty"`
@@ -181,14 +182,15 @@ type Entry struct {
 // EntryLive holds the published content fields a working draft replaces, so
 // an admin read can compare the draft with what is live without another read.
 type EntryLive struct {
-	Title        string          `json:"title"`
-	Slug         string          `json:"slug"`
-	Body         json.RawMessage `json:"body"`
-	SEO          json.RawMessage `json:"seo"`
-	CoverMediaID *uuid.UUID      `json:"cover_media_id,omitempty"`
-	Excerpt      string          `json:"excerpt"`
-	Fields       json.RawMessage `json:"fields,omitempty"`
-	Cover        *Cover          `json:"cover,omitempty"`
+	Title          string          `json:"title"`
+	Slug           string          `json:"slug"`
+	Body           json.RawMessage `json:"body"`
+	SEO            json.RawMessage `json:"seo"`
+	CoverMediaID   *uuid.UUID      `json:"cover_media_id,omitempty"`
+	Excerpt        string          `json:"excerpt"`
+	CommentsClosed bool            `json:"comments_closed"`
+	Fields         json.RawMessage `json:"fields,omitempty"`
+	Cover          *Cover          `json:"cover,omitempty"`
 
 	typ                string
 	fields, openFields json.RawMessage
@@ -251,7 +253,10 @@ type Input struct {
 	// entry can assign it to another author.
 	CoverMediaID OptionalID `json:"cover_media_id,omitzero"`
 	Excerpt      *string    `json:"excerpt,omitempty"`
-	AuthorID     *uuid.UUID `json:"author_id,omitempty"`
+	// CommentsClosed keeps the stored value when omitted. true closes comments;
+	// false only reopens an entry that was closed, never a type comments are off for.
+	CommentsClosed *bool      `json:"comments_closed,omitempty"`
+	AuthorID       *uuid.UUID `json:"author_id,omitempty"`
 	// RevisionNote says what this save changed. A save without one clears the
 	// note the previous save left; an autosave keeps it.
 	RevisionNote *string `json:"revision_note,omitempty"`
@@ -345,7 +350,7 @@ func EntryEventFor(before, after Entry, deleted bool) string {
 const EntryCols = entryColsBeforeBody + `, body, ` + entryColsAfterBody + `, fields`
 
 const entryColsBeforeBody = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title`
-const entryColsAfterBody = `seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt, trashed_at`
+const entryColsAfterBody = `seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt, comments_closed, trashed_at`
 
 // ScanEntry reads one row selected with EntryCols. A missing row is ErrNotFound.
 func ScanEntry(row pgx.Row) (Entry, error) {
@@ -356,7 +361,7 @@ func ScanEntry(row pgx.Row) (Entry, error) {
 func scanEntry(row pgx.Row, more ...any) (Entry, error) {
 	var e Entry
 	err := row.Scan(append([]any{&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields}, more...)...)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.CommentsClosed, &e.TrashedAt, &e.fields}, more...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -440,7 +445,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 		ORDER BY lang = $1 DESC
 		LIMIT 1`, lang, typ, slug, fallbackLang, s.model.TaxonomyTypes()).Scan(
 		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields, &e.Cover, &e.ShareImageVersion, &termList)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.CommentsClosed, &e.TrashedAt, &e.fields, &e.Cover, &e.ShareImageVersion, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, nil, nil, ErrNotFound
 	}
@@ -791,10 +796,10 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		if err := checkAddressFreeTx(ctx, tx, id, group, in, author); err != nil {
 			return Entry{}, err
 		}
-		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt, created_by, fields, fields_text, fields_admin_text)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING `+EntryCols,
+		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt, comments_closed, created_by, fields, fields_text, fields_admin_text)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING `+EntryCols,
 			id, in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus),
-			in.CoverMediaID.ID, *in.Excerpt, author.ID, in.fields, text, adminText))
+			in.CoverMediaID.ID, *in.Excerpt, *in.CommentsClosed, author.ID, in.fields, text, adminText))
 		if err != nil {
 			return e, mapErr(err)
 		}
@@ -905,14 +910,14 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 			body = $6, seo = $7, publish_at = coalesce($8, publish_at),
 			translation_status = CASE WHEN $10 = '' THEN translation_status ELSE $10 END,
 			source_changed = CASE WHEN $10 = 'done' THEN false ELSE source_changed END,
-			cover_media_id = $11, excerpt = $12, author_id = coalesce($13, author_id),
+			cover_media_id = $11, excerpt = $12, comments_closed = $18, author_id = coalesce($13, author_id),
 			scheduled_by = CASE WHEN status = 'scheduled' AND $8::timestamptz IS DISTINCT FROM publish_at
 				AND $8::timestamptz IS NOT NULL THEN $14 ELSE scheduled_by END,
 			fields = $15, fields_text = $16, fields_admin_text = $17,
 			version = version + 1, updated_at = now()
 			WHERE id = $1 AND ($9 = 0 OR version = $9) RETURNING `+EntryCols+`, draft_id`,
 			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt, opts.IfVersion, in.TranslationStatus,
-			in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, editorID(editor), in.fields, text, adminText), &draftID)
+			in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, editorID(editor), in.fields, text, adminText, *in.CommentsClosed), &draftID)
 		e.DraftID = draftID
 		if errors.Is(err, ErrNotFound) {
 			return Entry{}, staleOrMissingTx(ctx, tx, id)
@@ -1625,6 +1630,9 @@ func (in *Input) fill(cur Entry) {
 	}
 	if in.Excerpt == nil {
 		in.Excerpt = &cur.Excerpt
+	}
+	if in.CommentsClosed == nil {
+		in.CommentsClosed = &cur.CommentsClosed
 	}
 }
 

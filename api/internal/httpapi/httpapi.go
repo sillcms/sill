@@ -18,6 +18,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/botauth"
+	"gocms/api/internal/comments"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/emailsettings"
@@ -47,6 +48,7 @@ import (
 type Deps struct {
 	Pool        *pgxpool.Pool
 	Store       *content.Store
+	Comments    *comments.Store
 	Releases    *releases.Store
 	Redirects   *redirects.Store
 	Auth        *auth.Store
@@ -155,6 +157,13 @@ func New(d Deps) *fiber.App {
 	if d.Audit == nil && d.Pool != nil {
 		d.Audit = audit.NewStore(d.Pool)
 	}
+	if d.Comments == nil && d.Pool != nil {
+		var notifier deploy.PublicChangeNotifier = deploy.NotifierFunc(deploy.RecordTagsTx)
+		if d.Deploys != nil {
+			notifier = d.Deploys
+		}
+		d.Comments = comments.NewStore(d.Pool, notifier)
+	}
 	if d.SectionStyles == nil {
 		d.SectionStyles = &SectionStylesCache{}
 	}
@@ -243,6 +252,7 @@ func New(d Deps) *fiber.App {
 	registerGlobalRoutes(adm, d)
 	registerTermRoutes(adm, d)
 	registerSettingsRoutes(adm, d)
+	registerCommentRoutes(adm, d)
 	registerThemeRoutes(adm, d)
 	registerAgentRoutes(adm, d)
 	registerSignedBotRoutes(adm, d)

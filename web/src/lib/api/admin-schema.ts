@@ -918,6 +918,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List comments awaiting moderation or in another state
+         * @description Filters combine with AND. Without state the list is pending. email matches the normalized address exactly; it is visible only because every caller of this route has comments:moderate.
+         */
+        get: operations["listComments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/comments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one comment with its entry */
+        get: operations["getComment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change one comment's state */
+        patch: operations["moderateComment"];
+        trace?: never;
+    };
+    "/api/v1/admin/comments/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change many comments to one state
+         * @description Changes all items or none. A repeated or missing id is a 404 or 422 as appropriate, and one stale version is a 409 with nothing changed.
+         */
+        post: operations["moderateComments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/comments/delete-by-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete every comment with an email address
+         * @description Deletes the comments for good in every state and language. Replies of a deleted first comment become first comments; those that were hidden with it are pending again. The audit row holds only the number deleted, never the address.
+         */
+        post: operations["deleteCommentsByEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/media": {
         parameters: {
             query?: never;
@@ -6043,6 +6121,88 @@ export interface components {
         Body: {
             _type: string;
         }[];
+        /** @description The entry a comment belongs to. For an unpublished entry the caller may not open it holds only id, lang and restricted; otherwise everything but restricted is present. */
+        CommentEntry: {
+            /** Format: uuid */
+            id: string;
+            type?: string;
+            slug?: string;
+            lang: string;
+            title?: string;
+            /** @enum {string} */
+            status?: "draft" | "scheduled" | "published" | "private" | "trash";
+            /** @description True when the caller may not open the entry; absent otherwise */
+            restricted?: boolean;
+        };
+        Comment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            entry_id: string;
+            /**
+             * Format: uuid
+             * @description First comment this reply belongs to; absent on a first comment
+             */
+            parent_id?: string;
+            name: string;
+            /**
+             * Format: email
+             * @description Private moderator-only address; absent when the comment has none
+             */
+            email?: string;
+            body: string;
+            /** @enum {string} */
+            state: "pending" | "approved" | "spam" | "trash";
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: date-time */
+            state_changed_at: string;
+            /** @description Import source; absent when empty */
+            source?: string;
+            /** @description Id in the import source; absent when empty */
+            original_id?: string;
+            /**
+             * Format: date-time
+             * @description Creation time in the import source; absent when unknown
+             */
+            original_date?: string;
+            entry: components["schemas"]["CommentEntry"];
+        };
+        CommentStateInput: {
+            /** @enum {string} */
+            state: "pending" | "approved" | "spam" | "trash";
+            /** @description Version read from the comment; a stale one is a 409 */
+            version: number;
+        };
+        CommentBulkInput: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            }[];
+            /** @enum {string} */
+            state: "pending" | "approved" | "spam" | "trash";
+        };
+        CommentDeleteByEmailInput: {
+            /** Format: email */
+            email: string;
+        };
+        /** @description Comment moderation settings. The object replaces all three values when saved; types may hold only declared content types with public pages. */
+        CommentsSettings: {
+            /** @description Whether visitor comments are enabled where a type allows them; false on a new site */
+            enabled: boolean;
+            /** @description Declared content types with public pages whose entries take comments */
+            types: string[];
+            /** @description Literal strings a later public submission check refuses */
+            blocked_words: string[];
+        };
+        PublicCommentsSettings: {
+            enabled: boolean;
+            types: string[];
+        };
         Entry: {
             /** Format: uuid */
             id: string;
@@ -6121,6 +6281,8 @@ export interface components {
             cover_media_id?: string;
             /** @description Short summary for lists and previews; empty when not set. */
             excerpt: string;
+            /** @description True closes comments on this entry. False does not open them when the site or type settings have comments off. */
+            comments_closed: boolean;
             /** @description The search phrase the editors write the entry for; absent when there is none. Public routes, previews and webhooks never have it, and a write answers without it to a token that lacks entries:read. */
             focus_keyword?: string;
             /** @description Admin reads only, present when the entry has a cover image. */
@@ -6231,6 +6393,7 @@ export interface components {
              */
             cover_media_id?: string;
             excerpt: string;
+            comments_closed: boolean;
             /** @description The live entry's custom field values, by field key. */
             fields?: {
                 [key: string]: string | number | boolean | string[] | null;
@@ -6276,6 +6439,8 @@ export interface components {
             cover_media_id?: string | null;
             /** @description Omitted keeps the current excerpt; an empty string clears it. */
             excerpt?: string;
+            /** @description Omitted keeps the current value. true closes comments on this entry; false allows them again where the site and type settings allow them. */
+            comments_closed?: boolean;
             /** @description The search phrase the editors write the entry for, seen only in the admin. Omitted keeps the current one; an empty string clears it. A change to a published entry goes to its working draft. Setting it needs a caller with entries:read. */
             focus_keyword?: string;
             /**
@@ -6571,6 +6736,8 @@ export interface components {
              * @enum {string}
              */
             actor_type: "person" | "agent";
+            /** @description Whether comments were closed on the entry at this revision */
+            comments_closed: boolean;
             /** @description Absent unless an administrator made the save while viewing as its author. */
             impersonator?: components["schemas"]["Impersonator"];
         };
@@ -7728,6 +7895,7 @@ export interface components {
             updated_at?: string;
             seo_templates: components["schemas"]["SeoTemplates"];
             theme: components["schemas"]["ThemeSettings"];
+            comments: components["schemas"]["CommentsSettings"];
         };
         SiteSettingsInput: {
             agent_settings?: components["schemas"]["AgentSettings"];
@@ -7771,6 +7939,8 @@ export interface components {
                 robots?: number | null;
                 redirects?: number | null;
             };
+            /** @description Missing keeps the saved values. An object replaces them all. */
+            comments?: components["schemas"]["CommentsSettings"];
             /**
              * @description live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it
              * @enum {string|null}
@@ -7890,6 +8060,7 @@ export interface components {
             robots_txt?: string;
             language_fallback?: components["schemas"]["LanguageFallback"];
             seo_templates: components["schemas"]["SeoTemplates"];
+            comments: components["schemas"]["PublicCommentsSettings"];
         };
         AdminSession: {
             /** Format: uuid */
@@ -10576,6 +10747,177 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listComments: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+                state?: "pending" | "approved" | "spam" | "trash";
+                entry_id?: string;
+                /** @description Language code of the comment's entry */
+                lang?: string;
+                /** @description Exact email address, compared after trimming and lowercasing */
+                email?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Comment"][];
+                        total: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Comment"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    moderateComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentStateInput"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Comment"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    moderateComments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentBulkInput"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            changed: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteCommentsByEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentDeleteByEmailInput"];
+            };
+        };
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            deleted: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
