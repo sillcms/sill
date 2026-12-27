@@ -43,6 +43,30 @@ type OIDCFurtherProvider struct {
 	SelectAccount bool
 }
 
+// GitHub is the OAuth app admins can connect and sign in with. ClientID is
+// empty when GitHub sign-in is off.
+type GitHub struct {
+	ClientID     string
+	ClientSecret logging.Secret
+	// CallbackURL is the redirect URI registered with the OAuth app.
+	CallbackURL string
+}
+
+func loadGitHub(adminURL string) (GitHub, error) {
+	g := GitHub{
+		ClientID:     strings.TrimSpace(os.Getenv("GITHUB_CLIENT_ID")),
+		ClientSecret: logging.Secret(os.Getenv("GITHUB_CLIENT_SECRET")),
+	}
+	if g.ClientID == "" && g.ClientSecret == "" {
+		return GitHub{}, nil
+	}
+	if g.ClientID == "" || g.ClientSecret == "" {
+		return g, errors.New("GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are required together")
+	}
+	g.CallbackURL = strings.TrimSuffix(adminURL, "/") + "/api/v1/admin/session/oidc/callback/github"
+	return g, nil
+}
+
 const googleIssuer = "https://accounts.google.com"
 const googleIssuerHost = "accounts.google.com"
 const maxFurtherOIDCProviders = 5
@@ -150,7 +174,7 @@ func loadFurtherOIDCProviders(o *OIDC, adminURL string) error {
 			return fmt.Errorf("OIDC_PROVIDERS key %q must have 1 to 30 lower-case letters, digits and hyphens", key)
 		}
 		// "provider" would read its name from the main provider's OIDC_PROVIDER_NAME.
-		if key == "main" || key == "provider" {
+		if key == "main" || key == "provider" || key == "github" {
 			return fmt.Errorf("OIDC_PROVIDERS key %q is reserved", key)
 		}
 		if seen[key] {

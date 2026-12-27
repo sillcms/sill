@@ -179,8 +179,10 @@ function SSOCard({ settings, roles }: { settings: OIDCSettings; roles: readonly 
         title="Single sign-on"
         description={
           provider
-            ? 'The providers are set in the server configuration. A further provider signs in only an account connected on Account security.'
-            : 'No provider is configured. Set OIDC_ISSUER_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET on the server to turn it on; these rules apply once it is.'
+            ? 'The providers are set in the server configuration. GitHub and further OpenID Connect providers sign in only an account connected on Account security.'
+            : settings.providers.length > 0
+              ? 'The providers are set in the server configuration. GitHub signs in only an account connected on Account security.'
+              : 'No provider is configured. Set OIDC_ISSUER_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET, or GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, on the server to turn it on; these rules apply to an OpenID Connect provider once it is.'
         }
         footer={
           <Button type="submit" variant="primary" busy={save.isPending} disabled={!isDirty}>

@@ -226,6 +226,28 @@ test('one connected account lists only its safe fields', async () => {
   expect(html).not.toContain('subject');
 });
 
+
+
+test('a connected GitHub account shows its username where an email is shown', async () => {
+  const github: ConnectedAccount = {
+    id: 'github-1',
+    provider: 'GitHub',
+    provider_key: 'github',
+    username: 'octocat',
+    connected_at: '2026-01-03T12:00:00Z',
+    current: true,
+  };
+  const html = await renderPage({ enabled: false, required: false, recovery_codes_remaining: 0, ...bothMethods }, [], [], profile, [github], {
+    enabled: true,
+    name: '',
+    providers: [{ key: 'github', name: 'GitHub' }],
+  });
+  expect(html).toContain('GitHub');
+  expect(html).toContain('octocat');
+  expect(html).toContain('Disconnect GitHub account octocat');
+  expect(html).not.toContain('Connect GitHub');
+});
+
 test('an account of a removed provider stays visible when no provider is configured', async () => {
   const old = { ...googleAccount, provider: 'https://idp.example.test', current: false };
   const html = await renderPage({ enabled: false, required: false, recovery_codes_remaining: 0, ...bothMethods }, [], [], profile, [old]);

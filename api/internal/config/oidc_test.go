@@ -147,6 +147,7 @@ func TestLoadOIDCFurtherProviderValidation(t *testing.T) {
 	}{
 		{"key with capitals", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "Other") }, "lower-case"},
 		{"main key reserved", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "main") }, "reserved"},
+		{"github key reserved", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "github") }, "reserved"},
 		{"key whose name setting is the main provider's", func(t *testing.T) {
 			t.Setenv("OIDC_PROVIDERS", "provider")
 			t.Setenv("OIDC_PROVIDER_ISSUER_URL", "https://other.example.test")
@@ -186,4 +187,45 @@ func TestLoadOIDCFurtherProviderValidation(t *testing.T) {
 			t.Fatalf("Load err = %v, want the main-provider requirement", err)
 		}
 	})
+}
+
+func TestLoadGitHub(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("ADMIN_URL", "https://admin.example.test/")
+	cfg, err := Load()
+	if err != nil || cfg.GitHub.ClientID != "" {
+		t.Fatalf("Load without GitHub = %+v, %v; want it off", cfg.GitHub, err)
+	}
+
+	t.Setenv("GITHUB_CLIENT_ID", "github-client")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "required together") {
+		t.Fatalf("Load with only GITHUB_CLIENT_ID err = %v, want the pair required", err)
+	}
+	t.Setenv("GITHUB_CLIENT_SECRET", "github-secret")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load with GitHub credentials: %v", err)
+	}
+	if cfg.GitHub.CallbackURL != "https://admin.example.test/api/v1/admin/session/oidc/callback/github" {
+		t.Fatalf("GitHub callback = %q", cfg.GitHub.CallbackURL)
+	}
+	if cfg.GitHub.ClientSecret.LogValue().String() == "github-secret" {
+		t.Fatal("GitHub client secret is not redacted")
+	}
+
+	t.Setenv("GITHUB_CLIENT_ID", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "required together") {
+		t.Fatalf("Load with only GITHUB_CLIENT_SECRET err = %v, want the pair required", err)
+	}
+}
+
+func TestLoadGitHubRequiresAdminURLInProduction(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("ADMIN_URL", "")
+	t.Setenv("GITHUB_CLIENT_ID", "github-client")
+	t.Setenv("GITHUB_CLIENT_SECRET", "github-secret")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ADMIN_URL") {
+		t.Fatalf("Load in production without ADMIN_URL err = %v", err)
+	}
 }

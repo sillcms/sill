@@ -78,7 +78,11 @@ func registerOIDCIdentityRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return connectedAccountHTTPError(err)
 		}
-		noteAudit(c, auditNote{ObjectID: account.ID.String(), ObjectName: identityAuditName(account.Email, account.Provider)})
+		provider := ""
+		if account.ProviderKey != "" {
+			provider = account.Provider
+		}
+		noteAudit(c, auditNote{ObjectID: account.ID.String(), ObjectName: identityAuditName(account.AccountName(), provider)})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 }

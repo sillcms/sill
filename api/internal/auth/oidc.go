@@ -114,6 +114,7 @@ type oidcSignIn struct {
 	cfg     OIDCConfig
 	origins []string
 	sealer  *Sealer
+	github  *githubSignIn
 
 	// Discovery runs on first use rather than at startup, so a provider
 	// outage does not stop the API from starting; a failure is retried on
@@ -154,8 +155,8 @@ func (s *Store) ConfigureOIDCProviders(cfg OIDCConfig, providers []OIDCProviderC
 		if !validOIDCProviderKey(key) {
 			return fmt.Errorf("oidc: provider key %q must have 1 to 30 lower-case letters, digits and hyphens", key)
 		}
-		if key == OIDCMainProviderKey {
-			return errors.New(`oidc: provider key "main" is reserved`)
+		if key == OIDCMainProviderKey || key == GitHubProviderKey {
+			return fmt.Errorf("oidc: provider key %q is reserved", key)
 		}
 		if further[key] != nil {
 			return fmt.Errorf("oidc: provider key %q is configured twice", key)
@@ -174,6 +175,18 @@ func (s *Store) ConfigureOIDCProviders(cfg OIDCConfig, providers []OIDCProviderC
 		}
 		further[key] = o
 		order = append(order, key)
+	}
+	if github := s.oidcFurther[GitHubProviderKey]; github != nil && github.isGitHub() {
+		if config.OIDCSameIssuer(main.cfg.IssuerURL, githubIssuer) {
+			return errors.New("oidc: the main provider uses GitHub's issuer")
+		}
+		for key, other := range further {
+			if config.OIDCSameIssuer(other.cfg.IssuerURL, githubIssuer) {
+				return fmt.Errorf("oidc: provider key %q uses GitHub's issuer", key)
+			}
+		}
+		further[GitHubProviderKey] = github
+		order = append(order, GitHubProviderKey)
 	}
 	s.oidc = main
 	s.oidcFurther = further
@@ -238,13 +251,13 @@ type OIDCProviderInfo struct {
 	Name string `json:"name"`
 }
 
-// OIDCProviders lists the main provider first and the further providers in
+// OIDCProviders lists the main provider first and the other providers in
 // the order they are configured.
 func (s *Store) OIDCProviders() []OIDCProviderInfo {
-	if s.oidc == nil {
-		return []OIDCProviderInfo{}
+	providers := []OIDCProviderInfo{}
+	if s.oidc != nil {
+		providers = append(providers, OIDCProviderInfo{Key: OIDCMainProviderKey, Name: s.oidc.cfg.Name})
 	}
-	providers := []OIDCProviderInfo{{Key: OIDCMainProviderKey, Name: s.oidc.cfg.Name}}
 	for _, key := range s.oidcOrder {
 		providers = append(providers, OIDCProviderInfo{Key: key, Name: s.oidcFurther[key].cfg.Name})
 	}
@@ -260,8 +273,8 @@ func (s *Store) OIDCProvider(key string) (OIDCProviderInfo, bool) {
 	return OIDCProviderInfo{Key: o.key, Name: o.cfg.Name}, true
 }
 
-// OIDCProviderName returns the configured provider's name, or "" when single
-// sign-on is off.
+// OIDCProviderName returns the main provider's name, or "" when no main
+// provider is configured.
 func (s *Store) OIDCProviderName() string {
 	if s.oidc == nil {
 		return ""
@@ -272,10 +285,23 @@ func (s *Store) OIDCProviderName() string {
 // OIDCLoginURL returns the admin's sign-in page, where callback failures are
 // sent with a reason. It is "" when single sign-on is off.
 func (s *Store) OIDCLoginURL() string {
-	if s.oidc == nil {
+	adminURL := s.oidcAdminURL()
+	if adminURL == "" {
 		return ""
 	}
-	return s.oidc.cfg.AdminURL + "/login"
+	return adminURL + "/login"
+}
+
+// oidcAdminURL is the admin address every configured provider shares. It does
+// not depend on a main provider, so a GitHub-only configuration works.
+func (s *Store) oidcAdminURL() string {
+	if s.oidc != nil {
+		return s.oidc.cfg.AdminURL
+	}
+	for _, key := range s.oidcOrder {
+		return s.oidcFurther[key].cfg.AdminURL
+	}
+	return ""
 }
 
 // discover does not hold mu across the discovery request, so a slow provider
@@ -419,7 +445,7 @@ func (s *Store) OIDCTwoFactorURL(returnTo string, step LoginResult) string {
 	case !step.CanUseRecoveryCode:
 		q.Set("sso", "two_factor_app")
 	}
-	if path, ok := strings.CutPrefix(returnTo, s.oidc.cfg.AdminURL); ok && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && path != "/" {
+	if path, ok := strings.CutPrefix(returnTo, s.oidcAdminURL()); ok && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && path != "/" {
 		q.Set("redirect", path)
 	}
 	return login + "?" + q.Encode()
@@ -433,7 +459,8 @@ type OIDCStart struct {
 }
 
 // StartOIDCSignIn records a single-use sign-in state and returns the
-// provider's authorization URL, with PKCE and a nonce. returnTo is where the
+// provider's authorization URL, with PKCE and, at an OpenID Connect
+// provider, a nonce. returnTo is where the
 // browser goes after signing in; an unsafe target is a ValidationError.
 // keepSignedIn is LoginMetadata.KeepSignedIn for the session the callback starts.
 func (s *Store) StartOIDCSignIn(ctx context.Context, returnTo string, keepSignedIn bool) (OIDCStart, error) {
@@ -477,12 +504,18 @@ func (s *Store) StartOIDCInviteSignIn(ctx context.Context, token string) (OIDCSt
 // the invite's token hash, sealed with the verifier, so a link an
 // administrator replaced mid-sign-in cannot accept the replacement.
 func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, keepSignedIn bool, inviteID *uuid.UUID, inviteHash []byte, connectUserID, connectSessionID *uuid.UUID) (OIDCStart, error) {
-	p, err := o.discover(ctx)
-	if err != nil {
-		return OIDCStart{}, err
+	var p *oidc.Provider
+	var err error
+	if !o.isGitHub() {
+		p, err = o.discover(ctx)
+		if err != nil {
+			return OIDCStart{}, err
+		}
 	}
 	selectAccount := false
-	if connectUserID != nil && !o.cfg.OmitSelectAccount {
+	if connectUserID != nil && o.isGitHub() {
+		selectAccount = true
+	} else if connectUserID != nil && !o.cfg.OmitSelectAccount {
 		selectAccount, err = selectAccountAllowed(p)
 		if err != nil {
 			return OIDCStart{}, fmt.Errorf("oidc discovery: %w", err)
@@ -522,11 +555,16 @@ func (s *Store) startOIDC(ctx context.Context, o *oidcSignIn, target string, kee
 	if err != nil {
 		return OIDCStart{}, fmt.Errorf("save oidc state: %w", err)
 	}
-	options := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)}
-	if selectAccount {
-		options = append(options, oauth2.SetAuthURLParam("prompt", "select_account"))
+	var authURL string
+	if o.isGitHub() {
+		authURL = o.githubAuthorizeURL(state, verifier, selectAccount)
+	} else {
+		options := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)}
+		if selectAccount {
+			options = append(options, oauth2.SetAuthURLParam("prompt", "select_account"))
+		}
+		authURL = o.oauth(p).AuthCodeURL(state, options...)
 	}
-	authURL := o.oauth(p).AuthCodeURL(state, options...)
 	return OIDCStart{URL: authURL, Binding: binding}, nil
 }
 
@@ -636,6 +674,9 @@ func (s *Store) verifyOIDCCode(ctx context.Context, o *oidcSignIn, code, verifie
 	if code == "" {
 		return oidcIdentity{}, ErrOIDCState
 	}
+	if o.isGitHub() {
+		return o.verifyGitHubCode(ctx, code, verifier)
+	}
 	p, err := o.discover(ctx)
 	if err != nil {
 		return oidcIdentity{}, err
@@ -699,8 +740,8 @@ func (s *Store) finishOIDCSignIn(ctx context.Context, o *oidcSignIn, st oidcSpen
 	meta.oidcProviderName = o.cfg.Name
 	meta = cleanLoginMetadata(meta)
 	res, err := s.signInWithOIDC(ctx, o, id, st.inviteID, st.inviteHash, meta)
-	if refusal, ok := errors.AsType[*OIDCRefusal](err); ok && id.email != "" {
-		if err := s.recordLogin(ctx, nil, id.email, false, "oidc", meta); err != nil {
+	if refusal, ok := errors.AsType[*OIDCRefusal](err); ok && id.accountName() != "" {
+		if err := s.recordLogin(ctx, nil, id.accountName(), false, "oidc", meta); err != nil {
 			return OIDCResult{}, err
 		}
 		return OIDCResult{}, refusal
@@ -759,20 +800,31 @@ type OIDCConnectResult struct {
 	IdentityID  uuid.UUID
 	Provider    string
 	Email       string
+	Username    string
 	ConnectedAt time.Time
 	Changed     bool
 }
 
+// AccountName is the email or username shown for the connected account.
+func (r OIDCConnectResult) AccountName() string {
+	if r.Email != "" {
+		return r.Email
+	}
+	return r.Username
+}
+
 func (s *Store) connectOIDCIdentity(ctx context.Context, o *oidcSignIn, id oidcIdentity, returnTo string, userID, sessionID, currentSessionID uuid.UUID) (OIDCConnectResult, error) {
-	if id.email == "" || !id.claims.emailVerified() {
-		return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedUnverifiedEmail}
-	}
-	policy, err := s.GetOIDCPolicy(ctx)
-	if err != nil {
-		return OIDCConnectResult{}, err
-	}
-	if !oidcDomainAllowed(policy.AllowedDomains, id) {
-		return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedDomain}
+	if !o.isGitHub() {
+		if id.email == "" || !id.claims.emailVerified() {
+			return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedUnverifiedEmail}
+		}
+		policy, err := s.GetOIDCPolicy(ctx)
+		if err != nil {
+			return OIDCConnectResult{}, err
+		}
+		if !oidcDomainAllowed(policy.AllowedDomains, id) {
+			return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedDomain}
+		}
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (OIDCConnectResult, error) {
 		var active bool
@@ -811,7 +863,10 @@ func (s *Store) connectOIDCIdentity(ctx context.Context, o *oidcSignIn, id oidcI
 		case err == nil && owner != userID:
 			return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedAlreadyConnected}
 		case err == nil:
-			return OIDCConnectResult{ReturnTo: returnTo, User: u, IdentityID: identityID, Provider: o.cfg.Name, Email: id.email, ConnectedAt: connectedAt}, nil
+			if _, err := tx.Exec(ctx, `UPDATE user_identities SET email = $2, username = $3 WHERE id = $1`, identityID, id.email, id.username); err != nil {
+				return OIDCConnectResult{}, err
+			}
+			return OIDCConnectResult{ReturnTo: returnTo, User: u, IdentityID: identityID, Provider: o.cfg.Name, Email: id.email, Username: id.username, ConnectedAt: connectedAt}, nil
 		case !errors.Is(err, pgx.ErrNoRows):
 			return OIDCConnectResult{}, err
 		}
@@ -826,8 +881,8 @@ func (s *Store) connectOIDCIdentity(ctx context.Context, o *oidcSignIn, id oidcI
 		if err != nil {
 			return OIDCConnectResult{}, err
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email)
-			VALUES ($1, $2, $3, $4, $5) RETURNING created_at`, identityID, userID, issuers[0], id.subject, id.email).Scan(&connectedAt)
+		err = tx.QueryRow(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email, username)
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at`, identityID, userID, issuers[0], id.subject, id.email, id.username).Scan(&connectedAt)
 		if db.IsUniqueViolation(err) {
 			return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedAlreadyConnected}
 		}
@@ -835,18 +890,27 @@ func (s *Store) connectOIDCIdentity(ctx context.Context, o *oidcSignIn, id oidcI
 			return OIDCConnectResult{}, err
 		}
 		if s.emailJobs != nil {
-			if _, err := s.emailJobs.InsertTx(ctx, tx, OIDCConnectedMailArgs{UserID: userID, Provider: o.cfg.Name, Email: id.email}, nil); err != nil {
+			if _, err := s.emailJobs.InsertTx(ctx, tx, OIDCConnectedMailArgs{UserID: userID, Provider: o.cfg.Name, Email: id.accountName()}, nil); err != nil {
 				return OIDCConnectResult{}, err
 			}
 		}
-		return OIDCConnectResult{ReturnTo: returnTo, User: u, IdentityID: identityID, Provider: o.cfg.Name, Email: id.email, ConnectedAt: connectedAt, Changed: true}, nil
+		return OIDCConnectResult{ReturnTo: returnTo, User: u, IdentityID: identityID, Provider: o.cfg.Name, Email: id.email, Username: id.username, ConnectedAt: connectedAt, Changed: true}, nil
 	})
 }
 
-// oidcIdentity is the account a verified ID token names.
+// oidcIdentity is the account a verified provider answer names.
 type oidcIdentity struct {
-	issuer, subject, email string
-	claims                 oidcClaims
+	issuer, subject, email, username string
+	claims                           oidcClaims
+	github                           bool
+}
+
+// accountName is the identifier a screen may show for the provider account.
+func (id oidcIdentity) accountName() string {
+	if id.email != "" {
+		return id.email
+	}
+	return id.username
 }
 
 // issuers lists every spelling id's account may be stored under, the one new
@@ -885,16 +949,20 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 	if inviteID != nil && o.key != OIDCMainProviderKey {
 		return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedNotLinked}
 	}
-	email := id.email
-	if email == "" || !id.claims.emailVerified() {
-		return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedUnverifiedEmail}
-	}
-	policy, err := s.GetOIDCPolicy(ctx)
-	if err != nil {
-		return LoginResult{}, err
-	}
-	if !oidcDomainAllowed(policy.AllowedDomains, id) {
-		return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedDomain}
+	email := id.accountName()
+	var policy OIDCPolicy
+	if !o.isGitHub() {
+		if id.email == "" || !id.claims.emailVerified() {
+			return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedUnverifiedEmail}
+		}
+		var err error
+		policy, err = s.GetOIDCPolicy(ctx)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		if !oidcDomainAllowed(policy.AllowedDomains, id) {
+			return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedDomain}
+		}
 	}
 	locked, err := lockedOut(ctx, s.pool, email, meta.ClientKey)
 	if err != nil {
@@ -956,7 +1024,11 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 			return LoginResult{}, err
 		}
 		if step.state == "verified" {
-			if err := s.recordLoginTx(ctx, tx, &u.ID, u.Email, true, "oidc", meta); err != nil {
+			historyEmail := u.Email
+			if id.github {
+				historyEmail = id.username
+			}
+			if err := s.recordLoginTx(ctx, tx, &u.ID, historyEmail, true, "oidc", meta); err != nil {
 				return LoginResult{}, err
 			}
 		}
@@ -996,8 +1068,8 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIdentity, 
 		}
 		// A password change or reset may have removed the identity while
 		// this transaction waited for the row lock.
-		tag, err := tx.Exec(ctx, `UPDATE user_identities SET email = $2, last_sign_in_at = now()
-			WHERE id = $1`, linkID, email)
+		tag, err := tx.Exec(ctx, `UPDATE user_identities SET email = $2, username = $3, last_sign_in_at = now()
+			WHERE id = $1`, linkID, id.email, id.username)
 		if err != nil {
 			return uuid.Nil, err
 		}
@@ -1057,8 +1129,8 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIdentity, 
 	if err != nil {
 		return uuid.Nil, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email, manages_email)
-		VALUES ($1, $2, $3, $4, $5, true)`, identityID, userID, issuers[0], id.subject, email)
+	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email, username, manages_email)
+		VALUES ($1, $2, $3, $4, $5, $6, true)`, identityID, userID, issuers[0], id.subject, email, id.username)
 	return userID, mapErr(err)
 }
 
@@ -1119,8 +1191,8 @@ func oidcInviteUser(ctx context.Context, tx pgx.Tx, provider string, id oidcIden
 	if err != nil {
 		return uuid.Nil, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email, manages_email)
-		VALUES ($1, $2, $3, $4, $5, true)`, identityID, userID, id.issuers()[0], id.subject, email)
+	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email, username, manages_email)
+		VALUES ($1, $2, $3, $4, $5, $6, true)`, identityID, userID, id.issuers()[0], id.subject, email, id.username)
 	return userID, mapErr(err)
 }
 

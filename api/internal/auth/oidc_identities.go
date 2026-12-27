@@ -31,9 +31,18 @@ type ConnectedAccount struct {
 	ID          uuid.UUID `json:"id"`
 	Provider    string    `json:"provider"`
 	ProviderKey string    `json:"provider_key,omitempty"`
-	Email       string    `json:"email"`
+	Email       string    `json:"email,omitempty"`
+	Username    string    `json:"username,omitempty"`
 	ConnectedAt time.Time `json:"connected_at"`
 	Current     bool      `json:"current"`
+}
+
+// AccountName is the email or username shown for the account.
+func (a ConnectedAccount) AccountName() string {
+	if a.Email != "" {
+		return a.Email
+	}
+	return a.Username
 }
 
 func oidcIssuerSpellings(issuer string) []string {
@@ -43,10 +52,10 @@ func oidcIssuerSpellings(issuer string) []string {
 // oidcIssuers is empty, never nil, without a provider: pgx sends nil as NULL,
 // and issuer = ANY(NULL) is NULL instead of false.
 func (s *Store) oidcIssuers() []string {
-	if s.oidc == nil {
-		return []string{}
+	issuers := []string{}
+	if s.oidc != nil {
+		issuers = oidcIssuerSpellings(s.oidc.cfg.IssuerURL)
 	}
-	issuers := oidcIssuerSpellings(s.oidc.cfg.IssuerURL)
 	for _, key := range s.oidcOrder {
 		issuers = append(issuers, oidcIssuerSpellings(s.oidcFurther[key].cfg.IssuerURL)...)
 	}
@@ -158,7 +167,7 @@ func (s *Store) ListOIDCProviderUsage(ctx context.Context) ([]OIDCProviderUsage,
 // name; an old configuration's issuer is all that is known of it.
 func (s *Store) ListConnectedAccounts(ctx context.Context, userID uuid.UUID) ([]ConnectedAccount, error) {
 	issuers := s.oidcIssuers()
-	rows, err := s.pool.Query(ctx, `SELECT id, issuer, email, created_at, issuer = ANY($2)
+	rows, err := s.pool.Query(ctx, `SELECT id, issuer, email, username, created_at, issuer = ANY($2)
 		FROM user_identities WHERE user_id = $1 ORDER BY created_at DESC, id`, userID, issuers)
 	if err != nil {
 		return nil, err
@@ -166,7 +175,7 @@ func (s *Store) ListConnectedAccounts(ctx context.Context, userID uuid.UUID) ([]
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ConnectedAccount, error) {
 		var a ConnectedAccount
 		var issuer string
-		if err := row.Scan(&a.ID, &issuer, &a.Email, &a.ConnectedAt, &a.Current); err != nil {
+		if err := row.Scan(&a.ID, &issuer, &a.Email, &a.Username, &a.ConnectedAt, &a.Current); err != nil {
 			return ConnectedAccount{}, err
 		}
 		a.Provider = issuer
@@ -250,7 +259,7 @@ func (s *Store) DisconnectConnectedAccount(ctx context.Context, userID, identity
 			}
 		}
 		if s.emailJobs != nil {
-			if _, err := s.emailJobs.InsertTx(ctx, tx, OIDCDisconnectedMailArgs{UserID: userID, Provider: out.Provider, Email: out.Email}, nil); err != nil {
+			if _, err := s.emailJobs.InsertTx(ctx, tx, OIDCDisconnectedMailArgs{UserID: userID, Provider: out.Provider, Email: out.AccountName()}, nil); err != nil {
 				return ConnectedAccount{}, err
 			}
 		}

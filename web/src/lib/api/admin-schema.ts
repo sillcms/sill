@@ -4275,7 +4275,7 @@ export interface paths {
         };
         /**
          * Start a single sign-on: sets the cms_oidc_binding cookie and redirects to the provider
-         * @description A browser navigation, not an API call. The sign-in state is single-use, bound to this browser through the cookie and valid for 10 minutes; the provider request carries S256 PKCE and a nonce.
+         * @description A browser navigation, not an API call. The sign-in state is single-use, bound to this browser through the cookie and valid for 10 minutes; the provider request carries S256 PKCE, and an OpenID Connect request carries a nonce.
          */
         get: operations["startOIDCSignIn"];
         put?: never;
@@ -4314,8 +4314,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A further provider's redirect back: verifies the sign-in and starts a session
-         * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure, as the main provider's callback does. The key must name a configured further provider; a state started for another provider is refused before any request goes to a provider.
+         * A further provider's or GitHub's redirect back: verifies the sign-in and starts a session
+         * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure, as the main provider's callback does. The key must name a configured further provider or github; a state started for another provider is refused before any request goes to a provider. GitHub signs in only an identity already connected to a Sill account, identifies it by the numeric account id and updates the stored username; no email is read or stored.
          */
         get: operations["finishOIDCSignInWithProvider"];
         put?: never;
@@ -7980,13 +7980,15 @@ export interface components {
             provider_key?: string;
             /**
              * Format: email
-             * @description Verified email the provider gave when the account was connected or last used.
+             * @description Verified email the provider gave when the account was connected or last used; absent for a provider without one, such as GitHub.
              */
-            email: string;
+            email?: string;
             /** Format: date-time */
             connected_at: string;
             /** @description Whether the account is of a provider configured now. */
             current: boolean;
+            /** @description Username the provider gave when the account was connected or last used; present for GitHub. */
+            username?: string;
         };
         Passkey: {
             /** Format: uuid */
@@ -8107,7 +8109,7 @@ export interface components {
         };
         OIDCProvider: {
             enabled: boolean;
-            /** @description Main provider name for the sign-in button; empty when single sign-on is off. */
+            /** @description Main provider name for the sign-in button; empty when no main provider is configured. */
             name: string;
             /** @description Every configured provider, main first. Issuer addresses are never exposed to anonymous callers. */
             providers: components["schemas"]["OIDCProviderSummary"][];
@@ -8137,7 +8139,7 @@ export interface components {
             link_verified_email: boolean;
         };
         OIDCSettings: {
-            /** @description Main provider name from the server configuration; empty when single sign-on is off. */
+            /** @description Main provider name from the server configuration; empty when no main provider is configured. */
             provider: string;
             /** @description Number of users with an account of the main provider. */
             users: number;

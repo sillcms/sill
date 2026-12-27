@@ -94,3 +94,14 @@ test('the security page links to the audit log', async () => {
   expect(without).toContain(NOTE);
   expect(without).not.toContain('Open audit log');
 });
+
+test('the security page describes GitHub without a main OpenID Connect provider', async () => {
+  const html = await renderPage({
+    provider: '',
+    providers: [{ key: 'github', name: 'GitHub', users: 1 }],
+  });
+  expect(html).toContain('GitHub');
+  expect(html).toContain('1 connected user');
+  expect(html).toContain('GitHub signs in only an account connected on Account security.');
+  expect(html).not.toContain('No provider is configured');
+});

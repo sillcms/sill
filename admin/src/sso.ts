@@ -60,7 +60,7 @@ const SSO_MESSAGES: Record<string, string> = {
   domain_not_allowed: 'Your email domain is not allowed to sign in here.',
   not_invited: 'There is no account for your email. Ask an administrator to add you.',
   not_linked:
-    'An account with your email exists but is not connected to this provider. Sign in with your password, or ask an administrator.',
+    'This provider account is not connected to an account here. Sign in another way, or ask an administrator.',
   two_factor_setup_required:
     'Your role needs two-step verification. Sign in with your password once to set it up.',
   account_unavailable: 'This account cannot sign in. Ask an administrator.',

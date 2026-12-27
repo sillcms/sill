@@ -119,6 +119,7 @@ type Config struct {
 	MailgunWebhookKey   logging.Secret
 	AdminURL            string
 	OIDC                OIDC
+	GitHub              GitHub
 
 	// SiteAISearch, SiteAIInput and SiteAITrain are the AI usage policy the
 	// renderer applies while agent_settings stores no value; the admin shows them.
@@ -649,6 +650,12 @@ func Load() (Config, error) {
 	}
 	if c.OIDC.IssuerURL != "" && c.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
 		return c, errors.New("ADMIN_URL is required when OIDC_ISSUER_URL is set in production")
+	}
+	if c.GitHub, err = loadGitHub(c.AdminURL); err != nil {
+		return c, err
+	}
+	if c.GitHub.ClientID != "" && c.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
+		return c, errors.New("ADMIN_URL is required when GITHUB_CLIENT_ID is set in production")
 	}
 	if c.WebhookAllowPrivate && c.Environment == "production" {
 		return c, errors.New("WEBHOOK_ALLOW_PRIVATE_ADDRESSES requires APP_ENV=development")

@@ -153,6 +153,10 @@ function IdentityNotice({ reason }: { reason: string }) {
   );
 }
 
+function connectedAccountName(account: ConnectedAccount): string {
+  return account.email || account.username || '';
+}
+
 function ConnectedAccountsCard() {
   const queryClient = useQueryClient();
   const provider = useQuery(ssoProviderQuery);
@@ -206,7 +210,7 @@ function ConnectedAccountsCard() {
             <thead>
               <tr>
                 <th scope="col">Provider</th>
-                <th scope="col">Email</th>
+                <th scope="col">Account</th>
                 <th scope="col">Connected</th>
                 <th scope="col" className="pg-act auth-act">
                   <span className="ui-sr">Actions</span>
@@ -219,7 +223,7 @@ function ConnectedAccountsCard() {
                   <td data-label="Provider">
                     {account.provider} {account.current && <Badge tone="ok">Configured now</Badge>}
                   </td>
-                  <td data-label="Email">{account.email}</td>
+                  <td data-label="Account">{connectedAccountName(account)}</td>
                   <td className="pg-mut" data-label="Connected">
                     {formatDate(account.connected_at)}
                   </td>
@@ -228,7 +232,7 @@ function ConnectedAccountsCard() {
                       <Button
                         size="sm"
                         variant="danger"
-                        aria-label={`Disconnect ${account.provider} account ${account.email}`}
+                        aria-label={`Disconnect ${account.provider} account ${connectedAccountName(account)}`}
                         onClick={() => setRemoving(account)}
                       >
                         Disconnect
@@ -256,7 +260,7 @@ function ConnectedAccountsCard() {
       {removing && (
         <ProofDialog
           title={`Disconnect ${removing.provider}?`}
-          description={`Enter your password to disconnect ${removing.email}. Your trust in every browser ends, and so do sessions those browsers started. Your other sessions end if they may have started with single sign-on, which includes every one that used a code or a passkey. This browser stays signed in.`}
+          description={`Enter your password to disconnect ${connectedAccountName(removing)}. Your trust in every browser ends, and so do sessions those browsers started. Your other sessions end if they may have started with single sign-on, which includes every one that used a code or a passkey. This browser stays signed in.`}
           submit={(proof) => disconnectConnectedAccount(removing.id, proof)}
           onSuccess={() => {
             setRemoving(null);
