@@ -5,6 +5,7 @@ import { bodyComparison, coverChanged, scalarComparisons } from './review-screen
 const base = {
   title: 'Live title',
   slug: 'live-title',
+  comments_closed: false,
   excerpt: 'Live excerpt',
   seo: { title: 'Live search title', description: 'Same description' },
   body: [{ _type: 'block', children: [{ _type: 'span', text: 'Live words' }] }],

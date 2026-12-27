@@ -61,6 +61,7 @@ function entry(id: string, title: string, authorId: string, status: Entry['statu
     updated_at: '2026-01-01T00:00:00Z',
     translation_status: 'done',
     source_changed: false,
+    comments_closed: false,
     excerpt: '',
     version: 1,
   };

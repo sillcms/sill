@@ -40,6 +40,7 @@ const event: Entry = {
   version: 1,
   translation_status: 'done',
   source_changed: false,
+  comments_closed: false,
   excerpt: '',
 };
 const english: TranslationProgress = { type: 'event', lang: 'en', name: 'English', entry_exists: true, entry_id: 'e1', status: 'draft', translation_status: 'done', source_changed: false };

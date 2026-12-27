@@ -8,6 +8,7 @@ import {
   Wrench,
   Check,
   ChevronDown,
+  MessageSquareText,
   ChevronRight,
   ChevronsUpDown,
   Columns3,
@@ -36,8 +37,10 @@ import { createContext, lazy, type ReactNode, Suspense, useContext, useEffect, u
 import { createPortal } from 'react-dom';
 import { useAdminEvents, useAdminEventsLive } from '../admin-events';
 import { logout, type Profile } from '../api';
+import { can } from '../capabilities';
 import { leaveAfterSignOut } from '../auth';
 import { type ContentModel, contentModelQuery } from '../content-model';
+import { pendingCommentsQuery } from '../comments';
 import { notificationKeys } from '../notifications';
 import { entryQuery } from '../entries';
 import { releaseQuery } from '../releases';
@@ -89,6 +92,7 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   settings: Settings,
   calendar: CalendarDays,
   release: Layers,
+  comment: MessageSquareText,
   integrations: Plug,
   tools: Wrench,
 };
@@ -182,7 +186,8 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
   const location = useRouterState({ select: (s) => s.location });
   const page = useScreenFade();
   const model = useQuery(contentModelQuery);
-  const groups = navGroups(user, counts.data, model.data);
+  const pendingComments = useQuery({ ...pendingCommentsQuery, enabled: can(user, 'comments:moderate') });
+  const groups = navGroups(user, counts.data, model.data, pendingComments.data);
   const entryId = entryIdFromPath(location.pathname);
   // Disabled: the editor route's loader fetches the entry; this only reads it.
   const entry = useQuery({ ...entryQuery(entryId ?? ''), enabled: false });

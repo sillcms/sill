@@ -4,13 +4,10 @@ import type { components, paths } from '../../web/src/lib/api/admin-schema';
 import { api, apiFile, storedIdSegment } from './api';
 import { explainRefusal } from './entry-save';
 
-// comments_closed arrives with the comment screen (#1193); until then the admin does not read it.
-type EntryLive = Omit<components['schemas']['EntryLive'], 'comments_closed'> & { comments_closed?: boolean };
 // version arrives with the autosave API (#22); until then it is absent.
 // terms_version arrives with Require approval (#364).
-export type Entry = Omit<components['schemas']['Entry'], 'comments_closed' | 'live'> & {
-  comments_closed?: boolean;
-  live?: EntryLive;
+export type Entry = Omit<components['schemas']['Entry'], 'live'> & {
+  live?: components['schemas']['EntryLive'];
   version?: number;
   terms_version?: number;
 };

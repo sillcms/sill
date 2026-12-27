@@ -15,7 +15,7 @@ export type SettingsSection = Exclude<typeof settingsSections[number]['id'], 'th
 export function settingSection(key: string): typeof settingsSections[number]['id'] {
   if (key === 'theme') return 'theme';
   if (key === 'default_language') return 'languages';
-  if (key === 'require_approval' || key === 'writing_brief') return 'editorial';
+  if (key === 'require_approval' || key === 'writing_brief' || key.startsWith('comments')) return 'editorial';
   if (key === 'scheduled_publishing' || key === 'render_mode' || key.startsWith('language_fallback')) return 'publishing';
   if (key.startsWith('cache_lifetime_seconds')) return 'cache';
   if (key === 'description' || key.endsWith('.description') || key.startsWith('seo_templates') ||

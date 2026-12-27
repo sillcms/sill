@@ -28,6 +28,7 @@ function settings(agent: AgentSettings = on): SiteSettings {
     scheduled_publishing: true,
     require_approval: false,
     writing_brief: '',
+    comments: { enabled: false, types: [], blocked_words: [] },
     cache_lifetime_seconds: {},
     cache_lifetime_default_seconds: {},
     render_mode: null,
@@ -64,6 +65,7 @@ function entry(seo: Entry['seo']): Entry {
     updated_at: '2026-01-01T00:00:00Z',
     translation_status: 'done',
     source_changed: false,
+    comments_closed: false,
     excerpt: '',
     version: 1,
   };

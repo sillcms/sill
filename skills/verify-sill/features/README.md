@@ -50,6 +50,7 @@ Each feature file has YAML frontmatter with `id`, `sources` (globs of the files 
 
 - [Home](home.md): dashboard cards, setup checklist, assignments, pipeline, health.
 - [Entries](entries.md): post and page lists, search, filters, editing, review, publishing.
+- [Comments](comments.md): moderation, filters, delete by address, settings and the entry option.
 - [Media](media.md): upload, search, details, alt text.
 - [Terms](terms.md): categories, tags and declared taxonomies, create, merge, the entry editor's pickers.
 - [Menus](menus.md): create, add items, copy to a language, delete.
