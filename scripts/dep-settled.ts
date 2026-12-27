@@ -67,14 +67,23 @@ export function isStable(version: string, ecosystem: Ecosystem): boolean {
 }
 
 export function parseBumps(title: string, body: string): Bump[] {
-  const grouped = [...body.matchAll(/^Updates `([^`]+)` from (\S+) to (\S+?)\.?$/gm)].map(
-    ([, name = "", from = "", to = ""]) => ({ name, from, to }),
-  );
+  // Dependabot shortens the body of a large group: the table lists every update,
+  // the "Updates" lines only the first ones. A small group has no table.
+  const grouped: Bump[] = [];
+  for (const pattern of [/^Updates `([^`]+)` from (\S+) to (\S+?)\.?$/gm, /^\| \[([^\]]+)\]\([^)]*\) \| `([^`]+)` \| `([^`]+)` \|\s*$/gm]) {
+    for (const [, name = "", from = "", to = ""] of body.matchAll(pattern)) {
+      if (!grouped.some((b) => b.name === name && b.from === from && b.to === to)) grouped.push({ name, from, to });
+    }
+  }
   if (grouped.length > 0) return grouped;
   const single = title.match(/^Bump (\S+) from (\S+) to (\S+?)(?: in \S+)?$/);
   if (!single) return [];
   const [, name = "", from = "", to = ""] = single;
   return [{ name, from, to }];
+}
+
+export function updateCount(title: string): number {
+  return Number(title.match(/ with (\d+) updates?$/)?.[1] ?? 1);
 }
 
 export function ecosystemFromBranch(branch: string): Ecosystem | null {
@@ -176,14 +185,30 @@ async function releases(ecosystem: Ecosystem, name: string, target: string): Pro
   }
 }
 
+export function alertsAreOff(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "stderr" in error &&
+    String(error.stderr).includes("Dependabot alerts are disabled for this repository")
+  );
+}
+
 function openAlerts(repo: string): Alert[] {
-  const out = run("gh", [
-    "api",
-    "--paginate",
-    `repos/${repo}/dependabot/alerts?state=open&per_page=100`,
-    "--jq",
-    ".[] | {name: .dependency.package.name, patched: .security_vulnerability.first_patched_version.identifier, manifest: .dependency.manifest_path}",
-  ]);
+  let out: string;
+  try {
+    out = run("gh", [
+      "api",
+      "--paginate",
+      `repos/${repo}/dependabot/alerts?state=open&per_page=100`,
+      "--jq",
+      ".[] | {name: .dependency.package.name, patched: .security_vulnerability.first_patched_version.identifier, manifest: .dependency.manifest_path}",
+    ]);
+  } catch (error) {
+    if (!alertsAreOff(error)) throw error;
+    console.error("dep-settled: Dependabot alerts are off for this repository, so a version that fixes an advisory is not recognized");
+    return [];
+  }
   return out
     .split("\n")
     .filter((line) => line !== "")
@@ -211,7 +236,9 @@ async function main(argv: string[]): Promise<number> {
     return 1;
   }
   const alerts = openAlerts(repo);
-  let ok = true;
+  const announced = updateCount(meta.title);
+  let ok = bumps.length >= announced;
+  if (!ok) console.log(`HOLD the title announces ${announced} updates, but only ${bumps.length} could be read`);
   for (const bump of bumps) {
     const verdict = judge(bump, await releases(ecosystem, bump.name, bump.to), ecosystem, alerts, dirs);
     ok &&= verdict.ok;

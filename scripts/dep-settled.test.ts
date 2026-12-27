@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { compareVersions, ecosystemFromBranch, judge, parseBumps } from "./dep-settled";
+import { alertsAreOff, compareVersions, ecosystemFromBranch, judge, parseBumps, updateCount } from "./dep-settled";
 
 describe("parseBumps", () => {
   test("reads a single bump from the title", () => {
@@ -18,6 +18,35 @@ describe("parseBumps", () => {
       { name: "github.com/pressly/goose/v3", from: "3.30.1", to: "3.30.2" },
     ]);
   });
+
+  test("reads the updates that only the table of a shortened body lists", () => {
+    const body = [
+      "Bumps the go-minor group with 2 updates in the /api directory:",
+      "| Package | From | To |",
+      "| --- | --- | --- |",
+      "| [github.com/redis/go-redis/v9](https://github.com/redis/go-redis) | `9.22.0` | `9.24.1` |",
+      "| [golang.org/x/net](https://github.com/golang/net) | `0.64.0` | `0.65.0` |",
+      "",
+      "Updates `github.com/redis/go-redis/v9` from 9.22.0 to 9.24.1",
+      "... _Description has been truncated_",
+    ].join("\n");
+    expect(parseBumps("Bump the go-minor group across 1 directory with 2 updates", body)).toEqual([
+      { name: "github.com/redis/go-redis/v9", from: "9.22.0", to: "9.24.1" },
+      { name: "golang.org/x/net", from: "0.64.0", to: "0.65.0" },
+    ]);
+  });
+});
+
+test("updateCount reads how many updates a title announces", () => {
+  expect(updateCount("Bump the go-minor group across 1 directory with 18 updates")).toBe(18);
+  expect(updateCount("Bump the js-minor group in /web with 1 update")).toBe(1);
+  expect(updateCount("Bump golang from 1.26.11-alpine to 1.27.0-alpine in /api")).toBe(1);
+});
+
+test("alertsAreOff accepts only GitHub's answer for a repository without alerts", () => {
+  expect(alertsAreOff({ stderr: "gh: Dependabot alerts are disabled for this repository. (HTTP 403)\n" })).toBe(true);
+  expect(alertsAreOff({ stderr: "gh: Resource not accessible by personal access token (HTTP 403)\n" })).toBe(false);
+  expect(alertsAreOff(new Error("spawn gh ENOENT"))).toBe(false);
 });
 
 test("ecosystemFromBranch", () => {
