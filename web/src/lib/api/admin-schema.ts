@@ -4098,7 +4098,7 @@ export interface paths {
         };
         /**
          * Compare an entry's pinned version with its latest
-         * @description Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.
+         * @description Returns the title, excerpt, body and comment state of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.
          */
         get: operations["compareReleaseEntry"];
         put?: never;
@@ -8618,6 +8618,8 @@ export interface components {
         ReleaseVersion: {
             title: string;
             excerpt: string;
+            /** @description Comments are closed on this version. */
+            comments_closed: boolean;
             /** @description Custom field values by field key. */
             fields: {
                 [key: string]: string | number | boolean | string[] | null;
@@ -8639,6 +8641,8 @@ export interface components {
             fields_changed: boolean;
             /** @description The pinned and latest bodies differ. */
             body_changed: boolean;
+            /** @description The pinned and latest comment states differ. */
+            comments_closed_changed: boolean;
         };
         ReleaseEntryInput: {
             /** Format: uuid */

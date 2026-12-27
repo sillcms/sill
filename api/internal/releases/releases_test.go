@@ -867,6 +867,61 @@ func TestReleaseCarriesCustomFields(t *testing.T) {
 	}
 }
 
+func TestReleaseComparesAndPreviewsPinnedCommentsClosed(t *testing.T) {
+	f := newReleaseFixture(t)
+	entry := f.entry(t, "comments-pin-"+uuid.NewString()[:8], "Comments")
+	release, err := f.store.Create(t.Context(), "Comments", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	closed := true
+	in := content.Input{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang, Title: entry.Title, CommentsClosed: &closed}
+	if _, err := f.content.Save(t.Context(), entry.ID, in, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := f.store.Compare(t.Context(), release.ID, entry.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.CommentsClosedChanged || c.Pinned.CommentsClosed || !c.Latest.CommentsClosed {
+		t.Errorf("comparison = %+v, want comments_closed changing from open in the pin to closed in the latest version", c)
+	}
+	preview, err := f.store.PreviewEntries(t.Context(), release.ID, f.editor)
+	if err != nil || len(preview) != 1 {
+		t.Fatalf("preview = %+v, %v, want the entry", preview, err)
+	}
+	if preview[0].CommentsClosed {
+		t.Error("preview closes comments with the latest value, want the pin's open value")
+	}
+
+	if _, err := f.store.Use(t.Context(), release.ID, entry.ID, "latest", f.editor); err != nil {
+		t.Fatal(err)
+	}
+	open := false
+	in.CommentsClosed = &open
+	if _, err := f.content.Save(t.Context(), entry.ID, in, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	c, err = f.store.Compare(t.Context(), release.ID, entry.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.CommentsClosedChanged || !c.Pinned.CommentsClosed || c.Latest.CommentsClosed {
+		t.Errorf("comparison after reopening = %+v, want comments_closed changing from closed in the pin to open in the latest version", c)
+	}
+	preview, err = f.store.PreviewEntries(t.Context(), release.ID, f.editor)
+	if err != nil || len(preview) != 1 {
+		t.Fatalf("preview after reopening = %+v, %v, want the entry", preview, err)
+	}
+	if !preview[0].CommentsClosed {
+		t.Error("preview reopens comments with the latest value, want the pin's closed value")
+	}
+}
+
 func TestReleasePinLeavesHiddenValuesOfAnotherTypeBehind(t *testing.T) {
 	f := newReleaseFixture(t)
 	declare := func(key string, fields ...model.Field) model.Type {

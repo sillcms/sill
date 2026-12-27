@@ -13,6 +13,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
+	"gocms/api/internal/comments"
 	"gocms/api/internal/db"
 )
 
@@ -84,7 +85,7 @@ func (s *Store) PurgeTrash(ctx context.Context) error {
 	var purged []uuid.UUID
 	var failed []error
 	for _, id := range ids {
-		_, err := s.write(ctx, id, nil, true, expired, false, func(tx pgx.Tx) (Entry, error) {
+		_, err := s.writeAfter(ctx, id, nil, true, expired, false, func(tx pgx.Tx) error { return comments.LockModerationTx(ctx, tx) }, func(tx pgx.Tx) (Entry, error) {
 			if err := checkNoRestoreTx(ctx, tx); err != nil {
 				return Entry{}, err
 			}
