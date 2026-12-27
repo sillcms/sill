@@ -130,7 +130,7 @@ test('editorial and publishing have their own working controls', async () => {
   expect(editorial).toContain('Require approval before publishing');
   expect(editorial).toContain('name="writing_brief"');
   expect(editorial).toContain('Allow visitor comments');
-  expect(editorial).toContain('Approved comments show on the site. The form for visitors follows in a later version.');
+  expect(editorial).toContain('Approved comments show on the site. Visitors write them in a form linked below each open entry; every comment waits for a moderator.');
   expect(editorial).toContain('Blocked words');
   expect(editorial).toContain('name="comments.blocked_words"');
   expect(editorial).not.toContain('Scheduled publishing');

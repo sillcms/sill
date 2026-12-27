@@ -36,10 +36,11 @@ A static build writes a search index to `pagefind/` next to the pages. The searc
 - **Without JavaScript.** The search page says that search needs JavaScript and shows no form. The rest of the site works without it.
 - **Size.** Measured on a laptop with 1,000 posts of about 400 words each: the index added 3.1 MB to the export (16.3 to 19.6 MB in all) and about 1.2 seconds to a 2.2-second build. A visitor's first search downloaded 139 KB, and later ones 25 to 57 KB.
 
-The front door sends no `Content-Security-Policy` for the site. If your host or proxy sends one, search needs these two directives:
+The front door sends no `Content-Security-Policy` for the site. If your host or proxy sends one, search and the comment form need these directives:
 
 - `script-src 'self' 'wasm-unsafe-eval'`: Pagefind is a script on your own site that runs WebAssembly. `'wasm-unsafe-eval'` allows WebAssembly and not `eval()`, so `'unsafe-eval'` is not needed, and neither is `'unsafe-inline'`.
 - `connect-src 'self'`: the script downloads the index from your own site.
+- `form-action 'self'`: the visitor comment form posts to its own site.
 
 The repository's tests run the home page and the search of each bundled theme under this strict policy. It assumes that media is on the site's own origin. Add the origins that your site loads anything else from, such as analytics:
 

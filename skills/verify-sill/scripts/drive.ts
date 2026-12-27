@@ -82,7 +82,7 @@ async function session(run: Run, stackDir: string, role: string): Promise<string
 }
 
 const usage =
-  "commands: open <path> [--as admin|editor|author|signed-out] [--site]; click|fill|select|expect --role <role> [--name <name>] " +
+  "commands: open <path> [--as admin|editor|author|signed-out] [--site] [--no-js]; click|fill|select|expect --role <role> [--name <name>] " +
   "[--value <text>|--option <label>|--text <text>|--absent] [--nth <n>]; expect --text <text> [--absent]; upload --label <name> --file <path>; " +
   "press --key <key>; snapshot|shot --path <file> [--mobile] [--dark]; api <method> <path> [--as <role>] [--body <json>]; http GET|HEAD <path>; " +
   "totp; passkey-register --name <name>; save-session --as <role>";
@@ -180,8 +180,11 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
         }
       }
       const path = pos[0] ?? "/";
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Emulation.setScriptExecutionDisabled", { value: flags["no-js"] === true });
       await page.goto(`${flags.site ? run.site_url : run.admin_url}${path}`, { waitUntil: "networkidle" });
       result.title = await page.title();
+      result.javascript = flags["no-js"] === true ? "off" : "on";
       break;
     }
     case "click":
