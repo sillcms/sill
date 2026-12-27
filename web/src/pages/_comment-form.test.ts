@@ -108,6 +108,7 @@ test("the form renders in the site shell with a token, the replied comment and n
   expect(html).toContain('action="/_comments/00000000-0000-4000-8000-000000000001/new?reply_to=00000000-0000-4000-8000-000000000010"');
   expect(html).toContain("The approved comment");
   expect(html).toContain('name="website"');
+  expect(html).toMatch(/<div class="comment-form-trap" aria-hidden="true">/);
   expect(html).toContain('lang="en"');
   expect(formReads).toEqual([parentID]);
 });

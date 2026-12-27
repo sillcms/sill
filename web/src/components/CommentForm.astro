@@ -54,7 +54,7 @@ const invalid = (field: string) => (fieldError(field) ? "true" : undefined);
       <textarea id="comment-body" name="body" required minlength="1" maxlength="5000" rows="8" aria-describedby={describedBy("body")} aria-invalid={invalid("body")}>{values.body}</textarea>
       {fieldError("body") && <p class="comment-form-error" id="comment-body-error">{fieldError("body")?.message}</p>}
     </div>
-    <div class="comment-form-trap">
+    <div class="comment-form-trap" aria-hidden="true">
       <label for="comment-website">Leave this field empty</label>
       <input id="comment-website" name="website" type="text" tabindex="-1" autocomplete="off" value={values.website} />
     </div>
