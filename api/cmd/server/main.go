@@ -274,7 +274,7 @@ func main() {
 		river.AddWorker(workers, notifications.NewDigestMailWorker(pool, contentStore, emailStore, cfg.AdminURL))
 	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
-	river.AddWorker(workers, comments.NewPurgeWorker(pool, notifier))
+	river.AddWorker(workers, comments.NewPurgeWorker(pool))
 	river.AddWorker(workers, content.NewLinkIndexWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))

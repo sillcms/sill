@@ -355,10 +355,6 @@ func (s *Store) BulkModerate(ctx context.Context, items []VersionedItem, state s
 }
 
 func (s *Store) notifyVisibilityTx(ctx context.Context, tx pgx.Tx, entries map[uuid.UUID]bool, summary string) error {
-	return notifyVisibilityTx(ctx, tx, s.notify, entries, summary)
-}
-
-func notifyVisibilityTx(ctx context.Context, tx pgx.Tx, notifier deploy.PublicChangeNotifier, entries map[uuid.UUID]bool, summary string) error {
 	tags := make([]string, 0, len(entries))
 	for id := range entries {
 		tags = append(tags, "comments:"+id.String())
@@ -366,12 +362,13 @@ func notifyVisibilityTx(ctx context.Context, tx pgx.Tx, notifier deploy.PublicCh
 	if len(tags) == 0 {
 		return nil
 	}
-	return notifier.PublicContentChangedTx(ctx, tx, tags, deploy.ChangeFor(ctx, summary))
+	return s.notify.PublicContentChangedTx(ctx, tx, tags, deploy.ChangeFor(ctx, summary))
 }
 
 // DeleteByEmail permanently deletes every comment with email, normalized as
 // stored addresses are. Replies of a deleted first comment become first
-// comments. It returns only how many rows were deleted.
+// comments; those that were hidden with it wait for a moderator again. It
+// returns only how many rows were deleted.
 func (s *Store) DeleteByEmail(ctx context.Context, email string) (int64, error) {
 	email = NormalizeEmail(email)
 	if err := checkEmail(email); err != nil {
@@ -399,14 +396,23 @@ func (s *Store) DeleteByEmail(ctx context.Context, email string) (int64, error) 
 		}
 		before := copyRows(rows)
 		after := map[uuid.UUID]rowState{}
+		hidden := []uuid.UUID{}
 		for id, row := range rows {
 			if doomedSet[id] {
 				continue
 			}
 			if row.parentID != nil && doomedSet[*row.parentID] {
+				if row.state == StateApproved && rows[*row.parentID].state != StateApproved {
+					row.state = StatePending
+					hidden = append(hidden, id)
+				}
 				row.parentID = nil
 			}
 			after[id] = row
+		}
+		if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'pending', version = version + 1,
+			updated_at = now(), state_changed_at = now() WHERE id = ANY($1)`, hidden); err != nil {
+			return 0, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE comments SET parent_id = NULL WHERE parent_id = ANY($1)`, doomed); err != nil {
 			return 0, err

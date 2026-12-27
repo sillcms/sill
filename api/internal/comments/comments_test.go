@@ -147,7 +147,7 @@ func TestPurgeExpiredDeletesTrashAfterThirtyDaysOnly(t *testing.T) {
 	oldSpam := comment(t, pool, entryID, commentSpec{state: comments.StateSpam, stateChangedAt: time.Now().Add(-31 * 24 * time.Hour)})
 	recent := comment(t, pool, entryID, commentSpec{state: comments.StateTrash, stateChangedAt: time.Now().Add(-29 * 24 * time.Hour)})
 
-	if err := comments.PurgeExpired(t.Context(), pool, deploy.NotifierFunc(deploy.RecordTagsTx)); err != nil {
+	if err := comments.PurgeExpired(t.Context(), pool); err != nil {
 		t.Fatalf("PurgeExpired: %v", err)
 	}
 	var oldExists, oldSpamExists, recentExists bool
@@ -162,6 +162,51 @@ func TestPurgeExpiredDeletesTrashAfterThirtyDaysOnly(t *testing.T) {
 	}
 	if !recentExists {
 		t.Fatal("29-day trash comment was purged")
+	}
+}
+
+// The replies of a comment a moderator removed were hidden with it, so nothing
+// that deletes the comment for good may bring them to the page.
+func TestPurgeExpiredDeletesTheHiddenRepliesOfAnOldSpamComment(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "purge-replies")
+	spam := comment(t, pool, entryID, commentSpec{state: comments.StateSpam, stateChangedAt: time.Now().Add(-31 * 24 * time.Hour)})
+	comment(t, pool, entryID, commentSpec{parent: &spam, state: comments.StateApproved})
+	keep := comment(t, pool, entryID, commentSpec{state: comments.StateApproved})
+
+	if err := comments.PurgeExpired(t.Context(), pool); err != nil {
+		t.Fatalf("PurgeExpired: %v", err)
+	}
+	rows, err := pool.Query(t.Context(), `SELECT id FROM comments`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 1 || left[0] != keep {
+		t.Errorf("comments left = %v, want only the approved first comment %s", left, keep)
+	}
+	if tags := pendingTags(t, pool); len(tags) != 0 {
+		t.Errorf("tags = %v, want none: nothing visible changed", tags)
+	}
+}
+
+func TestDeleteByEmailSendsHiddenRepliesBackToAModerator(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "delete-hidden")
+	spam := comment(t, pool, entryID, commentSpec{state: comments.StateSpam, email: "person@example.com"})
+	reply := comment(t, pool, entryID, commentSpec{parent: &spam, state: comments.StateApproved, email: "other@example.com"})
+
+	if _, err := store(pool).DeleteByEmail(t.Context(), "person@example.com"); err != nil {
+		t.Fatalf("DeleteByEmail: %v", err)
+	}
+	if got := stateOf(t, pool, reply); got != comments.StatePending {
+		t.Errorf("reply state = %q, want pending", got)
+	}
+	if tags := pendingTags(t, pool); len(tags) != 0 {
+		t.Errorf("tags = %v, want none: nothing visible changed", tags)
 	}
 }
 
@@ -201,6 +246,9 @@ func TestDeleteByEmailRemovesEveryStateAndLanguageAndPromotesReplies(t *testing.
 	}
 	if replyParent != nil {
 		t.Fatalf("reply parent = %v, want nil after its first comment was deleted", replyParent)
+	}
+	if got := stateOf(t, pool, reply); got != comments.StateApproved {
+		t.Fatalf("visible reply state = %q, want approved", got)
 	}
 	if got := stateOf(t, pool, keep); got != comments.StatePending {
 		t.Fatalf("unrelated comment state = %q, want pending", got)

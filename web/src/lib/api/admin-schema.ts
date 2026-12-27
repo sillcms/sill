@@ -987,7 +987,7 @@ export interface paths {
         put?: never;
         /**
          * Delete every comment with an email address
-         * @description Deletes the comments for good in every state and language. Replies of a deleted first comment become first comments. The audit row holds only the number deleted, never the address.
+         * @description Deletes the comments for good in every state and language. Replies of a deleted first comment become first comments; those that were hidden with it are pending again. The audit row holds only the number deleted, never the address.
          */
         post: operations["deleteCommentsByEmail"];
         delete?: never;
