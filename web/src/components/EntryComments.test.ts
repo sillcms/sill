@@ -22,7 +22,7 @@ beforeAll(async () => {
 afterAll(() => vite?.close());
 
 const comment = (id: string, name: string, body: string, created_at: string, parent_id?: string): PublicComment => ({ id, name, body, created_at, ...(parent_id ? { parent_id } : {}) });
-const one = comment("00000000-0000-4000-8000-000000000001", "Ada <b>Lovelace</b>", "first line\nsecond line", "2026-01-01T10:00:00Z");
+const one = comment("00000000-0000-4000-8000-000000000001", "Ada <b>Lovelace</b>", "first line\nsecond <i>line</i>", "2026-01-01T10:00:00Z");
 const two = comment("00000000-0000-4000-8000-000000000002", "Grace", "later thought", "2026-01-02T10:00:00Z");
 const reply = comment("00000000-0000-4000-8000-000000000003", " reply name ", "answer", "2026-01-01T11:00:00Z", one.id);
 
@@ -42,7 +42,7 @@ test("names and text are escaped text with line breaks and automatic direction",
   const html = await render([one]);
   expect(html).toContain("Ada &lt;b&gt;Lovelace&lt;/b&gt;");
   expect(html).not.toContain("<b>Lovelace</b>");
-  expect(html).toContain("first line\nsecond line");
+  expect(html).toContain("first line\nsecond &lt;i&gt;line&lt;/i&gt;");
   expect(html).toMatch(/<strong[^>]* dir="auto"/);
   expect(html).toMatch(/<p[^>]* dir="auto"/);
 });
@@ -61,6 +61,17 @@ test("an empty list renders no comments section", async () => {
 
 test("the date has no clock time, since a page can't know the visitor's time zone", async () => {
   expect(await render([one])).toContain(">Jan 1, 2026</time>");
+});
+
+test("the date does not depend on the time zone of the server that renders it", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles";
+  try {
+    expect(new Date("2026-01-01T00:30:00Z").getDate()).toBe(31);
+    expect(await render([{ ...one, created_at: "2026-01-01T00:30:00Z" }])).toContain(">Jan 1, 2026</time>");
+  } finally {
+    process.env.TZ = zone ?? "UTC";
+  }
 });
 
 test("the English texts say that they are English, and a cut list does not claim to be the whole", async () => {

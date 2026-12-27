@@ -18,7 +18,7 @@ for (const comment of comments) {
 }
 const visibleCount = roots.length + [...replies.values()].flat().length;
 const counted = visibleCount === 1 ? "1 comment" : `${visibleCount} comments`;
-const dates = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
+const dates = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeZone: "UTC" });
 ---
 {visibleCount > 0 && (
   <section class="entry-comments" aria-labelledby="entry-comments-heading" data-pagefind-ignore={isStaticOutput ? "" : undefined}>

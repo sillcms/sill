@@ -184,7 +184,7 @@ type PublicComment struct {
 const MaxPublicComments = 200
 
 // ListApprovedForEntry returns the approved comments of one published entry,
-// oldest first, and whether more than MaxPublicComments are visible. An
+// oldest first and a first comment before its replies, and whether more than MaxPublicComments are visible. An
 // approved reply is visible only under an approved first comment. It is
 // ErrNotFound when the entry is not published. The single query keeps the
 // visitor read to one database round trip.
@@ -199,14 +199,14 @@ func (s *Store) ListApprovedForEntry(ctx context.Context, entryID uuid.UUID) ([]
 				SELECT 1 FROM comments parent
 				WHERE parent.id = c.parent_id AND parent.entry_id = c.entry_id AND parent.state = 'approved'
 			))
-		ORDER BY c.created_at, c.id
+		ORDER BY c.created_at, c.parent_id IS NOT NULL, c.id
 		LIMIT 201
 	)
 	SELECT EXISTS (SELECT 1 FROM entries WHERE id = $1 AND status = 'published'
 			AND lang IN (SELECT code FROM languages WHERE active)),
 		COALESCE((SELECT json_agg(json_build_object(
 			'id', id, 'parent_id', parent_id, 'name', name, 'body', body, 'created_at', created_at
-		) ORDER BY created_at, id) FROM visible), '[]'::json)`, entryID).Scan(&published, &raw)
+		) ORDER BY created_at, parent_id IS NOT NULL, id) FROM visible), '[]'::json)`, entryID).Scan(&published, &raw)
 	if err != nil {
 		return nil, false, err
 	}

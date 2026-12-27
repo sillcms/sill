@@ -128,7 +128,7 @@ func TestPublicAPICommentsCarryTheEntryCommentTag(t *testing.T) {
 	var hits atomic.Int64
 	var sawCredentials atomic.Bool
 	cache := NewMemoryStore(1 << 20)
-	const id = "00000000-0000-4000-8000-000000000001"
+	const id = "abcdef00-0000-4000-8000-000000000001"
 	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) {
 		cfg.Cache = cache
 		cfg.CDNTagHeader = "Cache-Tag"

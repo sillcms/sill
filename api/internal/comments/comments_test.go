@@ -159,6 +159,28 @@ func TestListApprovedForEntryStopsAtTwoHundred(t *testing.T) {
 	}
 }
 
+// A reply saved in the same instant as its first comment can have the lower id.
+func TestListApprovedForEntryNeverCutsAFirstCommentFromItsReply(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "same-instant")
+	root, reply := uuid.MustParse("ffffffff-0000-4000-8000-000000000001"), uuid.MustParse("00000000-0000-4000-8000-000000000001")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO comments (id, entry_id, name, body, state, created_at)
+		SELECT gen_random_uuid(), $1, 'A visitor', 'Text', 'approved', '2026-01-01'::timestamptz + n * interval '1 second' FROM generate_series(1, 199) n`, entryID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO comments (id, entry_id, parent_id, name, body, state, created_at)
+		VALUES ($2, $1, NULL, 'A visitor', 'Text', 'approved', '2026-01-02'), ($3, $1, $2, 'A visitor', 'Text', 'approved', '2026-01-02')`, entryID, root, reply); err != nil {
+		t.Fatal(err)
+	}
+	list, more, err := store(pool).ListApprovedForEntry(t.Context(), entryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 200 || !more || list[199].ID != root {
+		t.Fatalf("len, more, last = %d, %v, %s; want 200, true and the first comment %s", len(list), more, list[len(list)-1].ID, root)
+	}
+}
+
 func TestListApprovedForEntryIsNotFoundForAnUnpublishedEntry(t *testing.T) {
 	pool := testdb.Open(t)
 	id := uuid.New()
@@ -178,6 +200,7 @@ func TestListApprovedForEntryIsNotFoundWhenTheLanguageIsInactive(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE entries SET status = 'published' WHERE id = $1`, entryID); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool) })
 	if _, err := pool.Exec(t.Context(), `UPDATE languages SET active = false WHERE code = 'en'`); err != nil {
 		t.Fatal(err)
 	}
