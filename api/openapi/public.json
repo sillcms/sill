@@ -163,6 +163,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ListTimeout"
           }
         },
         "description": "Returns at most 200 approved comments of the entry, oldest first, with replies under the comment they answer. An approved reply under a comment that is not approved is left out. Comments carry only id, parent_id, name, body and created_at: never an email address or moderation state. It is 404 when the entry is missing, unpublished or in the trash."

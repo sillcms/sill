@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/comments"
+	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
@@ -98,7 +99,7 @@ func TestListApprovedForEntryShowsOnlyVisibleApprovedOldestFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	list, more, err := store(pool).ListApprovedForEntry(t.Context(), entryID)
+	list, more, err := store(pool).ListApprovedForEntry(t.Context(), entryID, []string{"post"})
 	if err != nil {
 		t.Fatalf("ListApprovedForEntry: %v", err)
 	}
@@ -143,7 +144,7 @@ func TestListApprovedForEntryStopsAtTwoHundred(t *testing.T) {
 		}
 	}
 
-	list, more, err := store(pool).ListApprovedForEntry(t.Context(), entryID)
+	list, more, err := store(pool).ListApprovedForEntry(t.Context(), entryID, []string{"post"})
 	if err != nil {
 		t.Fatalf("ListApprovedForEntry: %v", err)
 	}
@@ -172,12 +173,33 @@ func TestListApprovedForEntryNeverCutsAFirstCommentFromItsReply(t *testing.T) {
 		VALUES ($2, $1, NULL, 'A visitor', 'Text', 'approved', '2026-01-02'), ($3, $1, $2, 'A visitor', 'Text', 'approved', '2026-01-02')`, entryID, root, reply); err != nil {
 		t.Fatal(err)
 	}
-	list, more, err := store(pool).ListApprovedForEntry(t.Context(), entryID)
+	list, more, err := store(pool).ListApprovedForEntry(t.Context(), entryID, []string{"post"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 200 || !more || list[199].ID != root {
-		t.Fatalf("len, more, last = %d, %v, %s; want 200, true and the first comment %s", len(list), more, list[len(list)-1].ID, root)
+	if len(list) != 200 || !more {
+		t.Fatalf("len, more = %d, %v; want 200, true", len(list), more)
+	}
+	if list[199].ID != root {
+		t.Fatalf("last = %s, want the first comment %s", list[199].ID, root)
+	}
+}
+
+func TestListApprovedForEntryStopsAtTheTimeLimit(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "slow-comments")
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(t.Context(), `LOCK TABLE comments IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*comments.ListTimeout)
+	defer cancel()
+	if _, _, err := store(pool).ListApprovedForEntry(ctx, entryID, []string{"post"}); !errors.Is(err, db.ErrTimeout) {
+		t.Fatalf("ListApprovedForEntry error = %v, want db.ErrTimeout", err)
 	}
 }
 
@@ -188,7 +210,7 @@ func TestListApprovedForEntryIsNotFoundForAnUnpublishedEntry(t *testing.T) {
 		VALUES ($1, 'post', 'draft-comments', 'en', $2, 'draft', 'draft-comments')`, id, uuid.New()); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := store(pool).ListApprovedForEntry(t.Context(), id)
+	_, _, err := store(pool).ListApprovedForEntry(t.Context(), id, []string{"post"})
 	if !errors.Is(err, comments.ErrNotFound) {
 		t.Fatalf("ListApprovedForEntry error = %v, want ErrNotFound", err)
 	}
@@ -204,7 +226,7 @@ func TestListApprovedForEntryIsNotFoundWhenTheLanguageIsInactive(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE languages SET active = false WHERE code = 'en'`); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := store(pool).ListApprovedForEntry(t.Context(), entryID)
+	_, _, err := store(pool).ListApprovedForEntry(t.Context(), entryID, []string{"post"})
 	if !errors.Is(err, comments.ErrNotFound) {
 		t.Fatalf("ListApprovedForEntry error = %v, want ErrNotFound", err)
 	}

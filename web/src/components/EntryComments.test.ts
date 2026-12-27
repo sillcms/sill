@@ -70,7 +70,8 @@ test("the date does not depend on the time zone of the server that renders it", 
     expect(new Date("2026-01-01T00:30:00Z").getDate()).toBe(31);
     expect(await render([{ ...one, created_at: "2026-01-01T00:30:00Z" }])).toContain(">Jan 1, 2026</time>");
   } finally {
-    process.env.TZ = zone ?? "UTC";
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
   }
 });
 

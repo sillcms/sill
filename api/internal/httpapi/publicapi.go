@@ -252,11 +252,16 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		return c.JSON(fiber.Map{"data": data})
 	})
 	get(publicapi.CommentsRoute, func(c fiber.Ctx) error {
+		// Other spellings uuid.Parse accepts would each be cached separately.
 		id, err := uuid.Parse(c.Params("entry"))
-		if err != nil {
+		if err != nil || id.String() != c.Params("entry") {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
-		list, more, err := d.Comments.ListApprovedForEntry(c.Context(), id)
+		var types []string
+		for _, typ := range publicContentModel(d).Manifest().Types {
+			types = append(types, typ.Key)
+		}
+		list, more, err := d.Comments.ListApprovedForEntry(c.Context(), id, types)
 		if err != nil {
 			return err
 		}

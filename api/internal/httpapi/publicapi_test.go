@@ -275,6 +275,41 @@ func TestPublicAPICommentsAreNotFoundForAnUnpublishedEntry(t *testing.T) {
 	}
 }
 
+func TestPublicAPICommentsOfAnUndeclaredTypeAreNotFound(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	entryID, _ := insertPublicAPIEntry(t, pool, lang, "removed-type", "published", &published, nil, "", "")
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET type = 'removed' WHERE id = $1`, entryID); err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/comments/"+entryID.String(), "", nil); status != http.StatusNotFound {
+		t.Fatalf("status = %d, body %s; want 404", status, raw)
+	}
+}
+
+// Every spelling that answers is a copy of its own in the page cache.
+func TestPublicAPICommentsAnswerOneSpellingOfTheID(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	inserted, _ := insertPublicAPIEntry(t, pool, lang, "one-spelling", "published", &published, nil, "", "")
+	const id = "abcdef00-0000-4000-8000-000000000001"
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET id = $2 WHERE id = $1`, inserted, id); err != nil {
+		t.Fatal(err)
+	}
+	for spelling, want := range map[string]int{
+		id:                              http.StatusOK,
+		strings.ToUpper(id):             http.StatusNotFound,
+		strings.ReplaceAll(id, "-", ""): http.StatusNotFound,
+		"urn:uuid:" + id:                http.StatusNotFound,
+	} {
+		if status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/comments/"+spelling, "", nil); status != want {
+			t.Errorf("%s: status = %d, body %s; want %d", spelling, status, raw, want)
+		}
+	}
+}
+
 func TestPublicAPIEntriesPaginateAndFilter(t *testing.T) {
 	app, pool := testApp(t)
 	lang := publicAPILanguage(t, pool)
@@ -532,7 +567,7 @@ func TestPublicAPITermsMenuLanguagesAndDiscovery(t *testing.T) {
 	}
 	sort.Strings(gotPaths)
 	wantPaths := []string{
-		"/content-model", "/entries", "/entries/{type}/{lang}/{slug}", "/globals/{lang}", "/languages", "/menus/{location}/{lang}", "/openapi.json", "/search", "/settings",
+		"/comments/{entry}", "/content-model", "/entries", "/entries/{type}/{lang}/{slug}", "/globals/{lang}", "/languages", "/menus/{location}/{lang}", "/openapi.json", "/search", "/settings",
 		"/terms", "/terms/{taxonomy}/{lang}/{slug}", "/terms/{taxonomy}/{lang}/{slug}/entries",
 	}
 	if fmt.Sprint(gotPaths) != fmt.Sprint(wantPaths) {

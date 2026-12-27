@@ -102,6 +102,19 @@ func checkPaths(t *testing.T, got, want, absent []string) {
 	}
 }
 
+// Moderation publishes only this tag, so a comment taken down must leave the
+// CDN with the same addresses as an edit of its entry.
+func TestCommentsTagGivesTheEntryAddresses(t *testing.T) {
+	f := setup(t)
+	want := expand(t, f, "entry:"+f.hello.String())
+	if len(want) == 0 {
+		t.Fatal("the entry tag gives no address")
+	}
+	if got := expand(t, f, "comments:"+f.hello.String()); !slices.Equal(got, want) {
+		t.Fatalf("comments tag = %v, want %v", got, want)
+	}
+}
+
 func TestExpandEntryAndGroupTags(t *testing.T) {
 	f := setup(t)
 	got := expand(t, f, "entry:"+f.hello.String(), "group:"+f.helloGroup.String(), "entry:"+f.start.String())
