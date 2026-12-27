@@ -1145,3 +1145,25 @@ func TestRestoreKeepsTheRecordsOfWhoDidWhat(t *testing.T) {
 		t.Errorf("ended view-as sessions = %q, want %q", got, wantViews)
 	}
 }
+
+func TestRestoreKeepsAGitHubIdentityWithItsUsername(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin := db.user("administrator")
+	linked := db.user("editor")
+	db.exec(`INSERT INTO user_identities (id, user_id, issuer, subject, email, username)
+		VALUES (gen_random_uuid(), $1, 'https://github.com', '12345', '', 'octocat')`, linked)
+	backupID := backUp(t, s, pool)
+
+	db.exec(`UPDATE user_identities SET subject = '67890', username = 'renamed' WHERE user_id = $1`, linked)
+	restoreAs(t, s, pool, admin, backupID)
+
+	var subject, email, username string
+	if err := pool.QueryRow(t.Context(), `SELECT subject, email, username FROM user_identities
+		WHERE user_id = $1 AND issuer = 'https://github.com'`, linked).Scan(&subject, &email, &username); err != nil {
+		t.Fatal(err)
+	}
+	if subject != "67890" || email != "" || username != "renamed" {
+		t.Errorf("restored GitHub identity = subject %q, email %q, username %q; want the identity just before the restore", subject, email, username)
+	}
+}

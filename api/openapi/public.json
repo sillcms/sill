@@ -890,6 +890,7 @@
           "fields",
           "seo",
           "excerpt",
+          "comments_closed",
           "cover",
           "published_at",
           "updated_at",
@@ -952,6 +953,10 @@
           "excerpt": {
             "type": "string",
             "description": "The editor's summary of the entry; empty when none was written."
+          },
+          "comments_closed": {
+            "type": "boolean",
+            "description": "Whether the entry closes visitor comments. It can only close them, never open them when the site or type settings do."
           },
           "cover": {
             "type": [

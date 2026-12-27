@@ -262,6 +262,8 @@ export interface components {
             og_image_version?: string;
             /** @description The editor's summary of the entry; empty when none was written. */
             excerpt: string;
+            /** @description Whether the entry closes visitor comments. It can only close them, never open them when the site or type settings do. */
+            comments_closed: boolean;
             /** @description The entry's cover image, or null when it has none. */
             cover: {
                 /** Format: uuid */

@@ -511,6 +511,17 @@ func main() {
 			fatal("single sign-on configuration", err)
 		}
 	}
+	if cfg.GitHub.ClientID != "" {
+		if err := authStore.ConfigureGitHub(auth.GitHubConfig{
+			ClientID:      cfg.GitHub.ClientID,
+			ClientSecret:  string(cfg.GitHub.ClientSecret),
+			CallbackURL:   cfg.GitHub.CallbackURL,
+			AdminURL:      cfg.AdminURL,
+			ReturnOrigins: cfg.OIDC.ReturnOrigins,
+		}); err != nil {
+			fatal("GitHub sign-in configuration", err)
+		}
+	}
 	previewStore := previews.NewStore(pool)
 	previewStore.MaxTokenLifetime = cfg.TokenMaxLifetime
 	app := httpapi.New(httpapi.Deps{

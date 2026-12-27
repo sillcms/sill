@@ -32,7 +32,7 @@ func TestCustomRolesCannotHoldWhatOnlyAdministratorsMay(t *testing.T) {
 		"entries:read", "entries:create", "entries:edit_own", "entries:publish_own", "entries:delete_own",
 		"entries:edit_any", "entries:publish_any", "entries:delete_any", "media:upload", "media:manage_any",
 		"menus:manage", "terms:manage", "redirects:manage", "integrations:read", "deploys:run", "cache:purge_paths",
-		"tokens:manage_own", "preferences:manage_own",
+		"comments:moderate", "tokens:manage_own", "preferences:manage_own",
 	}
 	forbidden := []Capability{
 		"users:manage", "tokens:manage_any", "settings:manage", "webhooks:manage", "deploys:manage",

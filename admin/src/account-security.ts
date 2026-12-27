@@ -53,7 +53,8 @@ export const passkeysQuery = queryOptions({
 
 export const connectedAccountsQuery = queryOptions({
   queryKey: accountSecurityKeys.connectedAccounts(),
-  queryFn: async ({ signal }) => (await api<{ data: ConnectedAccount[] }>('/session/identities', { signal })).data,
+  queryFn: async ({ signal }) =>
+    (await api<{ data: ConnectedAccount[] }>('/session/identities?include=without_email', { signal })).data,
   staleTime: 30_000,
 });
 

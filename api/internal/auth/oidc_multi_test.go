@@ -120,6 +120,41 @@ func TestOIDCProviderIssuerSpellingsCannotOverlap(t *testing.T) {
 	}
 }
 
+func TestOIDCFurtherProviderMayUseTheGitHubKey(t *testing.T) {
+	main, extra := oidctest.New(t), oidctest.New(t)
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	if err := store.ConfigureOIDCProviders(
+		oidcMultiTestConfig(main, "Main IdP", "/api/v1/admin/session/oidc/callback"),
+		[]OIDCProviderConfig{{Key: "github", Config: oidcMultiTestConfig(extra, "GitHub IdP", "/api/v1/admin/session/oidc/callback/github")}},
+	); err != nil {
+		t.Fatalf("ConfigureOIDCProviders with a provider keyed github: %v", err)
+	}
+	u, sessionID := oidcConnectUser(t, pool, store, "ada@example.test")
+
+	state, start := startOIDCConnectForProvider(t, store, "github", u.ID, sessionID)
+	connected, err := finishOIDCConnectForProvider(t, extra, store, "github", state, start, sessionID, nil)
+	if err != nil {
+		t.Fatalf("connect provider keyed github: %v", err)
+	}
+	accounts, err := store.ListConnectedAccounts(t.Context(), u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connected.Provider != "GitHub IdP" || len(accounts) != 1 || accounts[0].ProviderKey != "github" || accounts[0].Provider != "GitHub IdP" {
+		t.Fatalf("connected = %+v, accounts = %+v; want the custom provider keyed github", connected, accounts)
+	}
+
+	state, start = startOIDCForProvider(t, store, "github", "/")
+	signedIn, err := finishOIDCSignInForProvider(t, extra, store, "github", state, start, "code-signin", nil)
+	if err != nil {
+		t.Fatalf("sign in with provider keyed github: %v", err)
+	}
+	if signedIn.User.ID != u.ID {
+		t.Fatalf("signed-in user = %+v, want %s", signedIn.User, u.ID)
+	}
+}
+
 func TestOIDCFurtherProviderConnectSignInAndDisconnect(t *testing.T) {
 	main, extra := oidctest.New(t), oidctest.New(t)
 	store, pool := oidcTwoProviderStore(t, main, extra, OIDCPolicy{})

@@ -26,11 +26,7 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 
 	app.Get("/api/v1/admin/session/oidc", func(c fiber.Ctx) error {
 		providers := d.Auth.OIDCProviders()
-		name := ""
-		if len(providers) > 0 {
-			name = providers[0].Name
-		}
-		return sendData(c, fiber.StatusOK, fiber.Map{"enabled": len(providers) > 0, "name": name, "providers": providers})
+		return sendData(c, fiber.StatusOK, fiber.Map{"enabled": len(providers) > 0, "name": d.Auth.OIDCProviderName(), "providers": providers})
 	})
 
 	app.Get("/api/v1/admin/session/oidc/start", func(c fiber.Ctx) error {
@@ -119,7 +115,7 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 			connected := result.Connect
 			if connected.Changed {
 				recordWrite(c, d.Audit, &connected.User, audit.Input{
-					Action: "users.identity_connect", ObjectKind: "identity", ObjectID: connected.IdentityID.String(), ObjectName: identityAuditName(connected.Email, connected.Provider), Changes: 1,
+					Action: "users.identity_connect", ObjectKind: "identity", ObjectID: connected.IdentityID.String(), ObjectName: identityAuditName(connected.AccountName(), connected.Provider), Changes: 1,
 				})
 			}
 			notice := "connected"
@@ -216,8 +212,10 @@ func registerOIDCPolicyRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		users := 0
-		if len(providers) > 0 {
-			users = providers[0].Users
+		for _, provider := range providers {
+			if provider.Key == auth.OIDCMainProviderKey {
+				users = provider.Users
+			}
 		}
 		return sendData(c, fiber.StatusOK, oidcSettings{Provider: d.Auth.OIDCProviderName(), Users: users, Providers: providers, OIDCPolicy: p})
 	})
@@ -246,8 +244,10 @@ func registerOIDCPolicyRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		users := 0
-		if len(providers) > 0 {
-			users = providers[0].Users
+		for _, provider := range providers {
+			if provider.Key == auth.OIDCMainProviderKey {
+				users = provider.Users
+			}
 		}
 		return sendData(c, fiber.StatusOK, oidcSettings{Provider: d.Auth.OIDCProviderName(), Users: users, Providers: providers, OIDCPolicy: p})
 	})
