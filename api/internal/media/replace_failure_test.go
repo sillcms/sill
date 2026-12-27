@@ -129,6 +129,37 @@ func refuseWrites(t *testing.T, pool *pgxpool.Pool, table string, atCommit bool)
 	return allow
 }
 
+// recoverOnceHeld has the recovery of a failed replace ask for the row only when
+// another session has it. Waiting for the row first is not enough: when the
+// replace rolls back, PostgreSQL can give it to the recovery all the same.
+type recoverOnceHeld struct{ held chan struct{} }
+
+func (r recoverOnceHeld) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(q.SQL, "AND status='live' FOR NO KEY UPDATE") {
+		select {
+		case <-r.held:
+		case <-ctx.Done():
+		}
+	}
+	return ctx
+}
+
+func (recoverOnceHeld) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// storeWithOrder is a store on driver whose recovery waits until held is closed.
+func storeWithOrder(t *testing.T, f replaceFixture, driver storage.Driver) (store *Store, held chan struct{}) {
+	t.Helper()
+	held = make(chan struct{})
+	config := f.pool.Config()
+	config.ConnConfig.Tracer = recoverOnceHeld{held}
+	pool, err := pgxpool.NewWithConfig(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return NewStore(pool, driver, f.notify, nil), held
+}
+
 // purged reports whether a purge of the replaced file is committed.
 func purged(t *testing.T, pool *pgxpool.Pool, item Item) bool {
 	t.Helper()
@@ -353,6 +384,7 @@ func TestAReplaceKeepsBothFilesWhenItCannotCheckItsEnd(t *testing.T) {
 		setStorageWorkLimit(t, 3*time.Second, 500*time.Millisecond)
 		f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
 		refuseWrites(t, f.pool, "media", false)
+		store, held := storeWithOrder(t, f, flaky)
 		// Another session waits for the row and has it once the replace fails.
 		release, blocked := make(chan struct{}), make(chan error, 1)
 		var once sync.Once
@@ -362,6 +394,7 @@ func TestAReplaceKeepsBothFilesWhenItCannotCheckItsEnd(t *testing.T) {
 					tx, err := f.pool.Begin(context.Background())
 					if err == nil {
 						_, err = tx.Exec(context.Background(), `SELECT 1 FROM media WHERE id = $1 FOR UPDATE`, item.ID)
+						close(held)
 						<-release
 						_ = tx.Rollback(context.Background())
 					}
@@ -370,7 +403,7 @@ func TestAReplaceKeepsBothFilesWhenItCannotCheckItsEnd(t *testing.T) {
 				waitForLockWait(t, f.pool, &gatedDriver{})
 			})
 		}
-		_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(newFile), 10<<20, f.owner)
+		_, err := store.replaceNow(t.Context(), item.ID, bytes.NewReader(newFile), 10<<20, f.owner)
 		close(release)
 		if err := <-blocked; err != nil {
 			t.Fatal(err)
@@ -389,6 +422,7 @@ func TestOverlappingReplacesThatFailBringTheOldFileBack(t *testing.T) {
 	firstFile, secondFile := pngOf(t, 12, 6, 200), pngOf(t, 16, 6, 90)
 	second := &flakyDriver{Driver: f.driver, key: item.StorageKey}
 	secondStore := NewStore(f.pool, second, f.notify, nil)
+	firstStore, held := storeWithOrder(t, f, first)
 
 	var startSecond, awaitFirst sync.Once
 	firstDone, secondDone := make(chan struct{}), make(chan error, 1)
@@ -403,9 +437,12 @@ func TestOverlappingReplacesThatFailBringTheOldFileBack(t *testing.T) {
 		})
 	}
 	second.onWrite = func() {
-		awaitFirst.Do(func() { <-firstDone })
+		awaitFirst.Do(func() {
+			close(held) // the second replace writes with the row locked
+			<-firstDone
+		})
 	}
-	_, firstErr := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(firstFile), 10<<20, f.owner)
+	_, firstErr := firstStore.replaceNow(t.Context(), item.ID, bytes.NewReader(firstFile), 10<<20, f.owner)
 	close(firstDone)
 	secondErr := <-secondDone
 

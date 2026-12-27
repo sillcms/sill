@@ -61,7 +61,8 @@ func TestRegistrationWaitsForFenceCommit(t *testing.T) {
 	for {
 		var waiting bool
 		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_locks
-			WHERE locktype = 'advisory' AND classid = $1::oid AND objid = $2::oid AND NOT granted)`,
+			WHERE locktype = 'advisory' AND classid = $1::oid AND objid = $2::oid AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`,
 			serverMembershipLockKey>>32, serverMembershipLockKey&0xffffffff).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
