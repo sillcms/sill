@@ -152,7 +152,7 @@ async function mountComments({
   function CommentsTestRoute() {
     const search = page.useSearch();
     const navigate = page.useNavigate();
-    return <CommentsModeration search={search} onSearch={(update) => void navigate({ search: update })} />;
+    return <CommentsModeration search={search} onSearch={(update, options) => void navigate({ search: update, ...options })} />;
   }
   const history = createMemoryHistory({ initialEntries: [start] });
   const router = createRouter({ routeTree: root.addChildren([page]), history, origin: 'http://admin.test' });
@@ -300,8 +300,42 @@ test('an approved reply under an unapproved first comment says why it is hidden'
     await settle(() => document.body.textContent?.includes('Hidden, because the comment it answers is not approved') ?? false, 'the hidden-reply note');
     expect(document.body.textContent).toContain('First <b>comment</b>');
     expect(document.querySelector('.cm-body b')).toBeNull();
+    const headings = [...document.querySelectorAll('[role="dialog"] h3')].map((item) => item.textContent);
+    expect(headings).toEqual(['Comment', 'In answer to']);
     const bodies = [...document.querySelectorAll<HTMLElement>('.cm-body')].map((item) => item.className);
     expect(bodies.length).toBeGreaterThan(1);
+  } finally {
+    await page.close();
+  }
+});
+
+test('a comment on an entry the moderator may not open names no title, path or link', async () => {
+  const hidden = comment(1, 'pending', { entry: { id: ENTRY_ID, lang: 'en', restricted: true } });
+  const page = await mountComments({ rows: [hidden] });
+  try {
+    await settle(() => document.body.textContent?.includes('Person 1') ?? false, 'the comment');
+    const cell = document.querySelector('td[data-label="Entry"]');
+    expect(cell?.textContent).toBe('An entry you may not openen');
+    expect(cell?.querySelector('a')).toBeNull();
+    await act(async () => document.querySelector<HTMLElement>('.cm-open')?.click());
+    await settle(() => document.querySelector('[role="dialog"]') !== null, 'the open comment');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('An entry you may not open');
+    expect(document.querySelector('[role="dialog"] a')).toBeNull();
+  } finally {
+    await page.close();
+  }
+});
+
+test('approving everything on the last page shows the page before it', async () => {
+  const rows = Array.from({ length: 51 }, (_, n) => comment(n + 1));
+  const page = await mountComments({ start: '/comments?page=2', rows });
+  try {
+    await settle(() => document.querySelectorAll('.cm-open').length === 1, 'the last page');
+    await act(async () => document.querySelector<HTMLElement>('.cm-open')?.click());
+    await settle(() => button('Approve') !== undefined, 'the open comment');
+    await clickButton('Approve');
+    await settle(() => document.querySelectorAll('.cm-open').length === 50, 'the first page');
+    expect(page.history.location.search).not.toContain('page=2');
   } finally {
     await page.close();
   }

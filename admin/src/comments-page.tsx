@@ -41,6 +41,7 @@ export const CommentSearch = z.object({
 });
 export type CommentSearchValues = z.infer<typeof CommentSearch>;
 type SearchUpdater = (previous: CommentSearchValues) => CommentSearchValues;
+type OnSearch = (updater: SearchUpdater, options?: { replace: boolean }) => void;
 
 const EMPTY_ROWS: Comment[] = [];
 const CONFLICT_MESSAGE = 'A comment changed while you worked. The list was reloaded.';
@@ -72,12 +73,25 @@ function excerpt(body: string): string {
   return letters.length <= 140 ? flat : `${letters.slice(0, 140).join('')}…`;
 }
 
+function EntryName({ comment }: { comment: Comment }) {
+  if (comment.entry.restricted) return <span>An entry you may not open</span>;
+  return (
+    <Link to="/entries/$id" params={{ id: comment.entry_id }} className="cm-entry">
+      {comment.entry.title}
+    </Link>
+  );
+}
+
+function entryPlace({ entry }: Comment): string {
+  return entry.restricted ? entry.lang : `${entry.lang} · /${entry.slug}`;
+}
+
 export function CommentsModeration({
   search,
   onSearch,
 }: {
   search: CommentSearchValues;
-  onSearch: (updater: SearchUpdater) => void;
+  onSearch: OnSearch;
 }) {
   const queryClient = useQueryClient();
   const session = useQuery(sessionQuery);
@@ -198,6 +212,13 @@ export function CommentsModeration({
     });
   }, [rows]);
 
+  // Moderating the last page empties it, so the list moves to the page before.
+  const lastPage = Math.max(1, Math.ceil((list.data?.total ?? 0) / COMMENT_PAGE_SIZE));
+  const pastEnd = list.data !== undefined && !list.isPlaceholderData && search.page > lastPage;
+  useEffect(() => {
+    if (pastEnd) onSearch((previous) => ({ ...previous, page: lastPage }), { replace: true });
+  }, [pastEnd, lastPage, onSearch]);
+
   useEffect(() => {
     if (!focusAfter) return;
     const target = rows.length > 0 ? rows[Math.min(focusAfter.index, rows.length - 1)] : undefined;
@@ -245,7 +266,6 @@ export function CommentsModeration({
   const allOnPage = rows.length > 0 && rows.every((comment) => selected.includes(comment.id));
   const someOnPage = rows.some((comment) => selected.includes(comment.id));
   const total = list.data?.total ?? 0;
-  const pageCount = Math.max(1, Math.ceil(total / COMMENT_PAGE_SIZE));
   const loadMessage = session.data && !allowed ? 'Your role cannot moderate comments.' : 'Could not load comments.';
 
   return (
@@ -366,10 +386,8 @@ export function CommentsModeration({
                     </button>
                   </td>
                   <td data-label="Entry">
-                    <Link to="/entries/$id" params={{ id: comment.entry_id }} className="cm-entry">
-                      {comment.entry.title}
-                    </Link>
-                    <span className="pg-sub">{comment.entry.lang} · /{comment.entry.slug}</span>
+                    <EntryName comment={comment} />
+                    <span className="pg-sub">{entryPlace(comment)}</span>
                   </td>
                   <td data-label="Time">
                     <time dateTime={comment.created_at}>{formatDateTime(comment.created_at)}</time>
@@ -415,7 +433,7 @@ export function CommentsModeration({
 
       {list.data && total > 0 && (
         <Pagination
-          page={Math.min(search.page, pageCount)}
+          page={Math.min(search.page, lastPage)}
           perPage={COMMENT_PAGE_SIZE}
           total={total}
           compact
@@ -639,10 +657,7 @@ function CommentDetail({
             <div className="pg-dl-row">
               <dt>Entry</dt>
               <dd>
-                <Link to="/entries/$id" params={{ id: comment.entry_id }}>
-                  {comment.entry.title}
-                </Link>{' '}
-                <span className="pg-mut">/{comment.entry.slug} · {comment.entry.lang}</span>
+                <EntryName comment={comment} /> <span className="pg-mut">{entryPlace(comment)}</span>
               </dd>
             </div>
             <div className="pg-dl-row">
@@ -660,7 +675,7 @@ function CommentDetail({
 
           {comment.parent_id && (
             <section className="cm-detail-section" aria-labelledby="cm-parent-title">
-              <h3 id="cm-parent-title" className="st-h3">Answers</h3>
+              <h3 id="cm-parent-title" className="st-h3">In answer to</h3>
               {comment.state === 'approved' && parentComment && parentComment.state !== 'approved' && (
                 <p className="pg-alert">Hidden, because the comment it answers is not approved</p>
               )}

@@ -119,6 +119,8 @@ test('the editorial settings save the comments switch, types and blocked words',
     await settle(() => enable.getAttribute('aria-checked') === 'true', 'the enabled switch');
 
     const posts = labelledControl('checkbox', 'Posts');
+    expect(posts.closest('.ui-radio-group')?.querySelectorAll('[role="checkbox"]').length).toBe(2);
+    expect(document.body.textContent).toContain('A comment that contains one goes to spam.');
     await clickHiddenInput(posts);
     await settle(() => posts.getAttribute('aria-checked') === 'true', 'the posts checkbox');
     await act(async () => type('textarea[name="comments.blocked_words"]', 'spam\n scam \n'));

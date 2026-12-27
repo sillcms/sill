@@ -9,5 +9,5 @@ export const Route = createFileRoute('/_app/comments')({
 function CommentsRoute() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  return <CommentsModeration search={search} onSearch={(update) => void navigate({ search: update })} />;
+  return <CommentsModeration search={search} onSearch={(update, options) => void navigate({ search: update, ...options })} />;
 }

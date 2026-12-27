@@ -108,6 +108,7 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
   });
   const brief = useWatch({ control, name: 'writing_brief' });
   const lifetimes = useWatch({ control, name: 'cache_lifetime_seconds' });
+  const commentTypesId = useId();
   const model = useQuery(contentModelQuery);
   const commentTypes = (model.data?.types ?? []).filter((type) => type.url_pattern !== '');
 
@@ -369,7 +370,7 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
             )}
           />
         </Card>
-        <Card title="Comments" description="Choose the content types visitors may comment on, and which words a submission may not contain.">
+        <Card title="Comments" description="Choose the content types visitors may comment on, and the words that send a comment to spam.">
           <Controller
             control={control}
             name="comments.enabled"
@@ -386,31 +387,33 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
             control={control}
             name="comments.types"
             render={({ field }) => (
-              <div className="ui-field">
-                <span className="ui-label">Content types</span>
+              <div className="ui-field" role="group" aria-labelledby={commentTypesId}>
+                <span className="ui-label" id={commentTypesId}>Content types</span>
                 {model.isPending ? (
                   <p className="pg-note">Loading content types…</p>
                 ) : commentTypes.length === 0 ? (
                   <p className="pg-note">No content type has public pages.</p>
                 ) : (
-                  commentTypes.map((type) => (
-                    <Checkbox
-                      key={type.key}
-                      checked={field.value.includes(type.key)}
-                      onCheckedChange={(checked) =>
-                        field.onChange(checked ? [...field.value, type.key] : field.value.filter((key) => key !== type.key))
-                      }
-                    >
-                      {type.label}
-                    </Checkbox>
-                  ))
+                  <div className="ui-radio-group">
+                    {commentTypes.map((type) => (
+                      <Checkbox
+                        key={type.key}
+                        checked={field.value.includes(type.key)}
+                        onCheckedChange={(checked) =>
+                          field.onChange(checked ? [...field.value, type.key] : field.value.filter((key) => key !== type.key))
+                        }
+                      >
+                        {type.label}
+                      </Checkbox>
+                    ))}
+                  </div>
                 )}
               </div>
             )}
           />
           <Field
             label="Blocked words"
-            description="One per line. A submission containing one is refused."
+            description="One per line. A comment that contains one goes to spam."
             error={errors.comments?.blocked_words?.message}
           >
             <Textarea rows={5} autoComplete="off" autoCapitalize="none" spellCheck={false} {...register('comments.blocked_words')} />

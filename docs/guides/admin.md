@@ -192,9 +192,9 @@ The writing brief and the focus keyword stay in the admin: the public site, its 
 
 ## Moderate comments
 
-People who may moderate comments see **Comments** beside the entry lists, with the number waiting in **Pending**. The screen separates pending, approved, spam and trash comments and filters them by language, entry or exact email address. Opening a comment shows its full text, writer, address, entry and time, and the first comment when it answers one. Approve, mark as spam or move to trash one comment or the selected rows of the present page. **Delete everything from this address** first names how many comments that address has in every state and warns that there is no undo.
+People who may moderate comments see **Comments** beside the entry lists, with the number waiting in **Pending**. The screen separates pending, approved, spam and trash comments and filters them by language, entry or exact email address. Opening a comment shows its full text, writer, address, entry and time, and the first comment when it answers one. Of an entry you may not open, the screen shows only the language. Approve, mark as spam or move to trash one comment or the selected rows of the present page. **Delete everything from this address** first names how many comments that address has in every state and warns that there is no undo.
 
-**Settings → Editorial** turns visitor comments on, chooses the public content types they apply to and lists blocked words, one per line. While comments are on for a type, the entry editor's details have **Close comments** for one entry. Comments do not appear on the public site yet; that part follows in a later version.
+**Settings → Editorial** turns visitor comments on, chooses the public content types they apply to and lists blocked words, one per line: once visitors can comment, a comment that contains one goes to spam. While comments are on for a type, the entry editor's details have **Close comments** for one entry. Comments do not appear on the public site yet; that part follows in a later version.
 
 ## Live preview
 
