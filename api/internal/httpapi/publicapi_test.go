@@ -5,13 +5,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/sitecache"
+	"gocms/api/internal/testdb"
 )
 
 func publicAPILanguage(t *testing.T, pool *pgxpool.Pool) string {
@@ -189,6 +197,68 @@ func TestPublicAPICommentsAnswerHasNoEmailOrState(t *testing.T) {
 		if strings.Contains(text, leaked) {
 			t.Fatalf("public answer leaks %q: %s", leaked, text)
 		}
+	}
+}
+
+// publicAPIQueryCount counts the statements one pool sends.
+type publicAPIQueryCount struct{ atomic.Int64 }
+
+func (q *publicAPIQueryCount) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	q.Add(1)
+	return ctx
+}
+
+func (q *publicAPIQueryCount) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestSecondPublicCommentsReadRunsNoDatabaseQuery(t *testing.T) {
+	seed := testdb.Open(t)
+	cfg := seed.Config().Copy()
+	var queries publicAPIQueryCount
+	cfg.ConnConfig.Tracer = &queries
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	api := httptest.NewServer(adaptor.FiberApp(appOn(pool)))
+	t.Cleanup(api.Close)
+	door, err := sitecache.NewApp(sitecache.Config{
+		Origin:    "http://renderer.invalid",
+		APIOrigin: api.URL,
+		Cache:     sitecache.NewMemoryStore(1 << 20),
+		Timeout:   5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	lang := publicAPILanguage(t, seed)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	entryID, _ := insertPublicAPIEntry(t, seed, lang, "cached-comments", "published", &published, nil, "", "")
+	if _, err := seed.Exec(t.Context(), `INSERT INTO comments (id, entry_id, name, email, body, state)
+		VALUES ($1, $2, 'A reader', 'reader@example.com', 'Visible once cached', 'approved')`, uuid.New(), entryID); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/public/v1/comments/" + entryID.String()
+	get := func() int {
+		t.Helper()
+		resp, err := door.Test(httptest.NewRequest(http.MethodGet, path, nil), fiber.TestConfig{Timeout: 5 * time.Second})
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode
+	}
+	if status := get(); status != http.StatusOK {
+		t.Fatalf("first status = %d, want 200", status)
+	}
+	queries.Store(0)
+	if status := get(); status != http.StatusOK {
+		t.Fatalf("second status = %d, want 200", status)
+	}
+	if n := queries.Load(); n != 0 {
+		t.Fatalf("second comments read ran %d database queries, want 0", n)
 	}
 }
 
