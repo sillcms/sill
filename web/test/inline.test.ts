@@ -179,6 +179,7 @@ function mockCMS(): Server {
       const entry = entries.find((candidate) => candidate.type === type && candidate.lang === lang && candidate.slug === slug);
       return entry ? json(res, { data: entry }) : json(res, { error: "not found" }, 404);
     }
+    if (path.startsWith(`${apiPrefix}/comments/`)) return json(res, { data: [], more: false });
     if (path === `${apiPrefix}/terms`) return json(res, { data: [], next_cursor: null });
     if (path === `${apiPrefix}/globals/en`) return json(res, { data: { phone: "555 0100" } });
     if (path.startsWith(`${apiPrefix}/menus/`)) return json(res, { error: "not found" }, 404);
