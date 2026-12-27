@@ -220,8 +220,8 @@ func (s *Store) DisconnectConnectedAccount(ctx context.Context, userID, identity
 		var issuer string
 		var managedEmail bool
 		err := tx.QueryRow(ctx, `DELETE FROM user_identities WHERE id = $1 AND user_id = $2
-			RETURNING id, issuer, email, created_at, manages_email`, identityID, userID).
-			Scan(&out.ID, &issuer, &out.Email, &out.ConnectedAt, &managedEmail)
+			RETURNING id, issuer, email, username, created_at, manages_email`, identityID, userID).
+			Scan(&out.ID, &issuer, &out.Email, &out.Username, &out.ConnectedAt, &managedEmail)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ConnectedAccount{}, ErrConnectedAccountNotFound
 		}

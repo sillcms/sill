@@ -206,3 +206,27 @@ func TestDisconnectAuditOfAnUnconfiguredProviderNeverHoldsItsIssuer(t *testing.T
 		t.Fatalf("unconfigured-provider audit object name = %q, want only the account email", objectName)
 	}
 }
+
+func TestDisconnectAuditOfAnUnconfiguredGitHubProviderUsesOnlyItsUsername(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "owner@example.test")
+	cookie := oidcIdentityLogin(t, app)
+	var identityID string
+	if err := pool.QueryRow(t.Context(), `INSERT INTO user_identities (id, user_id, issuer, subject, email, username)
+		SELECT gen_random_uuid(), id, 'https://github.com', '12345', '', 'octocat' FROM users
+		WHERE email = 'owner@example.test' RETURNING id`).Scan(&identityID); err != nil {
+		t.Fatal(err)
+	}
+	resp := cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/session/identities/"+identityID, cookie, true,
+		`{"password":"`+sessionPassword+`"}`)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("disconnect = %d %s, want 204", resp.StatusCode, readResponseBody(t, resp))
+	}
+	var objectName string
+	if err := pool.QueryRow(t.Context(), `SELECT object_name FROM audit_log WHERE action = 'users.identity_disconnect' AND object_id = $1`, identityID).Scan(&objectName); err != nil {
+		t.Fatal(err)
+	}
+	if objectName != "octocat" {
+		t.Fatalf("unconfigured-GitHub audit object name = %q, want only the account username", objectName)
+	}
+}
