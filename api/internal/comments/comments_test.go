@@ -404,4 +404,11 @@ func TestCommentThreadRulesAreEnforced(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE comments SET parent_id = $2 WHERE id = $1`, root, other); err == nil || !strings.Contains(err.Error(), "comments thread one level deep") {
 		t.Fatalf("a comment with a reply became a reply itself: error = %v, want the one-level check", err)
 	}
+	// The foreign key is checked at the end of the statement, so the reply can
+	// be written before the comment it answers.
+	first, second := uuid.New(), uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO comments (id, entry_id, parent_id, name, body)
+		VALUES ($1, $2, $3, 'A visitor', 'Text'), ($3, $2, $4, 'A visitor', 'Text')`, second, entryID, first, root); err == nil || !strings.Contains(err.Error(), "comments thread one level deep") {
+		t.Fatalf("a reply to a reply in one statement: error = %v, want the one-level check", err)
+	}
 }
