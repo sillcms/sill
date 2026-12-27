@@ -31,8 +31,8 @@ const render = (comments: PublicComment[], more = false) => container.renderToSt
 test("approved comments render oldest first with replies nested one level", async () => {
   const html = await render([one, reply, two]);
   expect(html).toContain("3 comments");
-  expect(html).toContain('<ol class="entry-comments-list">');
-  expect(html).toContain('<ol class="entry-comment-replies">');
+  expect(html).toContain('<ol class="entry-comments-list" role="list">');
+  expect(html).toContain('<ol class="entry-comment-replies" role="list">');
   expect(html.indexOf("first line")).toBeLessThan(html.indexOf("answer"));
   expect(html.indexOf("answer")).toBeLessThan(html.indexOf("later thought"));
   expect(html).toContain('datetime="2026-01-01T10:00:00Z"');
@@ -57,4 +57,14 @@ test("a reply whose parent is absent stays hidden", async () => {
 
 test("an empty list renders no comments section", async () => {
   expect(await render([])).not.toContain("entry-comments");
+});
+
+test("the date has no clock time, since a page can't know the visitor's time zone", async () => {
+  expect(await render([one])).toContain(">Jan 1, 2026</time>");
+});
+
+test("the English texts say that they are English, and a cut list does not claim to be the whole", async () => {
+  const html = await render([one, two], true);
+  expect(html).toContain('<h2 id="entry-comments-heading" lang="en">More than 2 comments</h2>');
+  expect(html).toContain('<p class="entry-comments-more" lang="en">This page shows the first 2 comments.</p>');
 });
