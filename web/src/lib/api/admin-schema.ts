@@ -7937,7 +7937,7 @@ export interface components {
         LoginHistoryEntry: {
             /** Format: uuid */
             id: string;
-            /** Format: email */
+            /** @description Email of the account the attempt belongs to, or the username of a provider account without one, such as GitHub. */
             email: string;
             success: boolean;
             device: string;
@@ -7950,7 +7950,7 @@ export interface components {
              * @enum {string}
              */
             method: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc" | "trusted_browser";
-            /** @description Key of the single sign-on provider this attempt used (`main` or a key of OIDC_PROVIDERS); absent before it was recorded and for every other method. Never an issuer address */
+            /** @description Key of the single sign-on provider this attempt used (`main`, a key of OIDC_PROVIDERS, or `github` for the GitHub OAuth provider); absent before it was recorded and for every other method. Never an issuer address */
             provider_key?: string;
             /** @description Display name of the single sign-on provider when this attempt was recorded; absent before it was recorded and for every other method. Never an issuer address or an account email address */
             provider_name?: string;
@@ -7978,11 +7978,8 @@ export interface components {
             provider: string;
             /** @description Key of the configured provider this account belongs to; absent for an issuer no longer configured. */
             provider_key?: string;
-            /**
-             * Format: email
-             * @description Verified email the provider gave when the account was connected or last used; absent for a provider without one, such as GitHub.
-             */
-            email?: string;
+            /** @description Verified email the provider gave when the account was connected or last used; empty for a provider without one, such as GitHub. */
+            email: string;
             /** Format: date-time */
             connected_at: string;
             /** @description Whether the account is of a provider configured now. */
@@ -8115,7 +8112,7 @@ export interface components {
             providers: components["schemas"]["OIDCProviderSummary"][];
         };
         OIDCProviderSummary: {
-            /** @description Provider key: main for the provider OIDC_ISSUER_URL configures, otherwise a key from OIDC_PROVIDERS. */
+            /** @description Provider key: main for the provider OIDC_ISSUER_URL configures, a key from OIDC_PROVIDERS, or github for the GitHub OAuth provider. */
             key: string;
             /** @description Provider name for the sign-in button. */
             name: string;

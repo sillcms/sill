@@ -233,6 +233,7 @@ test('a connected GitHub account shows its username where an email is shown', as
     id: 'github-1',
     provider: 'GitHub',
     provider_key: 'github',
+    email: '',
     username: 'octocat',
     connected_at: '2026-01-03T12:00:00Z',
     current: true,

@@ -204,6 +204,34 @@ func TestGitHubStaysConfiguredWhenTheMainProviderIsConfiguredAfterIt(t *testing.
 	}
 }
 
+func TestGitHubCannotShareItsKeyWithACustomOIDCProvider(t *testing.T) {
+	g := githubtest.New(t)
+	main, extra := oidctest.New(t), oidctest.New(t)
+	pool := testdb.Open(t)
+	mainCfg := oidcMultiTestConfig(main, "Main IdP", "/api/v1/admin/session/oidc/callback")
+	custom := []OIDCProviderConfig{{Key: "github", Config: oidcMultiTestConfig(extra, "GitHub IdP", "/api/v1/admin/session/oidc/callback/github")}}
+
+	t.Run("custom provider first", func(t *testing.T) {
+		store := NewStore(pool)
+		if err := store.ConfigureOIDCProviders(mainCfg, custom); err != nil {
+			t.Fatalf("ConfigureOIDCProviders with a provider keyed github: %v", err)
+		}
+		if err := store.ConfigureGitHub(githubTestConfig(g)); err == nil || !strings.Contains(err.Error(), "rename") {
+			t.Fatalf("ConfigureGitHub over a custom provider keyed github err = %v, want a rename refusal", err)
+		}
+	})
+
+	t.Run("GitHub first", func(t *testing.T) {
+		store := NewStore(pool)
+		if err := store.ConfigureGitHub(githubTestConfig(g)); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.ConfigureOIDCProviders(mainCfg, custom); err == nil || !strings.Contains(err.Error(), "rename") {
+			t.Fatalf("ConfigureOIDCProviders over GitHub err = %v, want a rename refusal", err)
+		}
+	})
+}
+
 func TestGitHubSignInRequiresAConnectedAccount(t *testing.T) {
 	g := githubtest.New(t)
 	store, pool := githubTestStore(t, g)
@@ -218,8 +246,8 @@ func TestGitHubSignInRequiresAConnectedAccount(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM users WHERE email <> 'admin@example.com'), (SELECT count(*) FROM user_identities)`).Scan(&users, &identities); err != nil {
 		t.Fatal(err)
 	}
-	if identities != 0 {
-		t.Errorf("unconnected sign-in left %d identities", identities)
+	if users != 0 || identities != 0 {
+		t.Errorf("unconnected sign-in left %d users and %d identities", users, identities)
 	}
 	var loginEmail, providerKey string
 	if err := pool.QueryRow(t.Context(), `SELECT email, provider_key FROM login_history WHERE method = 'oidc' AND NOT success ORDER BY created_at DESC, id DESC LIMIT 1`).Scan(&loginEmail, &providerKey); err != nil {

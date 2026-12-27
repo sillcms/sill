@@ -174,7 +174,7 @@ func loadFurtherOIDCProviders(o *OIDC, adminURL string) error {
 			return fmt.Errorf("OIDC_PROVIDERS key %q must have 1 to 30 lower-case letters, digits and hyphens", key)
 		}
 		// "provider" would read its name from the main provider's OIDC_PROVIDER_NAME.
-		if key == "main" || key == "provider" || key == "github" {
+		if key == "main" || key == "provider" {
 			return fmt.Errorf("OIDC_PROVIDERS key %q is reserved", key)
 		}
 		if seen[key] {

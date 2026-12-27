@@ -31,7 +31,7 @@ type ConnectedAccount struct {
 	ID          uuid.UUID `json:"id"`
 	Provider    string    `json:"provider"`
 	ProviderKey string    `json:"provider_key,omitempty"`
-	Email       string    `json:"email,omitempty"`
+	Email       string    `json:"email"`
 	Username    string    `json:"username,omitempty"`
 	ConnectedAt time.Time `json:"connected_at"`
 	Current     bool      `json:"current"`

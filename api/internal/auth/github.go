@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	// GitHubProviderKey is the reserved key of the GitHub OAuth provider.
+	// GitHubProviderKey is the provider key of the GitHub OAuth provider.
 	GitHubProviderKey = "github"
 	githubIssuer      = "https://github.com"
 
@@ -53,8 +53,8 @@ type githubSignIn struct {
 	client    *http.Client
 }
 
-// ConfigureGitHub turns on GitHub as the reserved further provider. It does
-// not count toward the five OpenID Connect providers of OIDC_PROVIDERS.
+// ConfigureGitHub turns on GitHub under its provider key. It does not count
+// toward the five OpenID Connect providers of OIDC_PROVIDERS.
 func (s *Store) ConfigureGitHub(cfg GitHubConfig) error {
 	if cfg.ClientID == "" || cfg.ClientSecret == "" {
 		return errors.New("github: client id and client secret are required")
@@ -95,8 +95,11 @@ func (s *Store) ConfigureGitHub(cfg GitHubConfig) error {
 	if s.oidcFurther == nil {
 		s.oidcFurther = map[string]*oidcSignIn{}
 	}
-	if s.oidcFurther[GitHubProviderKey] != nil {
-		return errors.New(`github: provider key "github" is configured twice`)
+	if existing := s.oidcFurther[GitHubProviderKey]; existing != nil {
+		if existing.isGitHub() {
+			return errors.New(`github: provider key "github" is configured twice`)
+		}
+		return errors.New(`github: provider key "github" is used by an OpenID Connect provider; rename the OIDC_PROVIDERS key`)
 	}
 	if s.oidc != nil && config.OIDCSameIssuer(s.oidc.cfg.IssuerURL, githubIssuer) {
 		return errors.New("github: the main provider uses GitHub's issuer")

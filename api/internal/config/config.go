@@ -654,6 +654,11 @@ func Load() (Config, error) {
 	if c.GitHub, err = loadGitHub(c.AdminURL); err != nil {
 		return c, err
 	}
+	if c.GitHub.ClientID != "" && slices.ContainsFunc(c.OIDC.Providers, func(provider OIDCFurtherProvider) bool {
+		return provider.Key == "github"
+	}) {
+		return c, errors.New(`OIDC_PROVIDERS key "github" conflicts with GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET; rename the OIDC_PROVIDERS key`)
+	}
 	if c.GitHub.ClientID != "" && c.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
 		return c, errors.New("ADMIN_URL is required when GITHUB_CLIENT_ID is set in production")
 	}

@@ -27009,7 +27009,7 @@
           },
           "email": {
             "type": "string",
-            "format": "email"
+            "description": "Email of the account the attempt belongs to, or the username of a provider account without one, such as GitHub."
           },
           "success": {
             "type": "boolean"
@@ -27034,7 +27034,7 @@
           },
           "provider_key": {
             "type": "string",
-            "description": "Key of the single sign-on provider this attempt used (`main` or a key of OIDC_PROVIDERS); absent before it was recorded and for every other method. Never an issuer address"
+            "description": "Key of the single sign-on provider this attempt used (`main`, a key of OIDC_PROVIDERS, or `github` for the GitHub OAuth provider); absent before it was recorded and for every other method. Never an issuer address"
           },
           "provider_name": {
             "type": "string",
@@ -27083,6 +27083,7 @@
         "required": [
           "id",
           "provider",
+          "email",
           "connected_at",
           "current"
         ],
@@ -27102,8 +27103,7 @@
           },
           "email": {
             "type": "string",
-            "format": "email",
-            "description": "Verified email the provider gave when the account was connected or last used; absent for a provider without one, such as GitHub."
+            "description": "Verified email the provider gave when the account was connected or last used; empty for a provider without one, such as GitHub."
           },
           "connected_at": {
             "type": "string",
@@ -27367,7 +27367,7 @@
         "properties": {
           "key": {
             "type": "string",
-            "description": "Provider key: main for the provider OIDC_ISSUER_URL configures, otherwise a key from OIDC_PROVIDERS."
+            "description": "Provider key: main for the provider OIDC_ISSUER_URL configures, a key from OIDC_PROVIDERS, or github for the GitHub OAuth provider."
           },
           "name": {
             "type": "string",

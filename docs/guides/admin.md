@@ -59,7 +59,7 @@ Register an OAuth app before turning it on:
 4. Create the app, copy its client ID and generate a client secret.
 5. Set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` on the API server and restart it. Both are required together.
 
-The sign-in page gets a **Sign in with GitHub** button. A person who has never connected GitHub first signs in another way, opens **Account security** and chooses **Connect GitHub**. GitHub does not count toward the five providers of `OIDC_PROVIDERS`, and `github` is reserved there.
+The sign-in page gets a **Sign in with GitHub** button. A person who has never connected GitHub first signs in another way, opens **Account security** and chooses **Connect GitHub**. GitHub does not count toward the five providers of `OIDC_PROVIDERS`. An OpenID Connect provider may use the key `github` there while GitHub sign-in is off; setting `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` as well stops startup until that key is renamed.
 
 ## Add further single sign-on providers
 

@@ -147,7 +147,6 @@ func TestLoadOIDCFurtherProviderValidation(t *testing.T) {
 	}{
 		{"key with capitals", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "Other") }, "lower-case"},
 		{"main key reserved", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "main") }, "reserved"},
-		{"github key reserved", func(t *testing.T) { t.Setenv("OIDC_PROVIDERS", "github") }, "reserved"},
 		{"key whose name setting is the main provider's", func(t *testing.T) {
 			t.Setenv("OIDC_PROVIDERS", "provider")
 			t.Setenv("OIDC_PROVIDER_ISSUER_URL", "https://other.example.test")
@@ -189,9 +188,47 @@ func TestLoadOIDCFurtherProviderValidation(t *testing.T) {
 	})
 }
 
+func TestLoadOIDCFurtherProviderGitHubKey(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("ADMIN_URL", "https://admin.example.test")
+	t.Setenv("OIDC_ISSUER_URL", "https://main.example.test")
+	t.Setenv("OIDC_CLIENT_ID", "main-client")
+	t.Setenv("OIDC_CLIENT_SECRET", "main-secret")
+	t.Setenv("OIDC_PROVIDER_NAME", "Main SSO")
+	t.Setenv("OIDC_PROVIDERS", "github")
+	t.Setenv("OIDC_GITHUB_ISSUER_URL", "https://oidc-github.example.test")
+	t.Setenv("OIDC_GITHUB_CLIENT_ID", "oidc-client")
+	t.Setenv("OIDC_GITHUB_CLIENT_SECRET", "oidc-secret")
+	t.Setenv("OIDC_GITHUB_NAME", "GitHub IdP")
+	t.Setenv("GITHUB_CLIENT_ID", "")
+	t.Setenv("GITHUB_CLIENT_SECRET", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load with an OpenID Connect provider keyed github: %v", err)
+	}
+	if len(cfg.OIDC.Providers) != 1 || cfg.OIDC.Providers[0].Key != "github" || cfg.OIDC.Providers[0].IssuerURL != "https://oidc-github.example.test" {
+		t.Fatalf("providers = %+v, want the custom OpenID Connect provider keyed github", cfg.OIDC.Providers)
+	}
+
+	t.Setenv("GITHUB_CLIENT_ID", "github-client")
+	t.Setenv("GITHUB_CLIENT_SECRET", "github-secret")
+	_, err = Load()
+	if err == nil {
+		t.Fatal("Load accepted OIDC_PROVIDERS key github together with GitHub sign-in")
+	}
+	for _, want := range []string{"OIDC_PROVIDERS", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "rename"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("conflict error %q does not name %q", err, want)
+		}
+	}
+}
+
 func TestLoadGitHub(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("ADMIN_URL", "https://admin.example.test/")
+	t.Setenv("GITHUB_CLIENT_ID", "")
+	t.Setenv("GITHUB_CLIENT_SECRET", "")
 	cfg, err := Load()
 	if err != nil || cfg.GitHub.ClientID != "" {
 		t.Fatalf("Load without GitHub = %+v, %v; want it off", cfg.GitHub, err)

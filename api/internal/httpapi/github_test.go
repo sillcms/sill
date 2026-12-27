@@ -181,6 +181,15 @@ func TestGitHubConnectOverHTTPAuditsTheUsername(t *testing.T) {
 	if objectName != "GitHub: octocat" {
 		t.Fatalf("connect audit object name = %q, want GitHub: octocat", objectName)
 	}
+
+	list := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session/identities", cookie, false, "")
+	listBody := string(readResponseBody(t, list))
+	if list.StatusCode != http.StatusOK {
+		t.Fatalf("list identities = %d %s, want 200", list.StatusCode, listBody)
+	}
+	if !strings.Contains(listBody, `"email":""`) || !strings.Contains(listBody, `"username":"octocat"`) {
+		t.Fatalf("GitHub identity JSON = %s, want email as an empty string and username additive", listBody)
+	}
 }
 
 func TestDisconnectAuditOfAnUnconfiguredProviderNeverHoldsItsIssuer(t *testing.T) {

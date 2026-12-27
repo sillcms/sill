@@ -105,3 +105,27 @@ test('the security page describes GitHub without a main OpenID Connect provider'
   expect(html).toContain('GitHub signs in only an account connected on Account security.');
   expect(html).not.toContain('No provider is configured');
 });
+
+test('the security page leaves the main-provider rules out when no main provider is configured', async () => {
+  const html = await renderPage({
+    provider: '',
+    providers: [{ key: 'github', name: 'GitHub', users: 1 }],
+  });
+  expect(html).toContain('GitHub');
+  expect(html).toContain('1 connected user');
+  expect(html).not.toContain('Allowed email domains');
+  expect(html).not.toContain('Invite only:');
+  expect(html).not.toContain('Role for new accounts');
+  expect(html).not.toContain('Connect existing accounts by verified email');
+  expect(html).not.toContain('>Save</button>');
+});
+
+test('the security page keeps the main-provider rules while no provider is configured', async () => {
+  const html = await renderPage({ provider: '', providers: [] });
+  expect(html).toContain('No provider is configured');
+  expect(html).toContain('Allowed email domains');
+  expect(html).toContain('Invite only:');
+  expect(html).toContain('Role for new accounts');
+  expect(html).toContain('Connect existing accounts by verified email');
+  expect(html).toContain('>Save</button>');
+});

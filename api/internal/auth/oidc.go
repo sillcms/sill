@@ -155,8 +155,13 @@ func (s *Store) ConfigureOIDCProviders(cfg OIDCConfig, providers []OIDCProviderC
 		if !validOIDCProviderKey(key) {
 			return fmt.Errorf("oidc: provider key %q must have 1 to 30 lower-case letters, digits and hyphens", key)
 		}
-		if key == OIDCMainProviderKey || key == GitHubProviderKey {
+		if key == OIDCMainProviderKey {
 			return fmt.Errorf("oidc: provider key %q is reserved", key)
+		}
+		if key == GitHubProviderKey {
+			if github := s.oidcFurther[GitHubProviderKey]; github != nil && github.isGitHub() {
+				return errors.New(`oidc: provider key "github" is used by GitHub sign-in; rename the OIDC_PROVIDERS key`)
+			}
 		}
 		if further[key] != nil {
 			return fmt.Errorf("oidc: provider key %q is configured twice", key)
