@@ -136,8 +136,11 @@ export function CommentsModeration({
   }
 
   async function conflicted() {
+    // Without a connection the reload waits, and the query keeps its old success.
+    const answers = () => queryClient.getQueryState(commentListQuery(filters).queryKey)?.dataUpdateCount ?? 0;
+    const before = answers();
     await refreshComments();
-    const reloaded = queryClient.getQueryState(commentListQuery(filters).queryKey)?.status === 'success';
+    const reloaded = answers() > before;
     const message = reloaded ? CONFLICT_MESSAGE : CONFLICT_STALE;
     say(message);
     showToast(message);
@@ -728,7 +731,7 @@ function DeleteByEmailDialog({
 }) {
   const counts = useQuery({ ...commentEmailCountsQuery(email), staleTime: 0 });
   // A count from an earlier look must not name what the deletion removes now.
-  const fresh = counts.isFetching || counts.isError ? undefined : counts.data;
+  const fresh = counts.isFetchedAfterMount && counts.fetchStatus === 'idle' && !counts.isError ? counts.data : undefined;
   const total = (fresh ?? []).reduce((sum, row) => sum + row.total, 0);
   const remove = useMutation({
     mutationFn: () => deleteCommentsByEmail(email),

@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import './test-dom';
 import { afterEach, expect, test } from 'bun:test';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -14,6 +14,7 @@ import { profileFor } from './test-capabilities';
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
+  onlineManager.setOnline(true);
   document.body.innerHTML = '';
 });
 
@@ -428,6 +429,46 @@ test('someone who cannot read entries sees the entry filter of a link and can cl
     await settle(() => button('Clear entry filter') !== undefined, 'the way to clear the filter');
     await clickButton('Clear entry filter');
     await settle(() => !page.history.location.search.includes(ENTRY_ID), 'the cleared filter');
+  } finally {
+    await page.close();
+  }
+});
+
+test('delete by email stays off while a lost connection holds the new count back', async () => {
+  const page = await mountComments({ rows: [comment(1)] });
+  try {
+    await settle(() => document.body.textContent?.includes('Person 1') ?? false, 'the comment');
+    await act(async () => document.querySelector<HTMLElement>('.cm-open')?.click());
+    await settle(() => button('Delete everything from this address…') !== undefined, 'the open comment');
+    await clickButton('Delete everything from this address…');
+    await settle(() => button('Delete everything from this address (1 comment)')?.disabled === false, 'the first count');
+    await clickButton('Cancel');
+    await settle(() => document.querySelector('[role="alertdialog"]') === null, 'the closed question');
+    onlineManager.setOnline(false);
+    await clickButton('Delete everything from this address…');
+    await settle(() => document.querySelector('[role="alertdialog"]') !== null, 'the question again');
+    expect(button('Loading…')?.disabled).toBe(true);
+  } finally {
+    await page.close();
+  }
+});
+
+test('a conflict does not say that the list was reloaded when the connection is lost', async () => {
+  const page = await mountComments({
+    rows: [comment(1)],
+    before: ({ method }) => {
+      if (method !== 'PATCH') return undefined;
+      onlineManager.setOnline(false);
+      return Response.json({ status: 409, detail: 'the comment changed' }, { status: 409 });
+    },
+  });
+  try {
+    await settle(() => document.body.textContent?.includes('Person 1') ?? false, 'the comment');
+    await act(async () => document.querySelector<HTMLElement>('.cm-open')?.click());
+    await settle(() => button('Approve') !== undefined, 'the open comment');
+    await clickButton('Approve');
+    await settle(() => document.body.textContent?.includes('A comment changed while you worked.') ?? false, 'the conflict message');
+    expect(document.body.textContent).not.toContain('The list was reloaded.');
   } finally {
     await page.close();
   }
