@@ -330,6 +330,33 @@ func TestGitHubSignInUpdatesARenamedUsername(t *testing.T) {
 	}
 }
 
+func TestGitHubConnectAgainUpdatesARenamedUsername(t *testing.T) {
+	g := githubtest.New(t)
+	store, pool := githubTestStore(t, g)
+	u, sessionID := oidcConnectUser(t, pool, store, "owner@example.test")
+	// Both states start before the first connect because a connected provider cannot start again.
+	state, start := startGitHubConnect(t, store, u.ID, sessionID)
+	secondState, secondStart := startGitHubConnect(t, store, u.ID, sessionID)
+	first, err := finishGitHub(t, g, store, state, start, "connect-first", float64(12345), "octocat", sessionID)
+	if err != nil || first.Connect == nil || !first.Connect.Changed {
+		t.Fatalf("first connect = %+v, %v", first.Connect, err)
+	}
+	again, err := finishGitHub(t, g, store, secondState, secondStart, "connect-again", float64(12345), "octocat-renamed", sessionID)
+	if err != nil {
+		t.Fatalf("connecting the same account again: %v", err)
+	}
+	if again.Connect == nil || again.Connect.Changed || again.Connect.Username != "octocat-renamed" {
+		t.Fatalf("same account again = %+v, want an unchanged connect named octocat-renamed", again.Connect)
+	}
+	var username string
+	if err := pool.QueryRow(t.Context(), `SELECT username FROM user_identities WHERE issuer = 'https://github.com' AND subject = '12345'`).Scan(&username); err != nil {
+		t.Fatal(err)
+	}
+	if username != "octocat-renamed" {
+		t.Errorf("username after connecting again = %q, want octocat-renamed", username)
+	}
+}
+
 func TestGitHubChangedIDUnderTheSameUsernameIsAnotherAccount(t *testing.T) {
 	g := githubtest.New(t)
 	store, pool := githubTestStore(t, g)
@@ -360,6 +387,21 @@ func TestGitHubErrorAnswerWithStatus200IsARefusedExchange(t *testing.T) {
 	}
 	if token, user := g.Counts(); token != 1 || user != 0 {
 		t.Errorf("GitHub calls after the refused exchange = %d token, %d user; want 1 and 0", token, user)
+	}
+}
+
+func TestGitHubErrorAnswerWithATokenIsRefused(t *testing.T) {
+	g := githubtest.New(t)
+	store, pool := githubTestStore(t, g)
+	u, sessionID := oidcConnectUser(t, pool, store, "owner@example.test")
+	connectGitHub(t, g, store, u.ID, sessionID, float64(12345), "octocat")
+	g.AnswerTokenWithErrorAndToken()
+	_, err := signInGitHub(t, g, store, float64(12345), "octocat")
+	if !errors.Is(err, ErrOIDCToken) {
+		t.Fatalf("error answer with a token err = %v, want ErrOIDCToken", err)
+	}
+	if token, user := g.Counts(); token != 2 || user != 1 {
+		t.Errorf("GitHub calls after the refused exchange = %d token, %d user; want 2 and 1", token, user)
 	}
 }
 
