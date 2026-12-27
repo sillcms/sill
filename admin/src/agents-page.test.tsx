@@ -60,6 +60,7 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
     scheduled_publishing: true,
     require_approval: false,
     writing_brief: '',
+    comments: { enabled: false, types: [], blocked_words: [] },
     cache_lifetime_seconds: {},
     cache_lifetime_default_seconds: {},
     render_mode: null,

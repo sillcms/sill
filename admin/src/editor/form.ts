@@ -44,6 +44,7 @@ export const EntryFormSchema = z.object({
   translation_status: z.enum(['', 'in_progress', 'needs_review', 'done']),
   // Null has no cover; sending null clears a stored one.
   cover_media_id: z.string().nullable(),
+  comments_closed: z.boolean(),
   focus_keyword: z.string().refine((v) => [...v.trim()].length <= 100, 'Focus keywords are at most 100 characters.'),
   // Custom fields by key; entry-form.ts adds the rules of the entry's type.
   fields: z.record(z.string(), z.custom<FieldValue>()),
@@ -73,6 +74,7 @@ export function formValues(entry: Entry): EntryFormValues {
     },
     translation_status: '',
     cover_media_id: entry.cover_media_id ?? null,
+    comments_closed: entry.comments_closed,
     focus_keyword: entry.focus_keyword ?? '',
     fields: {},
   };
@@ -102,6 +104,7 @@ export function toInput(entry: Entry, values: EntryFormValues): EntryInput {
     body: values.body,
     seo,
     cover_media_id: values.cover_media_id,
+    comments_closed: values.comments_closed,
     focus_keyword: values.focus_keyword,
     ...(values.translation_status && { translation_status: values.translation_status }),
   };

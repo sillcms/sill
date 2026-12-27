@@ -19,6 +19,7 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
     scheduled_publishing: true,
     require_approval: false,
     writing_brief: '',
+    comments: { enabled: false, types: [], blocked_words: [] },
     cache_lifetime_seconds: {},
     cache_lifetime_default_seconds: {},
     render_mode: null,
@@ -119,6 +120,7 @@ describe('settingsInput', () => {
       scheduled_publishing: false,
       require_approval: true,
       writing_brief: 'Say we.\nNo jargon.',
+      comments: { enabled: false, types: [], blocked_words: [] },
       cache_lifetime_seconds: {
         home: null, entries: 7200, archives: null, search: null, feeds: 0, sitemaps: null, public_api: null, robots: null, redirects: null,
       },
@@ -199,4 +201,13 @@ test('the help under a cache lifetime says the seconds in words', () => {
 test('a server error for a cache lifetime lands on its field', () => {
   const fields = settingsServerFields([]);
   for (const { kind } of cacheKinds) expect(fields).toContain(`cache_lifetime_seconds.${kind}`);
+});
+
+test('comments open as lines and save as one trimmed word per line', () => {
+  const form = settingsFormValues(settings({ comments: { enabled: true, types: ['post'], blocked_words: ['spam', 'scam'] } }), []);
+  expect(form.comments).toEqual({ enabled: true, types: ['post'], blocked_words: 'spam\nscam' });
+  form.comments.blocked_words = '  spam\n\nscam  \n';
+  expect(settingsInput(form, undefined).comments).toEqual({ enabled: true, types: ['post'], blocked_words: ['spam', 'scam'] });
+  expect(SettingsFormSchema.safeParse({ ...form, comments: { ...form.comments, blocked_words: `${'a'.repeat(80)}\n` } }).success).toBe(true);
+  expect(SettingsFormSchema.safeParse({ ...form, comments: { ...form.comments, blocked_words: `${'a'.repeat(81)}\n` } }).success).toBe(false);
 });

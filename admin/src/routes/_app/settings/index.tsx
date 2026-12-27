@@ -6,6 +6,7 @@ import { useId, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { errorText, sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
+import { contentModelQuery } from '../../../content-model';
 import { MediaPicker } from '../../../editor/MediaPicker';
 import { entryListQuery, entryQuery } from '../../../entries';
 import { applyServerErrors } from '../../../form-errors';
@@ -21,6 +22,7 @@ import {
   type SettingsFormValues,
   settingsFormValues,
   settingsInput,
+  publicCommentsQuery,
   settingsQuery,
   settingsServerFields,
   type SiteSettings,
@@ -31,7 +33,7 @@ import { type SettingsSection, settingSection, settingsSections } from '../../..
 import { PageAction } from '../../../shell/Shell';
 import { showToast } from '../../../toast';
 import { Button } from '../../../ui/Button';
-import { Radio, RadioGroup, Switch } from '../../../ui/Choice';
+import { Checkbox, Radio, RadioGroup, Switch } from '../../../ui/Choice';
 import { Field, FormAlert, Input, Textarea } from '../../../ui/Field';
 import { Dialog, DialogClose } from '../../../ui/Overlay';
 import { Card, Page, PageHeader } from '../../../ui/Page';
@@ -106,6 +108,9 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
   });
   const brief = useWatch({ control, name: 'writing_brief' });
   const lifetimes = useWatch({ control, name: 'cache_lifetime_seconds' });
+  const commentTypesId = useId();
+  const model = useQuery(contentModelQuery);
+  const commentTypes = (model.data?.types ?? []).filter((type) => type.url_pattern !== '');
 
   const save = useMutation({
     mutationFn: (values: SettingsFormValues) => saveSettings(settingsInput(values, readUpdatedAt)),
@@ -113,6 +118,7 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
     onSuccess: ({ data: saved, home_redirects }) => {
       queryClient.setQueryData(settingsQuery.queryKey, saved);
       void queryClient.invalidateQueries({ queryKey: siteQuery.queryKey });
+      void queryClient.invalidateQueries({ queryKey: publicCommentsQuery.queryKey });
       setReadUpdatedAt(saved.updated_at);
       setConflict(false);
       reset(settingsFormValues(saved, codes));
@@ -363,6 +369,55 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
               </div>
             )}
           />
+        </Card>
+        <Card title="Comments" description="Choose the content types visitors may comment on, and the words that send a comment to spam.">
+          <Controller
+            control={control}
+            name="comments.enabled"
+            render={({ field }) => (
+              <div className="ui-field">
+                <Switch checked={field.value} onCheckedChange={field.onChange}>
+                  Allow visitor comments
+                </Switch>
+                <p className="pg-note">Approved comments show on the site. The form for visitors follows in a later version.</p>
+              </div>
+            )}
+          />
+          <Controller
+            control={control}
+            name="comments.types"
+            render={({ field }) => (
+              <div className="ui-field" role="group" aria-labelledby={commentTypesId}>
+                <span className="ui-label" id={commentTypesId}>Content types</span>
+                {model.isPending ? (
+                  <p className="pg-note">Loading content types…</p>
+                ) : commentTypes.length === 0 ? (
+                  <p className="pg-note">No content type has public pages.</p>
+                ) : (
+                  <div className="ui-radio-group">
+                    {commentTypes.map((type) => (
+                      <Checkbox
+                        key={type.key}
+                        checked={field.value.includes(type.key)}
+                        onCheckedChange={(checked) =>
+                          field.onChange(checked ? [...field.value, type.key] : field.value.filter((key) => key !== type.key))
+                        }
+                      >
+                        {type.label}
+                      </Checkbox>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          />
+          <Field
+            label="Blocked words"
+            description="One per line. A comment that contains one goes to spam."
+            error={errors.comments?.blocked_words?.message}
+          >
+            <Textarea rows={5} autoComplete="off" autoCapitalize="none" spellCheck={false} {...register('comments.blocked_words')} />
+          </Field>
         </Card>
       </>}
 

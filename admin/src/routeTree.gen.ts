@@ -18,6 +18,7 @@ import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppBoardRouteImport } from './routes/_app/board'
 import { Route as AppCacheRouteImport } from './routes/_app/cache'
 import { Route as AppCalendarRouteImport } from './routes/_app/calendar'
+import { Route as AppCommentsRouteImport } from './routes/_app/comments'
 import { Route as AppIntegrationsRouteImport } from './routes/_app/integrations'
 import { Route as AppMediaRouteImport } from './routes/_app/media'
 import { Route as AppNotificationsRouteImport } from './routes/_app/notifications'
@@ -98,6 +99,11 @@ const AppCacheRoute = AppCacheRouteImport.update({
 const AppCalendarRoute = AppCalendarRouteImport.update({
   id: '/calendar',
   path: '/calendar',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCommentsRoute = AppCommentsRouteImport.update({
+  id: '/comments',
+  path: '/comments',
   getParentRoute: () => AppRoute,
 } as any)
 const AppIntegrationsRoute = AppIntegrationsRouteImport.update({
@@ -295,6 +301,7 @@ export interface FileRoutesByFullPath {
   '/board': typeof AppBoardRoute
   '/cache': typeof AppCacheRoute
   '/calendar': typeof AppCalendarRoute
+  '/comments': typeof AppCommentsRoute
   '/integrations': typeof AppIntegrationsRoute
   '/media': typeof AppMediaRoute
   '/notifications': typeof AppNotificationsRoute
@@ -341,6 +348,7 @@ export interface FileRoutesByTo {
   '/board': typeof AppBoardRoute
   '/cache': typeof AppCacheRoute
   '/calendar': typeof AppCalendarRoute
+  '/comments': typeof AppCommentsRoute
   '/integrations': typeof AppIntegrationsRoute
   '/media': typeof AppMediaRoute
   '/notifications': typeof AppNotificationsRoute
@@ -390,6 +398,7 @@ export interface FileRoutesById {
   '/_app/board': typeof AppBoardRoute
   '/_app/cache': typeof AppCacheRoute
   '/_app/calendar': typeof AppCalendarRoute
+  '/_app/comments': typeof AppCommentsRoute
   '/_app/integrations': typeof AppIntegrationsRoute
   '/_app/media': typeof AppMediaRoute
   '/_app/notifications': typeof AppNotificationsRoute
@@ -440,6 +449,7 @@ export interface FileRouteTypes {
     | '/board'
     | '/cache'
     | '/calendar'
+    | '/comments'
     | '/integrations'
     | '/media'
     | '/notifications'
@@ -486,6 +496,7 @@ export interface FileRouteTypes {
     | '/board'
     | '/cache'
     | '/calendar'
+    | '/comments'
     | '/integrations'
     | '/media'
     | '/notifications'
@@ -534,6 +545,7 @@ export interface FileRouteTypes {
     | '/_app/board'
     | '/_app/cache'
     | '/_app/calendar'
+    | '/_app/comments'
     | '/_app/integrations'
     | '/_app/media'
     | '/_app/notifications'
@@ -645,6 +657,13 @@ declare module '@tanstack/react-router' {
       path: '/calendar'
       fullPath: '/calendar'
       preLoaderRoute: typeof AppCalendarRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/comments': {
+      id: '/_app/comments'
+      path: '/comments'
+      fullPath: '/comments'
+      preLoaderRoute: typeof AppCommentsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/integrations': {
@@ -913,6 +932,7 @@ interface AppRouteChildren {
   AppBoardRoute: typeof AppBoardRoute
   AppCacheRoute: typeof AppCacheRoute
   AppCalendarRoute: typeof AppCalendarRoute
+  AppCommentsRoute: typeof AppCommentsRoute
   AppIntegrationsRoute: typeof AppIntegrationsRoute
   AppMediaRoute: typeof AppMediaRoute
   AppNotificationsRoute: typeof AppNotificationsRoute
@@ -957,6 +977,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppBoardRoute: AppBoardRoute,
   AppCacheRoute: AppCacheRoute,
   AppCalendarRoute: AppCalendarRoute,
+  AppCommentsRoute: AppCommentsRoute,
   AppIntegrationsRoute: AppIntegrationsRoute,
   AppMediaRoute: AppMediaRoute,
   AppNotificationsRoute: AppNotificationsRoute,

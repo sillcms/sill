@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers staying signed in, login history, sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, the live preview, the daily mail about agents' drafts, how an administrator changes what a mail says, how to make roles, and how an administrator views the admin as another user.
+The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open. It also covers staying signed in, login history, sign-in with Google Workspace, the writing brief, outline and focus keyword of the entry editor, comment moderation, the live preview, the daily mail about agents' drafts, how an administrator changes what a mail says, how to make roles, and how an administrator views the admin as another user.
 
 ## Return to the page after sign-in
 
@@ -189,6 +189,12 @@ The **SEO** tab beside an entry holds two more aids:
 - **Focus keyword**, under **Content analysis**, is the search phrase you write the entry for. The analysis checks where the page uses it. It is saved with the entry, its draft and its revisions, and each language has its own.
 
 The writing brief and the focus keyword stay in the admin: the public site, its API, `llms.txt`, previews, webhooks and Markdown files do not have them.
+
+## Moderate comments
+
+People who may moderate comments see **Comments** beside the entry lists, with the number waiting in **Pending**. The screen separates pending, approved, spam and trash comments and filters them by language, entry or exact email address. Opening a comment shows its full text, writer, address, entry and time, and the first comment when it answers one. Of an entry you may not open, the screen shows only the language. Approve, mark as spam or move to trash one comment or the selected rows of the present page. **Delete everything from this address** first names how many comments that address has in every state and warns that there is no undo.
+
+**Settings → Editorial** turns visitor comments on, chooses the public content types they apply to and lists blocked words, one per line: once visitors can comment, a comment that contains one goes to spam. While comments are on for a type, the entry editor's details have **Close comments** for one entry. Approved comments show below the entry on the public site, oldest first and up to 200, also after comments are turned off or closed for the entry. The form with which visitors write them follows in a later version.
 
 ## Live preview
 
