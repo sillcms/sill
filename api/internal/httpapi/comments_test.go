@@ -94,6 +94,80 @@ func TestCommentRoutesCapabilities(t *testing.T) {
 	}
 }
 
+func TestCommentsHideAnUnpublishedEntryTheCallerMayNotOpen(t *testing.T) {
+	app, pool := newApp(t)
+	store := auth.NewStore(pool)
+	admin := func(method, path, body string) (int, []byte) { return request(t, app, method, path, adminToken, body) }
+	saveRole(t, admin, `{"label":"Moderates","capabilities":["entries:edit_own","comments:moderate"]}`)
+	moderator := testdb.User(t, pool, "moderates")
+	entryID := insertCommentEntry(t, pool, "en", "secret-address")
+	comment := insertComment(t, pool, entryID, "pending", "one@example.com")
+	setEntry := func(status string, author uuid.UUID) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), `UPDATE entries SET status = $2, author_id = $3 WHERE id = $1`, entryID, status, author); err != nil {
+			t.Fatal(err)
+		}
+	}
+	version := 0
+	entryOf := func(token string) map[string]map[string]any {
+		t.Helper()
+		version++
+		out := map[string]map[string]any{}
+		for route, call := range map[string]struct{ method, path, body string }{
+			"list":   {http.MethodGet, "/api/v1/admin/comments", ""},
+			"detail": {http.MethodGet, "/api/v1/admin/comments/" + comment.String(), ""},
+			"patch":  {http.MethodPatch, "/api/v1/admin/comments/" + comment.String(), fmt.Sprintf(`{"state":"pending","version":%d}`, version)},
+		} {
+			status, raw := request(t, app, call.method, call.path, token, call.body)
+			if status != http.StatusOK {
+				t.Fatalf("%s = %d %s, want 200", route, status, raw)
+			}
+			type row struct {
+				Entry map[string]any `json:"entry"`
+			}
+			if route == "list" {
+				rows := decodeData[[]row](t, raw)
+				if len(rows) != 1 {
+					t.Fatalf("list = %s, want one comment", raw)
+				}
+				out[route] = rows[0].Entry
+				continue
+			}
+			out[route] = decodeData[row](t, raw).Entry
+		}
+		return out
+	}
+
+	role := tokenForUser(t, store, moderator, nil)
+	scoped := tokenForUser(t, store, testdb.User(t, pool, "editor"), []string{string(auth.CapCommentsModerate)})
+	colleague := testdb.User(t, pool, "author")
+	hidden := fmt.Sprint(map[string]any{"id": entryID.String(), "lang": "en", "restricted": true})
+	for _, status := range []string{"draft", "trash"} {
+		setEntry(status, colleague)
+		for who, token := range map[string]string{"custom role": role, "token with only comments:moderate": scoped} {
+			for route, entry := range entryOf(token) {
+				if fmt.Sprint(entry) != hidden {
+					t.Errorf("%s, %s of a comment on a colleague's %s: entry = %v, want %s", who, route, status, entry, hidden)
+				}
+			}
+		}
+	}
+	expectShown := func(who, token string) {
+		t.Helper()
+		for route, entry := range entryOf(token) {
+			if entry["title"] != "secret-address" || entry["slug"] != "secret-address" || entry["restricted"] != nil {
+				t.Errorf("%s, %s: entry = %v, want it with its title", who, route, entry)
+			}
+		}
+	}
+	expectShown("administrator on a trashed entry", adminToken)
+	setEntry("draft", moderator)
+	expectShown("custom role on their own draft", role)
+	setEntry("published", colleague)
+	expectShown("custom role on a published entry", role)
+	expectShown("token on a published entry", scoped)
+}
+
 func TestCommentListFiltersAndEmailVisibility(t *testing.T) {
 	app, pool := newApp(t)
 	en := insertCommentEntry(t, pool, "en", "comment-list-en")
@@ -316,6 +390,20 @@ func TestCommentSettingsAnswer422ForATypeWithoutPublicPages(t *testing.T) {
 	status, raw = request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, `{"comments":{"enabled":true,"types":["post"],"blocked_words":["spam word"]}}`)
 	if status != http.StatusOK {
 		t.Fatalf("valid comments settings = %d %s, want 200", status, raw)
+	}
+	for body, field := range map[string]string{
+		`{"types":["post"],"blocked_words":[]}`:                  "comments.enabled",
+		`{"enabled":true,"blocked_words":[]}`:                    "comments.types",
+		`{"enabled":true,"types":["post"]}`:                      "comments.blocked_words",
+		`{"enabled":true,"types":["post"],"blocked_words":null}`: "comments.blocked_words",
+	} {
+		status, raw = request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, `{"comments":`+body+`}`)
+		if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"field":"`+field+`"`) {
+			t.Errorf("incomplete settings %s = %d %s, want 422 naming %s", body, status, raw, field)
+		}
+	}
+	if _, raw = request(t, app, http.MethodGet, "/api/v1/admin/settings", adminToken, ""); !strings.Contains(string(raw), `"blocked_words":["spam word"]`) {
+		t.Errorf("settings after the refused saves = %s, want the blocked word kept", raw)
 	}
 	status, raw = request(t, app, http.MethodGet, "/api/public/v1/settings", "", "")
 	if status != http.StatusOK {

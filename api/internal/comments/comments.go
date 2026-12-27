@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/mail"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 )
@@ -43,14 +45,27 @@ func (e ValidationError) Error() string { return e.Msg }
 // ValidationField names the input field the message belongs to.
 func (e ValidationError) ValidationField() string { return e.Field }
 
-// EntryRef is the entry a comment belongs to.
+// EntryRef is the entry a comment belongs to. Restricted is set, and all but
+// the id and language left out, for one the caller may not open. The list
+// filters by language, so that is no secret.
 type EntryRef struct {
-	ID     uuid.UUID `json:"id"`
-	Type   string    `json:"type"`
-	Slug   string    `json:"slug"`
-	Lang   string    `json:"lang"`
-	Title  string    `json:"title"`
-	Status string    `json:"status"`
+	ID         uuid.UUID  `json:"id"`
+	Type       string     `json:"type,omitempty"`
+	Slug       string     `json:"slug,omitempty"`
+	Lang       string     `json:"lang,omitempty"`
+	Title      string     `json:"title,omitempty"`
+	Status     string     `json:"status,omitempty"`
+	Restricted bool       `json:"restricted,omitempty"`
+	AuthorID   *uuid.UUID `json:"-"`
+}
+
+// For is what u may see of the entry: everything of a published one, which
+// visitors can read too, and otherwise only what the entry itself would show u.
+func (e EntryRef) For(u *auth.User) EntryRef {
+	if e.Status == "published" || u.Has(auth.CapEntriesRead) && auth.CanAccessEntry(u, e.AuthorID) {
+		return e
+	}
+	return EntryRef{ID: e.ID, Lang: e.Lang, Restricted: true}
 }
 
 // Comment is one stored comment. Email is shown only behind comments:moderate.
@@ -125,13 +140,13 @@ func checkEmail(email string) error {
 
 const selectCols = `c.id, c.entry_id, c.parent_id, c.name, c.email, c.body, c.state, c.version,
 	c.created_at, c.updated_at, c.state_changed_at, c.source, c.original_id, c.original_date,
-	e.type, e.slug, e.lang, e.title, e.status`
+	e.type, e.slug, e.lang, e.title, e.status, e.author_id`
 
 func scanComment(row pgx.Row) (Comment, error) {
 	var out Comment
 	err := row.Scan(&out.ID, &out.EntryID, &out.ParentID, &out.Name, &out.Email, &out.Body, &out.State, &out.Version,
 		&out.CreatedAt, &out.UpdatedAt, &out.StateChangedAt, &out.Source, &out.OriginalID, &out.OriginalDate,
-		&out.Entry.Type, &out.Entry.Slug, &out.Entry.Lang, &out.Entry.Title, &out.Entry.Status)
+		&out.Entry.Type, &out.Entry.Slug, &out.Entry.Lang, &out.Entry.Title, &out.Entry.Status, &out.Entry.AuthorID)
 	out.Entry.ID = out.EntryID
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, ErrNotFound
@@ -147,7 +162,7 @@ func collectComments(rows pgx.Rows, err error) ([]Comment, error) {
 		var out Comment
 		err := row.Scan(&out.ID, &out.EntryID, &out.ParentID, &out.Name, &out.Email, &out.Body, &out.State, &out.Version,
 			&out.CreatedAt, &out.UpdatedAt, &out.StateChangedAt, &out.Source, &out.OriginalID, &out.OriginalDate,
-			&out.Entry.Type, &out.Entry.Slug, &out.Entry.Lang, &out.Entry.Title, &out.Entry.Status)
+			&out.Entry.Type, &out.Entry.Slug, &out.Entry.Lang, &out.Entry.Title, &out.Entry.Status, &out.Entry.AuthorID)
 		out.Entry.ID = out.EntryID
 		return out, err
 	})
@@ -186,19 +201,22 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Comment, int, error) 
 	if limit > 100 {
 		limit = 100
 	}
-	args = append(args, limit+1, max(f.Offset, 0))
-	list, err := collectComments(s.pool.Query(ctx, `SELECT `+selectCols+`
+	countArgs := args
+	args = append(args[:len(args):len(args)], limit, max(f.Offset, 0))
+	// One snapshot, so that the page and the total agree.
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	list, err := collectComments(tx.Query(ctx, `SELECT `+selectCols+`
 		FROM comments c JOIN entries e ON e.id = c.entry_id
 		WHERE `+where+` ORDER BY c.created_at DESC, c.id DESC LIMIT $`+fmt.Sprint(len(args)-1)+` OFFSET $`+fmt.Sprint(len(args)), args...))
 	if err != nil {
 		return nil, 0, err
 	}
-	if len(list) > limit {
-		list = list[:limit]
-	}
 	var total int
-	countArgs := args[:len(args)-2]
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM comments c JOIN entries e ON e.id = c.entry_id WHERE `+where, countArgs...).Scan(&total); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM comments c JOIN entries e ON e.id = c.entry_id WHERE `+where, countArgs...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	return list, total, nil
@@ -309,6 +327,14 @@ func (s *Store) BulkModerate(ctx context.Context, items []VersionedItem, state s
 	})
 }
 
+// lockModerationTx makes moderation, deletion by email and the purge take turns. Row locks
+// alone can deadlock: a deletion learns of a late reply only when it already
+// holds the first comment. Visitors' comments don't wait for this lock.
+func lockModerationTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('comment_moderation'))`)
+	return err
+}
+
 func (s *Store) moderateTx(ctx context.Context, tx pgx.Tx, items []VersionedItem, state string) ([]uuid.UUID, error) {
 	if err := checkState(state); err != nil {
 		return nil, err
@@ -327,6 +353,9 @@ func (s *Store) moderateTx(ctx context.Context, tx pgx.Tx, items []VersionedItem
 		}
 		versions[item.ID] = item.Version
 		ids[i] = item.ID
+	}
+	if err := lockModerationTx(ctx, tx); err != nil {
+		return nil, err
 	}
 	rows, err := scanStateRows(tx.Query(ctx, `SELECT c.id, c.entry_id, c.parent_id, c.state, c.version, c.email FROM comments c
 		WHERE c.id = ANY($1)
@@ -387,6 +416,9 @@ func (s *Store) DeleteByEmail(ctx context.Context, email string) (int64, error) 
 		return 0, err
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (int64, error) {
+		if err := lockModerationTx(ctx, tx); err != nil {
+			return 0, err
+		}
 		// Deleting a first comment changes what its replies thread under, so lock
 		// every comment of every entry the address appears on before changing any.
 		rows, err := scanStateRows(tx.Query(ctx, `SELECT c.id, c.entry_id, c.parent_id, c.state, c.version, c.email FROM comments c
@@ -395,10 +427,24 @@ func (s *Store) DeleteByEmail(ctx context.Context, email string) (int64, error) 
 		if err != nil {
 			return 0, err
 		}
+		roots := []uuid.UUID{}
+		for id, row := range rows {
+			if row.email != nil && *row.email == email {
+				roots = append(roots, id)
+			}
+		}
+		// A reply can arrive while the query above waits for its first comment.
+		// None can once that one is locked.
+		late, err := scanStateRows(tx.Query(ctx, `SELECT id, entry_id, parent_id, state, version, email FROM comments
+			WHERE parent_id = ANY($1) ORDER BY id FOR UPDATE`, roots))
+		if err != nil {
+			return 0, err
+		}
+		maps.Copy(rows, late)
 		doomed := []uuid.UUID{}
 		doomedSet := map[uuid.UUID]bool{}
 		for id, row := range rows {
-			if row.email != nil && NormalizeEmail(*row.email) == email {
+			if row.email != nil && *row.email == email {
 				doomed = append(doomed, id)
 				doomedSet[id] = true
 			}

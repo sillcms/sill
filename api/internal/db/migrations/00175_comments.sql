@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS comments (
     entry_id         uuid NOT NULL REFERENCES entries (id) ON DELETE CASCADE,
     parent_id        uuid,
     name             text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
-    email            text CHECK (email IS NULL OR char_length(email) <= 254),
+    email            text CHECK (char_length(email) <= 254 AND email = lower(email) AND email !~ '^\s|\s$'),
     body             text NOT NULL CHECK (char_length(body) BETWEEN 1 AND 5000),
     state            text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'approved', 'spam', 'trash')),
     version          integer NOT NULL DEFAULT 1 CHECK (version >= 1),
@@ -33,9 +33,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS comments_source_original ON comments (source, 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION comments_parent_is_root() RETURNS trigger AS $$
 BEGIN
-    IF NEW.parent_id IS NOT NULL AND EXISTS (
-        SELECT 1 FROM comments WHERE (id = NEW.parent_id AND parent_id IS NOT NULL) OR parent_id = NEW.id
-    ) THEN
+    IF NEW.parent_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+    -- A stored comment never becomes a reply: two such changes at the same time
+    -- could each miss the other.
+    IF TG_OP = 'UPDATE' AND NEW.parent_id IS DISTINCT FROM OLD.parent_id
+        OR EXISTS (SELECT 1 FROM comments
+            WHERE (id = NEW.parent_id AND parent_id IS NOT NULL) OR parent_id = NEW.id) THEN
         RAISE EXCEPTION 'comments thread one level deep';
     END IF;
     RETURN NEW;

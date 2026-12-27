@@ -72,7 +72,6 @@ func TestCommentsClosedIsSavedVersionedAndRestored(t *testing.T) {
 
 	open := false
 	changed := original
-	changed.Title = "Changed"
 	changed.CommentsClosed = &open
 	updated, err := store.Update(t.Context(), entry.ID, changed, editor)
 	if err != nil {

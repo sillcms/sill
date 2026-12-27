@@ -6121,16 +6121,18 @@ export interface components {
         Body: {
             _type: string;
         }[];
-        /** @description The entry a comment belongs to. */
+        /** @description The entry a comment belongs to. For an unpublished entry the caller may not open it holds only id, lang and restricted; otherwise everything but restricted is present. */
         CommentEntry: {
             /** Format: uuid */
             id: string;
-            type: string;
-            slug: string;
+            type?: string;
+            slug?: string;
             lang: string;
-            title: string;
+            title?: string;
             /** @enum {string} */
-            status: "draft" | "scheduled" | "published" | "private" | "trash";
+            status?: "draft" | "scheduled" | "published" | "private" | "trash";
+            /** @description True when the caller may not open the entry; absent otherwise */
+            restricted?: boolean;
         };
         Comment: {
             /** Format: uuid */

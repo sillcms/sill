@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -45,9 +46,20 @@ func (w *PurgeWorker) Work(ctx context.Context, _ *river.Job[PurgeArgs]) error {
 // and the replies below them, which were hidden all that time. No visitor saw
 // any of these, so no page is purged.
 func PurgeExpired(ctx context.Context, pool *pgxpool.Pool) error {
-	_, err := pool.Exec(ctx, `DELETE FROM comments
-		WHERE state IN ('spam', 'trash') AND state_changed_at < now() - make_interval(secs => $1)`, Retention.Seconds())
-	return err
+	const expired = `state IN ('spam', 'trash') AND state_changed_at < now() - make_interval(secs => $1)`
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := lockModerationTx(ctx, tx); err != nil {
+			return err
+		}
+		// Rows in id order, as moderation locks them; the delete has no order.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM comments
+			WHERE (`+expired+`) OR parent_id IN (SELECT id FROM comments WHERE `+expired+`)
+			ORDER BY id FOR UPDATE`, Retention.Seconds()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM comments WHERE `+expired, Retention.Seconds())
+		return err
+	})
 }
 
 func PurgePeriodicJob() *river.PeriodicJob {
