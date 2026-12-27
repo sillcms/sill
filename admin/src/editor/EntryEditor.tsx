@@ -795,7 +795,7 @@ export function EntryEditor({
           Withdraw from review
         </MenuItem>
       )}
-      {entry.has_draft && (
+      {entry.has_draft && !readOnly && (
         <>
           <MenuSeparator />
           <MenuItem
@@ -853,7 +853,7 @@ export function EntryEditor({
           <Maximize2 size={16} aria-hidden />
           <span className="ed-top-label">Focus mode</span>
         </Button>
-        <Button className="ed-top-preview" onClick={openPreview} disabled={conflict || preview.isPending} aria-busy={preview.isPending}>
+        <Button className="ed-top-preview" onClick={openPreview} busy={preview.isPending} disabled={conflict}>
           <Eye size={16} aria-hidden />
           <span className="ed-top-label">Preview</span>
         </Button>
@@ -874,7 +874,7 @@ export function EntryEditor({
             <Button className="ed-top-decide ed-top-request" onClick={() => setRequesting(true)}>
               Request changes
             </Button>
-            <Button className="ed-top-decide" variant="success" onClick={() => approve.mutate()} disabled={approve.isPending || conflict} aria-busy={approve.isPending}>
+            <Button className="ed-top-decide" variant="success" onClick={() => approve.mutate()} busy={approve.isPending} disabled={conflict}>
               <CircleCheck size={16} aria-hidden />
               Approve
             </Button>
@@ -884,13 +884,14 @@ export function EntryEditor({
           <PublishButton
             className="ed-top-publish"
             entry={entry}
-            busy={publish.isPending || conflict}
+            busy={publish.isPending}
+            disabled={conflict}
             onPublish={primary}
             onStatus={(change) => publish.mutate(change)}
             onSchedule={() => setScheduling(true)}
             onSendForReview={() => void startReview()}
           />
-        ) : (
+        ) : !readOnly && (
           <Button variant="primary" className="ed-top-publish" onClick={() => void startReview()} disabled={conflict}>
             <MessageSquareShare size={16} aria-hidden />
             Send for review
@@ -977,7 +978,8 @@ export function EntryEditor({
               entry={entry}
               timeZone={timeZone}
               timeZoneLabel={timeZoneLabel}
-              busy={publish.isPending || conflict}
+              busy={publish.isPending}
+              disabled={conflict}
               {...(publisher && { onSchedule: () => setScheduling(true), onCancel: () => setCancellingSchedule(true) })}
             />
             <textarea
@@ -1043,7 +1045,7 @@ export function EntryEditor({
               }}
               marks={marks}
               activeMark={activeThread}
-              onComment={() => void startComment()}
+              onComment={editor ? () => void startComment() : undefined}
               onMarkSelect={(id) => {
                 setActiveThread(id);
                 showPanel('comments');
@@ -1152,7 +1154,7 @@ export function EntryEditor({
         <SidePanel
           entry={entry}
           readOnly={readOnly}
-          statusReadOnly={!editor}
+          editReadOnly={!editor}
           pickedCover={pickedCover}
           tab={tab}
           onTab={setTab}
@@ -1189,7 +1191,7 @@ export function EntryEditor({
         </div>}
 
         <div className="ed-phone-bar">
-          <Button size="lg" onClick={openPreview} disabled={conflict || preview.isPending}>
+          <Button size="lg" onClick={openPreview} busy={preview.isPending} disabled={conflict}>
             <Eye size={16} aria-hidden />
             Preview
           </Button>
@@ -1199,11 +1201,12 @@ export function EntryEditor({
               variant="primary"
               className="ed-phone-primary"
               onClick={primary}
-              disabled={publish.isPending || conflict || (entry.status === 'published' && !entry.has_draft)}
+              busy={publish.isPending}
+              disabled={conflict || (entry.status === 'published' && !entry.has_draft)}
             >
               {entry.status === 'published' ? 'Publish changes' : entry.status === 'scheduled' ? 'Publish now' : 'Publish'}
             </Button>
-          ) : (
+          ) : !readOnly && (
             <Button size="lg" variant="primary" className="ed-phone-primary" onClick={() => void startReview()} disabled={conflict}>
               Send for review
             </Button>
@@ -1254,8 +1257,8 @@ export function EntryEditor({
         description="The published version will stay live. Your changes will stay saved as a draft, without a publication time."
         footer={
           <>
-            <Button onClick={() => setCancellingSchedule(false)} disabled={publish.isPending}>Keep schedule</Button>
-            <Button onClick={() => publish.mutate('cancel-schedule')} disabled={publish.isPending || conflict} aria-busy={publish.isPending}>
+            <Button onClick={() => setCancellingSchedule(false)} busy={publish.isPending}>Keep schedule</Button>
+            <Button onClick={() => publish.mutate('cancel-schedule')} busy={publish.isPending} disabled={conflict}>
               {publish.isPending ? 'Cancelling…' : 'Cancel schedule'}
             </Button>
           </>
@@ -1281,8 +1284,8 @@ export function EntryEditor({
         description="The published version will stay live. Your saved draft and any unsaved edits will be discarded. This cannot be undone."
         footer={
           <>
-            <Button onClick={() => setDiscarding(false)} disabled={discard.isPending}>Keep editing</Button>
-            <Button variant="danger" onClick={() => discard.mutate()} disabled={discard.isPending || conflict} aria-busy={discard.isPending}>
+            <Button onClick={() => setDiscarding(false)} busy={discard.isPending}>Keep editing</Button>
+            <Button variant="danger" onClick={() => discard.mutate()} busy={discard.isPending} disabled={conflict}>
               {discard.isPending ? 'Discarding…' : 'Discard draft changes'}
             </Button>
           </>

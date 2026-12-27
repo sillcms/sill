@@ -53,6 +53,9 @@ func (s *Store) Schedule(ctx context.Context, id uuid.UUID, publishAt time.Time,
 		return Release{}, ValidationError{Msg: "publish_at must be in the future", Field: "publish_at"}
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := auth.LockSchedulingTx(ctx, tx, u); err != nil {
+			return err
+		}
 		status, err := s.lockForPublisherTx(ctx, tx, id, u)
 		if err != nil {
 			return err
@@ -286,6 +289,12 @@ func (s *Store) failForPermissionTx(ctx context.Context, tx pgx.Tx, id uuid.UUID
 }
 
 func markFailedTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, reason string, entryReasons map[uuid.UUID]string) error {
+	// A publish attempt can refuse before it locked every entry, and writing a
+	// release_entries row makes PostgreSQL check the entry it names.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM entries WHERE id IN (SELECT entry_id FROM release_entries WHERE release_id = $1)
+		ORDER BY id FOR NO KEY UPDATE`, id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `UPDATE releases SET status = 'failed', failure_reason = $2, updated_at = now() WHERE id = $1`, id, reason); err != nil {
 		return err
 	}

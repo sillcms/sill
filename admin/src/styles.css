@@ -83,7 +83,7 @@ a:where(:not([class])) {
   cursor: pointer;
 }
 
-:where(button:not([class^='ui-'], [class*=' ui-'])):disabled {
+:where(button:not([class^='ui-'], [class*=' ui-'])):is(:disabled, [data-busy]) {
   opacity: 0.5;
   cursor: not-allowed;
 }

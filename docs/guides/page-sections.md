@@ -23,6 +23,10 @@ section.
 have a **Link label**, at most 80 characters: the link then shows under the card's text with those words, instead of on
 the title.
 
+The link of a button, card or logo can be a site path such as `/about/`, an `http(s)` address, or a `mailto:` or `tel:`
+address. For a **Call us** button, enter `tel:` and the number, such as `tel:+1 555 0100`. The editor takes out the
+spaces, because an address can't have any. The site leaves out an address with a backslash (`\`), and the field says so.
+
 Each column of a **Columns** section holds the blocks the body editor adds: paragraphs, headings, quotes, lists and images.
 Type `/` at the start of an empty block in the column, or use the block type dropdown above it. The arrow keys choose
 from the list, Enter adds the block and Escape closes the list. After an image is added, edited or cancelled, the cursor is
@@ -172,8 +176,8 @@ A key is 1 to 40 lowercase letters, digits or `-`. Sill's own themes declare non
 
 In the editor, a section's settings show a **Style** dropdown with **Default** and the active theme's styles for that
 type, each with its description. The choice is stored as `settings.style`. The admin reads the list from
-`GET /api/v1/admin/section-styles`; the API gets it from the renderer's `/section-styles.json`, since only the site
-code knows its theme.
+`GET /api/v1/admin/section-styles`; the API gets it from the renderer's `/section-styles.json`, since the
+looks are declared in the site's code. After a save in Settings → Theme the list is that of the new theme.
 
 `Section.astro` looks the section's style up in the active theme's `sectionStyles` for the section's type:
 

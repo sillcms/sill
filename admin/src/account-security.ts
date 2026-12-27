@@ -1,24 +1,34 @@
 import { queryOptions } from '@tanstack/react-query';
 import qrcode from 'qrcode-generator';
 import type { components, paths } from '../../web/src/lib/api/admin-schema';
-import { ApiError, api, apiFile, errorText } from './api';
+import { ApiError, api, apiFile, errorText, type LoginResult, loginResult, type TwoFactorChallenge, type User } from './api';
+import { localMidnight } from './calendar';
 
 export type TwoFactorStatus = components['schemas']['TwoFactorStatus'];
 export type Passkey = components['schemas']['Passkey'];
 export type PasskeyCreationOptions = components['schemas']['PasskeyCreationOptions'];
+export type PasskeyAssertionOptions = components['schemas']['PasskeyAssertionOptions'];
 export type PasskeyCredential = components['schemas']['PasskeyCredential'];
+export type TrustedBrowser = components['schemas']['TrustedBrowser'];
+export type ConnectedAccount = components['schemas']['ConnectedAccount'];
 export type AdminSession = components['schemas']['AdminSession'];
 export type LoginHistoryEntry = components['schemas']['LoginHistoryEntry'];
 export type LoginHistoryPage = paths['/api/v1/admin/login-history']['get']['responses']['200']['content']['application/json'];
 export type SignInAlert = components['schemas']['SignInAlert'];
 export type EmailChange = components['schemas']['EmailChange'];
 export type OAuthClientGrant = { client_id: string; name: string; scopes: string[] };
-export type TwoFactorProof = { password: string } | { code: string };
+export type TwoFactorProof =
+  | { password: string; code?: never; passkey?: never }
+  | { code: string; password?: never; passkey?: never }
+  | { password: string; code: string; passkey?: never }
+  | { password: string; passkey: PasskeyCredential; code?: never };
 
 export const accountSecurityKeys = {
   all: ['account-security'] as const,
   twoFactor: () => [...accountSecurityKeys.all, 'two-factor'] as const,
   passkeys: () => [...accountSecurityKeys.all, 'passkeys'] as const,
+  trustedBrowsers: () => [...accountSecurityKeys.all, 'trusted-browsers'] as const,
+  connectedAccounts: () => [...accountSecurityKeys.all, 'connected-accounts'] as const,
 };
 
 export const twoFactorStatusQuery = queryOptions({
@@ -41,6 +51,56 @@ export const passkeysQuery = queryOptions({
   staleTime: 30_000,
 });
 
+export const connectedAccountsQuery = queryOptions({
+  queryKey: accountSecurityKeys.connectedAccounts(),
+  queryFn: async ({ signal }) =>
+    (await api<{ data: ConnectedAccount[] }>('/session/identities?include=without_email', { signal })).data,
+  staleTime: 30_000,
+});
+
+export const trustedBrowsersQuery = queryOptions({
+  queryKey: accountSecurityKeys.trustedBrowsers(),
+  queryFn: async ({ signal }) => (await api<{ data: TrustedBrowser[] }>('/security/trusted-browsers?limit=100', { signal })).data,
+});
+
+
+export function startConnectedAccount(proof: TwoFactorProof, provider: string, signal?: AbortSignal) {
+  return api<{ data: { url: string } }>('/session/identities', {
+    method: 'POST',
+    body: JSON.stringify({ ...proof, ...(provider !== 'main' && { provider }) }),
+    ...(signal && { signal }),
+  }).then((r) => r.data.url);
+}
+
+export function disconnectConnectedAccount(id: string, proof: TwoFactorProof) {
+  return api<void>(`/session/identities/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    body: JSON.stringify(proof),
+  });
+}
+
+// Fails with second_step_required, which opens the proof, until this session
+// may make a lasting change.
+export function checkSecondStep() {
+  return api<void>('/session/proof');
+}
+
+export function proveSecondStep(proof: TwoFactorProof, signal: AbortSignal) {
+  return api<void>('/session/proof', {
+    method: 'POST',
+    signal,
+    body: JSON.stringify(proof),
+  });
+}
+
+export function removeTrustedBrowser(id: string) {
+  return api<void>(`/security/trusted-browsers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function removeTrustedBrowsers() {
+  return api<void>('/security/trusted-browsers', { method: 'DELETE' });
+}
+
 export function verifyAuthenticatorEnrollment(code: string) {
   return api<void>('/security/two-factor/verify', {
     method: 'POST',
@@ -62,10 +122,11 @@ export function disableTwoFactor(proof: TwoFactorProof) {
   });
 }
 
-export function beginPasskeyRegistration(password: string) {
+export function beginPasskeyRegistration(proof: TwoFactorProof, signal?: AbortSignal) {
   return api<{ data: PasskeyCreationOptions }>('/security/passkeys/register/begin', {
     method: 'POST',
-    body: JSON.stringify({ password }),
+    body: JSON.stringify(proof),
+    ...(signal && { signal }),
   }).then((r) => r.data);
 }
 
@@ -76,6 +137,27 @@ export function finishPasskeyRegistration(name: string, credential: PasskeyCrede
   }).then((r) => r.data);
 }
 
+// The same assertion a passkey sign-in uses, as the second proof of a sensitive
+// change in a session from a trusted browser. It does not sign in again.
+export async function getPasskeyProof(signal: AbortSignal): Promise<PasskeyCredential> {
+  const { data: options } = await api<{ data: PasskeyAssertionOptions }>('/session/passkey/begin', { method: 'POST', signal });
+  const credential = await getPasskey(options, signal);
+  signal.throwIfAborted();
+  return credential;
+}
+
+// A passkey signs in on its own. second_step makes the server refuse one that is
+// not of the person whose sign-in waits.
+export async function signInWithPasskey(keepSignedIn: boolean, trustBrowser: boolean): Promise<LoginResult> {
+  const { data: options } = await api<{ data: PasskeyAssertionOptions }>('/session/passkey/begin', { method: 'POST' });
+  const credential = await getPasskey(options);
+  const { data } = await api<{ data: User | TwoFactorChallenge }>('/session/passkey/finish', {
+    method: 'POST',
+    body: JSON.stringify({ ...credential, second_step: true, keep_signed_in: keepSignedIn, trust_browser: trustBrowser }),
+  });
+  return loginResult(data);
+}
+
 export function renamePasskey(id: string, name: string) {
   return api<{ data: Passkey }>(`/security/passkeys/${encodeURIComponent(id)}`, {
     method: 'PATCH',
@@ -83,10 +165,10 @@ export function renamePasskey(id: string, name: string) {
   }).then((r) => r.data);
 }
 
-export function deletePasskey(id: string, password: string) {
+export function deletePasskey(id: string, proof: TwoFactorProof) {
   return api<void>(`/security/passkeys/${encodeURIComponent(id)}`, {
     method: 'DELETE',
-    body: JSON.stringify({ password }),
+    body: JSON.stringify(proof),
   });
 }
 
@@ -162,8 +244,49 @@ export function creationOptionsFromJSON(options: PasskeyCreationOptions): Public
   return publicKey;
 }
 
-export async function createPasskey(options: PasskeyCreationOptions): Promise<PasskeyCredential> {
-  const credential = await navigator.credentials.create({ publicKey: creationOptionsFromJSON(options) });
+export function passkeysSupported(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof window !== 'undefined' &&
+    Boolean(navigator.credentials) &&
+    typeof window.PublicKeyCredential === 'function'
+  );
+}
+
+const userVerifications = ['required', 'preferred', 'discouraged'] as const;
+
+async function getPasskey({ publicKey }: PasskeyAssertionOptions, signal?: AbortSignal): Promise<PasskeyCredential> {
+  if (!publicKey.challenge) throw new Error('The server sent incomplete passkey options.');
+  const userVerification = userVerifications.find((value) => value === publicKey.userVerification);
+  const credential = await navigator.credentials.get({
+    ...(signal && { signal }),
+    publicKey: {
+      challenge: base64urlToArrayBuffer(publicKey.challenge),
+      ...(publicKey.timeout !== undefined && { timeout: publicKey.timeout }),
+      ...(publicKey.rpId !== undefined && { rpId: publicKey.rpId }),
+      ...(userVerification && { userVerification }),
+    },
+  });
+  if (!(credential instanceof PublicKeyCredential) || !(credential.response instanceof AuthenticatorAssertionResponse)) {
+    throw new Error('The browser sent an unexpected passkey answer.');
+  }
+  const { authenticatorData, clientDataJSON, signature, userHandle } = credential.response;
+  return {
+    id: credential.id,
+    rawId: arrayBufferToBase64url(credential.rawId),
+    type: 'public-key',
+    response: {
+      authenticatorData: arrayBufferToBase64url(authenticatorData),
+      clientDataJSON: arrayBufferToBase64url(clientDataJSON),
+      signature: arrayBufferToBase64url(signature),
+      ...(userHandle && { userHandle: arrayBufferToBase64url(userHandle) }),
+    },
+  };
+}
+
+export async function createPasskey(options: PasskeyCreationOptions, signal?: AbortSignal): Promise<PasskeyCredential> {
+  signal?.throwIfAborted();
+  const credential = await navigator.credentials.create({ ...(signal && { signal }), publicKey: creationOptionsFromJSON(options) });
   if (!(credential instanceof PublicKeyCredential) || credential.type !== 'public-key') {
     throw new Error('The browser did not create a passkey.');
   }
@@ -200,11 +323,17 @@ export function qrPicture(value: string): { size: number; path: string } {
   return { size: modules + margin * 2, path };
 }
 
+export function trustedProofRequired(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401 && err.problem.detail === 'enter a current authenticator code or use a passkey';
+}
+
 export function securityErrorText(err: unknown): string {
   if (err instanceof ApiError) {
     const detail = String(err.problem.detail);
     if (err.status === 401 && detail === 'invalid password') return 'Wrong password';
     if (err.status === 401 && detail === 'invalid two-step verification code') return 'Wrong code';
+    if (err.status === 401 && detail === 'passkey verification failed') return 'That passkey did not work. Try again.';
+    if (err.status === 401 && detail === 'passkey challenge invalid, used or expired') return 'The passkey prompt took too long. Try again.';
     return errorText(err);
   }
   if (err instanceof DOMException) {
@@ -240,6 +369,7 @@ export const LOGIN_METHODS = {
   reauth_password: 'Password check',
   reauth_totp: 'Authenticator check',
   passkey: 'Passkey',
+  trusted_browser: 'Trusted browser',
   oidc: 'Single sign-on',
 } as const satisfies Record<LoginHistoryEntry['method'], string>;
 
@@ -253,16 +383,11 @@ export type LoginHistoryFilters = {
 // The list shows times in the browser's time zone, so its days start at that
 // zone's midnight. The API leaves out the end of the range, hence the day after.
 export function loginHistoryParams({ result, method, from, to }: LoginHistoryFilters): URLSearchParams {
-  const midnight = (day: string, add = 0) => {
-    const at = new Date(`${day}T00:00:00`);
-    at.setDate(at.getDate() + add);
-    return at.toISOString();
-  };
   return new URLSearchParams({
     ...(result && { result }),
     ...(method && { method }),
-    ...(from && { from: midnight(from) }),
-    ...(to && { to: midnight(to, 1) }),
+    ...(from && { from: localMidnight(from) }),
+    ...(to && { to: localMidnight(to, 1) }),
   });
 }
 

@@ -1,0 +1,56 @@
+---
+import type { PublicComment } from "../lib/cms";
+import { isStaticOutput } from "../lib/mode";
+import "./comments.css";
+
+interface Props {
+  comments: PublicComment[];
+  more: boolean;
+  lang: string;
+}
+const { comments, more, lang } = Astro.props;
+const roots = comments.filter((comment) => !comment.parent_id);
+const rootIDs = new Set(roots.map((comment) => comment.id));
+const replies = new Map<string, PublicComment[]>();
+for (const comment of comments) {
+  if (!comment.parent_id || !rootIDs.has(comment.parent_id)) continue;
+  replies.set(comment.parent_id, [...(replies.get(comment.parent_id) ?? []), comment]);
+}
+const visibleCount = roots.length + [...replies.values()].flat().length;
+const counted = visibleCount === 1 ? "1 comment" : `${visibleCount} comments`;
+const dates = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeZone: "UTC" });
+---
+{visibleCount > 0 && (
+  <section class="entry-comments" aria-labelledby="entry-comments-heading" data-pagefind-ignore={isStaticOutput ? "" : undefined}>
+    <h2 id="entry-comments-heading" lang="en">{more ? `More than ${counted}` : counted}</h2>
+    <ol class="entry-comments-list" role="list">
+      {roots.map((comment) => (
+        <li>
+          <article class="entry-comment">
+            <header class="entry-comment-header">
+              <strong dir="auto">{comment.name}</strong>
+              <time datetime={comment.created_at}>{dates.format(new Date(comment.created_at))}</time>
+            </header>
+            <p dir="auto">{comment.body}</p>
+          </article>
+          {(replies.get(comment.id) ?? []).length > 0 && (
+            <ol class="entry-comment-replies" role="list">
+              {(replies.get(comment.id) ?? []).map((answer) => (
+                <li>
+                  <article class="entry-comment">
+                    <header class="entry-comment-header">
+                      <strong dir="auto">{answer.name}</strong>
+                      <time datetime={answer.created_at}>{dates.format(new Date(answer.created_at))}</time>
+                    </header>
+                    <p dir="auto">{answer.body}</p>
+                  </article>
+                </li>
+              ))}
+            </ol>
+          )}
+        </li>
+      ))}
+    </ol>
+    {more && <p class="entry-comments-more" lang="en">This page shows the first {counted}.</p>}
+  </section>
+)}

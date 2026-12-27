@@ -54,7 +54,7 @@ func TestRendererNeverReceivesSessionCookie(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, "page")
 	})
-	app, _ := newTestDoor(t, origin, OffStore{}, nil)
+	app, _ := newTestDoor(t, origin, &OffStore{}, nil)
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		if status, _, _ := request(t, app, method, "/about/", map[string]string{"Cookie": "cms_session=visitor-session"}); status != http.StatusOK {
 			t.Fatalf("%s /about/ status = %d, want 200", method, status)
@@ -72,7 +72,7 @@ func TestVisitorForwardedForNeverPassesWithoutAClientAddress(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, "page")
 	})
-	app, _ := newTestDoor(t, origin, OffStore{}, nil)
+	app, _ := newTestDoor(t, origin, &OffStore{}, nil)
 	for name, tc := range map[string]struct {
 		remote net.Addr
 		want   string

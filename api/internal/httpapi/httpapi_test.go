@@ -19,6 +19,7 @@ import (
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/emailsettings"
 	"gocms/api/internal/globals"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/integrations"
@@ -83,6 +84,7 @@ func newAppWithPool(t *testing.T, pool *pgxpool.Pool, opts ...func(*httpapi.Deps
 		Webhooks:     webhooks.NewStore(pool, jobs, webhookSecrets, false),
 		Previews:     previews.NewStore(pool),
 		Integrations: integrations.NewStore(pool),
+		Email:        emailsettings.NewStore(pool, emailsettings.Config{}, nil),
 		Settings:     settingsStore,
 		Analytics:    analytics.NewStore(pool),
 		SiteSettings: settingsStore,

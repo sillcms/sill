@@ -40,6 +40,7 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err := d.Terms.Move(c.Context(), in.TermIDs); err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{Changes: len(in.TermIDs)})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Post("/terms/bulk-delete", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
@@ -51,6 +52,7 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err := d.Terms.BulkDelete(c.Context(), in.TermIDs, u.Has(auth.CapRedirectsManage)); err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{Changes: len(in.TermIDs)})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Post("/terms/bulk-translate", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
@@ -66,6 +68,7 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{Changes: len(created)})
 		return sendData(c, fiber.StatusOK, created)
 	})
 	adm.Post("/terms", auth.Require(auth.CapTermsManage), idempotentCreate(d), func(c fiber.Ctx) error {
@@ -77,6 +80,7 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: term.ID.String(), ObjectName: term.Name})
 		return sendData(c, fiber.StatusCreated, terms.ForAdmin(term))
 	})
 	adm.Get("/terms/:id", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
@@ -104,6 +108,7 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: term.ID.String(), ObjectName: term.Name})
 		return c.Status(fiber.StatusOK).JSON(fiber.Map{"data": terms.ForAdmin(term), "redirect": redirect})
 	})
 	adm.Post("/terms/:id/merge", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
@@ -126,6 +131,7 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectName: result.Term.Name, Changes: int(result.EntriesMoved)})
 		return sendData(c, fiber.StatusOK, result)
 	})
 	adm.Delete("/terms/:id", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
@@ -134,9 +140,11 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		if err := d.Terms.Delete(c.Context(), id, u.Has(auth.CapRedirectsManage)); err != nil {
+		term, err := d.Terms.Delete(c.Context(), id, u.Has(auth.CapRedirectsManage))
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: term.ID.String(), ObjectName: term.Name})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 

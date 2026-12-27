@@ -18,7 +18,6 @@ import {
   type InviteDetails,
   inviteDeadEnd,
   inviteLookupQuery,
-  ROLES,
   requestNewInvite,
   startInviteSSO,
 } from '../users';
@@ -98,7 +97,7 @@ function AskForNewInvite({ token }: { token: string }) {
   return (
     <>
       {ask.isError && <AuthError>{errorText(ask.error)}</AuthError>}
-      <Button variant="primary" size="lg" className="auth-submit" disabled={ask.isPending} onClick={() => ask.mutate()}>
+      <Button variant="primary" size="lg" className="auth-submit" busy={ask.isPending} onClick={() => ask.mutate()}>
         {ask.isPending ? 'Sending…' : 'Ask for a new invite'}
       </Button>
     </>
@@ -226,7 +225,7 @@ function AcceptInviteForm({
           <div>
             <dt>Role</dt>
             <dd>
-              {ROLES[invite.role].label}
+              {invite.role_name}
               {invite.can_publish ? ', can publish' : ''}
             </dd>
           </div>
@@ -289,7 +288,7 @@ function AcceptInviteForm({
             />
           )}
         />
-        <Button type="submit" variant="primary" size="lg" className="auth-submit" disabled={accept.isPending}>
+        <Button type="submit" variant="primary" size="lg" className="auth-submit" busy={accept.isPending}>
           {accept.isPending ? 'Creating your account…' : 'Create account'}
         </Button>
         {invite.sso && (
@@ -299,7 +298,7 @@ function AcceptInviteForm({
               type="button"
               size="lg"
               className="auth-submit auth-sso"
-              disabled={sso.isPending || sso.isSuccess}
+              busy={sso.isPending || sso.isSuccess}
               onClick={() => sso.mutate()}
             >
               {sso.isPending || sso.isSuccess ? 'Opening single sign-on…' : 'Join with SSO'}

@@ -119,6 +119,7 @@ func Middleware(store *Store, noReplay func(method, path string) bool) fiber.Han
 			return err
 		}
 		if !claim.Owned {
+			c.Locals(replayedKey{}, true)
 			if claim.Stored.ContentType != "" {
 				c.Set(fiber.HeaderContentType, claim.Stored.ContentType)
 			}
@@ -183,6 +184,14 @@ func Middleware(store *Store, noReplay func(method, path string) bool) fiber.Han
 		finished = true
 		return nil
 	}
+}
+
+type replayedKey struct{}
+
+// Replayed reports whether the request was answered with a stored response, so
+// that nothing was written.
+func Replayed(c fiber.Ctx) bool {
+	return c.Locals(replayedKey{}) != nil
 }
 
 func inProgressError() error {

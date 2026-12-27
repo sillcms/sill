@@ -290,11 +290,12 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, name string, u *auth.U
 }
 
 // Delete removes an open release. Its entries themselves are unchanged.
-func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) (Release, error) {
+	deleted := Release{ID: id}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var status string
 		var ownerID *uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT status, owner_id FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status, &ownerID)
+		err := tx.QueryRow(ctx, `SELECT status, owner_id, name FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status, &ownerID, &deleted.Name)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -310,6 +311,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 		_, err = tx.Exec(ctx, `DELETE FROM releases WHERE id = $1`, id)
 		return err
 	})
+	return deleted, err
 }
 
 // mayChangeMember reports whether u may add, re-pin or remove an entry by
@@ -328,6 +330,9 @@ func mayChangeMember(u *auth.User, status string, authorID *uuid.UUID) bool {
 func (s *Store) AddEntry(ctx context.Context, releaseID, entryID uuid.UUID, u *auth.User) (Release, bool, error) {
 	var created bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := auth.LockSchedulingTx(ctx, tx, u); err != nil {
+			return err
+		}
 		var status string
 		err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR NO KEY UPDATE`, releaseID).Scan(&status)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -357,11 +362,11 @@ func (s *Store) AddEntry(ctx context.Context, releaseID, entryID uuid.UUID, u *a
 		// The insert itself decides created, so two concurrent adds cannot
 		// both report it.
 		err = tx.QueryRow(ctx, `INSERT INTO release_entries
-			(release_id, entry_id, kind, pinned_version, pinned_terms_version, type, lang, title, slug, body, seo, cover_media_id, excerpt, added_by, release_status, fields)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			(release_id, entry_id, kind, pinned_version, pinned_terms_version, type, lang, title, slug, body, seo, cover_media_id, excerpt, comments_closed, added_by, release_status, fields)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 			ON CONFLICT (release_id, entry_id) DO NOTHING
 			RETURNING true`,
-			releaseID, entryID, kind, entry.Version, termsVersion, entry.Type, entry.Lang, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, u.ID, status, entry.StoredFields()).Scan(&created)
+			releaseID, entryID, kind, entry.Version, termsVersion, entry.Type, entry.Lang, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, entry.CommentsClosed, u.ID, status, entry.StoredFields()).Scan(&created)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -581,7 +586,7 @@ func markPublishedTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, skipped []Ski
 
 func pinnedEntriesTx(ctx context.Context, tx pgx.Tx, releaseID uuid.UUID) ([]content.PinnedEntry, error) {
 	rows, err := tx.Query(ctx, `SELECT re.entry_id, re.pinned_version, re.pinned_terms_version, re.type, re.lang,
-		re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt, re.fields
+		re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt, re.comments_closed, re.fields
 		FROM release_entries re
 		WHERE re.release_id = $1
 		ORDER BY re.entry_id`, releaseID)
@@ -593,7 +598,7 @@ func pinnedEntriesTx(ctx context.Context, tx pgx.Tx, releaseID uuid.UUID) ([]con
 	for rows.Next() {
 		var pin content.PinnedEntry
 		var body, seo json.RawMessage
-		if err := rows.Scan(&pin.EntryID, &pin.PinnedVersion, &pin.PinnedTermsVersion, &pin.Type, &pin.Lang, &pin.Title, &pin.Slug, &body, &seo, &pin.CoverMediaID, &pin.Excerpt, &pin.Fields); err != nil {
+		if err := rows.Scan(&pin.EntryID, &pin.PinnedVersion, &pin.PinnedTermsVersion, &pin.Type, &pin.Lang, &pin.Title, &pin.Slug, &body, &seo, &pin.CoverMediaID, &pin.Excerpt, &pin.CommentsClosed, &pin.Fields); err != nil {
 			return nil, err
 		}
 		pin.Body, pin.SEO = body, seo

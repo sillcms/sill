@@ -105,6 +105,7 @@ function mockCMS(): Server {
       const found = [home, entry].find((candidate) => candidate.type === type && candidate.slug === slug);
       return found ? json(res, { data: found }) : json(res, { error: "not found" }, 404);
     }
+    if (path.startsWith(`${apiPrefix}/comments/`)) return json(res, { data: [], more: false });
     if (path === `${apiPrefix}/terms`) return json(res, { data: [], next_cursor: null });
     if (path === `${apiPrefix}/redirects`) return json(res, { data: [] });
     return json(res, { error: "not found" }, 404);

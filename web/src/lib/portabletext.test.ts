@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PTBlock } from "./cms";
-import { imageBlock, toHTML } from "./portabletext";
+import { imageBlock, safeHref, toHTML } from "./portabletext";
 
 const textBlock = (text: string, extra: Partial<PTBlock> = {}): PTBlock => ({
   _type: "block",
@@ -20,6 +20,24 @@ test("escapes HTML text and link hrefs", () => {
     }),
   ]);
   expect(html).toBe('<p><a href="https://example.test/?a=1&amp;b=2">&lt;b&gt;&amp;&quot;&#39;</a></p>');
+});
+
+test("links to a phone number", () => {
+  const html = toHTML([
+    textBlock("call", {
+      children: [{ _type: "span", text: "call", marks: ["phone"] }],
+      markDefs: [{ _key: "phone", _type: "link", href: "tel:+15550100" }],
+    }),
+  ]);
+  expect(html).toBe('<p><a href="tel:+15550100">call</a></p>');
+});
+
+// The tests of the API and the admin read the same file. The API leaves the
+// refused ones out, so the site need not know them all.
+test("links to every address the API lets through", async () => {
+  const hrefs: { accepted: string[] } = await Bun.file(new URL("../../../api/internal/content/testdata/link-hrefs.json", import.meta.url)).json();
+  expect(hrefs.accepted.length).toBeGreaterThan(0);
+  expect(hrefs.accepted.filter((href) => safeHref(href) !== href)).toEqual([]);
 });
 
 test("neutralises javascript links", () => {

@@ -50,6 +50,7 @@ Each feature file has YAML frontmatter with `id`, `sources` (globs of the files 
 
 - [Home](home.md): dashboard cards, setup checklist, assignments, pipeline, health.
 - [Entries](entries.md): post and page lists, search, filters, editing, review, publishing.
+- [Comments](comments.md): moderation, filters, delete by address, settings and the entry option.
 - [Media](media.md): upload, search, details, alt text.
 - [Terms](terms.md): categories, tags and declared taxonomies, create, merge, the entry editor's pickers.
 - [Menus](menus.md): create, add items, copy to a language, delete.
@@ -57,6 +58,9 @@ Each feature file has YAML frontmatter with `id`, `sources` (globs of the files 
 - [Account security](account-security.md): authenticator-app enrollment, recovery codes, passkeys.
 - [Publishing](publishing.md): live publish state, history, republish, cache clearing, deploy hooks and CDN purging.
 - [Redirects](redirects.md): redirects, the front door, the 404 log.
+- [Email settings](email.md): sender, domain check, test mail.
+- [Cache lifetimes](cache-settings.md): Settings → Cache.
+- [Theme](theme.md): Settings → Theme, options, preview.
 
 ## Not mapped yet
 
@@ -74,13 +78,11 @@ These admin routes have no feature file. Add one before relying on the map for t
 - `admin/src/routes/_app/tools.tsx` (backups, exports and WordPress imports)
 - `admin/src/routes/_app/board.tsx` (editorial board)
 - `admin/src/routes/_app/security.tsx`
-- `admin/src/routes/_app/settings/index.tsx`
 - `admin/src/routes/_app/settings/languages.tsx`
 - `admin/src/routes/_app/settings/globals.tsx`
 - `admin/src/routes/_app/settings/seo.tsx`
 - `admin/src/routes/_app/settings/editorial.tsx`
 - `admin/src/routes/_app/settings/publishing.tsx`
-- `admin/src/routes/_app/settings/cache.tsx`
 - `admin/src/routes/_app/settings/agents.tsx`
 - `admin/src/routes/_app/tokens.tsx`
 - `admin/src/routes/_app/translations/**`

@@ -288,7 +288,7 @@ test('a flat taxonomy has no parent field and says nothing about children', asyn
 
 test('a user without terms:manage gets no terms screen and asks the API for no terms', async () => {
   await open('/terms?taxonomy=topic', profileFor('author'));
-  expect(document.querySelector('[role="alert"]')?.textContent).toBe('Only editors and administrators can manage taxonomies.');
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('Your role cannot manage taxonomies.');
   expect(tabs()).toEqual([]);
   expect(all('button')).toEqual([]);
   expect(sent.map((s) => s.request)).not.toContain('GET /terms');

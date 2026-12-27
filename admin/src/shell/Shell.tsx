@@ -8,6 +8,7 @@ import {
   Wrench,
   Check,
   ChevronDown,
+  MessageSquareText,
   ChevronRight,
   ChevronsUpDown,
   Columns3,
@@ -25,6 +26,7 @@ import {
   Newspaper,
   PanelLeft,
   RotateCw,
+  ScrollText,
   Settings,
   ShieldCheck,
   Tag,
@@ -35,8 +37,10 @@ import { createContext, lazy, type ReactNode, Suspense, useContext, useEffect, u
 import { createPortal } from 'react-dom';
 import { useAdminEvents, useAdminEventsLive } from '../admin-events';
 import { logout, type Profile } from '../api';
+import { can } from '../capabilities';
 import { leaveAfterSignOut } from '../auth';
 import { type ContentModel, contentModelQuery } from '../content-model';
+import { pendingCommentsQuery } from '../comments';
 import { notificationKeys } from '../notifications';
 import { entryQuery } from '../entries';
 import { releaseQuery } from '../releases';
@@ -67,6 +71,7 @@ import { Popover, Tooltip } from '../ui/Overlay';
 import { CommandPalette } from './CommandPalette';
 import { ImpersonationBanner } from './ImpersonationBanner';
 import { ThemeSwitcher } from './ThemeSwitcher';
+import { TwoStepBanner } from './TwoStepBanner';
 import './shell.css';
 
 const ICONS: Record<NavIcon, LucideIcon> = {
@@ -82,10 +87,12 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   users: Users,
   key: KeyRound,
   shield: ShieldCheck,
+  audit: ScrollText,
   refresh: RotateCw,
   settings: Settings,
   calendar: CalendarDays,
   release: Layers,
+  comment: MessageSquareText,
   integrations: Plug,
   tools: Wrench,
 };
@@ -179,7 +186,8 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
   const location = useRouterState({ select: (s) => s.location });
   const page = useScreenFade();
   const model = useQuery(contentModelQuery);
-  const groups = navGroups(user, counts.data, model.data);
+  const pendingComments = useQuery({ ...pendingCommentsQuery, enabled: can(user, 'comments:moderate') });
+  const groups = navGroups(user, counts.data, model.data, pendingComments.data);
   const entryId = entryIdFromPath(location.pathname);
   // Disabled: the editor route's loader fetches the entry; this only reads it.
   const entry = useQuery({ ...entryQuery(entryId ?? ''), enabled: false });
@@ -214,7 +222,11 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
             </BaseDialog.Portal>
           </BaseDialog.Root>
           <div className="shell-main">
-            {user.impersonation && <ImpersonationBanner impersonation={user.impersonation} />}
+            {user.impersonation ? (
+              <ImpersonationBanner impersonation={user.impersonation} />
+            ) : (
+              user.two_factor_deadline && <TwoStepBanner deadline={user.two_factor_deadline} />
+            )}
             <header className="shell-top">
               <IconButton
                 label={sidebar === 'slim' ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -341,7 +353,7 @@ function AccountMenu({ user, slim }: { user: Profile; slim: boolean }) {
               <span className="shell-me-t">
                 <span className="shell-me-n"><bdi>{user.display_name || user.name}</bdi></span>
                 <span className="shell-me-s">
-                  {roleName(user.role)} · {site}
+                  {user.role === 'administrator' ? 'Admin' : (user.role_name ?? user.role)} · {site}
                 </span>
               </span>
               <ChevronsUpDown size={14} className="shell-ic" aria-hidden />
@@ -362,11 +374,6 @@ function AccountMenu({ user, slim }: { user: Profile; slim: boolean }) {
       </MenuGroup>
     </Menu>
   );
-}
-
-function roleName(role: string): string {
-  if (role === 'administrator') return 'Admin';
-  return role.charAt(0).toUpperCase() + role.slice(1);
 }
 
 function SiteSwitcher() {
@@ -504,7 +511,7 @@ function Notifications() {
         <div className="shell-nt-h">
           <span>Notifications</span>
           {unread > 0 && (
-            <Button size="sm" variant="ghost" onClick={() => markRead.mutate()} disabled={markRead.isPending}>
+            <Button size="sm" variant="ghost" onClick={() => markRead.mutate()} busy={markRead.isPending}>
               Mark all read
             </Button>
           )}

@@ -1,10 +1,10 @@
 import { Combobox as BaseCombobox } from '@base-ui/react/combobox';
 import { Check, Plus, X } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { type CreateRow, isCreateRow, withCreateRow } from './helpers';
 import { MenuRowContent } from './Menu';
 
-export type ComboItem = { value: string; label: string; meta?: ReactNode };
+export type ComboItem = { value: string; label: string; meta?: string | undefined };
 
 type MoreRow = { more: string };
 type Row = ComboItem | CreateRow | MoreRow;
@@ -12,6 +12,7 @@ type Row = ComboItem | CreateRow | MoreRow;
 const isMoreRow = (row: Row): row is MoreRow => 'more' in row;
 const rowLabel = (row: Row) => (isMoreRow(row) ? row.more : isCreateRow(row) ? row.create : row.label);
 const rowKey = (row: Row) => (isMoreRow(row) ? 'more:' : isCreateRow(row) ? `create:${row.create}` : row.value);
+const rowMeta = (row: Row) => (isMoreRow(row) || isCreateRow(row) ? undefined : row.meta);
 
 // Multi-select with chips. When the typed text names no existing item, a last
 // row offers to create it; `onCreate` gets the text and decides what to add.
@@ -28,6 +29,7 @@ export function Combobox({
   hideLabel = false,
   closeOnPick = false,
   hideChips = false,
+  showMetaInChips = false,
   onSearch,
   more,
 }: {
@@ -46,6 +48,8 @@ export function Combobox({
   closeOnPick?: boolean;
   // For a field that lists the chosen items itself.
   hideChips?: boolean;
+  // For choices whose meta tells two items with the same label apart.
+  showMetaInChips?: boolean;
   // For items the server searches: it gets what is typed, and `items` holds the
   // matches, shown as they are. A value outside them is not in onValueChange.
   onSearch?: (query: string) => void;
@@ -108,16 +112,28 @@ export function Combobox({
             <BaseCombobox.Chips className="ui-cbx-chips">
               <BaseCombobox.Value>
                 {(chosen: Row[]) =>
-                  chosen.map((row) => (
-                    <BaseCombobox.Chip key={rowKey(row)} className="ui-chip" aria-label={rowLabel(row)}>
-                      {rowLabel(row)}
-                      {!disabled && (
-                        <BaseCombobox.ChipRemove aria-label={`Remove ${rowLabel(row)}`} className="ui-chip-x">
-                          <X size={12} className="ui-icon" aria-hidden />
-                        </BaseCombobox.ChipRemove>
-                      )}
-                    </BaseCombobox.Chip>
-                  ))
+                  chosen.map((row) => {
+                    const label = rowLabel(row);
+                    const meta = showMetaInChips ? rowMeta(row) : undefined;
+                    const chipName = meta ? `${label} ${meta}` : label;
+                    return (
+                      <BaseCombobox.Chip key={rowKey(row)} className="ui-chip" aria-label={chipName}>
+                        {meta ? (
+                          <span>
+                            {label}{' '}
+                            <span className="ui-mi-sub">{meta}</span>
+                          </span>
+                        ) : (
+                          label
+                        )}
+                        {!disabled && (
+                          <BaseCombobox.ChipRemove aria-label={`Remove ${chipName}`} className="ui-chip-x">
+                            <X size={12} className="ui-icon" aria-hidden />
+                          </BaseCombobox.ChipRemove>
+                        )}
+                      </BaseCombobox.Chip>
+                    );
+                  })
                 }
               </BaseCombobox.Value>
             </BaseCombobox.Chips>

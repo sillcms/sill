@@ -55,6 +55,18 @@ test("duplicate and reserved section anchors produce unique rendered ids", async
   expect(ids).not.toContain("content");
 });
 
+test("the link of a button, card and logo can be a phone number, and stays inside its attribute", async () => {
+  const image = { src: "/media/a.png", alt: "Acme", width: 10, height: 10 };
+  const phone = "tel:+15550100";
+  const linked = async (block: PTBlock) => [...(await render(block)).matchAll(/<a [^>]*href="([^"]*)"/g)].map((match) => match[1]);
+  expect(await linked({ _type: "sectionHero", heading: "H", buttons: [{ text: "Call us", href: phone }, { text: "Mail", href: "mailto:a@example.com" }] })).toEqual([phone, "mailto:a@example.com"]);
+  expect(await linked({ _type: "sectionCta", heading: "H", button: { text: "Call us", href: phone } })).toEqual([phone]);
+  expect(await linked({ _type: "sectionCards", cards: [{ title: "A", href: phone }, { title: "B", href: phone, linkLabel: "Call" }] })).toEqual([phone, phone]);
+  expect(await linked({ _type: "sectionLogos", logos: [{ ...image, href: phone }] })).toEqual([phone]);
+  const html = await render({ _type: "sectionCta", heading: "H", button: { text: "Call us", href: 'tel:"><img/src=x>' } });
+  expect(html).toContain('<a class="cms-button" href="tel:&quot;><img/src=x>">Call us</a>');
+});
+
 test("entries shown in one document share no section ids", async () => {
   const body: PTBlock[] = [
     { _type: "sectionHero", _key: "hero", heading: "Hello" },

@@ -9,6 +9,7 @@ import {
   canPublish,
   canSchedule,
   canLivePreview,
+  canSetAuthor,
   canSharePreview,
   entryStage,
   fileName,
@@ -126,6 +127,30 @@ describe('canSharePreview', () => {
   test('a token with no edit or publish capability shares nothing', () => {
     const me = { id: 'u1', capabilities: ['entries:read'], edits_own_published: false };
     expect(canSharePreview({ author_id: 'u1', status: 'draft' }, me)).toBe(false);
+  });
+});
+
+describe('canSetAuthor', () => {
+  const colleagues = { author_id: 'u2' };
+  const who = (...capabilities: string[]) => ({ id: 'u1', capabilities: ['entries:edit_own', ...capabilities], edits_own_published: true });
+  const me = { id: 'u1', can_edit_entries: true };
+  const ada = { id: 'u3', can_edit_entries: true };
+  test('offers nobody who may not edit entries', () => {
+    expect(canSetAuthor(colleagues, { ...ada, can_edit_entries: false }, who('entries:edit_any'))).toBe(false);
+  });
+  test('needs the right to edit every entry', () => {
+    expect(canSetAuthor(colleagues, ada, who('entries:edit_any'))).toBe(true);
+    expect(canSetAuthor({ author_id: 'u1' }, ada, who('entries:publish_own'))).toBe(false);
+  });
+  test('needs the right that the user would gain', () => {
+    expect(canSetAuthor(colleagues, me, who('entries:edit_any'))).toBe(true);
+    for (const kind of ['publish', 'delete']) {
+      const own = who('entries:edit_any', `entries:${kind}_own`);
+      expect(canSetAuthor(colleagues, me, own)).toBe(false);
+      expect(canSetAuthor(colleagues, ada, own)).toBe(true);
+      expect(canSetAuthor({ author_id: 'u1' }, me, own)).toBe(true);
+      expect(canSetAuthor(colleagues, me, who('entries:edit_any', `entries:${kind}_own`, `entries:${kind}_any`))).toBe(true);
+    }
   });
 });
 

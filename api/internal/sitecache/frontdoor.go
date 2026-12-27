@@ -37,10 +37,13 @@ import (
 	"gocms/api/internal/storage"
 )
 
-// Listener limits. The read timeout covers headers and body, so a client that
-// trickles a request cannot hold a connection and its buffer indefinitely.
+// readTimeout covers headers and body, so a client that trickles a request cannot
+// hold a connection and its buffer indefinitely. A variable so that tests can
+// shorten it.
+var readTimeout = 15 * time.Second
+
+// The other listener limits.
 const (
-	readTimeout  = 15 * time.Second
 	writeTimeout = 2 * time.Minute
 	idleTimeout  = 60 * time.Second
 	bodyLimit    = 1 << 20
@@ -247,7 +250,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	}
 	cache := cfg.Cache
 	if cache == nil {
-		cache = OffStore{}
+		cache = &OffStore{}
 	}
 	if cfg.PurgeGate != nil {
 		cache = &generationGuardStore{Store: cache, gate: cfg.PurgeGate}
@@ -394,6 +397,8 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	app.Head("/preview/:token/section/:key", door.servePreview)
 	app.Get("/preview/:token/sample/:type/:style", door.servePreview)
 	app.Head("/preview/:token/sample/:type/:style", door.servePreview)
+	app.Get("/preview/:token/site/*", door.servePreview)
+	app.Head("/preview/:token/site/*", door.servePreview)
 	app.Use(func(c fiber.Ctx) error {
 		// Fiber replays Use handlers for a request the server refused while
 		// reading it, with the error status already set; that request must not
@@ -698,7 +703,13 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 	path, sent := c.Path(), pathAsSent(c)
 	readsPage := method == http.MethodGet || method == http.MethodHead
-	static := d.servesStatic(c)
+	// One build answers the whole request: a switch to live can retire it at
+	// any moment.
+	build := ""
+	if d.staticMode(c) {
+		build, _ = d.static.currentRoot()
+	}
+	static := build != ""
 	if !static {
 		if otherImagePath(sent.raw, sent.routed) {
 			c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
@@ -733,7 +744,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			// A new build can put a file at path, and every build purges site.
 			missing = func() error { return d.serveFallbackRedirect(c, rule, path, "site") }
 		}
-		return d.static.serve(c, path, method == http.MethodHead, d.notFound, missing)
+		return d.static.serve(c, build, path, method == http.MethodHead, d.notFound, missing)
 	}
 
 	upstreamPath, cacheKey := markdownPaths(path, c.Get(fiber.HeaderAccept))

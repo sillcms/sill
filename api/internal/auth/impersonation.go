@@ -99,9 +99,9 @@ func (s *Store) StartImpersonation(ctx context.Context, admin *User, sessionID, 
 		}
 		var activeSession bool
 		err = tx.QueryRow(ctx, `SELECT true
-			FROM admin_sessions s CROSS JOIN session_policy p
-			WHERE s.id = $1 AND s.user_id = $2 AND s.second_factor_state = 'verified' AND`+activeSessionWhere+`
-			FOR UPDATE OF s`, sessionID, admin.ID).Scan(&activeSession)
+			FROM admin_sessions s CROSS JOIN `+oneSessionPolicy+`
+			WHERE s.id = $1 AND s.user_id = $2 AND s.second_factor_state = 'verified' AND`+s.activeSession("$3")+`
+			FOR UPDATE OF s`, sessionID, admin.ID, s.passkeyRP()).Scan(&activeSession)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Impersonation{}, ErrInvalidToken
 		}
@@ -174,10 +174,8 @@ func (s *Store) resolveImpersonation(ctx context.Context, admin *User, sess *Ses
 		cause = ImpersonationEndTimeout
 	} else {
 		var active bool
-		var role string
 		err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, deactivated_at IS NULL FROM users WHERE id = $1`, imp.TargetID).
-			Scan(&target.ID, &target.Email, &target.Name, &role, &target.CreatedAt, &target.UpdatedAt, &target.PublishingWithdrawn, &active)
-		target.Role = Role(role)
+			Scan(&target.ID, &target.Email, &target.Name, target.ScanRole(), &target.CreatedAt, &target.UpdatedAt, &target.PublishingWithdrawn, &active)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			cause = ImpersonationEndTargetDisabled

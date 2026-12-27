@@ -60,7 +60,7 @@ func LinkIndexPeriodicJob() *river.PeriodicJob {
 // it. Later saves index themselves, in triggers. It commits a batch of entries
 // at a time and continues after the last one when it is run again.
 func (s *Store) IndexLinks(ctx context.Context) error {
-	if done, err := s.linksIndexed(ctx); err != nil || done {
+	if done, err := linksIndexed(s.reads(ctx)); err != nil || done {
 		return err
 	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO entry_link_index DEFAULT VALUES ON CONFLICT DO NOTHING`); err != nil {
@@ -115,8 +115,14 @@ func indexLinksTx(ctx context.Context, tx pgx.Tx) (bool, error) {
 }
 
 // linksIndexed reports whether every entry is in the link index.
-func (s *Store) linksIndexed(ctx context.Context) (bool, error) {
+func linksIndexed(read linkRead) (bool, error) {
 	var done bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entry_link_index WHERE done_at IS NOT NULL)`).Scan(&done)
+	err := read(func(rows pgx.Rows, err error) error {
+		if err != nil {
+			return err
+		}
+		done, err = pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool])
+		return err
+	}, `SELECT EXISTS (SELECT 1 FROM entry_link_index WHERE done_at IS NOT NULL)`)
 	return done, err
 }

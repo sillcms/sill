@@ -116,11 +116,30 @@ var (
 func mdBlockParsers() []util.PrioritizedValue {
 	list := parser.DefaultBlockParsers()
 	for i, p := range list {
-		if p.Value == parser.NewListParser() || p.Value == parser.NewBlockquoteParser() {
+		switch p.Value {
+		case parser.NewListParser(), parser.NewBlockquoteParser():
 			list[i].Value = mdShallowParser{p.Value.(parser.BlockParser)}
+		case parser.NewHTMLBlockParser():
+			list[i].Value = mdHTMLParser{p.Value.(parser.BlockParser)}
 		}
 	}
 	return list
+}
+
+// mdHTMLParser starts no HTML block at a line that mdTagLine matches, as goldmark
+// does. But goldmark matches a pattern against all of the line to find that out,
+// which takes longer than the rest of reading a long paragraph.
+type mdHTMLParser struct{ parser.BlockParser }
+
+// mdTagLine matches a line that goes on after a tag of mdTag. Such a tag starts
+// an HTML block only on a line of its own.
+var mdTagLine = regexp.MustCompile(`(?i)^ {0,3}</?(strong|b|em|i|u|code|br) */?> *[^ \r\n]`)
+
+func (p mdHTMLParser) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
+	if line, _ := reader.PeekLine(); mdTagLine.Match(line) {
+		return nil, parser.NoChildren
+	}
+	return p.BlockParser.Open(parent, reader, pc)
 }
 
 // mdShallowParser leaves a quote or list nested deeper than mdMaxDepth as text.
@@ -150,7 +169,8 @@ func readMarkdown(source []byte, firstLine int) (mdBody, error) {
 }
 
 // readMarkdownWithin is readMarkdown for one of several texts that share work,
-// what is left of mdMaxWork for them. A refused text takes nothing from it.
+// what is left of mdMaxWork for them. A text that passes a limit before it is
+// parsed takes nothing from it.
 func readMarkdownWithin(source []byte, firstLine int, work *int64) (mdBody, error) {
 	budget := mdMaxRead
 	r := mdReader{source: source, firstLine: firstLine, budget: &budget}
@@ -444,19 +464,12 @@ func (r *mdReader) inline(parent ast.Node, marks mdMarks) {
 }
 
 func (r *mdReader) linked(marks mdMarks, href string) mdMarks {
-	if markdownHref(href) {
+	if ValidLinkHref(href) {
 		marks.href = href
 	} else {
 		r.body.lostLinks++
 	}
 	return marks
-}
-
-// markdownHref reports whether a link to href is kept: the targets the site
-// links to, and the phone numbers the editor accepts too.
-func markdownHref(href string) bool {
-	number, ok := cutPrefixFold(href, "tel:")
-	return ValidLinkHref(href) || ok && number != "" && !strings.ContainsFunc(number, isSpaceOrControl) && !strings.Contains(number, `\`)
 }
 
 // mdImageSize is the title of an image whose size the media library cannot tell.
@@ -765,7 +778,7 @@ var mdDecorators = []mdDecorator{
 // markdownBlock reads a stored block, as mdRaw when it holds anything Markdown
 // has no form for. It takes the linkedBytes of the block from budget, and reads
 // a block with more than that as mdRaw too.
-func markdownBlock(raw json.RawMessage, budget *int) mdBlock {
+func markdownBlock(raw json.RawMessage, budget *int64) mdBlock {
 	kept := mdBlock{kind: mdRaw, raw: raw}
 	var b map[string]any
 	if err := json.Unmarshal(raw, &b); err != nil {
@@ -856,7 +869,7 @@ func markdownSpans(b map[string]any) (pieces []mdPiece, ok bool) {
 		def, _ := raw.(map[string]any)
 		key, _ := def["_key"].(string)
 		href, _ := def["href"].(string)
-		if len(def) != 3 || def["_type"] != "link" || !markdownHref(href) || mdDecoratorOf(key) != nil {
+		if len(def) != 3 || def["_type"] != "link" || !ValidLinkHref(href) || mdDecoratorOf(key) != nil {
 			return nil, false
 		}
 		links[key] = href

@@ -1,5 +1,5 @@
 // Minimal Portable Text to HTML renderer. Escapes all text; links allow only
-// http(s), mailto and site-relative URLs. Unknown block types render nothing
+// http(s), mailto, tel and site-relative URLs. Unknown block types render nothing
 // and are reported, so a missing renderer is visible at build time.
 import type { PTBlock, PTSpan } from "./cms";
 import { markDefinitions, textSpans } from "./pt-spans";
@@ -9,7 +9,7 @@ const esc = (s: string) =>
 
 // Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
 // or "/\t/evil" would leave the site.
-export const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) && !/[\\\x00-\x1f\x7f]/.test(href) ? href : "#");
+export const safeHref = (href = "") => (/^(https?:|mailto:|tel:|\/(?!\/))/i.test(href) && !/[\\\x00-\x1f\x7f]/.test(href) ? href : "#");
 
 const decorators = new Map([["strong", "strong"], ["em", "em"], ["code", "code"], ["underline", "u"]]);
 export const MAX_LIST_LEVEL = 8;

@@ -35,6 +35,7 @@ func registerMenuRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: menu.ID.String(), ObjectName: menu.Name})
 		return sendData(c, fiber.StatusOK, menu)
 	})
 	adm.Post("/menus/:location/:lang", auth.Require(auth.CapMenusManage), func(c fiber.Ctx) error {
@@ -46,6 +47,7 @@ func registerMenuRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: menu.ID.String(), ObjectName: menu.Name})
 		return sendData(c, fiber.StatusCreated, menu)
 	})
 	adm.Post("/menus/:location/:lang/copy-from/:source_lang", auth.Require(auth.CapMenusManage), func(c fiber.Ctx) error {
@@ -53,6 +55,7 @@ func registerMenuRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: menu.ID.String(), ObjectName: menu.Name})
 		return sendData(c, fiber.StatusCreated, menu)
 	})
 	adm.Delete("/menus/:id", auth.Require(auth.CapMenusManage), func(c fiber.Ctx) error {
@@ -60,9 +63,11 @@ func registerMenuRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.Menus.Delete(c.Context(), id); err != nil {
+		menu, err := d.Menus.Delete(c.Context(), id)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: menu.ID.String(), ObjectName: menu.Name})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 }

@@ -96,6 +96,7 @@ func TestImpersonationFlow(t *testing.T) {
 		{http.MethodPut, "/api/v1/admin/me/preferences", `{}`},
 		{http.MethodPatch, "/api/v1/admin/me/preferences", `{}`},
 		{http.MethodPut, "/api/v1/admin/me/notification-preferences", `{}`},
+		{http.MethodPut, "/api/v1/admin/me/notification-preferences", `{"events":{"drafts.digest":true}}`},
 		{http.MethodPatch, "/api/v1/admin/notifications", `{}`},
 		{http.MethodPost, "/api/v1/admin/entry-views", `{"name":"Mine","filters":{}}`},
 		{http.MethodPut, "/api/v1/admin/entry-views/default", `{}`},

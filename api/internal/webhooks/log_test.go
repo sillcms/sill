@@ -793,7 +793,7 @@ func TestADeletedEndpointEndsItsDeliveries(t *testing.T) {
 	store := testStore(t, pool, true)
 	var id uuid.UUID
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		if err := store.Delete(context.Background(), id); err != nil {
+		if _, err := store.Delete(context.Background(), id); err != nil {
 			t.Error(err)
 		}
 	}))

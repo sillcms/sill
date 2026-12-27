@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -22,21 +23,35 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		f := auth.UserFilter{Q: c.Query("q"), Role: c.Query("role"), Status: c.Query("status"), Limit: limit, Offset: offset}
-		if u, _ := auth.UserFromContext(c); !u.Has(auth.CapUsersManage) {
+		f := auth.UserFilter{Q: c.Query("q"), Role: c.Query("role"), Status: c.Query("status"), SecondStep: c.Query("second_step"), Limit: limit, Offset: offset}
+		if raw := c.Query("can_edit_entries"); raw != "" {
+			canEdit, err := strconv.ParseBool(raw)
+			if err != nil {
+				return auth.ValidationError{Msg: "can_edit_entries must be true or false", Field: "can_edit_entries"}
+			}
+			f.CanEditEntries = &canEdit
+		}
+		u, _ := auth.UserFromContext(c)
+		if !u.Has(auth.CapUsersManage) {
 			people, total, err := d.Auth.SearchPeople(c.Context(), f)
 			if err != nil {
 				return err
 			}
 			return c.JSON(fiber.Map{"data": people, "total": total})
 		}
+		if u.Scopes != nil && f.SecondStep != "" {
+			return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot filter by second_step")
+		}
 		users, total, err := d.Auth.ListDirectory(c.Context(), f)
 		if err != nil {
 			return err
 		}
+		for i := range users {
+			hideSecondStep(c, &users[i])
+		}
 		return c.JSON(fiber.Map{"data": users, "total": total})
 	})
-	adm.Post("/users", auth.Require(auth.CapUsersManage), refuseScopedToken, idempotentCreate(d), func(c fiber.Ctx) error {
+	adm.Post("/users", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), idempotentCreate(d), func(c fiber.Ctx) error {
 		type userInput struct {
 			Email string `json:"email"`
 			Name  string `json:"name"`
@@ -54,9 +69,10 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: u.Name})
 		return sendData(c, fiber.StatusCreated, u)
 	})
-	adm.Put("/users/:id/role", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Put("/users/:id/role", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -73,9 +89,10 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: u.Name})
 		return sendData(c, fiber.StatusOK, u)
 	})
-	adm.Patch("/users/:id", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Patch("/users/:id", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
 		type userChange struct {
 			Role       *string `json:"role"`
 			CanPublish *bool   `json:"can_publish"`
@@ -100,6 +117,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: u.Name})
 		return sendData(c, fiber.StatusOK, u)
 	})
 	adm.Post("/users/:id/deactivate", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
@@ -111,9 +129,11 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: u.Name})
+		hideSecondStep(c, &u)
 		return sendData(c, fiber.StatusOK, u)
 	})
-	adm.Post("/users/:id/reactivate", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Post("/users/:id/reactivate", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -122,9 +142,10 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: u.Name})
 		return sendData(c, fiber.StatusOK, u)
 	})
-	adm.Post("/users/:id/password-reset", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+	adm.Post("/users/:id/password-reset", auth.Require(auth.CapUsersManage), requireSecondStep(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -138,41 +159,66 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusAccepted)
 	})
-	adm.Delete("/users/:id/two-factor", auth.Require(auth.CapUsersManage), refuseScopedToken, func(c fiber.Ctx) error {
+	adm.Post("/users/:id/two-factor-reminder", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+		// The answer says whether the user has a second step (see hideSecondStep).
+		if u, _ := auth.UserFromContext(c); u.Scopes != nil {
+			return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot send two-step reminders")
+		}
+		if !d.TwoFactorEnabled {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
-		actor, _ := auth.UserFromContext(c)
-		if actor.ID == id {
-			// A token must not be able to test the password of the account it belongs to.
-			if _, err := sessionCookieUser(c); err != nil {
-				return err
-			}
-			type resetInput struct {
-				Password string `json:"password"`
-			}
-			var in resetInput
-			if len(c.Body()) != 0 {
-				var err error
-				if in, err = bindBody[resetInput](c); err != nil {
-					return err
-				}
-			}
-			if in.Password == "" {
-				return auth.ValidationError{Msg: "password is required", Field: "password"}
-			}
-			if err := verifyCurrentPassword(c, d, id, in.Password); err != nil {
-				return err
-			}
+		err = d.Auth.SendTwoFactorReminder(c.Context(), id)
+		if errors.Is(err, auth.ErrEmailDeliveryUnavailable) {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "the reminder is unavailable: email delivery is not configured")
 		}
-		// An API token has no session to keep.
-		var keep uuid.UUID
-		if sess, ok := auth.SessionFromContext(c); ok && sess != nil {
-			keep = sess.ID
+		if soon, ok := errors.AsType[auth.ReminderTooSoonError](err); ok {
+			return refuseRateLimited(c, soon.RetryAfter, soon.Error())
 		}
-		if err := d.Auth.ResetUnreadableTwoFactor(c.Context(), id, keep); err != nil {
+		if err != nil {
 			return err
+		}
+		return c.SendStatus(fiber.StatusAccepted)
+	})
+	adm.Delete("/users/:id/two-factor", auth.Require(auth.CapUsersManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		// A token must not be able to test the password of the account it belongs to.
+		actor, err := sessionCookieUser(c)
+		if err != nil {
+			return err
+		}
+		type resetInput struct {
+			Password string `json:"password"`
+		}
+		var in resetInput
+		if len(c.Body()) != 0 {
+			if in, err = bindBody[resetInput](c); err != nil {
+				return err
+			}
+		}
+		if in.Password == "" {
+			return auth.ValidationError{Msg: "password is required", Field: "password"}
+		}
+		if err := verifyCurrentPassword(c, d, actor.ID, in.Password); err != nil {
+			return err
+		}
+		if actor.ID == id {
+			sess, _ := auth.SessionFromContext(c)
+			err = d.Auth.ResetUnreadableTwoFactor(c.Context(), id, sess.ID)
+		} else {
+			err = d.Auth.ResetTwoFactor(c.Context(), id)
+		}
+		if err != nil {
+			return err
+		}
+		if actor.ID != id {
+			d.LivePreviews.ForgetUserExcept(id, uuid.Nil)
 		}
 		logging.FromContext(c.Context()).InfoContext(c.Context(), "two-step verification reset", "event", "auth.two_factor_reset",
 			"administrator_id", actor.ID, "target_id", id)
@@ -183,9 +229,11 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.Auth.DeleteUser(c.Context(), id); err != nil {
+		name, err := d.Auth.DeleteUser(c.Context(), id)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: id.String(), ObjectName: name})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 
@@ -223,6 +271,13 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 	})
 }
 
+// hideSecondStep leaves has_second_step out of an answer to a scoped token.
+func hideSecondStep(c fiber.Ctx, user *auth.DirectoryUser) {
+	if u, _ := auth.UserFromContext(c); u.Scopes != nil {
+		user.HasSecondStep = nil
+	}
+}
+
 type createdToken struct {
 	auth.Token
 	Plaintext string `json:"token"`
@@ -252,7 +307,7 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, tokens)
 	})
-	adm.Post("/tokens", auth.Require(auth.CapTokensManageOwn), idempotentCreate(d), func(c fiber.Ctx) error {
+	adm.Post("/tokens", auth.Require(auth.CapTokensManageOwn), requireSecondStep(d), idempotentCreate(d), func(c fiber.Ctx) error {
 		type tokenInput struct {
 			Name      string           `json:"name"`
 			ExpiresAt *time.Time       `json:"expires_at"`
@@ -276,6 +331,7 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: tok.ID.String(), ObjectName: tok.Name})
 		return sendData(c, fiber.StatusCreated, createdToken{Token: tok, Plaintext: plaintext})
 	})
 	adm.Patch("/tokens/:id", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
@@ -295,9 +351,10 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: tok.ID.String(), ObjectName: tok.Name})
 		return sendData(c, fiber.StatusOK, tok)
 	})
-	adm.Post("/tokens/:id/rotate", auth.Require(auth.CapTokensManageOwn), idempotentCreate(d), func(c fiber.Ctx) error {
+	adm.Post("/tokens/:id/rotate", auth.Require(auth.CapTokensManageOwn), requireSecondStep(d), idempotentCreate(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
@@ -310,6 +367,7 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: tok.ID.String(), ObjectName: tok.Name})
 		return sendData(c, fiber.StatusCreated, createdToken{Token: tok, Plaintext: plaintext})
 	})
 	adm.Delete("/tokens/:id", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
@@ -318,9 +376,11 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		if err := d.Auth.RevokeToken(c.Context(), u.ID, id); err != nil {
+		tok, err := d.Auth.RevokeToken(c.Context(), u.ID, id)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: tok.ID.String(), ObjectName: tok.Name})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 }
@@ -356,11 +416,12 @@ func refuseScopedToken(c fiber.Ctx) error {
 	return c.Next()
 }
 
-// refuseScopedSettings guards the routes that decide how people sign in, which
-// protect every account and not only what the token's scopes cover.
+// refuseScopedSettings guards the routes that decide how people sign in, where
+// reset mail bounces to, what it says and which addresses get mail again after it
+// came back. They protect every account and not only what the token's scopes cover.
 func refuseScopedSettings(c fiber.Ctx) error {
 	if u, _ := auth.UserFromContext(c); u.Scopes != nil {
-		return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot change sign-in settings")
+		return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot change sign-in settings, the mail sender, mail texts or marked addresses")
 	}
 	return c.Next()
 }

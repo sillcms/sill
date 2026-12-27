@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"strings"
@@ -8,12 +9,38 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth/oidctest"
 	"gocms/api/internal/testdb"
 )
+
+// FinishOIDCSignIn finishes a state of the sign-in flow only; the server uses
+// FinishOIDCCallback, which finishes both.
+func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code string, meta LoginMetadata) (OIDCResult, error) {
+	_, st, id, err := s.finishOIDCState(ctx, OIDCMainProviderKey, state, binding, code)
+	if err != nil {
+		return OIDCResult{}, err
+	}
+	if st.connectUserID != nil {
+		return OIDCResult{}, ErrOIDCState
+	}
+	return s.finishOIDCSignIn(ctx, s.oidc, st, id, meta)
+}
+
+// FinishOIDCConnect finishes a state of the connect flow only.
+func (s *Store) FinishOIDCConnect(ctx context.Context, state, binding, code string, currentSessionID uuid.UUID) (OIDCConnectResult, error) {
+	o, st, id, err := s.finishOIDCState(ctx, OIDCMainProviderKey, state, binding, code)
+	if err != nil {
+		return OIDCConnectResult{}, err
+	}
+	if st.connectUserID == nil || st.connectSessionID == nil {
+		return OIDCConnectResult{}, ErrOIDCState
+	}
+	return s.connectOIDCIdentity(ctx, o, id, st.returnTo, *st.connectUserID, *st.connectSessionID, currentSessionID)
+}
 
 func oidcTestStore(t *testing.T, p *oidctest.Provider, policy OIDCPolicy) (*Store, *pgxpool.Pool) {
 	t.Helper()
@@ -78,17 +105,18 @@ func TestOIDCSignInCreatesUserAndSession(t *testing.T) {
 		t.Errorf("ResolveSession: %v", err)
 	}
 	var managedBy *string
-	var hasPassword bool
-	if err := pool.QueryRow(t.Context(), `SELECT email_managed_by, password_hash IS NOT NULL FROM users WHERE id = $1`,
-		res.User.ID).Scan(&managedBy, &hasPassword); err != nil {
+	var hasPassword, owns bool
+	if err := pool.QueryRow(t.Context(), `SELECT email_managed_by, password_hash IS NOT NULL,
+		EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id AND i.manages_email) FROM users u WHERE id = $1`,
+		res.User.ID).Scan(&managedBy, &hasPassword, &owns); err != nil {
 		t.Fatal(err)
 	}
-	if managedBy == nil || *managedBy != "Test IdP" || hasPassword {
-		t.Errorf("email_managed_by = %v, password set = %v; want Test IdP and no password", managedBy, hasPassword)
+	if managedBy == nil || *managedBy != "Test IdP" || hasPassword || !owns {
+		t.Errorf("email_managed_by = %v, password set = %v, account owns the email = %v; want Test IdP, no password and true", managedBy, hasPassword, owns)
 	}
-	var method string
-	if err := pool.QueryRow(t.Context(), `SELECT method FROM login_history WHERE user_id = $1 AND success`, res.User.ID).Scan(&method); err != nil || method != "oidc" {
-		t.Errorf("login history method = %q, %v; want oidc", method, err)
+	var method, providerKey string
+	if err := pool.QueryRow(t.Context(), `SELECT method, provider_key FROM login_history WHERE user_id = $1 AND success`, res.User.ID).Scan(&method, &providerKey); err != nil || method != "oidc" || providerKey != OIDCMainProviderKey {
+		t.Errorf("login history method/provider = %q/%q, %v; want oidc/main", method, providerKey, err)
 	}
 
 	// The same identity signs in again to the same account.
@@ -100,6 +128,74 @@ func TestOIDCSignInCreatesUserAndSession(t *testing.T) {
 	}
 	if again.ReturnTo != "https://admin.example.test/" {
 		t.Errorf("default ReturnTo = %q", again.ReturnTo)
+	}
+}
+
+func TestOIDCLoginHistoryKeepsTheProviderNameOfEachSignIn(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{})
+
+	state, start := startOIDC(t, store, "/")
+	p.Issue(start.URL, "code-1", nil)
+	first, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-1", LoginMetadata{})
+	if err != nil {
+		t.Fatalf("first sign-in: %v", err)
+	}
+	var firstID uuid.UUID
+	var key, name string
+	if err := pool.QueryRow(t.Context(), `SELECT id, provider_key, provider_name FROM login_history
+		WHERE user_id = $1 AND method = 'oidc' AND success`, first.User.ID).Scan(&firstID, &key, &name); err != nil {
+		t.Fatal(err)
+	}
+	if key != OIDCMainProviderKey || name != "Test IdP" {
+		t.Fatalf("first sign-in provider = %q/%q, want main/Test IdP", key, name)
+	}
+
+	if err := store.ConfigureOIDC(OIDCConfig{
+		Name: "Renamed IdP", IssuerURL: p.URL(), ClientID: p.ClientID, ClientSecret: "secret",
+		CallbackURL: "https://admin.example.test/api/v1/admin/session/oidc/callback",
+		AdminURL:    "https://admin.example.test", ReturnOrigins: []string{"https://site.example.test"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, start = startOIDC(t, store, "/")
+	p.Issue(start.URL, "code-2", nil)
+	second, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-2", LoginMetadata{})
+	if err != nil {
+		t.Fatalf("second sign-in: %v", err)
+	}
+	if first.User.ID != second.User.ID {
+		t.Fatalf("sign-ins used users %s and %s, want one account", first.User.ID, second.User.ID)
+	}
+
+	rows, err := pool.Query(t.Context(), `SELECT id, provider_key, provider_name FROM login_history
+		WHERE user_id = $1 AND method = 'oidc' AND success`, first.User.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type historyProvider struct {
+		id        uuid.UUID
+		key, name string
+	}
+	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (historyProvider, error) {
+		var out historyProvider
+		err := r.Scan(&out.id, &out.key, &out.name)
+		return out, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("oidc history has %d rows, want 2", len(got))
+	}
+	for _, row := range got {
+		wantName := "Renamed IdP"
+		if row.id == firstID {
+			wantName = "Test IdP"
+		}
+		if row.key != OIDCMainProviderKey || row.name != wantName {
+			t.Errorf("oidc history row %s provider = %q/%q, want main/%s", row.id, row.key, row.name, wantName)
+		}
 	}
 }
 
@@ -252,7 +348,7 @@ func TestOIDCSignInKeepsTwoFactorAndLockout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
+	if err := store.CompleteTwoFactorEnrollment(t.Context(), u.ID, openTestSession(t, pool, u.ID, "verified"), currentCode(t, enrollmentSecret(t, enrollment))); err != nil {
 		t.Fatal(err)
 	}
 	state, start := startOIDC(t, store, "/")
@@ -403,7 +499,7 @@ func TestOIDCIdentityRevokedWithPassword(t *testing.T) {
 		t.Fatalf("first sign-in: %v", err)
 	}
 	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
-		return revokeSignIns(t.Context(), tx, res.User.ID)
+		return store.revokeSignIns(t.Context(), tx, res.User.ID)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -453,7 +549,7 @@ func TestOIDCDisplayNameFitsByteLimit(t *testing.T) {
 	if len(name) > maxNameBytes || !utf8.ValidString(name) {
 		t.Fatalf("name is %d bytes, valid UTF-8 = %v; want at most %d valid bytes", len(name), utf8.ValidString(name), maxNameBytes)
 	}
-	if err := validateUserInput("ada@example.test", name, RoleContributor); err != nil {
+	if err := validateUserInput("ada@example.test", name); err != nil {
 		t.Fatalf("validateUserInput: %v", err)
 	}
 }

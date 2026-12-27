@@ -57,6 +57,7 @@ function mockCMS(): Server {
       return json(res, { data: [home, ...posts].filter((candidate) => !type || candidate.type === type), next_cursor: null, counts: { en: posts.length } });
     }
     if (path === `${apiPrefix}/entries/post/en/shared`) return json(res, { data: shared });
+    if (path.startsWith(`${apiPrefix}/comments/`)) return json(res, { data: [], more: false });
     if (path === `${apiPrefix}/terms/category/en/news/entries`) return json(res, { data: posts, next_cursor: null, term, translations: [] });
     if (path === `${apiPrefix}/terms`) return json(res, { data: [term], next_cursor: null });
     if (path === `${apiPrefix}/redirects`) return json(res, { data: [] });

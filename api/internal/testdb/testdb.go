@@ -101,7 +101,7 @@ BEGIN
 			'published_content_model', 'media', 'media_folders', 'menus', 'menu_items',
 			'site_settings', 'webhook_endpoints', 'webhook_deliveries', 'idempotency_keys',
 			'session_policy', 'password_policy', 'two_factor_policy', 'user_preferences',
-			'email_changes', 'integrations', 'analytics_daily', 'analytics_top_pages',
+			'email_changes', 'email_settings', 'email_texts', 'sent_mails', 'marked_addresses', 'integrations', 'analytics_daily', 'analytics_top_pages',
 			'analytics_sync', 'backups', 'restore_drills', 'oidc_policy', 'oidc_sign_in_states',
 			'cache_clear_state', 'cache_hit_hours', 'trash_restore_marker', 'deleted_entries',
 			'entry_link_index', 'media_field_keys', 'wordpress_import_runs',
@@ -150,6 +150,10 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 	}
 	if _, err := pool.Exec(ctx, `UPDATE purge_generation_state SET generation = 1 WHERE id = true`); err != nil {
 		t.Fatalf("reset purge_generation_state: %v", err)
+	}
+	// The migration made the built-in roles, and no code can change them.
+	if _, err := pool.Exec(ctx, `DELETE FROM roles WHERE key NOT IN ('administrator', 'editor', 'author', 'contributor')`); err != nil {
+		t.Fatalf("reset roles: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO oidc_policy (id) VALUES (true)`); err != nil {
 		t.Fatalf("reset oidc_policy: %v", err)

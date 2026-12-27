@@ -87,6 +87,7 @@ func registerDraftRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title})
 		return entryWithETag(c, e)
 	})
 	adm.Post("/entries/:id/draft/schedule", auth.Require(auth.CapEntriesPublishOwn), func(c fiber.Ctx) error {
@@ -109,6 +110,7 @@ func registerDraftRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title})
 		return entryWithETag(c, e)
 	})
 	adm.Delete("/entries/:id/draft/schedule", auth.Require(auth.CapEntriesPublishOwn), func(c fiber.Ctx) error {
@@ -121,6 +123,7 @@ func registerDraftRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title})
 		return entryWithETag(c, e)
 	})
 	adm.Delete("/entries/:id/draft", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
@@ -137,6 +140,7 @@ func registerDraftRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title})
 		return entryWithETag(c, e)
 	})
 }

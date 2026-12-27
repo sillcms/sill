@@ -57,6 +57,7 @@ func registerRevisionRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title})
 		return entryWithETag(c, e)
 	})
 }

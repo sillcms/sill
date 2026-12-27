@@ -88,7 +88,7 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `UPDATE entries e SET status = 'published', published_at = e.publish_at, published_by = e.scheduled_by, version = e.version + 1, updated_at = now()
+		rows, err := tx.Query(ctx, `UPDATE entries e SET status = 'published', draft_id = gen_random_uuid(), published_at = e.publish_at, published_by = e.scheduled_by, version = e.version + 1, updated_at = now()
 		WHERE e.id = ANY($1)
 		RETURNING e.id, e.type, e.slug, e.lang, e.translation_group, e.title,
 			e.author_id, e.version, e.terms_version,

@@ -19,13 +19,17 @@ import (
 
 	"gocms/api/internal/adminevents"
 	"gocms/api/internal/analytics"
+	"gocms/api/internal/audit"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/botauth"
+	"gocms/api/internal/comments"
 	"gocms/api/internal/config"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/email"
+	"gocms/api/internal/emailsettings"
 	"gocms/api/internal/exports"
 	"gocms/api/internal/globals"
 	"gocms/api/internal/health"
@@ -34,6 +38,7 @@ import (
 	"gocms/api/internal/importer"
 	"gocms/api/internal/integrations"
 	"gocms/api/internal/languages"
+	"gocms/api/internal/logarchive"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
@@ -61,7 +66,7 @@ func main() {
 	}
 	logTime := logFlushTime
 	defer func() { flushLogs(logTime) }()
-	cfg, err := config.Load()
+	cfg, err := loadStartupConfig()
 	if err != nil {
 		fatal("config", err)
 	}
@@ -125,17 +130,44 @@ func main() {
 	// The hook store needs the River client so each delivery job and its deploy
 	// row commit together; the deploy worker is registered after both exist.
 	var settingsStore *sitesettings.Store
-	staticActive := func(ctx context.Context) (bool, error) {
-		mode, err := settingsStore.RenderMode(ctx)
+	staticActive := func(ctx context.Context, q deploy.RowQuerier) (bool, error) {
+		mode, err := settingsStore.RenderModeFrom(ctx, q)
 		return mode == sitesettings.RenderStatic, err
 	}
 	workers := river.NewWorkers()
+	logArchiveEnabled := cfg.LogArchiveDir != ""
+	var archiveStore *logarchive.Store
+	if logArchiveEnabled {
+		var err error
+		archiveStore, err = logarchive.NewStore(pool, cfg.LogArchiveDir, cfg.LogArchiveDays, logarchive.Retention{
+			AuditLog:       time.Duration(cfg.AuditLogDays) * 24 * time.Hour,
+			LoginHistory:   cfg.SessionRetention,
+			RedirectHits:   30 * 24 * time.Hour,
+			NotFoundEvents: 30 * 24 * time.Hour,
+		})
+		if err != nil {
+			fatal("log archive storage", err)
+		}
+	}
 	river.AddWorker(workers, deploy.NewPruneWorker(pool))
 	analyticsStore := analytics.NewStore(pool)
 	river.AddWorker(workers, analytics.NewSyncWorker(analyticsStore, analytics.NewClient(cfg.AnalyticsAPIURL, cfg.AnalyticsAPIKey)))
 	river.AddWorker(workers, media.NewDeletedSweepWorker(pool))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
-	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
+	var passkeyRP string
+	if cfg.PasskeysEnabled {
+		passkeyRP = cfg.WebAuthnRPID
+	}
+	authCleanup := auth.NewCleanupWorker(pool, cfg.SessionRetention, passkeyRP)
+	if logArchiveEnabled {
+		authCleanup.KeepLoginHistoryForArchive()
+	}
+	river.AddWorker(workers, authCleanup)
+	if logArchiveEnabled {
+		river.AddWorker(workers, logarchive.NewWorker(archiveStore))
+	} else {
+		river.AddWorker(workers, audit.NewCleanupWorker(audit.NewStore(pool), time.Duration(cfg.AuditLogDays)*24*time.Hour))
+	}
 	webhookSecrets, err := webhooks.NewSecrets(sessionSecret)
 	if err != nil {
 		fatal("webhook secret key", err)
@@ -159,21 +191,39 @@ func main() {
 	}
 	river.AddWorker(workers, exports.NewCleanupWorker(pool, exportDriver))
 	mailer := newMailer(cfg)
+	emailStore := emailsettings.NewStore(pool, emailsettings.Config{
+		Driver: cfg.MailDriver, From: cfg.MailFrom, AdminURL: cfg.AdminURL,
+		WebhookSecrets: map[string]logging.Secret{
+			email.Resend.Key: cfg.ResendWebhookSecret, email.Mailgun.Key: cfg.MailgunWebhookKey,
+		},
+	}, mailer)
+	river.AddWorker(workers, emailsettings.NewCleanupWorker(pool))
 	notificationStore := notifications.NewStore(pool, cfg.AdminURL)
 	river.AddWorker(workers, notifications.NewTokenExpiryWorker(notificationStore))
+	river.AddWorker(workers, notifications.NewDraftsDigestWorker(notificationStore))
 	river.AddWorker(workers, auth.NewSignInAlertWorker(pool, notificationStore.NotifySignInAlert))
 	if mailer != nil {
-		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, authMailer{mailer}, cfg.AdminURL))
-		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, authMailer{mailer}, cfg.AdminURL))
-		river.AddWorker(workers, auth.NewInviteWorker(pool, authMailer{mailer}, cfg.AdminURL))
-		river.AddWorker(workers, notifications.NewMailWorker(pool, mailer))
+		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, authMailer{emailStore}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, authMailer{emailStore}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewInviteWorker(pool, authMailer{emailStore}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewTwoFactorReminderWorker(pool, authMailer{emailStore}, cfg.AdminURL, passkeyRP))
+		river.AddWorker(workers, auth.NewTwoFactorResetWorker(pool, authMailer{emailStore}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewOIDCConnectedWorker(pool, authMailer{emailStore}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewOIDCDisconnectedWorker(pool, authMailer{emailStore}, cfg.AdminURL))
+		river.AddWorker(workers, notifications.NewMailWorker(pool, emailStore))
 	}
 	backupDriver, err := storage.NewLocal(cfg.BackupDir)
 	if err != nil {
 		fatal("backup storage", err)
 	}
+	periodicJobs := []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), notifications.DraftsDigestPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), comments.PurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob(), emailsettings.CleanupPeriodicJob()}
+	if logArchiveEnabled {
+		periodicJobs = append(periodicJobs, logarchive.PeriodicJob())
+	} else {
+		periodicJobs = append(periodicJobs, audit.CleanupPeriodicJob())
+	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), media.DeletedSweepPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob(), content.LinkIndexPeriodicJob(), webhooks.CleanupPeriodicJob()},
+		PeriodicJobs: periodicJobs,
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault:   {MaxWorkers: 2},
@@ -187,6 +237,7 @@ func main() {
 			exports.Queue:        {MaxWorkers: 1},
 			importer.Queue:       {MaxWorkers: 1},
 			backups.Queue:        {MaxWorkers: 1},
+			logarchive.Queue:     {MaxWorkers: 1},
 		},
 		Workers:                     workers,
 		DiscardedJobRetentionPeriod: media.DiscardedJobRetention,
@@ -219,13 +270,20 @@ func main() {
 	if err := contentStore.SyncMediaFields(ctx); err != nil {
 		fatal("media fields", err)
 	}
+	if mailer != nil {
+		river.AddWorker(workers, notifications.NewDigestMailWorker(pool, contentStore, emailStore, cfg.AdminURL))
+	}
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
+	river.AddWorker(workers, comments.NewPurgeWorker(pool))
 	river.AddWorker(workers, content.NewLinkIndexWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
 	termStore := terms.NewStore(pool, notifier).WithModel(contentModel)
 	menuStore := menus.NewStore(pool, notifier)
 	redirectStore := redirects.NewStore(pool, notifier)
+	if logArchiveEnabled {
+		redirectStore.KeepNotFoundEventsForArchive()
+	}
 	river.AddWorker(workers, importer.NewExecuteWorker(pool, exportDriver, auth.NewStore(pool), contentStore, termStore, menuStore, mediaStore, redirectStore, int64(cfg.MediaMaxMB)<<20))
 	settingsStore = sitesettings.NewStore(pool, notifier).WithModel(contentModel)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
@@ -278,6 +336,9 @@ func main() {
 		slog.Warn("redirect cache reload", "event", "cache.redirect_reload_failed", "err", err)
 	})
 	redirectHits := redirects.NewHitCounter(pool)
+	if logArchiveEnabled {
+		redirectHits.KeepDaysForArchive()
+	}
 	go redirectHits.Run(ctx, 30*time.Second, func(err error) {
 		slog.Warn("redirect hit flush", "event", "redirects.hit_flush_failed", "err", err)
 	})
@@ -316,8 +377,10 @@ func main() {
 		purgeGate = redisStore.PurgeGate()
 		cachePing = redisStore.Ping
 	}
+	sectionStyles := &httpapi.SectionStylesCache{}
 	listener := &sitecache.NotifyListener{
 		Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache, PurgeGate: purgeGate,
+		OnSettingsChange: sectionStyles.Forget,
 		OnError: func(err error) {
 			slog.Warn("cache reload after purge", "event", "cache.redirect_reload_failed", "err", err)
 		},
@@ -419,16 +482,44 @@ func main() {
 		}
 	}
 	if cfg.OIDC.IssuerURL != "" {
-		if err := authStore.ConfigureOIDC(auth.OIDCConfig{
-			Name:          cfg.OIDC.ProviderName,
-			IssuerURL:     cfg.OIDC.IssuerURL,
-			ClientID:      cfg.OIDC.ClientID,
-			ClientSecret:  string(cfg.OIDC.ClientSecret),
-			CallbackURL:   cfg.OIDC.CallbackURL,
+		providers := make([]auth.OIDCProviderConfig, 0, len(cfg.OIDC.Providers))
+		for _, provider := range cfg.OIDC.Providers {
+			providers = append(providers, auth.OIDCProviderConfig{
+				Key: provider.Key,
+				Config: auth.OIDCConfig{
+					Name:              provider.ProviderName,
+					IssuerURL:         provider.IssuerURL,
+					ClientID:          provider.ClientID,
+					ClientSecret:      string(provider.ClientSecret),
+					CallbackURL:       provider.CallbackURL,
+					AdminURL:          cfg.AdminURL,
+					ReturnOrigins:     cfg.OIDC.ReturnOrigins,
+					OmitSelectAccount: !provider.SelectAccount,
+				},
+			})
+		}
+		if err := authStore.ConfigureOIDCProviders(auth.OIDCConfig{
+			Name:              cfg.OIDC.ProviderName,
+			IssuerURL:         cfg.OIDC.IssuerURL,
+			ClientID:          cfg.OIDC.ClientID,
+			ClientSecret:      string(cfg.OIDC.ClientSecret),
+			CallbackURL:       cfg.OIDC.CallbackURL,
+			AdminURL:          cfg.AdminURL,
+			ReturnOrigins:     cfg.OIDC.ReturnOrigins,
+			OmitSelectAccount: !cfg.OIDC.SelectAccount,
+		}, providers); err != nil {
+			fatal("single sign-on configuration", err)
+		}
+	}
+	if cfg.GitHub.ClientID != "" {
+		if err := authStore.ConfigureGitHub(auth.GitHubConfig{
+			ClientID:      cfg.GitHub.ClientID,
+			ClientSecret:  string(cfg.GitHub.ClientSecret),
+			CallbackURL:   cfg.GitHub.CallbackURL,
 			AdminURL:      cfg.AdminURL,
 			ReturnOrigins: cfg.OIDC.ReturnOrigins,
 		}); err != nil {
-			fatal("single sign-on configuration", err)
+			fatal("GitHub sign-in configuration", err)
 		}
 	}
 	previewStore := previews.NewStore(pool)
@@ -446,6 +537,7 @@ func main() {
 		DeployHooks:        hookStore,
 		SiteURL:            cfg.SiteURL,
 		RenderOrigin:       cfg.RenderOriginURL,
+		SectionStyles:      sectionStyles,
 		SiteName:           cfg.SiteName,
 		Media:              mediaStore,
 		MediaMaxBytes:      int64(cfg.MediaMaxMB) << 20,
@@ -463,6 +555,7 @@ func main() {
 		Settings:           settingsStore,
 		Languages:          languages.NewStore(pool, notifier),
 		Integrations:       integrations.NewStore(pool),
+		Email:              emailStore,
 		Backups:            backupStore,
 		Exports:            exports.NewStore(pool, jobs, exportDriver),
 		Imports:            importer.NewStore(pool, jobs, exportDriver),
@@ -552,6 +645,17 @@ func publishModelOnListen(ctx context.Context, app *fiber.App, store *content.St
 		})
 		return nil
 	})
+}
+
+func loadStartupConfig() (config.Config, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return cfg, err
+	}
+	if err := cfg.CheckPrivateDirs(); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
 }
 
 var shutdownLogs = func(context.Context) error { return nil }

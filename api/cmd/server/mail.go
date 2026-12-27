@@ -37,5 +37,5 @@ func newMailer(cfg config.Config) mailDriver {
 type authMailer struct{ driver mailDriver }
 
 func (m authMailer) Send(ctx context.Context, msg auth.Mail) error {
-	return m.driver.Send(ctx, email.Message{To: msg.To, Subject: msg.Subject, Text: msg.Text})
+	return m.driver.Send(ctx, email.Message{To: msg.To, Subject: msg.Subject, Text: msg.Text, Key: msg.Key, Values: msg.Values})
 }

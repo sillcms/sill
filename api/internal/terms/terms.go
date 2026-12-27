@@ -372,20 +372,34 @@ func (s *Store) lockedTermTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Term
 // Delete deletes a term and redirects its archive address, its page/1/ alias
 // and each later page it has to redirects.DeletedTermTarget; manageRedirects is
 // as for Update.
-func (s *Store) Delete(ctx context.Context, id uuid.UUID, manageRedirects bool) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
-			return err
-		}
-		if err := lockTaggedEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
-			return err
-		}
-		term, err := s.lockedTermTx(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		return s.deleteTx(ctx, tx, []Term{term}, manageRedirects)
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, manageRedirects bool) (Term, error) {
+	var deleted Term
+	err := retryTaggedLate(func() error {
+		return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+				return err
+			}
+			if err := lockTaggedEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
+				return err
+			}
+			if err := lockWithChildrenTx(ctx, tx, []uuid.UUID{id}); err != nil {
+				return err
+			}
+			if err := lockLateEntriesTx(ctx, tx, []uuid.UUID{id}); err != nil {
+				return err
+			}
+			term, err := s.lockedTermTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if err := s.deleteTx(ctx, tx, []Term{term}, manageRedirects); err != nil {
+				return err
+			}
+			deleted = term
+			return nil
+		})
 	})
+	return deleted, err
 }
 
 // TermsVersion names an entry's term set: the same ids give the same version

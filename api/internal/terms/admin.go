@@ -143,22 +143,30 @@ func (s *Store) BulkDelete(ctx context.Context, ids []uuid.UUID, manageRedirects
 	if err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
-			return err
-		}
-		if err := lockTaggedEntriesTx(ctx, tx, ids); err != nil {
-			return err
-		}
-		deleted, err := s.collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
+	return retryTaggedLate(func() error {
+		return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+				return err
+			}
+			if err := lockTaggedEntriesTx(ctx, tx, ids); err != nil {
+				return err
+			}
+			if err := lockWithChildrenTx(ctx, tx, ids); err != nil {
+				return err
+			}
+			if err := lockLateEntriesTx(ctx, tx, ids); err != nil {
+				return err
+			}
+			deleted, err := s.collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
 			WHERE id = ANY($1) AND taxonomy = ANY($2) ORDER BY lang, id FOR UPDATE`, ids, s.TaxonomyKeys()))
-		if err != nil {
-			return err
-		}
-		if len(deleted) != len(ids) {
-			return ValidationError{Msg: "unknown term id", Field: "term_ids"}
-		}
-		return s.deleteTx(ctx, tx, deleted, manageRedirects)
+			if err != nil {
+				return err
+			}
+			if len(deleted) != len(ids) {
+				return ValidationError{Msg: "unknown term id", Field: "term_ids"}
+			}
+			return s.deleteTx(ctx, tx, deleted, manageRedirects)
+		})
 	})
 }
 

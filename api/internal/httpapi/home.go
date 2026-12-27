@@ -11,7 +11,7 @@ import (
 func registerHomeRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/entries/counts", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
-		counts, err := d.Store.CountPipeline(c.Context(), c.Query("lang"), ownEntriesOnly(u))
+		counts, err := d.Store.CountPipeline(c.Context(), c.Query("lang"), auth.OwnEntriesOnly(u))
 		if err != nil {
 			return err
 		}
@@ -19,7 +19,7 @@ func registerHomeRoutes(adm fiber.Router, d Deps) {
 	})
 	adm.Get("/me/assignments", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
-		list, err := d.Store.Assignments(c.Context(), u.ID, ownEntriesOnly(u), u.Has(auth.CapMediaUpload))
+		list, err := d.Store.Assignments(c.Context(), u.ID, auth.OwnEntriesOnly(u), u.Has(auth.CapMediaUpload))
 		if err != nil {
 			return err
 		}

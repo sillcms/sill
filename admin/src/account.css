@@ -185,6 +185,11 @@
   grid-template-columns: minmax(140px, 0.8fr) minmax(0, 1.4fr) minmax(110px, 0.6fr) minmax(110px, 0.6fr) 80px;
 }
 
+.history-method {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .ui-field.history-date {
   flex-direction: row;
   align-items: center;

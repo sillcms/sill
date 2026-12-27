@@ -439,7 +439,7 @@ func bodyHTML(raw json.RawMessage, site string) string {
 			if label == "" {
 				label = bl.URL
 			}
-			b.WriteString(`<figure><a href="` + html.EscapeString(safeHref(bl.URL)) + `">` + html.EscapeString(label) + "</a>")
+			b.WriteString(`<figure><a href="` + html.EscapeString(linkHref(bl.URL)) + `">` + html.EscapeString(label) + "</a>")
 			if bl.Caption != "" {
 				b.WriteString("<figcaption>" + html.EscapeString(bl.Caption) + "</figcaption>")
 			}
@@ -447,7 +447,7 @@ func bodyHTML(raw json.RawMessage, site string) string {
 		case "divider":
 			b.WriteString("<hr>")
 		case "button":
-			b.WriteString(`<p><a href="` + html.EscapeString(safeHref(bl.Href)) + `">` + html.EscapeString(bl.Text) + "</a></p>")
+			b.WriteString(`<p><a href="` + html.EscapeString(linkHref(bl.Href)) + `">` + html.EscapeString(bl.Text) + "</a></p>")
 		case "code", "codeBlock":
 			b.WriteString("<pre><code>")
 			if bl.Code != nil {
@@ -487,7 +487,7 @@ func spansHTML(b *strings.Builder, bl ptBlock, linksLeft *int) {
 				open, closed = append(open, "<"+t+">"), append(closed, "</"+t+">")
 			} else if d := defs[mark]; d.Type == "link" && len(d.Href) <= *linksLeft {
 				*linksLeft -= len(d.Href)
-				open, closed = append(open, `<a href="`+html.EscapeString(safeHref(d.Href))+`">`), append(closed, "</a>")
+				open, closed = append(open, `<a href="`+html.EscapeString(linkHref(d.Href))+`">`), append(closed, "</a>")
 			}
 		}
 		for _, t := range slices.Backward(open) {
@@ -563,13 +563,9 @@ func tableHTML(b *strings.Builder, bl ptBlock) {
 	b.WriteString("</table>")
 }
 
-// safeHref matches the site renderer: browsers read a backslash as a slash and
-// drop tabs and newlines, so "/\evil" or "/\t/evil" would leave the site.
-func safeHref(href string) string {
-	lower := strings.ToLower(href)
-	ok := strings.HasPrefix(lower, "http:") || strings.HasPrefix(lower, "https:") || strings.HasPrefix(lower, "mailto:") ||
-		(strings.HasPrefix(href, "/") && !strings.HasPrefix(href, "//"))
-	if !ok || strings.ContainsFunc(href, func(r rune) bool { return r == '\\' || r < 0x20 || r == 0x7f }) {
+// linkHref is href, or "#" for one that the public API leaves out.
+func linkHref(href string) string {
+	if !content.ValidLinkHref(href) {
 		return "#"
 	}
 	return href

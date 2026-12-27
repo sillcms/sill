@@ -14,9 +14,12 @@ var publicAdminRoutes = map[string]string{
 	"GET /api/v1/admin/password-reset/requirements": "the reset form needs the password rules before sign-in",
 	"GET /api/v1/admin/session/oidc":                "tells the sign-in page whether single sign-on is on",
 	"GET /api/v1/admin/session/oidc/callback":       "the identity provider redirects here before a session exists",
+	"GET /api/v1/admin/session/oidc/callback/:key":  "a further identity provider redirects here before a session exists",
 	"GET /api/v1/admin/session/oidc/start":          "starts single sign-on before a session exists",
 	"GET /api/v1/admin/session/options":             "tells the sign-in page whether to offer Keep me signed in",
 	"POST /api/v1/admin/session/passkey/begin":      "starts a passkey sign-in before a session exists",
+
+	"POST /api/v1/admin/integrations/email/webhooks/:provider": "mail providers report returned mail; the handler checks their signature",
 }
 
 // minGuardedRoutes is a floor on the routes in the golden file, so a broken

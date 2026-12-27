@@ -62,11 +62,16 @@ func TestOIDCSignInOverHTTP(t *testing.T) {
 	resp := oidcGet(t, app, "/api/v1/admin/session/oidc")
 	var info struct {
 		Data struct {
-			Enabled bool   `json:"enabled"`
-			Name    string `json:"name"`
+			Enabled   bool   `json:"enabled"`
+			Name      string `json:"name"`
+			Providers []struct {
+				Key  string `json:"key"`
+				Name string `json:"name"`
+			} `json:"providers"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil || !info.Data.Enabled || info.Data.Name != "Test IdP" {
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil || !info.Data.Enabled || info.Data.Name != "Test IdP" ||
+		len(info.Data.Providers) != 1 || info.Data.Providers[0].Key != "main" || info.Data.Providers[0].Name != "Test IdP" {
 		t.Fatalf("provider info = %+v, %v", info, err)
 	}
 

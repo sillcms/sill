@@ -499,7 +499,7 @@ func TestDeleteRedirectsArchiveAddress(t *testing.T) {
 	}
 	notifier.Reset()
 
-	if err := store.Delete(ctx, term.ID, false); err != nil {
+	if _, err := store.Delete(ctx, term.ID, false); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	base := "/de/tag/" + term.Slug + "/"
@@ -530,7 +530,7 @@ func TestDeleteSkipsRedirectsThatWouldLoop(t *testing.T) {
 				t.Fatalf("create redirect %s: %v", in.SourcePath, err)
 			}
 		}
-		if err := store.Delete(ctx, term.ID, manage); err != nil {
+		if _, err := store.Delete(ctx, term.ID, manage); err != nil {
 			t.Fatalf("delete (manage %v): %v", manage, err)
 		}
 		rows, err := pool.Query(ctx, `SELECT source_path, target, status FROM redirects`)
@@ -570,7 +570,7 @@ func TestDeleteInInactiveLanguageKeepsItsPrefix(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE languages SET active = false WHERE code = 'sv'`); err != nil {
 		t.Fatalf("deactivate sv: %v", err)
 	}
-	if err := store.Delete(ctx, swedish.ID, false); err != nil {
+	if _, err := store.Delete(ctx, swedish.ID, false); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if target, _, ok := redirectRow(t, pool, "/tag/"+slug+"/"); ok {
@@ -668,7 +668,7 @@ func TestDeleteKeepsGoneRuleNamingDeletedArchive(t *testing.T) {
 	if _, err := redirectStore.Create(ctx, redirects.Input{SourcePath: "/blog/", Target: goneArchive, Status: 410}, nil); err != nil {
 		t.Fatalf("create 410 rule: %v", err)
 	}
-	if err := store.Delete(ctx, gone.ID, true); err != nil {
+	if _, err := store.Delete(ctx, gone.ID, true); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	var status int

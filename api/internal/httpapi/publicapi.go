@@ -49,6 +49,7 @@ type publicEntry struct {
 	Fields           json.RawMessage     `json:"fields"`
 	SEO              json.RawMessage     `json:"seo"`
 	Excerpt          string              `json:"excerpt"`
+	CommentsClosed   bool                `json:"comments_closed"`
 	Cover            *content.Cover      `json:"cover"`
 	PublishedAt      *time.Time          `json:"published_at"`
 	UpdatedAt        time.Time           `json:"updated_at"`
@@ -67,6 +68,9 @@ const publicSearchMaxWords = 12
 // out of time, in seconds.
 const publicRetryAfter = "5"
 
+// listTooSlow is the detail of the 503 for a list whose read ran out of time.
+const listTooSlow = "the list took too long, try again later"
+
 type publicSearchHit struct {
 	content.SearchHit
 	URL string `json:"url"`
@@ -80,7 +84,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		err := c.Next()
 		if errors.Is(err, db.ErrTimeout) {
 			c.Set(fiber.HeaderRetryAfter, publicRetryAfter)
-			return fiber.NewError(fiber.StatusServiceUnavailable, "the list took too long, try again later")
+			return fiber.NewError(fiber.StatusServiceUnavailable, listTooSlow)
 		}
 		return err
 	})
@@ -246,6 +250,23 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			data = append(data, publicSearchHit{SearchHit: hit, URL: urls.of(hit.Type, lang, hit.Slug)})
 		}
 		return c.JSON(fiber.Map{"data": data})
+	})
+	get(publicapi.CommentsRoute, func(c fiber.Ctx) error {
+		// Other spellings uuid.Parse accepts would each be cached separately.
+		id, err := uuid.Parse(c.Params("entry"))
+		if err != nil || id.String() != c.Params("entry") {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		var types []string
+		for _, typ := range publicContentModel(d).Manifest().Types {
+			types = append(types, typ.Key)
+		}
+		list, more, err := d.Comments.ListApprovedForEntry(c.Context(), id, types)
+		if err != nil {
+			return err
+		}
+		c.Set("X-Cache-Tags", "comments:"+id.String())
+		return c.JSON(fiber.Map{"data": list, "more": more})
 	})
 	get(publicapi.EntryRoute, func(c fiber.Ctx) error {
 		langs, err := d.Store.Languages(c.Context())
@@ -662,6 +683,7 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 		Fields:           fields,
 		SEO:              absoluteSEOImage(entry.SEO, urls.site),
 		Excerpt:          entry.Excerpt,
+		CommentsClosed:   entry.CommentsClosed,
 		Cover:            cover,
 		PublishedAt:      entry.PublishedAt,
 		UpdatedAt:        entry.UpdatedAt,
@@ -685,8 +707,9 @@ func absolutePublicURL(site *url.URL, value string) string {
 // publicBody is body as visitors may see it: imported HTML blocks are
 // dropped, so their raw markup never reaches the site; sections marked hidden
 // are dropped; links and buttons whose target content.ValidLinkHref refuses
-// are dropped, keeping a link's text; and image srcs are made absolute. The
-// same applies to the blocks inside a section's columns and FAQ answers and
+// are dropped, keeping a link's text; image srcs are made absolute; and an
+// image's blurhash that content.ValidBlurhash refuses is dropped. The same
+// applies to the blocks inside a section's columns and FAQ answers and
 // to its images, buttons, cards and logos (a card or logo stays without its
 // link); other section fields are returned as stored. A link that takes the
 // addresses in the body over what a save accepts is dropped as well, see
@@ -753,6 +776,14 @@ func publicBlocks(blocks []map[string]any, site *url.URL, linksLeft *int) ([]map
 					changed = true
 				}
 			}
+			changed = dropForeignBlurhash(block) || changed
+		}
+		if t == "gallery" {
+			images, _ := block["images"].([]any)
+			for _, raw := range images {
+				img, _ := raw.(map[string]any)
+				changed = dropForeignBlurhash(img) || changed
+			}
 		}
 		kept = append(kept, block)
 	}
@@ -761,7 +792,7 @@ func publicBlocks(blocks []map[string]any, site *url.URL, linksLeft *int) ([]map
 
 // publicSection cleans the blocks a section holds, a column's blocks and an
 // FAQ answer's text blocks, drops its link targets that a button block may not
-// have, and makes its image srcs absolute like an image block's.
+// have, and treats its images like image blocks.
 func publicSection(section map[string]any, site *url.URL, linksLeft *int) bool {
 	changed := dropUnsafeButtons(section)
 	images := []any{section["image"], section["photo"]}
@@ -789,6 +820,7 @@ func publicSection(section map[string]any, site *url.URL, linksLeft *int) bool {
 				changed = true
 			}
 		}
+		changed = dropForeignBlurhash(img) || changed
 	}
 	clean := func(raw any) ([]any, bool) {
 		list, ok := raw.([]any)
@@ -824,6 +856,17 @@ func publicSection(section map[string]any, site *url.URL, linksLeft *int) bool {
 		}
 	}
 	return changed
+}
+
+// dropForeignBlurhash removes the blurhash of an image when the media library
+// cannot have made it, and reports whether it did.
+func dropForeignBlurhash(img map[string]any) bool {
+	raw, present := img["blurhash"]
+	if hash, _ := raw.(string); !present || content.ValidBlurhash(hash) {
+		return false
+	}
+	delete(img, "blurhash")
+	return true
 }
 
 func validPublicHref(raw any) bool {

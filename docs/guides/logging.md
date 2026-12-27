@@ -25,7 +25,7 @@ door each write one record per request, skipping `/healthz` and `/readyz`. Field
 | Field | Meaning |
 |---|---|
 | `method` | HTTP method |
-| `path` | Request path, never the query string. A preview link shows as `/preview/[redacted]/` in every spelling of its path, and a path that is [escaped twice](caching-and-publishing.md#one-address-per-page) as `/[escaped twice]/` |
+| `path` | Request path, never the query string. A preview link shows as `/preview/[redacted]/` in every spelling of its path, as does a path with `..` where something follows a `preview` segment, and a path that is [escaped twice](caching-and-publishing.md#one-address-per-page) as `/[escaped twice]/` |
 | `route` | The matched Fiber route pattern (such as `/api/v1/admin/entries/:id`), when Fiber knows it |
 | `status` | Response status code |
 | `duration_ms` | Handler time in milliseconds |
@@ -58,6 +58,7 @@ Records that dashboards and alerts should key on carry a stable `event` field. M
 | `redirects.hit_flush_failed` | warn | Redirect hit counts could not be written; they are kept for the next try |
 | `db.migration_applied` | info | A database migration ran at startup; `file` names it, `river/` and a number for the job queue's own |
 | `db.migration_lock_timeout` | warn | A migration waited too long for a table lock at startup and will be tried again |
+| `db.migration_deadlock` | warn | A migration and another session, such as a save on a server that still runs, waited for each other at startup. PostgreSQL ended the migration, which will be tried again |
 | `server.stopped` | error | An HTTP server stopped unexpectedly |
 
 Every record made during a request carries its `request_id` when the code logs through `logging.FromContext(ctx)`, the same id the client sees in `X-Request-Id`. When the request runs under an OpenTelemetry span, records also carry `trace_id` and `span_id`, so a log line opens its trace.

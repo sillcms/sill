@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -110,6 +112,30 @@ func TestEntryLinksAndReferences(t *testing.T) {
 		if status, raw := request(t, app, http.MethodGet, tc.path, tc.token, ""); status != tc.want || strings.Contains(string(raw), "more-") {
 			t.Errorf("%s = %d %s, want %d", tc.name, status, raw, tc.want)
 		}
+	}
+}
+
+func TestReferencesThatTakeTooLong(t *testing.T) {
+	app, pool := newApp(t)
+	target := entryLinkingTo(t, pool, "target", testdb.User(t, pool, "author"))
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	// Only the query that finds the references reads the menus.
+	if _, err := tx.Exec(t.Context(), `LOCK TABLE menus IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/admin/entries/"+target.String()+"/references", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	res, err := app.Test(req, fiber.TestConfig{Timeout: 3 * content.ListTimeout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusServiceUnavailable || res.Header.Get("Retry-After") == "" {
+		t.Errorf("references under a held lock = %d, Retry-After %q; want 503 and a time", res.StatusCode, res.Header.Get("Retry-After"))
 	}
 }
 

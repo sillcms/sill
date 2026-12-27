@@ -8,6 +8,9 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Added
 
+- **Approved comments on the public site:** entry pages in the bundled themes show approved comments oldest first, with replies nested one level, also after comments close or are switched off. `GET /api/public/v1/comments/{entry}` returns at most 200 approved comments with only their public fields, never email addresses or moderation state; pages and answers purge through the entry's `comments:` cache tag.
+- **Comment moderation in the admin:** comments can be stored and moderated with pending, approved, spam and trash states, per-type settings, blocked words and per-entry closing; they are off by default, and the form for visitors follows.
+- **Sign in with GitHub:** `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` add GitHub beside the OpenID Connect providers, or on its own. People connect their GitHub account under **Account security** and then use its sign-in button; GitHub never creates or links an account by email and does not count toward the five further providers. Sill stores no email or token for it, identifies the account by its numeric id and shows the username from its last sign-in or connect. See [Sign in with GitHub](docs/guides/admin.md#sign-in-with-github).
 - **Content model in code:** content types and their custom fields are declared in Go under `api/internal/model/types/` and checked when the API starts. `GET /api/v1/admin/content-model` (`entries:read`) returns them with a `model_hash`; no route changes them. Posts and pages are declared this way. See [Define a content type](docs/guides/content-types.md).
 - **Custom field values on entries:** an entry can have any declared type and stores its custom fields as `fields`, checked on every save (required, length, options, links, uniqueness per language). Drafts, revisions, scheduled changes, releases, export and import carry them; searchable fields feed entry search; fields that are not translatable have one value for all languages. Posts and pages are unchanged. The public API returns `fields` without the admin-only ones. Migration 130 rebuilds the `search` column of `entries`, which locks the table while it runs.
 - **Content types in the admin:** the sidebar lists every declared content type with its label and icon, and the entry editor shows its custom fields with their labels, help texts and required marks. A value the API refuses shows its message under the field. A type with required fields asks for them before the entry is created. Fields shared by all languages are read-only on a translation, with a link to the entry that holds them. See [What editors see](docs/guides/content-types.md#what-editors-see).
@@ -30,7 +33,8 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Warning before you are signed out:** five minutes before an idle session ends, every open admin tab shows a countdown with **Stay signed in**. When a session has ended, a sign-in dialog opens over the page, and unsaved text is still there after the same user signs in.
 - **Publishing history for editors:** editors can read the history, live state and single runs. A run shows only the names they may open elsewhere.
 - **Release preview links in the admin:** a release's **Preview links…** lists its links with status, expiry and opens, and turns one off. `GET /api/v1/admin/releases` filters by `status`.
-- **Reset two-step verification:** an administrator can reset a user's setup that no configured key opens any more (`DELETE /api/v1/admin/users/{id}/two-factor`). It is refused while the setup still works.
+- **Two-step rules per role:** on **Security**, an administrator chooses which roles need a second step and gives people 0 to 90 days to set it up. A person sees a banner with their date, and when it has passed, sign-in asks them to set up an authenticator app first. The rules show how many people of each role still have no second step, and **Users** can filter by it. See [the admin guide](docs/guides/admin.md).
+- **Two-step reminder and reset:** an administrator can email a person a reminder, once in 24 hours, and can reset someone's two-step verification after entering their own password. A reset removes the authenticator app, the recovery codes and the passkeys, signs the person out everywhere and sends them an email.
 - **Keep me signed in:** a checkbox on the sign-in page keeps a session for up to 30 days without activity and 90 days in all. It is off by default, and an administrator can turn the choice off on **Security**.
 - **Login history and sign-in alerts:** the login history filters by result, method and dates and exports to CSV, and Sessions shows how each one was signed in. Five failed sign-ins within 15 minutes open an alert. When a sign-in works after them, the account always gets an email, whatever its email preferences.
 - **Smaller API additions:** `PATCH /api/v1/admin/me/preferences` changes only the fields sent; the entry list sorted by newest and the media list in its default order also page by `cursor`; `GET /api/v1/admin/entries/links` returns the titles of up to 50 entries; `X-CMS-User` names the user a write was typed for, and the API answers `409` (`user_changed`) when somebody else is signed in.
@@ -59,6 +63,23 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Trash retention:** trashed entries are deleted after 30 days, with a countdown in the admin.
 - **MCP:** a `search_entries` tool over the entry full-text index.
 - **Guides:** server requirements for each service and deployment size.
+- **Email settings:** **Integrations → Email** sets the sender's name, address and reply-to, checks the domain's SPF, DKIM and DMARC records, shows a preview of every mail Sill sends and sends a test to yourself. The mails about an expiring API token and a requested invite can be switched off for the whole site, and mail that was not delivered is listed. The mail server itself stays in the environment. The sender and each mail text show who changed them last, and when. See [Email](docs/guides/email.md).
+- **Cache lifetimes:** Settings → Cache sets how long each kind of page stays cached, from an entry page (one hour by default) to the search page (one minute). A CDN gets the longer times only while Sill purges it by tag. See [Cache lifetimes](docs/guides/caching-and-publishing.md#cache-lifetimes).
+- **See where a link leads:** rest the pointer or the cursor on a link in the entry editor, and a card shows the title, status and address of the entry behind it, or says that there is none. `GET /api/v1/admin/entries/link-target` answers the same for one address.
+- **Phone and mail links:** a `tel:` link works in a text, a global, and the button, cards and logos of a section, which also take `mailto:`. The editor takes the spaces out of a phone number. A phone link that was saved with spaces needs its address entered again.
+- **Trust a browser:** after a password and a second step, a person can skip the second step in that browser for 30 days. It is off until an administrator allows it on **Security**. **Account security** lists the trusted browsers and removes one or all, and a new password, a two-step reset or a changed role ends the trust.
+- **Choose the second steps that count:** on **Security** an administrator picks authenticator app, passkey or both. A person whose only method stops counting gets the usual days to set up the other. The sign-in page can ask for a passkey as the second step.
+- **Your own mail texts:** **Integrations → Email → Mails** edits the subject and text of every mail Sill sends, with placeholders, a preview and a way back to the built-in text. A text that no longer fits after an upgrade is not used, and the admin says why. See [Change what a mail says](docs/guides/email.md#change-what-a-mail-says).
+- **Daily list of agents' drafts:** one mail at 08:00 in the site's time zone with the drafts that agents left and that still wait for a review. Each person turns it on under **Notifications**, and the site can switch it off. A day without drafts sends nothing.
+- **Ready-made tasks for assistants:** the MCP server offers four prompts: check an entry for search, find internal links, refresh an old post and edit prose. None of them publishes, and the ones that save ask first. See [Ready-made tasks](docs/guides/mcp.md#ready-made-tasks).
+- **Links the site won't use:** a notice above the text in the entry editor lists them and leads to each one. Saving works as before.
+- **Themes in the admin:** **Settings → Theme** chooses the site's theme and its options, such as an accent colour and a logo, beside a preview of your own pages. Visitors keep the saved theme until you save. While nothing is chosen, `SITE_THEME` decides as before. See [Themes](docs/guides/themes.md).
+- **Custom roles:** administrators make roles of their own under **Users → Roles**, from nothing or as a copy, and use them for people, invites, single sign-on and two-step rules. Users, settings, backups and similar permissions stay with administrators. The four built-in roles don't change.
+- **Returned mail:** Resend and Mailgun can report mail that came back or was marked as spam. **Integrations → Email** lists it, and the address gets no notifications until an administrator takes the mark off; password resets and invitations still go out. It is off until `RESEND_WEBHOOK_SECRET` or `MAILGUN_WEBHOOK_SIGNING_KEY` is set. See [Email](docs/guides/email.md#marked-addresses).
+- **Audit log:** Sill records who changed what through the admin, API tokens, connected apps and MCP: one row for each successful write, without the values that were saved. `GET /api/v1/admin/audit-log` lists it for administrators, with filters, and `/export` gives a CSV file. In the admin it is **Settings → Audit log**, newest first, with filters by person, action, object and date. When two people have the same name, an email or a short id beside it tells them apart, and the CSV has the ids. Rows stay for `AUDIT_LOG_DAYS`, 365 days by default, and a restore from the admin keeps them. See [Read the audit log](docs/guides/admin.md#read-the-audit-log).
+- **Archive for old log rows:** set `LOG_ARCHIVE_DIR` to a private directory, and the daily cleanup writes expired rows of the audit log, login history, redirect hits and not-found log to Parquet files before it deletes them. It reads each file back and deletes the rows only when they match. Login history files leave out the IP address and browser. `LOG_ARCHIVE_DAYS` deletes old files; by default they stay. A warning in the server log says when deleting old files ran out of time. Off by default, local disk only. See [Keep expired log rows as Parquet files](docs/guides/admin.md#keep-expired-log-rows-as-parquet-files).
+- **Connected accounts:** people connect and disconnect their own single sign-on account under **Account security**, with their password. Connecting asks the provider to show its account chooser; `OIDC_SELECT_ACCOUNT=false` turns that off for a provider that refuses it. A disconnect signs them out everywhere else single sign-on may have been used and ends their trust in every browser, and the last way to sign in can't be removed. The person gets an email about each change. **Security** shows how many users have an account of the provider connected.
+- **More than one single sign-on provider:** `OIDC_PROVIDERS` adds up to five providers beside the main one, each with its own sign-in button, callback address and **Connect** action. A further provider only signs in an already connected account: it creates none, links none by verified email, accepts no invite and starts managing no email address. **Security** shows how many users each provider has. See [Add further single sign-on providers](docs/guides/admin.md#add-further-single-sign-on-providers).
 
 ### Changed
 
@@ -111,6 +132,39 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - The server stops within 9 seconds of the signal, so Docker's default of 10 is enough.
 - Why the scheduler stopped a schedule is in `schedule_failure_reason`; the editor's revision note stays as it was.
 - Another admin screen fades in without holding up clicks.
+- An entry body can insert at most 1,000 globals and hold 2 MiB of link addresses (`422` over that). A Markdown import has one limit for everything in a file, so some very densely formatted files near 1 MB have to be split. In a Markdown export, a block over the limit becomes a comment that holds its JSON.
+- The links list of an entry keeps at most 256 KiB of link text for one body. After the upgrade a background job reads the links of all entries again, and until it is done the lists answer `complete: false`. A references list that takes too long answers `503` with `Retry-After`.
+- Cached pages from an older renderer build are rendered again after a deploy, and `PAGE_CACHE_TTL` is empty by default. See the [upgrade notes](docs/api/upgrading.md#check-before-you-upgrade).
+- Webhook test events have their own queue, so they no longer hold up resends.
+- **Breaking for integrations:** `DELETE /api/v1/admin/users/{id}/two-factor` refuses every API token with `403`. It needs a browser session and the administrator's own password. See [Check before you upgrade](docs/api/upgrading.md#check-before-you-upgrade).
+- When the mail server refuses the saved sender, Sill sends that mail once more from `MAIL_FROM`, and **Integrations → Email** says "Sender refused" until a mail with the saved address goes through. Undeliverable mail comes back to the saved address with its text and links, so use a mailbox that only administrators read.
+- The API does not start when `MAIL_FROM` is not a valid sender.
+- Mail errors in the log and the admin hold the step and the reply code, such as `smtp rcpt: 550 5.1.1`, and no longer the mail server's words, which can repeat the recipient or a link.
+- `PUT /api/v1/admin/integrations/email` answers `409` when the sender was saved by somebody else since the form was opened. A restore from the admin keeps the running site's email settings.
+- The values that globals fill in stop at 2 MiB for one entry body, link addresses included; a global past that shows nothing.
+- An image's `blurhash` must have the form the media library makes. A save with another value is a `422` that names the image, and the public API leaves such a value out.
+- `/mcp` takes one call per request and answers `400` to a list of calls. Only protocol version 2025-03-26 has such lists.
+- MCP `list_entries` returns at most 1 MiB of entry bodies and custom fields. The first entry that doesn't fit, and every entry after it, has `body_omitted: true` instead; read it with `get_entry`. The MCP server no longer offers list-change subscriptions.
+- An API token with limited scopes can't change `email_enabled`, `quiet_hours` or the daily list of drafts (`403`).
+- A new password, by reset or change, keeps the passkeys of a person whose next sign-in asks for one. A kept passkey signs in alone again after one sign-in with the new password. Before, all passkeys were removed, and the person could be locked out.
+- `sill user reset-two-factor` also removes passkeys and ends all sessions of the person, as the reset under **Users** does.
+- A refused value of a global answers `422` on `values.<lang>` instead of `values`.
+- The address of a link in a global can have at most 2,048 characters. A longer one that is already stored keeps working.
+- A link address with a backslash is left out of the public API, as the site already did.
+- `GET /api/v1/admin/users` answers `200` with an empty list for a `role` that doesn't exist, not `422`. The `role` of people and invites can now be the key of a custom role.
+- An account saved under the provider's address with the other last-slash spelling can sign in again after the upgrade.
+- The API image is built on Alpine 3.24 instead of 3.21, which gets no more security fixes.
+- The address of a link in an entry's body or URL field can have at most 2,048 characters. A longer one that the entry already has keeps working.
+- MCP `list_entries` also counts `seo` and `excerpt` toward its 1 MiB of texts. Entries past the limit still carry both, and `imported_html_count`.
+- Lists of possible authors leave out people whose role can't edit entries. `GET /api/v1/admin/users` takes `can_edit_entries=true` or `false`.
+- Buttons that the API would refuse no longer show, such as **Duplicate** or **Send for review** for a person without that permission.
+- A browser you trust asks for your password and then a code or a passkey before you set up or turn off the authenticator app, make new recovery codes, or add or remove a passkey. Until now the password was enough. API clients that use such a session: see the [upgrade notes](docs/api/upgrading.md).
+- The first sign-in step says with `can_use_recovery_code` whether a recovery code works, and the sign-in page offers one only then.
+- **Account security** shows when you last changed your password.
+- A theme preview follows the site's redirects, and a redirect to another page of the site stays in the preview.
+- The page cache status names who cleared the cache only to callers with `users:manage` or `entries:read`, and gives the email address only with `users:manage`.
+- The API refuses to start when `BACKUP_DIR` or `EXPORT_DIR` leads into or through a publicly served directory (`MEDIA_DIR` on local disk, `STATIC_OUTPUT_DIR`, `WEB_DIR`), also over a symlink or in other letter case. It also stops when it can't tell where one of these directories is, such as a link to a missing target, even for a `STATIC_OUTPUT_DIR` or `WEB_DIR` that is not in use. The message names the setting. The `sill wordpress` commands check `EXPORT_DIR` too; other `sill` commands don't check these directories.
+- Migration 171 adds an index to the login history, so the daily cleanup and the archive can find old rows without reading the whole table. Sign-ins wait while it is built, which can take a moment on a large table.
 
 ### Removed
 
@@ -148,9 +202,39 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Changing or deleting an entry's own share image clears the cached copies of its page and of the lists that can draw it. With CDN purging turned off, it also clears pages whose tag list did not fit the CDN header.
 - Going from three columns to two in a **Columns** section asks first when the third holds content, and typing a label, badge or link label on the live preview no longer counts the spaces around it.
 - A page's FAQ structured data follows the **Page type (article or page)** switch in Settings → Agents.
+- A webhook delivery whose last attempt was cut off no longer stays **Pending** for good, and a resend that was held back still counts in the limit.
+- The body editor numbers lists as the published page does. In a right-to-left entry the SEO fields and the **New entry** form follow the entry's direction.
+- The links and references lists read an address the way the site does, escapes and `..` included.
+- Merging or deleting terms no longer runs into a deadlock with entries that are saved at the same time.
+- When the storage answers a media replace with an error but finishes the write later, the old file is put back again.
+- An admin button keeps the keyboard focus while its request runs, and holding Enter or Space no longer presses it again.
+- A mail that the server accepted is no longer sent again because of a slow database or an unusual success code.
+- A webhook delivery that arrived is always shown as **Delivered**, and a failure that reports late no longer replaces its status code.
+- The live preview shows the globals in a section that was just changed.
+- A link with a path of more than 2,048 characters is listed without a target in the links and references lists.
+- With `PAGE_CACHE=off`, a page that was purged while it rendered is not kept by a CDN.
+- The link, button and section dialogs refuse an address that the site would leave out, such as one with a space.
+- An entry with an unusual style or block name opens in the editor, and a stored link without an address no longer makes a save fail.
+- A start of the server that runs into a deadlock while it migrates the database tries again.
+- A mail server's answer that quotes another server no longer counts as a refused sender.
+- The references list is quicker for an entry with many links, and no longer runs past its time limit right after a large import. Exporting long formatted texts as Markdown is quicker too.
+- Of two people who save site settings that were never saved before, the second gets a `409`. Until now the first save was lost without a word.
+- A scheduling conflict in a bulk action or over MCP gives its reason instead of `internal error`.
+- The daily list of agents' drafts also waits for quiet hours that begin while it is being prepared.
+- A logo smaller than the space a theme gives it is drawn at its own size and no longer enlarged.
+- A mail subject that contains `=?` arrives as it was typed.
+- Two failures of scheduled releases that share entries no longer block each other.
+- Closing the dialog that confirms it's you also ends its passkey prompt.
+- The section styles in the page editor match a newly saved theme at once. Until now they could be up to 15 seconds behind.
+- A theme preview sends addresses that are not pages, such as files and API paths, to the same place by link and by redirect.
+- A site that goes back from live to static no longer shows the build from before it went live. The renderer serves the pages until a new build is ready.
+- A switch between live and static that is saved while a publish starts is published right after it. Until now it could be lost until the next change.
+- A visitor's request gets its page, headers and error page from one static build, also when that build is taken out of service at that moment.
 
 ### Security
 
+- A session signed in on a trusted browser asks for the password and the second step again before a change that gives lasting access: users, invitations, roles, API tokens, app approvals, passwords, email addresses, sign-in rules, WordPress imports and backup downloads. The proof lasts ten minutes. The API answers `403` with the code `second_step_required`.
+- A restore from the admin keeps the login history, the sign-in alerts and the list of view-as sessions, so failed attempts still count after it. A view-as session that was open is recorded as ended.
 - The CSV export of the not-found log writes text that a spreadsheet would run as a formula as plain text.
 - The request log hides the token of a preview link however its address is written.
 - Withdrawing an app's access, or revoking all of a user's tokens, also ends a sign-in or refresh that is under way and codes that were not used yet. Lowering a user's role ends those codes too.
@@ -173,3 +257,10 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Single sign-on from an invite is refused if the invite link was replaced after the sign-in started.
 - Deleting a media file removes the stored object and purges caches in a retried job queued with the delete, so a storage failure no longer leaves the file publicly reachable while the API reports it deleted.
 - A cache clear that runs in the same deploy batch as a media re-purge stays retryable, so a failed publish no longer leaves its addresses cached.
+- The request log also hides preview addresses that are written with `..`.
+- An app approval that is under way while the person's role changes gets only what the new role allows.
+- Adding an entry to a scheduled release, and choosing its version there, check the person's rights again when they are saved.
+- Previews of entries, releases and sections leave the site's analytics script out.
+- API tokens limited to `settings:manage` no longer see who last changed the mail settings.
+- A person whose authenticator app stopped counting under the two-step rules is still asked for its code at sign-in, until they set up a method that counts.
+- The sign-in code step keeps a person signed in only while the site allows **Keep me signed in**.

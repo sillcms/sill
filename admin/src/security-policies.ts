@@ -1,13 +1,14 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
-import type { Role } from './users';
 
 export type PasswordPolicy = components['schemas']['PasswordPolicy'];
 export type PasswordPolicyInput = components['schemas']['PasswordPolicyInput'];
 export type SessionPolicy = components['schemas']['SessionPolicy'];
 export type SessionPolicyInput = components['schemas']['SessionPolicyInput'];
 export type TwoFactorPolicy = components['schemas']['TwoFactorPolicy'];
+export type TwoFactorPolicyInput = components['schemas']['TwoFactorPolicyInput'];
+export type SecondStepMethod = NonNullable<TwoFactorPolicy['allowed_methods']>[number];
 
 export const policyKeys = {
   password: ['security', 'password-policy'] as const,
@@ -38,11 +39,8 @@ export const twoFactorPolicyQuery = queryOptions({
   queryFn: async ({ signal }) => (await api<{ data: TwoFactorPolicy }>('/security/two-factor-policy', { signal })).data,
 });
 
-export function saveTwoFactorPolicy(requiredRoles: Role[]) {
-  return api<{ data: TwoFactorPolicy }>('/security/two-factor-policy', {
-    method: 'PUT',
-    body: JSON.stringify({ required_roles: requiredRoles }),
-  }).then((r) => r.data);
+export function saveTwoFactorPolicy(input: TwoFactorPolicyInput) {
+  return api<{ data: TwoFactorPolicy }>('/security/two-factor-policy', { method: 'PUT', body: JSON.stringify(input) }).then((r) => r.data);
 }
 
 // Friendly whole units for session lifetimes: the API stores seconds.

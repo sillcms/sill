@@ -26,6 +26,7 @@ const SIGNED_IN_WITH = {
   totp: 'an authenticator code',
   recovery_code: 'a recovery code',
   passkey: 'a passkey',
+  trusted_browser: 'a password on a trusted browser',
   oidc: 'single sign-on',
 } as const satisfies Record<NonNullable<AdminSession['method']>, string>;
 
@@ -103,7 +104,7 @@ function SessionsPage() {
         footer={
           <>
             <Button onClick={() => setConfirm(undefined)}>Cancel</Button>
-            <Button variant="danger" disabled={remove.isPending} onClick={() => confirm && remove.mutate(confirm)}>
+            <Button variant="danger" busy={remove.isPending} onClick={() => confirm && remove.mutate(confirm)}>
               {remove.isPending ? 'Signing out…' : 'Sign out'}
             </Button>
           </>

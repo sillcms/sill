@@ -61,7 +61,7 @@ func TestRemovingPublishRightsUnschedulesEntries(t *testing.T) {
 	if _, err := store.UpdateUserRole(ctx, demoted.ID, auth.RoleContributor); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DeleteUser(ctx, deleted.ID); err != nil {
+	if _, err := store.DeleteUser(ctx, deleted.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.UpdateUserRole(ctx, promoted.ID, auth.RoleEditor); err != nil {
@@ -88,7 +88,10 @@ func TestRemovingPublishRightsUnschedulesEntries(t *testing.T) {
 // What stops when a user loses the right to publish: work they wrote, whoever
 // scheduled it, and work they scheduled for others.
 func TestLosingTheRightToPublishStopsWhatTheUserScheduled(t *testing.T) {
-	remove := func(ctx context.Context, s *auth.Store, id uuid.UUID) error { return s.DeleteUser(ctx, id) }
+	remove := func(ctx context.Context, s *auth.Store, id uuid.UUID) error {
+		_, err := s.DeleteUser(ctx, id)
+		return err
+	}
 	deactivate := func(ctx context.Context, s *auth.Store, id uuid.UUID) error {
 		_, err := s.DeactivateUser(ctx, id)
 		return err
@@ -296,7 +299,7 @@ func TestLeavingLocksTheUserAndAdministratorsByID(t *testing.T) {
 	for name, op := range map[string]func(uuid.UUID) error{
 		"demote":     func(id uuid.UUID) error { _, err := store.UpdateUserRole(ctx, id, auth.RoleAuthor); return err },
 		"deactivate": func(id uuid.UUID) error { _, err := store.DeactivateUser(ctx, id); return err },
-		"delete":     func(id uuid.UUID) error { return store.DeleteUser(ctx, id) },
+		"delete":     func(id uuid.UUID) error { _, err := store.DeleteUser(ctx, id); return err },
 	} {
 		t.Run(name, func(t *testing.T) {
 			testdb.Reset(t, pool)
@@ -324,5 +327,5 @@ func TestUserDeletionLocksEveryEntryThatNamesThem(t *testing.T) {
 		scheduled_by = CASE WHEN id = $2 THEN $1::uuid END WHERE id IN ($2, $3)`, user, scheduled, edited); err != nil {
 		t.Fatal(err)
 	}
-	testdb.LocksInOrder(t, pool, func() error { return store.DeleteUser(ctx, user) }, lockEntry, edited, lockEntry, scheduled)
+	testdb.LocksInOrder(t, pool, func() error { _, err := store.DeleteUser(ctx, user); return err }, lockEntry, edited, lockEntry, scheduled)
 }

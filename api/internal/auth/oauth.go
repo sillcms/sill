@@ -83,19 +83,17 @@ func (s *Store) RevokeOAuthGrant(ctx context.Context, userID uuid.UUID, clientID
 func (s *Store) ResolveOAuthToken(ctx context.Context, plaintext string) (*User, error) {
 	hash := sha256.Sum256([]byte(plaintext))
 	var u User
-	var role string
 	var scopes []string
-	err := s.pool.QueryRow(ctx, `SELECT u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish, t.scopes, c.name, t.family_id
+	err := s.pool.QueryRow(ctx, `SELECT u.id, u.email, u.name, `+RoleColumn("u.role")+`, u.created_at, u.updated_at, NOT u.can_publish, t.scopes, c.name, t.family_id
 		FROM oauth_access_tokens t JOIN users u ON u.id = t.user_id JOIN oauth_clients c ON c.client_id = t.client_id
 		WHERE t.token_hash = $1 AND t.expires_at > now() AND u.deactivated_at IS NULL`, hash[:]).
-		Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &scopes, &u.Agent, &u.OAuthFamilyID)
+		Scan(&u.ID, &u.Email, &u.Name, u.ScanRole(), &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &scopes, &u.Agent, &u.OAuthFamilyID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrInvalidToken
 	}
 	if err != nil {
 		return nil, err
 	}
-	u.Role = Role(role)
 	u.Scopes, err = scopeSet(scopes)
 	return &u, err
 }
@@ -113,6 +111,9 @@ func (s *Store) CreateAuthorizationCode(ctx context.Context, user *User, session
 	hash := sha256.Sum256([]byte(code))
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := holdSignIns(ctx, tx, user.ID, Credential{SessionID: sessionID}); err != nil {
+			return err
+		}
+		if err := checkOAuthApprovalTx(ctx, tx, user.ID, scopes); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO oauth_authorization_codes
@@ -184,6 +185,10 @@ func (s *Store) ValidateOAuthRequest(ctx context.Context, user *User, clientID, 
 	if !contains(allowedRedirects, redirectURI) {
 		return ErrInvalidToken
 	}
+	return validateOAuthScopes(user, scopes)
+}
+
+func validateOAuthScopes(user *User, scopes []string) error {
 	requested, err := scopeSet(scopes)
 	if err != nil {
 		return err
@@ -194,6 +199,29 @@ func (s *Store) ValidateOAuthRequest(ctx context.Context, user *User, clientID, 
 		}
 	}
 	return nil
+}
+
+// checkOAuthApprovalTx checks the scopes against the role as it is under its
+// lock. holdSignIns has already locked the user, so this follows the order of
+// a role save: the person, then their role.
+func checkOAuthApprovalTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, scopes []string) error {
+	var role Role
+	if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1`, userID).Scan(&role); errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvalidToken
+	} else if err != nil {
+		return err
+	}
+	if _, err := holdRole(ctx, tx, role, ""); err != nil {
+		return err
+	}
+	now, err := ActiveUserTx(ctx, tx, &userID)
+	if err != nil {
+		return err
+	}
+	if now == nil {
+		return ErrInvalidToken
+	}
+	return validateOAuthScopes(now, scopes)
 }
 
 func (s *Store) ExchangeAuthorizationCode(ctx context.Context, code, clientID, redirectURI, verifier string) (OAuthGrant, error) {

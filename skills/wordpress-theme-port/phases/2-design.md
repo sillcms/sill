@@ -6,7 +6,7 @@ Turn source evidence into a small implementation plan before changing templates.
 
 Read `theme.json` and CSS custom properties first, then verify their rendered values with computed styles. Record the provenance of colors, typography, spacing, widths, radii, shadows, and breakpoints. A computed value can result from browser defaults or a media query, so keep its selector and viewport with the observation.
 
-Map color values to the theme's `ThemeTokens` in its `web/src/themes/<key>/` folder. Put typography, layout-specific sizes and component tokens in the owning stylesheet. `web/src/lib/theme.ts` emits light and dark CSS properties, the registry selects the theme with `SITE_THEME`, and there is no editor-managed theme setting.
+Map color values to the theme's `ThemeTokens` in its `web/src/themes/<key>/` folder. Put typography, layout-specific sizes and component tokens in the owning stylesheet. `web/src/lib/theme.ts` emits light and dark CSS properties, and an administrator selects the theme in Settings → Theme, or `SITE_THEME` does while none is chosen. A customizer colour, logo or short text can become one of the theme's [options](../../../docs/guides/themes.md#add-options-to-a-theme).
 
 ## Plan components and assets
 

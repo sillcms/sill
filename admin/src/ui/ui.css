@@ -73,7 +73,7 @@
   transition: background-color var(--dur-pop) var(--ease-out);
 }
 
-.ui-btn:hover:not(:disabled) {
+.ui-btn:hover:not(:disabled, [data-busy]) {
   background: var(--fill);
 }
 
@@ -83,7 +83,7 @@
   color: var(--pri-ink);
 }
 
-.ui-btn-primary:hover:not(:disabled) {
+.ui-btn-primary:hover:not(:disabled, [data-busy]) {
   background: var(--pri-hover);
   border-color: var(--pri-hover);
 }
@@ -94,7 +94,7 @@
   color: var(--ink2);
 }
 
-.ui-btn-ghost:hover:not(:disabled) {
+.ui-btn-ghost:hover:not(:disabled, [data-busy]) {
   background: var(--muted);
 }
 
@@ -104,13 +104,13 @@
   color: var(--err);
 }
 
-.ui-btn-danger:hover:not(:disabled) {
+.ui-btn-danger:hover:not(:disabled, [data-busy]) {
   background: var(--err-bg);
 }
 
 /* The success state a button holds for 2 s after it worked ("Sent for review"). */
 .ui-btn-success,
-.ui-btn-success:hover:not(:disabled) {
+.ui-btn-success:hover:not(:disabled, [data-busy]) {
   background: var(--ok-fill);
   border-color: var(--ok-fill);
   color: var(--fill-ink);
@@ -128,7 +128,8 @@
   padding: 0 16px;
 }
 
-.ui-btn:disabled {
+.ui-btn:disabled,
+.ui-btn[data-busy] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -145,7 +146,7 @@
   flex: none;
 }
 
-.ui-ib:hover:not(:disabled) {
+.ui-ib:hover:not(:disabled, [data-busy]) {
   background: var(--muted);
   color: var(--ink);
 }

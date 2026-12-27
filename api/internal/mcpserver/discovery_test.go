@@ -61,6 +61,33 @@ func TestAgentSkillCatalogMatchesMCPServerTools(t *testing.T) {
 	}
 }
 
+func TestDiscoveryNamesThePromptsWithoutTheirTexts(t *testing.T) {
+	const endpoint = "https://cms.example.com/mcp"
+	discovery := NewDiscoveryHandler(endpoint)
+	for path, handler := range map[string]http.Handler{
+		serverCardPath:     discovery,
+		"/.well-known/mcp": discovery,
+		agentSkillPath:     NewAgentCatalogHandler(endpoint, "https://site.example.com", false),
+	} {
+		status, _, body := discoveryGet(t, handler, path)
+		if status != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", path, status)
+		}
+		for _, spec := range promptSpecs {
+			if !strings.Contains(string(body), spec.name) || !strings.Contains(string(body), spec.argument.name) {
+				t.Errorf("%s does not list the prompt %s with its argument", path, spec.name)
+			}
+			heading, _, _ := strings.Cut(promptFile(spec.name), "\n")
+			if strings.Contains(string(body), heading) {
+				t.Errorf("%s holds the text of %s", path, spec.name)
+			}
+		}
+	}
+	if status, _, _ := discoveryGet(t, NewAgentCatalogHandler("", "https://site.example.com", true), agentSkillPath); status != http.StatusNotFound {
+		t.Errorf("the skill document without an MCP address = %d, want 404", status)
+	}
+}
+
 func discoveryGet(t *testing.T, handler http.Handler, path string) (int, http.Header, []byte) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)

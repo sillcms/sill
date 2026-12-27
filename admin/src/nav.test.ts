@@ -29,13 +29,15 @@ describe('navGroups', () => {
     expect(ids('administrator')).toContain('redirects');
   });
 
-  test('only an administrator sees language and security settings', () => {
+  test('only an administrator sees language, security and audit settings', () => {
     expect(ids('administrator')).toContain('settings');
     expect(ids('administrator')).toContain('languages');
     expect(ids('administrator')).toContain('security');
+    expect(ids('administrator')).toContain('audit-log');
     expect(ids('editor')).not.toContain('settings');
     expect(ids('editor')).not.toContain('languages');
     expect(ids('editor')).not.toContain('security');
+    expect(ids('editor')).not.toContain('audit-log');
   });
 
   test('editors and administrators see Publishing; authors and contributors do not', () => {
@@ -58,13 +60,23 @@ describe('navGroups', () => {
     expect(items).not.toContain('publishing');
   });
 
+  test('comments:moderate alone shows Comments, and entries:read alone does not', () => {
+    expect(navGroups({ capabilities: ['comments:moderate'] }, counts).flatMap((g) => g.items.map((i) => i.id))).toContain('comments');
+    expect(navGroups({ capabilities: ['entries:read'] }, counts).flatMap((g) => g.items.map((i) => i.id))).not.toContain('comments');
+  });
+
+  test('the Comments item carries the pending count', () => {
+    const item = navGroups(holder('editor'), counts, undefined, 7).flatMap((g) => g.items).find((i) => i.id === 'comments');
+    expect(item?.count).toBe(7);
+  });
+
   test('an author sees neither users nor redirects', () => {
     expect(ids('author')).not.toContain('users');
     expect(ids('author')).not.toContain('redirects');
   });
 
   test('an editor sees every content screen but not users', () => {
-    expect(ids('editor')).toEqual(['home', 'board', 'calendar', 'releases', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens', 'integrations', 'publishing']);
+    expect(ids('editor')).toEqual(['home', 'board', 'calendar', 'releases', 'pages', 'posts', 'comments', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens', 'integrations', 'publishing']);
   });
 
   // Each hidden item's screen reads an endpoint the role is refused:
@@ -168,6 +180,7 @@ describe('activeItem', () => {
   test('the nested languages screen activates Languages rather than Settings', () => {
     expect(activeItem(groups, '/settings', undefined)?.id).toBe('settings');
     expect(activeItem(groups, '/settings/languages', undefined)?.id).toBe('languages');
+    expect(activeItem(groups, '/settings/audit-log', undefined)?.id).toBe('audit-log');
   });
 });
 
@@ -185,6 +198,7 @@ describe('crumbs', () => {
     expect(crumbs(groups, '/settings/seo', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'SEO defaults' }]);
     expect(crumbs(groups, '/settings/editorial', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Editorial' }]);
     expect(crumbs(groups, '/settings/publishing', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Publishing' }]);
+    expect(crumbs(groups, '/settings/audit-log', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Audit log' }]);
   });
 
   test('account security pages name their destination', () => {
@@ -204,6 +218,7 @@ describe('crumbs', () => {
 
   test('the webhooks page links back to Integrations', () => {
     expect(crumbs(groups, '/integrations/webhooks', undefined)).toEqual([{ label: 'Integrations', to: '/integrations' }, { label: 'Webhooks' }]);
+    expect(crumbs(groups, '/integrations/email', undefined)).toEqual([{ label: 'Integrations', to: '/integrations' }, { label: 'Email' }]);
   });
 
   test('an entry editor links back to the list of its type', () => {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 
 	"gocms/api/internal/cachelifetime"
 	"gocms/api/internal/logging"
@@ -134,7 +135,7 @@ func publicAPIProblem(c fiber.Ctx, status int, code, detail string) error {
 func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
 	// Every publish purges the public API, whatever tags it carries.
-	d.setCDNTags(c, []string{publicAPITag})
+	d.setCDNTags(c, publicAPIResponseTags(c.Path()))
 	if c.Path() == publicAPISearchPath {
 		// Runs after every exit, errors included: a search response may name an
 		// entry that is unpublished a moment later, and only the front door's own
@@ -220,7 +221,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 	if resp.status == http.StatusOK && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		http.Header(entry.Header).Del(fiber.HeaderXRequestID)
-		entry.Tags = []string{publicAPITag}
+		entry.Tags = publicAPIResponseTags(c.Path())
 		entry = d.store(c, cacheKey, entry)
 		return d.writePublicAPIEntry(c, entry, method == http.MethodHead)
 	}
@@ -241,6 +242,19 @@ func normalSearchQuery(c fiber.Ctx) (string, bool) {
 		publicapi.QueryLang:  c.Query(publicapi.QueryLang),
 		publicapi.QueryLimit: strconv.Itoa(limit),
 	}), true
+}
+
+// publicAPIResponseTags are the cache tags of a public API answer. Every
+// answer purges with public-api; a comments answer also purges with the entry's
+// own tag, which is the tag comment moderation queues.
+func publicAPIResponseTags(path string) []string {
+	tags := []string{publicAPITag}
+	if raw, ok := strings.CutPrefix(path, publicAPIPrefix+"/comments/"); ok && !strings.Contains(raw, "/") {
+		if id, err := uuid.Parse(raw); err == nil {
+			tags = append(tags, "comments:"+id.String())
+		}
+	}
+	return tags
 }
 
 func publicAPIRateLimited(c fiber.Ctx, rate int, decision publicAPIRateDecision) error {

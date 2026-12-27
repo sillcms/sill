@@ -27,7 +27,7 @@ export function ImpersonationBanner({ impersonation }: { impersonation: Imperson
       <span className="shell-viewas-text" title={text}>
         {text}
       </span>
-      <Button size="sm" disabled={exit.isPending} onClick={() => exit.mutate()}>
+      <Button size="sm" busy={exit.isPending} onClick={() => exit.mutate()}>
         {exit.isPending ? 'Exiting…' : 'Exit'}
       </Button>
     </div>

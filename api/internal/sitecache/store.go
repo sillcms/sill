@@ -7,6 +7,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -68,7 +69,7 @@ func OpenStore(driver string, maxMB int, redisURL string) (Store, error) {
 	case "redis":
 		return NewRedisStore(redisURL)
 	case "off":
-		return OffStore{}, nil
+		return &OffStore{}, nil
 	default:
 		return nil, ErrUnknownDriver(driver)
 	}
@@ -78,15 +79,20 @@ type ErrUnknownDriver string
 
 func (e ErrUnknownDriver) Error() string { return "unknown page cache driver " + string(e) }
 
-// OffStore disables caching while keeping the reverse proxy active.
-type OffStore struct{}
+// OffStore disables caching while keeping the reverse proxy active. It still
+// counts purges, so an answer that one overtook is not kept downstream. It
+// keeps no tags, so every purge counts for every render.
+type OffStore struct{ purges atomic.Uint64 }
 
-func (OffStore) Get(context.Context, string) (Entry, bool, error) { return Entry{}, false, nil }
-func (OffStore) Generation(context.Context) (uint64, error)       { return 0, nil }
-func (OffStore) Set(context.Context, string, Entry) error         { return nil }
-func (OffStore) PurgeTags(context.Context, []string) error        { return nil }
-func (OffStore) Delete(context.Context, string) error             { return nil }
-func (OffStore) Close() error                                     { return nil }
+func (*OffStore) Get(context.Context, string) (Entry, bool, error) { return Entry{}, false, nil }
+func (s *OffStore) Generation(context.Context) (uint64, error)     { return s.purges.Load(), nil }
+func (*OffStore) Set(context.Context, string, Entry) error         { return nil }
+func (s *OffStore) PurgeTags(context.Context, []string) error {
+	s.purges.Add(1)
+	return nil
+}
+func (*OffStore) Delete(context.Context, string) error { return nil }
+func (*OffStore) Close() error                         { return nil }
 
 type memoryItem struct {
 	key   string

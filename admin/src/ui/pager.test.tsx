@@ -5,10 +5,11 @@ import { Pagination } from './Table';
 
 const noop = () => {};
 
-// Count enabled vs disabled <button>s in server-rendered markup.
+// Count the <button>s that can't be pressed in server-rendered markup. A loading
+// page marks them aria-disabled, so the pressed one keeps the focus (#1030).
 function buttons(html: string) {
   const all = html.match(/<button[^>]*>/g) ?? [];
-  return { all: all.length, disabled: all.filter((b) => / disabled=""/.test(b)).length };
+  return { all: all.length, disabled: all.filter((b) => / disabled=""| aria-disabled="true"/.test(b)).length };
 }
 
 describe('Pagination disabled while a page loads (#279 review)', () => {

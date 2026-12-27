@@ -14,21 +14,21 @@ import (
 // something else, becomes a comment with its JSON. So does one whose links would
 // take the linkedBytes of the body over MaxBodyBytes, and one that would take the
 // work of reading the blocks back over mdMaxWork or over what is left in work,
-// which it takes the work from. sizes holds the images the media library knows;
-// only the size of another image is written beside it. A text over limit bytes
-// gives ErrMarkdownZipTooLarge.
-func writeMarkdown(body json.RawMessage, sizes map[string]mdSize, limit int, work *int64) (string, error) {
+// which it takes the work from, as mdWork says. sizes holds the images the media
+// library knows; only the size of another image is written beside it. A text over
+// limit bytes gives ErrMarkdownZipTooLarge.
+func writeMarkdown(body json.RawMessage, sizes map[string]mdSize, limit int, work *mdWork) (string, error) {
 	var stored []json.RawMessage
 	if err := json.Unmarshal(body, &stored); err != nil {
 		return "", fmt.Errorf("decode stored body: %w", err)
 	}
-	blocks, budget := make([]mdBlock, len(stored)), MaxBodyBytes
+	blocks, budget := make([]mdBlock, len(stored)), int64(MaxBodyBytes)
 	for i, raw := range stored {
 		blocks[i] = markdownBlock(raw, &budget)
 	}
-	most := min(*work, mdMaxWork)
-	left := most
-	defer func() { *work -= most - left }()
+	most := min(work.written, mdMaxWork)
+	left := mdWork{most, work.rejected}
+	defer func() { work.written, work.rejected = work.written-(most-left.written), left.rejected }()
 	var out strings.Builder
 	for i := 0; i < len(blocks); {
 		end := i
@@ -79,16 +79,48 @@ func readsBack(markdown string, sizes map[string]mdSize, work *int64, want ...md
 	return reflect.DeepEqual(body.blocks, want)
 }
 
+// mdWork is what is left for reading back what an export writes: written for the
+// Markdown it writes, and rejected for tries that read back as something else.
+type mdWork struct{ written, rejected int64 }
+
+// newMDWork is the mdWork of an export that may write this much.
+func newMDWork(written int64) mdWork { return mdWork{written, written} }
+
+// try reports whether markdown reads back as b, with what is left of w.written
+// beyond taken, and returns taken with the work of reading it added. The work of
+// a try that does not read back comes out of w.rejected, and out of w.written
+// once that is used up, which keeps the time an export takes in bounds.
+func (w *mdWork) try(markdown string, sizes map[string]mdSize, taken int64, b mdBlock) (int64, bool) {
+	left := w.written - taken
+	rest := left
+	if readsBack(markdown, sizes, &rest, b) {
+		return taken + left - rest, true
+	}
+	w.reject(left - rest)
+	return taken, false
+}
+
+func (w *mdWork) reject(work int64) {
+	free := min(work, w.rejected)
+	w.rejected -= free
+	w.written -= work - free
+}
+
 // writeMarkdownBlock writes a block that is no list item. ok is false when
-// Markdown cannot express it, or when reading it back takes more than work.
-func writeMarkdownBlock(b mdBlock, sizes map[string]mdSize, work *int64) (markdown string, ok bool) {
+// Markdown cannot express it, or when reading it back takes more than work has.
+func writeMarkdownBlock(b mdBlock, sizes map[string]mdSize, work *mdWork) (markdown string, ok bool) {
+	written := func(markdown string) bool {
+		taken, ok := work.try(markdown, sizes, 0, b)
+		work.written -= taken
+		return ok
+	}
 	switch b.kind {
 	case mdDivider:
 		return "---", true
 	case mdCode:
 		fence := strings.Repeat("`", max(3, longestRun(b.code, '`')+1))
 		markdown = fence + b.language + "\n" + b.code + "\n" + fence
-		return markdown, readsBack(markdown, sizes, work, b)
+		return markdown, written(markdown)
 	case mdImage:
 		size := ""
 		if sizes[b.src] != b.size {
@@ -96,12 +128,12 @@ func writeMarkdownBlock(b mdBlock, sizes map[string]mdSize, work *int64) (markdo
 		}
 		alt := strings.ReplaceAll(escapeMarkdown(b.alt), "\n", "&#10;")
 		markdown = "![" + alt + "](" + markdownAddress(b.src) + size + ")"
-		return markdown, readsBack(markdown, sizes, work, b)
+		return markdown, written(markdown)
 	case mdText:
 		// Tags stand in where ** and * cannot open or close, as beside a letter.
 		for _, tags := range []bool{false, true} {
 			markdown = writeTextBlock(b, tags)
-			if readsBack(markdown, sizes, work, b) {
+			if written(markdown) {
 				return markdown, true
 			}
 		}
@@ -125,36 +157,55 @@ func writeTextBlock(b mdBlock, tags bool) string {
 // writeListItems writes consecutive list items as lists. An item that cannot
 // be written becomes a comment between them, which leaves the items around it
 // as they are because a stored list is flat.
-func writeListItems(items []mdBlock, stored []json.RawMessage, work *int64) []string {
-	texts := make([][]string, len(items))
-	for i, item := range items {
-		item.level = 1
-		for _, tags := range []bool{false, true} {
-			lines := markdownLines(item, tags)
-			if list, ok := writeList([]mdBlock{item}, [][]string{lines}); ok && readsBack(list, nil, work, item) {
-				texts[i] = lines
-				break
-			}
-		}
-	}
+func writeListItems(items []mdBlock, stored []json.RawMessage, work *mdWork) []string {
 	var parts []string
 	for i := 0; i < len(items); {
-		end := i
-		for end < len(items) && texts[end] != nil {
-			end++
+		// The items from i to end read back one by one. Their work is taken only
+		// if they are written as a list.
+		var texts [][]string
+		taken, end := int64(0), i
+		for ; end < len(items); end++ {
+			lines, after, ok := writeListItem(items[end], taken, work)
+			if !ok {
+				break
+			}
+			texts, taken = append(texts, lines), after
 		}
-		// Every item of it has taken its work already.
+		// Every item of it has had its work counted already.
 		listWork := int64(mdMaxWork)
-		if list, ok := writeList(items[i:end], texts[i:end]); ok && readsBack(list, nil, &listWork, items[i:end]...) {
+		if list, ok := writeList(items[i:end], texts); ok && readsBack(list, nil, &listWork, items[i:end]...) {
+			work.written -= taken
 			parts = append(parts, list)
-			i = end
-			continue
+		} else {
+			work.reject(taken)
+			for _, raw := range stored[i:end] {
+				parts = append(parts, storedBlockComment(raw))
+			}
 		}
-		for end = max(end, i+1); i < end; i++ {
-			parts = append(parts, storedBlockComment(stored[i]))
+		// The item at end, if there is one, does not read back.
+		if end < len(items) {
+			parts = append(parts, storedBlockComment(stored[end]))
 		}
+		i = end + 1
 	}
 	return parts
+}
+
+// writeListItem is the lines of one list item as text that reads back by itself.
+// taken and after are as in mdWork.try.
+func writeListItem(item mdBlock, taken int64, work *mdWork) (lines []string, after int64, ok bool) {
+	item.level = 1
+	for _, tags := range []bool{false, true} {
+		lines = markdownLines(item, tags)
+		list, ok := writeList([]mdBlock{item}, [][]string{lines})
+		if !ok {
+			continue
+		}
+		if after, ok = work.try(list, nil, taken, item); ok {
+			return lines, after, true
+		}
+	}
+	return nil, taken, false
 }
 
 // writeList writes items with these lines of text. ok is false when there are

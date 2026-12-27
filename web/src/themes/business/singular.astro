@@ -2,7 +2,8 @@
 import PortableText from "../../components/PortableText.astro";
 import EntryFields from "../../components/EntryFields.astro";
 import EntryTerms from "../../components/EntryTerms.astro";
-import type { ContentModel, ContentType, Entry, Language, SiteSettings } from "../../lib/cms";
+import EntryComments from "../../components/EntryComments.astro";
+import type { ContentModel, ContentType, Entry, Language, PublicCommentList, SiteSettings } from "../../lib/cms";
 import { heroImageSrc, knownBox, mediaAvailable, mediaOrigin } from "../../lib/media";
 import CmsImage from "../../components/CmsImage.astro";
 import { HEADER_MENU, loadMenu, navLinks } from "../../lib/menus";
@@ -20,8 +21,9 @@ interface Props {
   settings: SiteSettings;
   model: ContentModel;
   typeDef?: ContentType | undefined;
+  comments?: PublicCommentList | null | undefined;
 }
-const { entry, langs, settings, model, typeDef } = Astro.props;
+const { entry, langs, settings, model, typeDef, comments } = Astro.props;
 const home = isHomeEntry(entry, settings);
 const headerMenu = home ? await loadMenu(HEADER_MENU, entry.lang) : null;
 const cta = home ? navLinks(headerMenu, []).find((link) => link.href) : undefined;
@@ -73,6 +75,13 @@ const hasDetails = displayFields(entry, typeDef, entry.lang).length > 0 || entry
         </div>
       </section>
     )}
+    {comments && comments.data.length > 0 && (
+      <section class="business-home-section">
+        <div class="business-home-section-inner">
+          <EntryComments comments={comments.data} more={comments.more} lang={entry.lang} />
+        </div>
+      </section>
+    )}
   </article>
 ) : (
   <article class="business-article">
@@ -86,5 +95,6 @@ const hasDetails = displayFields(entry, typeDef, entry.lang).length > 0 || entry
     <PortableText blocks={entry.body} onUnknown={reportUnknown} />
     <EntryFields entry={entry} typeDef={typeDef} lang={entry.lang} />
     <EntryTerms entry={entry} langs={langs} model={model} />
+    {comments && <EntryComments comments={comments.data} more={comments.more} lang={entry.lang} />}
   </article>
 )}

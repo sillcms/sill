@@ -30,6 +30,7 @@ type exportedEntrySnapshot struct {
 	PublishedAt      string
 	PublishAt        string
 	Excerpt          string
+	CommentsClosed   bool
 	CoverMediaID     *uuid.UUID
 }
 
@@ -57,11 +58,12 @@ func TestEntriesExportImportRoundTrip(t *testing.T) {
 	}
 	addCover()
 	excerpt := "Stored custom excerpt"
+	closed := true
 	body := json.RawMessage(`[{"_type":"block","children":[{"_type":"span","text":"Hello"}]}]`)
 	english, err := store.Create(ctx, content.Input{
 		Type: "post", Slug: "hello", Lang: "en", Title: "Hello",
 		Body: body, SEO: json.RawMessage(`{"description":"Hello description"}`),
-		CoverMediaID: content.OptionalID{Set: true, ID: &cover}, Excerpt: &excerpt,
+		CoverMediaID: content.OptionalID{Set: true, ID: &cover}, Excerpt: &excerpt, CommentsClosed: &closed,
 	}, &author)
 	if err != nil {
 		t.Fatalf("create English entry: %v", err)
@@ -167,6 +169,7 @@ func snapshotsByPath(t *testing.T, entries []content.Entry) map[string]exportedE
 			PublishedAt:      exportTime(entry.PublishedAt),
 			PublishAt:        exportTime(entry.PublishAt),
 			Excerpt:          entry.Excerpt,
+			CommentsClosed:   entry.CommentsClosed,
 			CoverMediaID:     entry.CoverMediaID,
 		}
 	}
@@ -328,6 +331,41 @@ func TestUserSetRoleAndUsersList(t *testing.T) {
 	}
 }
 
+func TestUserResetTwoFactorKeepsTheDaysOfAStoppedPasskey(t *testing.T) {
+	pool := testdb.Open(t)
+	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
+	t.Setenv("PASSKEYS_ENABLED", "true")
+	t.Setenv("WEBAUTHN_RP_ID", "cms.example.test")
+	t.Setenv("WEBAUTHN_ORIGINS", "https://cms.example.test")
+	users := auth.NewStore(pool)
+	u, err := users.CreateUser(t.Context(), "editor@example.test", "Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := time.Now().Add(-48 * time.Hour).UTC()
+	if _, err := pool.Exec(t.Context(), `UPDATE two_factor_policy
+		SET required_roles = '{editor}', grace_days = 14,
+		required_since = jsonb_build_object('editor', now() - interval '10 days'), passkey_off_since = $1`, off); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key, created_at)
+		VALUES ($1, $2, 'cms.example.test', $3, $4, $5)`, uuid.New(), u.ID, []byte("lost"), []byte("key"), off.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"user", "reset-two-factor", "editor@example.test"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("user reset-two-factor code = %d, stderr %q", code, stderr.String())
+	}
+	var kept *time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT method_off_since FROM users WHERE id = $1`, u.ID).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept == nil || kept.Sub(off) > time.Second || off.Sub(*kept) > time.Second {
+		t.Fatalf("method_off_since after the reset = %v, want the passkey's stop at %s", kept, off.Format(time.RFC3339))
+	}
+}
+
 func TestUserResetTwoFactor(t *testing.T) {
 	pool := testdb.Open(t)
 	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
@@ -353,6 +391,18 @@ func TestUserResetTwoFactor(t *testing.T) {
 	status, err := users.TwoFactorStatus(t.Context(), u.ID)
 	if err != nil || status.Enabled {
 		t.Fatalf("status = %+v, %v; want two-step verification off", status, err)
+	}
+	// Someone whose only second step is a passkey they lost.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key)
+		VALUES ($1, $1, 'localhost', 'lost', 'key')`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code := Run([]string{"user", "reset-two-factor", "admin@example.test"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("reset of a passkey code = %d, stderr %q", code, stderr.String())
+	}
+	var passkeys int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM passkey_credentials`).Scan(&passkeys); err != nil || passkeys != 0 {
+		t.Fatalf("passkeys after the reset = %d, %v; want 0", passkeys, err)
 	}
 	if code := Run([]string{"user", "reset-two-factor", "admin@example.test"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "not enabled") {
 		t.Errorf("second reset code = %d, stderr %q; want 1 and a not-enabled error", code, stderr.String())

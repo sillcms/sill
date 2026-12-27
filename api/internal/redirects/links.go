@@ -9,7 +9,15 @@ import (
 // Rules returns a table of every rule. The rules carry only what matching and
 // following one needs.
 func Rules(ctx context.Context, q Querier) (*Table, error) {
-	rows, err := q.Query(ctx, `SELECT source_path, target, status, only_when_missing FROM redirects`)
+	return ReadRules(q.Query(ctx, RulesSQL))
+}
+
+// RulesSQL is the query Rules runs, and ReadRules reads its rows, for a caller
+// that runs it under a time limit.
+const RulesSQL = `SELECT source_path, target, status, only_when_missing FROM redirects`
+
+// ReadRules returns the table of the redirects in rows.
+func ReadRules(rows pgx.Rows, err error) (*Table, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -25,15 +33,20 @@ func Rules(ctx context.Context, q Querier) (*Table, error) {
 }
 
 // Once returns the rule that applies to a visitor who follows a link to path,
-// and its target with parameters filled in. The site's own redirect to the
-// trailing slash does not count as a rule. It reports false when no rule
-// applies.
+// and its target with parameters filled in. The site's own redirects, to the
+// clean path and to the trailing slash, do not count as a rule. It reports false
+// when no rule applies.
 func (t *Table) Once(path string) (Redirect, string, bool) {
-	if r, target, ok := t.lookupRequest(path); ok {
-		return r, target, true
-	}
-	if slashed, ok := slashRedirect(PagePath(path)); ok {
-		return t.lookupRequest(slashed)
+	for range maxHops {
+		paths := lookupPaths(path)
+		if r, target, ok := t.lookupAny(paths); ok {
+			return r, target, true
+		}
+		next, ok := slashRedirect(paths[1])
+		if !ok {
+			break
+		}
+		path = next
 	}
 	return Redirect{}, "", false
 }

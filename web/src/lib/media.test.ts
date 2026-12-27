@@ -157,3 +157,10 @@ test("cms-image.css positions every focal class focalClass can return", () => {
   }
   expect(css).toContain("object-position: var(--cms-focal-x, 50%) var(--cms-focal-y, 50%)");
 });
+
+// The srcset names a small file's copy 640w, so an automatic width divides the
+// logo's real size by the same factor. No test here draws a page.
+test("site-logo.css leaves the logo's width to the attribute", () => {
+  const css = readFileSync(new URL("../components/site-logo.css", import.meta.url), "utf8");
+  expect(css).not.toMatch(/^\s*(?:inline-size|width)\s*:/m);
+});

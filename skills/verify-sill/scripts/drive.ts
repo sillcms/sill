@@ -145,6 +145,25 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
     const loc = page.getByRole(str(flags, "role"), name === undefined ? {} : { name, exact: true });
     return typeof flags.nth === "string" ? loc.nth(Number(flags.nth)) : loc.first();
   };
+  const fillTotp = async () => {
+    const file = join(stackDir, "totp-secret.txt");
+    const shown = page.locator(".auth-key").first();
+    let secret = "";
+    if ((await shown.count()) > 0) {
+      secret = (await shown.innerText()).replaceAll(/\s/g, "");
+      writePrivate(file, secret);
+    } else if (existsSync(file)) {
+      secret = readFileSync(file, "utf8");
+    }
+    if (!secret) throw new Error("no setup key is visible and none was saved during enrollment");
+    // The server refuses a time step it has already accepted for this account, so never fill the same step twice.
+    const stepFile = join(stackDir, "totp-last-step.txt");
+    const last = existsSync(stepFile) ? Number(readFileSync(stepFile, "utf8")) : -1;
+    if (Math.floor(Date.now() / 30_000) <= last) await page.waitForTimeout((last + 1) * 30_000 - Date.now() + 250);
+    const at = Date.now();
+    await page.getByRole("textbox", { name: /^(Authenticator code|Code)$/ }).fill(totpCode(secret, at));
+    writePrivate(stepFile, String(Math.floor(at / 30_000)));
+  };
   const result: Record<string, unknown> = {};
   switch (command) {
     case "open": {
@@ -186,27 +205,10 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
     case "press":
       await page.keyboard.press(str(flags, "key"));
       break;
-    case "totp": {
-      const file = join(stackDir, "totp-secret.txt");
-      const shown = page.locator(".auth-key").first();
-      let secret = "";
-      if ((await shown.count()) > 0) {
-        secret = (await shown.innerText()).replaceAll(/\s/g, "");
-        writePrivate(file, secret);
-      } else if (existsSync(file)) {
-        secret = readFileSync(file, "utf8");
-      }
-      if (!secret) throw new Error("no setup key is visible and none was saved during enrollment");
-      // The server refuses a time step it has already accepted for this account, so never fill the same step twice.
-      const stepFile = join(stackDir, "totp-last-step.txt");
-      const last = existsSync(stepFile) ? Number(readFileSync(stepFile, "utf8")) : -1;
-      if (Math.floor(Date.now() / 30_000) <= last) await page.waitForTimeout((last + 1) * 30_000 - Date.now() + 250);
-      const at = Date.now();
-      await page.getByRole("textbox", { name: /^(Authenticator code|Code)$/ }).fill(totpCode(secret, at));
-      writePrivate(stepFile, String(Math.floor(at / 30_000)));
+    case "totp":
+      await fillTotp();
       result.ok = true;
       break;
-    }
     case "save-session": {
       const role = str(flags, "as");
       const cookie = (await context.cookies(run.admin_url)).find((c) => c.name === "cms_session");
@@ -233,6 +235,15 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
       await page.getByRole("textbox", { name: "Password", exact: true }).fill(password);
       await page.getByRole("button", { name: "Continue", exact: true }).click();
       const box = page.getByRole("textbox", { name: "Name", exact: true });
+      const trustedCode = page.getByRole("textbox", { name: "Authenticator code", exact: true });
+      const next = await Promise.race([
+        box.waitFor({ state: "visible" }).then(() => "name"),
+        trustedCode.waitFor({ state: "visible" }).then(() => "code"),
+      ]);
+      if (next === "code") {
+        await fillTotp();
+        await page.getByRole("button", { name: "Continue", exact: true }).click();
+      }
       await box.waitFor({ state: "visible" });
       await box.fill(name);
       await page.getByRole("button", { name: "Add passkey", exact: true }).click();

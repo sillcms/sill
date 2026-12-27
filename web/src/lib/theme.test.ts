@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { themes } from "../themes";
 import { tokens } from "../themes/starter/tokens";
-import { contrastRatio, relativeLuminance, themeCss } from "./theme";
+import { contrastRatio, relativeLuminance, themeCss, withAccent } from "./theme";
 
 test("contrastRatio and relativeLuminance calculate WCAG values", () => {
   expect(contrastRatio("#000000", "#ffffff")).toBeCloseTo(21, 5);
@@ -39,4 +40,20 @@ test("themeCss emits raw mode colors, light-dark(), and the mandatory fallbacks"
   expect(css).toContain("--font-heading:");
   expect(css).toContain("--space-4:");
   expect(css).toContain("--radius-2:");
+});
+
+test("a chosen accent reads on every theme in light and in dark mode", () => {
+  for (const [name, theme] of Object.entries(themes)) {
+    // The API takes these for every theme; pure black needs the largest change for dark mode.
+    for (const accent of ["#0057b8", "#9b1c1c", "#1f6f3d", "#000000"]) {
+      const colored = withAccent(theme.tokens, accent);
+      expect(colored.light.accent, `${name} ${accent}`).toBe(accent);
+      for (const mode of [colored.light, colored.dark]) {
+        for (const other of [mode.bg, mode.surface, mode.onAccent]) {
+          expect(contrastRatio(mode.accent, other), `${name} ${accent} ${mode.accent} with ${other}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      expect({ ...colored.dark, accent: "" }).toEqual({ ...theme.tokens.dark, accent: "" });
+    }
+  }
 });

@@ -1824,7 +1824,7 @@ func TestNewSourceHasTheSharedFieldsOfItsGroup(t *testing.T) {
 	for name, leave := range map[string]func(t *testing.T, f fieldsFixture, e content.Entry){
 		"the source is trashed": func(t *testing.T, f fieldsFixture, e content.Entry) { status(t, f, e, "trash") },
 		"the source is deleted": func(t *testing.T, f fieldsFixture, e content.Entry) {
-			if err := f.Delete(t.Context(), e.ID, f.editor); err != nil {
+			if _, err := f.Delete(t.Context(), e.ID, f.editor); err != nil {
 				t.Fatal(err)
 			}
 		},

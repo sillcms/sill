@@ -167,21 +167,24 @@ export function PrevNext({
   onNext,
   prevDisabled,
   nextDisabled,
+  busy,
 }: {
   label: ReactNode;
   onPrev: () => void;
   onNext: () => void;
   prevDisabled: boolean;
   nextDisabled: boolean;
+  // The page is loading.
+  busy?: boolean | undefined;
 }) {
   return (
     <nav className="ui-pager" aria-label="Pagination">
       <span className="ui-num">{label}</span>
       <div className="ui-pager-pages">
-        <Button size="sm" disabled={prevDisabled} onClick={onPrev}>
+        <Button size="sm" busy={busy} disabled={prevDisabled} onClick={onPrev}>
           Previous
         </Button>
-        <Button size="sm" disabled={nextDisabled} onClick={onNext}>
+        <Button size="sm" busy={busy} disabled={nextDisabled} onClick={onNext}>
           Next
         </Button>
       </div>

@@ -27,6 +27,7 @@ var errNotLive = errors.New("entry is not published")
 type draft struct {
 	in                Input
 	updatedAt         time.Time
+	id                uuid.UUID
 	publishAt         *time.Time
 	scheduledVersion  *int
 	scheduledBy       *uuid.UUID
@@ -62,7 +63,7 @@ func getForEditTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, entryLock, draft
 	return overlay(e, d), nil
 }
 
-const draftCols = `type, slug, lang, title, body, seo, cover_media_id, excerpt, updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason, fields`
+const draftCols = `type, slug, lang, title, body, seo, cover_media_id, excerpt, comments_closed, updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason, fields`
 
 func draftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, lock string) (draft, bool, error) {
 	return scanDraft(tx.QueryRow(ctx, `SELECT `+draftCols+` FROM entry_drafts WHERE entry_id = $1 `+lock, id))
@@ -71,9 +72,11 @@ func draftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, lock string) (draft, 
 func scanDraft(row pgx.Row) (draft, bool, error) {
 	var d draft
 	var excerpt string
+	var commentsClosed bool
 	d.in.CoverMediaID.Set = true
 	d.in.Excerpt = &excerpt
-	err := row.Scan(&d.in.Type, &d.in.Slug, &d.in.Lang, &d.in.Title, &d.in.Body, &d.in.SEO, &d.in.CoverMediaID.ID, d.in.Excerpt,
+	d.in.CommentsClosed = &commentsClosed
+	err := row.Scan(&d.in.Type, &d.in.Slug, &d.in.Lang, &d.in.Title, &d.in.Body, &d.in.SEO, &d.in.CoverMediaID.ID, d.in.Excerpt, d.in.CommentsClosed,
 		&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason, &d.in.fields)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, false, nil
@@ -83,17 +86,19 @@ func scanDraft(row pgx.Row) (draft, bool, error) {
 
 func overlay(e Entry, d draft) Entry {
 	e.Live = &EntryLive{
-		Title:        e.Title,
-		Slug:         e.Slug,
-		Body:         e.Body,
-		SEO:          e.SEO,
-		CoverMediaID: e.CoverMediaID,
-		Excerpt:      e.Excerpt,
-		typ:          e.Type,
-		fields:       e.fields,
+		Title:          e.Title,
+		Slug:           e.Slug,
+		Body:           e.Body,
+		SEO:            e.SEO,
+		CoverMediaID:   e.CoverMediaID,
+		Excerpt:        e.Excerpt,
+		CommentsClosed: e.CommentsClosed,
+		typ:            e.Type,
+		fields:         e.fields,
 	}
 	e.Type, e.Slug, e.Lang, e.Title, e.Body, e.SEO = d.in.Type, d.in.Slug, d.in.Lang, d.in.Title, d.in.Body, d.in.SEO
 	e.CoverMediaID, e.Excerpt = d.in.CoverMediaID.ID, *d.in.Excerpt
+	e.CommentsClosed = *d.in.CommentsClosed
 	e.fields = d.in.fields
 	e.HasDraft = true
 	e.DraftUpdatedAt = &d.updatedAt
@@ -177,6 +182,9 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 			}
 		}
 		in.fill(working)
+		if err := checkBodyLinkLengths(in.Body, before.Body, working.Body); err != nil {
+			return Entry{}, err
+		}
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
 		}
@@ -215,20 +223,20 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 				return Entry{}, err
 			}
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by, cover_media_id, excerpt, fields)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12)
+		if err := tx.QueryRow(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by, cover_media_id, excerpt, comments_closed, fields)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $13, $12)
 			ON CONFLICT (entry_id) DO UPDATE SET type = EXCLUDED.type, slug = EXCLUDED.slug, lang = EXCLUDED.lang,
 				title = EXCLUDED.title, body = EXCLUDED.body, seo = EXCLUDED.seo,
-				cover_media_id = EXCLUDED.cover_media_id, excerpt = EXCLUDED.excerpt, fields = EXCLUDED.fields,
+				cover_media_id = EXCLUDED.cover_media_id, excerpt = EXCLUDED.excerpt, comments_closed = EXCLUDED.comments_closed, fields = EXCLUDED.fields,
 				updated_at = now(), updated_by = EXCLUDED.updated_by,
 				needs_review = entry_drafts.publish_at IS NOT NULL,
 				needs_review_reason = CASE WHEN entry_drafts.publish_at IS NULL THEN NULL
 					WHEN coalesce((SELECT require_approval FROM site_settings), false) THEN $11
 					ELSE 'the draft changed after it was scheduled' END
-			RETURNING updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`,
+			RETURNING updated_at, draft_id, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`,
 			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, editorID, in.CoverMediaID.ID, *in.Excerpt,
-			ErrApprovalRequired.Error(), in.fields).Scan(
-			&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason); err != nil {
+			ErrApprovalRequired.Error(), in.fields, *in.CommentsClosed).Scan(
+			&d.updatedAt, &d.id, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason); err != nil {
 			return Entry{}, mapErr(err)
 		}
 		// Terms are per language: a draft that changes language drops the
@@ -257,7 +265,9 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		if err := publishEntryChangedTx(ctx, tx, e, editor); err != nil {
 			return Entry{}, err
 		}
-		return overlay(e, d), nil
+		e = overlay(e, d)
+		e.DraftID = &d.id
+		return e, nil
 	})
 }
 
@@ -422,10 +432,10 @@ func (e Entry) draftBase(in Input, editor *auth.User) fieldsBase {
 func (s *Store) applyTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in Input) (Entry, error) {
 	text, adminText := s.fieldsText(in.Type, in.fields)
 	return ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
-		body = $6, seo = $7, cover_media_id = $8, excerpt = $9, fields = $10, fields_text = $11, fields_admin_text = $12,
+		body = $6, seo = $7, cover_media_id = $8, excerpt = $9, comments_closed = $13, fields = $10, fields_text = $11, fields_admin_text = $12,
 		version = version + 1, updated_at = now()
 		WHERE id = $1 RETURNING `+EntryCols,
-		id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.CoverMediaID.ID, *in.Excerpt, in.fields, text, adminText))
+		id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.CoverMediaID.ID, *in.Excerpt, in.fields, text, adminText, *in.CommentsClosed))
 }
 
 // draftFlags marks the entries in list that have a working draft.

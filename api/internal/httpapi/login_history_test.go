@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -95,6 +96,53 @@ func TestLoginHistoryFiltersAndTotals(t *testing.T) {
 	}
 }
 
+func TestLoginHistoryIncludesProviderKey(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "me@example.test")
+	cookie := sessionCookie(t, login(t, app, "me@example.test", sessionPassword)).Value
+	entryID := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO login_history (id, user_id, email, success, method, provider_key, provider_name, created_at)
+		VALUES ($1, $2, 'me@example.test', true, 'oidc', 'team', 'Team IdP', now() + interval '1 minute')`, entryID, userIDByEmail(t, pool, "me@example.test")); err != nil {
+		t.Fatal(err)
+	}
+
+	var got struct {
+		Data []struct {
+			ID           string `json:"id"`
+			Method       string `json:"method"`
+			ProviderKey  string `json:"provider_key"`
+			ProviderName string `json:"provider_name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(getBody(t, app, "/api/v1/admin/login-history", cookie, http.StatusOK), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Data) == 0 || got.Data[0].ID != entryID.String() || got.Data[0].Method != "oidc" || got.Data[0].ProviderKey != "team" || got.Data[0].ProviderName != "Team IdP" {
+		t.Fatalf("first login history row = %+v, want the oidc row with provider team/Team IdP", got.Data)
+	}
+}
+
+func TestLoginHistoryExportIncludesProviderKey(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "me@example.test")
+	cookie := sessionCookie(t, login(t, app, "me@example.test", sessionPassword)).Value
+	if _, err := pool.Exec(t.Context(), `INSERT INTO login_history (id, user_id, email, success, method, provider_key, provider_name, created_at)
+		VALUES (gen_random_uuid(), $1, 'me@example.test', true, 'oidc', 'team', 'Team IdP', now() + interval '1 minute')`, userIDByEmail(t, pool, "me@example.test")); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := csv.NewReader(strings.NewReader(string(getBody(t, app, "/api/v1/admin/login-history/export", cookie, http.StatusOK)))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) < 2 || !slices.Equal(rows[0], []string{"time", "result", "method", "device", "ip_address", "user_agent", "provider_key", "provider_name"}) {
+		t.Fatalf("export header = %q, want the provider columns after the existing columns", rows)
+	}
+	if rows[1][2] != "oidc" || rows[1][6] != "team" || rows[1][7] != "Team IdP" {
+		t.Errorf("first export row = %q, want method oidc and provider team/Team IdP", rows[1])
+	}
+}
+
 func TestLoginHistoryExport(t *testing.T) {
 	app, pool := newApp(t)
 	personWithPassword(t, pool, "me@example.test")
@@ -128,7 +176,7 @@ func TestLoginHistoryExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 4 || !slices.Equal(rows[0], []string{"time", "result", "method", "device", "ip_address", "user_agent"}) {
+	if len(rows) != 4 || !slices.Equal(rows[0], []string{"time", "result", "method", "device", "ip_address", "user_agent", "provider_key", "provider_name"}) {
 		t.Fatalf("export rows = %q, want the header and my three failures", rows)
 	}
 	if got := rows[1]; got[1] != "failed" || got[2] != "password" || got[5] != "'"+formula {
@@ -411,6 +459,44 @@ func keepSignedInOverHTTP(t *testing.T, chosen time.Duration, prepare func(*test
 	})
 }
 
+// The choice on the second-step screen replaces the one the first step stored,
+// so switching from a passkey to a recovery code keeps it.
+func TestKeepSignedInChosenAtTheSecondStep(t *testing.T) {
+	app, pool := passkeyApp(t)
+	personWithPassword(t, pool, "me@example.test")
+	store := auth.NewStore(pool)
+	if err := store.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+		t.Fatal(err)
+	}
+	enrollment, err := store.StartTwoFactorEnrollment(t.Context(), userIDByEmail(t, pool, "me@example.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE user_totp SET enabled = true`); err != nil {
+		t.Fatal(err)
+	}
+	for i, tt := range []struct {
+		first, second bool
+		want          time.Duration
+	}{
+		{false, true, 90 * 24 * time.Hour},
+		{true, false, 24 * time.Hour},
+	} {
+		resp := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session", "", true,
+			fmt.Sprintf(`{"email":"me@example.test","password":%q,"keep_signed_in":%t}`, sessionPassword, tt.first))
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("password step = %d, want 202", resp.StatusCode)
+		}
+		resp = cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", sessionCookie(t, resp).Value, true,
+			fmt.Sprintf(`{"recovery_code":%q,"keep_signed_in":%t}`, enrollment.RecoveryCodes[i], tt.second))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("code step = %d, want 200", resp.StatusCode)
+		}
+		wantIn(t, fmt.Sprintf("first %t, second %t", tt.first, tt.second), sessionCookie(t, resp).Expires, tt.want)
+	}
+}
+
+// A link on another site, or in a mail, must not choose for the person who
 // A link on another site, or in a mail, must not choose for the person who
 // follows it.
 func TestSingleSignOnLinkCannotKeepSomeoneSignedIn(t *testing.T) {

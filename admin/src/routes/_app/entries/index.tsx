@@ -10,7 +10,7 @@ import { type ContentField, type ContentType, contentModelQuery, contentType, vi
 import { scheduleTimeZone } from '../../../calendar';
 import { useCreatedEntry } from '../../../editor/created-entry';
 import { defaultFieldValues, missingFields, newFields } from '../../../editor/custom-fields';
-import { canPickTags, canPublish, reviewBadge } from '../../../editor/view';
+import { canPickTags, canPublish, canSetAuthor, reviewBadge } from '../../../editor/view';
 import {
   bulkEntries,
   type BulkInput,
@@ -79,7 +79,7 @@ import { type AdminTerm, everyTermQuery, selectionLanguage } from '../../../term
 import { showToast } from '../../../toast';
 import { QuickEditDrawer } from '../../../QuickEdit';
 import { canQuickEdit } from '../../../quick-edit';
-import { peopleQuery, type Person } from '../../../users';
+import { authorPeopleQuery, type Person } from '../../../users';
 import { AgentName, Avatar } from '../../../ui/Avatar';
 import { FilterPill } from '../../../ui/Badge';
 import { Button, IconButton } from '../../../ui/Button';
@@ -254,6 +254,9 @@ function EntriesPage() {
   const canReassign = session.data ? can(session.data, 'entries:edit_any') : false;
   // In a mixed selection the API refuses the other entries one by one.
   const canSetStatus = pickedRows.some((e) => session.data !== undefined && canPublish(e, session.data));
+  // Only a person who would take over at least one of the entries.
+  const mayBeAuthor = (person: Person) =>
+    pickedRows.some((e) => e.author_id !== person.id && session.data !== undefined && canSetAuthor(e, person, session.data));
   useEffect(() => {
     if (!list.data || list.isPlaceholderData) return;
     const clamped = clampPage(search.page, list.data.total, perPage);
@@ -489,21 +492,21 @@ function EntriesPage() {
           <span className="el-grow" />
           {bulkBusy && <span aria-live="polite">Working…</span>}
           {canSetStatus && (
-            <Button size="sm" disabled={bulkBusy} onClick={() => void bulkPublish()}>
+            <Button size="sm" busy={bulkBusy} onClick={() => void bulkPublish()}>
               Publish
             </Button>
           )}
           {canTag && <BulkAddTag lang={selectionLanguage(selected, Object.fromEntries(rows.map((e) => [e.id, e.lang])))} disabled={bulkBusy} onPick={(tag) => void bulkTag(tag)} />}
-          {canReassign && <BulkChangeAuthor disabled={bulkBusy} onPick={(person) => void bulkAuthor(person)} />}
+          {canReassign && <BulkChangeAuthor disabled={bulkBusy} mayPick={mayBeAuthor} onPick={(person) => void bulkAuthor(person)} />}
           {canSetStatus && (
-            <Button size="sm" variant="danger" disabled={bulkBusy} onClick={askBulkTrash}>
+            <Button size="sm" variant="danger" busy={bulkBusy} onClick={askBulkTrash}>
               Move to trash
             </Button>
           )}
-          <Button size="sm" disabled={bulkBusy || exportSelected.isPending} onClick={() => exportSelected.mutate(selected)}>
+          <Button size="sm" busy={bulkBusy || exportSelected.isPending} onClick={() => exportSelected.mutate(selected)}>
             {exportSelected.isPending ? 'Exporting…' : 'Export selected'}
           </Button>
-          <Button size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])}>
+          <Button size="sm" variant="ghost" busy={bulkBusy} onClick={() => setSelected([])}>
             Clear
           </Button>
         </div>
@@ -615,6 +618,7 @@ function EntriesPage() {
                       entry={entry}
                       canQuickEdit={canQuickEdit(entry, session.data)}
                       canSetStatus={session.data !== undefined && canPublish(entry, session.data)}
+                      canDuplicate={can(session.data, 'entries:create')}
                       busy={statusChange.isPending || duplicate.isPending}
                       onQuickEdit={() => setQuickEdit(entry)}
                       onStatus={(status) => changeStatus(entry, status)}
@@ -680,11 +684,12 @@ function BulkAddTag({ lang, disabled, onPick }: { lang: string | undefined; disa
       label="Add a tag to the selected entries"
       open={open}
       onOpenChange={(next) => {
+        if (next && disabled) return;
         setOpen(next);
         if (!next) setQ('');
       }}
       trigger={
-        <Button size="sm" disabled={disabled}>
+        <Button size="sm" busy={disabled}>
           Add tag…
         </Button>
       }
@@ -722,22 +727,31 @@ function BulkAddTag({ lang, disabled, onPick }: { lang: string | undefined; disa
 }
 
 // "Change author…" in the bulk bar, for roles that may edit anyone's entries.
-function BulkChangeAuthor({ disabled, onPick }: { disabled: boolean; onPick: (person: Person) => void }) {
+function BulkChangeAuthor({
+  disabled,
+  mayPick,
+  onPick,
+}: {
+  disabled: boolean;
+  mayPick: (person: Person) => boolean;
+  onPick: (person: Person) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const people = useQuery({ ...peopleQuery(q.trim()), enabled: open });
-  const options = people.data ?? [];
+  const people = useQuery({ ...authorPeopleQuery(q.trim()), enabled: open });
+  const options = (people.data ?? []).filter(mayPick);
 
   return (
     <Popover
       label="Change the author of the selected entries"
       open={open}
       onOpenChange={(next) => {
+        if (next && disabled) return;
         setOpen(next);
         if (!next) setQ('');
       }}
       trigger={
-        <Button size="sm" disabled={disabled}>
+        <Button size="sm" busy={disabled}>
           Change author…
         </Button>
       }
@@ -818,15 +832,15 @@ function NewEntryAction({ type, lang, editing }: { type: Entry['type'] | undefin
     if (asksFirst) void navigate({ to: '/entries/new', search: { type: declared.key } });
     else create.mutate({ key: declared.key, language: lang });
   };
-  const disabled = !declared || !lang || create.isPending;
+  const disabled = !declared || !lang;
   if (!can(session, 'entries:create')) return null;
   return (
     <PageAction>
-      <Button variant="primary" className="el-new-full" disabled={disabled} onClick={start}>
+      <Button variant="primary" className="el-new-full" busy={create.isPending} disabled={disabled} onClick={start}>
         <Plus size={16} className="ui-icon" aria-hidden />
         {label}
       </Button>
-      <IconButton label={label} bordered className="el-new-icon" disabled={disabled} onClick={start}>
+      <IconButton label={label} bordered className="el-new-icon" busy={create.isPending} disabled={disabled} onClick={start}>
         <Plus size={16} className="ui-icon" aria-hidden />
       </IconButton>
     </PageAction>
@@ -1236,6 +1250,7 @@ function RowMenu({
   entry,
   canQuickEdit,
   canSetStatus,
+  canDuplicate,
   busy,
   onQuickEdit,
   onStatus,
@@ -1246,6 +1261,7 @@ function RowMenu({
   canQuickEdit: boolean;
   // Trashing and restoring are status changes, which need the publish right.
   canSetStatus: boolean;
+  canDuplicate: boolean;
   busy: boolean;
   onQuickEdit: () => void;
   onStatus: (status: Exclude<EntryStatus, 'scheduled'>) => void;
@@ -1264,9 +1280,11 @@ function RowMenu({
     >
       {canQuickEdit && <MenuItem onClick={onQuickEdit}>Quick edit</MenuItem>}
       <MenuItem onClick={() => void navigate({ to: '/entries/$id', params: { id: entry.id } })}>Edit</MenuItem>
-      <MenuItem disabled={busy} onClick={onDuplicate}>
-        Duplicate
-      </MenuItem>
+      {canDuplicate && (
+        <MenuItem disabled={busy} onClick={onDuplicate}>
+          Duplicate
+        </MenuItem>
+      )}
       <MenuItem onClick={onDownload}>Download as Markdown</MenuItem>
       {canSetStatus && (
         <>
@@ -1353,6 +1371,7 @@ function EntryCards({
               entry={entry}
               canQuickEdit={canQuickEdit(entry, profile)}
               canSetStatus={profile !== undefined && canPublish(entry, profile)}
+              canDuplicate={can(profile, 'entries:create')}
               busy={busy}
               onQuickEdit={() => onQuickEdit(entry)}
               onStatus={(status) => onStatus(entry, status)}

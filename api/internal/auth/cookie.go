@@ -12,6 +12,27 @@ const SessionCookiePath = "/"
 
 const legacySessionCookiePath = "/api/v1/admin"
 
+// TrustedBrowserCookieName holds the token of a TrustedBrowser. It opens nothing
+// without the password.
+const TrustedBrowserCookieName = "cms_trusted_browser"
+
+// SetTrustedBrowserCookie sends the token of a browser that res made a trusted
+// one, for the admin API alone. It does nothing when res has none.
+func SetTrustedBrowserCookie(c fiber.Ctx, res LoginResult, secure bool) {
+	if res.TrustedBrowserToken == "" {
+		return
+	}
+	c.Cookie(&fiber.Cookie{
+		Name:     TrustedBrowserCookieName,
+		Value:    res.TrustedBrowserToken,
+		Path:     "/api/v1/admin",
+		Expires:  res.TrustedBrowserExpires,
+		HTTPOnly: true,
+		Secure:   secure,
+		SameSite: fiber.CookieSameSiteStrictMode,
+	})
+}
+
 // SetSessionCookie sends the session cookie with the CMS's standard attributes.
 func SetSessionCookie(c fiber.Ctx, value string, expires time.Time, secure bool) {
 	c.Cookie(&fiber.Cookie{

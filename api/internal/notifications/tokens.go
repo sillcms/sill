@@ -11,6 +11,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/mailtexts"
 )
 
 // TokenExpiryArgs runs the daily sweep for API tokens entering their
@@ -61,22 +62,24 @@ func (w *TokenExpiryWorker) Work(ctx context.Context, _ *river.Job[TokenExpiryAr
 			return fmt.Errorf("find expiring tokens: %w", err)
 		}
 		for _, t := range tokens {
-			name := t.Name
-			if name == "" {
-				name = "unnamed"
-			}
-			if _, err := w.store.Notify(ctx, tx, t.UserID, New{
-				Event:     EventTokenExpiring,
-				Title:     fmt.Sprintf("Your API token %q expires soon", name),
-				Body:      fmt.Sprintf("Your API token %q expires on %s UTC. Create a new token before then if you still need one.", name, t.ExpiresAt.UTC().Format("2 January 2006 15:04")),
-				Link:      "/tokens",
-				DedupeKey: "token-expiry:" + t.ID.String(),
-			}); err != nil {
+			if _, err := w.store.Notify(ctx, tx, t.UserID, tokenExpiring(t.ID, t.Name, t.ExpiresAt)); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func tokenExpiring(id uuid.UUID, name string, expiresAt time.Time) New {
+	if name == "" {
+		name = "unnamed"
+	}
+	n := fromMail(mailtexts.TokenExpiring, EventTokenExpiring, "/tokens", mailtexts.Values{
+		"token":   name,
+		"expires": expiresAt.UTC().Format("2 January 2006 15:04 UTC"),
+	})
+	n.DedupeKey = "token-expiry:" + id.String()
+	return n
 }
 
 func TokenExpiryPeriodicJob() *river.PeriodicJob {

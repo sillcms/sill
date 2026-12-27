@@ -76,6 +76,7 @@ func registerBackupRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: b.ID.String()})
 		return sendData(c, fiber.StatusAccepted, b)
 	})
 	adm.Get("/backups/status", guard, func(c fiber.Ctx) error {
@@ -149,7 +150,8 @@ func registerBackupRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
-	adm.Get("/backups/:id/download", guard, func(c fiber.Ctx) error {
+	// The file holds everyone's password hashes.
+	adm.Get("/backups/:id/download", guard, requireSecondStep(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err

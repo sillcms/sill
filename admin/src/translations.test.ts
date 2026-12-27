@@ -56,6 +56,7 @@ const source: Entry = {
   version: 3,
   translation_status: 'done',
   source_changed: false,
+  comments_closed: false,
   excerpt: 'Who we are',
   cover_media_id: 'm1',
 };

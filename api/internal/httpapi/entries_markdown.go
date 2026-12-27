@@ -91,6 +91,7 @@ func registerEntryMarkdownRoutes(adm fiber.Router, d Deps, saveLimit fiber.Handl
 		if notes == nil {
 			notes = []string{}
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Title})
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": e.ForReader(u), "notes": notes})
 	})
 }

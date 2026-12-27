@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
 )
@@ -117,8 +118,11 @@ func bulkError(ctx context.Context, id uuid.UUID, err error) string {
 		return ErrApprovalRequired.Error()
 	case errors.Is(err, ErrConflict):
 		return ErrConflict.Error()
+	// Its own text names the other entry.
 	case errors.Is(err, ErrAddressReserved):
 		return ErrAddressReserved.Error()
+	case errors.Is(err, db.ErrConflict):
+		return err.Error()
 	}
 	slog.ErrorContext(ctx, "bulk entry action failed", "event", "entries.bulk_failed", "entry_id", id, "err", err)
 	return "internal error"
@@ -133,23 +137,25 @@ func checkAuthor(ctx context.Context, q interface {
 	if id == nil {
 		return ValidationError{Msg: "author_id is required", Field: "author_id"}
 	}
-	var role string
+	var author auth.User
 	var active bool
-	err := q.QueryRow(ctx, `SELECT role, deactivated_at IS NULL FROM users WHERE id = $1 `+lock, *id).Scan(&role, &active)
+	err := q.QueryRow(ctx, `SELECT `+auth.RoleColumn("users.role")+`, deactivated_at IS NULL FROM users WHERE id = $1 `+lock, *id).
+		Scan(author.ScanRole(), &active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errUnknownAuthor
 	}
 	if err != nil {
 		return err
 	}
-	if !active || !(&auth.User{Role: auth.Role(role)}).Has(auth.CapEntriesEditOwn) {
+	if !active || !author.Has(auth.CapEntriesEditOwn) {
 		return ValidationError{Msg: "author_id must name an active user who may edit entries", Field: "author_id"}
 	}
 	return nil
 }
 
 func (s *Store) setAuthor(ctx context.Context, id, authorID uuid.UUID, u *auth.User) error {
-	_, err := s.write(ctx, id, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
+	allowed := func(before Entry) bool { return auth.CanSetAuthor(u, before.AuthorID, &authorID) }
+	_, err := s.write(ctx, id, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
 		if err := CheckSaveTx(ctx, tx, id, u); err != nil {
 			return Entry{}, err
 		}
@@ -269,8 +275,9 @@ func (s *Store) Duplicate(ctx context.Context, id uuid.UUID, u *auth.User) (Entr
 	if err != nil {
 		return Entry{}, err
 	}
+	commentsClosed := src.CommentsClosed
 	in := Input{Type: src.Type, Fields: fields, Lang: src.Lang, Title: copyTitle(src.Title), Body: src.Body, SEO: src.SEO,
-		CoverMediaID: OptionalID{Set: true, ID: src.CoverMediaID}, Excerpt: &excerpt, FocusKeyword: &src.FocusKeyword}
+		CoverMediaID: OptionalID{Set: true, ID: src.CoverMediaID}, Excerpt: &excerpt, CommentsClosed: &commentsClosed, FocusKeyword: &src.FocusKeyword}
 	// A concurrent create can take the chosen slug before the insert; pick
 	// again a few times before passing the conflict on.
 	for attempt := 1; ; attempt++ {

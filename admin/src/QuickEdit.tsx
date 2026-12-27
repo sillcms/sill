@@ -7,7 +7,7 @@ import { useForm } from 'react-hook-form';
 import { ApiError, errorText, type Profile } from './api';
 import { can } from './capabilities';
 import { contentModelQuery, contentType } from './content-model';
-import { canPickTags, entryStage } from './editor/view';
+import { canPickTags, canSetAuthor, entryStage } from './editor/view';
 import { type Entry, entryKeys, entryQuery } from './entries';
 import { saveEntry, StaleVersionError, typistOf } from './entry-save';
 import { applyServerErrors } from './form-errors';
@@ -16,9 +16,9 @@ import { byteLength, canQuickEdit, quickEditInput, QuickEditSchema, type QuickEd
 import { showToast } from './toast';
 import { changeEntryTerms, createTerm, entryTermsKey, entryTermsQuery, everyTermQuery, newTermInput, type Term, termKeys, withChanges } from './terms';
 import { translationKeys } from './translations';
-import { peopleQuery, type Person } from './users';
+import { authorPeopleQuery, type Person } from './users';
 import { Avatar } from './ui/Avatar';
-import { Button, IconButton } from './ui/Button';
+import { Button, IconButton, Pressable } from './ui/Button';
 import { Combobox } from './ui/Combobox';
 import { Field, FormAlert, Input, Textarea } from './ui/Field';
 import { Dialog, DialogClose, Popover } from './ui/Overlay';
@@ -80,12 +80,12 @@ export function QuickEditDrawer({
         description={<bdi>{entry.title || 'Untitled'}</bdi>}
         actions={
           <>
-            <Button size="sm" type="button" onClick={requestEditor} disabled={detail.isPending || saving}>
+            <Button size="sm" type="button" onClick={requestEditor} busy={saving} disabled={detail.isPending}>
               <ExternalLink size={14} aria-hidden />
               Open editor
             </Button>
             <DialogClose>
-              <IconButton label="Close quick edit" disabled={saving}>
+              <IconButton label="Close quick edit" busy={saving}>
                 <X size={16} aria-hidden />
               </IconButton>
             </DialogClose>
@@ -94,10 +94,10 @@ export function QuickEditDrawer({
         footer={
           <>
             <span className="qe-note">Nothing goes live from here.</span>
-            <Button type="button" onClick={requestClose} disabled={detail.isPending || saving}>
+            <Button type="button" onClick={requestClose} busy={saving} disabled={detail.isPending}>
               Cancel
             </Button>
-            <Button variant="primary" type="submit" form="quick-edit" disabled={!detail.data || !canQuickEdit(entry, profile) || saving}>
+            <Button variant="primary" type="submit" form="quick-edit" busy={saving} disabled={!detail.data || !canQuickEdit(entry, profile)}>
               {saving ? 'Saving…' : 'Save to draft'}
             </Button>
           </>
@@ -330,6 +330,7 @@ function QuickEditForm({
       <AuthorField
         entry={entry}
         editable={canReassign}
+        mayPick={(person) => profile !== undefined && canSetAuthor(entry, person, profile)}
         value={watch('author_id')}
         disabled={save.isPending}
         error={errors.author_id?.message}
@@ -342,6 +343,7 @@ function QuickEditForm({
 function AuthorField({
   entry,
   editable,
+  mayPick,
   value,
   disabled,
   error,
@@ -349,6 +351,7 @@ function AuthorField({
 }: {
   entry: Entry;
   editable: boolean;
+  mayPick: (person: Person) => boolean;
   value: string | undefined;
   disabled: boolean;
   error: string | undefined;
@@ -359,7 +362,7 @@ function AuthorField({
   // Kept because closing the picker clears the search, and the unfiltered
   // list may not include the person found by it.
   const [picked, setPicked] = useState<Person>();
-  const people = useQuery({ ...peopleQuery(q.trim()), enabled: editable && open, placeholderData: keepPreviousData });
+  const people = useQuery({ ...authorPeopleQuery(q.trim()), enabled: editable && open, placeholderData: keepPreviousData });
   const current = entry.author;
   const selected =
     value === current?.id || !value ? current : picked?.id === value ? picked : people.data?.find((p) => p.id === value);
@@ -373,7 +376,7 @@ function AuthorField({
     );
   }
 
-  const options = people.data ?? [];
+  const options = (people.data ?? []).filter(mayPick);
   const rows = chosen && !options.some((p) => p.id === chosen.id) ? [{ id: chosen.id, name: chosen.name }, ...options] : options;
   return (
     <Field label="Author" description="A different author takes effect immediately." error={error}>
@@ -381,17 +384,18 @@ function AuthorField({
         label="Choose an author"
         open={open}
         onOpenChange={(next) => {
+          if (next && disabled) return;
           setOpen(next);
           if (!next) setQ('');
         }}
         trigger={
-          <button type="button" className="ui-inp ui-selb qe-author" disabled={disabled}>
+          <Pressable type="button" className="ui-inp ui-selb qe-author" busy={disabled} data-disabled={disabled || undefined}>
             <span className="el-person">
               {chosen && <Avatar name={chosen.name} {...(chosen.avatar_url && { src: chosen.avatar_url })} />}
               {chosen?.name ?? 'No author'}
             </span>
             <ChevronDown size={14} className="ui-icon" aria-hidden />
-          </button>
+          </Pressable>
         }
       >
         <div className="el-tag-pop">

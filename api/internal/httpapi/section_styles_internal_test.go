@@ -33,7 +33,7 @@ func waitForSectionStyles(t *testing.T, ch <-chan struct{}, what string) {
 	}
 }
 
-func readSectionStylesErr(cache *sectionStylesCache, ctx context.Context, client *http.Client, origin string) <-chan error {
+func readSectionStylesErr(cache *SectionStylesCache, ctx context.Context, client *http.Client, origin string) <-chan error {
 	out := make(chan error, 1)
 	go func() {
 		_, err := cache.read(ctx, client, origin)
@@ -60,7 +60,7 @@ func TestSectionStylesConcurrentFailureIsShared(t *testing.T) {
 	defer renderer.Close()
 	defer releaseRenderer()
 
-	cache := &sectionStylesCache{}
+	cache := &SectionStylesCache{}
 	ownerCtx, cancelOwner := context.WithCancel(context.Background())
 	ownerErr := readSectionStylesErr(cache, ownerCtx, renderer.Client(), renderer.URL)
 	waitForSectionStyles(t, entered, "the renderer request")
@@ -124,7 +124,7 @@ func TestSectionStylesConcurrentFailureIsShared(t *testing.T) {
 // The overlap is a few instructions wide, so the race detector needs many tries.
 func TestSectionStylesHitMayOverlapARefresh(t *testing.T) {
 	const tries = 20000
-	cache := &sectionStylesCache{until: time.Now().Add(time.Hour)}
+	cache := &SectionStylesCache{until: time.Now().Add(time.Hour)}
 	var group sync.WaitGroup
 	group.Go(func() {
 		for range tries {
@@ -144,4 +144,78 @@ func TestSectionStylesHitMayOverlapARefresh(t *testing.T) {
 		})
 	}
 	group.Wait()
+}
+
+func TestSectionStylesCacheCanBeForgotten(t *testing.T) {
+	var hits atomic.Int32
+	renderer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		theme := "before"
+		if hits.Add(1) > 1 {
+			theme = "after"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"theme":"` + theme + `","styles":{}}`))
+	}))
+	defer renderer.Close()
+
+	cache := &SectionStylesCache{}
+	first, err := cache.read(context.Background(), renderer.Client(), renderer.URL)
+	if err != nil || first.Theme != "before" {
+		t.Fatalf("first read = %+v, %v, want the before theme", first, err)
+	}
+	forget, ok := any(cache).(interface{ Forget() })
+	if !ok {
+		t.Fatal("the section styles cache cannot be forgotten")
+	}
+	forget.Forget()
+	second, err := cache.read(context.Background(), renderer.Client(), renderer.URL)
+	if err != nil || second.Theme != "after" {
+		t.Fatalf("read after Forget = %+v, %v, want the after theme", second, err)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("renderer reads = %d, want 2", got)
+	}
+}
+
+func TestSectionStylesForgetDiscardsAReadInFlight(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var hits atomic.Int32
+	renderer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		first := hits.Add(1) == 1
+		if first {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+		theme := "after"
+		if first {
+			theme = "before"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"theme":"` + theme + `","styles":{}}`))
+	}))
+	var releaseOnce sync.Once
+	releaseRenderer := func() { releaseOnce.Do(func() { close(release) }) }
+	defer renderer.Close()
+	defer releaseRenderer()
+
+	cache := &SectionStylesCache{}
+	firstErr := readSectionStylesErr(cache, context.Background(), renderer.Client(), renderer.URL)
+	waitForSectionStyles(t, entered, "the renderer request")
+	cache.Forget()
+	releaseRenderer()
+	if err := <-firstErr; err != nil {
+		t.Fatalf("first read: %v", err)
+	}
+
+	second, err := cache.read(context.Background(), renderer.Client(), renderer.URL)
+	if err != nil || second.Theme != "after" {
+		t.Fatalf("read after Forget = %+v, %v, want a fresh read of the after theme", second, err)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("renderer reads = %d, want the discarded read and one fresh read", got)
+	}
 }

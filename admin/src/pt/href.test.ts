@@ -3,7 +3,7 @@ import { getSchema } from '@tiptap/core';
 import { describe, expect, test } from 'bun:test';
 import { fromEditor, MARK, type PMNode, setKeySource, toEditor } from './convert';
 import { ptExtensions } from './extensions';
-import { countUnsafeLinks, safeHref } from './href';
+import { linkHref, safeHref } from './href';
 import { must, mustAt } from '../test-utils';
 
 describe('safeHref', () => {
@@ -17,6 +17,7 @@ describe('safeHref', () => {
   ])
     test(`keeps ${ok}`, () => expect(safeHref(ok)).toBe(ok));
 
+  test('takes the spaces out of a phone number, which the site refuses', () => expect(safeHref('tel:+1 555 0100')).toBe('tel:+15550100'));
   test('trims surrounding spaces', () => expect(safeHref('  /about/ ')).toBe('/about/'));
 
   for (const bad of [
@@ -44,6 +45,20 @@ describe('safeHref', () => {
     test(`refuses ${JSON.stringify(bad)}`, () => expect(safeHref(bad)).toBeNull());
 });
 
+// The tests of the API and the site read the same file.
+describe('addresses the site links to', async () => {
+  const hrefs: { accepted: string[]; refused: string[] } = await Bun.file(
+    new URL('../../../api/internal/content/testdata/link-hrefs.json', import.meta.url),
+  ).json();
+
+  test('the editor keeps what the API accepts, and nothing else', () => {
+    expect(hrefs.accepted.filter((href) => linkHref(href) !== href)).toEqual([]);
+    expect(hrefs.refused.filter((href) => linkHref(href) !== null)).toEqual([]);
+  });
+
+  test('a phone number loses its spaces', () => expect(linkHref(' tel:+1 555 0100 ')).toBe('tel:+15550100'));
+});
+
 const schema = getSchema(ptExtensions());
 
 function block(href: string) {
@@ -62,7 +77,7 @@ describe('stored links', () => {
   test('an unsafe stored href is dropped and its text kept', () => {
     const doc = schema.nodeFromJSON(toEditor([block('javascript:alert(1)')]));
     expect(doc.textContent).toBe('click me');
-    expect(doc.firstChild!.firstChild!.marks.map((m) => m.type.name)).toEqual([MARK.span]);
+    expect(doc.firstChild!.firstChild!.marks.map((m) => m.type.name)).toEqual([MARK.span, MARK.removedLink]);
     const out = fromEditor(doc.toJSON() as PMNode);
     expect(mustAt(out, 0).markDefs).toEqual([]);
     expect(mustAt(out, 0).children).toEqual([{ _type: 'span', _key: 's1', text: 'click me', marks: [] }]);
@@ -71,11 +86,6 @@ describe('stored links', () => {
   test('a safe stored href comes back unchanged', () => {
     const body = [block('/about/')];
     expect(fromEditor(schema.nodeFromJSON(toEditor(body)).toJSON() as PMNode)).toEqual(body);
-  });
-
-  test('countUnsafeLinks counts unsafe links some text uses', () => {
-    const unused = { ...block('javascript:x'), children: [{ _type: 'span', _key: 's1', text: 'a', marks: [] }] };
-    expect(countUnsafeLinks([block('javascript:x'), block(' vbscript:x'), block('/ok/'), unused, { _type: 'image' }])).toBe(2);
   });
 });
 

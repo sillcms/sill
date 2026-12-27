@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
-import { createFileRoute, useBlocker } from '@tanstack/react-router';
+import { createFileRoute, Link, useBlocker } from '@tanstack/react-router';
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -14,24 +14,25 @@ import {
   type PasswordPolicy,
   passwordPolicyQuery,
   savePasswordPolicy,
-  saveTwoFactorPolicy,
   sessionPolicyQuery,
   twoFactorPolicyQuery,
 } from '../../security-policies';
+import { roleOptions, type RoleDetails, rolesQuery } from '../../roles';
 import { type OIDCSettings, parseDomains, saveSSOPolicy, ssoKeys, ssoPolicyQuery } from '../../sso';
 import { showToast } from '../../toast';
+import { TwoFactorPolicyCard } from '../../two-factor-policy-card';
 import { Button } from '../../ui/Button';
 import { Switch } from '../../ui/Choice';
 import { Field, FormAlert, Input, Textarea } from '../../ui/Field';
 import { Dialog } from '../../ui/Overlay';
 import { Card, LoadError, Page, PageHeader } from '../../ui/Page';
 import { Select } from '../../ui/Select';
-import { ROLE_NAMES, ROLES, type Role } from '../../users';
 
 export const Route = createFileRoute('/_app/security')({
   loader: ({ context }) => {
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
     if (!me || !can(me, 'settings:manage')) return;
+    void context.queryClient.query(rolesQuery).catch(noop);
     void context.queryClient.query(ssoPolicyQuery).catch(noop);
     void context.queryClient.query(passwordPolicyQuery).catch(noop);
     void context.queryClient.query(sessionPolicyQuery).catch(noop);
@@ -40,13 +41,9 @@ export const Route = createFileRoute('/_app/security')({
   component: SecurityPage,
 });
 
-// Administrator is not offered: a domain rule must never hand out full control.
-const DEFAULT_ROLES = ['editor', 'author', 'contributor'] as const;
-const ROLE_OPTIONS = DEFAULT_ROLES.map((role) => ({ value: role, label: ROLES[role].label }));
-
 const PolicySchema = z.object({
   allowed_domains: z.string().refine((s) => parseDomains(s).length <= 100, 'List at most 100 domains.'),
-  default_role: z.enum(DEFAULT_ROLES),
+  default_role: z.string().min(1),
   invite_only: z.boolean(),
   link_verified_email: z.boolean(),
 });
@@ -65,6 +62,7 @@ function SecurityPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
   const allowed = can(me, 'settings:manage');
   const { data, isPending, isError, refetch } = useQuery({ ...ssoPolicyQuery, enabled: allowed });
+  const roles = useQuery({ ...rolesQuery, enabled: allowed });
   const passwordPolicy = useQuery({ ...passwordPolicyQuery, enabled: allowed });
   const sessionPolicy = useQuery({ ...sessionPolicyQuery, enabled: allowed });
   const twoFactorPolicy = useQuery({ ...twoFactorPolicyQuery, enabled: allowed });
@@ -91,15 +89,23 @@ function SecurityPage() {
           ))}
         </Card>
       ) : (
-        <SSOCard settings={data} />
+        <SSOCard settings={data} roles={roles.data?.data} />
       )}
-      {twoFactorPolicy.isPending ? (
+      {twoFactorPolicy.isPending || roles.isPending ? (
         <Card title="Two-step verification"><span className="pg-skel" aria-hidden /></Card>
-      ) : twoFactorPolicy.isError && !twoFactorPolicy.data ? (
-        <Card title="Two-step verification"><LoadError what="the two-step rules" onRetry={() => void twoFactorPolicy.refetch()} /></Card>
-      ) : twoFactorPolicy.data ? (
-        <TwoFactorPolicyCard required={twoFactorPolicy.data.required_roles} unavailable={twoFactorOff} />
-      ) : null}
+      ) : twoFactorPolicy.data && roles.data ? (
+        <TwoFactorPolicyCard policy={twoFactorPolicy.data} roles={roles.data.data} unavailable={twoFactorOff} />
+      ) : (
+        <Card title="Two-step verification">
+          <LoadError
+            what="the two-step rules"
+            onRetry={() => {
+              void twoFactorPolicy.refetch();
+              void roles.refetch();
+            }}
+          />
+        </Card>
+      )}
       {passwordPolicy.isPending ? (
         <Card title="Password policy"><span className="pg-skel" aria-hidden /></Card>
       ) : passwordPolicy.isError && !passwordPolicy.data ? (
@@ -114,11 +120,16 @@ function SecurityPage() {
       ) : sessionPolicy.data ? (
         <SessionPolicyCard policy={sessionPolicy.data} />
       ) : null}
+      {can(me, 'audit:read') && (
+        <Card title="Audit log" description="Who changed what, when and how: in the admin, by API tokens, connected apps and MCP.">
+          <Link to="/settings/audit-log" className="ui-btn ui-btn-sm">Open audit log</Link>
+        </Card>
+      )}
     </AccountSecurityPage>
   );
 }
 
-function SSOCard({ settings }: { settings: OIDCSettings }) {
+function SSOCard({ settings, roles }: { settings: OIDCSettings; roles: readonly RoleDetails[] | undefined }) {
   const queryClient = useQueryClient();
   const {
     register,
@@ -162,74 +173,99 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
   });
 
   const provider = settings.provider;
+  const showPolicyRules = provider !== '' || settings.providers.length === 0;
   return (
     <form aria-label="Single sign-on" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
       <Card
         title="Single sign-on"
         description={
           provider
-            ? `People can sign in with ${provider}. The provider is set in the server configuration.`
-            : 'No provider is configured. Set OIDC_ISSUER_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET on the server to turn it on; these rules apply once it is.'
+            ? 'The providers are set in the server configuration. GitHub and further OpenID Connect providers sign in only an account connected on Account security.'
+            : settings.providers.length > 0
+              ? 'The providers are set in the server configuration. GitHub signs in only an account connected on Account security.'
+              : 'No provider is configured. Set OIDC_ISSUER_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET, or GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, on the server to turn it on; these rules apply to an OpenID Connect provider once it is.'
         }
         footer={
-          <Button type="submit" variant="primary" disabled={save.isPending || !isDirty}>
-            {save.isPending ? 'Saving…' : 'Save'}
-          </Button>
+          showPolicyRules ? (
+            <Button type="submit" variant="primary" busy={save.isPending} disabled={!isDirty}>
+              {save.isPending ? 'Saving…' : 'Save'}
+            </Button>
+          ) : undefined
         }
       >
-        <Field
-          label="Allowed email domains"
-          description="One per line, such as example.com. Leave empty to allow any domain. For Google Workspace, enter every domain your people's email addresses use."
-          error={errors.allowed_domains?.message}
-        >
-          <Textarea rows={3} spellCheck={false} autoComplete="off" {...register('allowed_domains')} />
-        </Field>
-        <Controller
-          control={control}
-          name="invite_only"
-          render={({ field }) => (
-            <Switch checked={field.value} onCheckedChange={field.onChange}>
-              Invite only: only people who already have an account can sign in
-            </Switch>
-          )}
-        />
-        <Controller
-          control={control}
-          name="default_role"
-          render={({ field }) => (
-            <Select
-              label="Role for new accounts"
-              options={ROLE_OPTIONS}
-              value={field.value}
-              onValueChange={field.onChange}
-              disabled={inviteOnly}
-              description={
-                inviteOnly
-                  ? 'Not used while sign-in is invite only.'
-                  : 'Given to someone the first time they sign in with the provider.'
-              }
-            />
-          )}
-        />
-        <Controller
-          control={control}
-          name="link_verified_email"
-          render={({ field }) => (
-            <Switch checked={field.value} onCheckedChange={field.onChange}>
-              Connect existing accounts by verified email. Turn on only when the provider owns your domain's
-              mailboxes, as Google does for a Google Workspace domain. With Google, only Workspace accounts and Gmail
-              addresses are connected. Administrators are never connected this way.
-            </Switch>
-          )}
-        />
-        {provider && inviteOnly && !linkVerified && (
-          <p className="pg-note">
-            These rules let nobody start signing in with {provider} on their own. It works only for accounts already
-            connected to it and for people who accept an invite with it. To let in people who already have an account,
-            turn on connecting by verified email. To let in new people, turn off invite only.
-          </p>
+        {settings.providers.length > 0 && (
+          <dl className="pg-dl">
+            {settings.providers.map((ssoProvider) => (
+              <div className="pg-dl-row" key={ssoProvider.key}>
+                <dt>
+                  {ssoProvider.name}
+                  {ssoProvider.key === 'main' ? ' (main)' : ''}
+                </dt>
+                <dd>
+                  {ssoProvider.users} connected {ssoProvider.users === 1 ? 'user' : 'users'}
+                </dd>
+              </div>
+            ))}
+          </dl>
         )}
-        <FormAlert errors={errors} />
+        {showPolicyRules && (
+          <>
+            <Field
+              label="Allowed email domains"
+              description="One per line, such as example.com. Leave empty to allow any domain. For Google Workspace, enter every domain your people's email addresses use."
+              error={errors.allowed_domains?.message}
+            >
+              <Textarea rows={3} spellCheck={false} autoComplete="off" {...register('allowed_domains')} />
+            </Field>
+            <Controller
+              control={control}
+              name="invite_only"
+              render={({ field }) => (
+                <Switch checked={field.value} onCheckedChange={field.onChange}>
+                  Invite only: only people who already have an account can sign in
+                </Switch>
+              )}
+            />
+            <Controller
+              control={control}
+              name="default_role"
+              render={({ field }) => (
+                <Select
+                  label="Role for new accounts"
+                  // Administrator is not offered: a domain rule must never hand out full control.
+                  options={roleOptions(roles, field.value).filter((r) => r.value !== 'administrator')}
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  disabled={inviteOnly}
+                  description={
+                    inviteOnly
+                      ? 'Not used while sign-in is invite only.'
+                      : 'Given to someone the first time they sign in with the provider.'
+                  }
+                />
+              )}
+            />
+            <Controller
+              control={control}
+              name="link_verified_email"
+              render={({ field }) => (
+                <Switch checked={field.value} onCheckedChange={field.onChange}>
+                  Connect existing accounts by verified email. Turn on only when the provider owns your domain's
+                  mailboxes, as Google does for a Google Workspace domain. With Google, only Workspace accounts and Gmail
+                  addresses are connected. Administrators are never connected this way.
+                </Switch>
+              )}
+            />
+            {provider && inviteOnly && !linkVerified && (
+              <p className="pg-note">
+                These rules let nobody start signing in with {provider} on their own. It works only for accounts already
+                connected to it and for people who accept an invite with it. To let in people who already have an account,
+                turn on connecting by verified email. To let in new people, turn off invite only.
+              </p>
+            )}
+            <FormAlert errors={errors} />
+          </>
+        )}
       </Card>
       <Dialog
         open={blocker.status === 'blocked'}
@@ -247,47 +283,6 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
         }
       />
     </form>
-  );
-}
-
-function TwoFactorPolicyCard({ required, unavailable }: { required: Role[] | null; unavailable: boolean }) {
-  const queryClient = useQueryClient();
-  const initial = required ?? [];
-  const [roles, setRoles] = useState<Role[]>(initial);
-  const dirty = JSON.stringify([...roles].sort()) !== JSON.stringify([...initial].sort());
-  const save = useMutation({
-    mutationFn: () => saveTwoFactorPolicy(roles),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(twoFactorPolicyQuery.queryKey, saved);
-      setRoles(saved.required_roles ?? []);
-      showToast('Two-step verification rules saved.');
-    },
-    meta: { errorMessage: 'Could not save the two-step rules.' },
-  });
-  const toggle = (role: Role, on: boolean) => setRoles((prev) => (on ? [...prev, role] : prev.filter((r) => r !== role)));
-  return (
-    <Card
-      title="Two-step verification"
-      description={
-        unavailable
-          ? 'Two-step verification is not enabled on this server, so these rules cannot be saved.'
-          : 'Roles that must set up an authenticator app before they can use the admin.'
-      }
-      footer={
-        <>
-          <Button disabled={!dirty || save.isPending} onClick={() => setRoles(initial)}>Discard</Button>
-          <Button variant="primary" disabled={!dirty || unavailable || save.isPending} onClick={() => save.mutate()}>
-            {save.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        </>
-      }
-    >
-      {ROLE_NAMES.map((role) => (
-        <Switch key={role} checked={roles.includes(role)} disabled={unavailable} onCheckedChange={(on) => toggle(role, on)}>
-          {ROLES[role].label}
-        </Switch>
-      ))}
-    </Card>
   );
 }
 
@@ -351,8 +346,8 @@ function PasswordPolicyCard({ policy }: { policy: PasswordPolicy }) {
       description="Rules for new passwords. Applies to people who sign in with a password; single sign-on users follow the provider's rules."
       footer={
         <>
-          <Button disabled={!dirty || save.isPending} onClick={() => { setForm(initial); setFormError(''); }}>Discard</Button>
-          <Button variant="primary" disabled={!dirty || save.isPending} onClick={submit}>
+          <Button busy={save.isPending} disabled={!dirty} onClick={() => { setForm(initial); setFormError(''); }}>Discard</Button>
+          <Button variant="primary" busy={save.isPending} disabled={!dirty} onClick={submit}>
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         </>

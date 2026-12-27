@@ -1197,6 +1197,30 @@ button.ed-seo-check:focus-visible {
   line-height: 1.5;
 }
 
+/* The notice of links to correct, between the toolbar and the text. */
+.body-editor > .ed-draft-notice {
+  margin-block-end: 20px;
+}
+
+.ed-draft-notice .outline {
+  max-height: 14rem;
+  margin-block-start: 6px;
+  overflow-y: auto;
+}
+
+.ed-draft-notice .outline-button {
+  justify-content: flex-start;
+  padding-inline: 0;
+  border-inline-start: 0;
+  text-align: start;
+}
+
+.ed-draft-notice .outline-text {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .ed-draft-actions {
   display: flex;
   flex-wrap: wrap;

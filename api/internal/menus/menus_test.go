@@ -206,7 +206,7 @@ func TestPutGetReplaceAndDelete(t *testing.T) {
 		t.Fatalf("notifier calls after replace = %d, want 2", len(notify.Calls()))
 	}
 
-	if err := store.Delete(ctx, created.ID); err != nil {
+	if _, err := store.Delete(ctx, created.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if len(notify.Calls()) != 3 {

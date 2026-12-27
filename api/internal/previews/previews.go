@@ -210,13 +210,13 @@ func (s *Store) list(ctx context.Context, opens func(creator *auth.User) bool, s
 			ids = append(ids, *l.CreatedBy)
 		}
 	}
-	rows, err = s.pool.Query(ctx, `SELECT id, role, NOT can_publish FROM users WHERE id = ANY($1) AND deactivated_at IS NULL`, ids)
+	rows, err = s.pool.Query(ctx, `SELECT id, `+auth.RoleColumn("users.role")+`, NOT can_publish FROM users WHERE id = ANY($1) AND deactivated_at IS NULL`, ids)
 	if err != nil {
 		return nil, err
 	}
 	creators := map[uuid.UUID]auth.User{}
 	var u auth.User
-	if _, err := pgx.ForEachRow(rows, []any{&u.ID, &u.Role, &u.PublishingWithdrawn}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&u.ID, u.ScanRole(), &u.PublishingWithdrawn}, func() error {
 		creators[u.ID] = u
 		return nil
 	}); err != nil {
@@ -273,18 +273,18 @@ func (s *Store) Open(ctx context.Context, token string) (Target, error) {
 	hash := hashToken(token)
 	var t Target
 	var creator *uuid.UUID
-	var role string
-	var withdrawn bool
+	var user auth.User
 	var scopes []string
 	err := s.pool.QueryRow(ctx, `WITH opened AS (
 			UPDATE preview_links SET open_count = open_count + 1, last_opened_at = now()
 			WHERE token_hash = $2 AND revoked_at IS NULL AND expires_at > now() AND (`+credentialWorks+`)
 			RETURNING entry_id, release_id, created_by, creator_scopes)
-		SELECT o.entry_id, o.release_id, u.id, COALESCE(u.role, ''), COALESCE(NOT u.can_publish, false), o.creator_scopes
+		SELECT o.entry_id, o.release_id, u.id, `+auth.RoleColumn("u.role")+`, COALESCE(NOT u.can_publish, false), o.creator_scopes
 		FROM opened o LEFT JOIN users u ON u.id = o.created_by AND u.deactivated_at IS NULL`, s.MaxTokenLifetime.Microseconds(), hash).
-		Scan(&t.EntryID, &t.ReleaseID, &creator, &role, &withdrawn, &scopes)
+		Scan(&t.EntryID, &t.ReleaseID, &creator, user.ScanRole(), &user.PublishingWithdrawn, &scopes)
 	if err == nil && creator != nil {
-		t.Creator = &auth.User{ID: *creator, Role: auth.Role(role), PublishingWithdrawn: withdrawn, Scopes: auth.StoredScopes(scopes)}
+		user.ID, user.Scopes = *creator, auth.StoredScopes(scopes)
+		t.Creator = &user
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return t, err

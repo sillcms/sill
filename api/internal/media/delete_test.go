@@ -71,7 +71,10 @@ func TestDeleteRemovesTheKeyTheRowHasWhenDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}) }()
+	go func() {
+		_, err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor})
+		done <- err
+	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var waiting int
@@ -124,7 +127,7 @@ func TestDeletePurgesAfterTheObjectIsGone(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','0123abcdx',$2,'live')`, id, userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+	if _, err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
 		t.Fatal(err)
 	}
 	if err := workPurgeJobs(t, pool, NewPurgeWorker(pool, driver, notify)); err != nil {
@@ -182,7 +185,7 @@ func TestDeleteRepurgesWithoutASecondRunWhenTheWorkerRunsDuringTheObjectDelete(t
 	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','0123abcdx',$2,'live')`, id, userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+	if _, err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
 		t.Fatal(err)
 	}
 	if err := workPurgeJobs(t, pool, NewPurgeWorker(pool, driver, notify)); err != nil {
@@ -239,7 +242,7 @@ func TestDeleteRetriesTheCleanupWhenTheObjectDeleteFails(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','0123abcdx',$2,'live')`, id, userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+	if _, err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
 		t.Fatal(err)
 	}
 	var rows int
@@ -294,7 +297,7 @@ func TestDeleteCleanupKeepsTheObjectOfARowRecreatedMidJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateWithID: %v", err)
 	}
-	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+	if _, err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -352,7 +355,7 @@ func TestDeleteQueuesNoCleanupWhenItRollsBack(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','0123abcdx',$2,'live')`, id, ownerID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete(t.Context(), id, &auth.User{ID: otherID, Role: auth.RoleAuthor}); !errors.Is(err, ErrForbidden) {
+	if _, err := store.Delete(t.Context(), id, &auth.User{ID: otherID, Role: auth.RoleAuthor}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("Delete error = %v, want %v", err, ErrForbidden)
 	}
 	var jobs, rows int
@@ -392,7 +395,10 @@ func TestDeleteLocksTheEntriesItCoversFirst(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			testdb.LocksInOrder(t, pool, func() error { return store.Delete(t.Context(), id, owner) },
+			testdb.LocksInOrder(t, pool, func() error {
+				_, err := store.Delete(t.Context(), id, owner)
+				return err
+			},
 				`SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, entry, `SELECT 1 FROM media WHERE id = $1 FOR KEY SHARE`, id)
 		})
 	}
@@ -400,10 +406,16 @@ func TestDeleteLocksTheEntriesItCoversFirst(t *testing.T) {
 
 func TestDeleteLocksACoverChosenWhileItWaits(t *testing.T) {
 	t.Run("starts again", func(t *testing.T) {
-		deleteDuringNewCover(t, (*Store).Delete, nil, 0)
+		deleteDuringNewCover(t, func(s *Store, ctx context.Context, id uuid.UUID, u *auth.User) error {
+			_, err := s.Delete(ctx, id, u)
+			return err
+		}, nil, 0)
 	})
 	t.Run("one try gives up and changes nothing", func(t *testing.T) {
-		deleteDuringNewCover(t, (*Store).delete, db.ErrConflict, 2)
+		deleteDuringNewCover(t, func(s *Store, ctx context.Context, id uuid.UUID, u *auth.User) error {
+			_, err := s.delete(ctx, id, u)
+			return err
+		}, db.ErrConflict, 2)
 	})
 }
 

@@ -465,3 +465,22 @@ func TestFollowIncludesTrailingSlashRedirect(t *testing.T) {
 		t.Fatalf("checkLoop(/old/ -> /new) = %v, want no loop", err)
 	}
 }
+
+func TestHitCounterKeepsOldDaysForTheArchive(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	id := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status) VALUES ($1, $2, '/', 301)`, id, "/archive-hits-"+token()+"/"); err != nil {
+		t.Fatalf("insert redirect: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO redirect_hit_days (redirect_id, day, hits) VALUES ($1, current_date - 30, 100)`, id); err != nil {
+		t.Fatalf("seed old hits: %v", err)
+	}
+	if err := NewHitCounter(pool).KeepDaysForArchive().Flush(ctx); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	var days int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM redirect_hit_days WHERE redirect_id = $1`, id).Scan(&days); err != nil || days != 1 {
+		t.Fatalf("hit day rows = %d, %v; want the old row kept for archiving", days, err)
+	}
+}

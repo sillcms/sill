@@ -37,7 +37,10 @@ var (
 	ErrPasskeyDuplicate    = errors.New("passkey already registered")
 	ErrPasskeyNotFound     = db.NotFound("passkey not found")
 	ErrPasskeyCloned       = errors.New("passkey refused: possible cloned authenticator")
-	ErrPasskeyLoginLimited = errors.New("too many passkey attempts")
+	// ErrPasskeyNeedsPassword refuses a passkey on its own that a password change
+	// or reset kept (see revokeSignIns).
+	ErrPasskeyNeedsPassword = errors.New("passkey needs the new password first")
+	ErrPasskeyLoginLimited  = errors.New("too many passkey attempts")
 )
 
 type passkeyCeremonies struct {
@@ -226,10 +229,16 @@ const (
 	passkeyCeremonyLogin    = "login"
 )
 
-// BeginPasskeyRegistration starts a passkey registration bound to the user and browser session.
+// BeginPasskeyRegistration starts a passkey registration bound to the user and
+// browser session. For the session of a sign-in that has to set up a second step
+// it returns ErrInvalidToken or ErrSecondStepNotCounted as
+// FinishPasskeyRegistration does.
 func (s *Store) BeginPasskeyRegistration(ctx context.Context, userID, sessionID uuid.UUID) (*protocol.CredentialCreation, error) {
 	svc, err := s.passkeyService()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkSetUp(ctx, s.pool, userID, sessionID, SecondStepPasskey); err != nil {
 		return nil, err
 	}
 	creds, err := s.passkeyCredentials(ctx, userID)
@@ -265,7 +274,9 @@ func (s *Store) BeginPasskeyRegistration(ctx context.Context, userID, sessionID 
 	return creation, nil
 }
 
-// FinishPasskeyRegistration verifies and stores a passkey attestation.
+// FinishPasskeyRegistration verifies and stores a passkey attestation. It returns
+// ErrInvalidToken when the session ended or, while its sign-in still needs a
+// second step, when the user has one already.
 func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID uuid.UUID, name string, body []byte) (*Passkey, error) {
 	svc, err := s.passkeyService()
 	if err != nil {
@@ -307,10 +318,10 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID
 		return nil, err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := holdSignIns(ctx, tx, userID, Credential{SessionID: sessionID}); err != nil {
+		if err := s.lockSetUp(ctx, tx, userID, sessionID, SecondStepPasskey); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key,
+		if err := tx.QueryRow(ctx, `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key,
 		attestation_type, attestation_format, transports, aaguid, attachment, sign_count, flags,
 		backup_eligible, backup_state, name)
 		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
@@ -320,7 +331,10 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID
 			id, userID, svc.rpID, cred.ID, cred.PublicKey, cred.AttestationType, cred.AttestationFormat,
 			transports, cred.Authenticator.AAGUID, string(cred.Authenticator.Attachment), int64(cred.Authenticator.SignCount),
 			int16(cred.Flags.ProtocolValue()), cred.Flags.BackupEligible, cred.Flags.BackupState, name, MaxPasskeysPerUser).
-			Scan(&p.ID, &p.CreatedAt)
+			Scan(&p.ID, &p.CreatedAt); err != nil {
+			return err
+		}
+		return s.endWaitingSignIns(ctx, tx, userID, sessionID)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		var duplicate bool
@@ -378,11 +392,39 @@ func (s *Store) passkeyAccountByHandle(ctx context.Context, userHandle []byte) (
 	return &acct, nil
 }
 
+func hasPasskeyCredential(acct *passkeyAccount, id []byte) bool {
+	if acct == nil {
+		return false
+	}
+	for _, cred := range acct.creds {
+		if bytes.Equal(cred.cred.ID, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// recordRegisteredPasskeyFailure records a failure only while the credential is
+// still one of the account's passkeys. One that was removed does not count
+// against the account that had it.
+func (s *Store) recordRegisteredPasskeyFailure(ctx context.Context, acct *passkeyAccount, id []byte, meta LoginMetadata) error {
+	if !hasPasskeyCredential(acct, id) {
+		return nil
+	}
+	return s.recordPasskeyFailure(ctx, acct, meta)
+}
+
 func (s *Store) recordPasskeyFailure(ctx context.Context, acct *passkeyAccount, meta LoginMetadata) error {
 	if acct == nil || acct.userID == uuid.Nil {
 		return nil
 	}
 	return s.recordLogin(ctx, &acct.userID, acct.email, false, "passkey", cleanLoginMetadata(meta))
+}
+
+// RecordRefusedPasskey records a passkey that verified but cannot complete the
+// waiting sign-in as a failure of the person whose sign-in waits.
+func (s *Store) RecordRefusedPasskey(ctx context.Context, userID uuid.UUID, meta LoginMetadata) error {
+	return s.recordReauthenticationFailure(ctx, userID, "passkey", meta)
 }
 
 // FinishPasskeyLogin verifies a discoverable assertion and returns its owner and
@@ -433,13 +475,13 @@ func (s *Store) FinishPasskeyLogin(ctx context.Context, body []byte, meta LoginM
 		return uuid.Nil, uuid.Nil, lookupErr
 	}
 	if err != nil || found == nil {
-		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
+		if recErr := s.recordRegisteredPasskeyFailure(ctx, found, parsed.RawID, meta); recErr != nil {
 			return foundUserID(found), uuid.Nil, recErr
 		}
 		return foundUserID(found), uuid.Nil, fmt.Errorf("%w: %w", ErrPasskeyVerification, err)
 	}
 	if !parsed.Response.AuthenticatorData.Flags.HasUserVerified() {
-		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
+		if recErr := s.recordRegisteredPasskeyFailure(ctx, found, parsed.RawID, meta); recErr != nil {
 			return found.userID, uuid.Nil, recErr
 		}
 		return found.userID, uuid.Nil, ErrPasskeyVerification
@@ -451,7 +493,7 @@ func (s *Store) FinishPasskeyLogin(ctx context.Context, body []byte, meta LoginM
 		}
 	}
 	if stored == nil {
-		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
+		if recErr := s.recordRegisteredPasskeyFailure(ctx, found, parsed.RawID, meta); recErr != nil {
 			return found.userID, uuid.Nil, recErr
 		}
 		return found.userID, uuid.Nil, ErrPasskeyVerification
@@ -550,7 +592,7 @@ func (s *Store) DeletePasskey(ctx context.Context, userID, passkeyID, keepSessio
 		return err
 	}
 	// A session does not record which passkey signed it in.
-	removed, err := s.removeSignInMethod(ctx, userID, keepSessionID, []string{"passkey"},
+	removed, err := s.removeSignInMethod(ctx, userID, keepSessionID, true, []string{"passkey"},
 		`DELETE FROM passkey_credentials WHERE user_id = $1 AND id = $2 AND rp_id = $3`, passkeyID, svc.rpID)
 	if err != nil {
 		return err
@@ -561,10 +603,12 @@ func (s *Store) DeletePasskey(ctx context.Context, userID, passkeyID, keepSessio
 	return nil
 }
 
-// CompletePasskeyLogin creates the same verified browser session a password
-// sign-in uses; a user-verified passkey is itself the second factor. It returns
-// ErrInvalidCredentials when passkeyID was deleted since FinishPasskeyLogin, for
-// example by a password reset.
+// CompletePasskeyLogin creates the same browser session a password sign-in uses.
+// A user-verified passkey is itself the second factor, so nothing is missing
+// while passkeys count as one, and then it trusts the browser when meta asks for
+// it. It returns ErrInvalidCredentials when passkeyID was deleted since
+// FinishPasskeyLogin, for example by a password reset, and
+// ErrPasskeyNeedsPassword when one kept it and meta names no sign-in that waits.
 func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid.UUID, meta LoginMetadata) (LoginResult, error) {
 	meta = cleanLoginMetadata(meta)
 	u, err := scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, userID))
@@ -576,18 +620,54 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid
 		return LoginResult{}, err
 	}
 	tokenHash := HashToken(plaintext)
-	expiresAt, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (time.Time, error) {
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, "passkey", meta, "verified")
+	res, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (LoginResult, error) {
+		step, err := s.secondFactorState(ctx, tx, u.ID, "passkey")
 		if err != nil {
-			return time.Time{}, err
+			return LoginResult{}, err
+		}
+		meta.secondStepBy = step.by
+		expiresAt, err := s.insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, "passkey", meta, step.state)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		// The reset deleted every sign-in that waited, so one that exists by now
+		// began after it, with the new password or with single sign-on. Only a
+		// finished sign-in with the password lets the passkey sign in alone again.
+		tag, err := tx.Exec(ctx, `UPDATE passkey_credentials k SET needs_password = k.needs_password AND NOT ($4 AND w.method = 'password')
+			FROM (SELECT (SELECT method FROM admin_sessions
+				WHERE id = $2 AND user_id = $3 AND second_factor_state = 'pending_verification') AS method) w
+			WHERE k.id = $1 AND (NOT k.needs_password OR w.method IS NOT NULL)`, passkeyID, meta.WaitingSession, u.ID, step.state == "verified")
+		if err != nil {
+			return LoginResult{}, err
+		}
+		if tag.RowsAffected() == 0 {
+			return LoginResult{}, ErrPasskeyNeedsPassword
+		}
+		res := step.result(plaintext, u, expiresAt)
+		if step.state != "verified" {
+			return res, nil
 		}
 		if err := s.recordLoginTx(ctx, tx, &u.ID, u.Email, true, "passkey", meta); err != nil {
-			return time.Time{}, err
+			return LoginResult{}, err
 		}
-		return expiresAt, nil
+		if meta.TrustBrowser {
+			// The rules may have changed until insertLoginSession locked them.
+			var counts bool
+			err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM two_factor_policy WHERE passkey_off_since IS NOT NULL)`).Scan(&counts)
+			if err != nil || !counts {
+				return res, err
+			}
+			err = trustBrowser(ctx, tx, u.ID, meta, &res)
+			return res, err
+		}
+		return res, nil
 	})
-	if err != nil {
-		return LoginResult{}, err
+	if errors.Is(err, ErrPasskeyNeedsPassword) {
+		// Recorded here because the refusal rolled the transaction back. It can be
+		// the person the password was changed against.
+		if recErr := s.recordLogin(ctx, &u.ID, u.Email, false, "passkey", meta); recErr != nil {
+			return LoginResult{}, recErr
+		}
 	}
-	return LoginResult{SessionToken: plaintext, User: u, ExpiresAt: expiresAt}, nil
+	return res, err
 }

@@ -48,6 +48,7 @@ var wantCapabilities = map[auth.Role][]string{
 		"integrations:read",
 		"deploys:run",
 		"cache:purge_paths",
+		"comments:moderate",
 	},
 	auth.RoleAdministrator: {
 		"entries:read",
@@ -76,6 +77,8 @@ var wantCapabilities = map[auth.Role][]string{
 		"backups:manage",
 		"exports:manage",
 		"imports:manage",
+		"audit:read",
+		"comments:moderate",
 	},
 }
 

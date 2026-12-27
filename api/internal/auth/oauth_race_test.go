@@ -115,3 +115,52 @@ func TestOAuthRevocationWaitsForInFlightRotation(t *testing.T) {
 		})
 	}
 }
+
+// An approval that waits for a role save checks the role after the wait, so
+// it cannot approve a scope the role has just lost.
+func TestOAuthApprovalChecksTheRoleAfterWaitingForItsSave(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	store := auth.NewStore(pool)
+	admin := &auth.User{Role: auth.RoleAdministrator}
+	role, err := store.CreateRole(ctx, admin, auth.RoleInput{Label: "Agents", Capabilities: []auth.Capability{auth.CapMenusManage}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := store.CreateUser(ctx, uuid.NewString()+"@example.test", "Dana", role.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientID, redirectURI := "approval-"+uuid.NewString(), "https://agent.example/callback"
+	if _, err := pool.Exec(ctx, `INSERT INTO oauth_clients (client_id, name, redirect_uris) VALUES ($1, 'Approval', $2)`, clientID, []string{redirectURI}); err != nil {
+		t.Fatal(err)
+	}
+	verifier := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+	digest := sha256.Sum256([]byte(verifier))
+	scopes := []string{string(auth.CapMenusManage)}
+
+	// A role save holds the person and then the role, as UpdateRole does.
+	saving, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = saving.Rollback(ctx) }()
+	if _, err := saving.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saving.Exec(ctx, `UPDATE roles SET capabilities = '{}' WHERE key = $1`, role.Key); err != nil {
+		t.Fatal(err)
+	}
+	approved := make(chan error, 1)
+	go func() {
+		_, err := store.CreateAuthorizationCode(ctx, &user, uuid.Nil, clientID, redirectURI, scopes, base64.RawURLEncoding.EncodeToString(digest[:]))
+		approved <- err
+	}()
+	waitForLockWaiter(t, ctx, pool, approved)
+	if err := saving.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-approved; !errors.Is(err, auth.ErrInvalidToken) {
+		t.Errorf("approval after the role lost the scope = %v, want ErrInvalidToken", err)
+	}
+}

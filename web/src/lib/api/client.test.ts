@@ -35,8 +35,8 @@ describe("createClient", () => {
     expect(out.data.role).toBe("editor");
     expect(mustAt(calls, 0).init.method).toBe("PUT");
     expect(mustAt(calls, 0).init.body).toBe('{"role":"editor"}');
-    // @ts-expect-error role must be one of the declared roles
-    await api("put", "/api/v1/admin/users/{id}/role", { path: { id: "u1" }, body: { role: "owner" } });
+    // @ts-expect-error role must be text
+    await api("put", "/api/v1/admin/users/{id}/role", { path: { id: "u1" }, body: { role: 7 } });
     // @ts-expect-error the route has no POST operation
     await api("post", "/api/v1/admin/users/{id}/role").catch(() => undefined);
   });

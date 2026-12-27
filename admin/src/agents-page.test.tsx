@@ -53,12 +53,14 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
     google_site_verification: '',
     bing_site_verification: '',
     timezone: 'UTC',
+    theme: { key: null, options: {} },
     site_url: 'https://example.org',
     maintenance_mode: false,
     robots_txt: '',
     scheduled_publishing: true,
     require_approval: false,
     writing_brief: '',
+    comments: { enabled: false, types: [], blocked_words: [] },
     cache_lifetime_seconds: {},
     cache_lifetime_default_seconds: {},
     render_mode: null,
@@ -357,7 +359,7 @@ test('Run goes from the 404 of a site never checked, through the busy state, to 
 
     await act(async () => run().click());
     await settle(() => run().textContent === 'Running…', 'the busy state');
-    expect(run().disabled).toBe(true);
+    expect(run().getAttribute('aria-disabled')).toBe('true');
     expect(host.querySelector('section')?.getAttribute('aria-busy')).toBe('true');
     await act(async () => run().click());
     await act(async () => answerRun(Response.json({ data: lastRun })));

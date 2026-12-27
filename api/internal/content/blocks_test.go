@@ -3,6 +3,7 @@ package content
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -54,6 +55,8 @@ func TestBlockSchemas(t *testing.T) {
 		{"table headerRow string", `{"_type":"table","headerRow":"yes","rows":[{"cells":[]}]}`, "body[0].headerRow", "table", false},
 		{"button", `{"_type":"button","text":"Sign up","href":"/signup/"}`, "", "", true},
 		{"button absolute", `{"_type":"button","text":"Docs","href":"https://example.test/docs"}`, "", "", true},
+		{"button backslash", `{"_type":"button","text":"Old","href":"/a\\b/"}`, "", "", true},
+		{"button backslash host", `{"_type":"button","text":"Go","href":"/\\evil.example/"}`, "body[0].href", "button", false},
 		{"button empty text", `{"_type":"button","text":" ","href":"/signup/"}`, "body[0].text", "button", false},
 		{"button script href", `{"_type":"button","text":"Go","href":"javascript:alert(1)"}`, "body[0].href", "button", false},
 		{"button protocol-relative", `{"_type":"button","text":"Go","href":"//evil.example/"}`, "body[0].href", "button", false},
@@ -169,6 +172,38 @@ func TestValidateBodyCountsInsertedGlobals(t *testing.T) {
 	}
 }
 
+// The image is checked the same way in a block, a gallery and a section.
+func TestValidateBodyChecksImagePlaceholders(t *testing.T) {
+	const library, threeByThree = `"LATI:j|cfQ|c|co1fQo1fQfQfQfQ"`, `"KATI:j|cfQ|c|co1fQo1fQ"`
+	for _, tt := range []struct {
+		name, blurhash string
+		refused        bool
+	}{
+		{"from the library", library, false},
+		{"another number of parts", threeByThree, true},
+		{"parts missing", `"LATI:j"`, true},
+		{"a character blurhash has not", `"LATI:j|cfQ|c|co1fQo1fQfQfQ\""`, true},
+		{"empty", `""`, true},
+		{"not a string", `28`, true},
+	} {
+		image := `"src":"/media/a.png","alt":"","width":1,"height":1,"blurhash":` + tt.blurhash
+		for path, block := range map[string]string{
+			"body[0].blurhash":           `{"_type":"image",` + image + `}`,
+			"body[0].images[0].blurhash": `{"_type":"gallery","images":[{` + image + `}]}`,
+			"body[0].image.blurhash":     `{"_type":"sectionHero","schemaVersion":1,"heading":"H","image":{` + image + `}}`,
+		} {
+			var blocks []map[string]any
+			if err := json.Unmarshal([]byte("["+block+"]"), &blocks); err != nil {
+				t.Fatal(err)
+			}
+			problem, refused := errors.AsType[ValidationError](validateBody(blocks))
+			if refused != tt.refused || refused && problem.Path != path {
+				t.Errorf("%s: refused %v at %q, want %v at %q", tt.name, refused, problem.Path, tt.refused, path)
+			}
+		}
+	}
+}
+
 func TestImportedHTMLCount(t *testing.T) {
 	tests := []struct {
 		body string
@@ -185,28 +220,47 @@ func TestImportedHTMLCount(t *testing.T) {
 	}
 }
 
+// The tests of the admin and the site read the same file, so that all three agree.
 func TestValidLinkHref(t *testing.T) {
-	for href, want := range map[string]bool{
-		"https://example.com/a":       true,
-		"http://example.com":          true,
-		"/about/":                     true,
-		"mailto:ann@example.com":      true,
-		"MAILTO:ann@example.com":      true,
-		"mailto:":                     false,
-		"mailto:a b@example.com":      false,
-		"javascript:alert(1)":         false,
-		"JavaScript:alert(1)":         false,
-		"data:text/html,x":            false,
-		"vbscript:msgbox":             false,
-		"//evil.example/":             false,
-		"/\\evil.example/":            false,
-		"#top":                        false,
-		"about.html":                  false,
-		"":                            false,
-		"https://example.com/\x00bad": false,
-	} {
-		if got := ValidLinkHref(href); got != want {
-			t.Errorf("ValidLinkHref(%q) = %v, want %v", href, got, want)
+	raw, err := os.ReadFile("testdata/link-hrefs.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hrefs struct{ Accepted, Refused []string }
+	if err := json.Unmarshal(raw, &hrefs); err != nil {
+		t.Fatal(err)
+	}
+	if len(hrefs.Accepted) == 0 || len(hrefs.Refused) == 0 {
+		t.Fatal("testdata/link-hrefs.json has an empty list")
+	}
+	for _, href := range hrefs.Accepted {
+		if !ValidLinkHref(href) {
+			t.Errorf("ValidLinkHref(%q) = false, want true", href)
 		}
+	}
+	for _, href := range append(hrefs.Refused, "tel:+1 555 0100") {
+		if ValidLinkHref(href) {
+			t.Errorf("ValidLinkHref(%q) = true, want false", href)
+		}
+	}
+}
+
+// The addresses add up to 2^32 bytes, which a 32-bit int counts as none. Such a
+// build is made with GOARCH=386, and only it can show a count that wraps.
+func TestLinkAddressesAreCountedPastAnInt32(t *testing.T) {
+	var block map[string]any
+	if err := json.Unmarshal([]byte(linkedText("/"+strings.Repeat("a", 1<<20-1), 4096, "")), &block); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateBody([]map[string]any{block}); err == nil || !strings.Contains(err.Error(), "the addresses of the links") {
+		t.Errorf("validate: error %v, want a refusal of the addresses", err)
+	}
+	raw, err := json.Marshal(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	markdown, err := writeAlone(json.RawMessage("["+string(raw)+"]"), 4<<20)
+	if err != nil || !strings.HasPrefix(markdown, "<!-- sill:block") {
+		t.Errorf("export: error %v, want the block as a comment", err)
 	}
 }

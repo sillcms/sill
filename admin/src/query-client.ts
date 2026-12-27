@@ -60,7 +60,7 @@ export function createQueryClient(onSignedOut: () => void = () => {}) {
   function onMutationError(error: Error, _variables: unknown, _result: unknown, mutation: Mutation<unknown, unknown, unknown>) {
     recheckSession(error);
     if (mutation.meta?.errorToast === false || error.name === 'AbortError') return;
-    if (error instanceof ApiError && error.status === 401) return;
+    if (error instanceof ApiError && (error.status === 401 || error.proofCancelled)) return;
     const message = mutation.meta?.errorMessage;
     showToast(typeof message === 'function' ? message(error) : (message ?? writeErrorText(error)));
   }

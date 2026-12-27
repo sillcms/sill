@@ -1,5 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components, operations } from '../../web/src/lib/api/admin-schema';
+import type { TwoFactorProof } from './account-security';
+import { secondStepProofHasListener, waitForSecondStepProof } from './second-step-proof-requests';
 import { noteActivity, type PageOwner, pageOwner, recordExpiry } from './session-expiry';
 
 export type PasswordRequirements = components['schemas']['PasswordRequirements'];
@@ -21,6 +23,8 @@ export class ApiError extends Error {
   readonly problem: Record<string, unknown>;
   // Seconds from a 429's Retry-After header, when the server sent one.
   readonly retryAfter: number | undefined;
+  // True when the person closed the second-step proof instead of proving it.
+  readonly proofCancelled: boolean;
 
   constructor(
     status: number,
@@ -29,6 +33,7 @@ export class ApiError extends Error {
     errors: FieldProblem[] = [],
     problem: Record<string, unknown> = {},
     retryAfter?: number,
+    proofCancelled = false,
   ) {
     super(message);
     this.status = status;
@@ -36,6 +41,7 @@ export class ApiError extends Error {
     this.errors = errors;
     this.problem = problem;
     this.retryAfter = retryAfter;
+    this.proofCancelled = proofCancelled;
   }
 }
 
@@ -112,7 +118,8 @@ export function apiFile(path: string, init: RequestInit = {}): Promise<ApiFile> 
 
 // Every request sends X-CMS-CSRF: the API refuses cookie-authenticated
 // writes without it.
-async function request<T>(path: string, init: RequestInit, fetcher: Fetcher, read: (res: Response) => Promise<T>): Promise<T> {
+async function request<T>(path: string, init: RequestInit, fetcher: Fetcher, read: (res: Response) => Promise<T>, retried = false): Promise<T> {
+  const startedAt = Date.now();
   const res = await fetcher(`/api/v1/admin${path}`, {
     ...init,
     credentials: 'same-origin',
@@ -141,7 +148,13 @@ async function request<T>(path: string, init: RequestInit, fetcher: Fetcher, rea
       const secs = Number.parseInt(res.headers.get('Retry-After') ?? '', 10);
       if (secs > 0) retryAfter = secs;
     }
-    throw new ApiError(res.status, detail, errors[0]?.field, errors, problem, retryAfter);
+    const failure = new ApiError(res.status, detail, errors[0]?.field, errors, problem, retryAfter);
+    if (!retried && !(path === '/session/proof' && init.method === 'POST') && failure.status === 403 && problem.code === 'second_step_required') {
+      if (!secondStepProofHasListener()) throw failure;
+      if (await waitForSecondStepProof(startedAt)) return request(path, init, fetcher, read, true);
+      throw new ApiError(failure.status, 'Nothing changed.', undefined, [], failure.problem, failure.retryAfter, true);
+    }
+    throw failure;
   }
   noteActivity();
   return read(res);
@@ -196,27 +209,36 @@ export type TwoFactorChallenge = components['schemas']['TwoFactorChallenge'];
 export type TwoFactorEnrollment = components['schemas']['TwoFactorEnrollment'];
 export type LoginResult = { user: User } | { challenge: TwoFactorChallenge };
 
-// A 202 means the password was right but the account needs a second step; the
-// cookie it sets is a pending session that only the two-step endpoints accept.
+// A 202 means the password or passkey was right but the account needs a second
+// step; the cookie it sets is a pending session that only the two-step endpoints
+// accept.
+export function loginResult(data: User | TwoFactorChallenge): LoginResult {
+  return 'two_factor_required' in data ? { challenge: data } : { user: data };
+}
+
 export async function login(email: string, password: string, keepSignedIn: boolean): Promise<LoginResult> {
   const { data } = await api<{ data: User | TwoFactorChallenge }>('/session', {
     method: 'POST',
     body: JSON.stringify({ email, password, keep_signed_in: keepSignedIn }),
   });
-  return 'two_factor_required' in data ? { challenge: data } : { user: data };
+  return loginResult(data);
 }
 
-export function completeTwoFactorLogin(code: string, recovery: boolean) {
-  return api<{ data: User }>('/session/two-factor', {
+export function completeTwoFactorLogin(code: string, recovery: boolean, trustBrowser: boolean, keepSignedIn?: boolean): Promise<LoginResult> {
+  return api<{ data: User | TwoFactorChallenge }>('/session/two-factor', {
     method: 'POST',
-    body: JSON.stringify(recovery ? { recovery_code: code } : { code }),
-  }).then((r) => r.data);
+    body: JSON.stringify({
+      ...(recovery ? { recovery_code: code } : { code }),
+      trust_browser: trustBrowser,
+      ...(keepSignedIn === undefined ? {} : { keep_signed_in: keepSignedIn }),
+    }),
+  }).then((r) => loginResult(r.data));
 }
 
-export function startTwoFactorEnrollment(password: string) {
+export function startTwoFactorEnrollment(proof: TwoFactorProof) {
   return api<{ data: TwoFactorEnrollment }>('/security/two-factor', {
     method: 'POST',
-    body: JSON.stringify({ password }),
+    body: JSON.stringify(proof),
   }).then((r) => r.data);
 }
 

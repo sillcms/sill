@@ -250,13 +250,15 @@ func loseCommitAnswers(t *testing.T, pool *pgxpool.Pool) {
 	if _, err := pool.Exec(t.Context(), `
 		CREATE OR REPLACE FUNCTION test_slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
-			PERFORM pg_sleep(3);
-			RETURN NULL;
-		EXCEPTION WHEN query_canceled THEN
 			BEGIN
-				PERFORM pg_sleep(0.5);
+				BEGIN
+					PERFORM pg_sleep(3);
+				EXCEPTION WHEN query_canceled THEN
+					PERFORM pg_sleep(0.5);
+				END;
+			-- pgx can ask twice, and the second can arrive before the second sleep starts.
 			EXCEPTION WHEN query_canceled THEN
-				NULL; -- pgx can ask twice
+				NULL;
 			END;
 			RETURN NULL;
 		END $$;

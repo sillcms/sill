@@ -1,6 +1,6 @@
 import { Menu as BaseMenu } from '@base-ui/react/menu';
 import { Check } from 'lucide-react';
-import type { ReactElement, ReactNode } from 'react';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { Kbd } from './Badge';
 import { cx } from './cx';
 
@@ -44,8 +44,10 @@ export function MenuRowContent({
 }
 
 export function Menu({ trigger, label, children }: { trigger: ReactElement; label?: string; children: ReactNode }) {
+  // A busy trigger is not natively disabled, so the menu itself must stay shut.
+  const busy = isValidElement<{ busy?: boolean }>(trigger) && !!trigger.props.busy;
   return (
-    <BaseMenu.Root>
+    <BaseMenu.Root onOpenChange={(open, details) => { if (open && busy) details.cancel(); }}>
       <BaseMenu.Trigger render={trigger} />
       <BaseMenu.Portal>
         <BaseMenu.Positioner className="ui-menu-positioner" sideOffset={6} align="start">

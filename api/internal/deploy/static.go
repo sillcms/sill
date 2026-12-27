@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
@@ -32,9 +33,18 @@ type StaticPublisher struct {
 	Timeout   time.Duration
 	APIURL    string
 	// Active reports whether the site is in static mode; when it is set and
-	// reports false, a publish builds nothing, so live mode never waits for a
-	// build.
-	Active func(context.Context) (bool, error)
+	// reports false, a publish builds nothing and takes the last build out of
+	// service.
+	Active ModeReader
+}
+
+// ModeReader reports whether the site is in static mode. It reads through q, so a
+// caller inside a transaction needs no second connection.
+type ModeReader func(ctx context.Context, q RowQuerier) (bool, error)
+
+// RowQuerier is the pool or a transaction.
+type RowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 func (p *StaticPublisher) buildTimeout() time.Duration {
@@ -48,27 +58,27 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	if event.PathsOnly() {
 		return nil
 	}
+	outputDir, err := filepath.Abs(staticValueOr(p.OutputDir, "./data/site"))
+	if err != nil {
+		return fmt.Errorf("static build output dir: %w", err)
+	}
 	if p.Active != nil {
 		var active bool
 		var err error
 		if event.static != nil {
 			active, err = event.static.active, event.static.err
 		} else {
-			active, err = p.Active(ctx)
+			active, err = p.Active(ctx, p.Pool)
 		}
 		if err != nil {
 			return fmt.Errorf("static build: read render mode: %w", err)
 		}
 		if !active {
-			return nil
+			return p.retireIfLive(ctx, outputDir)
 		}
 	}
 	if p.Pool == nil {
 		return errors.New("static build: database pool is not configured")
-	}
-	outputDir, err := filepath.Abs(staticValueOr(p.OutputDir, "./data/site"))
-	if err != nil {
-		return fmt.Errorf("static build output dir: %w", err)
 	}
 	webDir := staticValueOr(p.WebDir, "../web")
 	buildCmd := staticValueOr(p.BuildCmd, "bun run build")
@@ -151,6 +161,19 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	}
 	event.report.setPages(&progress.done, &progress.done)
 
+	if p.Active != nil {
+		// The site can have gone live during the build.
+		active, err := p.Active(ctx, p.Pool)
+		if err != nil {
+			_ = os.RemoveAll(buildDir)
+			return fmt.Errorf("static build: read render mode: %w", err)
+		}
+		if !active {
+			_ = os.RemoveAll(buildDir)
+			return retireStaticBuild(outputDir)
+		}
+	}
+
 	current := filepath.Join(outputDir, "current")
 	tmpLink := filepath.Join(outputDir, ".current-"+id)
 	_ = os.Remove(tmpLink)
@@ -169,6 +192,38 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	}
 	if err := pruneImageCache(filepath.Join(imageCache, "assets"), filepath.Join(buildDir, "_astro")); err != nil {
 		slog.Warn("prune static image cache", "err", err)
+	}
+	return nil
+}
+
+// retireIfLive waits for a build that is running, which can have read the mode
+// before the switch to live, and retires the last build. The site can be static
+// again by then, with a build that has to stay.
+func (p *StaticPublisher) retireIfLive(ctx context.Context, outputDir string) error {
+	if p.Pool == nil {
+		return errors.New("static build: database pool is not configured")
+	}
+	lock, err := db.LockSession(ctx, p.Pool, staticBuildLockKey)
+	if err != nil {
+		return fmt.Errorf("static build lock: %w", err)
+	}
+	defer db.CloseSession(lock)
+	active, err := p.Active(ctx, p.Pool)
+	if err != nil {
+		return fmt.Errorf("static build: read render mode: %w", err)
+	}
+	if active {
+		return nil
+	}
+	return retireStaticBuild(outputDir)
+}
+
+// retireStaticBuild takes the last build out of service. It holds pages that
+// may be changed or unpublished while the site is live, and a switch back to
+// static would serve them until the next build is done.
+func retireStaticBuild(outputDir string) error {
+	if err := os.Remove(filepath.Join(outputDir, "current")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("retire static build: %w", err)
 	}
 	return nil
 }

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from './api';
-import { capabilitiesFor } from './test-capabilities';
+import { capabilitiesFor, ROLE_NAMES } from './test-capabilities';
 import { mustAt } from './test-utils';
 import {
   acceptInvite,
@@ -11,15 +11,12 @@ import {
   inviteDeadEnd,
   inviteLookupQuery,
   invitesQuery,
-  publishingFor,
   resendQueuedMessage,
   createInvite,
   createToken,
   expiresAt,
   expiresIn,
   inviteGoneMessage,
-  ROLE_NAMES,
-  roleChangeSummary,
   setUserRole,
   suggestMailDomain,
 } from './users';
@@ -149,14 +146,6 @@ describe('inviteGoneMessage', () => {
   });
 });
 
-describe('roleChangeSummary', () => {
-  test('names the user, both roles and the sign-out', () => {
-    expect(roleChangeSummary('Dana', 'administrator', 'author')).toBe(
-      'Dana goes from Administrator to Author. This signs them out of the admin at once.',
-    );
-  });
-});
-
 // The fixtures every admin test uses for a role's capabilities must equal
 // auth.RoleCapabilities, so this fails when a role gains or loses one there.
 describe('capabilitiesFor', () => {
@@ -176,17 +165,6 @@ describe('capabilitiesFor', () => {
 });
 
 // Review of #400: fixes for the invite screens.
-describe('publishingFor', () => {
-  test('a contributor never publishes and an administrator always does', () => {
-    expect(publishingFor('contributor', true)).toBe(false);
-    expect(publishingFor('administrator', false)).toBe(true);
-  });
-  test('editors and authors keep the switch as it is', () => {
-    expect(publishingFor('editor', false)).toBe(false);
-    expect(publishingFor('author', true)).toBe(true);
-  });
-});
-
 describe('fetchPendingInvites', () => {
   test('asks once for up to 100 pending invites', async () => {
     const urls: string[] = [];

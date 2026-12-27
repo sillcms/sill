@@ -106,7 +106,7 @@ export function NewEntryForm({ type, fields, lang }: { type: ContentType; fields
           <form noValidate onSubmit={handleSubmit((values) => lang && create.mutate({ values, language: lang }))}>
             <Card
               footer={
-                <Button type="submit" variant="primary" disabled={!lang || create.isPending} aria-busy={create.isPending}>
+                <Button type="submit" variant="primary" busy={create.isPending} disabled={!lang}>
                   {create.isPending ? 'Creating…' : `Create ${openedType.singular}`}
                 </Button>
               }

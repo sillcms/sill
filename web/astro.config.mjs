@@ -48,6 +48,7 @@ function policyFiles() {
         // Preview share links show drafts, which a static export never contains.
         if (output === "server") {
           injectRoute({ pattern: "/preview/[token]", entrypoint: "./src/pages/_preview.astro", prerender: false });
+          injectRoute({ pattern: "/preview/[token]/site/[...path]", entrypoint: "./src/pages/_preview-site.ts", prerender: false });
           injectRoute({ pattern: "/preview/[token]/section/[key]", entrypoint: "./src/pages/_preview-section.astro", prerender: false });
           injectRoute({ pattern: "/preview/[token]/sample/[type]/[style]", entrypoint: "./src/pages/_preview-sample.astro", prerender: false });
         }

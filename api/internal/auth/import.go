@@ -72,7 +72,7 @@ func (s *Store) ImportUsersDetailedTx(ctx context.Context, tx pgx.Tx, users []Im
 		u := &users[i]
 		u.Email = normalizeEmail(u.Email)
 		u.Name = strings.TrimSpace(u.Name)
-		if err := validateUserInput(u.Email, u.Name, u.Role); err != nil {
+		if err := validateUserInput(u.Email, u.Name); err != nil {
 			return nil, err
 		}
 		if u.PasswordHash == "" {

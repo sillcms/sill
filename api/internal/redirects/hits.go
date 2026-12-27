@@ -13,13 +13,20 @@ import (
 // redirect_hit_days in one statement per flush, so serving a redirect never
 // waits on the database.
 type HitCounter struct {
-	pool   *pgxpool.Pool
-	mu     sync.Mutex
-	counts map[uuid.UUID]int64
+	pool        *pgxpool.Pool
+	mu          sync.Mutex
+	counts      map[uuid.UUID]int64
+	keepOldDays bool
 }
 
 func NewHitCounter(pool *pgxpool.Pool) *HitCounter {
 	return &HitCounter{pool: pool, counts: map[uuid.UUID]int64{}}
+}
+
+// KeepDaysForArchive leaves old daily hit rows to the archive job.
+func (h *HitCounter) KeepDaysForArchive() *HitCounter {
+	h.keepOldDays = true
+	return h
 }
 
 // RecordHit counts one visit to the redirect with id.
@@ -59,6 +66,9 @@ func (h *HitCounter) Flush(ctx context.Context) error {
 			h.mu.Unlock()
 			return err
 		}
+	}
+	if h.keepOldDays {
+		return nil
 	}
 	_, err := h.pool.Exec(ctx, `DELETE FROM redirect_hit_days WHERE day <= current_date - 30`)
 	return err

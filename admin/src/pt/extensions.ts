@@ -8,7 +8,7 @@ import { PtListNumbers } from './list-numbers';
 // HTML attributes, and not copied to the new block when Enter splits one.
 const stored = (defaultValue: unknown = null) => ({ default: defaultValue, rendered: false, keepOnSplit: false });
 
-const TAGS: Record<string, string> = { h2: 'h2', h3: 'h3', h4: 'h4', blockquote: 'blockquote' };
+const TAGS = new Set(['h2', 'h3', 'h4', 'blockquote']);
 
 // Paragraphs, headings, quotes and list items are one node type, as they are
 // one block type in Portable Text: list items stay flat with a level, so the
@@ -56,7 +56,7 @@ const PtText = Node.create({
         0,
       ];
     }
-    return [TAGS[style ?? ''] ?? 'p', HTMLAttributes, 0];
+    return [style !== null && TAGS.has(style) ? style : 'p', HTMLAttributes, 0];
   },
 });
 
@@ -136,6 +136,8 @@ const PtSpan = Mark.create({
 const PtLink = Mark.create({
   name: MARK.link,
   inclusive: false,
+  // A new link takes the place of a removed one.
+  excludes: `${MARK.link} ${MARK.removedLink}`,
   addAttributes() {
     return { key: stored(), href: { default: null, rendered: false } };
   },
@@ -154,6 +156,19 @@ const PtLink = Mark.create({
   renderHTML({ mark }) {
     const href = typeof mark.attrs.href === 'string' ? safeHref(mark.attrs.href) : null;
     return ['a', { href, rel: 'noopener noreferrer', target: '_blank' }, 0];
+  },
+});
+
+// Where a stored link was whose address safeHref refuses. It looks like the
+// text around it, is listed above the body, and is never saved.
+const PtRemovedLink = Mark.create({
+  name: MARK.removedLink,
+  inclusive: false,
+  addAttributes() {
+    return { key: stored(), href: stored() };
+  },
+  renderHTML() {
+    return ['span', 0];
   },
 });
 
@@ -246,6 +261,7 @@ export function ptExtensions(sectionView: NodeViewRenderer | null = null): Exten
     PtCode,
     PtSpan,
     PtLink,
+    PtRemovedLink,
     PtGlobal,
     PtAnnotation,
     PtDecorator,

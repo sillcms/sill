@@ -112,7 +112,7 @@ export function EndpointsPanel({ page, manage, creating, onCreating, onPage, onL
         </Table>
       )}
       {(page > 1 || (list.data?.length ?? 0) > WEBHOOK_PAGE_SIZE) && (
-        <PrevNext label={`Page ${page}`} prevDisabled={page === 1 || list.isPlaceholderData} nextDisabled={list.isPlaceholderData || (list.data?.length ?? 0) <= WEBHOOK_PAGE_SIZE} onPrev={() => onPage(page - 1)} onNext={() => onPage(page + 1)} />
+        <PrevNext label={`Page ${page}`} busy={list.isPlaceholderData} prevDisabled={page === 1} nextDisabled={(list.data?.length ?? 0) <= WEBHOOK_PAGE_SIZE} onPrev={() => onPage(page - 1)} onNext={() => onPage(page + 1)} />
       )}
       {creating && <EndpointDialog onClose={() => onCreating(false)} onSecret={(name, secret) => { onCreating(false); setOpen({ kind: 'secret', name, secret, until: null }); }} />}
       {open?.kind === 'edit' && <EndpointDialog hook={open.hook} onClose={close} onRotate={() => setOpen({ kind: 'rotate', hook: open.hook })} />}
@@ -130,9 +130,9 @@ export function EndpointsPanel({ page, manage, creating, onCreating, onPage, onL
           description="Send the events that waited while it was off and any retries still due, or drop them all and start with the next event."
           footer={
             <>
-              <Button disabled={enable.isPending} onClick={close}>Cancel</Button>
-              <Button disabled={enable.isPending} onClick={() => enable.mutate({ hook: open.hook, send: false })}>Turn on without them</Button>
-              <Button variant="primary" disabled={enable.isPending} onClick={() => enable.mutate({ hook: open.hook, send: true })}>Turn on and send them</Button>
+              <Button busy={enable.isPending} onClick={close}>Cancel</Button>
+              <Button busy={enable.isPending} onClick={() => enable.mutate({ hook: open.hook, send: false })}>Turn on without them</Button>
+              <Button variant="primary" busy={enable.isPending} onClick={() => enable.mutate({ hook: open.hook, send: true })}>Turn on and send them</Button>
             </>
           }
         />
@@ -209,8 +209,8 @@ function EndpointDialog({ hook, onClose, onSecret, onRotate }: { hook?: Webhook;
       description={hook ? undefined : 'Sill makes the signing secret and shows it once, after you add the endpoint.'}
       footer={
         <>
-          <Button disabled={isSubmitting} onClick={onClose}>Cancel</Button>
-          <Button type="submit" form="webhook-form" variant="primary" disabled={isSubmitting || (!!hook && !isDirty)}>{isSubmitting ? 'Saving…' : hook ? 'Save changes' : 'Add endpoint'}</Button>
+          <Button busy={isSubmitting} onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="webhook-form" variant="primary" busy={isSubmitting} disabled={!!hook && !isDirty}>{isSubmitting ? 'Saving…' : hook ? 'Save changes' : 'Add endpoint'}</Button>
         </>
       }
     >
@@ -250,7 +250,7 @@ function EndpointDialog({ hook, onClose, onSecret, onRotate }: { hook?: Webhook;
         {onRotate && (
           <div className="wh-secret">
             <Field label="Signing secret"><Input type="password" readOnly value="0000000000000000" aria-label="Signing secret, hidden" /></Field>
-            <Button disabled={isSubmitting} onClick={onRotate}>Change…</Button>
+            <Button busy={isSubmitting} onClick={onRotate}>Change…</Button>
           </div>
         )}
       </form>
@@ -275,7 +275,7 @@ function RotateDialog({ hook, onClose, onSecret }: { hook: Webhook; onClose: () 
       description={hook.previous_secret_expires_at
         ? 'The last change is still under way. This replaces the secret you got then, and the old secret signs for another 24 hours.'
         : 'You get a new secret. The old one keeps signing for 24 hours, so you have time to add the new one to the receiving service.'}
-      footer={<><Button disabled={rotate.isPending} onClick={onClose}>Cancel</Button><Button variant="primary" disabled={rotate.isPending} onClick={() => rotate.mutate()}>{rotate.isPending ? 'Making a secret…' : 'Make a new secret'}</Button></>}
+      footer={<><Button busy={rotate.isPending} onClick={onClose}>Cancel</Button><Button variant="primary" busy={rotate.isPending} onClick={() => rotate.mutate()}>{rotate.isPending ? 'Making a secret…' : 'Make a new secret'}</Button></>}
     />
   );
 }
@@ -295,7 +295,7 @@ function EndSecretDialog({ hook, onClose }: { hook: Webhook; onClose: () => void
       role="alertdialog"
       title="Stop using the old secret?"
       description={<>From the next delivery on, only the new secret signs. Check that <bdi>{webhookName(hook)}</bdi> has the new secret first, or it refuses the deliveries.</>}
-      footer={<><Button disabled={end.isPending} onClick={onClose}>Cancel</Button><Button variant="primary" disabled={end.isPending} onClick={() => end.mutate()}>{end.isPending ? 'Stopping…' : 'Stop using it'}</Button></>}
+      footer={<><Button busy={end.isPending} onClick={onClose}>Cancel</Button><Button variant="primary" busy={end.isPending} onClick={() => end.mutate()}>{end.isPending ? 'Stopping…' : 'Stop using it'}</Button></>}
     />
   );
 }
@@ -338,7 +338,7 @@ function TestDialog({ hook, onClose }: { hook: Webhook; onClose: () => void }) {
       size="lg"
       title="Send a test event"
       description={<><bdi>{webhookName(hook)}</bdi> gets one <span className="pg-mono">webhook.test</span> event. It says nothing about your content.</>}
-      footer={<><Button onClick={onClose}>Close</Button><Button variant="primary" disabled={busy} onClick={() => send.mutate()}>{busy ? 'Sending…' : send.data ? 'Send another' : 'Send test event'}</Button></>}
+      footer={<><Button onClick={onClose}>Close</Button><Button variant="primary" busy={busy} onClick={() => send.mutate()}>{busy ? 'Sending…' : send.data ? 'Send another' : 'Send test event'}</Button></>}
     >
       {busy ? <p role="status">Waiting for the response…</p> : result.isError ? <LoadError what="the result" onRetry={() => void result.refetch()} /> : result.data && <DeliveryFacts delivery={result.data} manage />}
     </Dialog>
@@ -360,7 +360,7 @@ function DeleteDialog({ hook, onClose }: { hook: Webhook; onClose: () => void })
       role="alertdialog"
       title="Delete this endpoint?"
       description={<><bdi>{webhookName(hook)}</bdi> gets no more events, and its delivery log is deleted too. To pause it, turn it off instead.</>}
-      footer={<><Button disabled={remove.isPending} onClick={onClose}>Cancel</Button><Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>{remove.isPending ? 'Deleting…' : 'Delete endpoint'}</Button></>}
+      footer={<><Button busy={remove.isPending} onClick={onClose}>Cancel</Button><Button variant="danger" busy={remove.isPending} onClick={() => remove.mutate()}>{remove.isPending ? 'Deleting…' : 'Delete endpoint'}</Button></>}
     />
   );
 }

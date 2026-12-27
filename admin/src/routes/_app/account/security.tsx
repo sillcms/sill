@@ -6,28 +6,38 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
   beginPasskeyRegistration,
+  type ConnectedAccount,
+  connectedAccountsQuery,
   createPasskey,
   deletePasskey,
+  disconnectConnectedAccount,
   disableTwoFactor,
   finishPasskeyRegistration,
   type Passkey,
   type PasskeyCredential,
   passkeysQuery,
+  passkeysSupported,
   qrPicture,
   regenerateRecoveryCodes,
+  removeTrustedBrowser,
+  removeTrustedBrowsers,
   renamePasskey,
+  startConnectedAccount,
   accountSecurityKeys,
   securityErrorText,
-  type TwoFactorProof,
+  trustedBrowsersQuery,
   type TwoFactorStatus,
   twoFactorStatusQuery,
   verifyAuthenticatorEnrollment,
 } from '../../../account-security';
 import { AccountSecurityPage as AccountLayout } from '../../../account-security-layout';
 import { sessionQuery, startTwoFactorEnrollment } from '../../../api';
+import { type OIDCProviderSummary, ssoProviderQuery } from '../../../sso';
 import { setupKey } from '../../../auth';
 import { applyServerErrors } from '../../../form-errors';
 import { formatDate } from '../../../format';
+import { ProofDialog } from '../../../proof-dialog';
+import { ConfirmSecondStepDialog } from '../../../second-step-proof';
 import { showToast } from '../../../toast';
 import { Badge } from '../../../ui/Badge';
 import { Button } from '../../../ui/Button';
@@ -39,9 +49,15 @@ import '../../../account.css';
 import '../../../screens.css';
 
 export const Route = createFileRoute('/_app/account/security')({
+  validateSearch: z.object({
+    proof: z.literal('second-step').optional().catch(undefined),
+    identity: z.string().max(100).optional().catch(undefined),
+  }),
   loader: ({ context }) => {
     void context.queryClient.query(twoFactorStatusQuery).catch(noop);
     void context.queryClient.query(passkeysQuery).catch(noop);
+    void context.queryClient.query(connectedAccountsQuery).catch(noop);
+    void context.queryClient.query(ssoProviderQuery).catch(noop);
   },
   component: AccountSecurityPage,
 });
@@ -50,9 +66,38 @@ function AccountSecurityPage() {
   const status = useQuery(twoFactorStatusQuery);
   const passkeys = useQuery(passkeysQuery);
   const { data: profile } = useQuery(sessionQuery);
+  const search = Route.useSearch();
+  const [confirming, setConfirming] = useState(false);
+  const [proofDone, setProofDone] = useState(false);
+  const proofLink = search.proof === 'second-step' && !proofDone && profile && !profile.impersonation;
 
   return (
     <AccountLayout profile={profile} title="Account security" sub="Protect your sign-in with an authenticator app and passkeys.">
+      {proofLink && (
+        <Card
+          title="Confirm it's you"
+          footer={
+            <Button variant="primary" onClick={() => setConfirming(true)}>
+              Confirm it's you
+            </Button>
+          }
+        >
+          <p className="pg-note">This browser skipped the second step at sign-in. Confirm it's you before allowing an app or making a lasting change.</p>
+        </Card>
+      )}
+      {confirming && (
+        <ConfirmSecondStepDialog
+          onSuccess={() => {
+            setConfirming(false);
+            setProofDone(true);
+          }}
+          onClose={() => setConfirming(false)}
+        />
+      )}
+      {search.identity && <IdentityNotice reason={search.identity} />}
+      {profile?.password_changed_at && !profile.impersonation && (
+        <p className="pg-note">Password last changed: {formatDate(profile.password_changed_at)}</p>
+      )}
       {status.isPending ? (
         <Card title="Authenticator app">
           <p className="pg-note">Loading…</p>
@@ -73,15 +118,160 @@ function AccountSecurityPage() {
           <LoadError what="your passkeys" onRetry={() => void passkeys.refetch()} />
         </Card>
       ) : (
-        <PasskeysCard passkeys={passkeys.data ?? null} />
+        <PasskeysCard passkeys={passkeys.data ?? null} secondStep={status.data?.allowed_methods.includes('passkey') ?? true} />
       )}
+      {profile && !profile.impersonation && <ConnectedAccountsCard />}
+      {/* The API keeps the list from someone who views as this user. */}
+      {status.data?.allow_trusted_browsers && profile && !profile.impersonation && <TrustedBrowsersCard />}
     </AccountLayout>
   );
 }
 
-function passwordProof(proof: TwoFactorProof): string {
-  if (!('password' in proof)) throw new Error('Enter your password.');
-  return proof.password;
+const IDENTITY_MESSAGES: Record<string, { error?: boolean; text: string }> = {
+  connected: { text: 'Account connected.' },
+  unchanged: { text: 'That account was already connected. Nothing changed.' },
+  expired: { error: true, text: 'The connection expired or was opened in another browser. Start it again.' },
+  cancelled: { error: true, text: 'Connecting was cancelled at the provider.' },
+  rate_limited: { error: true, text: 'Too many attempts. Try again in a few minutes.' },
+  locked: { error: true, text: 'Too many failed sign-ins. Try again later.' },
+  email_unverified: { error: true, text: 'The provider did not verify the account email. Nothing was connected.' },
+  domain_not_allowed: { error: true, text: 'The account email domain is not allowed here. Nothing was connected.' },
+  already_connected: { error: true, text: 'That provider account belongs to someone else. Nothing was connected.' },
+  provider_already_connected: { error: true, text: 'An account from this provider is already connected. Disconnect it before connecting another.' },
+  connect_session_invalid: { error: true, text: 'The browser session that started the connection is no longer valid. Nothing was connected.' },
+  account_unavailable: { error: true, text: 'This account cannot connect a provider account. Nothing was connected.' },
+  failed: { error: true, text: 'Connecting the account failed. Try again.' },
+};
+
+function IdentityNotice({ reason }: { reason: string }) {
+  const message = (Object.hasOwn(IDENTITY_MESSAGES, reason) ? IDENTITY_MESSAGES[reason] : undefined) ?? IDENTITY_MESSAGES.failed;
+  if (!message) return null;
+  return (
+    <p className={message.error ? 'pg-alert' : 'ui-help'} role={message.error ? 'alert' : 'status'}>
+      {message.text}
+    </p>
+  );
+}
+
+function connectedAccountName(account: ConnectedAccount): string {
+  return account.email || account.username || '';
+}
+
+function ConnectedAccountsCard() {
+  const queryClient = useQueryClient();
+  const provider = useQuery(ssoProviderQuery);
+  const accounts = useQuery(connectedAccountsQuery);
+  const [connecting, setConnecting] = useState<OIDCProviderSummary | null>(null);
+  const [removing, setRemoving] = useState<ConnectedAccount | null>(null);
+  const visible = provider.isError || accounts.isError || provider.data?.enabled || (accounts.data?.length ?? 0) > 0;
+  if (!visible) return null;
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.connectedAccounts() });
+    void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  };
+  const unconnectedProviders = accounts.data
+    ? (provider.data?.providers ?? []).filter(
+        (ssoProvider) => !accounts.data.some((account) => account.current && account.provider_key === ssoProvider.key),
+      )
+    : [];
+
+  return (
+    <Card
+      title="Connected accounts"
+      description="Use an account at your single sign-on provider to sign in. Connecting one never changes your email, name or role here."
+      footer={
+        unconnectedProviders.length > 0 ? (
+          <>
+            {unconnectedProviders.map((ssoProvider) => (
+              <Button key={ssoProvider.key} variant="primary" onClick={() => setConnecting(ssoProvider)}>
+                Connect {ssoProvider.name}
+              </Button>
+            ))}
+          </>
+        ) : undefined
+      }
+    >
+      {provider.isPending || accounts.isPending ? (
+        <p className="pg-note">Loading…</p>
+      ) : provider.isError || accounts.isError || !accounts.data ? (
+        <LoadError
+          what="your connected accounts"
+          onRetry={() => {
+            void provider.refetch();
+            void accounts.refetch();
+          }}
+        />
+      ) : accounts.data.length === 0 ? (
+        <EmptyState title="No connected accounts." />
+      ) : (
+        <div className="pg-tbl pg-stack">
+          <Table label="Your connected accounts">
+            <thead>
+              <tr>
+                <th scope="col">Provider</th>
+                <th scope="col">Account</th>
+                <th scope="col">Connected</th>
+                <th scope="col" className="pg-act auth-act">
+                  <span className="ui-sr">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {accounts.data.map((account) => (
+                <tr key={account.id}>
+                  <td data-label="Provider">
+                    {account.provider} {account.current && <Badge tone="ok">Configured now</Badge>}
+                  </td>
+                  <td data-label="Account">{connectedAccountName(account)}</td>
+                  <td className="pg-mut" data-label="Connected">
+                    {formatDate(account.connected_at)}
+                  </td>
+                  <td className="pg-act auth-act">
+                    <div className="pg-row pg-end">
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        aria-label={`Disconnect ${account.provider} account ${connectedAccountName(account)}`}
+                        onClick={() => setRemoving(account)}
+                      >
+                        Disconnect
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      )}
+
+      {connecting && (
+        <ProofDialog
+          title={`Connect ${connecting.name}?`}
+          description="Enter your password, then finish connecting at the provider. You return to this page."
+          submit={(proof, signal) => startConnectedAccount(proof, connecting.key, signal)}
+          onSuccess={(url) => {
+            window.location.assign(url);
+          }}
+          onClose={() => setConnecting(null)}
+        />
+      )}
+      {removing && (
+        <ProofDialog
+          title={`Disconnect ${removing.provider}?`}
+          description={`Enter your password to disconnect ${connectedAccountName(removing)}. Your trust in every browser ends, and so do sessions those browsers started. Your other sessions end if they may have started with single sign-on, which includes every one that used a code or a passkey. This browser stays signed in.`}
+          submit={(proof) => disconnectConnectedAccount(removing.id, proof)}
+          onSuccess={() => {
+            setRemoving(null);
+            refresh();
+            showToast('Account disconnected.');
+          }}
+          onClose={() => setRemoving(null)}
+        />
+      )}
+    </Card>
+  );
 }
 
 function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
@@ -89,7 +279,13 @@ function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
   const [proofAction, setProofAction] = useState<'enable' | 'disable' | 'recovery' | null>(null);
   const [enrollment, setEnrollment] = useState<{ uri: string; recovery_codes: string[] } | null>(null);
   const [newCodes, setNewCodes] = useState<string[] | null>(null);
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.twoFactor() });
+  const counts = status.allowed_methods.includes('totp');
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.twoFactor() });
+    void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.trustedBrowsers() });
+    // The session says whether a deadline to set up a second step still runs.
+    void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  };
 
   return (
     <Card
@@ -98,7 +294,7 @@ function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
       footer={
         enrollment ? undefined : (
           <>
-            {!status.enabled && (
+            {!status.enabled && counts && (
               <Button variant="primary" onClick={() => setProofAction('enable')}>
                 Turn on
               </Button>
@@ -132,6 +328,7 @@ function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
           </div>
         )}
       </dl>
+      {!counts && <p className="pg-note">This site does not count an authenticator app as a second step. Use a passkey instead.</p>}
 
       {enrollment && (
         <EnrollmentPanel
@@ -151,7 +348,7 @@ function AuthenticatorCard({ status }: { status: TwoFactorStatus }) {
         <ProofDialog
           title="Turn on two-step verification"
           description="Enter your password to create an authenticator setup key."
-          submit={(proof) => startTwoFactorEnrollment(passwordProof(proof))}
+          submit={(proof) => startTwoFactorEnrollment(proof)}
           onSuccess={(result) => {
             setEnrollment(result);
             setProofAction(null);
@@ -252,7 +449,7 @@ function EnrollmentPanel({
           <Input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...register('code')} />
         </Field>
         <div className="pg-row">
-          <Button type="submit" variant="primary" disabled={verify.isPending}>
+          <Button type="submit" variant="primary" busy={verify.isPending}>
             Verify and turn on
           </Button>
           <Button onClick={onCancel}>Cancel</Button>
@@ -335,125 +532,18 @@ function NewRecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => vo
   );
 }
 
-const ProofSchema = z
-  .object({
-    method: z.enum(['password', 'code']),
-    secret: z.string().trim(),
-  })
-  .superRefine(({ method, secret }, ctx) => {
-    if (!secret) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['secret'],
-        message: method === 'password' ? 'Enter your password.' : 'Enter the 6-digit code from your authenticator app.',
-      });
-    } else if (method === 'code' && secret.length !== 6) {
-      ctx.addIssue({ code: 'custom', path: ['secret'], message: 'Enter the 6-digit code from your authenticator app.' });
-    }
-  });
-type ProofForm = z.infer<typeof ProofSchema>;
-
-function ProofDialog<T>({
-  title,
-  description,
-  allowCode = false,
-  submit,
-  onSuccess,
-  onClose,
-}: {
-  title: string;
-  description: string;
-  allowCode?: boolean;
-  submit: (proof: TwoFactorProof) => Promise<T>;
-  onSuccess: (result: T) => void;
-  onClose: () => void;
-}) {
-  const formId = useId();
-  const {
-    register,
-    handleSubmit,
-    reset,
-    setError,
-    watch,
-    formState: { errors },
-  } = useForm<ProofForm>({
-    resolver: zodResolver(ProofSchema),
-    defaultValues: { method: 'password', secret: '' },
-  });
-  const method = watch('method');
-  const proofMutation = useMutation({
-    mutationFn: submit,
-    gcTime: 0,
-    meta: { errorToast: false },
-    onError: (err) => {
-      if (!applyServerErrors(err, setError, ['secret'])) setError('root.server', { message: securityErrorText(err) });
-    },
-  });
-  const switchMethod = (next: ProofForm['method']) => reset({ method: next, secret: '' });
-
-  return (
-    <Dialog
-      open
-      title={title}
-      description={description}
-      onOpenChange={(open) => !open && onClose()}
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" form={formId} variant="primary" disabled={proofMutation.isPending}>
-            Continue
-          </Button>
-        </>
-      }
-    >
-      <form
-        id={formId}
-        noValidate
-        onSubmit={handleSubmit((values) => {
-          const proof: TwoFactorProof = values.method === 'password' ? { password: values.secret } : { code: values.secret };
-          proofMutation.mutate(proof, {
-            onSuccess: (result) => {
-              proofMutation.reset();
-              onSuccess(result);
-            },
-          });
-        })}
-      >
-        <FormAlert errors={errors} />
-        <Field label={method === 'password' ? 'Password' : 'Authenticator code'} error={errors.secret?.message}>
-          {method === 'password' ? (
-            <Input type="password" autoComplete="current-password" {...register('secret')} />
-          ) : (
-            <Input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...register('secret')} />
-          )}
-        </Field>
-        {allowCode && (
-          <Button variant="ghost" size="sm" onClick={() => switchMethod(method === 'password' ? 'code' : 'password')}>
-            {method === 'password' ? 'Use an authenticator code instead' : 'Use your password instead'}
-          </Button>
-        )}
-      </form>
-    </Dialog>
-  );
-}
-
-function passkeysSupported(): boolean {
-  return (
-    typeof navigator !== 'undefined' &&
-    typeof window !== 'undefined' &&
-    Boolean(navigator.credentials) &&
-    typeof window.PublicKeyCredential === 'function'
-  );
-}
-
-function PasskeysCard({ passkeys }: { passkeys: Passkey[] | null }) {
+function PasskeysCard({ passkeys, secondStep }: { passkeys: Passkey[] | null; secondStep: boolean }) {
   const queryClient = useQueryClient();
   const supported = passkeysSupported();
   const [adding, setAdding] = useState(false);
   const [naming, setNaming] = useState<PasskeyCredential | null>(null);
   const [renaming, setRenaming] = useState<Passkey | null>(null);
   const [removing, setRemoving] = useState<Passkey | null>(null);
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.passkeys() });
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.passkeys() });
+    void queryClient.invalidateQueries({ queryKey: accountSecurityKeys.trustedBrowsers() });
+    void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  };
 
   if (passkeys === null) {
     return (
@@ -476,6 +566,9 @@ function PasskeysCard({ passkeys }: { passkeys: Passkey[] | null }) {
       }
     >
       {supported === false && <p className="pg-note">This browser does not support passkeys.</p>}
+      {!secondStep && (
+        <p className="pg-note">On this site a passkey replaces your password but does not count as a second step. Use an authenticator app for that.</p>
+      )}
       {passkeys.length === 0 ? (
         <EmptyState title="No passkeys yet." />
       ) : (
@@ -522,9 +615,9 @@ function PasskeysCard({ passkeys }: { passkeys: Passkey[] | null }) {
         <ProofDialog
           title="Add a passkey"
           description="Enter your password, then follow your browser's passkey prompt."
-          submit={async (proof) => {
-            const options = await beginPasskeyRegistration(passwordProof(proof));
-            return createPasskey(options);
+          submit={async (proof, signal) => {
+            const options = await beginPasskeyRegistration(proof, signal);
+            return createPasskey(options, signal);
           }}
           onSuccess={(credential) => {
             setAdding(false);
@@ -567,7 +660,7 @@ function PasskeysCard({ passkeys }: { passkeys: Passkey[] | null }) {
         <ProofDialog
           title={`Remove ${removing.name}?`}
           description="Enter your password to remove this passkey. You can add it again later."
-          submit={(proof) => deletePasskey(removing.id, passwordProof(proof))}
+          submit={(proof) => deletePasskey(removing.id, proof)}
           onSuccess={() => {
             setRemoving(null);
             refresh();
@@ -575,6 +668,88 @@ function PasskeysCard({ passkeys }: { passkeys: Passkey[] | null }) {
           }}
           onClose={() => setRemoving(null)}
         />
+      )}
+    </Card>
+  );
+}
+
+function TrustedBrowsersCard() {
+  const queryClient = useQueryClient();
+  const browsers = useQuery(trustedBrowsersQuery);
+  const remove = useMutation({
+    mutationFn: (id: string | 'all') => (id === 'all' ? removeTrustedBrowsers() : removeTrustedBrowser(id)),
+    onSuccess: (_, id) => {
+      showToast(id === 'all' ? 'No browser is trusted any more.' : 'Trusted browser removed.');
+      return queryClient.invalidateQueries({ queryKey: accountSecurityKeys.trustedBrowsers() });
+    },
+    meta: { errorMessage: 'Could not remove the trusted browser.' },
+  });
+
+  return (
+    <Card
+      title="Trusted browsers"
+      description="These browsers ask only for your password for 30 days. Changing your password or a second step removes them."
+      actions={
+        browsers.data?.length ? (
+          <Button busy={remove.isPending && remove.variables === 'all'} onClick={() => remove.mutate('all')}>
+            Remove all
+          </Button>
+        ) : undefined
+      }
+    >
+      {browsers.isPending ? (
+        <p className="pg-note">Loading…</p>
+      ) : !browsers.data ? (
+        <LoadError what="your trusted browsers" onRetry={() => void browsers.refetch()} />
+      ) : browsers.data.length === 0 ? (
+        <EmptyState title="No trusted browsers." />
+      ) : (
+        <div className="pg-tbl pg-stack">
+          <Table label="Your trusted browsers">
+            <thead>
+              <tr>
+                <th scope="col">Browser</th>
+                <th scope="col">Added</th>
+                <th scope="col">Last used</th>
+                <th scope="col">Trusted until</th>
+                <th scope="col" className="pg-act auth-act">
+                  <span className="ui-sr">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {browsers.data.map((browser) => (
+                <tr key={browser.id}>
+                  <td data-label="Browser">
+                    {browser.device} {browser.current && <Badge tone="ok">This browser</Badge>}
+                  </td>
+                  <td className="pg-mut" data-label="Added">
+                    {formatDate(browser.created_at)}
+                  </td>
+                  <td className="pg-mut" data-label="Last used">
+                    {browser.last_used_at ? formatDate(browser.last_used_at) : 'Not yet'}
+                  </td>
+                  <td className="pg-mut" data-label="Trusted until">
+                    {formatDate(browser.expires_at)}
+                  </td>
+                  <td className="pg-act auth-act">
+                    <div className="pg-row pg-end">
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        aria-label={`Remove ${browser.device}, added ${formatDate(browser.created_at)}`}
+                        busy={remove.isPending && remove.variables === browser.id}
+                        onClick={() => remove.mutate(browser.id)}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
       )}
     </Card>
   );
@@ -630,7 +805,7 @@ function PasskeyNameDialog({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" form={formId} variant="primary" disabled={save.isPending}>
+          <Button type="submit" form={formId} variant="primary" busy={save.isPending}>
             {submitLabel}
           </Button>
         </>

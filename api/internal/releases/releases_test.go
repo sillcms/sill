@@ -195,10 +195,10 @@ func TestRenameAndDeleteNeedTheOwnerOrAnyEntryEditor(t *testing.T) {
 	if release.Name != "After rename" {
 		t.Fatalf("renamed release = %q", release.Name)
 	}
-	if err := f.store.Delete(t.Context(), release.ID, author); !errors.Is(err, content.ErrForbidden) {
+	if _, err := f.store.Delete(t.Context(), release.ID, author); !errors.Is(err, content.ErrForbidden) {
 		t.Fatalf("author delete error = %v, want forbidden", err)
 	}
-	if err := f.store.Delete(t.Context(), release.ID, f.editor); err != nil {
+	if _, err := f.store.Delete(t.Context(), release.ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.store.Get(t.Context(), release.ID, f.editor); !errors.Is(err, releases.ErrNotFound) {
@@ -208,6 +208,11 @@ func TestRenameAndDeleteNeedTheOwnerOrAnyEntryEditor(t *testing.T) {
 
 func waitForReleaseLockWaiter(t *testing.T, pool *pgxpool.Pool, done <-chan error) {
 	t.Helper()
+	waitForReleaseLockWaiters(t, pool, 1, done)
+}
+
+func waitForReleaseLockWaiters(t *testing.T, pool *pgxpool.Pool, want int, done <-chan error) {
+	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for len(done) == 0 && time.Now().Before(deadline) {
 		var waiting int
@@ -215,7 +220,7 @@ func waitForReleaseLockWaiter(t *testing.T, pool *pgxpool.Pool, done <-chan erro
 			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
-		if waiting > 0 {
+		if waiting >= want {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -494,7 +499,10 @@ func TestDeleteRechecksTheReleaseUnderItsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	deleted := make(chan error, 1)
-	go func() { deleted <- f.store.Delete(t.Context(), release.ID, f.editor) }()
+	go func() {
+		_, err := f.store.Delete(t.Context(), release.ID, f.editor)
+		deleted <- err
+	}()
 	waitForReleaseLockWaiter(t, f.pool, deleted)
 	if err := publishing.Commit(t.Context()); err != nil {
 		t.Fatal(err)
@@ -762,6 +770,13 @@ func TestOverlappingScheduledRunsPublishOnce(t *testing.T) {
 	if got.Status != "published" {
 		t.Fatalf("release status = %q, want published", got.Status)
 	}
+	var newDrafts int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM entries WHERE slug LIKE $1 AND draft_id IS NOT NULL`, "overlap-"+suffix+"-%").Scan(&newDrafts); err != nil {
+		t.Fatal(err)
+	}
+	if newDrafts != 2 {
+		t.Errorf("entries with a new draft_id = %d, want both published ones", newDrafts)
+	}
 }
 
 func TestCanPublishCoversEntriesTheCallerCannotSee(t *testing.T) {
@@ -849,6 +864,61 @@ func TestReleaseCarriesCustomFields(t *testing.T) {
 	}
 	if live.Status != "published" || !strings.Contains(string(live.Fields), "Hall") {
 		t.Errorf("released entry = %s with %s, want published with the pinned venue", live.Status, live.Fields)
+	}
+}
+
+func TestReleaseComparesAndPreviewsPinnedCommentsClosed(t *testing.T) {
+	f := newReleaseFixture(t)
+	entry := f.entry(t, "comments-pin-"+uuid.NewString()[:8], "Comments")
+	release, err := f.store.Create(t.Context(), "Comments", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	closed := true
+	in := content.Input{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang, Title: entry.Title, CommentsClosed: &closed}
+	if _, err := f.content.Save(t.Context(), entry.ID, in, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := f.store.Compare(t.Context(), release.ID, entry.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.CommentsClosedChanged || c.Pinned.CommentsClosed || !c.Latest.CommentsClosed {
+		t.Errorf("comparison = %+v, want comments_closed changing from open in the pin to closed in the latest version", c)
+	}
+	preview, err := f.store.PreviewEntries(t.Context(), release.ID, f.editor)
+	if err != nil || len(preview) != 1 {
+		t.Fatalf("preview = %+v, %v, want the entry", preview, err)
+	}
+	if preview[0].CommentsClosed {
+		t.Error("preview closes comments with the latest value, want the pin's open value")
+	}
+
+	if _, err := f.store.Use(t.Context(), release.ID, entry.ID, "latest", f.editor); err != nil {
+		t.Fatal(err)
+	}
+	open := false
+	in.CommentsClosed = &open
+	if _, err := f.content.Save(t.Context(), entry.ID, in, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	c, err = f.store.Compare(t.Context(), release.ID, entry.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.CommentsClosedChanged || !c.Pinned.CommentsClosed || c.Latest.CommentsClosed {
+		t.Errorf("comparison after reopening = %+v, want comments_closed changing from closed in the pin to open in the latest version", c)
+	}
+	preview, err = f.store.PreviewEntries(t.Context(), release.ID, f.editor)
+	if err != nil || len(preview) != 1 {
+		t.Fatalf("preview after reopening = %+v, %v, want the entry", preview, err)
+	}
+	if !preview[0].CommentsClosed {
+		t.Error("preview reopens comments with the latest value, want the pin's closed value")
 	}
 }
 

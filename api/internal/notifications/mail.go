@@ -22,8 +22,8 @@ type Mailer interface {
 // MailArgs sends one queued email_outbox row.
 type MailArgs struct {
 	OutboxID uuid.UUID `json:"outbox_id"`
-	// IgnorePreferences sends the email also when the user has turned email off,
-	// and during their quiet hours.
+	// IgnorePreferences sends the email also when the user or the site has turned
+	// it off, and during the user's quiet hours.
 	IgnorePreferences bool `json:"ignore_preferences,omitempty"`
 }
 
@@ -44,23 +44,28 @@ func NewMailWorker(pool *pgxpool.Pool, mailer Mailer) *MailWorker {
 	return &MailWorker{pool: pool, mailer: mailer, now: time.Now}
 }
 
-// Work sends the email unless it was already sent or the user has since
-// turned email off. During the user's quiet hours it snoozes the job until
-// they end, which River does not count as an attempt. IgnorePreferences
-// overrides both.
+// Work sends the email unless it was already sent, or the user has since turned
+// email off, or the site has for this event. During the user's quiet hours it
+// snoozes the job until they end, which River does not count as an attempt.
+// IgnorePreferences overrides all three, but not a mark on the address, which the
+// mailer reports.
 func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	var (
-		status, to, subject, body string
-		enabled                   bool
-		start, end                *int16
-		tz                        string
+		status     string
+		m          email.Message
+		enabled    bool
+		start, end *int16
+		tz         string
 	)
 	err := w.pool.QueryRow(ctx, `
-		SELECT o.status, o.to_address, o.subject, o.body,
-			COALESCE(p.email_enabled, true), p.quiet_start, p.quiet_end, COALESCE(p.time_zone, 'UTC')
+		SELECT o.status, o.to_address, o.subject, o.body, o.mail_key, o.mail_values,
+			COALESCE(p.email_enabled, true) AND NOT EXISTS (
+				SELECT 1 FROM email_settings e JOIN notifications n ON n.event = ANY(e.events_off)
+				WHERE n.id = o.notification_id),
+			p.quiet_start, p.quiet_end, COALESCE(p.time_zone, 'UTC')
 		FROM email_outbox o
 		LEFT JOIN notification_preferences p ON p.user_id = o.user_id
-		WHERE o.id = $1`, job.Args.OutboxID).Scan(&status, &to, &subject, &body, &enabled, &start, &end, &tz)
+		WHERE o.id = $1`, job.Args.OutboxID).Scan(&status, &m.To, &m.Subject, &m.Text, &m.Key, &m.Values, &enabled, &start, &end, &tz)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -73,17 +78,12 @@ func (w *MailWorker) Work(ctx context.Context, job *river.Job[MailArgs]) error {
 	if !enabled && !job.Args.IgnorePreferences {
 		return w.finish(ctx, job.Args.OutboxID, "cancelled", "")
 	}
-	if start != nil && end != nil && !job.Args.IgnorePreferences {
-		loc, err := time.LoadLocation(tz)
-		if err != nil {
-			loc = time.UTC
-		}
-		now := w.now()
-		if until, quiet := quietUntil(now.In(loc), int(*start), int(*end)); quiet {
-			return river.JobSnooze(until.Sub(now))
-		}
+	if wait := quietFor(w.now(), start, end, tz); wait > 0 && !job.Args.IgnorePreferences {
+		return river.JobSnooze(wait)
 	}
-	if err := w.mailer.Send(ctx, email.Message{To: to, Subject: subject, Text: body}); err != nil {
+	if err := w.mailer.Send(ctx, m); errors.Is(err, email.ErrAddressMarked) {
+		return w.finish(ctx, job.Args.OutboxID, "cancelled", "")
+	} else if err != nil {
 		if job.Attempt >= job.MaxAttempts {
 			if ferr := w.finish(ctx, job.Args.OutboxID, "failed", err.Error()); ferr != nil {
 				return errors.Join(err, ferr)
@@ -108,6 +108,23 @@ func (w *MailWorker) finish(ctx context.Context, id uuid.UUID, status, lastError
 		return fmt.Errorf("update outbox email: %w", err)
 	}
 	return nil
+}
+
+// quietFor is how long the quiet hours from start to end in time zone tz still
+// last at now: 0 outside of them, or when a person has none.
+func quietFor(now time.Time, start, end *int16, tz string) time.Duration {
+	if start == nil || end == nil {
+		return 0
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		loc = time.UTC
+	}
+	until, quiet := quietUntil(now.In(loc), int(*start), int(*end))
+	if !quiet {
+		return 0
+	}
+	return until.Sub(now)
 }
 
 // quietUntil reports whether local falls inside the quiet window from start

@@ -73,3 +73,18 @@ test("the placeholder is the blurhash as a PNG, else the dominant colour", () =>
   expect(placeholderSrc({})).toBeUndefined();
   expect(placeholderSrc(null)).toBeUndefined();
 });
+
+test("the placeholder of one image is drawn once", () => {
+  let reads = 0;
+  const image = {
+    get blurhash() {
+      reads += 1;
+      return leftDarkRightLight;
+    },
+  };
+  const drawn = placeholderSrc(image);
+  const readsOnce = reads;
+  expect(placeholderSrc(image)).toBe(drawn);
+  expect(reads).toBe(readsOnce);
+  expect(placeholderSrc({ blurhash: redTopBlueBottom })).not.toBe(drawn);
+});
