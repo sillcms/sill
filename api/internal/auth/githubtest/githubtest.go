@@ -21,13 +21,14 @@ type GitHub struct {
 	// ClientID is the client the token exchange accepts.
 	ClientID string
 
-	mu          sync.Mutex
-	codes       map[string]issued
-	tokens      map[string]issued
-	tokenError  bool
-	tokenCalls  int
-	userCalls   int
-	lastTokenID string
+	mu                  sync.Mutex
+	codes               map[string]issued
+	tokens              map[string]issued
+	tokenError          bool
+	tokenErrorWithToken bool
+	tokenCalls          int
+	userCalls           int
+	lastTokenID         string
 }
 
 type issued struct {
@@ -51,13 +52,18 @@ func New(t *testing.T) *GitHub {
 		g.mu.Lock()
 		g.tokenCalls++
 		errorAnswer := g.tokenError
+		errorWithToken := g.tokenErrorWithToken
 		g.mu.Unlock()
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "bad form", http.StatusBadRequest)
 			return
 		}
 		if errorAnswer {
-			writeJSON(w, http.StatusOK, map[string]any{"error": "bad_verification_code", "error_description": "The code passed is incorrect or expired."})
+			answer := map[string]any{"error": "bad_verification_code", "error_description": "The code passed is incorrect or expired."}
+			if errorWithToken {
+				answer["access_token"] = "github-access-token-for-tests"
+			}
+			writeJSON(w, http.StatusOK, answer)
 			return
 		}
 		g.mu.Lock()
@@ -87,7 +93,11 @@ func New(t *testing.T) *GitHub {
 		g.mu.Lock()
 		account := g.tokens["github-access-token-for-tests"]
 		g.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"id": account.id, "login": account.login})
+		answer := map[string]any{"login": account.login}
+		if account.id != nil {
+			answer["id"] = account.id
+		}
+		writeJSON(w, http.StatusOK, answer)
 	})
 	g.srv = httptest.NewServer(mux)
 	t.Cleanup(g.srv.Close)
@@ -111,7 +121,7 @@ func (g *GitHub) URLs() Endpoints {
 
 // Issue registers the account code exchanges for. The authorize URL must carry
 // the parameters GitHub sign-in is specified to use; id may be any JSON value
-// so a test can register a malformed one.
+// so a test can register a malformed one, and a nil id leaves the field out.
 func (g *GitHub) Issue(authURL, code string, id any, login string) {
 	g.t.Helper()
 	u, err := url.Parse(authURL)
@@ -134,6 +144,15 @@ func (g *GitHub) AnswerTokenWithError() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.tokenError = true
+}
+
+// AnswerTokenWithErrorAndToken makes the token endpoint answer status 200
+// with an error object that also carries the test access token.
+func (g *GitHub) AnswerTokenWithErrorAndToken() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.tokenError = true
+	g.tokenErrorWithToken = true
 }
 
 // Counts reports token and user endpoint calls.

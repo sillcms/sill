@@ -12,6 +12,7 @@ describe('sso', () => {
 
   test('ssoMessage explains known reasons and falls back for unknown ones', () => {
     expect(ssoMessage('not_invited')).toContain('Ask an administrator');
+    expect(ssoMessage('not_linked')).toContain('not connected');
     expect(ssoMessage('invite_email_mismatch')).toContain('SSO email does not match the invite');
     expect(ssoMessage('<script>')).toBe(ssoMessage('failed'));
     expect(ssoMessage(undefined)).toBe('');

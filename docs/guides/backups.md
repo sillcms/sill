@@ -131,7 +131,7 @@ Copy the media files or bucket objects before you restore an older backup, and k
 
 ### Check the accounts afterwards
 
-The accounts are the ones in the dump, with the email addresses of that time. Anyone can ask for a password reset on the sign-in page, and the mail goes to the address in the database. With **Connect existing accounts by verified email** on, single sign-on finds an account by that address too. So start the API with `MAIL_DRIVER`, `OIDC_ISSUER_URL`, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` empty until you have checked the addresses. Password resets by email then answer `503`, nobody signs in through a provider, and invitations still work as links that you copy. If you have no password, `sill user reset-link` prints a link for your own account.
+The accounts are the ones in the dump, with the email addresses of that time. Anyone can ask for a password reset on the sign-in page, and the mail goes to the address in the database. With **Connect existing accounts by verified email** on, single sign-on finds an account by that address too. So start the API with `MAIL_DRIVER`, `OIDC_ISSUER_URL`, `OIDC_PROVIDERS`, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` empty until you have checked the addresses. Password resets by email then answer `503`, nobody signs in through a provider, and invitations still work as links that you copy. If you have no password, `sill user reset-link` prints a link for your own account.
 
 The script cannot know what changed after the dump was taken, so it prints this list. Check it as soon as the API runs, then set these variables again and restart the API:
 
