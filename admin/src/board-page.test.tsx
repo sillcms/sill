@@ -32,6 +32,7 @@ function entry(fields: Partial<Entry>): Entry {
     version: 1,
     translation_status: 'in_progress',
     source_changed: false,
+    comments_closed: false,
     excerpt: '',
     ...fields,
   };

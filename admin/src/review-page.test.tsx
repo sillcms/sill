@@ -23,6 +23,7 @@ test('the review screen names the entry by its type', async () => {
     version: 2,
     translation_status: 'in_progress',
     source_changed: false,
+    comments_closed: false,
     excerpt: '',
     translation_group: 'group',
     created_at: '',

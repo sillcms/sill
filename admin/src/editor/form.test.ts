@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import type { Entry } from '../entries';
 import { EntryFormSchema, formValues, toInput } from './form';
 
-const entry = {
+const entry: Entry = {
   id: 'e1',
   type: 'post',
   lang: 'en',
@@ -12,10 +12,17 @@ const entry = {
   translation_group: 'g1',
   status: 'draft',
   body: [],
-  seo: { title: 'Old', robots: 'noindex', custom: 1 },
+  seo: { title: 'Old', robots: 'noindex' },
   created_at: '',
   updated_at: '',
-} as unknown as Entry;
+  comments_closed: false,
+  version: 1,
+  translation_status: 'done',
+  source_changed: false,
+  excerpt: '',
+};
+// The API passes through SEO keys this version of the schema does not know.
+Object.assign(entry.seo, { custom: 1 });
 
 test('toInput keeps unknown SEO keys and drops emptied fields', () => {
   const values = formValues(entry);
@@ -81,4 +88,12 @@ test('the focus keyword goes out as typed, empty clears it, and its limit is 100
   // Counted in characters, not in bytes or UTF-16 units.
   expect(EntryFormSchema.safeParse({ ...values, focus_keyword: ` ${'🍞'.repeat(100)} ` }).success).toBe(true);
   expect(EntryFormSchema.safeParse({ ...values, focus_keyword: 'a'.repeat(101) }).success).toBe(false);
+});
+
+test('the comments choice reads the entry and goes out with the save', () => {
+  const values = formValues({ ...entry, comments_closed: true });
+  expect(values.comments_closed).toBe(true);
+  expect(toInput(entry, values).comments_closed).toBe(true);
+  values.comments_closed = false;
+  expect(toInput(entry, values).comments_closed).toBe(false);
 });

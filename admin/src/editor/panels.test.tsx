@@ -49,6 +49,7 @@ const entry: Entry = {
   version: 1,
   translation_status: 'done',
   source_changed: false,
+  comments_closed: false,
   excerpt: '',
 };
 
@@ -113,6 +114,7 @@ test('the AI usage rows name the site value next to Follow the site', () => {
     scheduled_publishing: true,
     require_approval: false,
     writing_brief: '',
+    comments: { enabled: false, types: [], blocked_words: [] },
     cache_lifetime_seconds: {},
     cache_lifetime_default_seconds: {},
     render_mode: null,

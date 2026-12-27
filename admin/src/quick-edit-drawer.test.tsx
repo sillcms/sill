@@ -50,6 +50,7 @@ const entry: Entry = {
   version: 2,
   translation_status: 'in_progress',
   source_changed: false,
+  comments_closed: false,
   excerpt: '',
   has_draft: false,
   translation_group: 'group',

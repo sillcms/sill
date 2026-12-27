@@ -60,13 +60,23 @@ describe('navGroups', () => {
     expect(items).not.toContain('publishing');
   });
 
+  test('comments:moderate alone shows Comments, and entries:read alone does not', () => {
+    expect(navGroups({ capabilities: ['comments:moderate'] }, counts).flatMap((g) => g.items.map((i) => i.id))).toContain('comments');
+    expect(navGroups({ capabilities: ['entries:read'] }, counts).flatMap((g) => g.items.map((i) => i.id))).not.toContain('comments');
+  });
+
+  test('the Comments item carries the pending count', () => {
+    const item = navGroups(holder('editor'), counts, undefined, 7).flatMap((g) => g.items).find((i) => i.id === 'comments');
+    expect(item?.count).toBe(7);
+  });
+
   test('an author sees neither users nor redirects', () => {
     expect(ids('author')).not.toContain('users');
     expect(ids('author')).not.toContain('redirects');
   });
 
   test('an editor sees every content screen but not users', () => {
-    expect(ids('editor')).toEqual(['home', 'board', 'calendar', 'releases', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens', 'integrations', 'publishing']);
+    expect(ids('editor')).toEqual(['home', 'board', 'calendar', 'releases', 'pages', 'posts', 'comments', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens', 'integrations', 'publishing']);
   });
 
   // Each hidden item's screen reads an endpoint the role is refused:

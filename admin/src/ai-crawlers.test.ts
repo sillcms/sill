@@ -20,6 +20,7 @@ function settings(agent_settings: SiteSettings['agent_settings']): SiteSettings 
     scheduled_publishing: true,
     require_approval: false,
     writing_brief: '',
+    comments: { enabled: false, types: [], blocked_words: [] },
     cache_lifetime_seconds: {},
     cache_lifetime_default_seconds: {},
     render_mode: null,

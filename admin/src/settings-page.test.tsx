@@ -50,6 +50,7 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
     scheduled_publishing: true,
     require_approval: false,
     writing_brief: '',
+    comments: { enabled: false, types: [], blocked_words: [] },
     cache_lifetime_seconds: {},
     cache_lifetime_default_seconds: {},
     render_mode: null,
@@ -128,6 +129,10 @@ test('editorial and publishing have their own working controls', async () => {
   expect(editorial).toContain('<h1>Editorial</h1>');
   expect(editorial).toContain('Require approval before publishing');
   expect(editorial).toContain('name="writing_brief"');
+  expect(editorial).toContain('Allow visitor comments');
+  expect(editorial).toContain('Comments will appear on the site in a later version.');
+  expect(editorial).toContain('Blocked words');
+  expect(editorial).toContain('name="comments.blocked_words"');
   expect(editorial).not.toContain('Scheduled publishing');
   const publishing = await renderPage('administrator', 'publishing');
   expect(publishing).toContain('<h1>Publishing</h1>');
