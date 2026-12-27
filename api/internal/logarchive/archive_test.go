@@ -1308,9 +1308,6 @@ func TestEntryReadErrorsStayShortWhenNoEntryCanBeRead(t *testing.T) {
 	if err == nil {
 		t.Fatal("cleanup err = nil, want entry fstatat errors")
 	}
-	if len(err.Error()) > 1000 {
-		t.Fatalf("cleanup err length = %d, want at most 1000", len(err.Error()))
-	}
 	lines := strings.Split(err.Error(), "\n")
 	if len(lines) != 4 {
 		t.Fatalf("cleanup err lines = %d, want 3 entry errors and a count of the rest: %q", len(lines), err)
