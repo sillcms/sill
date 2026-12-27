@@ -19,7 +19,7 @@ var BuiltInColumns = []string{"title", "stage", "author", "note", "by", "updated
 var reservedKeys = []string{
 	"id", "type", "slug", "lang", "translation_group", "author_id", "status", "translation_status", "source_changed",
 	"title", "body", "seo", "published_at", "publish_at", "created_at", "updated_at", "version", "cover_media_id",
-	"cover", "excerpt", "trashed_at", "fields",
+	"cover", "excerpt", "comments_closed", "trashed_at", "fields",
 	// The entry list uses "all" for no type filter.
 	"all",
 }
