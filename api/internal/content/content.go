@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/comments"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/model"
@@ -1079,7 +1080,9 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 // release, needs the right to publish it. A nil user is an internal caller and
 // skips the permission check.
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, error) {
-	return s.write(ctx, id, u, true, nil, false, func(tx pgx.Tx) (Entry, error) {
+	return s.writeAfter(ctx, id, u, true, nil, false, func(tx pgx.Tx) error {
+		return comments.LockModerationTx(ctx, tx)
+	}, func(tx pgx.Tx) (Entry, error) {
 		if err := checkDeleteTx(ctx, tx, id, u); err != nil {
 			return Entry{}, err
 		}

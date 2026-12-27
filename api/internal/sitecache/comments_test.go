@@ -28,6 +28,11 @@ type commentOriginSeen struct {
 
 func newCommentDoor(t *testing.T, seen *commentOriginSeen, renders *atomic.Int64) *fiber.App {
 	t.Helper()
+	return newCommentDoorWithCache(t, seen, renders, &OffStore{})
+}
+
+func newCommentDoorWithCache(t *testing.T, seen *commentOriginSeen, renders *atomic.Int64, cache Store) *fiber.App {
+	t.Helper()
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		renders.Add(1)
 		body, _ := io.ReadAll(r.Body)
@@ -44,7 +49,7 @@ func newCommentDoor(t *testing.T, seen *commentOriginSeen, renders *atomic.Int64
 	}))
 	t.Cleanup(origin.Close)
 	app, err := NewApp(Config{
-		Origin: origin.URL, SiteURL: "https://site.example", Cache: &OffStore{}, Timeout: time.Second,
+		Origin: origin.URL, SiteURL: "https://site.example", Cache: cache, Timeout: time.Second,
 		SiteKey: "front door test key", CDNTagHeader: "Cache-Tag",
 	})
 	if err != nil {
@@ -125,6 +130,30 @@ func TestCommentFormPathsPassUncachedAndStripCredentials(t *testing.T) {
 	}
 	if seen.cookie != "" || seen.authorization != "" || seen.siteKey != "front door test key" {
 		t.Fatalf("POST headers reached renderer: cookie %q authorization %q site key %q", seen.cookie, seen.authorization, seen.siteKey)
+	}
+}
+
+func TestCommentFormIsNeverKeptInThePageCache(t *testing.T) {
+	var seen commentOriginSeen
+	var renders atomic.Int64
+	cache := NewMemoryStore(1 << 20)
+	app := newCommentDoorWithCache(t, &seen, &renders, cache)
+	entryID := uuid.New().String()
+	path := "/_comments/" + entryID + "/new"
+	if status, _, _ := commentRequest(t, app, http.MethodGet, path, nil, nil); status != http.StatusOK {
+		t.Fatalf("read status = %d, want 200", status)
+	}
+	if status, _, _ := commentRequest(t, app, http.MethodPost, path, strings.NewReader("x=1"), postHeaders()); status != http.StatusOK {
+		t.Fatalf("post status = %d, want 200", status)
+	}
+	cache.mu.Lock()
+	keys := make([]string, 0, len(cache.entries))
+	for key := range cache.entries {
+		keys = append(keys, key)
+	}
+	cache.mu.Unlock()
+	if len(keys) != 0 {
+		t.Fatalf("comment form left cache entries %v", keys)
 	}
 }
 
@@ -290,5 +319,18 @@ func TestCommentFormIsGoneInMaintenanceAndStaticModes(t *testing.T) {
 	}
 	if status, _, _ := commentRequest(t, maintenance, http.MethodGet, path, nil, nil); status != http.StatusServiceUnavailable {
 		t.Fatalf("maintenance form status = %d, want 503", status)
+	}
+	static, err := NewApp(Config{Origin: origin.URL, SiteURL: "https://site.example", Cache: &OffStore{}, Timeout: time.Second, StaticDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := renders.Load()
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		if status, _, _ := commentRequest(t, static, method, path, strings.NewReader("x=1"), postHeaders()); status != http.StatusNotFound {
+			t.Fatalf("static form %s status = %d, want 404", method, status)
+		}
+	}
+	if renders.Load() != before {
+		t.Fatal("a static-mode form reached the renderer")
 	}
 }

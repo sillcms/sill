@@ -1,11 +1,13 @@
 package content_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -37,6 +39,54 @@ func validInput(slug, lang string) content.Input {
 
 func bodyWithImage(fields string) json.RawMessage {
 	return json.RawMessage(`[{"_type":"block"},{"_type":"block"},{"_type":"image",` + fields + `}]`)
+}
+
+func TestDeleteTakesTheCommentModerationLockBeforeEntryRows(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+	entry, err := store.Create(ctx, validInput("delete-comment-lock", "en"), &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	moderation, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = moderation.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := moderation.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('comment_moderation'))`); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := store.Delete(ctx, entry.ID, nil)
+		deleted <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("delete did not wait for the comment moderation lock")
+		}
+	}
+	// While delete waits for the moderation lock it must hold no entry row lock:
+	// moderation can still finish with the rows it needs, and the two cannot deadlock.
+	if _, err := moderation.Exec(ctx, `SELECT id FROM entries WHERE id = $1 FOR UPDATE`, entry.ID); err != nil {
+		t.Fatalf("the waiting delete holds the entry row: %v", err)
+	}
+	if err := moderation.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatalf("delete after moderation finished: %v", err)
+	}
 }
 
 func TestCreateRefusesMissingAuthor(t *testing.T) {
