@@ -164,10 +164,14 @@ func StripControls(text string) string {
 	}, strings.ReplaceAll(text, "\r\n", "\n"))
 }
 
+// blankLetters are the letters and symbols that show nothing: the Hangul fillers
+// and the empty Braille pattern.
+const blankLetters = "\u115f\u1160\u3164\uffa0\u2800"
+
 // hasVisibleText reports whether text shows at least one character of its own.
 func hasVisibleText(text string) bool {
 	return strings.IndexFunc(text, func(r rune) bool {
-		return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S)
+		return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S) && !strings.ContainsRune(blankLetters, r)
 	}) >= 0
 }
 
@@ -181,7 +185,7 @@ func checkLength(field, label, text string, min, max int) error {
 	return nil
 }
 
-var linkPattern = regexp.MustCompile(`(?i)\b(?:https?://|www\.)`)
+var linkPattern = regexp.MustCompile(`(?i)\b(?:https?://(?:www\.)?|www\.)`)
 
 func linkCount(text string) int {
 	return len(linkPattern.FindAllString(text, -1))
@@ -286,7 +290,7 @@ func decodeFormSettings(raw []byte) (storedFormSettings, error) {
 // transaction, so a close or deletion that commits first is seen; one that
 // commits after the insert is ordered after it. Nothing is published here.
 //
-// The entry's row is the only lock a visitor's text can make this wait for. An
+// It waits only for the entry's row and the row of the comment it answers. An
 // advisory lock on a hash of the text would not be: hashtextextended can be run
 // backwards, so a visitor could aim at a lock the server uses itself.
 func (s *Store) Submit(ctx context.Context, in SubmissionInput) (SubmissionResult, error) {

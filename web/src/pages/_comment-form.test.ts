@@ -184,6 +184,13 @@ test("a closed or disabled form is 404 on read and send, without a renderer fall
   expect(await sent.text()).not.toContain("<form");
 });
 
+test("a comment sent just before the entry closed still gets its thank-you page", async () => {
+  formAnswer = () => json({ error: "not found" }, 404);
+  const response = await render(sentRoute, new Request(`https://site.example/_comments/${entryID}/sent`, { headers: { "x-sill-site-key": siteKey } }));
+  expect(response.status).toBe(200);
+  expect(await response.text()).toContain("<h1>Thank you</h1>");
+});
+
 test("the thank-you page uses the site shell and never says whether the comment was spam", async () => {
   const response = await render(sentRoute, new Request(`https://site.example/_comments/${entryID}/sent`, { headers: { "x-sill-site-key": siteKey } }));
   expect(response.status).toBe(200);

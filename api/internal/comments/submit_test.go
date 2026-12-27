@@ -109,7 +109,7 @@ func TestSubmitRefusesInvisibleTextAndCountsALineBreakOnce(t *testing.T) {
 	pool := testdb.Open(t)
 	entryID := entry(t, pool, "en", "submit-invisible")
 	openComments(t, pool, []string{"post"})
-	for _, hidden := range []string{"\u200e", "\u200f", "\u061c", "\u200b", "\u200d", "\u2060\ufeff"} {
+	for _, hidden := range []string{"\u200e", "\u200f", "\u061c", "\u200b", "\u200d", "\u2060\ufeff", "\u3164", "\u2800"} {
 		in := submission(entryID, time.Now().Add(-time.Minute))
 		in.Name = hidden
 		var validation comments.ValidationError
@@ -228,6 +228,18 @@ func TestSubmitMarksEverySpamRuleSpam(t *testing.T) {
 				t.Fatalf("stored count/state = %d %q, want one spam", count, state)
 			}
 		})
+	}
+}
+
+func TestSubmitAllowsTwoLinks(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "submit-two-links")
+	openComments(t, pool, []string{"post"})
+	in := submission(entryID, time.Now().Add(-time.Minute))
+	in.Body = "See https://www.a.example and http://www.b.example"
+	got, err := store(pool).Submit(t.Context(), in)
+	if err != nil || got.State != comments.StatePending {
+		t.Fatalf("two links = %+v, %v; want pending", got, err)
 	}
 }
 

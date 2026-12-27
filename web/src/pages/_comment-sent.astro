@@ -5,22 +5,19 @@ import "../components/comments.css";
 
 const entry = Astro.params.entry ?? "";
 const siteKey = Astro.request.headers.get(siteKeyHeader);
-const notFound = () =>
-  new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Not found</title></head><body><h1>Not found</h1></body></html>', {
-    status: 404,
-    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
-  });
 if (Astro.request.method !== "GET" && Astro.request.method !== "HEAD") {
   return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
 }
 const [target, langs, settings] = await Promise.all([commentFormTarget(entry, null, siteKey, Astro.request.signal), languages(), siteSettings()]);
-if (!target) return notFound();
+// The comment is stored by now. An entry closed a moment later has no form to
+// read its language from, but the writer still gets the confirmation.
+const lang = target?.lang ?? langs.find((language) => language.is_default)?.code ?? "en";
 Astro.response.headers.set("Cache-Control", "no-store");
 Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
 const theme = activeTheme(settings);
 const ThemeLayout = theme.Layout;
 ---
-<ThemeLayout lang={target.lang} langs={langs} settings={settings}>
+<ThemeLayout lang={lang} langs={langs} settings={settings}>
   <title slot="head">Comment sent</title>
   <meta slot="head" name="robots" content="noindex, nofollow" />
   <article class="comment-form-page" lang="en">

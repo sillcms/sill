@@ -118,7 +118,11 @@ func TestCommentFormPathsPassUncachedAndStripCredentials(t *testing.T) {
 	}
 
 	values := url.Values{"token": {"token"}, "name": {"A visitor"}, "email": {"writer@example.com"}, "body": {"Text"}}
-	status, header, _ := commentRequest(t, app, http.MethodPost, path, strings.NewReader(values.Encode()), postHeaders())
+	sending := postHeaders()
+	for name, value := range headers {
+		sending[name] = value
+	}
+	status, header, _ := commentRequest(t, app, http.MethodPost, path, strings.NewReader(values.Encode()), sending)
 	if status != http.StatusOK {
 		t.Fatalf("POST status = %d, want 200", status)
 	}
@@ -255,6 +259,25 @@ func TestCommentFormOriginChecks(t *testing.T) {
 		}
 		if tc.want != http.StatusOK && renders.Load() != before {
 			t.Fatalf("%s reached the renderer", tc.name)
+		}
+	}
+}
+
+func TestSameCommentOriginKnowsDefaultPorts(t *testing.T) {
+	for _, tc := range []struct {
+		origin, site string
+		want         bool
+	}{
+		{"https://site.example", "https://site.example:443", true},
+		{"https://Site.example:443", "https://site.example/", true},
+		{"http://site.example", "http://site.example:80", true},
+		{"http://127.0.0.1:8080", "http://127.0.0.1:8080", true},
+		{"http://site.example", "https://site.example", false},
+		{"https://site.example:8443", "https://site.example", false},
+		{"http://site.example:443", "https://site.example", false},
+	} {
+		if got := sameCommentOrigin(tc.origin, tc.site); got != tc.want {
+			t.Errorf("sameCommentOrigin(%q, %q) = %v, want %v", tc.origin, tc.site, got, tc.want)
 		}
 	}
 }

@@ -3,6 +3,7 @@ package sitecache
 import (
 	"fmt"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -152,7 +153,17 @@ func sameCommentOrigin(raw, site string) bool {
 	if err != nil || expected.Host == "" {
 		return false
 	}
-	return strings.EqualFold(u.Scheme, expected.Scheme) && strings.EqualFold(u.Host, expected.Host)
+	return strings.EqualFold(u.Scheme, expected.Scheme) && hostPort(u) == hostPort(expected)
+}
+
+// hostPort is the host of u with its port written out, because a browser leaves
+// the scheme's own port out of Origin.
+func hostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[strings.ToLower(u.Scheme)]
+	}
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 
 func newCommentLimiter(rate int, now func() time.Time) *auth.RateLimiter {
