@@ -308,7 +308,7 @@ func waitForPruneToBlock(t *testing.T, pool *pgxpool.Pool) {
 	for time.Now().Before(deadline) {
 		var waiting bool
 		err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT ctid::text FROM purge_generations%')`).Scan(&waiting)
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'SELECT ctid::text FROM purge_generations%')`).Scan(&waiting)
 		if err != nil {
 			t.Fatalf("read pg_stat_activity: %v", err)
 		}
