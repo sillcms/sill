@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS comments (
     entry_id         uuid NOT NULL REFERENCES entries (id) ON DELETE CASCADE,
     parent_id        uuid,
     name             text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
-    email            text CHECK (email IS NULL OR char_length(email) <= 254),
+    email            text CHECK (char_length(email) <= 254 AND email = lower(email) AND email !~ '^\s|\s$'),
     body             text NOT NULL CHECK (char_length(body) BETWEEN 1 AND 5000),
     state            text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'approved', 'spam', 'trash')),
     version          integer NOT NULL DEFAULT 1 CHECK (version >= 1),

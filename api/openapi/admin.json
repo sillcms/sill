@@ -22382,14 +22382,9 @@
       },
       "CommentEntry": {
           "type": "object",
-          "description": "The entry a comment belongs to.",
+          "description": "The entry a comment belongs to. For an unpublished entry the caller may not open it holds only id and restricted; otherwise everything but restricted is present.",
           "required": [
-              "id",
-              "type",
-              "slug",
-              "lang",
-              "title",
-              "status"
+              "id"
           ],
           "properties": {
               "id": {
@@ -22417,6 +22412,10 @@
                       "private",
                       "trash"
                   ]
+              },
+              "restricted": {
+                  "type": "boolean",
+                  "description": "True when the caller may not open the entry; absent otherwise"
               }
           }
       },

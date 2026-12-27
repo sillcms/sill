@@ -29,6 +29,10 @@ func registerCommentRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		u, _ := auth.UserFromContext(c)
+		for i := range list {
+			list[i].Entry = list[i].Entry.For(u)
+		}
 		return c.JSON(fiber.Map{"data": list, "total": total})
 	})
 	adm.Get("/comments/:id", moderate, func(c fiber.Ctx) error {
@@ -40,7 +44,7 @@ func registerCommentRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, comment)
+		return sendComment(c, comment)
 	})
 	adm.Patch("/comments/:id", moderate, func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
@@ -61,7 +65,7 @@ func registerCommentRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, comment)
+		return sendComment(c, comment)
 	})
 	adm.Post("/comments/bulk", moderate, func(c fiber.Ctx) error {
 		in, err := bindBody[struct {
@@ -92,4 +96,10 @@ func registerCommentRoutes(adm fiber.Router, d Deps) {
 		noteAudit(c, auditNote{Changes: int(deleted)})
 		return c.JSON(fiber.Map{"data": fiber.Map{"deleted": deleted}})
 	})
+}
+
+func sendComment(c fiber.Ctx, comment comments.Comment) error {
+	u, _ := auth.UserFromContext(c)
+	comment.Entry = comment.Entry.For(u)
+	return sendData(c, fiber.StatusOK, comment)
 }

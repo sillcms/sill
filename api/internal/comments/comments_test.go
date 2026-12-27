@@ -1,6 +1,7 @@
 package comments_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -162,6 +163,70 @@ func TestPurgeExpiredDeletesTrashAfterThirtyDaysOnly(t *testing.T) {
 	}
 	if !recentExists {
 		t.Fatal("29-day trash comment was purged")
+	}
+}
+
+// A moderator's change locks its comments in id order. The purge must do the
+// same, or the two end in a deadlock.
+func TestPurgeExpiredLocksInIDOrder(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "purge-order")
+	low, high := uuid.MustParse("00000000-0000-4000-8000-000000000001"), uuid.MustParse("ffffffff-0000-4000-8000-000000000001")
+	// The high id is written first and is older, so a scan of the table and one
+	// of the date index both reach it first.
+	for i, id := range []uuid.UUID{high, low} {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO comments (id, entry_id, name, body, state, state_changed_at)
+			VALUES ($1, $2, 'A visitor', 'Text', 'spam', now() - make_interval(days => $3))`, id, entryID, 40-i); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	lock := func(id uuid.UUID) error {
+		_, err := tx.Exec(t.Context(), `SELECT 1 FROM comments WHERE id = $1 FOR UPDATE`, id)
+		return err
+	}
+	if err := lock(low); err != nil {
+		t.Fatal(err)
+	}
+	purged := make(chan error, 1)
+	go func() { purged <- comments.PurgeExpired(t.Context(), pool) }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the purge never waited for the locked comment")
+		}
+	}
+	if err := lock(high); err != nil {
+		t.Errorf("lock the second comment while the purge waits for the first: %v", err)
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-purged; err != nil {
+		t.Errorf("PurgeExpired: %v", err)
+	}
+}
+
+func TestStoredEmailIsAlwaysNormalized(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "stored-email")
+	for _, email := range []string{"Person@example.com", " person@example.com", "person@example.com\t"} {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO comments (id, entry_id, name, email, body)
+			VALUES ($1, $2, 'A visitor', $3, 'Text')`, uuid.New(), entryID, email); err == nil {
+			t.Errorf("%q was stored; deleting by address would miss it", email)
+		}
 	}
 }
 

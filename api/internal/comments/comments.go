@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 )
@@ -43,14 +44,26 @@ func (e ValidationError) Error() string { return e.Msg }
 // ValidationField names the input field the message belongs to.
 func (e ValidationError) ValidationField() string { return e.Field }
 
-// EntryRef is the entry a comment belongs to.
+// EntryRef is the entry a comment belongs to. Restricted is set, and all but
+// the id left out, for one the caller may not open.
 type EntryRef struct {
-	ID     uuid.UUID `json:"id"`
-	Type   string    `json:"type"`
-	Slug   string    `json:"slug"`
-	Lang   string    `json:"lang"`
-	Title  string    `json:"title"`
-	Status string    `json:"status"`
+	ID         uuid.UUID  `json:"id"`
+	Type       string     `json:"type,omitempty"`
+	Slug       string     `json:"slug,omitempty"`
+	Lang       string     `json:"lang,omitempty"`
+	Title      string     `json:"title,omitempty"`
+	Status     string     `json:"status,omitempty"`
+	Restricted bool       `json:"restricted,omitempty"`
+	AuthorID   *uuid.UUID `json:"-"`
+}
+
+// For is what u may see of the entry: everything of a published one, which
+// visitors can read too, and otherwise only what the entry itself would show u.
+func (e EntryRef) For(u *auth.User) EntryRef {
+	if e.Status == "published" || u.Has(auth.CapEntriesRead) && auth.CanAccessEntry(u, e.AuthorID) {
+		return e
+	}
+	return EntryRef{ID: e.ID, Restricted: true}
 }
 
 // Comment is one stored comment. Email is shown only behind comments:moderate.
@@ -125,13 +138,13 @@ func checkEmail(email string) error {
 
 const selectCols = `c.id, c.entry_id, c.parent_id, c.name, c.email, c.body, c.state, c.version,
 	c.created_at, c.updated_at, c.state_changed_at, c.source, c.original_id, c.original_date,
-	e.type, e.slug, e.lang, e.title, e.status`
+	e.type, e.slug, e.lang, e.title, e.status, e.author_id`
 
 func scanComment(row pgx.Row) (Comment, error) {
 	var out Comment
 	err := row.Scan(&out.ID, &out.EntryID, &out.ParentID, &out.Name, &out.Email, &out.Body, &out.State, &out.Version,
 		&out.CreatedAt, &out.UpdatedAt, &out.StateChangedAt, &out.Source, &out.OriginalID, &out.OriginalDate,
-		&out.Entry.Type, &out.Entry.Slug, &out.Entry.Lang, &out.Entry.Title, &out.Entry.Status)
+		&out.Entry.Type, &out.Entry.Slug, &out.Entry.Lang, &out.Entry.Title, &out.Entry.Status, &out.Entry.AuthorID)
 	out.Entry.ID = out.EntryID
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, ErrNotFound
@@ -147,7 +160,7 @@ func collectComments(rows pgx.Rows, err error) ([]Comment, error) {
 		var out Comment
 		err := row.Scan(&out.ID, &out.EntryID, &out.ParentID, &out.Name, &out.Email, &out.Body, &out.State, &out.Version,
 			&out.CreatedAt, &out.UpdatedAt, &out.StateChangedAt, &out.Source, &out.OriginalID, &out.OriginalDate,
-			&out.Entry.Type, &out.Entry.Slug, &out.Entry.Lang, &out.Entry.Title, &out.Entry.Status)
+			&out.Entry.Type, &out.Entry.Slug, &out.Entry.Lang, &out.Entry.Title, &out.Entry.Status, &out.Entry.AuthorID)
 		out.Entry.ID = out.EntryID
 		return out, err
 	})
