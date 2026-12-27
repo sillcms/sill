@@ -173,19 +173,24 @@ function SSOCard({ settings, roles }: { settings: OIDCSettings; roles: readonly 
   });
 
   const provider = settings.provider;
+  const showPolicyRules = provider !== '' || settings.providers.length === 0;
   return (
     <form aria-label="Single sign-on" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
       <Card
         title="Single sign-on"
         description={
           provider
-            ? 'The providers are set in the server configuration. A further provider signs in only an account connected on Account security.'
-            : 'No provider is configured. Set OIDC_ISSUER_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET on the server to turn it on; these rules apply once it is.'
+            ? 'The providers are set in the server configuration. GitHub and further OpenID Connect providers sign in only an account connected on Account security.'
+            : settings.providers.length > 0
+              ? 'The providers are set in the server configuration. GitHub signs in only an account connected on Account security.'
+              : 'No provider is configured. Set OIDC_ISSUER_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET, or GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, on the server to turn it on; these rules apply to an OpenID Connect provider once it is.'
         }
         footer={
-          <Button type="submit" variant="primary" busy={save.isPending} disabled={!isDirty}>
-            {save.isPending ? 'Saving…' : 'Save'}
-          </Button>
+          showPolicyRules ? (
+            <Button type="submit" variant="primary" busy={save.isPending} disabled={!isDirty}>
+              {save.isPending ? 'Saving…' : 'Save'}
+            </Button>
+          ) : undefined
         }
       >
         {settings.providers.length > 0 && (
@@ -203,60 +208,64 @@ function SSOCard({ settings, roles }: { settings: OIDCSettings; roles: readonly 
             ))}
           </dl>
         )}
-        <Field
-          label="Allowed email domains"
-          description="One per line, such as example.com. Leave empty to allow any domain. For Google Workspace, enter every domain your people's email addresses use."
-          error={errors.allowed_domains?.message}
-        >
-          <Textarea rows={3} spellCheck={false} autoComplete="off" {...register('allowed_domains')} />
-        </Field>
-        <Controller
-          control={control}
-          name="invite_only"
-          render={({ field }) => (
-            <Switch checked={field.value} onCheckedChange={field.onChange}>
-              Invite only: only people who already have an account can sign in
-            </Switch>
-          )}
-        />
-        <Controller
-          control={control}
-          name="default_role"
-          render={({ field }) => (
-            <Select
-              label="Role for new accounts"
-              // Administrator is not offered: a domain rule must never hand out full control.
-              options={roleOptions(roles, field.value).filter((r) => r.value !== 'administrator')}
-              value={field.value}
-              onValueChange={field.onChange}
-              disabled={inviteOnly}
-              description={
-                inviteOnly
-                  ? 'Not used while sign-in is invite only.'
-                  : 'Given to someone the first time they sign in with the provider.'
-              }
+        {showPolicyRules && (
+          <>
+            <Field
+              label="Allowed email domains"
+              description="One per line, such as example.com. Leave empty to allow any domain. For Google Workspace, enter every domain your people's email addresses use."
+              error={errors.allowed_domains?.message}
+            >
+              <Textarea rows={3} spellCheck={false} autoComplete="off" {...register('allowed_domains')} />
+            </Field>
+            <Controller
+              control={control}
+              name="invite_only"
+              render={({ field }) => (
+                <Switch checked={field.value} onCheckedChange={field.onChange}>
+                  Invite only: only people who already have an account can sign in
+                </Switch>
+              )}
             />
-          )}
-        />
-        <Controller
-          control={control}
-          name="link_verified_email"
-          render={({ field }) => (
-            <Switch checked={field.value} onCheckedChange={field.onChange}>
-              Connect existing accounts by verified email. Turn on only when the provider owns your domain's
-              mailboxes, as Google does for a Google Workspace domain. With Google, only Workspace accounts and Gmail
-              addresses are connected. Administrators are never connected this way.
-            </Switch>
-          )}
-        />
-        {provider && inviteOnly && !linkVerified && (
-          <p className="pg-note">
-            These rules let nobody start signing in with {provider} on their own. It works only for accounts already
-            connected to it and for people who accept an invite with it. To let in people who already have an account,
-            turn on connecting by verified email. To let in new people, turn off invite only.
-          </p>
+            <Controller
+              control={control}
+              name="default_role"
+              render={({ field }) => (
+                <Select
+                  label="Role for new accounts"
+                  // Administrator is not offered: a domain rule must never hand out full control.
+                  options={roleOptions(roles, field.value).filter((r) => r.value !== 'administrator')}
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  disabled={inviteOnly}
+                  description={
+                    inviteOnly
+                      ? 'Not used while sign-in is invite only.'
+                      : 'Given to someone the first time they sign in with the provider.'
+                  }
+                />
+              )}
+            />
+            <Controller
+              control={control}
+              name="link_verified_email"
+              render={({ field }) => (
+                <Switch checked={field.value} onCheckedChange={field.onChange}>
+                  Connect existing accounts by verified email. Turn on only when the provider owns your domain's
+                  mailboxes, as Google does for a Google Workspace domain. With Google, only Workspace accounts and Gmail
+                  addresses are connected. Administrators are never connected this way.
+                </Switch>
+              )}
+            />
+            {provider && inviteOnly && !linkVerified && (
+              <p className="pg-note">
+                These rules let nobody start signing in with {provider} on their own. It works only for accounts already
+                connected to it and for people who accept an invite with it. To let in people who already have an account,
+                turn on connecting by verified email. To let in new people, turn off invite only.
+              </p>
+            )}
+            <FormAlert errors={errors} />
+          </>
         )}
-        <FormAlert errors={errors} />
       </Card>
       <Dialog
         open={blocker.status === 'blocked'}

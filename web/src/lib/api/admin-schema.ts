@@ -4214,7 +4214,7 @@ export interface paths {
         };
         /**
          * List the signed-in user's connected accounts
-         * @description Returns only safe account fields: never the provider subject or other claims. The list is empty when no provider is configured and nothing is connected.
+         * @description Returns only safe account fields: never the provider subject or other claims. The list is empty when no provider is configured and nothing is connected. An account of a provider that gives no email, such as GitHub, is left out unless `include=without_email` is sent.
          */
         get: operations["listConnectedAccounts"];
         put?: never;
@@ -4275,7 +4275,7 @@ export interface paths {
         };
         /**
          * Start a single sign-on: sets the cms_oidc_binding cookie and redirects to the provider
-         * @description A browser navigation, not an API call. The sign-in state is single-use, bound to this browser through the cookie and valid for 10 minutes; the provider request carries S256 PKCE and a nonce.
+         * @description A browser navigation, not an API call. The sign-in state is single-use, bound to this browser through the cookie and valid for 10 minutes; the provider request carries S256 PKCE, and an OpenID Connect request carries a nonce.
          */
         get: operations["startOIDCSignIn"];
         put?: never;
@@ -4314,8 +4314,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A further provider's redirect back: verifies the sign-in and starts a session
-         * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure, as the main provider's callback does. The key must name a configured further provider; a state started for another provider is refused before any request goes to a provider.
+         * A further provider's or GitHub's redirect back: verifies the sign-in and starts a session
+         * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure, as the main provider's callback does. The key must name a configured further provider or github; a state started for another provider is refused before any request goes to a provider. GitHub signs in only an identity already connected to a Sill account, identifies it by the numeric account id and updates the stored username; no email is read or stored.
          */
         get: operations["finishOIDCSignInWithProvider"];
         put?: never;
@@ -7950,7 +7950,7 @@ export interface components {
              * @enum {string}
              */
             method: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc" | "trusted_browser";
-            /** @description Key of the single sign-on provider this attempt used (`main` or a key of OIDC_PROVIDERS); absent before it was recorded and for every other method. Never an issuer address */
+            /** @description Key of the single sign-on provider this attempt used (`main`, a key of OIDC_PROVIDERS, or `github` for the GitHub OAuth provider); absent before it was recorded and for every other method. Never an issuer address */
             provider_key?: string;
             /** @description Display name of the single sign-on provider when this attempt was recorded; absent before it was recorded and for every other method. Never an issuer address or an account email address */
             provider_name?: string;
@@ -7978,15 +7978,14 @@ export interface components {
             provider: string;
             /** @description Key of the configured provider this account belongs to; absent for an issuer no longer configured. */
             provider_key?: string;
-            /**
-             * Format: email
-             * @description Verified email the provider gave when the account was connected or last used.
-             */
-            email: string;
+            /** @description Verified email the provider gave when the account was connected or last used. Empty only for an account without one, which `include=without_email` adds to the list. */
+            email: string | "";
             /** Format: date-time */
             connected_at: string;
             /** @description Whether the account is of a provider configured now. */
             current: boolean;
+            /** @description Username the provider gave when the account was connected or last used; present for GitHub. */
+            username?: string;
         };
         Passkey: {
             /** Format: uuid */
@@ -8107,13 +8106,13 @@ export interface components {
         };
         OIDCProvider: {
             enabled: boolean;
-            /** @description Main provider name for the sign-in button; empty when single sign-on is off. */
+            /** @description Main provider name for the sign-in button; empty when no main provider is configured. */
             name: string;
             /** @description Every configured provider, main first. Issuer addresses are never exposed to anonymous callers. */
             providers: components["schemas"]["OIDCProviderSummary"][];
         };
         OIDCProviderSummary: {
-            /** @description Provider key: main for the provider OIDC_ISSUER_URL configures, otherwise a key from OIDC_PROVIDERS. */
+            /** @description Provider key: main for the provider OIDC_ISSUER_URL configures, a key from OIDC_PROVIDERS, or github for the GitHub OAuth provider. */
             key: string;
             /** @description Provider name for the sign-in button. */
             name: string;
@@ -8137,7 +8136,7 @@ export interface components {
             link_verified_email: boolean;
         };
         OIDCSettings: {
-            /** @description Main provider name from the server configuration; empty when single sign-on is off. */
+            /** @description Main provider name from the server configuration; empty when no main provider is configured. */
             provider: string;
             /** @description Number of users with an account of the main provider. */
             users: number;
@@ -17582,7 +17581,10 @@ export interface operations {
     };
     listConnectedAccounts: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `without_email` also lists accounts whose provider gives no email; their `email` is empty and `username` names them. */
+                include?: "without_email";
+            };
             header?: never;
             path?: never;
             cookie?: never;

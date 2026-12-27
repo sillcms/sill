@@ -37,7 +37,7 @@ Removing a passkey or an authenticator ends the other sessions signed in that wa
 
 ## Connect a single sign-on account
 
-**Account security** shows **Connected accounts** when a provider is configured, or while an account of a provider that is no longer configured is still connected. Choose **Connect \<provider\>**, enter your password, and finish at the provider in the same browser. The provider's email must be verified and allowed by the single sign-on rules, but it doesn't have to be your email in Sill.
+**Account security** shows **Connected accounts** when a provider is configured, or while an account of a provider that is no longer configured is still connected. Choose **Connect \<provider\>**, enter your password, and finish at the provider in the same browser. At an OpenID Connect provider, the provider's email must be verified and allowed by the single sign-on rules, but it doesn't have to be your email in Sill. GitHub reads no email address; its username is shown instead.
 
 Connecting never signs anyone in and never changes your email, name or role. It also doesn't make the provider the owner of your email address. You can connect one account at each configured provider; connecting the same account again changes nothing, and an account that belongs to someone else is refused without saying whose it is.
 
@@ -47,9 +47,23 @@ On **Security**, each single sign-on provider's name has the number of users wit
 
 Sill does not ask the single sign-on provider again while a session is open. When someone leaves, deactivate their account in Sill as well as at the provider, or a session they kept can stay open for up to 90 days.
 
+## Sign in with GitHub
+
+GitHub can be a connected sign-in provider beside the OpenID Connect providers, or the only provider. It signs in only an account already connected on **Account security**: it never creates an account, links one by email, accepts an invite or manages an email address. Sill reads only GitHub's numeric account id and username. The id identifies the account; a renamed username signs in to the same account, while another id under the same username is another account. No email address is read or stored, and the username is what connected accounts and audit rows show.
+
+Register an OAuth app before turning it on:
+
+1. In GitHub, open **Settings → Developer settings → OAuth Apps** and choose **New OAuth App**.
+2. Enter the admin's public address as the homepage URL.
+3. Enter `ADMIN_URL` + `/api/v1/admin/session/oidc/callback/github` as the authorization callback URL, exactly and without a trailing slash. For `ADMIN_URL=https://cms.example.com`, that is `https://cms.example.com/api/v1/admin/session/oidc/callback/github`.
+4. Create the app, copy its client ID and generate a client secret.
+5. Set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` on the API server and restart it. Both are required together.
+
+The sign-in page gets a **Sign in with GitHub** button. A person who has never connected GitHub first signs in another way, opens **Account security** and chooses **Connect GitHub**. GitHub does not count toward the five providers of `OIDC_PROVIDERS`. An OpenID Connect provider may use the key `github` there while GitHub sign-in is off; setting `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` as well stops startup until that key is renamed.
+
 ## Add further single sign-on providers
 
-The provider of `OIDC_ISSUER_URL` is the main one. `OIDC_PROVIDERS` can add up to five further providers, each with its own sign-in button and a **Connect** button on **Account security** until the person connects an account there. Their settings and callback addresses are in [Configuration](../reference/configuration.md).
+The provider of `OIDC_ISSUER_URL` is the main one. `OIDC_PROVIDERS` can add up to five further providers, each with its own sign-in button and a **Connect** button on **Account security** until the person connects an account there. GitHub is configured separately and does not count toward the five. Their settings and callback addresses are in [Configuration](../reference/configuration.md).
 
 A further provider only signs in an account already connected to it. It never creates an account, links one by verified email, accepts an invite or starts managing an email address. When the same issuer was the main provider before, an account it already managed stays managed until that account disconnects; signing in with the further provider never changes the address. This keeps adding a provider from widening who can enter: the account holder first proves the Sill account and the provider account belong together, and the single sign-on policy's account creation and email linking stay decisions for the main provider alone.
 

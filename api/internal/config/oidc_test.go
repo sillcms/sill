@@ -187,3 +187,82 @@ func TestLoadOIDCFurtherProviderValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadOIDCFurtherProviderGitHubKey(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("ADMIN_URL", "https://admin.example.test")
+	t.Setenv("OIDC_ISSUER_URL", "https://main.example.test")
+	t.Setenv("OIDC_CLIENT_ID", "main-client")
+	t.Setenv("OIDC_CLIENT_SECRET", "main-secret")
+	t.Setenv("OIDC_PROVIDER_NAME", "Main SSO")
+	t.Setenv("OIDC_PROVIDERS", "github")
+	t.Setenv("OIDC_GITHUB_ISSUER_URL", "https://oidc-github.example.test")
+	t.Setenv("OIDC_GITHUB_CLIENT_ID", "oidc-client")
+	t.Setenv("OIDC_GITHUB_CLIENT_SECRET", "oidc-secret")
+	t.Setenv("OIDC_GITHUB_NAME", "GitHub IdP")
+	t.Setenv("GITHUB_CLIENT_ID", "")
+	t.Setenv("GITHUB_CLIENT_SECRET", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load with an OpenID Connect provider keyed github: %v", err)
+	}
+	if len(cfg.OIDC.Providers) != 1 || cfg.OIDC.Providers[0].Key != "github" || cfg.OIDC.Providers[0].IssuerURL != "https://oidc-github.example.test" {
+		t.Fatalf("providers = %+v, want the custom OpenID Connect provider keyed github", cfg.OIDC.Providers)
+	}
+
+	t.Setenv("GITHUB_CLIENT_ID", "github-client")
+	t.Setenv("GITHUB_CLIENT_SECRET", "github-secret")
+	_, err = Load()
+	if err == nil {
+		t.Fatal("Load accepted OIDC_PROVIDERS key github together with GitHub sign-in")
+	}
+	for _, want := range []string{"OIDC_PROVIDERS", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "rename"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("conflict error %q does not name %q", err, want)
+		}
+	}
+}
+
+func TestLoadGitHub(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("ADMIN_URL", "https://admin.example.test/")
+	t.Setenv("GITHUB_CLIENT_ID", "")
+	t.Setenv("GITHUB_CLIENT_SECRET", "")
+	cfg, err := Load()
+	if err != nil || cfg.GitHub.ClientID != "" {
+		t.Fatalf("Load without GitHub = %+v, %v; want it off", cfg.GitHub, err)
+	}
+
+	t.Setenv("GITHUB_CLIENT_ID", "github-client")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "required together") {
+		t.Fatalf("Load with only GITHUB_CLIENT_ID err = %v, want the pair required", err)
+	}
+	t.Setenv("GITHUB_CLIENT_SECRET", "github-secret")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load with GitHub credentials: %v", err)
+	}
+	if cfg.GitHub.CallbackURL != "https://admin.example.test/api/v1/admin/session/oidc/callback/github" {
+		t.Fatalf("GitHub callback = %q", cfg.GitHub.CallbackURL)
+	}
+	if cfg.GitHub.ClientSecret.LogValue().String() == "github-secret" {
+		t.Fatal("GitHub client secret is not redacted")
+	}
+
+	t.Setenv("GITHUB_CLIENT_ID", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "required together") {
+		t.Fatalf("Load with only GITHUB_CLIENT_SECRET err = %v, want the pair required", err)
+	}
+}
+
+func TestLoadGitHubRequiresAdminURLInProduction(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("ADMIN_URL", "")
+	t.Setenv("GITHUB_CLIENT_ID", "github-client")
+	t.Setenv("GITHUB_CLIENT_SECRET", "github-secret")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ADMIN_URL") {
+		t.Fatalf("Load in production without ADMIN_URL err = %v", err)
+	}
+}
