@@ -954,7 +954,6 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 	if inviteID != nil && o.key != OIDCMainProviderKey {
 		return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedNotLinked}
 	}
-	email := id.accountName()
 	var policy OIDCPolicy
 	if !o.isGitHub() {
 		if id.email == "" || !id.claims.emailVerified() {
@@ -968,13 +967,13 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 		if !oidcDomainAllowed(policy.AllowedDomains, id) {
 			return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedDomain}
 		}
-	}
-	locked, err := lockedOut(ctx, s.pool, email, meta.ClientKey)
-	if err != nil {
-		return LoginResult{}, err
-	}
-	if locked {
-		return LoginResult{}, ErrAccountLocked
+		locked, err := lockedOut(ctx, s.pool, id.email, meta.ClientKey)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		if locked {
+			return LoginResult{}, ErrAccountLocked
+		}
 	}
 
 	plaintext, err := randomHex()
@@ -1001,8 +1000,9 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdenti
 			return LoginResult{}, err
 		}
 		// Password failures are recorded under the account's email, which
-		// differs from the provider's once the provider email changes.
-		if u.Email != email {
+		// differs from the provider's once the provider email changes. GitHub
+		// gives no email, so this is its only lockout check.
+		if u.Email != id.email {
 			locked, err := lockedOut(ctx, tx, u.Email, meta.ClientKey)
 			if err != nil {
 				return LoginResult{}, err

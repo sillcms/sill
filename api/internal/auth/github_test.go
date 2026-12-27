@@ -282,6 +282,30 @@ func TestGitHubAlreadyConnectedAccountIsRefusedWithoutAnOwner(t *testing.T) {
 	}
 }
 
+func TestGitHubLockoutCountsOnlyFailuresOfTheAccount(t *testing.T) {
+	g := githubtest.New(t)
+	store, pool := githubTestStore(t, g)
+	u, sessionID := oidcConnectUser(t, pool, store, "owner@example.test")
+	connectGitHub(t, g, store, u.ID, sessionID, float64(12345), "octocat")
+	if _, err := pool.Exec(t.Context(), `UPDATE password_policy SET lockout_attempts = 3, lockout_minutes = 15`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		typed  string
+		locked bool
+	}{{"octocat", false}, {"owner@example.test", true}} {
+		for range 3 {
+			if err := store.recordLogin(t.Context(), nil, tc.typed, false, "password", LoginMetadata{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := signInGitHub(t, g, store, float64(12345), "octocat")
+		if errors.Is(err, ErrAccountLocked) != tc.locked || (err != nil && !tc.locked) {
+			t.Errorf("GitHub sign-in after wrong passwords for %q: err = %v, want locked = %v", tc.typed, err, tc.locked)
+		}
+	}
+}
+
 func TestGitHubSignInUpdatesARenamedUsername(t *testing.T) {
 	g := githubtest.New(t)
 	store, pool := githubTestStore(t, g)
