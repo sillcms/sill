@@ -11,7 +11,7 @@ there. For each request for a page the front door:
 
 1. applies a managed redirect first (`301`, `302`, `307` as `Location` redirects;
    `410` and `451` as those statuses),
-2. answers `405` with `Allow: GET, HEAD` to any method but `GET` and `HEAD`,
+2. answers `405` with `Allow: GET, HEAD` to any method but `GET` and `HEAD` (the visitor comment form below is the one `POST` exception),
 3. sends a path with extra slashes to [the page's one address](#one-address-per-page),
 4. looks up the page in the page cache, under [one spelling of its address](#one-address-per-page),
 5. on a miss, renders it through `RENDER_ORIGIN_URL` (singleflight: concurrent misses render once),
@@ -27,21 +27,33 @@ there. For each request for a page the front door:
 9. never caches error responses, and serves the last expired, unpurged copy when the renderer
    errors or times out (otherwise a plain `502`).
 
+The visitor comment form is the one writing path of the front door. It passes only `GET` and `HEAD` of
+`/_comments/<entry id>/new` and `/_comments/<entry id>/sent`, and `POST` of `/_comments/<entry id>/new`,
+to the renderer. Every answer has `Cache-Control: no-store`; it is never put in the page cache, served
+stale or tagged for a CDN. A `POST` must be `application/x-www-form-urlencoded`, at most 96 KiB, and
+must prove the site's own address by `Origin`, or by `Sec-Fetch-Site: same-origin` or the `Referer`
+when no browser `Origin` is present. The front door strips cookies, `Authorization` and the internal
+site-key header before forwarding. One client address may make 30 form requests in 15 minutes, and 10
+of them for one entry; past that the answer is `429` with `Retry-After`. The thank-you page (`/sent`)
+has a separate limit of 60 requests, so sending the last allowed comment still shows it. In static mode these addresses
+answer `404`, because the form needs the front door.
+
 A link to a page with a query string, such as `/blog/hello/?utm_source=newsletter`, uses the copy cached
 for `/blog/hello/`. The front door drops the query before it asks the renderer, so a page looks the same
 with any query. A redirect that only adds the trailing slash keeps the query, and scripts in the browser,
-analytics included, still read it from the address bar. Three addresses use their query: the search page,
-which gets only its `q`, `/_image/` (below) and the [public API](../reference/public-api.md).
+analytics included, still read it from the address bar. Four addresses use their query: the search page,
+which gets only its `q`, the comment form's `reply_to`, `/_image/` (below) and the
+[public API](../reference/public-api.md).
 
-A custom theme therefore can't read the query on the server: `Astro.url.searchParams` is empty on every
-page but the search page. Give each version of a page its own path, or read `location.search` in a script
+A custom theme therefore can't read the query on the server: apart from the search page and the
+built-in comment form, `Astro.url.searchParams` is empty on every page. Give each version of a page its own path, or read `location.search` in a script
 under `web/src/scripts/`. A component with Astro's `server:defer` does not work, because Astro sends its
 props in the query.
 
 A custom theme can't receive a form or any other `POST` at a site address either, in live mode or in
-static mode: the front door answers `405` before the renderer sees the request, so an Astro endpoint
-that exports `POST` and Astro actions don't work there. Send the form to a service of your own at
-another address.
+static mode: apart from the built-in comment form above, the front door answers `405` before the
+renderer sees the request, so an Astro endpoint that exports `POST` and Astro actions don't work there.
+Send the form to a service of your own at another address.
 
 ### One address per page
 
@@ -168,8 +180,8 @@ rate, and Home says that it is available to people who can see integrations.
 A hit is a page served from the cache, and a miss is one the renderer had to make first. These count
 as neither:
 
-- requests that are never cached: media, stylesheets and other files, redirects, previews, and pages
-  that are not found;
+- requests that are never cached: media, stylesheets and other files, redirects, previews, comment forms,
+  and pages that are not found;
 - an old copy served because the renderer failed;
 - public API requests and resized images;
 - pages that a CDN in front of the site answers itself. Sill never sees those requests, so behind a CDN

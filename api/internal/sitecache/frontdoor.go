@@ -28,6 +28,7 @@ import (
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/metric"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/cachelifetime"
 	"gocms/api/internal/health"
@@ -117,8 +118,8 @@ type Config struct {
 	OAuthAPITransport http.RoundTripper
 	// SiteKey, when set, goes in SiteKeyHeader on the two requests the door
 	// sends without the visitor's credentials after its own per-visitor search
-	// limit allowed them: the search page render and the proxied public API
-	// search. The API need not count those again. No other request carries it.
+	// limit allowed them, and on the anonymous comment form requests whose own
+	// limits passed. The API need not count those searches again. No other request carries it.
 	SiteKey string
 	Timeout time.Duration
 	// PageTTL is PAGE_CACHE_TTL, or zero when the server does not set it.
@@ -173,43 +174,47 @@ type SiteBehavior struct {
 }
 
 type frontDoor struct {
-	origin           *url.URL
-	apiOrigin        *url.URL
-	cache            Store
-	redirects        RedirectLookup
-	redirectHits     RedirectHitRecorder
-	notFound         NotFoundRecorder
-	client           *http.Client
-	oauthClient      *http.Client
-	oauthInProcess   bool
-	siteKey          string
-	timeout          time.Duration
-	pageTTL          time.Duration
-	rendererBuild    atomic.Pointer[seenBuild]
-	rendersAsked     atomic.Uint64
-	cdnTagHeader     string
-	cdnTagSep        string
-	cdnPurgesByURL   bool
-	now              func() time.Time
-	media            storage.Driver
-	imagePublicBase  string
-	imageRenders     chan struct{}
-	static           *staticFiles
-	group            renderGroup
-	publicAPIRate    int
-	publicAPIOff     bool
-	publicAPILimiter *publicAPIRateLimiter
-	searchLimiter    *publicAPIRateLimiter
-	imageLimiter     *publicAPIRateLimiter
-	beaconLimiter    *publicAPIRateLimiter
-	trustedProxies   []*net.IPNet
-	botAuthKey       *botauth.Key
-	botVerifier      *botauth.Verifier
-	botSeen          BotRecorder
-	metrics          *frontDoorMetrics
-	noindex          bool
-	devRenderer      bool
-	siteBehavior     func(context.Context) (SiteBehavior, error)
+	origin              *url.URL
+	apiOrigin           *url.URL
+	cache               Store
+	redirects           RedirectLookup
+	redirectHits        RedirectHitRecorder
+	notFound            NotFoundRecorder
+	client              *http.Client
+	oauthClient         *http.Client
+	oauthInProcess      bool
+	siteKey             string
+	timeout             time.Duration
+	pageTTL             time.Duration
+	rendererBuild       atomic.Pointer[seenBuild]
+	rendersAsked        atomic.Uint64
+	cdnTagHeader        string
+	cdnTagSep           string
+	cdnPurgesByURL      bool
+	now                 func() time.Time
+	media               storage.Driver
+	imagePublicBase     string
+	imageRenders        chan struct{}
+	static              *staticFiles
+	group               renderGroup
+	publicAPIRate       int
+	publicAPIOff        bool
+	publicAPILimiter    *publicAPIRateLimiter
+	searchLimiter       *publicAPIRateLimiter
+	imageLimiter        *publicAPIRateLimiter
+	beaconLimiter       *publicAPIRateLimiter
+	commentLimiter      *auth.RateLimiter
+	commentEntryLimiter *auth.RateLimiter
+	commentSentLimiter  *auth.RateLimiter
+	trustedProxies      []*net.IPNet
+	siteURL             string
+	botAuthKey          *botauth.Key
+	botVerifier         *botauth.Verifier
+	botSeen             BotRecorder
+	metrics             *frontDoorMetrics
+	noindex             bool
+	devRenderer         bool
+	siteBehavior        func(context.Context) (SiteBehavior, error)
 }
 
 // NewApp builds the public Fiber front door. It deliberately has no admin or
@@ -305,10 +310,13 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		imageRenders: make(chan struct{}, imageRenderConcurrency), static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
-		searchLimiter: newPublicAPIRateLimiter(publicAPISearchRate, now),
-		imageLimiter:  newPublicAPIRateLimiter(imageRenderRate, now),
-		beaconLimiter: newPublicAPIRateLimiter(notFoundBeaconRate, now),
-		botAuthKey:    cfg.BotAuthKey, botVerifier: botVerifier, botSeen: cfg.BotSeen,
+		searchLimiter:  newPublicAPIRateLimiter(publicAPISearchRate, now),
+		imageLimiter:   newPublicAPIRateLimiter(imageRenderRate, now),
+		beaconLimiter:  newPublicAPIRateLimiter(notFoundBeaconRate, now),
+		commentLimiter: newCommentLimiter(commentFormAddressRate, now), commentEntryLimiter: newCommentLimiter(commentFormEntryRate, now),
+		commentSentLimiter: newCommentLimiter(commentSentRate, now),
+		siteURL:            cfg.SiteURL,
+		botAuthKey:         cfg.BotAuthKey, botVerifier: botVerifier, botSeen: cfg.BotSeen,
 		metrics: metrics, noindex: cfg.Noindex, devRenderer: cfg.DevRenderer, siteBehavior: cfg.SiteBehavior,
 	}
 	app := fiber.New(fiber.Config{
@@ -384,6 +392,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		app.All(path, door.handleOAuthAPI)
 	}
 	app.Post(notFoundBeaconPath, door.handleNotFoundBeacon)
+	app.All("/_comments/*", door.handleComments)
 	app.All(publicAPIPrefix, door.handlePublicAPI)
 	app.All(publicAPIPrefix+"/*", door.handlePublicAPI)
 	if cfg.Media != nil {
@@ -1518,9 +1527,11 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 	if !preserveCredentials && d.siteKey != "" && c.Locals(siteKeyLocal{}) != nil {
 		req.Header.Set(SiteKeyHeader, d.siteKey)
 	}
-	if !preserveCredentials && (method == http.MethodGet || method == http.MethodHead) {
-		// A page render may be shared with every visitor, so it must not depend on
-		// who asked: no credentials, and no conditional or partial requests.
+	commentForm := c.Locals(commentFormRequest{}) != nil
+	if !preserveCredentials && (method == http.MethodGet || method == http.MethodHead || commentForm) {
+		// A page render may be shared with every visitor, and a comment form is
+		// anonymous, so neither may depend on who asked: no credentials, and no
+		// conditional or partial requests.
 		for _, name := range []string{"Cookie", "Authorization", "If-None-Match", "If-Modified-Since", "Range"} {
 			req.Header.Del(name)
 		}

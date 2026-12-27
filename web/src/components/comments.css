@@ -43,3 +43,102 @@
 .entry-comments-more {
   color: color-mix(in srgb, currentColor 70%, transparent);
 }
+
+.comment-form-page {
+  --comment-form-error: light-dark(#b42318, #fda29b);
+
+  max-inline-size: 42rem;
+
+  h1 {
+    font-size: 1.75rem;
+  }
+}
+
+.comment-form-entry {
+  color: color-mix(in srgb, currentColor 75%, transparent);
+}
+
+.comment-form-parent {
+  margin-inline: 0;
+  padding-inline-start: 1rem;
+  border-inline-start: 3px solid color-mix(in srgb, currentColor 20%, transparent);
+
+  p {
+    white-space: pre-line;
+  }
+}
+
+.comment-form-errors {
+  margin-block: 1rem;
+  padding: 0.75rem 1rem;
+  border: 2px solid var(--comment-form-error);
+
+  h2 {
+    margin-block-start: 0;
+    font-size: 1.1rem;
+  }
+}
+
+.comment-form-field {
+  display: grid;
+  gap: 0.3rem;
+  margin-block-end: 1rem;
+
+  label {
+    font-weight: 600;
+  }
+
+  input,
+  textarea {
+    box-sizing: border-box;
+    inline-size: 100%;
+    padding: 0.55rem;
+    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+    border-radius: 0.25rem;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+  }
+
+  textarea {
+    resize: vertical;
+  }
+
+  [aria-invalid="true"] {
+    border-color: var(--comment-form-error);
+  }
+}
+
+.comment-form-error {
+  margin: 0;
+  color: var(--comment-form-error);
+}
+
+.comment-form-note {
+  color: color-mix(in srgb, currentColor 70%, transparent);
+  font-size: 0.9rem;
+}
+
+.comment-form-trap {
+  position: absolute;
+  inset-inline-start: -100vw;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+}
+
+.comment-form button {
+  padding: 0.6rem 1rem;
+  border: 1px solid currentColor;
+  border-radius: 0.25rem;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.entry-comment-reply,
+.entry-comments-write {
+  margin-block: 0.35rem 0;
+  font-size: 0.925rem;
+}

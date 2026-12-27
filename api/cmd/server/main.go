@@ -550,6 +550,7 @@ func main() {
 		TrustedProxies:     trustedProxies,
 		PublicSearchRate:   cfg.PublicSearchRate,
 		SiteKey:            siteKey,
+		CommentTokens:      comments.NewTokenSigner(sessionSecret),
 		AdminSearchRate:    cfg.AdminSearchRate,
 		EntrySaveRate:      cfg.EntrySaveRate,
 		Settings:           settingsStore,

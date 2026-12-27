@@ -1,5 +1,6 @@
 ---
-import type { PublicComment } from "../lib/cms";
+import type { ContentType, Entry, PublicComment, SiteSettings } from "../lib/cms";
+import { visitorCommentFormPath } from "../lib/comment-links";
 import { isStaticOutput } from "../lib/mode";
 import "./comments.css";
 
@@ -7,8 +8,12 @@ interface Props {
   comments: PublicComment[];
   more: boolean;
   lang: string;
+  entry?: Pick<Entry, "id" | "type" | "comments_closed"> | undefined;
+  settings?: Pick<SiteSettings, "comments"> | undefined;
+  typeDef?: Pick<ContentType, "url_pattern"> | undefined;
 }
-const { comments, more, lang } = Astro.props;
+const { comments, more, lang, entry, settings, typeDef } = Astro.props;
+const formPath = entry && settings ? visitorCommentFormPath(entry, settings, typeDef, isStaticOutput) : undefined;
 const roots = comments.filter((comment) => !comment.parent_id);
 const rootIDs = new Set(roots.map((comment) => comment.id));
 const replies = new Map<string, PublicComment[]>();
@@ -17,10 +22,10 @@ for (const comment of comments) {
   replies.set(comment.parent_id, [...(replies.get(comment.parent_id) ?? []), comment]);
 }
 const visibleCount = roots.length + [...replies.values()].flat().length;
-const counted = visibleCount === 1 ? "1 comment" : `${visibleCount} comments`;
+const counted = visibleCount === 0 ? "Comments" : visibleCount === 1 ? "1 comment" : `${visibleCount} comments`;
 const dates = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeZone: "UTC" });
 ---
-{visibleCount > 0 && (
+{(visibleCount > 0 || formPath) && (
   <section class="entry-comments" aria-labelledby="entry-comments-heading" data-pagefind-ignore={isStaticOutput ? "" : undefined}>
     <h2 id="entry-comments-heading" lang="en">{more ? `More than ${counted}` : counted}</h2>
     <ol class="entry-comments-list" role="list">
@@ -32,6 +37,9 @@ const dates = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeZone: "UT
               <time datetime={comment.created_at}>{dates.format(new Date(comment.created_at))}</time>
             </header>
             <p dir="auto">{comment.body}</p>
+            {formPath && (
+              <p class="entry-comment-reply" lang="en"><a rel="nofollow" href={`${formPath}?reply_to=${comment.id}`}>Reply</a></p>
+            )}
           </article>
           {(replies.get(comment.id) ?? []).length > 0 && (
             <ol class="entry-comment-replies" role="list">
@@ -52,5 +60,6 @@ const dates = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeZone: "UT
       ))}
     </ol>
     {more && <p class="entry-comments-more" lang="en">This page shows the first {counted}.</p>}
+    {formPath && <p class="entry-comments-write" lang="en"><a rel="nofollow" href={formPath}>Leave a comment</a></p>}
   </section>
 )}

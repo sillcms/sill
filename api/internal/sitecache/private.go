@@ -63,6 +63,10 @@ var edgeCacheHeaders = []string{
 // It deletes every Cache-Control field first: the renderer may send several,
 // and Set would replace only the first.
 func applyPrivate(ctx *fasthttp.RequestCtx, cdnTagHeader string) {
+	if ctx.UserValue(commentFormRequest{}) != nil {
+		replaceCacheHeaders(&ctx.Response.Header, cdnTagHeader, "no-store")
+		return
+	}
 	if marked, _ := ctx.UserValue(privateRequestKey).(bool); !marked {
 		return
 	}

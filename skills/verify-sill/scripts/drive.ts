@@ -82,7 +82,7 @@ async function session(run: Run, stackDir: string, role: string): Promise<string
 }
 
 const usage =
-  "commands: open <path> [--as admin|editor|author|signed-out] [--site]; click|fill|select|expect --role <role> [--name <name>] " +
+  "commands: open <path> [--as admin|editor|author|signed-out] [--site] [--no-js]; click|fill|select|expect --role <role> [--name <name>] " +
   "[--value <text>|--option <label>|--text <text>|--absent] [--nth <n>]; expect --text <text> [--absent]; upload --label <name> --file <path>; " +
   "press --key <key>; snapshot|shot --path <file> [--mobile] [--dark]; api <method> <path> [--as <role>] [--body <json>]; http GET|HEAD <path>; " +
   "totp; passkey-register --name <name>; save-session --as <role>";
@@ -119,7 +119,12 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
     if (!method || !path) throw new Error("usage: vs drive http GET|HEAD <path>");
     // The front door sends no cache-status header. A page served from its cache never reaches Astro, so
     // a new line in the renderer's log for this path means the request missed the cache.
-    const renders = () => readFileSync(join(stackDir, "web.log"), "utf8").split(`] ${path.split("?")[0]} `).length;
+    const renders = () => {
+      const log = readFileSync(join(stackDir, "web.log"), "utf8");
+      const renderedPath = path.split("?")[0];
+      const spellings = renderedPath.endsWith("/") ? [renderedPath] : [renderedPath, `${renderedPath}/`];
+      return spellings.reduce((total, spelling) => total + log.split(`] ${spelling} `).length - 1, 0);
+    };
     const before = renders();
     const res = await fetch(`${run.site_url}${path}`, { method, redirect: "manual" });
     const html = method === "GET" ? await res.text() : "";
@@ -180,8 +185,11 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
         }
       }
       const path = pos[0] ?? "/";
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Emulation.setScriptExecutionDisabled", { value: flags["no-js"] === true });
       await page.goto(`${flags.site ? run.site_url : run.admin_url}${path}`, { waitUntil: "networkidle" });
       result.title = await page.title();
+      result.javascript = flags["no-js"] === true ? "off" : "on";
       break;
     }
     case "click":

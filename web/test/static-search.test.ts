@@ -74,7 +74,7 @@ function answer(path: string, query: URLSearchParams): unknown {
   if (path === "/comments/post-en-lantern") {
     return {
       data: [
-        { id: "00000000-0000-4000-8000-000000000020", name: "A reader", body: "Zycomment lantern", created_at: "2026-03-06T10:00:00Z" },
+        { id: "00000000-0000-4000-8000-000000000020", name: "A reader", body: 'Zycomment lantern <script>alert("zyx")</script><img src="https://evil.example/x">', created_at: "2026-03-06T10:00:00Z" },
         { id: "00000000-0000-4000-8000-000000000021", parent_id: "00000000-0000-4000-8000-000000000020", name: "Another reader", body: "Zyanswer", created_at: "2026-03-06T11:00:00Z" },
       ],
       more: false,
@@ -214,11 +214,26 @@ test("the static entry pages render comments outside the search index", () => {
     const html = readFileSync(join(outDir(key), "blog/lantern/index.html"), "utf8");
     expect(html, key).toContain("Zycomment lantern");
     expect(html, key).toContain("Zyanswer");
+    expect(html, key).toContain('alert(&quot;zyx&quot;)');
+    expect(html, key).not.toContain('<script>alert("zyx")</script>');
     expect(html, key).toMatch(/<section[^>]*class="entry-comments"[^>]*data-pagefind-ignore/);
     // The borrowed German page shows the English entry's comments too.
     expect(readFileSync(join(outDir(key), "de/blog/lantern/index.html"), "utf8"), key).toContain("Zycomment lantern");
   }
 });
+
+test("comment HTML stays text under the strict policy, which reports nothing", async () => {
+  theme = "starter";
+  blocked = "";
+  violations.length = 0;
+  await using view = new Bun.WebView({ width: 1280, height: 900, backend: process.platform === "darwin" ? "webkit" : { type: "chrome", url: false } });
+  await visit(view, "/blog/lantern/");
+  const comment = await view.evaluate<string>(`document.querySelector(".entry-comment p")?.textContent ?? ""`);
+  expect(comment).toContain('<script>alert("zyx")</script><img src="https://evil.example/x">');
+  expect(await view.evaluate<boolean>(`document.querySelector(".entry-comment script") === null`)).toBe(true);
+  await Bun.sleep(100);
+  expect(violations).toEqual([]);
+}, 120_000);
 
 test("a build whose index cannot be written fails", () => {
   expect(failedBuild.code).not.toBe(0);

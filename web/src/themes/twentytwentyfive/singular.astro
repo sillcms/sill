@@ -19,7 +19,7 @@ interface Props {
   typeDef?: ContentType | undefined;
   comments?: PublicCommentList | null | undefined;
 }
-const { entry, langs, model, typeDef, comments } = Astro.props;
+const { entry, langs, settings, model, typeDef, comments } = Astro.props;
 const cover = entry.cover ?? undefined;
 const candidate = heroImageSrc(cover?.url ?? "", mediaOrigin, Astro.site?.origin);
 const imageSrc = candidate && (!isStaticOutput || (await mediaAvailable(candidate))) ? candidate : "";
@@ -60,7 +60,7 @@ const onUnknown = (type: string) => console.warn(`[cms] no renderer for block "$
     <PortableText blocks={entry.body} onUnknown={onUnknown} />
     <EntryFields entry={entry} typeDef={typeDef} lang={entry.lang} />
     <EntryTerms entry={entry} langs={langs} model={model} />
-    {comments && <EntryComments comments={comments.data} more={comments.more} lang={entry.lang} />}
+    {comments && <EntryComments comments={comments.data} more={comments.more} lang={entry.lang} entry={entry} settings={settings} typeDef={typeDef} />}
   </div>
   {tags.length > 0 && (
     <ul class="tt5-content tt5-tags" aria-label="Tags" lang="en">
