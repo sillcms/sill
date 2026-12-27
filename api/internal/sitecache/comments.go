@@ -1,0 +1,151 @@
+package sitecache
+
+import (
+	"fmt"
+	"mime"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+
+	"gocms/api/internal/auth"
+)
+
+// The encoded form body limit comes from the largest valid fields, not from an
+// arbitrary size: 5,000 characters of body can be 20,000 UTF-8 bytes, and
+// percent-encoding writes each byte as three. Name, email, token and the field
+// names add under 2 KiB, so 62 KiB leaves every valid form room and nothing more.
+const commentFormBodyLimit = 62 << 10
+
+// One visitor may open or send a few forms, but never use the uncached form as
+// a way to repeat database writes. Both use the sign-in limiter in memory.
+const (
+	commentFormAddressRate = 30
+	commentFormEntryRate   = 10
+	commentFormWindow      = 15 * time.Minute
+)
+
+type commentFormRequest struct{}
+
+func commentFormPath(path string) (entryID, page string, ok bool) {
+	parts := strings.Split(path, "/")
+	if len(parts) != 4 || parts[0] != "" || parts[1] != "_comments" || parts[3] == "" {
+		return "", "", false
+	}
+	id, err := uuid.Parse(parts[2])
+	if err != nil || id.String() != parts[2] {
+		return "", "", false
+	}
+	if parts[3] != "new" && parts[3] != "sent" {
+		return "", "", false
+	}
+	return parts[2], parts[3], true
+}
+
+// handleComments is the only uncached visitor-writing path of the front door.
+// It deliberately repeats no redirect, page-cache or static-file logic.
+func (d *frontDoor) handleComments(c fiber.Ctx) error {
+	entryID, page, ok := commentFormPath(c.Path())
+	if !ok {
+		return c.SendStatus(fiber.StatusNotFound)
+	}
+	if d.staticMode(c) {
+		return c.SendStatus(fiber.StatusNotFound)
+	}
+	if d.siteBehavior != nil {
+		if behavior, err := d.siteBehavior(requestContext(c)); err == nil && behavior.MaintenanceMode {
+			return serveMaintenance(c, c.Method() == http.MethodHead)
+		}
+	}
+	method := c.Method()
+	reads := method == http.MethodGet || method == http.MethodHead
+	writes := method == http.MethodPost && page == "new"
+	if !reads && !writes {
+		allow := "GET, HEAD"
+		if page == "new" {
+			allow += ", POST"
+		}
+		c.Set(fiber.HeaderAllow, allow)
+		return c.SendStatus(fiber.StatusMethodNotAllowed)
+	}
+	if writes {
+		if !d.commentFormSameSite(c) {
+			return commentFormAnswer(c, fiber.StatusForbidden, "This comment form can only be sent from this site.", 0)
+		}
+		mediaType, _, err := mime.ParseMediaType(c.Get(fiber.HeaderContentType))
+		if err != nil || mediaType != "application/x-www-form-urlencoded" {
+			return commentFormAnswer(c, fiber.StatusUnsupportedMediaType, "Send the comment form as a form.", 0)
+		}
+		if c.Request().Header.ContentLength() > commentFormBodyLimit || len(c.Body()) > commentFormBodyLimit {
+			return commentFormAnswer(c, fiber.StatusRequestEntityTooLarge, "The comment is too large.", 0)
+		}
+	}
+	client := ClientKey(c, d.trustedProxies)
+	if decision := d.commentLimiter.Decide(client); !decision.Allowed {
+		return commentFormAnswer(c, fiber.StatusTooManyRequests, "Too many comment forms from this address. Please try again later.", decision.RetryAfter)
+	}
+	if decision := d.commentEntryLimiter.Decide(client + "\x1f" + entryID); !decision.Allowed {
+		return commentFormAnswer(c, fiber.StatusTooManyRequests, "Too many comment forms for this entry from this address. Please try again later.", decision.RetryAfter)
+	}
+	c.Locals(siteKeyLocal{}, true)
+	c.Locals(commentFormRequest{}, true)
+	c.RequestCtx().SetUserValue(commentFormRequest{}, true)
+	resp, err := d.fetchPathFrom(d.origin, c, method, c.Path(), false)
+	if err != nil {
+		return badGateway(c)
+	}
+	if err := writeOriginResponse(c, resp, method == http.MethodHead); err != nil {
+		return err
+	}
+	replaceCacheHeaders(&c.Response().Header, d.cdnTagHeader, "no-store")
+	return nil
+}
+
+func commentFormAnswer(c fiber.Ctx, status int, message string, retryAfter time.Duration) error {
+	if retryAfter > 0 {
+		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(max(1, int(retryAfter.Seconds()+0.5))))
+	}
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
+	title := http.StatusText(status)
+	body := fmt.Sprintf(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>%s</title></head>
+<body><main><h1>%s</h1><p>%s</p></main></body>
+</html>`, title, title, message)
+	return c.Status(status).SendString(body)
+}
+
+// commentFormSameSite is the POST origin check. Origin decides when present;
+// without it a browser's Sec-Fetch-Site or Referer can prove the same site.
+func (d *frontDoor) commentFormSameSite(c fiber.Ctx) bool {
+	if origin := strings.TrimSpace(c.Get(fiber.HeaderOrigin)); origin != "" {
+		return sameCommentOrigin(origin, d.siteURL)
+	}
+	if secFetch := strings.ToLower(strings.TrimSpace(c.Get("Sec-Fetch-Site"))); secFetch == "same-origin" {
+		return true
+	}
+	return sameCommentOrigin(c.Get(fiber.HeaderReferer), d.siteURL)
+}
+
+func sameCommentOrigin(raw, site string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	expected, err := url.Parse(site)
+	if err != nil || expected.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, expected.Scheme) && strings.EqualFold(u.Host, expected.Host)
+}
+
+func newCommentLimiter(rate int, now func() time.Time) *auth.RateLimiter {
+	limiter := auth.NewRateLimiter(rate, commentFormWindow)
+	limiter.Now = now
+	return limiter
+}
