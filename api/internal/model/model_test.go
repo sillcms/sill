@@ -223,6 +223,7 @@ func TestNewRefusesAWrongDeclaration(t *testing.T) {
 		{"URL pattern to another host", with(func(typ *model.Type) { typ.URLPattern = "//evil.example/{slug}" }), "URL pattern"},
 		{"shared URL pattern", append(with(func(typ *model.Type) { typ.Key = "talk" }), event()), `URL pattern "/events/{slug}" is already used by type "talk"`},
 		{"URL pattern under api", with(func(typ *model.Type) { typ.URLPattern = "/api/{slug}" }), `type "event": URL pattern "/api/{slug}" uses a path the server owns`},
+		{"URL pattern under the comment form", with(func(typ *model.Type) { typ.URLPattern = "/_comments/{slug}" }), `type "event": URL pattern "/_comments/{slug}" uses a path the server owns`},
 		{"URL pattern under media", with(func(typ *model.Type) { typ.URLPattern = "/media/{slug}" }), "uses a path the server owns"},
 		{"URL pattern under search", with(func(typ *model.Type) { typ.URLPattern = "/search/{slug}" }), "uses a path the server owns"},
 		{"URL pattern under a taxonomy", with(func(typ *model.Type) { typ.URLPattern = "/category/{slug}" }), "uses a path the server owns"},

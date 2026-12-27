@@ -124,6 +124,20 @@ func addGerman(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
+func TestPutCommentsSettingsPurgesSite(t *testing.T) {
+	pool := testdb.Open(t)
+	notify := &testdb.Notifier{}
+	store := NewStore(pool, notify)
+	enabled := true
+	_, err := store.Put(t.Context(), uuid.Nil, Input{Comments: &CommentsInput{Enabled: &enabled, Types: []string{"post"}, BlockedWords: []string{"scam"}}})
+	if err != nil {
+		t.Fatalf("put comments settings: %v", err)
+	}
+	if len(notify.Calls()) != 1 || !reflect.DeepEqual(notify.Calls()[0], []string{"site"}) {
+		t.Fatalf("comments settings notified %v, want one site purge", notify.Calls())
+	}
+}
+
 func TestPutStoresAndPurgesSite(t *testing.T) {
 	pool := testdb.Open(t)
 	notify := &testdb.Notifier{}

@@ -425,6 +425,35 @@ func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 	}
 }
 
+func TestPublishingClosedCommentsPurgesTheEntryPage(t *testing.T) {
+	pool := testdb.Open(t)
+	notifier := &testdb.Notifier{}
+	store := content.NewStore(pool, notifier)
+	ctx := t.Context()
+	entry, err := store.Create(ctx, validInput("close-comments-tag", "en"), &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := store.SetStatus(ctx, entry.ID, "published"); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	edit := validInput("close-comments-tag", "en")
+	closed := true
+	edit.CommentsClosed = &closed
+	drafted, err := store.Update(ctx, entry.ID, edit, nil)
+	if err != nil {
+		t.Fatalf("close comments in the draft: %v", err)
+	}
+	notifier.Reset()
+	if _, err := store.PublishDraft(ctx, entry.ID, drafted.Version, nil); err != nil {
+		t.Fatalf("publish the closing change: %v", err)
+	}
+	want := "entry:" + entry.ID.String()
+	if len(notifier.Calls()) != 1 || !slices.Contains(notifier.Calls()[0], want) {
+		t.Fatalf("closing comments notified %v, want one publish with %q", notifier.Calls(), want)
+	}
+}
+
 func TestUpdateLanguageDetachesEntryTerms(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()

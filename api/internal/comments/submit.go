@@ -59,7 +59,7 @@ func (s *TokenSigner) Sign(entryID uuid.UUID, parentID *uuid.UUID) string {
 	if parentID != nil {
 		parent = parentID.String()
 	}
-	payload := strings.Join([]string{"v1", entryID.String(), parent, strconv.FormatInt(s.now().Unix(), 10)}, "\n")
+	payload := strings.Join([]string{"v1", entryID.String(), parent, strconv.FormatInt(s.now().UnixNano(), 10)}, "\n")
 	mac := hmac.New(sha256.New, s.key)
 	_, _ = mac.Write([]byte("sill-comment-form-v1\x00"))
 	_, _ = mac.Write([]byte(payload))
@@ -116,7 +116,7 @@ func (s *TokenSigner) Parse(token string) (FormToken, error) {
 	if err != nil {
 		return FormToken{}, ErrBadToken
 	}
-	created := time.Unix(unix, 0)
+	created := time.Unix(0, unix)
 	now := s.now()
 	if now.Before(created.Add(-time.Minute)) || now.Sub(created) > FormTokenLifetime {
 		return FormToken{}, ErrBadToken
@@ -256,15 +256,6 @@ func (s *Store) Submit(ctx context.Context, in SubmissionInput) (SubmissionResul
 	name := strings.TrimSpace(StripControls(in.Name))
 	body := strings.TrimSpace(StripControls(in.Body))
 	email := NormalizeEmail(in.Email)
-	if err := checkLength("name", "name", name, 1, 80); err != nil {
-		return SubmissionResult{}, err
-	}
-	if err := checkEmail(email); err != nil {
-		return SubmissionResult{}, err
-	}
-	if err := checkLength("body", "body", body, 1, 5000); err != nil {
-		return SubmissionResult{}, err
-	}
 	now := in.Now
 	if now.IsZero() {
 		now = time.Now()
@@ -300,6 +291,15 @@ func (s *Store) Submit(ctx context.Context, in SubmissionInput) (SubmissionResul
 			if !ok {
 				return SubmissionResult{}, ErrNotOpen
 			}
+		}
+		if err := checkLength("name", "name", name, 1, 80); err != nil {
+			return SubmissionResult{}, err
+		}
+		if err := checkEmail(email); err != nil {
+			return SubmissionResult{}, err
+		}
+		if err := checkLength("body", "body", body, 1, 5000); err != nil {
+			return SubmissionResult{}, err
 		}
 		// Identical submissions serialize on this key, so a concurrent pair cannot
 		// both pass the existence check. A collision only makes two different

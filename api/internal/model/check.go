@@ -28,7 +28,7 @@ var reservedKeys = []string{
 // API, media, preview or the renderer's own pages. A content type may not put
 // entries under them.
 var serverOwnedURLPrefixes = []string{
-	"api", "media", "_image", "oauth", "preview", "mcp", "healthz", "readyz",
+	"api", "media", "_image", "_comments", "oauth", "preview", "mcp", "healthz", "readyz",
 	"search", "category", "tag", "theme",
 }
 
@@ -74,10 +74,10 @@ func check(types []TypeDef) error {
 			report("needs a URL pattern: its entry with the slug %q is the homepage", "home")
 		}
 		if t.URLPattern != "" {
-			if !urlPatternPattern.MatchString(t.URLPattern) {
-				report(`URL pattern %q must be a lower-case path ending in /{slug}, such as "/events/{slug}"`, t.URLPattern)
-			} else if serverOwnedURLPattern(t.URLPattern) {
+			if serverOwnedURLPattern(t.URLPattern) {
 				report("URL pattern %q uses a path the server owns", t.URLPattern)
+			} else if !urlPatternPattern.MatchString(t.URLPattern) {
+				report(`URL pattern %q must be a lower-case path ending in /{slug}, such as "/events/{slug}"`, t.URLPattern)
 			} else if owner, taken := urlOwner[t.URLPattern]; taken {
 				report("URL pattern %q is already used by type %q", t.URLPattern, owner)
 			} else {

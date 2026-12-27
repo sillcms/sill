@@ -61,10 +61,15 @@ func TestFormTokenRoundTripRefusesChangedAndOld(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if got.EntryID != entryID || got.ParentID == nil || *got.ParentID != parentID || !got.CreatedAt.Equal(time.Unix(now.Unix(), 0)) {
+	if got.EntryID != entryID || got.ParentID == nil || *got.ParentID != parentID || !got.CreatedAt.Equal(now) {
 		t.Fatalf("token = %+v, want entry %s parent %s at %s", got, entryID, parentID, now)
 	}
-	if _, err := signer.Parse(token[:len(token)-1] + "x"); !errors.Is(err, comments.ErrBadToken) {
+	encoded, sig, _ := strings.Cut(token, ".")
+	first := "A"
+	if sig[0] == 'A' {
+		first = "B"
+	}
+	if _, err := signer.Parse(encoded + "." + first + sig[1:]); !errors.Is(err, comments.ErrBadToken) {
 		t.Fatalf("changed token error = %v, want ErrBadToken", err)
 	}
 	signer.Now = func() time.Time { return now.Add(comments.FormTokenLifetime + time.Second) }
@@ -172,6 +177,47 @@ func TestSubmitMarksEverySpamRuleSpam(t *testing.T) {
 				t.Fatalf("stored count/state = %d %q, want one spam", count, state)
 			}
 		})
+	}
+}
+
+func TestSubmitUnderThreeSecondsWithFractionalSignTimeIsSpam(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "submit-fractional-age")
+	openComments(t, pool, []string{"post"})
+	rendered := time.Date(2026, 2, 1, 12, 0, 0, 900_000_000, time.UTC)
+	sent := rendered.Add(2500 * time.Millisecond)
+	signer := comments.NewTokenSigner("fractional age test secret")
+	signer.Now = func() time.Time { return rendered }
+	token := signer.Sign(entryID, nil)
+	signer.Now = func() time.Time { return sent }
+	verified, err := signer.Parse(token)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	in := submission(entryID, rendered)
+	in.Token = verified
+	in.Now = sent
+	got, err := store(pool).Submit(t.Context(), in)
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if got.State != comments.StateSpam {
+		t.Fatalf("state = %q after 2.5 real seconds, want spam", got.State)
+	}
+}
+
+func TestClosedEntryAnswersNotOpenBeforeInputValidation(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "submit-closed-invalid")
+	openComments(t, pool, []string{"post"})
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET comments_closed = true WHERE id = $1`, entryID); err != nil {
+		t.Fatal(err)
+	}
+	in := submission(entryID, time.Now().Add(-time.Minute))
+	in.Email = "not an address"
+	_, err := store(pool).Submit(t.Context(), in)
+	if !errors.Is(err, comments.ErrNotOpen) {
+		t.Fatalf("Submit error = %v, want ErrNotOpen before input validation", err)
 	}
 }
 
