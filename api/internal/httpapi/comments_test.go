@@ -205,7 +205,7 @@ func TestCommentWritesAreAuditedWithoutCommentText(t *testing.T) {
 	secretBody := "Audit comment body secret"
 	secretEmail := "audit-secret@example.com"
 	third := insertComment(t, pool, entryID, "approved", secretEmail)
-	if _, err := pool.Exec(t.Context(), `UPDATE comments SET name = $2, body = $3 WHERE id = $1`, third, secretName, secretBody); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE comments SET name = $2, body = $3 WHERE id = ANY($1)`, []uuid.UUID{first, second, third}, secretName, secretBody); err != nil {
 		t.Fatal(err)
 	}
 
@@ -244,7 +244,7 @@ func TestCommentWritesAreAuditedWithoutCommentText(t *testing.T) {
 			t.Errorf("audit log lacks %s", action)
 		}
 	}
-	for _, secret := range []string{secretName, secretBody, secretEmail} {
+	for _, secret := range []string{secretName, secretBody, secretEmail, "first@example.com", "second@example.com"} {
 		if strings.Contains(all, secret) {
 			t.Errorf("audit rows contain %q: %s", secret, all)
 		}
@@ -264,6 +264,9 @@ func TestCommentEmailFilterStaysOutOfTheRequestLog(t *testing.T) {
 	status, raw := request(t, app, http.MethodGet, "/api/v1/admin/comments?email="+url.QueryEscape(secret), adminToken, "")
 	if status != http.StatusOK {
 		t.Fatalf("email-filtered list = %d %s, want 200", status, raw)
+	}
+	if !strings.Contains(logs.String(), "/api/v1/admin/comments") {
+		t.Fatalf("the request was not logged: %s", logs.String())
 	}
 	if strings.Contains(logs.String(), secret) || strings.Contains(logs.String(), "query-secret%40example.com") {
 		t.Fatalf("request log contains the email filter: %s", logs.String())

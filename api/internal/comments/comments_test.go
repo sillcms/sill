@@ -210,6 +210,25 @@ func TestDeleteByEmailSendsHiddenRepliesBackToAModerator(t *testing.T) {
 	}
 }
 
+func TestDeleteByEmailMakesEarlierReadsOfAReplyStale(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "delete-stale")
+	root := comment(t, pool, entryID, commentSpec{state: comments.StateApproved, email: "person@example.com"})
+	reply := comment(t, pool, entryID, commentSpec{parent: &root, state: comments.StatePending})
+
+	s := store(pool)
+	read, err := s.Get(t.Context(), reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteByEmail(t.Context(), "person@example.com"); err != nil {
+		t.Fatalf("DeleteByEmail: %v", err)
+	}
+	if _, err := s.Moderate(t.Context(), reply, comments.StateApproved, read.Version); !errors.Is(err, comments.ErrStale) {
+		t.Errorf("approving a reply read before its first comment was deleted: err = %v, want ErrStale", err)
+	}
+}
+
 func TestDeleteByEmailRemovesEveryStateAndLanguageAndPromotesReplies(t *testing.T) {
 	pool := testdb.Open(t)
 	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
@@ -269,5 +288,9 @@ func TestCommentThreadRulesAreEnforced(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO comments (id, entry_id, parent_id, name, body)
 		VALUES ($1, $2, $3, 'A visitor', 'Text')`, uuid.New(), otherEntry, root); err == nil {
 		t.Fatal("a reply across entries was stored")
+	}
+	other := comment(t, pool, entryID, commentSpec{})
+	if _, err := pool.Exec(t.Context(), `UPDATE comments SET parent_id = $2 WHERE id = $1`, root, other); err == nil || !strings.Contains(err.Error(), "comments thread one level deep") {
+		t.Fatalf("a comment with a reply became a reply itself: error = %v, want the one-level check", err)
 	}
 }

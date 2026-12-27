@@ -206,7 +206,14 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Comment, int, error) 
 
 // Get reads one comment with its entry.
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Comment, error) {
-	return scanComment(s.pool.QueryRow(ctx, `SELECT `+selectCols+`
+	return get(ctx, s.pool, id)
+}
+
+// get reads from a pool or a transaction.
+func get(ctx context.Context, q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, id uuid.UUID) (Comment, error) {
+	return scanComment(q.QueryRow(ctx, `SELECT `+selectCols+`
 		FROM comments c JOIN entries e ON e.id = c.entry_id WHERE c.id = $1`, id))
 }
 
@@ -285,17 +292,24 @@ func scanStateRows(rows pgx.Rows, err error) (map[uuid.UUID]rowState, error) {
 // Moderate changes one comment's state when version is current. It is
 // ErrStale when the row changed since version was read.
 func (s *Store) Moderate(ctx context.Context, id uuid.UUID, state string, version int) (Comment, error) {
-	changed, err := s.BulkModerate(ctx, []VersionedItem{{ID: id, Version: version}}, state)
-	if err != nil {
-		return Comment{}, err
-	}
-	return s.Get(ctx, changed[0])
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Comment, error) {
+		if _, err := s.moderateTx(ctx, tx, []VersionedItem{{ID: id, Version: version}}, state); err != nil {
+			return Comment{}, err
+		}
+		return get(ctx, tx, id)
+	})
 }
 
 // BulkModerate changes every item to state, or none when an id is missing,
 // repeated or stale. Visibility changes queue their comments:<entry id> tags
 // in the same transaction.
 func (s *Store) BulkModerate(ctx context.Context, items []VersionedItem, state string) ([]uuid.UUID, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]uuid.UUID, error) {
+		return s.moderateTx(ctx, tx, items, state)
+	})
+}
+
+func (s *Store) moderateTx(ctx context.Context, tx pgx.Tx, items []VersionedItem, state string) ([]uuid.UUID, error) {
 	if err := checkState(state); err != nil {
 		return nil, err
 	}
@@ -314,44 +328,42 @@ func (s *Store) BulkModerate(ctx context.Context, items []VersionedItem, state s
 		versions[item.ID] = item.Version
 		ids[i] = item.ID
 	}
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]uuid.UUID, error) {
-		rows, err := scanStateRows(tx.Query(ctx, `SELECT c.id, c.entry_id, c.parent_id, c.state, c.version, c.email FROM comments c
-			WHERE c.id = ANY($1)
-			   OR c.parent_id = ANY($1)
-			   OR c.id IN (SELECT parent_id FROM comments WHERE id = ANY($1) AND parent_id IS NOT NULL)
-			ORDER BY c.id FOR UPDATE`, ids))
-		if err != nil {
-			return nil, err
+	rows, err := scanStateRows(tx.Query(ctx, `SELECT c.id, c.entry_id, c.parent_id, c.state, c.version, c.email FROM comments c
+		WHERE c.id = ANY($1)
+		   OR c.parent_id = ANY($1)
+		   OR c.id IN (SELECT parent_id FROM comments WHERE id = ANY($1) AND parent_id IS NOT NULL)
+		ORDER BY c.id FOR UPDATE`, ids))
+	if err != nil {
+		return nil, err
+	}
+	for id, version := range versions {
+		row, ok := rows[id]
+		if !ok {
+			return nil, ErrNotFound
 		}
-		for id, version := range versions {
-			row, ok := rows[id]
-			if !ok {
-				return nil, ErrNotFound
-			}
-			if row.version != version {
-				return nil, ErrStale
-			}
+		if row.version != version {
+			return nil, ErrStale
 		}
-		before := copyRows(rows)
-		if _, err := tx.Exec(ctx, `UPDATE comments SET state = $2, version = version + 1,
-			updated_at = now(), state_changed_at = CASE WHEN state <> $2 THEN now() ELSE state_changed_at END WHERE id = ANY($1)`, ids, state); err != nil {
-			return nil, err
-		}
-		for id := range versions {
-			row := rows[id]
-			row.state = state
-			rows[id] = row
-		}
-		changed := visibilityChanges(before, rows)
-		summary := "Moderated a comment"
-		if len(ids) != 1 {
-			summary = fmt.Sprintf("Moderated %d comments", len(ids))
-		}
-		if err := s.notifyVisibilityTx(ctx, tx, changed, summary); err != nil {
-			return nil, err
-		}
-		return ids, nil
-	})
+	}
+	before := copyRows(rows)
+	if _, err := tx.Exec(ctx, `UPDATE comments SET state = $2, version = version + 1,
+		updated_at = now(), state_changed_at = CASE WHEN state <> $2 THEN now() ELSE state_changed_at END WHERE id = ANY($1)`, ids, state); err != nil {
+		return nil, err
+	}
+	for id := range versions {
+		row := rows[id]
+		row.state = state
+		rows[id] = row
+	}
+	changed := visibilityChanges(before, rows)
+	summary := "Moderated a comment"
+	if len(ids) != 1 {
+		summary = fmt.Sprintf("Moderated %d comments", len(ids))
+	}
+	if err := s.notifyVisibilityTx(ctx, tx, changed, summary); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 func (s *Store) notifyVisibilityTx(ctx context.Context, tx pgx.Tx, entries map[uuid.UUID]bool, summary string) error {
@@ -410,11 +422,13 @@ func (s *Store) DeleteByEmail(ctx context.Context, email string) (int64, error) 
 			}
 			after[id] = row
 		}
-		if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'pending', version = version + 1,
-			updated_at = now(), state_changed_at = now() WHERE id = ANY($1)`, hidden); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'pending', state_changed_at = now() WHERE id = ANY($1)`, hidden); err != nil {
 			return 0, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE comments SET parent_id = NULL WHERE parent_id = ANY($1)`, doomed); err != nil {
+		// The new version makes a moderator who read the reply in its old thread
+		// read it again.
+		if _, err := tx.Exec(ctx, `UPDATE comments SET parent_id = NULL, version = version + 1, updated_at = now()
+			WHERE parent_id = ANY($1)`, doomed); err != nil {
 			return 0, err
 		}
 		deleted, err := tx.Exec(ctx, `DELETE FROM comments WHERE id = ANY($1)`, doomed)

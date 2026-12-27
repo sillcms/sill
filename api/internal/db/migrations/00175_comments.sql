@@ -34,7 +34,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS comments_source_original ON comments (source, 
 CREATE OR REPLACE FUNCTION comments_parent_is_root() RETURNS trigger AS $$
 BEGIN
     IF NEW.parent_id IS NOT NULL AND EXISTS (
-        SELECT 1 FROM comments WHERE id = NEW.parent_id AND entry_id = NEW.entry_id AND parent_id IS NOT NULL
+        SELECT 1 FROM comments WHERE (id = NEW.parent_id AND parent_id IS NOT NULL) OR parent_id = NEW.id
     ) THEN
         RAISE EXCEPTION 'comments thread one level deep';
     END IF;
