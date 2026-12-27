@@ -45,6 +45,8 @@
 }
 
 .comment-form-page {
+  --comment-form-error: light-dark(#b42318, #fda29b);
+
   max-inline-size: 42rem;
 
   h1 {
@@ -69,7 +71,7 @@
 .comment-form-errors {
   margin-block: 1rem;
   padding: 0.75rem 1rem;
-  border: 2px solid #b42318;
+  border: 2px solid var(--comment-form-error);
 
   h2 {
     margin-block-start: 0;
@@ -103,13 +105,13 @@
   }
 
   [aria-invalid="true"] {
-    border-color: #b42318;
+    border-color: var(--comment-form-error);
   }
 }
 
 .comment-form-error {
   margin: 0;
-  color: #b42318;
+  color: var(--comment-form-error);
 }
 
 .comment-form-note {

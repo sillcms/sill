@@ -234,14 +234,17 @@ func TestCommentSubmitValidationTokenAndClosedEntryStoreNothing(t *testing.T) {
 	}
 
 	changed := validSubmission(token + "x")
-	if status, raw, _ := submitComment(t, app, entryID, changed); status != http.StatusConflict || !strings.Contains(string(raw), "comment_form_token") {
-		t.Fatalf("changed token = %d %s, want 409 comment_form_token", status, raw)
+	if status, raw, _ := submitComment(t, app, entryID, changed); status != http.StatusConflict || !strings.Contains(string(raw), "comment_form_token") || strings.Contains(string(raw), `"token":`) {
+		t.Fatalf("changed token = %d %s, want 409 comment_form_token without a new token", status, raw)
 	}
 
 	oldToken := formToken(t, app, entryID, nil)
 	*clock = clock.Add(comments.FormTokenLifetime + time.Second)
-	if status, _, _ := submitComment(t, app, entryID, validSubmission(oldToken)); status != http.StatusConflict {
-		t.Fatalf("old token status = %d, want 409", status)
+	if status, raw, _ := submitComment(t, app, entryID, validSubmission(oldToken)); status != http.StatusConflict || !strings.Contains(string(raw), `"token":`) {
+		t.Fatalf("old token = %d %s, want 409 with its successor", status, raw)
+	}
+	if status, raw, _ := submitComment(t, app, uuid.New(), validSubmission(oldToken)); status != http.StatusConflict || strings.Contains(string(raw), `"token":`) {
+		t.Fatalf("old token of another entry = %d %s, want 409 without a successor", status, raw)
 	}
 	*clock = time.Now()
 

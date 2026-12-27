@@ -15,18 +15,22 @@ import (
 	"gocms/api/internal/auth"
 )
 
-// The encoded form body limit comes from the largest valid fields, not from an
-// arbitrary size: 5,000 characters of body can be 20,000 UTF-8 bytes, and
-// percent-encoding writes each byte as three. Name, email, token and the field
-// names add under 2 KiB, so 62 KiB leaves every valid form room and nothing more.
-const commentFormBodyLimit = 62 << 10
+// The encoded form body limit is the largest form the browser lets through: its
+// maxlength of 10,000 counts UTF-16 units, each at most three bytes, and
+// percent-encoding writes each byte as three. The other fields fit in the rest.
+// A comment that is too long then gets the form back with its text.
+const commentFormBodyLimit = 96 << 10
 
 // One visitor may open or send a few forms, but never use the uncached form as
 // a way to repeat database writes. Both use the sign-in limiter in memory.
 const (
 	commentFormAddressRate = 30
 	commentFormEntryRate   = 10
-	commentFormWindow      = 15 * time.Minute
+	// The thank-you page has its own allowance: a comment that was stored must
+	// not end in a 429. It is twice what the form allows to send, so windows
+	// that start at different times cannot refuse one either.
+	commentSentRate   = 2 * commentFormAddressRate
+	commentFormWindow = 15 * time.Minute
 )
 
 type commentFormRequest struct{}
@@ -85,10 +89,13 @@ func (d *frontDoor) handleComments(c fiber.Ctx) error {
 		}
 	}
 	client := ClientKey(c, d.trustedProxies)
-	if decision := d.commentLimiter.Decide(client); !decision.Allowed {
+	if page == "sent" {
+		if decision := d.commentSentLimiter.Decide(client); !decision.Allowed {
+			return commentFormAnswer(c, fiber.StatusTooManyRequests, "Too many requests from this address. Please try again later.", decision.RetryAfter)
+		}
+	} else if decision := d.commentLimiter.Decide(client); !decision.Allowed {
 		return commentFormAnswer(c, fiber.StatusTooManyRequests, "Too many comment forms from this address. Please try again later.", decision.RetryAfter)
-	}
-	if decision := d.commentEntryLimiter.Decide(client + "\x1f" + entryID); !decision.Allowed {
+	} else if decision := d.commentEntryLimiter.Decide(client + "\x1f" + entryID); !decision.Allowed {
 		return commentFormAnswer(c, fiber.StatusTooManyRequests, "Too many comment forms for this entry from this address. Please try again later.", decision.RetryAfter)
 	}
 	c.Locals(siteKeyLocal{}, true)

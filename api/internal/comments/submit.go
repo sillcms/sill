@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -31,6 +32,8 @@ const minFormAge = 3 * time.Second
 
 var (
 	ErrBadToken = errors.New("the comment form token is old or changed")
+	// ErrOldToken is an ErrBadToken whose signature still holds.
+	ErrOldToken = fmt.Errorf("%w: past its lifetime", ErrBadToken)
 	ErrNotOpen  = db.NotFound("comments are not open for this entry")
 )
 
@@ -55,11 +58,21 @@ func (s *TokenSigner) now() time.Time {
 
 // Sign returns the token for a form rendered at the signer's present time.
 func (s *TokenSigner) Sign(entryID uuid.UUID, parentID *uuid.UUID) string {
+	return s.signAt(entryID, parentID, s.now())
+}
+
+// Renew replaces an old token. The writer already spent longer than
+// minFormAge on that form, so sending again at once must not count as a bot.
+func (s *TokenSigner) Renew(old FormToken) string {
+	return s.signAt(old.EntryID, old.ParentID, s.now().Add(-minFormAge))
+}
+
+func (s *TokenSigner) signAt(entryID uuid.UUID, parentID *uuid.UUID, created time.Time) string {
 	parent := "-"
 	if parentID != nil {
 		parent = parentID.String()
 	}
-	payload := strings.Join([]string{"v1", entryID.String(), parent, strconv.FormatInt(s.now().UnixNano(), 10)}, "\n")
+	payload := strings.Join([]string{"v1", entryID.String(), parent, strconv.FormatInt(created.UnixNano(), 10)}, "\n")
 	mac := hmac.New(sha256.New, s.key)
 	_, _ = mac.Write([]byte("sill-comment-form-v1\x00"))
 	_, _ = mac.Write([]byte(payload))
@@ -75,7 +88,7 @@ type FormToken struct {
 }
 
 // Parse verifies token and its lifetime. A token too far in the future is
-// changed, not fresh.
+// changed, not fresh. With ErrOldToken it still returns what the token carries.
 func (s *TokenSigner) Parse(token string) (FormToken, error) {
 	encoded, sigText, ok := strings.Cut(token, ".")
 	if !ok {
@@ -118,31 +131,45 @@ func (s *TokenSigner) Parse(token string) (FormToken, error) {
 	}
 	created := time.Unix(0, unix)
 	now := s.now()
-	if now.Before(created.Add(-time.Minute)) || now.Sub(created) > FormTokenLifetime {
+	if now.Before(created.Add(-time.Minute)) {
 		return FormToken{}, ErrBadToken
 	}
-	return FormToken{EntryID: entryID, ParentID: parentID, CreatedAt: created}, nil
+	out := FormToken{EntryID: entryID, ParentID: parentID, CreatedAt: created}
+	if now.Sub(created) > FormTokenLifetime {
+		return out, ErrOldToken
+	}
+	return out, nil
 }
 
-// StripControls removes the direction controls that can make one name look
-// like another, and every other control character except line breaks and tabs.
+// StripControls removes the direction controls and invisible characters that
+// can make one name look like another, and every other control character except
+// line breaks and tabs. A form sends each line break as CRLF; it becomes the one
+// character the writer typed. The joiners U+200C and U+200D stay: Persian words
+// and joined emoji need them.
 func StripControls(text string) string {
 	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\r' || r == '\t' {
+		if r == '\n' || r == '\t' {
 			return r
 		}
-		if unicode.IsControl(r) || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == 0x200b || r == 0x2060 || r == 0xfeff {
 			return -1
 		}
 		return r
-	}, text)
+	}, strings.ReplaceAll(text, "\r\n", "\n"))
+}
+
+// hasVisibleText reports whether text shows at least one character of its own.
+func hasVisibleText(text string) bool {
+	return strings.IndexFunc(text, func(r rune) bool {
+		return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S)
+	}) >= 0
 }
 
 func checkLength(field, label, text string, min, max int) error {
 	if !utf8.ValidString(text) {
 		return ValidationError{Msg: label + " is not valid text", Field: field}
 	}
-	if n := utf8.RuneCountInString(text); n < min || n > max {
+	if n := utf8.RuneCountInString(text); n < min || n > max || !hasVisibleText(text) {
 		return ValidationError{Msg: label + " must be " + strconv.Itoa(min) + " to " + strconv.Itoa(max) + " characters", Field: field}
 	}
 	return nil
@@ -298,7 +325,7 @@ func (s *Store) Submit(ctx context.Context, in SubmissionInput) (SubmissionResul
 		if err := checkEmail(email); err != nil {
 			return SubmissionResult{}, err
 		}
-		if err := checkLength("body", "body", body, 1, 5000); err != nil {
+		if err := checkLength("body", "comment", body, 1, 5000); err != nil {
 			return SubmissionResult{}, err
 		}
 		// Identical submissions serialize on this key, so a concurrent pair cannot

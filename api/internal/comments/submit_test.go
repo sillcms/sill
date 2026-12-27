@@ -78,6 +78,55 @@ func TestFormTokenRoundTripRefusesChangedAndOld(t *testing.T) {
 	}
 }
 
+func TestRenewedFormTokenCanBeSentAtOnce(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "submit-renewed")
+	openComments(t, pool, []string{"post"})
+	now := time.Now()
+	signer := comments.NewTokenSigner("test secret")
+	signer.Now = func() time.Time { return now.Add(-comments.FormTokenLifetime - time.Hour) }
+	token := signer.Sign(entryID, nil)
+	signer.Now = func() time.Time { return now }
+	old, err := signer.Parse(token)
+	if !errors.Is(err, comments.ErrOldToken) {
+		t.Fatalf("old token error = %v, want ErrOldToken", err)
+	}
+	renewed, err := signer.Parse(signer.Renew(old))
+	if err != nil {
+		t.Fatalf("renewed token: %v", err)
+	}
+	in := submission(entryID, now)
+	in.Token, in.Now = renewed, now
+	got, err := store(pool).Submit(t.Context(), in)
+	if err != nil || got.State != comments.StatePending {
+		t.Fatalf("renewed form sent at once = %+v, %v; want pending", got, err)
+	}
+}
+
+func TestSubmitRefusesInvisibleTextAndCountsALineBreakOnce(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "submit-invisible")
+	openComments(t, pool, []string{"post"})
+	for _, hidden := range []string{"\u200e", "\u200f", "\u061c", "\u200b", "\u200d", "\u2060\ufeff"} {
+		in := submission(entryID, time.Now().Add(-time.Minute))
+		in.Name = hidden
+		var validation comments.ValidationError
+		if _, err := store(pool).Submit(t.Context(), in); !errors.As(err, &validation) || validation.Field != "name" {
+			t.Fatalf("name %q error = %v, want a validation error of name", hidden, err)
+		}
+	}
+	in := submission(entryID, time.Now().Add(-time.Minute))
+	in.Name = "👩\u200d💻"
+	in.Body = strings.Repeat("a\r\n", 2499) + "ab"
+	if _, err := store(pool).Submit(t.Context(), in); err != nil {
+		t.Fatalf("5,000 typed characters with line breaks: %v", err)
+	}
+	name, _, body, _, count := storedComment(t, pool, entryID)
+	if count != 1 || name != in.Name || body != strings.Repeat("a\n", 2499)+"ab" {
+		t.Fatalf("stored %d comments, name %q, body of %d bytes; want the emoji and plain line breaks", count, name, len(body))
+	}
+}
+
 func TestSubmitStoresPendingNormalizedAndPublishesNothing(t *testing.T) {
 	pool := testdb.Open(t)
 	entryID := entry(t, pool, "en", "submit-pending")

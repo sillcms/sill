@@ -215,7 +215,7 @@ func TestCommentFormExactPathsMethodsContentTypeAndBodyLimit(t *testing.T) {
 	if renders.Load() != before+1 {
 		t.Fatal("largest valid form did not reach the renderer")
 	}
-	tooLarge := values.Encode() + strings.Repeat("&x=1", 2000)
+	tooLarge := values.Encode() + strings.Repeat("&x=1", 10000)
 	before = renders.Load()
 	if status, _, _ := commentRequest(t, app, http.MethodPost, "/_comments/"+entryID+"/new", strings.NewReader(tooLarge), postHeaders()); status != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversize form status = %d, want 413", status)
@@ -295,6 +295,26 @@ func TestCommentFormRateLimitsPerEntryAndForgedForwardedForDoesNotEscape(t *test
 	}
 }
 
+func TestLastAllowedCommentStillReachesTheThankYouPage(t *testing.T) {
+	var seen commentOriginSeen
+	var renders atomic.Int64
+	app := newCommentDoor(t, &seen, &renders)
+	path := "/_comments/" + uuid.New().String()
+	for i := range commentFormEntryRate {
+		if status, _, _ := commentRequest(t, app, http.MethodPost, path+"/new", strings.NewReader("x=1"), postHeaders()); status != http.StatusOK {
+			t.Fatalf("send %d status = %d, want 200", i+1, status)
+		}
+	}
+	for i := range commentSentRate {
+		if status, _, _ := commentRequest(t, app, http.MethodGet, path+"/sent", nil, nil); status != http.StatusOK {
+			t.Fatalf("thank-you page %d status = %d, want 200", i+1, status)
+		}
+	}
+	if status, _, _ := commentRequest(t, app, http.MethodGet, path+"/sent", nil, nil); status != http.StatusTooManyRequests {
+		t.Fatalf("thank-you page past its own limit = %d, want 429", status)
+	}
+}
+
 func TestCommentFormIsGoneInMaintenanceAndStaticModes(t *testing.T) {
 	var seen commentOriginSeen
 	var renders atomic.Int64
@@ -320,17 +340,19 @@ func TestCommentFormIsGoneInMaintenanceAndStaticModes(t *testing.T) {
 	if status, _, _ := commentRequest(t, maintenance, http.MethodGet, path, nil, nil); status != http.StatusServiceUnavailable {
 		t.Fatalf("maintenance form status = %d, want 503", status)
 	}
-	static, err := NewApp(Config{Origin: origin.URL, SiteURL: "https://site.example", Cache: &OffStore{}, Timeout: time.Second, StaticDir: t.TempDir()})
+	var staticRenders atomic.Int64
+	staticOrigin := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { staticRenders.Add(1) }))
+	t.Cleanup(staticOrigin.Close)
+	static, err := NewApp(Config{Origin: staticOrigin.URL, SiteURL: "https://site.example", Cache: &OffStore{}, Timeout: time.Second, StaticDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := renders.Load()
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		if status, _, _ := commentRequest(t, static, method, path, strings.NewReader("x=1"), postHeaders()); status != http.StatusNotFound {
 			t.Fatalf("static form %s status = %d, want 404", method, status)
 		}
 	}
-	if renders.Load() != before {
+	if staticRenders.Load() != 0 {
 		t.Fatal("a static-mode form reached the renderer")
 	}
 }

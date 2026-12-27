@@ -133,8 +133,21 @@ test("a validation refusal renders the typed fields with a field error, aria wir
   expect(html).toContain('id="comment-name-error"');
   expect(html).toContain('aria-describedby="comment-name-error"');
   expect(html).toContain('aria-invalid="true"');
-  expect(html).toContain('value="token-two"');
+  expect(html).toContain('name="token" value="token-one"');
+  expect(html).toContain("Name must be 1 to 80 characters");
   expect(html).toContain("There is a problem");
+});
+
+test("an old form comes back with the successor the API signed for it", async () => {
+  submitAnswer = () => json({ detail: "the comment form token is old or changed", token: "token-renewed" }, 409);
+  const html = await (await postForm("token=old&name=A+visitor&email=person%40example.com&body=Still+here&website=")).text();
+  expect(html).toContain('name="token" value="token-renewed"');
+});
+
+test("the browser lets every text through that the API accepts, emoji included", async () => {
+  const html = await (await getForm()).text();
+  expect(html).toMatch(/<input id="comment-name"[^>]* maxlength="160"/);
+  expect(html).toMatch(/<textarea id="comment-body"[^>]* maxlength="10000"/);
 });
 
 test("an old or changed token stores nothing more and re-renders the text with a fresh token", async () => {

@@ -14,6 +14,11 @@ interface Props {
 const { target, action, values = { name: "", email: "", body: "", website: "" }, errors = [], tokenError = "" } = Astro.props;
 const fieldError = (field: string) => errors.find((error) => error.field === field);
 const describedBy = (field: string) => (fieldError(field) ? `comment-${field}-error` : undefined);
+const sentence = (message: string) => message.charAt(0).toUpperCase() + message.slice(1);
+// maxlength counts an emoji as two, the API as one. Twice the API's limit never
+// stops a valid text, and the API still answers for one that is too long.
+const nameLimit = 2 * 80;
+const bodyLimit = 2 * 5000;
 const invalid = (field: string) => (fieldError(field) ? "true" : undefined);
 ---
 <article class="comment-form-page" lang="en">
@@ -31,7 +36,7 @@ const invalid = (field: string) => (fieldError(field) ? "true" : undefined);
       <ul>
         {tokenError && <li>{tokenError}</li>}
         {errors.map((error) => (
-          <li>{["name", "email", "body"].includes(error.field) ? <a href={`#comment-${error.field}`}>{error.message}</a> : error.message}</li>
+          <li>{["name", "email", "body"].includes(error.field) ? <a href={`#comment-${error.field}`}>{sentence(error.message)}</a> : sentence(error.message)}</li>
         ))}
       </ul>
     </div>
@@ -40,19 +45,19 @@ const invalid = (field: string) => (fieldError(field) ? "true" : undefined);
     <input type="hidden" name="token" value={target.token} />
     <div class="comment-form-field">
       <label for="comment-name">Name</label>
-      <input id="comment-name" name="name" type="text" required minlength="1" maxlength="80" autocomplete="name" value={values.name} aria-describedby={describedBy("name")} aria-invalid={invalid("name")} />
-      {fieldError("name") && <p class="comment-form-error" id="comment-name-error">{fieldError("name")?.message}</p>}
+      <input id="comment-name" name="name" type="text" required minlength="1" maxlength={nameLimit} autocomplete="name" value={values.name} aria-describedby={describedBy("name")} aria-invalid={invalid("name")} />
+      {fieldError("name") && <p class="comment-form-error" id="comment-name-error">{sentence(fieldError("name")?.message ?? "")}</p>}
     </div>
     <div class="comment-form-field">
       <label for="comment-email">Email</label>
-      <input id="comment-email" name="email" type="email" required autocomplete="email" value={values.email} aria-describedby={describedBy("email")} aria-invalid={invalid("email")} />
+      <input id="comment-email" name="email" type="email" required autocomplete="email" value={values.email} aria-describedby={["comment-email-note", describedBy("email")].filter(Boolean).join(" ")} aria-invalid={invalid("email")} />
       <p class="comment-form-note" id="comment-email-note">Your email is not published.</p>
-      {fieldError("email") && <p class="comment-form-error" id="comment-email-error">{fieldError("email")?.message}</p>}
+      {fieldError("email") && <p class="comment-form-error" id="comment-email-error">{sentence(fieldError("email")?.message ?? "")}</p>}
     </div>
     <div class="comment-form-field">
       <label for="comment-body">Comment</label>
-      <textarea id="comment-body" name="body" required minlength="1" maxlength="5000" rows="8" aria-describedby={describedBy("body")} aria-invalid={invalid("body")}>{values.body}</textarea>
-      {fieldError("body") && <p class="comment-form-error" id="comment-body-error">{fieldError("body")?.message}</p>}
+      <textarea id="comment-body" name="body" required minlength="1" maxlength={bodyLimit} rows="8" aria-describedby={describedBy("body")} aria-invalid={invalid("body")}>{values.body}</textarea>
+      {fieldError("body") && <p class="comment-form-error" id="comment-body-error">{sentence(fieldError("body")?.message ?? "")}</p>}
     </div>
     <div class="comment-form-trap" aria-hidden="true">
       <label for="comment-website">Leave this field empty</label>

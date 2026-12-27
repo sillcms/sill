@@ -30,11 +30,12 @@ there. For each request for a page the front door:
 The visitor comment form is the one writing path of the front door. It passes only `GET` and `HEAD` of
 `/_comments/<entry id>/new` and `/_comments/<entry id>/sent`, and `POST` of `/_comments/<entry id>/new`,
 to the renderer. Every answer has `Cache-Control: no-store`; it is never put in the page cache, served
-stale or tagged for a CDN. A `POST` must be `application/x-www-form-urlencoded`, at most 62 KiB, and
+stale or tagged for a CDN. A `POST` must be `application/x-www-form-urlencoded`, at most 96 KiB, and
 must prove the site's own address by `Origin`, or by `Sec-Fetch-Site: same-origin` or the `Referer`
 when no browser `Origin` is present. The front door strips cookies, `Authorization` and the internal
 site-key header before forwarding. One client address may make 30 form requests in 15 minutes, and 10
-of them for one entry; past that the answer is `429` with `Retry-After`. In static mode these addresses
+of them for one entry; past that the answer is `429` with `Retry-After`. The thank-you page (`/sent`)
+has its own limit of 60, so a stored comment is always confirmed. In static mode these addresses
 answer `404`, because the form needs the front door.
 
 A link to a page with a query string, such as `/blog/hello/?utm_source=newsletter`, uses the copy cached

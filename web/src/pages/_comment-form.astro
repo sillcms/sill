@@ -6,7 +6,7 @@ import "../components/comments.css";
 
 type Values = { name: string; email: string; body: string; website: string };
 type Problem = { field: string; message: string };
-type ProblemBody = { detail?: string; errors?: Problem[] };
+type ProblemBody = { detail?: string; errors?: Problem[]; token?: string };
 
 const entry = Astro.params.entry ?? "";
 const replyTo = Astro.url.searchParams.get("reply_to");
@@ -15,6 +15,7 @@ const blank: Values = { name: "", email: "", body: "", website: "" };
 let values = blank;
 let problems: Problem[] = [];
 let tokenError = "";
+let keptToken = "";
 let status = 200;
 
 const notFound = () =>
@@ -40,8 +41,10 @@ if (Astro.request.method === "POST") {
   if (answer.status !== 409 && answer.status !== 422) throw new Error(`CMS comment submit: ${answer.status}`);
   const problem: ProblemBody = await answer.json().catch(() => ({}));
   if (answer.status === 409) {
+    keptToken = problem.token ?? "";
     tokenError = "The form was open too long or changed. Check your comment and send it again.";
   } else {
+    keptToken = form.get("token") ?? "";
     problems = problem.errors ?? [{ field: "", message: problem.detail ?? "Check the form and send it again." }];
   }
   status = 422;
@@ -57,8 +60,9 @@ Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
 const theme = activeTheme(settings);
 const ThemeLayout = theme.Layout;
 const action = `/_comments/${entry}/new${replyTo ? `?reply_to=${encodeURIComponent(replyTo)}` : ""}`;
-// A refused or expired form gets a fresh token; the text stays exactly as typed.
-const shownTarget: CommentFormTarget = target;
+// A fresh token would restart the spam timer, and a quick correction would count
+// as a bot's. A refused form keeps its token; an old one brings its own successor.
+const shownTarget: CommentFormTarget = keptToken ? { ...target, token: keptToken } : target;
 ---
 <ThemeLayout lang={target.lang} langs={langs} settings={settings}>
   <title slot="head">{target.parent ? "Reply to a comment" : "Leave a comment"}</title>

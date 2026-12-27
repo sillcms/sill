@@ -54,14 +54,18 @@ func registerCommentFormRoutes(app *fiber.App, d Deps) {
 		}
 		token, err := d.CommentTokens.Parse(c.FormValue("token"))
 		if err != nil || token.EntryID != entryID {
-			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			problem := fiber.Map{
 				"type":   "about:blank",
 				"title":  "Conflict",
 				"status": fiber.StatusConflict,
 				"detail": "the comment form token is old or changed",
 				"error":  "the comment form token is old or changed",
 				"code":   "comment_form_token",
-			})
+			}
+			if errors.Is(err, comments.ErrOldToken) && token.EntryID == entryID {
+				problem["token"] = d.CommentTokens.Renew(token)
+			}
+			return c.Status(fiber.StatusConflict).JSON(problem)
 		}
 		result, err := d.Comments.Submit(c.Context(), comments.SubmissionInput{
 			Token:   token,

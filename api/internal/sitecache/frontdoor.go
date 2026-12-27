@@ -205,6 +205,7 @@ type frontDoor struct {
 	beaconLimiter       *publicAPIRateLimiter
 	commentLimiter      *auth.RateLimiter
 	commentEntryLimiter *auth.RateLimiter
+	commentSentLimiter  *auth.RateLimiter
 	trustedProxies      []*net.IPNet
 	siteURL             string
 	botAuthKey          *botauth.Key
@@ -313,8 +314,9 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		imageLimiter:   newPublicAPIRateLimiter(imageRenderRate, now),
 		beaconLimiter:  newPublicAPIRateLimiter(notFoundBeaconRate, now),
 		commentLimiter: newCommentLimiter(commentFormAddressRate, now), commentEntryLimiter: newCommentLimiter(commentFormEntryRate, now),
-		siteURL:    cfg.SiteURL,
-		botAuthKey: cfg.BotAuthKey, botVerifier: botVerifier, botSeen: cfg.BotSeen,
+		commentSentLimiter: newCommentLimiter(commentSentRate, now),
+		siteURL:            cfg.SiteURL,
+		botAuthKey:         cfg.BotAuthKey, botVerifier: botVerifier, botSeen: cfg.BotSeen,
 		metrics: metrics, noindex: cfg.Noindex, devRenderer: cfg.DevRenderer, siteBehavior: cfg.SiteBehavior,
 	}
 	app := fiber.New(fiber.Config{
