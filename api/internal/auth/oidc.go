@@ -868,8 +868,12 @@ func (s *Store) connectOIDCIdentity(ctx context.Context, o *oidcSignIn, id oidcI
 		case err == nil && owner != userID:
 			return OIDCConnectResult{}, &OIDCRefusal{Reason: OIDCRefusedAlreadyConnected}
 		case err == nil:
-			if _, err := tx.Exec(ctx, `UPDATE user_identities SET email = $2, username = $3 WHERE id = $1`, identityID, id.email, id.username); err != nil {
-				return OIDCConnectResult{}, err
+			// A repeated connect changes nothing at an OpenID Connect provider;
+			// GitHub's stored username follows a rename of the same numeric account id.
+			if o.isGitHub() {
+				if _, err := tx.Exec(ctx, `UPDATE user_identities SET username = $2 WHERE id = $1`, identityID, id.username); err != nil {
+					return OIDCConnectResult{}, err
+				}
 			}
 			return OIDCConnectResult{ReturnTo: returnTo, User: u, IdentityID: identityID, Provider: o.cfg.Name, Email: id.email, Username: id.username, ConnectedAt: connectedAt}, nil
 		case !errors.Is(err, pgx.ErrNoRows):

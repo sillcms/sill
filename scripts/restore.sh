@@ -343,7 +343,7 @@ else
 fi
 if [[ "$exact" != true ]]; then
   cat <<'CHECKS'
-restore: the accounts are the ones in the dump. Start the API with MAIL_DRIVER, OIDC_ISSUER_URL, GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET empty until you have checked the email addresses, because password resets go to them. Check what changed after the dump was taken, because the script cannot know it:
+restore: the accounts are the ones in the dump. Start the API with MAIL_DRIVER, OIDC_ISSUER_URL, OIDC_PROVIDERS, GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET empty until you have checked the email addresses, because password resets go to them. Check what changed after the dump was taken, because the script cannot know it:
   - email addresses that were changed: the old address is back. Check it before you turn email on
   - accounts that were deactivated or deleted: deactivate them again
   - roles that were lowered and publishing rights that were withdrawn: change them again

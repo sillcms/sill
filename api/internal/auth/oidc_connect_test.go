@@ -296,7 +296,7 @@ func TestOIDCConnectAllowsOnlyOneAccountOfAProvider(t *testing.T) {
 		t.Fatalf("second account refusal = %q (err %v), want %q", got, err, OIDCRefusedProviderConnected)
 	}
 
-	p.Issue(secondStart.URL, "code-connect-again", nil)
+	p.Issue(secondStart.URL, "code-connect-again", map[string]any{"email": "ada.new@example.test"})
 	again, err := store.FinishOIDCConnect(t.Context(), secondState, secondStart.Binding, "code-connect-again", sessionID)
 	if err != nil {
 		t.Fatalf("connecting the same account again: %v", err)
@@ -310,6 +310,13 @@ func TestOIDCConnectAllowsOnlyOneAccountOfAProvider(t *testing.T) {
 	}
 	if count != 1 {
 		t.Errorf("identities = %d, want 1", count)
+	}
+	var storedEmail string
+	if err := pool.QueryRow(t.Context(), `SELECT email FROM user_identities WHERE id = $1`, first.IdentityID).Scan(&storedEmail); err != nil {
+		t.Fatal(err)
+	}
+	if storedEmail != "ada@example.test" {
+		t.Errorf("stored email after connecting again = %q, want ada@example.test", storedEmail)
 	}
 }
 
