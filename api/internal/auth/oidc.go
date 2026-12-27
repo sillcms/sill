@@ -695,6 +695,8 @@ func (s *Store) finishOIDCState(ctx context.Context, providerKey, state, binding
 func (s *Store) finishOIDCSignIn(ctx context.Context, o *oidcSignIn, st oidcSpentState, id oidcIdentity, meta LoginMetadata) (OIDCResult, error) {
 	meta.keepOffs = st.keepOffs
 	meta.KeepSignedIn = st.keepOffs != nil
+	meta.oidcProviderKey = o.key
+	meta.oidcProviderName = o.cfg.Name
 	meta = cleanLoginMetadata(meta)
 	res, err := s.signInWithOIDC(ctx, o, id, st.inviteID, st.inviteHash, meta)
 	if refusal, ok := errors.AsType[*OIDCRefusal](err); ok && id.email != "" {
@@ -880,6 +882,9 @@ func oidcDomainAllowed(allowed []string, id oidcIdentity) bool {
 // signInWithOIDC signs id in. With an inviteID the sign-in accepts that
 // invite instead of finding an account under the policy.
 func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, id oidcIdentity, inviteID *uuid.UUID, inviteHash []byte, meta LoginMetadata) (LoginResult, error) {
+	if inviteID != nil && o.key != OIDCMainProviderKey {
+		return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedNotLinked}
+	}
 	email := id.email
 	if email == "" || !id.claims.emailVerified() {
 		return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedUnverifiedEmail}

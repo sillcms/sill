@@ -102,7 +102,7 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 		}
 		if providerError != "" {
 			logging.FromContext(c.Context()).WarnContext(c.Context(), "single sign-on provider returned an error",
-				"event", "auth.oidc.provider_error", "code", providerError[:min(len(providerError), 100)])
+				"event", "auth.oidc.provider_error", "provider_key", providerKey, "code", providerError[:min(len(providerError), 100)])
 			return fail("failed")
 		}
 		currentSessionID := uuid.Nil
@@ -119,7 +119,7 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 			connected := result.Connect
 			if connected.Changed {
 				recordWrite(c, d.Audit, &connected.User, audit.Input{
-					Action: "users.identity_connect", ObjectKind: "identity", ObjectID: connected.IdentityID.String(), ObjectName: connected.Email, Changes: 1,
+					Action: "users.identity_connect", ObjectKind: "identity", ObjectID: connected.IdentityID.String(), ObjectName: identityAuditName(connected.Email, connected.Provider), Changes: 1,
 				})
 			}
 			notice := "connected"

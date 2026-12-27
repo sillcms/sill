@@ -1089,7 +1089,7 @@ func TestRestoreKeepsTheRecordsOfWhoDidWhat(t *testing.T) {
 	add := func(who uuid.UUID, name string) {
 		t.Helper()
 		db.exec(`INSERT INTO audit_log (user_id, impersonator_id, impersonated, via, action, object_kind, object_name) VALUES ($1, $1, true, 'admin', 'entries.publish', 'entry', $2)`, who, name)
-		db.exec(`INSERT INTO login_history (id, user_id, email, success) VALUES (gen_random_uuid(), $1, $2, true)`, who, name)
+		db.exec(`INSERT INTO login_history (id, user_id, email, success, method, provider_key, provider_name) VALUES (gen_random_uuid(), $1, $2, true, 'oidc', 'team', 'Team IdP')`, who, name)
 		db.exec(`WITH s AS (INSERT INTO admin_sessions (id, token_hash, user_id, expires_at)
 				VALUES (gen_random_uuid(), sha256($2::text::bytea), $1, now() + interval '1 day') RETURNING id)
 			INSERT INTO impersonations (id, administrator_id, administrator_name, target_id, target_name, reason, session_id)
@@ -1131,6 +1131,9 @@ func TestRestoreKeepsTheRecordsOfWhoDidWhat(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("people of the records = %q, want %q", got, want)
+	}
+	if got := db.texts(`SELECT provider_key || '/' || provider_name FROM login_history WHERE method = 'oidc' ORDER BY email`); !slices.Equal(got, []string{"team/Team IdP", "team/Team IdP", "team/Team IdP"}) {
+		t.Errorf("login providers after the restore = %q, want three team/Team IdP rows", got)
 	}
 	if got := db.texts(`SELECT user_id::text FROM sign_in_alerts`); !slices.Equal(got, []string{admin.String()}) {
 		t.Errorf("alerts after the restore are for %v, want one for %s", got, admin)

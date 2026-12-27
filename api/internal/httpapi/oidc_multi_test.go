@@ -1,7 +1,9 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -233,4 +235,33 @@ func TestOIDCRateLimitedCallbackKeepsTheBinding(t *testing.T) {
 		return
 	}
 	t.Fatal("no callback was rate limited")
+}
+
+func TestOIDCProviderErrorLogNamesTheProvider(t *testing.T) {
+	app, _, _, _ := oidcTwoProviderApp(t)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	resp := oidcGet(t, app, "/api/v1/admin/session/oidc/callback/team?error=server_error&state=unused")
+	if loc := resp.Header.Get("Location"); resp.StatusCode != fiber.StatusSeeOther || loc != "https://admin.example.test/login?sso=failed" {
+		t.Fatalf("provider error callback = %d %q, want the failed sign-in page", resp.StatusCode, loc)
+	}
+	var record struct {
+		Event       string `json:"event"`
+		ProviderKey string `json:"provider_key"`
+		Code        string `json:"code"`
+	}
+	for line := range strings.Lines(logs.String()) {
+		if !strings.Contains(line, "auth.oidc.provider_error") {
+			continue
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("provider error log line %q: %v", line, err)
+		}
+	}
+	if record.Event != "auth.oidc.provider_error" || record.ProviderKey != "team" || record.Code != "server_error" {
+		t.Errorf("provider error log = %+v in %q, want the team key with the provider's code", record, logs.String())
+	}
 }

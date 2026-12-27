@@ -7,6 +7,7 @@ import {
   exportLoginHistory,
   LOGIN_HISTORY_PAGE_SIZE,
   LOGIN_METHODS,
+  type LoginHistoryEntry,
   type LoginHistoryFilters,
   loginHistoryQuery,
   securityKeys,
@@ -117,7 +118,10 @@ function LoginHistoryPage() {
                 <span className="security-meta"><time dateTime={entry.created_at}>{formatDateTime(entry.created_at)}</time></span>
                 <div className="security-device"><div><strong>{entry.device}</strong><small>{entry.user_agent || 'Device details unavailable'}</small></div></div>
                 <span className="security-meta">{entry.ip_address || 'Not recorded'}</span>
-                <span className="security-meta">{LOGIN_METHODS[entry.method]}</span>
+                <span className="security-meta history-method">
+                  {LOGIN_METHODS[entry.method]}
+                  {loginProviderSuffix(entry)}
+                </span>
                 <span>{entry.success ? <Badge tone="ok">Signed in</Badge> : <Badge tone="err">Failed</Badge>}</span>
               </div>
             ))}
@@ -134,6 +138,11 @@ function LoginHistoryPage() {
       )}
     </AccountSecurityPage>
   );
+}
+
+function loginProviderSuffix(entry: LoginHistoryEntry): string {
+  const provider = entry.provider_name || entry.provider_key;
+  return provider ? ' · ' + provider : '';
 }
 
 function AlertNote({ alert, viewingAs }: { alert: SignInAlert; viewingAs: boolean }) {
