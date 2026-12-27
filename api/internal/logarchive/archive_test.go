@@ -50,8 +50,8 @@ func insertOldRows(t *testing.T, ctx context.Context, pool *pgxpool.Pool, day ti
 		VALUES ($1, NULL, false, '', 'admin', 'entries.save', 'entry', 'entry-1', 'Entry', 2, $2, $2)`, auditID, at); err != nil {
 		t.Fatalf("insert audit row: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, client_key, user_agent, method, created_at)
-		VALUES ($1, NULL, 'person@example.test', true, '192.0.2.10', 'client-secret', 'browser', 'password', $2)`, loginID, at); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, client_key, user_agent, method, provider_key, created_at)
+		VALUES ($1, NULL, 'person@example.test', true, '192.0.2.10', 'client-secret', 'browser', 'oidc', 'team', $2)`, loginID, at); err != nil {
 		t.Fatalf("insert login row: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status) VALUES ($1, $2, '/', 301)`, redirectID, "/from-"+redirectID.String()+"/"); err != nil {
@@ -144,7 +144,7 @@ func TestRunArchivesExpiredRowsAndKeepsRecentRows(t *testing.T) {
 		t.Fatalf("audit archive rows = %+v", auditRows)
 	}
 	logins := readRows[loginRow](t, archivePath(store, "login_history", day))
-	if len(logins) != 1 || logins[0].ID != loginID.String() || logins[0].Email != "person@example.test" || logins[0].Method != "password" || logins[0].Success != 1 || !logins[0].CreatedAt.Equal(day.Add(13*time.Hour)) {
+	if len(logins) != 1 || logins[0].ID != loginID.String() || logins[0].Email != "person@example.test" || logins[0].Method != "oidc" || logins[0].ProviderKey != "team" || logins[0].Success != 1 || !logins[0].CreatedAt.Equal(day.Add(13*time.Hour)) {
 		t.Fatalf("login archive rows = %+v", logins)
 	}
 	fields := schemaFields(t, archivePath(store, "login_history", day))

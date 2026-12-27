@@ -7950,6 +7950,8 @@ export interface components {
              * @enum {string}
              */
             method: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc" | "trusted_browser";
+            /** @description Key of the single sign-on provider this attempt used (`main` or a key of OIDC_PROVIDERS); absent before it was recorded and for every other method. Never an issuer address */
+            provider_key?: string;
         };
         SignInAlert: {
             /** Format: uuid */
@@ -18688,7 +18690,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description time,result,method,device,ip_address,user_agent rows under a header row; time is in UTC */
+            /** @description time,result,method,device,ip_address,user_agent,provider_key rows under a header row; time is in UTC */
             200: {
                 headers: {
                     [name: string]: unknown;

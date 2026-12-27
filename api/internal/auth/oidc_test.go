@@ -114,9 +114,9 @@ func TestOIDCSignInCreatesUserAndSession(t *testing.T) {
 	if managedBy == nil || *managedBy != "Test IdP" || hasPassword || !owns {
 		t.Errorf("email_managed_by = %v, password set = %v, account owns the email = %v; want Test IdP, no password and true", managedBy, hasPassword, owns)
 	}
-	var method string
-	if err := pool.QueryRow(t.Context(), `SELECT method FROM login_history WHERE user_id = $1 AND success`, res.User.ID).Scan(&method); err != nil || method != "oidc" {
-		t.Errorf("login history method = %q, %v; want oidc", method, err)
+	var method, providerKey string
+	if err := pool.QueryRow(t.Context(), `SELECT method, provider_key FROM login_history WHERE user_id = $1 AND success`, res.User.ID).Scan(&method, &providerKey); err != nil || method != "oidc" || providerKey != OIDCMainProviderKey {
+		t.Errorf("login history method/provider = %q/%q, %v; want oidc/main", method, providerKey, err)
 	}
 
 	// The same identity signs in again to the same account.

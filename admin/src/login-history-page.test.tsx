@@ -141,6 +141,34 @@ test('the server filters, counts and pages the history the address asks for', as
   expect(button('Next')?.disabled).toBe(true);
 });
 
+test('a configured provider is named and a removed one falls back to its key', async () => {
+  const rows: LoginHistoryEntry[] = [
+    { ...attempt, id: 'l1', provider_key: 'team' },
+    { ...attempt, id: 'l2', provider_key: 'old-team' },
+    { ...attempt, id: 'l3' },
+  ];
+  const { host } = await open('/account/login-history', (path) => {
+    if (path === '/login-history') return historyPage(rows);
+    if (path === '/session/oidc') {
+      return Response.json({
+        data: {
+          enabled: true,
+          name: 'Main IdP',
+          providers: [
+            { key: 'main', name: 'Main IdP' },
+            { key: 'team', name: 'Team IdP' },
+          ],
+        },
+      });
+    }
+    return undefined;
+  });
+  const shown = [...host.querySelectorAll('.history-row:not(.security-row-head)')].map((row) =>
+    [...row.querySelectorAll('.security-meta')].at(-1)?.textContent,
+  );
+  expect(shown).toEqual(['Single sign-on · Team IdP', 'Single sign-on · old-team', 'Single sign-on']);
+});
+
 test('changing the result starts at page 1 and keeps the other filters', async () => {
   const { host, router } = await open('/account/login-history?method=password&page=2', (path) => (path === '/login-history' ? historyPage([attempt], 150) : undefined));
   await act(async () => [...host.querySelectorAll<HTMLElement>('.ui-seg-item')].find((item) => item.textContent === 'Failed')?.click());

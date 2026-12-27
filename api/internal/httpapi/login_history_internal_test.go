@@ -91,7 +91,7 @@ func TestLoginHistoryCSVHoldsNoFormula(t *testing.T) {
 			t.Errorf("user agent %q exports the formula %q", agent, cell)
 		}
 	}
-	for _, e := range []auth.LoginHistoryEntry{{Method: formula}, {Device: formula}, {IPAddress: formula}, {UserAgent: formula}} {
+	for _, e := range []auth.LoginHistoryEntry{{Method: formula}, {ProviderKey: formula}, {Device: formula}, {IPAddress: formula}, {UserAgent: formula}} {
 		if cell := formulaCell(export(e)); cell != "" {
 			t.Errorf("%+v exports the formula %q", e, cell)
 		}

@@ -17585,7 +17585,7 @@
         ],
         "responses": {
           "200": {
-            "description": "time,result,method,device,ip_address,user_agent rows under a header row; time is in UTC",
+            "description": "time,result,method,device,ip_address,user_agent,provider_key rows under a header row; time is in UTC",
             "content": {
               "text/csv": {
                 "schema": {
@@ -27031,6 +27031,10 @@
             "type": "string",
             "enum": ["password", "totp", "recovery_code", "reauth_password", "reauth_totp", "passkey", "oidc", "trusted_browser"],
             "description": "Credential step whose result this entry records; trusted_browser is a password on a browser that skips the second step"
+          },
+          "provider_key": {
+            "type": "string",
+            "description": "Key of the single sign-on provider this attempt used (`main` or a key of OIDC_PROVIDERS); absent before it was recorded and for every other method. Never an issuer address"
           }
         }
       },

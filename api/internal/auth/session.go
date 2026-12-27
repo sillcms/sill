@@ -94,6 +94,8 @@ type LoginMetadata struct {
 	// WaitingSession is the sign-in that a passkey finishes as the second step.
 	// Only CompletePasskeyLogin reads it.
 	WaitingSession uuid.UUID
+	// oidcProviderKey is the key of the provider an OpenID Connect sign-in used.
+	oidcProviderKey string
 	// keepOffs is the policy's switch-off count when a single sign-on stored
 	// the choice. A later switch-off cancels it.
 	keepOffs *int64
@@ -557,8 +559,12 @@ func (s *Store) recordLoginTx(ctx context.Context, tx pgx.Tx, userID *uuid.UUID,
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, client_key, user_agent, method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, userID, email, success, meta.IPAddress, meta.ClientKey, meta.UserAgent, method); err != nil {
+	providerKey := ""
+	if method == "oidc" {
+		providerKey = meta.oidcProviderKey
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, client_key, user_agent, method, provider_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, id, userID, email, success, meta.IPAddress, meta.ClientKey, meta.UserAgent, method, providerKey); err != nil {
 		return err
 	}
 	if s.signInJobs == nil {

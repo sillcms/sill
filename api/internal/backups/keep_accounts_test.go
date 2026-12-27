@@ -1089,7 +1089,7 @@ func TestRestoreKeepsTheRecordsOfWhoDidWhat(t *testing.T) {
 	add := func(who uuid.UUID, name string) {
 		t.Helper()
 		db.exec(`INSERT INTO audit_log (user_id, impersonator_id, impersonated, via, action, object_kind, object_name) VALUES ($1, $1, true, 'admin', 'entries.publish', 'entry', $2)`, who, name)
-		db.exec(`INSERT INTO login_history (id, user_id, email, success) VALUES (gen_random_uuid(), $1, $2, true)`, who, name)
+		db.exec(`INSERT INTO login_history (id, user_id, email, success, method, provider_key) VALUES (gen_random_uuid(), $1, $2, true, 'oidc', 'team')`, who, name)
 		db.exec(`WITH s AS (INSERT INTO admin_sessions (id, token_hash, user_id, expires_at)
 				VALUES (gen_random_uuid(), sha256($2::text::bytea), $1, now() + interval '1 day') RETURNING id)
 			INSERT INTO impersonations (id, administrator_id, administrator_name, target_id, target_name, reason, session_id)

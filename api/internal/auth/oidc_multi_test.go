@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/hex"
 	"errors"
 	"net/url"
 	"slices"
@@ -163,6 +164,11 @@ func TestOIDCFurtherProviderConnectSignInAndDisconnect(t *testing.T) {
 	if res.User.ID != u.ID {
 		t.Fatalf("signed in user = %s, want %s", res.User.ID, u.ID)
 	}
+	var providerKey string
+	if err := pool.QueryRow(t.Context(), `SELECT provider_key FROM login_history WHERE user_id = $1 AND method = 'oidc' AND success
+		ORDER BY created_at DESC, id DESC LIMIT 1`, u.ID).Scan(&providerKey); err != nil || providerKey != "team" {
+		t.Errorf("sign-in history provider = %q, %v; want team", providerKey, err)
+	}
 	var managedBy *string
 	var identityManaged bool
 	if err := pool.QueryRow(t.Context(), `SELECT u.email_managed_by, i.manages_email FROM users u JOIN user_identities i ON i.user_id = u.id WHERE u.id = $1`, u.ID).
@@ -180,6 +186,63 @@ func TestOIDCFurtherProviderConnectSignInAndDisconnect(t *testing.T) {
 	_, err = finishOIDCSignInForProvider(t, extra, store, "team", state, start, "code-after-disconnect", nil)
 	if got := refusalReason(err); got != OIDCRefusedNotLinked {
 		t.Fatalf("sign-in after disconnect refusal = %q (err %v), want %q", got, err, OIDCRefusedNotLinked)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT provider_key FROM login_history WHERE email = $1 AND method = 'oidc' AND NOT success
+		ORDER BY created_at DESC, id DESC LIMIT 1`, u.Email).Scan(&providerKey); err != nil || providerKey != "team" {
+		t.Errorf("refusal history provider = %q, %v; want team", providerKey, err)
+	}
+}
+
+// Nobody can start an invite sign-in at a further provider. This test builds
+// that impossible state directly, so a later start route cannot skip the check
+// where the invite is accepted.
+func TestOIDCInviteStateAtFurtherProviderIsRefused(t *testing.T) {
+	main, extra := oidctest.New(t), oidctest.New(t)
+	store, pool := oidcTwoProviderStore(t, main, extra, OIDCPolicy{})
+	admin, err := store.CreateUser(t.Context(), "admin@example.test", "Admin", RoleAdministrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := copiedInvite(t, store, admin.ID, "invited@example.test")
+	var inviteID uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM user_invites WHERE email = 'invited@example.test'`).Scan(&inviteID); err != nil {
+		t.Fatal(err)
+	}
+
+	state, start := startOIDCForProvider(t, store, "team", "/")
+	stateHash := HashToken(state)
+	var sealed string
+	if err := pool.QueryRow(t.Context(), `SELECT sealed FROM oidc_sign_in_states WHERE state_hash = $1`, stateHash[:]).Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	o := store.oidcFurther["team"]
+	opened, err := o.sealer.Open(sealed, stateHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(opened, " ")
+	if len(parts) < 2 {
+		t.Fatalf("opened state has %d parts, want verifier and nonce", len(parts))
+	}
+	inviteHash := HashToken(token)
+	sealed, err = o.sealer.Seal(parts[0]+" "+parts[1]+" "+hex.EncodeToString(inviteHash[:]), stateHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE oidc_sign_in_states SET invite_id = $1, sealed = $2 WHERE state_hash = $3`, inviteID, sealed, stateHash[:]); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = finishOIDCSignInForProvider(t, extra, store, "team", state, start, "code-invite", map[string]any{"email": "invited@example.test"})
+	if got := refusalReason(err); got != OIDCRefusedNotLinked {
+		t.Fatalf("invite at a further provider refusal = %q (err %v), want %q", got, err, OIDCRefusedNotLinked)
+	}
+	var users int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM users WHERE email = 'invited@example.test'`).Scan(&users); err != nil {
+		t.Fatal(err)
+	}
+	if users != 0 {
+		t.Errorf("users under the invite address = %d, want none", users)
 	}
 }
 

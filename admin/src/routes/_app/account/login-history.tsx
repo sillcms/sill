@@ -7,6 +7,7 @@ import {
   exportLoginHistory,
   LOGIN_HISTORY_PAGE_SIZE,
   LOGIN_METHODS,
+  type LoginHistoryEntry,
   type LoginHistoryFilters,
   loginHistoryQuery,
   securityKeys,
@@ -15,6 +16,7 @@ import {
 } from '../../../account-security';
 import { AccountSecurityPage } from '../../../account-security-layout';
 import { sessionQuery } from '../../../api';
+import { type OIDCProviderSummary, ssoProviderQuery } from '../../../sso';
 import { isCalendarDate } from '../../../calendar';
 import { saveFile } from '../../../entry-markdown';
 import { formatDateTime } from '../../../format';
@@ -45,6 +47,7 @@ function LoginHistoryPage() {
   const { page, ...filters } = search;
   const history = useQuery({ ...loginHistoryQuery(search), placeholderData: keepPreviousData });
   const alerts = useQuery(signInAlertsQuery);
+  const sso = useQuery(ssoProviderQuery);
   const download = useMutation({
     mutationFn: () => exportLoginHistory(filters),
     onSuccess: saveFile,
@@ -117,7 +120,10 @@ function LoginHistoryPage() {
                 <span className="security-meta"><time dateTime={entry.created_at}>{formatDateTime(entry.created_at)}</time></span>
                 <div className="security-device"><div><strong>{entry.device}</strong><small>{entry.user_agent || 'Device details unavailable'}</small></div></div>
                 <span className="security-meta">{entry.ip_address || 'Not recorded'}</span>
-                <span className="security-meta">{LOGIN_METHODS[entry.method]}</span>
+                <span className="security-meta history-method">
+                  {LOGIN_METHODS[entry.method]}
+                  {loginProviderSuffix(entry.provider_key, sso.data?.providers)}
+                </span>
                 <span>{entry.success ? <Badge tone="ok">Signed in</Badge> : <Badge tone="err">Failed</Badge>}</span>
               </div>
             ))}
@@ -134,6 +140,11 @@ function LoginHistoryPage() {
       )}
     </AccountSecurityPage>
   );
+}
+
+function loginProviderSuffix(key: LoginHistoryEntry['provider_key'], providers: OIDCProviderSummary[] | undefined): string {
+  if (!key) return '';
+  return ' · ' + (providers?.find((provider) => provider.key === key)?.name ?? key);
 }
 
 function AlertNote({ alert, viewingAs }: { alert: SignInAlert; viewingAs: boolean }) {

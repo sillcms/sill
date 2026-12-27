@@ -194,13 +194,15 @@ func TestConnectedIdentitiesOverHTTP(t *testing.T) {
 		t.Fatalf("delete identity = %d %s, want 204", deleteResp.StatusCode, readResponseBody(t, deleteResp))
 	}
 	var disconnectRows, disconnectJobs int
+	var disconnectObject string
 	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM audit_log WHERE action = 'users.identity_disconnect' AND object_id = $1),
+		(SELECT max(object_name) FROM audit_log WHERE action = 'users.identity_disconnect' AND object_id = $1),
 		(SELECT count(*) FROM river_job WHERE kind = 'oidc_disconnected_mail' AND args->>'provider' = 'Test IdP' AND args->>'email' = 'ada@example.test')`,
-		accounts.Data[0].ID).Scan(&disconnectRows, &disconnectJobs); err != nil {
+		accounts.Data[0].ID).Scan(&disconnectRows, &disconnectObject, &disconnectJobs); err != nil {
 		t.Fatal(err)
 	}
-	if disconnectRows != 1 || disconnectJobs != 1 {
-		t.Errorf("disconnect audit rows = %d, mail jobs = %d; want one of each", disconnectRows, disconnectJobs)
+	if disconnectRows != 1 || disconnectObject != "Test IdP: ada@example.test" || disconnectJobs != 1 {
+		t.Errorf("disconnect audit rows = %d, object = %q, mail jobs = %d; want one of each with the provider named", disconnectRows, disconnectObject, disconnectJobs)
 	}
 	empty := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session/identities", cookie, false, "")
 	if body := string(readResponseBody(t, empty)); empty.StatusCode != http.StatusOK || !strings.Contains(body, `"data":[]`) {
@@ -276,7 +278,7 @@ func TestConnectedIdentityCallbackWritesAuditAndMail(t *testing.T) {
 		WHERE action = 'users.identity_connect'`).Scan(&rows, &kind, &objectName, &objectID); err != nil {
 		t.Fatal(err)
 	}
-	if rows != 1 || kind != "identity" || objectName != "ada@example.test" || objectID == "" {
+	if rows != 1 || kind != "identity" || objectName != "Test IdP: ada@example.test" || objectID == "" {
 		t.Errorf("connect audit rows = %d, kind = %q, object = %q/%q; want one identity row", rows, kind, objectName, objectID)
 	}
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'oidc_connected_mail'

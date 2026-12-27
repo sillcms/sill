@@ -30,12 +30,13 @@ type auditRow struct {
 }
 
 type loginRow struct {
-	ID        string    `parquet:"id"`
-	UserID    *string   `parquet:"user_id,optional"`
-	Email     string    `parquet:"email"`
-	Success   int32     `parquet:"success"`
-	Method    string    `parquet:"method"`
-	CreatedAt time.Time `parquet:"created_at,timestamp(microsecond:utc)"`
+	ID          string    `parquet:"id"`
+	UserID      *string   `parquet:"user_id,optional"`
+	Email       string    `parquet:"email"`
+	Success     int32     `parquet:"success"`
+	Method      string    `parquet:"method"`
+	ProviderKey string    `parquet:"provider_key"`
+	CreatedAt   time.Time `parquet:"created_at,timestamp(microsecond:utc)"`
 }
 
 // Day counts from 1970-01-01, as Parquet dates do. The library writes a wrong
@@ -85,7 +86,7 @@ func scanLoginRows(rows pgx.Rows) ([]loginRow, error) {
 		var out loginRow
 		var id uuid.UUID
 		var userID *uuid.UUID
-		err := row.Scan(&id, &userID, &out.Email, &out.Success, &out.Method, &out.CreatedAt)
+		err := row.Scan(&id, &userID, &out.Email, &out.Success, &out.Method, &out.ProviderKey, &out.CreatedAt)
 		out.ID = uuidText(id)
 		out.UserID = uuidPtrText(userID)
 		out.CreatedAt = out.CreatedAt.UTC()
@@ -133,12 +134,12 @@ var loginSpec = tableSpec[loginRow]{
 	key:      func(r loginRow) rowCursor { return rowCursor{at: r.CreatedAt, key: r.ID, valid: true} },
 	scanBatch: func(ctx context.Context, tx pgx.Tx, day time.Time, after rowCursor, limit int) ([]loginRow, error) {
 		start, end := dayBounds(day)
-		query := `SELECT id, user_id, email, success::int, method, created_at
+		query := `SELECT id, user_id, email, success::int, method, provider_key, created_at
 			FROM login_history WHERE created_at >= $1 AND created_at < $2
 			ORDER BY created_at DESC, id ASC LIMIT $3`
 		args := []any{start, end, limit}
 		if after.valid {
-			query = `SELECT id, user_id, email, success::int, method, created_at
+			query = `SELECT id, user_id, email, success::int, method, provider_key, created_at
 				FROM login_history WHERE created_at >= $1 AND created_at < $2
 				AND (created_at < $3 OR (created_at = $3 AND id > $4::uuid))
 				ORDER BY created_at DESC, id ASC LIMIT $5`
