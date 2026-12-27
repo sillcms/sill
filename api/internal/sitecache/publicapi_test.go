@@ -133,7 +133,7 @@ func TestPublicAPICommentsCarryTheEntryCommentTag(t *testing.T) {
 		cfg.Cache = cache
 		cfg.CDNTagHeader = "Cache-Tag"
 	})
-	path := "/api/public/v1/comments/" + strings.ToUpper(id)
+	path := "/api/public/v1/comments/" + id
 
 	for i := range 2 {
 		status, header, body := request(t, app, http.MethodGet, path, nil)

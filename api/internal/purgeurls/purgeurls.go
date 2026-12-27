@@ -17,6 +17,7 @@ import (
 	"gocms/api/internal/media"
 	"gocms/api/internal/model"
 	"gocms/api/internal/model/types"
+	"gocms/api/internal/publicapi"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/sitecache"
 )
@@ -60,7 +61,8 @@ var expansionModel = sync.OnceValue(func() *model.Model {
 })
 
 // Expand returns the absolute URLs, under base, of the pages that carry any of
-// tags: entry, comments and group tags give the entry pages and their markdown mirrors,
+// tags: entry, comments and group tags give the entry pages and their markdown
+// mirrors, comments tags also the public API's comment list,
 // term tags the term archive and the pages of its published entries, list tags
 // the blog, feed, sitemaps, term archives and agent indexes, lang tags every
 // page of the language, and site every page of the site. Media and media-file
@@ -69,7 +71,7 @@ var expansionModel = sync.OnceValue(func() *model.Model {
 // returns a key's public media object URL or "", they also give the resized
 // copies linked by that URL, and the URL itself when it is under base. Tags
 // with no URL form
-// (public API, redirects) are skipped. Media files come first, then the pages
+// (public-api, redirects) are skipped. Media files come first, then the pages
 // of entry, comments and group tags, then term archives and the entries of those terms,
 // and the language- and site-wide fill last, so a
 // caller that caps the list cuts the broad part. Archives list one page past
@@ -118,8 +120,12 @@ func expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 				continue
 			}
 			switch kind {
-			case "entry", "comments":
+			case "entry":
 				entryIDs = append(entryIDs, id)
+			case "comments":
+				entryIDs = append(entryIDs, id)
+				// A comment taken down must not stay readable in the API's list.
+				addresses = append(addresses, publicapi.Prefix+"/comments/"+id.String())
 			case "group":
 				groupIDs = append(groupIDs, id)
 			default:

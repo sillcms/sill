@@ -153,7 +153,7 @@ signed-in editor can still be served a page an anonymous visit cached, because t
 pages without the visitor's credentials, but no browser or CDN keeps that answer. `CDN_TAG_HEADER`
 cannot be `Cache-Control`.
 
-Entry pages send `Last-Modified` from the entry's `updated_at` in server mode. In static build mode
+Entry pages send `Last-Modified` from the entry's `updated_at` in server mode, except pages that show comments, which moderation changes without a new `updated_at`. In static build mode
 the front door serves files with an `ETag` but no per-entry `Last-Modified`; the sitemap's `lastmod`
 carries the same date.
 
@@ -414,7 +414,8 @@ a test pins both to the same cases in `web/test/site-paths.json`.
 | Tag | URLs purged |
 |---|---|
 | `path:<address>` | the address, its trailing-slash page, and its markdown mirror or inverse page |
-| `entry:<id>`, `comments:<id>`, `group:<id>` | the entry page and its markdown mirror, the language root for a configured home, the address another language borrows it at under language fallback, and old addresses a move left a redirect at |
+| `comments:<id>` | the same addresses as `entry:<id>`, and the public API's list of the entry's comments |
+| `entry:<id>`, `group:<id>` | the entry page and its markdown mirror, the language root for a configured home, the address another language borrows it at under language fallback, and old addresses a move left a redirect at |
 | `list:post:<lang>` | every page of the blog index, the RSS feed, the language sitemaps, the agent indexes and every term archive page of the language |
 | `list:page:<lang>` | the language sitemaps and the agent indexes |
 | `list:<type>:<lang>` of another type with pages | every page of the type's list, the RSS feed, the language sitemaps and the agent indexes |
@@ -437,7 +438,7 @@ a query or at [another spelling](#one-address-per-page) is therefore sent with
 `Cache-Control: public, max-age=0, must-revalidate`: the CDN asks the front door before it serves that
 copy again.
 
-Public API, redirect and `every-publish` tags have no URL form. Public API and redirect
+The `public-api`, redirect and `every-publish` tags have no URL form. Public API and redirect
 responses stay cached until their `s-maxage` runs out, which in this mode is
 [one minute at most](#what-a-cdn-keeps) unless `PAGE_CACHE_TTL` is longer. So does the old address
 of a deleted entry, and a deleted term's archive and the entry pages that showed it, because the

@@ -159,7 +159,8 @@ if (resolution.kind === "search") {
     ]),
   );
   if (comments === null) Astro.response.headers.set("Cache-Control", "no-store");
-  Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
+  // Moderation changes a page with comments without touching updated_at.
+  if (!comments?.data.length) Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
   Astro.locals.entryAIUsage = entry.seo.ai_usage;
   if (!surfaceOn(settings, "markdown_copies")) Astro.response.headers.set(markdownCopiesHeader, "off");
 } else if (archive) {

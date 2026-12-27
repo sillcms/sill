@@ -141,6 +141,12 @@ test("an entry page carries its comment tag and renders approved comments", asyn
   const response = await renderPage({});
   expect(response.headers.get("X-Cache-Tags")?.split(",").map((tag) => tag.trim())).toContain("comments:00000000-0000-4000-8000-000000000001");
   expect(await response.text()).toContain("Visible words");
+  // Moderation changes the page without a new updated_at, so the date can't vouch for a copy.
+  expect(response.headers.get("Last-Modified")).toBeNull();
+});
+
+test("an entry page without comments sends when the entry last changed", async () => {
+  expect((await renderPage({})).headers.get("Last-Modified")).not.toBeNull();
 });
 
 test("a failed comments read renders the page but is not cacheable as an empty list", async () => {
