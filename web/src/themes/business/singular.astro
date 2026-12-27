@@ -7,6 +7,7 @@ import type { ContentModel, ContentType, Entry, Language, PublicCommentList, Sit
 import { heroImageSrc, knownBox, mediaAvailable, mediaOrigin } from "../../lib/media";
 import CmsImage from "../../components/CmsImage.astro";
 import { HEADER_MENU, loadMenu, navLinks } from "../../lib/menus";
+import { visitorCommentFormPath } from "../../lib/comment-links";
 import { isStaticOutput } from "../../lib/mode";
 import { homeSections, isHomeEntry } from "./home";
 import { isSection } from "../../lib/sections";
@@ -25,6 +26,7 @@ interface Props {
 }
 const { entry, langs, settings, model, typeDef, comments } = Astro.props;
 const home = isHomeEntry(entry, settings);
+const commentFormPath = visitorCommentFormPath(entry, settings, typeDef, isStaticOutput);
 const headerMenu = home ? await loadMenu(HEADER_MENU, entry.lang) : null;
 const cta = home ? navLinks(headerMenu, []).find((link) => link.href) : undefined;
 const cover = home ? undefined : entry.cover;
@@ -75,7 +77,7 @@ const hasDetails = displayFields(entry, typeDef, entry.lang).length > 0 || entry
         </div>
       </section>
     )}
-    {comments && (
+    {comments && (comments.data.length > 0 || commentFormPath) && (
       <section class="business-home-section">
         <div class="business-home-section-inner">
           <EntryComments comments={comments.data} more={comments.more} lang={entry.lang} entry={entry} settings={settings} typeDef={typeDef} />

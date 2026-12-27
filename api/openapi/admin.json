@@ -15393,7 +15393,7 @@
       "get": {
         "operationId": "compareReleaseEntry",
         "summary": "Compare an entry's pinned version with its latest",
-        "description": "Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.",
+        "description": "Returns the title, excerpt, body and comment state of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.",
         "tags": [
           "releases"
         ],
@@ -29012,7 +29012,7 @@
         "required": [
           "title",
           "excerpt",
-          "body", "fields"
+          "body", "fields", "comments_closed"
         ],
         "properties": {
           "title": {
@@ -29020,6 +29020,10 @@
           },
           "excerpt": {
             "type": "string"
+          },
+          "comments_closed": {
+            "type": "boolean",
+            "description": "Comments are closed on this version."
           },
           "fields": {
             "type": "object",
@@ -29051,7 +29055,7 @@
           "latest",
           "title_changed",
           "excerpt_changed",
-          "body_changed", "fields_changed"
+          "body_changed", "fields_changed", "comments_closed_changed"
         ],
         "properties": {
           "entry_id": {
@@ -29082,6 +29086,10 @@
           "body_changed": {
             "type": "boolean",
             "description": "The pinned and latest bodies differ."
+          },
+          "comments_closed_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest comment states differ."
           }
         }
       },

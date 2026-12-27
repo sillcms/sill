@@ -1,5 +1,5 @@
-// Package comments stores visitor comments, moderates their state and applies
-// the submission rules of the public form. Rendering the form belongs to the site.
+// Package comments stores visitor comments and moderates their state. The
+// store never renders or accepts a comment; those belong to the public form.
 package comments
 
 import (
@@ -393,10 +393,10 @@ func (s *Store) BulkModerate(ctx context.Context, items []VersionedItem, state s
 	})
 }
 
-// LockModerationTx makes moderation, deletion by email, the purge and every
-// permanent entry delete take turns before any of them locks rows. Row locks
-// alone can deadlock: a deletion learns of a late reply only when it already
-// holds the first comment. Visitors' comments don't wait for this lock.
+// LockModerationTx makes moderation, deletion by email, purges and permanent
+// entry deletion take turns. Row locks alone can deadlock: a deletion learns of
+// a late reply only when it already holds the first comment. Visitors' comments
+// don't wait for this lock.
 func LockModerationTx(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('comment_moderation'))`)
 	return err

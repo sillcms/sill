@@ -2,6 +2,7 @@ package content_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/comments"
 	"gocms/api/internal/content"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
 
@@ -105,6 +108,70 @@ func TestPurgeTrashDeletesOnlyExpiredTrash(t *testing.T) {
 		if n := count(`SELECT count(*) FROM entries WHERE id = $1`, id); n != 1 {
 			t.Errorf("entry %s was deleted", name)
 		}
+	}
+}
+
+// Deleting an entry for good cascades to its comments in the order PostgreSQL
+// finds them, while moderation locks them in id order. The deletion takes the
+// moderation lock first, so the two cannot hold one comment each while asking
+// for the other.
+func TestDeleteAndModerationDoNotDeadlock(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	author := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
+	entry, err := store.Create(t.Context(), validInput("delete-with-comments", "en"), author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	low, high := uuid.MustParse("00000000-0000-4000-8000-000000000001"), uuid.MustParse("ffffffff-0000-4000-8000-000000000001")
+	// The high id is written first and is newer, so a scan of the table and one
+	// of the comments of the entry both reach it before the low id.
+	for _, row := range []struct {
+		id        uuid.UUID
+		createdAt string
+	}{
+		{high, "2024-01-02 00:00:00+00"},
+		{low, "2024-01-01 00:00:00+00"},
+	} {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO comments (id, entry_id, name, body, created_at)
+			VALUES ($1, $2, 'A visitor', 'Text', $3)`, row.id, entry.ID, row.createdAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := pool.Exec(t.Context(), `CREATE FUNCTION test_sleep_on_comment_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF OLD.id = '`+high.String()+`' THEN PERFORM pg_sleep(0.5); END IF;
+			RETURN OLD;
+		END $$`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `CREATE TRIGGER test_sleep_on_comment_delete BEFORE DELETE ON comments
+		FOR EACH ROW EXECUTE FUNCTION test_sleep_on_comment_delete()`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS test_sleep_on_comment_delete ON comments`)
+		_, _ = pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS test_sleep_on_comment_delete()`)
+	})
+
+	deleted, moderated := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := store.Delete(t.Context(), entry.ID, nil)
+		deleted <- err
+	}()
+	waitForPgSleep(t, pool)
+	moderation := comments.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx))
+	go func() {
+		_, err := moderation.BulkModerate(t.Context(), []comments.VersionedItem{{ID: low, Version: 1}, {ID: high, Version: 1}}, comments.StateApproved)
+		moderated <- err
+	}()
+
+	if err := <-deleted; err != nil {
+		t.Errorf("Delete: %v", err)
+	}
+	if err := <-moderated; !errors.Is(err, comments.ErrNotFound) {
+		t.Errorf("BulkModerate: %v, want ErrNotFound after the entry's comments were deleted", err)
 	}
 }
 
@@ -400,5 +467,22 @@ func TestPurgeTrashStopsWhenARestoreStarts(t *testing.T) {
 	}
 	if entryTrashedAt(t, pool, expired) == nil {
 		t.Error("the purge deleted an entry after the restore marker was written")
+	}
+}
+
+func waitForPgSleep(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var sleeping bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event = 'PgSleep')`).Scan(&sleeping); err != nil {
+			t.Fatal(err)
+		}
+		if sleeping {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no session is in pg_sleep")
+		}
 	}
 }
