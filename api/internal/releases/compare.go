@@ -18,12 +18,13 @@ import (
 	"gocms/api/internal/db"
 )
 
-// Version is the text and custom fields of one version of an entry.
+// Version is the text, custom fields and comment state of one version of an entry.
 type Version struct {
-	Title   string          `json:"title"`
-	Excerpt string          `json:"excerpt"`
-	Body    json.RawMessage `json:"body"`
-	Fields  json.RawMessage `json:"fields"`
+	Title          string          `json:"title"`
+	Excerpt        string          `json:"excerpt"`
+	Body           json.RawMessage `json:"body"`
+	Fields         json.RawMessage `json:"fields"`
+	CommentsClosed bool            `json:"comments_closed"`
 }
 
 // Comparison puts an entry's pinned version next to its latest one: the
@@ -33,12 +34,13 @@ type Comparison struct {
 	ChangedSincePin bool      `json:"changed_since_pin"`
 	Pinned          Version   `json:"pinned"`
 	Latest          Version   `json:"latest"`
-	// TitleChanged, ExcerptChanged, BodyChanged and FieldsChanged say what
-	// differs between the two versions.
-	TitleChanged   bool `json:"title_changed"`
-	ExcerptChanged bool `json:"excerpt_changed"`
-	BodyChanged    bool `json:"body_changed"`
-	FieldsChanged  bool `json:"fields_changed"`
+	// TitleChanged, ExcerptChanged, BodyChanged, FieldsChanged and
+	// CommentsClosedChanged say what differs between the two versions.
+	TitleChanged          bool `json:"title_changed"`
+	ExcerptChanged        bool `json:"excerpt_changed"`
+	BodyChanged           bool `json:"body_changed"`
+	FieldsChanged         bool `json:"fields_changed"`
+	CommentsClosedChanged bool `json:"comments_closed_changed"`
 }
 
 // jsonEqual reports whether a and b hold the same JSON value, whatever their
@@ -102,11 +104,11 @@ func (s *Store) Compare(ctx context.Context, releaseID, entryID uuid.UUID, u *au
 	var authorID *uuid.UUID
 	var pinnedFields json.RawMessage
 	var pinnedType string
-	err := s.pool.QueryRow(ctx, `SELECT e.author_id, re.title, re.excerpt, re.body, re.fields, re.type,
+	err := s.pool.QueryRow(ctx, `SELECT e.author_id, re.title, re.excerpt, re.body, re.fields, re.type, re.comments_closed,
 			(e.version <> re.pinned_version OR e.terms_version <> re.pinned_terms_version)
 		FROM release_entries re JOIN entries e ON e.id = re.entry_id
 		WHERE re.release_id = $1 AND re.entry_id = $2`, releaseID, entryID).
-		Scan(&authorID, &c.Pinned.Title, &c.Pinned.Excerpt, &c.Pinned.Body, &pinnedFields, &pinnedType, &c.ChangedSincePin)
+		Scan(&authorID, &c.Pinned.Title, &c.Pinned.Excerpt, &c.Pinned.Body, &pinnedFields, &pinnedType, &c.Pinned.CommentsClosed, &c.ChangedSincePin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Access comes first, so a 403 or 404 does not say whether the entry
 		// is in the release.
@@ -123,7 +125,7 @@ func (s *Store) Compare(ctx context.Context, releaseID, entryID uuid.UUID, u *au
 		return Comparison{}, err
 	}
 	c.EntryID = entryID
-	c.Latest = Version{Title: latest.Title, Excerpt: latest.Excerpt, Body: latest.Body, Fields: latest.Fields}
+	c.Latest = Version{Title: latest.Title, Excerpt: latest.Excerpt, Body: latest.Body, Fields: latest.Fields, CommentsClosed: latest.CommentsClosed}
 	// The pin is shown as the type it publishes, which the entry may have left.
 	pinned := latest
 	pinned.Type = pinnedType
@@ -136,6 +138,7 @@ func (s *Store) Compare(ctx context.Context, releaseID, entryID uuid.UUID, u *au
 	c.ExcerptChanged = c.Pinned.Excerpt != c.Latest.Excerpt
 	c.BodyChanged = !jsonEqual(c.Pinned.Body, c.Latest.Body)
 	c.FieldsChanged = !jsonEqual(c.Pinned.Fields, c.Latest.Fields)
+	c.CommentsClosedChanged = c.Pinned.CommentsClosed != c.Latest.CommentsClosed
 	return c, nil
 }
 
@@ -273,27 +276,28 @@ func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator
 	if creator == nil {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT re.entry_id, re.type, re.lang, re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt, re.fields
+	rows, err := s.pool.Query(ctx, `SELECT re.entry_id, re.type, re.lang, re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt, re.comments_closed, re.fields
 		FROM release_entries re WHERE re.release_id = $1 ORDER BY re.added_at, re.entry_id`, releaseID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	type pin struct {
-		id        uuid.UUID
-		typ       string
-		lang      string
-		title     string
-		slug      string
-		body, seo json.RawMessage
-		cover     *uuid.UUID
-		excerpt   string
-		fields    json.RawMessage
+		id             uuid.UUID
+		typ            string
+		lang           string
+		title          string
+		slug           string
+		body, seo      json.RawMessage
+		cover          *uuid.UUID
+		excerpt        string
+		commentsClosed bool
+		fields         json.RawMessage
 	}
 	var pins []pin
 	for rows.Next() {
 		var p pin
-		if err := rows.Scan(&p.id, &p.typ, &p.lang, &p.title, &p.slug, &p.body, &p.seo, &p.cover, &p.excerpt, &p.fields); err != nil {
+		if err := rows.Scan(&p.id, &p.typ, &p.lang, &p.title, &p.slug, &p.body, &p.seo, &p.cover, &p.excerpt, &p.commentsClosed, &p.fields); err != nil {
 			return nil, err
 		}
 		pins = append(pins, p)
@@ -310,7 +314,7 @@ func (s *Store) PreviewEntries(ctx context.Context, releaseID uuid.UUID, creator
 		if !auth.PreviewLinkOpens(creator, e.AuthorID, e.Status) {
 			continue
 		}
-		e.Type, e.Lang, e.Title, e.Slug, e.Body, e.SEO, e.CoverMediaID, e.Excerpt = p.typ, p.lang, p.title, p.slug, p.body, p.seo, p.cover, p.excerpt
+		e.Type, e.Lang, e.Title, e.Slug, e.Body, e.SEO, e.CoverMediaID, e.Excerpt, e.CommentsClosed = p.typ, p.lang, p.title, p.slug, p.body, p.seo, p.cover, p.excerpt, p.commentsClosed
 		if e, err = s.content.WithStoredFields(e, p.typ, p.fields); err != nil {
 			return nil, err
 		}

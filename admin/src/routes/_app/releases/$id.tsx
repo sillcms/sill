@@ -549,6 +549,8 @@ function CompareDialog({ releaseId, entry, onClose }: { releaseId: string; entry
           </dd>
           <dt>Body</dt>
           <dd>{c.body_changed ? 'The body changed. Open the entry to read the latest version.' : 'Unchanged.'}</dd>
+          <dt>Comments</dt>
+          <dd>{c.comments_closed_changed ? (c.pinned.comments_closed ? 'Closes comments.' : 'Reopens comments.') : 'Unchanged.'}</dd>
         </dl>
       )}
     </Dialog>
