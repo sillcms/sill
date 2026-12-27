@@ -140,6 +140,9 @@ type Deps struct {
 	SignedBots *botauth.SeenStore
 	// CacheHits reads the page cache counts that every front door writes.
 	CacheHits *sitecache.HitCounter
+	// CommentTokens signs the visitor comment form tokens. nil makes the form
+	// routes fail closed; production wires it from the session encryption secret.
+	CommentTokens *comments.TokenSigner
 	// ContentModel is the checked model from the types package.
 	ContentModel *model.Model
 }
@@ -213,6 +216,7 @@ func New(d Deps) *fiber.App {
 		return c.Send(openapi.Admin)
 	})
 	registerPublicAPIRoutes(app, d)
+	registerCommentFormRoutes(app, d)
 
 	// Before every admin route: those of two-step sign-in and passkeys are not in the group.
 	app.Use("/api/v1/admin", auditWrites(d.Audit))
