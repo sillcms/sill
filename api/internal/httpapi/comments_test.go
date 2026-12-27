@@ -141,7 +141,7 @@ func TestCommentsHideAnUnpublishedEntryTheCallerMayNotOpen(t *testing.T) {
 	role := tokenForUser(t, store, moderator, nil)
 	scoped := tokenForUser(t, store, testdb.User(t, pool, "editor"), []string{string(auth.CapCommentsModerate)})
 	colleague := testdb.User(t, pool, "author")
-	hidden := fmt.Sprint(map[string]any{"id": entryID.String(), "restricted": true})
+	hidden := fmt.Sprint(map[string]any{"id": entryID.String(), "lang": "en", "restricted": true})
 	for _, status := range []string{"draft", "trash"} {
 		setEntry(status, colleague)
 		for who, token := range map[string]string{"custom role": role, "token with only comments:moderate": scoped} {
@@ -390,6 +390,20 @@ func TestCommentSettingsAnswer422ForATypeWithoutPublicPages(t *testing.T) {
 	status, raw = request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, `{"comments":{"enabled":true,"types":["post"],"blocked_words":["spam word"]}}`)
 	if status != http.StatusOK {
 		t.Fatalf("valid comments settings = %d %s, want 200", status, raw)
+	}
+	for body, field := range map[string]string{
+		`{"types":["post"],"blocked_words":[]}`:                  "comments.enabled",
+		`{"enabled":true,"blocked_words":[]}`:                    "comments.types",
+		`{"enabled":true,"types":["post"]}`:                      "comments.blocked_words",
+		`{"enabled":true,"types":["post"],"blocked_words":null}`: "comments.blocked_words",
+	} {
+		status, raw = request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, `{"comments":`+body+`}`)
+		if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"field":"`+field+`"`) {
+			t.Errorf("incomplete settings %s = %d %s, want 422 naming %s", body, status, raw, field)
+		}
+	}
+	if _, raw = request(t, app, http.MethodGet, "/api/v1/admin/settings", adminToken, ""); !strings.Contains(string(raw), `"blocked_words":["spam word"]`) {
+		t.Errorf("settings after the refused saves = %s, want the blocked word kept", raw)
 	}
 	status, raw = request(t, app, http.MethodGet, "/api/public/v1/settings", "", "")
 	if status != http.StatusOK {

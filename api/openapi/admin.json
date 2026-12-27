@@ -22382,9 +22382,10 @@
       },
       "CommentEntry": {
           "type": "object",
-          "description": "The entry a comment belongs to. For an unpublished entry the caller may not open it holds only id and restricted; otherwise everything but restricted is present.",
+          "description": "The entry a comment belongs to. For an unpublished entry the caller may not open it holds only id, lang and restricted; otherwise everything but restricted is present.",
           "required": [
-              "id"
+              "id",
+              "lang"
           ],
           "properties": {
               "id": {

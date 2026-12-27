@@ -113,6 +113,13 @@ type CommentsSettings struct {
 	BlockedWords []string `json:"blocked_words"`
 }
 
+// CommentsInput replaces the whole CommentsSettings, so all three are required.
+type CommentsInput struct {
+	Enabled      *bool    `json:"enabled"`
+	Types        []string `json:"types"`
+	BlockedWords []string `json:"blocked_words"`
+}
+
 // PublicCommentsSettings is the part of CommentsSettings a renderer may show:
 // never the blocked words.
 type PublicCommentsSettings struct {
@@ -189,7 +196,7 @@ type LanguageSettings struct {
 type Input struct {
 	RefuseApprovalOff      error                       `json:"-"`
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
-	Comments               *CommentsSettings           `json:"comments"`
+	Comments               *CommentsInput              `json:"comments"`
 	DefaultShareImageID    *uuid.UUID                  `json:"default_share_image_id"`
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
@@ -637,15 +644,17 @@ func decodeComments(raw []byte) CommentsSettings {
 
 // checkComments validates the comment settings against the declared content
 // model. Only types with public pages can take comments.
-func (s *Store) checkComments(in *CommentsSettings) error {
+func (s *Store) checkComments(in *CommentsInput) error {
 	if in == nil {
 		return nil
 	}
-	if in.Types == nil {
-		in.Types = []string{}
-	}
-	if in.BlockedWords == nil {
-		in.BlockedWords = []string{}
+	switch {
+	case in.Enabled == nil:
+		return ValidationError{Msg: "comments.enabled is required", Field: "comments.enabled"}
+	case in.Types == nil:
+		return ValidationError{Msg: "comments.types is required", Field: "comments.types"}
+	case in.BlockedWords == nil:
+		return ValidationError{Msg: "comments.blocked_words is required", Field: "comments.blocked_words"}
 	}
 	pageTypes := map[string]bool{}
 	for _, typ := range s.model.PageTypeKeys() {

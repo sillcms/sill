@@ -195,19 +195,7 @@ func TestPurgeExpiredLocksInIDOrder(t *testing.T) {
 	}
 	purged := make(chan error, 1)
 	go func() { purged <- comments.PurgeExpired(t.Context(), pool) }()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var waiting bool
-		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0)`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the purge never waited for the locked comment")
-		}
-	}
+	waitForLock(t, pool)
 	if err := lock(high); err != nil {
 		t.Errorf("lock the second comment while the purge waits for the first: %v", err)
 	}
@@ -272,6 +260,64 @@ func TestDeleteByEmailSendsHiddenRepliesBackToAModerator(t *testing.T) {
 	}
 	if tags := pendingTags(t, pool); len(tags) != 0 {
 		t.Errorf("tags = %v, want none: nothing visible changed", tags)
+	}
+}
+
+func TestDeleteByEmailHidesAReplyThatArrivesMeanwhile(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "delete-late-reply")
+	root := comment(t, pool, entryID, commentSpec{state: comments.StateSpam, email: "person@example.com"})
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	reply, own := uuid.New(), uuid.New()
+	for id, email := range map[uuid.UUID]string{reply: "other@example.com", own: "person@example.com"} {
+		if _, err := tx.Exec(t.Context(), `INSERT INTO comments (id, entry_id, parent_id, name, email, body, state)
+			VALUES ($1, $2, $3, 'A visitor', $4, 'Text', 'approved')`, id, entryID, root, email); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := store(pool).DeleteByEmail(t.Context(), "person@example.com")
+		deleted <- err
+	}()
+	waitForLock(t, pool)
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatalf("DeleteByEmail: %v", err)
+	}
+	got, err := store(pool).Get(t.Context(), reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != comments.StatePending {
+		t.Errorf("reply state = %q, want pending: it was hidden under a spam comment", got.State)
+	}
+	if _, err := store(pool).Get(t.Context(), own); !errors.Is(err, comments.ErrNotFound) {
+		t.Errorf("the person's own late reply: err = %v, want ErrNotFound", err)
+	}
+}
+
+// waitForLock returns once a session of this database waits for another one.
+func waitForLock(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nothing waited for the lock")
+		}
 	}
 }
 

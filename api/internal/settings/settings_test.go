@@ -792,13 +792,13 @@ func TestCommentsSettingsDefaultAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	store = store.WithModel(m)
-	_, err = store.Put(ctx, uuid.Nil, Input{Comments: &CommentsSettings{Enabled: true, Types: []string{"event"}}})
+	_, err = store.Put(ctx, uuid.Nil, Input{Comments: &CommentsInput{Enabled: new(true), Types: []string{"event"}, BlockedWords: []string{}}})
 	var v ValidationError
 	if !errors.As(err, &v) || v.Field != "comments.types" {
 		t.Fatalf("type without public pages error = %v, want ValidationError on comments.types", err)
 	}
 
-	valid := &CommentsSettings{Enabled: true, Types: []string{"post"}, BlockedWords: []string{"spam word"}}
+	valid := &CommentsInput{Enabled: new(true), Types: []string{"post"}, BlockedWords: []string{"spam word"}}
 	got, err = store.Put(ctx, uuid.Nil, Input{Comments: valid})
 	if err != nil {
 		t.Fatalf("put valid comments settings: %v", err)

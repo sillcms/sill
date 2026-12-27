@@ -33,9 +33,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS comments_source_original ON comments (source, 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION comments_parent_is_root() RETURNS trigger AS $$
 BEGIN
-    IF NEW.parent_id IS NOT NULL AND EXISTS (
-        SELECT 1 FROM comments WHERE (id = NEW.parent_id AND parent_id IS NOT NULL) OR parent_id = NEW.id
-    ) THEN
+    IF NEW.parent_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+    -- A stored comment never becomes a reply: two such changes at the same time
+    -- could each miss the other.
+    IF TG_OP = 'UPDATE' AND NEW.parent_id IS DISTINCT FROM OLD.parent_id
+        OR EXISTS (SELECT 1 FROM comments WHERE id = NEW.parent_id AND parent_id IS NOT NULL) THEN
         RAISE EXCEPTION 'comments thread one level deep';
     END IF;
     RETURN NEW;
