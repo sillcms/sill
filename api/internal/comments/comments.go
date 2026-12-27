@@ -327,6 +327,14 @@ func (s *Store) BulkModerate(ctx context.Context, items []VersionedItem, state s
 	})
 }
 
+// lockModerationTx makes moderation, deletion by email and the purge take turns. Row locks
+// alone can deadlock: a deletion learns of a late reply only when it already
+// holds the first comment. Visitors' comments don't wait for this lock.
+func lockModerationTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('comment_moderation'))`)
+	return err
+}
+
 func (s *Store) moderateTx(ctx context.Context, tx pgx.Tx, items []VersionedItem, state string) ([]uuid.UUID, error) {
 	if err := checkState(state); err != nil {
 		return nil, err
@@ -345,6 +353,9 @@ func (s *Store) moderateTx(ctx context.Context, tx pgx.Tx, items []VersionedItem
 		}
 		versions[item.ID] = item.Version
 		ids[i] = item.ID
+	}
+	if err := lockModerationTx(ctx, tx); err != nil {
+		return nil, err
 	}
 	rows, err := scanStateRows(tx.Query(ctx, `SELECT c.id, c.entry_id, c.parent_id, c.state, c.version, c.email FROM comments c
 		WHERE c.id = ANY($1)
@@ -405,6 +416,9 @@ func (s *Store) DeleteByEmail(ctx context.Context, email string) (int64, error) 
 		return 0, err
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (int64, error) {
+		if err := lockModerationTx(ctx, tx); err != nil {
+			return 0, err
+		}
 		// Deleting a first comment changes what its replies thread under, so lock
 		// every comment of every entry the address appears on before changing any.
 		rows, err := scanStateRows(tx.Query(ctx, `SELECT c.id, c.entry_id, c.parent_id, c.state, c.version, c.email FROM comments c

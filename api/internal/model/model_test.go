@@ -341,6 +341,13 @@ func TestEntryColumnNamesAreReserved(t *testing.T) {
 	}
 }
 
+// A name that becomes reserved needs a way out for a site that already uses it.
+func TestAFieldCanBeRenamedFromAReservedKey(t *testing.T) {
+	if _, err := model.New(event(model.Boolean("closed_for_comments").Was("comments_closed"))); err != nil {
+		t.Errorf("rename a field from a key that is reserved now: %v", err)
+	}
+}
+
 func TestBuiltInColumnsMatchTheEntryList(t *testing.T) {
 	if want := append([]string{"title"}, entryviews.ColumnIDs...); !slices.Equal(model.BuiltInColumns, want) {
 		t.Errorf("BuiltInColumns = %v, want %v", model.BuiltInColumns, want)

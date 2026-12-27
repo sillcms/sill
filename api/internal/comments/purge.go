@@ -48,7 +48,10 @@ func (w *PurgeWorker) Work(ctx context.Context, _ *river.Job[PurgeArgs]) error {
 func PurgeExpired(ctx context.Context, pool *pgxpool.Pool) error {
 	const expired = `state IN ('spam', 'trash') AND state_changed_at < now() - make_interval(secs => $1)`
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		// Moderation locks in id order too; the delete alone would lock in any order.
+		if err := lockModerationTx(ctx, tx); err != nil {
+			return err
+		}
+		// Rows in id order, as moderation locks them; the delete has no order.
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM comments
 			WHERE (`+expired+`) OR parent_id IN (SELECT id FROM comments WHERE `+expired+`)
 			ORDER BY id FOR UPDATE`, Retention.Seconds()); err != nil {

@@ -195,7 +195,7 @@ func TestPurgeExpiredLocksInIDOrder(t *testing.T) {
 	}
 	purged := make(chan error, 1)
 	go func() { purged <- comments.PurgeExpired(t.Context(), pool) }()
-	waitForLock(t, pool)
+	waitForLocks(t, pool, 1)
 	if err := lock(high); err != nil {
 		t.Errorf("lock the second comment while the purge waits for the first: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestDeleteByEmailHidesAReplyThatArrivesMeanwhile(t *testing.T) {
 		_, err := store(pool).DeleteByEmail(t.Context(), "person@example.com")
 		deleted <- err
 	}()
-	waitForLock(t, pool)
+	waitForLocks(t, pool, 1)
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -303,20 +303,79 @@ func TestDeleteByEmailHidesAReplyThatArrivesMeanwhile(t *testing.T) {
 	}
 }
 
-// waitForLock returns once a session of this database waits for another one.
-func waitForLock(t *testing.T, pool *pgxpool.Pool) {
-	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var waiting bool
-		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0)`).Scan(&waiting); err != nil {
+// The deletion finds a late reply only after it holds the first comment, while a
+// moderator's change of that reply asks for the two the other way round.
+func TestDeleteByEmailAndModerationDoNotDeadlock(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "delete-and-moderate")
+	root, reply := uuid.MustParse("ffffffff-0000-4000-8000-000000000001"), uuid.MustParse("00000000-0000-4000-8000-000000000001")
+	insert := func(tx pgx.Tx, id uuid.UUID, parent *uuid.UUID, email string) {
+		t.Helper()
+		if _, err := tx.Exec(t.Context(), `INSERT INTO comments (id, entry_id, parent_id, name, email, body)
+			VALUES ($1, $2, $3, 'A visitor', $4, 'Text')`, id, entryID, parent, email); err != nil {
 			t.Fatal(err)
 		}
-		if waiting {
+	}
+	begin := func() pgx.Tx {
+		t.Helper()
+		tx, err := pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		return tx
+	}
+	commit := func(tx pgx.Tx) {
+		t.Helper()
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := begin()
+	insert(first, root, nil, "person@example.com")
+	commit(first)
+
+	visitor, holder := begin(), begin()
+	insert(visitor, reply, &root, "other@example.com")
+	if _, err := holder.Exec(t.Context(), `SELECT 1 FROM comments WHERE id = $1 FOR KEY SHARE`, root); err != nil {
+		t.Fatal(err)
+	}
+	s := store(pool)
+	deleted, moderated := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := s.DeleteByEmail(t.Context(), "person@example.com")
+		deleted <- err
+	}()
+	waitForLocks(t, pool, 1)
+	commit(visitor)
+	go func() {
+		_, err := s.Moderate(t.Context(), reply, comments.StateApproved, 1)
+		moderated <- err
+	}()
+	waitForLocks(t, pool, 2)
+	commit(holder)
+	if err := <-deleted; err != nil {
+		t.Errorf("DeleteByEmail: %v", err)
+	}
+	if err := <-moderated; !errors.Is(err, comments.ErrStale) {
+		t.Errorf("Moderate: err = %v, want ErrStale: the reply lost its first comment", err)
+	}
+}
+
+// waitForLocks returns once n sessions of this database wait for another one.
+func waitForLocks(t *testing.T, pool *pgxpool.Pool, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting >= n {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("nothing waited for the lock")
+			t.Fatalf("%d sessions wait for a lock, want %d", waiting, n)
 		}
 	}
 }
