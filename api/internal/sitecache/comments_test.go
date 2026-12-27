@@ -104,6 +104,9 @@ func TestCommentFormPathsPassUncachedAndStripCredentials(t *testing.T) {
 		if seen.siteKey != "front door test key" {
 			t.Fatalf("%s site key = %q, want the door's own", method, seen.siteKey)
 		}
+		if seen.path != path+"/" {
+			t.Fatalf("%s renderer path = %q, want the renderer's trailing-slash form", method, seen.path)
+		}
 	}
 	if renders.Load() != 2 {
 		t.Fatalf("two reads rendered %d times, want every time uncached", renders.Load())

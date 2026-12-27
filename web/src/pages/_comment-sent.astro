@@ -1,0 +1,30 @@
+---
+import { commentFormTarget, languages, siteKeyHeader, siteSettings } from "../lib/cms";
+import { activeTheme } from "../themes";
+import "../components/comments.css";
+
+const entry = Astro.params.entry ?? "";
+const siteKey = Astro.request.headers.get(siteKeyHeader);
+const notFound = () =>
+  new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Not found</title></head><body><h1>Not found</h1></body></html>', {
+    status: 404,
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+  });
+if (Astro.request.method !== "GET" && Astro.request.method !== "HEAD") {
+  return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
+}
+const [target, langs, settings] = await Promise.all([commentFormTarget(entry, null, siteKey, Astro.request.signal), languages(), siteSettings()]);
+if (!target) return notFound();
+Astro.response.headers.set("Cache-Control", "no-store");
+Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
+const theme = activeTheme(settings);
+const ThemeLayout = theme.Layout;
+---
+<ThemeLayout lang={target.lang} langs={langs} settings={settings}>
+  <title slot="head">Comment sent</title>
+  <meta slot="head" name="robots" content="noindex, nofollow" />
+  <article class="comment-form-page" lang="en">
+    <h1>Thank you</h1>
+    <p>Your comment was sent. A moderator reads every comment before it appears.</p>
+  </article>
+</ThemeLayout>

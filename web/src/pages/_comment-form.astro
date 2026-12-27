@@ -1,0 +1,67 @@
+---
+import CommentForm from "../components/CommentForm.astro";
+import { commentFormTarget, languages, siteKeyHeader, siteSettings, submitCommentForm, type CommentFormTarget } from "../lib/cms";
+import { activeTheme } from "../themes";
+import "../components/comments.css";
+
+type Values = { name: string; email: string; body: string; website: string };
+type Problem = { field: string; message: string };
+type ProblemBody = { detail?: string; errors?: Problem[] };
+
+const entry = Astro.params.entry ?? "";
+const replyTo = Astro.url.searchParams.get("reply_to");
+const siteKey = Astro.request.headers.get(siteKeyHeader);
+const blank: Values = { name: "", email: "", body: "", website: "" };
+let values = blank;
+let problems: Problem[] = [];
+let tokenError = "";
+let status = 200;
+
+const notFound = () =>
+  new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Not found</title></head><body><h1>Not found</h1></body></html>', {
+    status: 404,
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+  });
+
+if (Astro.request.method === "POST") {
+  const raw = await Astro.request.text();
+  const form = new URLSearchParams(raw);
+  values = {
+    name: form.get("name") ?? "",
+    email: form.get("email") ?? "",
+    body: form.get("body") ?? "",
+    website: form.get("website") ?? "",
+  };
+  const answer = await submitCommentForm(entry, raw, siteKey, Astro.request.signal);
+  if (answer.ok) {
+    return Astro.redirect(`/_comments/${entry}/sent`, 303);
+  }
+  if (answer.status === 404) return notFound();
+  if (answer.status !== 409 && answer.status !== 422) throw new Error(`CMS comment submit: ${answer.status}`);
+  const problem: ProblemBody = await answer.json().catch(() => ({}));
+  if (answer.status === 409) {
+    tokenError = "The form was open too long or changed. Check your comment and send it again.";
+  } else {
+    problems = problem.errors ?? [{ field: "", message: problem.detail ?? "Check the form and send it again." }];
+  }
+  status = 422;
+} else if (Astro.request.method !== "GET" && Astro.request.method !== "HEAD") {
+  return new Response(null, { status: 405, headers: { allow: "GET, HEAD, POST" } });
+}
+
+const [target, langs, settings] = await Promise.all([commentFormTarget(entry, replyTo, siteKey, Astro.request.signal), languages(), siteSettings()]);
+if (!target) return notFound();
+Astro.response.status = status;
+Astro.response.headers.set("Cache-Control", "no-store");
+Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
+const theme = activeTheme(settings);
+const ThemeLayout = theme.Layout;
+const action = `/_comments/${entry}/new${replyTo ? `?reply_to=${encodeURIComponent(replyTo)}` : ""}`;
+// A refused or expired form gets a fresh token; the text stays exactly as typed.
+const shownTarget: CommentFormTarget = target;
+---
+<ThemeLayout lang={target.lang} langs={langs} settings={settings}>
+  <title slot="head">{target.parent ? "Reply to a comment" : "Leave a comment"}</title>
+  <meta slot="head" name="robots" content="noindex, nofollow" />
+  <CommentForm target={shownTarget} action={action} values={values} errors={problems} tokenError={tokenError} />
+</ThemeLayout>

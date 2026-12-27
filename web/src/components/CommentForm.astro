@@ -1,0 +1,64 @@
+---
+import type { CommentFormTarget } from "../lib/cms";
+
+type Values = { name: string; email: string; body: string; website: string };
+type Problem = { field: string; message: string };
+
+interface Props {
+  target: CommentFormTarget;
+  action: string;
+  values?: Values;
+  errors?: Problem[];
+  tokenError?: string;
+}
+const { target, action, values = { name: "", email: "", body: "", website: "" }, errors = [], tokenError = "" } = Astro.props;
+const fieldError = (field: string) => errors.find((error) => error.field === field);
+const describedBy = (field: string) => (fieldError(field) ? `comment-${field}-error` : undefined);
+const invalid = (field: string) => (fieldError(field) ? "true" : undefined);
+---
+<article class="comment-form-page" lang="en">
+  <h1>{target.parent ? "Reply to a comment" : "Leave a comment"}</h1>
+  <p class="comment-form-entry">On <cite dir="auto">{target.title}</cite></p>
+  {target.parent && (
+    <blockquote class="comment-form-parent">
+      <p dir="auto">{target.parent.body}</p>
+      <footer>— <span dir="auto">{target.parent.name}</span></footer>
+    </blockquote>
+  )}
+  {(errors.length > 0 || tokenError) && (
+    <div class="comment-form-errors" role="alert" aria-labelledby="comment-form-errors-heading" tabindex="-1">
+      <h2 id="comment-form-errors-heading">There is a problem</h2>
+      <ul>
+        {tokenError && <li>{tokenError}</li>}
+        {errors.map((error) => (
+          <li>{["name", "email", "body"].includes(error.field) ? <a href={`#comment-${error.field}`}>{error.message}</a> : error.message}</li>
+        ))}
+      </ul>
+    </div>
+  )}
+  <form method="post" action={action} class="comment-form">
+    <input type="hidden" name="token" value={target.token} />
+    <div class="comment-form-field">
+      <label for="comment-name">Name</label>
+      <input id="comment-name" name="name" type="text" required minlength="1" maxlength="80" autocomplete="name" value={values.name} aria-describedby={describedBy("name")} aria-invalid={invalid("name")} />
+      {fieldError("name") && <p class="comment-form-error" id="comment-name-error">{fieldError("name")?.message}</p>}
+    </div>
+    <div class="comment-form-field">
+      <label for="comment-email">Email</label>
+      <input id="comment-email" name="email" type="email" required autocomplete="email" value={values.email} aria-describedby={describedBy("email")} aria-invalid={invalid("email")} />
+      <p class="comment-form-note" id="comment-email-note">Your email is not published.</p>
+      {fieldError("email") && <p class="comment-form-error" id="comment-email-error">{fieldError("email")?.message}</p>}
+    </div>
+    <div class="comment-form-field">
+      <label for="comment-body">Comment</label>
+      <textarea id="comment-body" name="body" required minlength="1" maxlength="5000" rows="8" aria-describedby={describedBy("body")} aria-invalid={invalid("body")}>{values.body}</textarea>
+      {fieldError("body") && <p class="comment-form-error" id="comment-body-error">{fieldError("body")?.message}</p>}
+    </div>
+    <div class="comment-form-trap">
+      <label for="comment-website">Leave this field empty</label>
+      <input id="comment-website" name="website" type="text" tabindex="-1" autocomplete="off" value={values.website} />
+    </div>
+    <button type="submit">Send comment</button>
+  </form>
+  <p class="comment-form-note">A moderator reads every comment before it appears.</p>
+</article>

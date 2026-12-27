@@ -139,7 +139,11 @@ test("an entry page carries its comment tag and renders approved comments", asyn
       more: false,
     });
   const response = await renderPage({});
-  expect(response.headers.get("X-Cache-Tags")?.split(",").map((tag) => tag.trim())).toContain("comments:00000000-0000-4000-8000-000000000001");
+  const tags = response.headers.get("X-Cache-Tags")?.split(",").map((tag) => tag.trim()) ?? [];
+  expect(tags).toContain("comments:00000000-0000-4000-8000-000000000001");
+  // Closing the entry purges entry:<id>; switching comments on or off purges site.
+  expect(tags).toContain("entry:00000000-0000-4000-8000-000000000001");
+  expect(tags).toContain("site");
   expect(await response.text()).toContain("Visible words");
   // Moderation changes the page without a new updated_at, so the date can't vouch for a copy.
   expect(response.headers.get("Last-Modified")).toBeNull();

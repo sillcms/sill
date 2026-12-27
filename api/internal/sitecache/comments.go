@@ -94,7 +94,10 @@ func (d *frontDoor) handleComments(c fiber.Ctx) error {
 	c.Locals(siteKeyLocal{}, true)
 	c.Locals(commentFormRequest{}, true)
 	c.RequestCtx().SetUserValue(commentFormRequest{}, true)
-	resp, err := d.fetchPathFrom(d.origin, c, method, c.Path(), false)
+	// Astro makes trailing slashes canonical; the visitor still sees the
+	// unprefixed form addresses issue #1194 names.
+	upstreamPath := c.Path() + "/"
+	resp, err := d.fetchPathFrom(d.origin, c, method, upstreamPath, false)
 	if err != nil {
 		return badGateway(c)
 	}
