@@ -65,10 +65,15 @@ async function mountComments({
   start = '/comments',
   role = 'editor',
   rows = [comment(1)],
+  before = () => undefined,
+  capabilities,
 }: {
   start?: string;
   role?: Profile['role'];
   rows?: Comment[];
+  capabilities?: string[];
+  /** Runs before a request is answered: a promise delays the answer, a Response replaces it. */
+  before?: (call: Call) => Promise<void> | Response | undefined;
 }) {
   const store = rows.map((row) => structuredClone(row));
   const calls: Call[] = [];
@@ -79,6 +84,8 @@ async function mountComments({
       const url = String(input).replace('/api/v1/admin', '');
       const body = init && typeof init.body === 'string' ? init.body : '';
       calls.push({ method, url, body });
+      const early = await before({ method, url, body });
+      if (early) return early;
       const [path, queryString] = url.split('?');
       const query = new URLSearchParams(queryString ?? '');
       if (method === 'GET' && path === '/comments') {
@@ -135,7 +142,7 @@ async function mountComments({
   );
 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(sessionQuery.queryKey, profileFor(role));
+  client.setQueryData(sessionQuery.queryKey, { ...profileFor(role), ...(capabilities && { capabilities }) });
   client.setQueryData(siteQuery.queryKey, {
     name: 'Example site',
     site_url: 'https://example.org',
@@ -336,6 +343,91 @@ test('approving everything on the last page shows the page before it', async () 
     await clickButton('Approve');
     await settle(() => document.querySelectorAll('.cm-open').length === 50, 'the first page');
     expect(page.history.location.search).not.toContain('page=2');
+  } finally {
+    await page.close();
+  }
+});
+
+test('rows of the tab before cannot be acted on while the next tab loads', async () => {
+  let release = () => {};
+  const page = await mountComments({
+    start: '/comments?tab=approved',
+    rows: [comment(1, 'approved'), comment(2, 'pending')],
+    before: ({ url }) => (url.includes('state=pending') && url.includes('limit=50') ? new Promise((resolve) => (release = resolve)) : undefined),
+  });
+  try {
+    await settle(() => document.body.textContent?.includes('Person 1') ?? false, 'the approved comment');
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === 'Pending')?.click());
+    await settle(() => page.history.location.search.includes('tab=pending'), 'the pending tab');
+    expect(document.body.textContent).toContain('Person 1');
+    const controls = [...document.querySelectorAll<HTMLElement>('table button, table [role="checkbox"]')];
+    expect(controls.length).toBe(4);
+    expect(controls.filter((item) => !item.hasAttribute('disabled') && item.getAttribute('aria-disabled') !== 'true')).toEqual([]);
+    await act(async () => release());
+    await settle(() => document.body.textContent?.includes('Person 2') ?? false, 'the pending comment');
+    expect(document.querySelector<HTMLButtonElement>('.cm-open')?.disabled).toBe(false);
+  } finally {
+    await page.close();
+  }
+});
+
+test('delete by email waits for a fresh count when the question is opened again', async () => {
+  let hold = false;
+  const page = await mountComments({
+    rows: [comment(1)],
+    before: ({ url }) => (hold && url.includes('email=') ? new Promise(() => {}) : undefined),
+  });
+  const ask = async () => {
+    await act(async () => document.querySelector<HTMLElement>('.cm-open')?.click());
+    await settle(() => button('Delete everything from this address…') !== undefined, 'the open comment');
+    await clickButton('Delete everything from this address…');
+  };
+  try {
+    await settle(() => document.body.textContent?.includes('Person 1') ?? false, 'the comment');
+    await ask();
+    await settle(() => button('Delete everything from this address (1 comment)')?.disabled === false, 'the first count');
+    await clickButton('Cancel');
+    await settle(() => document.querySelector('[role="alertdialog"]') === null, 'the closed question');
+    hold = true;
+    await clickButton('Delete everything from this address…');
+    await settle(() => document.querySelector('[role="alertdialog"]') !== null, 'the question again');
+    expect(button('Delete everything from this address (1 comment)')).toBeUndefined();
+    expect(button('Loading…')?.disabled).toBe(true);
+  } finally {
+    await page.close();
+  }
+});
+
+test('a conflict whose reload fails does not say that the list was reloaded', async () => {
+  let down = false;
+  const page = await mountComments({
+    rows: [comment(1)],
+    before: ({ method, url }) => {
+      if (method === 'PATCH') {
+        down = true;
+        return Response.json({ status: 409, detail: 'the comment changed' }, { status: 409 });
+      }
+      return down && url.startsWith('/comments?') ? Response.json({ status: 503, detail: 'down' }, { status: 503 }) : undefined;
+    },
+  });
+  try {
+    await settle(() => document.body.textContent?.includes('Person 1') ?? false, 'the comment');
+    await act(async () => document.querySelector<HTMLElement>('.cm-open')?.click());
+    await settle(() => button('Approve') !== undefined, 'the open comment');
+    await clickButton('Approve');
+    await settle(() => document.body.textContent?.includes('The list could not be reloaded') ?? false, 'the failed reload');
+    expect(document.body.textContent).not.toContain('The list was reloaded.');
+  } finally {
+    await page.close();
+  }
+});
+
+test('someone who cannot read entries sees the entry filter of a link and can clear it', async () => {
+  const page = await mountComments({ start: `/comments?entry=${ENTRY_ID}`, capabilities: ['comments:moderate'] });
+  try {
+    await settle(() => button('Clear entry filter') !== undefined, 'the way to clear the filter');
+    await clickButton('Clear entry filter');
+    await settle(() => !page.history.location.search.includes(ENTRY_ID), 'the cleared filter');
   } finally {
     await page.close();
   }

@@ -45,6 +45,7 @@ type OnSearch = (updater: SearchUpdater, options?: { replace: boolean }) => void
 
 const EMPTY_ROWS: Comment[] = [];
 const CONFLICT_MESSAGE = 'A comment changed while you worked. The list was reloaded.';
+const CONFLICT_STALE = 'A comment changed while you worked. The list could not be reloaded: reload the page.';
 
 const ACTION_LABELS: Record<Exclude<CommentState, 'pending'>, string> = {
   approved: 'Approve',
@@ -135,9 +136,11 @@ export function CommentsModeration({
   }
 
   async function conflicted() {
-    say(CONFLICT_MESSAGE);
-    showToast(CONFLICT_MESSAGE);
     await refreshComments();
+    const reloaded = queryClient.getQueryState(commentListQuery(filters).queryKey)?.status === 'success';
+    const message = reloaded ? CONFLICT_MESSAGE : CONFLICT_STALE;
+    say(message);
+    showToast(message);
   }
 
   const moderateOne = useMutation({
@@ -263,6 +266,8 @@ export function CommentsModeration({
   }
 
   const busy = moderateOne.isPending || bulk.isPending;
+  // Until the answer arrives the table shows the rows of the filter before.
+  const oldRows = list.isPlaceholderData;
   const allOnPage = rows.length > 0 && rows.every((comment) => selected.includes(comment.id));
   const someOnPage = rows.some((comment) => selected.includes(comment.id));
   const total = list.data?.total ?? 0;
@@ -348,7 +353,7 @@ export function CommentsModeration({
                   <Checkbox
                     checked={allOnPage}
                     indeterminate={someOnPage && !allOnPage}
-                    disabled={rows.length === 0}
+                    disabled={rows.length === 0 || oldRows}
                     onCheckedChange={(on) => select(rows.map((comment) => comment.id), on)}
                   >
                     <span className="ui-sr">Select all on this page</span>
@@ -362,12 +367,12 @@ export function CommentsModeration({
                 </th>
               </tr>
             </thead>
-            <tbody aria-busy={list.isPlaceholderData}>
+            <tbody aria-busy={oldRows}>
               {list.isPending && <SkeletonRows cols={5} />}
               {rows.map((comment, index) => (
                 <tr key={comment.id} aria-selected={selected.includes(comment.id)}>
                   <td className="tm-ck">
-                    <Checkbox checked={selected.includes(comment.id)} onCheckedChange={(on) => select([comment.id], on)}>
+                    <Checkbox checked={selected.includes(comment.id)} disabled={oldRows} onCheckedChange={(on) => select([comment.id], on)}>
                       <span className="ui-sr">Select comment by {comment.name}</span>
                     </Checkbox>
                   </td>
@@ -375,6 +380,7 @@ export function CommentsModeration({
                     <button
                       type="button"
                       className="cm-open"
+                      disabled={oldRows}
                       ref={(node) => {
                         if (node) openButtons.current.set(comment.id, node);
                         else openButtons.current.delete(comment.id);
@@ -396,7 +402,7 @@ export function CommentsModeration({
                     <Menu
                       label={`Actions for comment by ${comment.name}`}
                       trigger={
-                        <IconButton label={`Actions for comment by ${comment.name}`}>
+                        <IconButton label={`Actions for comment by ${comment.name}`} disabled={oldRows}>
                           <MoreHorizontal size={16} aria-hidden />
                         </IconButton>
                       }
@@ -437,12 +443,17 @@ export function CommentsModeration({
           perPage={COMMENT_PAGE_SIZE}
           total={total}
           compact
-          disabled={list.isPlaceholderData}
+          disabled={oldRows}
           onPageChange={(page) => {
             setSelected([]);
             onSearch((previous) => ({ ...previous, page }));
           }}
         />
+      )}
+      {list.isError && list.data && (
+        <p className="pg-alert" role="alert">
+          The list could not be reloaded, so it may be out of date. Reload the page.
+        </p>
       )}
       <p className="ui-sr" role="status" key={announcement.id}>
         {announcement.text}
@@ -516,7 +527,14 @@ function EntryFilter({
     ...entryListQuery({ page: 1, perPage: 25, q: q || undefined, sort: 'title', ...(lang ? { lang } : {}) }),
     enabled: open && enabled,
   });
-  if (!enabled) return null;
+  // A link can carry the filter to someone who cannot search entries.
+  if (!enabled) {
+    return entryId ? (
+      <Button size="sm" variant="ghost" onClick={onClear}>
+        Clear entry filter
+      </Button>
+    ) : null;
+  }
   return (
     <>
       <FilterPill label="Entry" {...(entryId && { value: entryTitle ?? 'Chosen entry' })} onClick={() => setOpen(true)} />
@@ -708,13 +726,15 @@ function DeleteByEmailDialog({
   onClose: () => void;
   onDeleted: (deleted: number) => void;
 }) {
-  const counts = useQuery(commentEmailCountsQuery(email));
-  const total = (counts.data ?? []).reduce((sum, row) => sum + row.total, 0);
+  const counts = useQuery({ ...commentEmailCountsQuery(email), staleTime: 0 });
+  // A count from an earlier look must not name what the deletion removes now.
+  const fresh = counts.isFetching || counts.isError ? undefined : counts.data;
+  const total = (fresh ?? []).reduce((sum, row) => sum + row.total, 0);
   const remove = useMutation({
     mutationFn: () => deleteCommentsByEmail(email),
     onSuccess: (result) => onDeleted(result.deleted),
   });
-  const breakdown = (counts.data ?? []).map((row) => `${row.total} ${row.state}`).join(', ');
+  const breakdown = (fresh ?? []).map((row) => `${row.total} ${row.state}`).join(', ');
 
   return (
     <Dialog
@@ -725,8 +745,8 @@ function DeleteByEmailDialog({
       title="Delete everything from this address?"
       description={
         <>
-          This permanently deletes {counts.data ? commentCount(total) : 'every comment'} from <bdi dir="ltr">{email}</bdi>
-          {counts.data ? `: ${breakdown}.` : '.'} There is no undo.
+          This permanently deletes {fresh ? commentCount(total) : 'every comment'} from <bdi dir="ltr">{email}</bdi>
+          {fresh ? `: ${breakdown}.` : '.'} There is no undo.
         </>
       }
       footer={
@@ -734,8 +754,8 @@ function DeleteByEmailDialog({
           <DialogClose>
             <Button>Cancel</Button>
           </DialogClose>
-          <Button variant="danger" busy={remove.isPending} disabled={!counts.data || total === 0} onClick={() => remove.mutate()}>
-            {counts.data ? `Delete everything from this address (${commentCount(total)})` : 'Loading…'}
+          <Button variant="danger" busy={remove.isPending} disabled={!fresh || total === 0} onClick={() => remove.mutate()}>
+            {fresh ? `Delete everything from this address (${commentCount(total)})` : counts.isError ? 'Delete everything from this address' : 'Loading…'}
           </Button>
         </>
       }
