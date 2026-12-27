@@ -3,11 +3,12 @@ import { useMemo } from 'react';
 import type { Entry } from '../entries';
 import { Button } from '../ui/Button';
 
-export function ScheduledChange({ entry, timeZone, timeZoneLabel = 'Time zone', busy, onSchedule, onCancel }: {
+export function ScheduledChange({ entry, timeZone, timeZoneLabel = 'Time zone', busy, disabled = false, onSchedule, onCancel }: {
   entry: Pick<Entry, 'status' | 'has_draft' | 'draft_publish_at' | 'draft_needs_review'>;
   timeZone: string;
   timeZoneLabel?: string;
   busy: boolean;
+  disabled?: boolean;
   onSchedule?: () => void;
   onCancel?: () => void;
 }) {
@@ -29,8 +30,8 @@ export function ScheduledChange({ entry, timeZone, timeZoneLabel = 'Time zone', 
         {at && <p>{timeZoneLabel}: <bdi>{timeZone}</bdi></p>}
         {onSchedule && (
           <div className="ed-draft-actions">
-            <Button disabled={busy} onClick={onSchedule}>{at ? 'Reschedule' : 'Schedule changes'}</Button>
-            {at && onCancel && <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel schedule…</Button>}
+            <Button busy={busy} disabled={disabled} onClick={onSchedule}>{at ? 'Reschedule' : 'Schedule changes'}</Button>
+            {at && onCancel && <Button variant="ghost" busy={busy} disabled={disabled} onClick={onCancel}>Cancel schedule…</Button>}
           </div>
         )}
       </div>

@@ -6,7 +6,8 @@ import (
 )
 
 // failures maps the start of a Send error to what an administrator may read
-// about it. The error itself can quote the server, which repeats addresses.
+// about it. The error itself can name the mail server's host, and one that an
+// older release stored can quote the server, which repeats addresses.
 var failures = []struct{ prefix, reason string }{
 	{"smtp dial", "Could not connect to the mail server"},
 	{"smtp hello", "The mail server did not answer as expected"},
@@ -14,6 +15,7 @@ var failures = []struct{ prefix, reason string }{
 	{"smtp server does not offer STARTTLS", "The mail server does not offer an encrypted connection"},
 	{"smtp auth", "The mail server refused the sign-in"},
 	{"smtp mail from", "The mail server refused the sender address"},
+	{"smtp mail", "The mail server refused the message"},
 	{"smtp rcpt", "The mail server refused the recipient"},
 	{"smtp data", "The mail server refused the message"},
 	{"smtp write", "The connection to the mail server broke off"},

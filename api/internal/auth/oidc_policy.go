@@ -5,6 +5,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/db"
 )
 
 const maxOIDCAllowedDomains = 100
@@ -54,21 +58,24 @@ func (s *Store) PutOIDCPolicy(ctx context.Context, in OIDCPolicy) (OIDCPolicy, e
 	if len(domains) > maxOIDCAllowedDomains {
 		return OIDCPolicy{}, ValidationError{Msg: "allowed_domains may list at most 100 domains", Field: "allowed_domains"}
 	}
-	switch in.DefaultRole {
-	case RoleEditor, RoleAuthor, RoleContributor:
-	default:
-		return OIDCPolicy{}, ValidationError{Msg: "default_role must be editor, author or contributor", Field: "default_role"}
+	if in.DefaultRole == "" || in.DefaultRole == RoleAdministrator {
+		return OIDCPolicy{}, ValidationError{Msg: "default_role must be editor, author, contributor or a custom role", Field: "default_role"}
 	}
-	var p OIDCPolicy
-	var role string
-	err := s.pool.QueryRow(ctx, `UPDATE oidc_policy
-		SET allowed_domains = $1, default_role = $2, invite_only = $3, link_verified_email = $4, updated_at = now()
-		WHERE id
-		RETURNING allowed_domains, default_role, invite_only, link_verified_email, updated_at`,
-		domains, string(in.DefaultRole), in.InviteOnly, in.LinkVerifiedEmail).
-		Scan(&p.AllowedDomains, &role, &p.InviteOnly, &p.LinkVerifiedEmail, &p.UpdatedAt)
-	p.DefaultRole = Role(role)
-	return p, err
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (OIDCPolicy, error) {
+		if _, err := holdRole(ctx, tx, in.DefaultRole, "default_role"); err != nil {
+			return OIDCPolicy{}, err
+		}
+		var p OIDCPolicy
+		var role string
+		err := tx.QueryRow(ctx, `UPDATE oidc_policy
+			SET allowed_domains = $1, default_role = $2, invite_only = $3, link_verified_email = $4, updated_at = now()
+			WHERE id
+			RETURNING allowed_domains, default_role, invite_only, link_verified_email, updated_at`,
+			domains, string(in.DefaultRole), in.InviteOnly, in.LinkVerifiedEmail).
+			Scan(&p.AllowedDomains, &role, &p.InviteOnly, &p.LinkVerifiedEmail, &p.UpdatedAt)
+		p.DefaultRole = Role(role)
+		return p, err
+	})
 }
 
 // validEmailDomain accepts a lowercase DNS name with at least one dot.

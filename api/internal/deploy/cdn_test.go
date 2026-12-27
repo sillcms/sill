@@ -42,7 +42,7 @@ func TestCDNPurgeSendsTagsWithAuthHeader(t *testing.T) {
 		URL: logging.Secret(server.URL), Method: http.MethodPost,
 		AuthHeader: "Fastly-Key", Auth: "purge-token", Field: "surrogate_keys",
 	})
-	err := p.Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:1", "site", "entry:1", ""}})
+	err := p.Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:1", "comments:00000000-0000-4000-8000-000000000001", "site", "entry:1", ""}})
 	if err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -53,8 +53,8 @@ func TestCDNPurgeSendsTagsWithAuthHeader(t *testing.T) {
 	if req.method != http.MethodPost || req.auth != "purge-token" {
 		t.Fatalf("method %q auth %q, want POST purge-token", req.method, req.auth)
 	}
-	if keys := req.body["surrogate_keys"]; strings.Join(keys, ",") != "entry:1,site" {
-		t.Fatalf("surrogate_keys = %v, want [entry:1 site]", keys)
+	if keys := req.body["surrogate_keys"]; strings.Join(keys, ",") != "comments:00000000-0000-4000-8000-000000000001,entry:1,site" {
+		t.Fatalf("surrogate_keys = %v, want [comments:00000000-0000-4000-8000-000000000001 entry:1 site]", keys)
 	}
 }
 

@@ -4,11 +4,14 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import { MoreHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { z } from 'zod';
-import { securityErrorText } from '../../account-security';
-import { sessionQuery } from '../../api';
+import { securityErrorText, twoFactorStatusQuery } from '../../account-security';
+import { ApiError, errorText, sessionQuery } from '../../api';
+import { MARK_REASON } from '../../email';
 import { formatDate, formatDateTime } from '../../format';
 import { canViewAs, IMPERSONATIONS_PAGE_SIZE, impersonationsQuery } from '../../impersonation';
 import { InviteButton, invitedBy, InvitesTable } from '../../invites-ui';
+import { publishingIsWithdrawable, type Role, roleChangeSummary, roleKeys, roleLabel, roleOptions, rolesQuery } from '../../roles';
+import { NewRoleButton, RolesPanel } from '../../roles-ui';
 import { showToast } from '../../toast';
 import { Avatar } from '../../ui/Avatar';
 import { Badge } from '../../ui/Badge';
@@ -16,12 +19,11 @@ import { Button, IconButton } from '../../ui/Button';
 import { Menu, MenuItem } from '../../ui/Menu';
 import { Field, Input } from '../../ui/Field';
 import { Dialog, DialogClose } from '../../ui/Overlay';
-import { Card, EmptyState, LoadError, Page, PageHeader, PrevNext, SearchBox, SkeletonRows, Toolbar } from '../../ui/Page';
+import { EmptyState, LoadError, Page, PageHeader, PrevNext, SearchBox, SkeletonRows, Toolbar } from '../../ui/Page';
 import { Select } from '../../ui/Select';
 import { Table } from '../../ui/Table';
 import { TabPanel, Tabs } from '../../ui/Tabs';
 import {
-  publishingIsWithdrawable,
   deactivateUser,
   deleteUser,
   type DirectoryUser,
@@ -33,12 +35,9 @@ import {
   keepInvitesWithinStatus,
   pendingInvitesQuery,
   reactivateUser,
-  ROLE_NAMES,
-  ROLES,
-  type Role,
   resetTwoFactor,
-  roleChangeSummary,
   sendPasswordReset,
+  sendTwoFactorReminder,
   setUserRole,
   updateUser,
   userKeys,
@@ -49,19 +48,21 @@ import '../../screens.css';
 
 export const Route = createFileRoute('/_app/users')({
   validateSearch: z.object({
-    tab: z.enum(['people', 'invites', 'view-as']).default('people').catch('people'),
+    tab: z.enum(['people', 'invites', 'roles', 'view-as']).default('people').catch('people'),
     page: z.number().int().positive().default(1).catch(1),
     q: z.string().max(200).optional().catch(undefined),
-    role: z.enum(['administrator', 'editor', 'author', 'contributor']).optional().catch(undefined),
+    role: z.string().min(1).max(60).optional().catch(undefined),
     status: z.enum(['active', 'deactivated']).optional().catch(undefined),
+    secondStep: z.enum(['missing']).optional().catch(undefined),
     inviteStatus: z.enum(['pending', 'expired', 'used', 'revoked']).optional().catch(undefined),
   }),
   loaderDeps: ({ search }) => search,
   loader: ({ context, deps }) => {
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
     if (!me || !can(me, 'users:manage')) return;
+    void context.queryClient.query(rolesQuery).catch(noop);
     if (deps.tab === 'people') {
-      void context.queryClient.query(directoryQuery(deps.page, { q: deps.q, role: deps.role, status: deps.status })).catch(noop);
+      void context.queryClient.query(directoryQuery(deps.page, { q: deps.q, role: deps.role, status: deps.status, secondStep: deps.secondStep })).catch(noop);
       void context.queryClient.query(pendingInvitesQuery).catch(noop);
     }
     if (deps.tab === 'invites') void context.queryClient.query(invitesQuery(deps.page, deps.inviteStatus)).catch(noop);
@@ -72,22 +73,24 @@ export const Route = createFileRoute('/_app/users')({
 
 type UserActionKind = 'deactivate' | 'reactivate' | 'delete' | 'unpublish' | 'reset-two-factor';
 
-const ROLE_OPTIONS = ROLE_NAMES.map((r) => ({ value: r, label: ROLES[r].label }));
-
 function UsersPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
-  const { tab, page, q, role, status, inviteStatus } = Route.useSearch();
+  const { tab, page, q, role, status, secondStep, inviteStatus } = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
   const allowed = can(me, 'users:manage');
   const { data: directory, isPending, isError, isPlaceholderData, refetch } = useQuery({
-    ...directoryQuery(page, { q, role, status }),
+    ...directoryQuery(page, { q, role, status, secondStep }),
     placeholderData: keepPreviousData,
     enabled: allowed && tab === 'people',
   });
   const data = directory?.data;
+  const roles = useQuery({ ...rolesQuery, enabled: allowed }).data?.data;
+  const roleOf = (key: Role) => roles?.find((r) => r.key === key);
   // The filtered response carries the tab counts, so People never reads the unfiltered invite list.
   const pendingQuery = useQuery({ ...pendingInvitesQuery, enabled: allowed && tab === 'people' });
+  const twoFactor = useQuery({ ...twoFactorStatusQuery, enabled: allowed && tab === 'people' });
+  const twoFactorOff = twoFactor.error instanceof ApiError && twoFactor.error.status === 404;
   const invites = useQuery({
     ...invitesQuery(tab === 'invites' ? page : 1, inviteStatus),
     placeholderData: keepInvitesWithinStatus(inviteStatus),
@@ -105,11 +108,12 @@ function UsersPage() {
   const [proofError, setProofError] = useState<string>();
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: userKeys.lists() });
+    void queryClient.invalidateQueries({ queryKey: roleKeys.all });
   };
   const roleChange = useMutation({
     mutationFn: ({ id, role }: { id: string; role: Role }) => setUserRole(id, role),
     onSuccess: (user) => {
-      showToast(`${user.name} is now ${ROLES[user.role].label.toLowerCase()}.`);
+      showToast(`${user.name} now has the role ${roleLabel(roles, user.role)}.`);
       refresh();
     },
     onSettled: () => setPending(null),
@@ -121,7 +125,7 @@ function UsersPage() {
   };
   // gcTime 0 and reset() keep the password out of the mutation cache.
   const userAction = useMutation({
-    mutationFn: async ({ kind, user, password }: { kind: UserActionKind; user: DirectoryUser; password?: string }) => {
+    mutationFn: async ({ kind, user, password }: { kind: UserActionKind; user: DirectoryUser; password: string }) => {
       if (kind === 'deactivate') await deactivateUser(user.id);
       else if (kind === 'reactivate') await reactivateUser(user.id);
       else if (kind === 'unpublish') await updateUser(user.id, { can_publish: false });
@@ -140,11 +144,11 @@ function UsersPage() {
       refresh();
     },
     onError: (err, action) => {
-      if (action.kind === 'reset-two-factor' && action.user.id === me.id) setProofError(securityErrorText(err));
+      if (action.kind === 'reset-two-factor') setProofError(securityErrorText(err));
     },
     onSettled: (_result, err, action) => {
       userAction.reset();
-      if (err && action.kind === 'reset-two-factor' && action.user.id === me.id) return;
+      if (err && action.kind === 'reset-two-factor') return;
       closeConfirm();
     },
   });
@@ -160,6 +164,14 @@ function UsersPage() {
     onSuccess: (_r, user) => showToast(`A password reset email to ${user.email} is queued.`),
     meta: { errorMessage: 'Could not send the password reset email.' },
   });
+  const reminder = useMutation({
+    mutationFn: (user: DirectoryUser) => sendTwoFactorReminder(user.id),
+    onSuccess: (_r, user) => showToast(`A reminder to ${user.email} is queued.`),
+    meta: {
+      errorMessage: (err) =>
+        err instanceof ApiError && err.status === 429 ? 'This person already got a reminder in the last 24 hours.' : errorText(err),
+    },
+  });
 
   if (!allowed) {
     return (
@@ -173,9 +185,9 @@ function UsersPage() {
   }
 
   const rows = data ?? [];
-  const selfTwoFactorReset = confirm?.kind === 'reset-two-factor' && confirm.user.id === me.id;
+  const needsPassword = confirm?.kind === 'reset-two-factor';
   const runConfirmedAction = () => {
-    if (confirm) userAction.mutate({ ...confirm, ...(selfTwoFactorReset && { password: proofPassword }) });
+    if (confirm && !userAction.isPending) userAction.mutate({ ...confirm, password: proofPassword });
   };
   const activeCounts = tab === 'people' ? pendingQuery.data?.counts : invites.data?.counts;
   const inactiveCounts = tab === 'people' ? invites.data?.counts : pendingQuery.data?.counts;
@@ -185,17 +197,26 @@ function UsersPage() {
   const now = new Date();
   return (
     <Page>
-      <PageHeader title="Users" sub="Changing a role signs that user out of the admin." actions={<InviteButton />} />
+      {tab === 'roles' ? (
+        <PageHeader
+          title="Users"
+          sub="Built-in roles can be copied, but not changed or deleted. Everyone can read their own entries."
+          actions={<NewRoleButton />}
+        />
+      ) : (
+        <PageHeader title="Users" sub="Changing a role signs that user out of the admin." actions={<InviteButton />} />
+      )}
       <Tabs
         label="Users"
         tabs={[
           { value: 'people', label: 'People', ...(counts && { count: counts.people }) },
           { value: 'invites', label: 'Invites', ...(counts && { count: counts.invites }) },
+          { value: 'roles', label: 'Roles' },
           { value: 'view-as', label: 'View as log' },
         ]}
         value={tab}
         onValueChange={(next) => {
-          if (next === 'people' || next === 'invites' || next === 'view-as') void navigate({ search: { tab: next, page: 1 } });
+          if (next === 'people' || next === 'invites' || next === 'roles' || next === 'view-as') void navigate({ search: { tab: next, page: 1 } });
         }}
       >
         <TabPanel value="people">
@@ -205,12 +226,9 @@ function UsersPage() {
             <Select
               hideLabel
               label="Filter by role"
-              options={[{ value: '', label: 'All roles' }, ...ROLE_OPTIONS]}
+              options={[{ value: '', label: 'All roles' }, ...roleOptions(roles, role)]}
               value={role ?? ''}
-              onValueChange={(value) => {
-                const next = ROLE_NAMES.find((r) => r === value);
-                void navigate({ search: (prev) => ({ ...prev, role: next, page: 1 }) });
-              }}
+              onValueChange={(value) => void navigate({ search: (prev) => ({ ...prev, role: value || undefined, page: 1 }) })}
             />
             <Select
               hideLabel
@@ -222,6 +240,16 @@ function UsersPage() {
               ]}
               value={status ?? ''}
               onValueChange={(value) => void navigate({ search: (prev) => ({ ...prev, status: value === 'active' || value === 'deactivated' ? value : undefined, page: 1 }) })}
+            />
+            <Select
+              hideLabel
+              label="Filter by second step"
+              options={[
+                { value: '', label: 'With or without a second step' },
+                { value: 'missing', label: 'Without a second step' },
+              ]}
+              value={secondStep ?? ''}
+              onValueChange={(value) => void navigate({ search: (prev) => ({ ...prev, secondStep: value === 'missing' ? value : undefined, page: 1 }) })}
             />
           </Toolbar>
           {page === 1 && pendingTotal > pendingInvites.length && (
@@ -265,7 +293,7 @@ function UsersPage() {
                         </div>
                       </td>
                       <td className="pg-role" data-label="Role">
-                        {ROLES[invite.role].label} <Badge tone="info">Invited</Badge>
+                        {roleLabel(roles, invite.role)} <Badge tone="info">Invited</Badge>
                       </td>
                       <td data-label="Status" className="pg-mut">Not joined yet</td>
                       <td data-label="Last active" className="pg-mut">—</td>
@@ -292,29 +320,31 @@ function UsersPage() {
                       <td className="pg-role" data-label="Role">
                         {user.id === me.id ? (
                           <>
-                            {ROLES[user.role].label}
+                            {roleLabel(roles, user.role)}
                             <span className="pg-sub">Another administrator can change your role.</span>
                           </>
                         ) : (
                           <Select
                             hideLabel
                             label={`Role of ${user.name}`}
-                            options={ROLE_OPTIONS}
+                            options={roleOptions(roles, user.role)}
                             value={user.role}
                             disabled={roleChange.isPending || user.deactivated_at !== null}
-                            onValueChange={(value) => {
-                              const next = ROLE_NAMES.find((r) => r === value);
-                              if (next && next !== user.role) setPending({ user, role: next });
+                            onValueChange={(next) => {
+                              if (next !== user.role) setPending({ user, role: next });
                             }}
                           />
                         )}
-                        {publishingIsWithdrawable(user.role) && !user.can_publish && (
+                        {publishingIsWithdrawable(roleOf(user.role)) && !user.can_publish && (
                           <span className="pg-sub">Cannot publish</span>
                         )}
                       </td>
                       <td data-label="Status">
                         {user.deactivated_at ? <Badge tone="err">Deactivated</Badge> : <Badge tone="ok">Active</Badge>}
                         {user.two_factor_unreadable && <span className="pg-sub">Two-step codes stopped working</span>}
+                        {user.email_mark && (
+                          <span className="pg-sub">{MARK_REASON[user.email_mark]}, <Link to="/integrations/email" search={{ view: 'failures', address: user.email }}>no notifications sent</Link></span>
+                        )}
                       </td>
                       <td data-label="Last active" className="pg-mut">
                         {user.last_active_at ? formatDateTime(user.last_active_at) : 'Never'}
@@ -325,12 +355,12 @@ function UsersPage() {
                           <Menu
                             label={`Actions for ${user.name}`}
                             trigger={
-                              <IconButton label={`Actions for ${user.name}`} disabled={userAction.isPending || resetLink.isPending || publishOn.isPending}>
+                              <IconButton label={`Actions for ${user.name}`} busy={userAction.isPending || resetLink.isPending || publishOn.isPending}>
                                 <MoreHorizontal size={16} className="ui-icon" aria-hidden />
                               </IconButton>
                             }
                           >
-                            {user.two_factor_unreadable && (
+                            {(user.two_factor_unreadable || (user.has_second_step && user.id !== me.id)) && (
                               <MenuItem
                                 onClick={() => {
                                   setProofPassword('');
@@ -344,7 +374,7 @@ function UsersPage() {
                             {user.id !== me.id && (
                               <>
                                 {canViewAs(me, user) && <MenuItem onClick={() => setViewAs(user)}>View as…</MenuItem>}
-                                {publishingIsWithdrawable(user.role) && !user.deactivated_at && (
+                                {publishingIsWithdrawable(roleOf(user.role)) && !user.deactivated_at && (
                                   user.can_publish ? (
                                     <MenuItem onClick={() => setConfirm({ kind: 'unpublish', user })}>Withdraw publishing…</MenuItem>
                                   ) : (
@@ -352,6 +382,9 @@ function UsersPage() {
                                   )
                                 )}
                                 {!user.deactivated_at && <MenuItem onClick={() => resetLink.mutate(user)}>Send password reset</MenuItem>}
+                                {!user.deactivated_at && !user.has_second_step && !twoFactorOff && (
+                                  <MenuItem disabled={reminder.isPending} onClick={() => reminder.mutate(user)}>Send two-step reminder</MenuItem>
+                                )}
                                 {user.deactivated_at ? (
                                   <MenuItem onClick={() => setConfirm({ kind: 'reactivate', user })}>Reactivate…</MenuItem>
                                 ) : (
@@ -368,14 +401,15 @@ function UsersPage() {
                 </tbody>
               </Table>
               {!isPending && rows.length === 0 && pendingInvites.length === 0 && (
-                <EmptyState title={q || role || status ? 'Nobody matches this filter.' : 'No users on this page.'} />
+                <EmptyState title={q || role || status || secondStep ? 'Nobody matches this filter.' : 'No users on this page.'} />
               )}
             </div>
           )}
           <PrevNext
             label={`Page ${page}`}
             prevDisabled={page === 1}
-            nextDisabled={isPlaceholderData || !directory || page * USERS_PAGE_SIZE >= directory.total}
+            busy={isPlaceholderData}
+            nextDisabled={!directory || page * USERS_PAGE_SIZE >= directory.total}
             onPrev={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page - 1 }) })}
             onNext={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page + 1 }) })}
           />
@@ -427,10 +461,14 @@ function UsersPage() {
           <PrevNext
             label={`Page ${page}`}
             prevDisabled={page === 1}
-            nextDisabled={invites.isPlaceholderData || !invites.data || page * INVITES_PAGE_SIZE >= invites.data.total}
+            busy={invites.isPlaceholderData}
+            nextDisabled={!invites.data || page * INVITES_PAGE_SIZE >= invites.data.total}
             onPrev={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page - 1 }) })}
             onNext={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page + 1 }) })}
           />
+        </TabPanel>
+        <TabPanel value="roles">
+          <RolesPanel />
         </TabPanel>
         <TabPanel value="view-as">
           {viewAsLog.isError && !viewAsLog.data ? (
@@ -452,29 +490,20 @@ function UsersPage() {
           <PrevNext
             label={`Page ${page}`}
             prevDisabled={page === 1}
-            nextDisabled={viewAsLog.isPlaceholderData || !viewAsLog.data || viewAsLog.data.length < IMPERSONATIONS_PAGE_SIZE}
+            busy={viewAsLog.isPlaceholderData}
+            nextDisabled={!viewAsLog.data || viewAsLog.data.length < IMPERSONATIONS_PAGE_SIZE}
             onPrev={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page - 1 }) })}
             onNext={() => void navigate({ search: (prev) => ({ ...prev, page: prev.page + 1 }) })}
           />
         </TabPanel>
       </Tabs>
       {viewAs && <ViewAsDialog user={viewAs} onDone={() => setViewAs(null)} />}
-      <Card title="Roles">
-        <dl className="pg-dl">
-          {ROLE_NAMES.map((r) => (
-            <div key={r} className="pg-dl-row">
-              <dt>{ROLES[r].label}</dt>
-              <dd>{ROLES[r].description}</dd>
-            </div>
-          ))}
-        </dl>
-      </Card>
       <Dialog
         open={pending !== null}
         onOpenChange={(open) => !open && setPending(null)}
         size="sm"
         title="Change this role?"
-        description={pending && roleChangeSummary(pending.user.name, pending.user.role, pending.role)}
+        description={pending && roleChangeSummary(pending.user.name, roleLabel(roles, pending.user.role), roleLabel(roles, pending.role))}
         footer={
           <>
             <DialogClose>
@@ -482,7 +511,7 @@ function UsersPage() {
             </DialogClose>
             <Button
               variant="primary"
-              disabled={roleChange.isPending}
+              busy={roleChange.isPending}
               onClick={() => pending && roleChange.mutate({ id: pending.user.id, role: pending.role })}
             >
               Change role
@@ -513,7 +542,7 @@ function UsersPage() {
                 : confirm?.kind === 'reset-two-factor' && confirm.user.id === me.id
                   ? 'Your authenticator app and recovery codes are removed, so your next sign-in needs only your password. If your role requires two-step verification, you must set it up again before you get in.'
                   : confirm?.kind === 'reset-two-factor'
-                    ? 'Their authenticator app and recovery codes are removed, so their next sign-in needs only their password. If their role requires two-step verification, they must set it up again before they get in. Check with them first.'
+                    ? 'Their authenticator app, recovery codes and passkeys are removed, and they are signed out everywhere. Their password stays. If their role requires two-step verification, sign-in asks them to set it up again. They get an email about it when email is on. Make sure first that the request is really theirs.'
                 : 'This removes the user. Their entries stay but lose the author link. This cannot be undone.'
         }
         footer={
@@ -521,10 +550,10 @@ function UsersPage() {
             <Button onClick={closeConfirm}>Cancel</Button>
             <Button
               variant={confirm?.kind === 'reactivate' ? 'primary' : 'danger'}
-              disabled={userAction.isPending}
-              type={selfTwoFactorReset ? 'submit' : 'button'}
-              form={selfTwoFactorReset ? 'reset-own-two-factor' : undefined}
-              onClick={selfTwoFactorReset ? undefined : runConfirmedAction}
+              busy={userAction.isPending}
+              type={needsPassword ? 'submit' : 'button'}
+              form={needsPassword ? 'reset-two-factor' : undefined}
+              onClick={needsPassword ? undefined : runConfirmedAction}
             >
               {userAction.isPending ? 'Working…'
                 : confirm?.kind === 'deactivate' ? 'Deactivate'
@@ -536,15 +565,15 @@ function UsersPage() {
           </>
         }
       >
-        {selfTwoFactorReset && confirm && (
+        {needsPassword && (
           <form
-            id="reset-own-two-factor"
+            id="reset-two-factor"
             onSubmit={(event) => {
               event.preventDefault();
               runConfirmedAction();
             }}
           >
-            <Field label="Password" error={proofError}>
+            <Field label="Your password" error={proofError}>
               <Input
                 type="password"
                 autoComplete="current-password"

@@ -81,6 +81,7 @@ func registerPreviewRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		url := absolutePublicURL(publicAPISiteURL(d.SiteURL), "/preview/"+token+"/")
+		noteAudit(c, auditNote{ObjectID: link.ID.String()})
 		return sendData(c, fiber.StatusCreated, createdPreviewLink{Link: link, Token: token, URL: url})
 	})
 	adm.Delete("/entries/:id/preview-links/:linkId", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {

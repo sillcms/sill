@@ -69,7 +69,7 @@ func lockAssignableEntryTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, u 
 // active user who may edit an entry with this author and status.
 func checkAssigneeTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, field, role string, authorID *uuid.UUID, status string) error {
 	u := auth.User{ID: userID}
-	err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 AND deactivated_at IS NULL FOR SHARE`, userID).Scan(&u.Role)
+	err := tx.QueryRow(ctx, `SELECT `+auth.RoleColumn("users.role")+` FROM users WHERE id = $1 AND deactivated_at IS NULL FOR SHARE`, userID).Scan(u.ScanRole())
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ValidationError{Msg: "unknown " + role, Field: field}
 	}

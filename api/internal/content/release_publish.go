@@ -35,21 +35,23 @@ type PinnedEntry struct {
 	SEO                json.RawMessage
 	CoverMediaID       *uuid.UUID
 	Excerpt            string
+	CommentsClosed     bool
 	// Fields is the entry's StoredFields at the pin.
 	Fields json.RawMessage
 }
 
 func (p PinnedEntry) input() Input {
 	return Input{
-		Type:         p.Type,
-		Slug:         p.Slug,
-		Lang:         p.Lang,
-		Title:        p.Title,
-		Body:         p.Body,
-		SEO:          p.SEO,
-		CoverMediaID: OptionalID{Set: true, ID: p.CoverMediaID},
-		Excerpt:      &p.Excerpt,
-		fields:       p.Fields,
+		Type:           p.Type,
+		Slug:           p.Slug,
+		Lang:           p.Lang,
+		Title:          p.Title,
+		Body:           p.Body,
+		SEO:            p.SEO,
+		CoverMediaID:   OptionalID{Set: true, ID: p.CoverMediaID},
+		Excerpt:        &p.Excerpt,
+		CommentsClosed: &p.CommentsClosed,
+		fields:         p.Fields,
 	}
 }
 
@@ -642,11 +644,11 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, p releasePi
 	return s.writeLockedResultTx(ctx, tx, before, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
 		text, adminText := s.fieldsText(in.Type, in.fields)
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
-			body = $6, seo = $7, cover_media_id = $8, excerpt = $9, status = 'published',
+			body = $6, seo = $7, cover_media_id = $8, excerpt = $9, comments_closed = $14, status = 'published', draft_id = gen_random_uuid(),
 			published_at = coalesce(published_at, now()), published_by = $10, version = version + 1, updated_at = now(),
 			fields = $11, fields_text = $12, fields_admin_text = $13
 			WHERE id = $1 RETURNING `+EntryCols,
-			before.ID, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.CoverMediaID.ID, *in.Excerpt, editorID(u), in.fields, text, adminText))
+			before.ID, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.CoverMediaID.ID, *in.Excerpt, editorID(u), in.fields, text, adminText, *in.CommentsClosed))
 		if err != nil {
 			return Entry{}, err
 		}
@@ -663,22 +665,23 @@ func (s *Store) publishPinnedEntryTx(ctx context.Context, tx pgx.Tx, p releasePi
 // entryInput is the content of e as an Input.
 func entryInput(e Entry) Input {
 	return Input{
-		Type:         e.Type,
-		Slug:         e.Slug,
-		Lang:         e.Lang,
-		Title:        e.Title,
-		Body:         e.Body,
-		SEO:          e.SEO,
-		CoverMediaID: OptionalID{Set: true, ID: e.CoverMediaID},
-		Excerpt:      &e.Excerpt,
-		fields:       e.fields,
+		Type:           e.Type,
+		Slug:           e.Slug,
+		Lang:           e.Lang,
+		Title:          e.Title,
+		Body:           e.Body,
+		SEO:            e.SEO,
+		CoverMediaID:   OptionalID{Set: true, ID: e.CoverMediaID},
+		Excerpt:        &e.Excerpt,
+		CommentsClosed: &e.CommentsClosed,
+		fields:         e.fields,
 	}
 }
 
 // sameContent reports whether two inputs hold the same published fields.
 func sameContent(a, b Input) bool {
 	return a.Type == b.Type && a.Slug == b.Slug && a.Lang == b.Lang && a.Title == b.Title &&
-		*a.Excerpt == *b.Excerpt && sameID(a.CoverMediaID.ID, b.CoverMediaID.ID) &&
+		*a.Excerpt == *b.Excerpt && *a.CommentsClosed == *b.CommentsClosed && sameID(a.CoverMediaID.ID, b.CoverMediaID.ID) &&
 		bytes.Equal(a.Body, b.Body) && bytes.Equal(a.SEO, b.SEO) && fieldsEqual(a.fields, b.fields)
 }
 
@@ -686,8 +689,8 @@ func sameContent(a, b Input) bool {
 // draft. Its schedule is not kept: the draft is no longer the one that was
 // scheduled once its base went live.
 func restoreDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, d draft, u *auth.User) error {
-	_, err := tx.Exec(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by, cover_media_id, excerpt, updated_at, fields)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-		id, d.in.Type, d.in.Slug, d.in.Lang, d.in.Title, d.in.Body, d.in.SEO, editorID(u), d.in.CoverMediaID.ID, *d.in.Excerpt, d.updatedAt, d.in.fields)
+	_, err := tx.Exec(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by, cover_media_id, excerpt, comments_closed, updated_at, fields)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		id, d.in.Type, d.in.Slug, d.in.Lang, d.in.Title, d.in.Body, d.in.SEO, editorID(u), d.in.CoverMediaID.ID, *d.in.Excerpt, *d.in.CommentsClosed, d.updatedAt, d.in.fields)
 	return err
 }

@@ -44,6 +44,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/comments/{entry}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the approved comments of one published entry
+         * @description Returns at most 200 approved comments of the entry, oldest first, with replies under the comment they answer. An approved reply under a comment that is not approved is left out. Comments carry only id, parent_id, name, body and created_at: never an email address or moderation state. It is 404 when the entry is missing, unpublished or in the trash.
+         */
+        get: operations["listEntryComments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/languages": {
         parameters: {
             query?: never;
@@ -262,6 +282,8 @@ export interface components {
             og_image_version?: string;
             /** @description The editor's summary of the entry; empty when none was written. */
             excerpt: string;
+            /** @description Whether the entry closes visitor comments. It can only close them, never open them when the site or type settings do. */
+            comments_closed: boolean;
             /** @description The entry's cover image, or null when it has none. */
             cover: {
                 /** Format: uuid */
@@ -439,6 +461,32 @@ export interface components {
                 breadcrumbs?: boolean;
             };
         };
+        PublicComment: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description ID of the approved first comment this reply answers; absent on a first comment
+             */
+            parent_id?: string;
+            /** @description Visitor-facing name exactly as text */
+            name: string;
+            /** @description Plain text; line breaks are significant and markup has no meaning */
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        PublicCommentList: {
+            data: components["schemas"]["PublicComment"][];
+            /** @description Whether more than 200 approved comments are visible; paging is not part of this route yet */
+            more: boolean;
+        };
+        PublicCommentsSettings: {
+            /** @description Whether visitor comments are enabled where the entry type allows them */
+            enabled: boolean;
+            /** @description Content types whose entries take comments */
+            types: string[];
+        };
         PublicSiteSettings: {
             agent_settings?: components["schemas"]["AgentSettings"];
             /** @description True when agent settings are stored but cannot be read; absent otherwise. agent_settings is then left out, which does not mean that nothing is stored. */
@@ -465,6 +513,24 @@ export interface components {
             language_fallback?: components["schemas"]["LanguageFallback"];
             /** @description Public analytics script settings; null when disconnected. No credentials or connection state are exposed */
             analytics: components["schemas"]["PublicAnalytics"] | null;
+            theme?: components["schemas"]["PublicTheme"];
+            comments: components["schemas"]["PublicCommentsSettings"];
+        };
+        /** @description The theme chosen in the admin and its options; absent while none is chosen, when the renderer follows its own SITE_THEME */
+        PublicTheme: {
+            key: string;
+            /** @description Values by option key: a string, or an object for an image */
+            options: {
+                [key: string]: string | components["schemas"]["PublicThemeImage"];
+            };
+        };
+        PublicThemeImage: {
+            /** @description Site path of the file */
+            url: string;
+            width?: number;
+            height?: number;
+            /** @description First 8 hex characters of the file's sha256, so that a replaced file gets new addresses */
+            version: string;
         };
         TermTranslation: {
             /** Format: uuid */
@@ -723,6 +789,31 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    listEntryComments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Approved comments, oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicCommentList"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ListTimeout"];
         };
     };
     listLanguages: {

@@ -50,7 +50,7 @@ func TestCleanupWorkerDeletesExpiredOAuthRows(t *testing.T) {
 		}
 	}
 
-	if err := auth.NewCleanupWorker(pool, 24*time.Hour).Work(ctx, nil); err != nil {
+	if err := auth.NewCleanupWorker(pool, 24*time.Hour, "").Work(ctx, nil); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
 

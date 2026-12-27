@@ -502,7 +502,7 @@ func TestTheCleanupJobSettlesAReplaceThatStoppedHalfway(t *testing.T) {
 			}},
 		{name: "and the file is deleted", want: func(Item) string { return "" },
 			then: func(t *testing.T, f replaceFixture, item Item) {
-				if err := f.store.Delete(t.Context(), item.ID, f.owner); err != nil {
+				if _, err := f.store.Delete(t.Context(), item.ID, f.owner); err != nil {
 					t.Fatal(err)
 				}
 				if err := workPurgeJobs(t, f.pool, NewPurgeWorker(f.pool, f.driver, f.notify)); err != nil {
@@ -858,7 +858,10 @@ func TestAFailedReplaceDoesNotPutBackADeletedFile(t *testing.T) {
 	var once sync.Once
 	flaky.onWrite = func() {
 		once.Do(func() {
-			go func() { deleted <- f.store.Delete(context.Background(), item.ID, f.owner) }()
+			go func() {
+				_, err := f.store.Delete(context.Background(), item.ID, f.owner)
+				deleted <- err
+			}()
 			waitForLockWait(t, f.pool, &gatedDriver{})
 		})
 	}

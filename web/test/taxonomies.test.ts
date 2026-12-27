@@ -71,6 +71,7 @@ function answer(path: string, query: URLSearchParams): unknown {
     return { data, next_cursor: null, counts: { [query.get("lang") ?? ""]: data.length } };
   }
   const [resource, first, lang, slug, list] = path.split("/").slice(1);
+  if (resource === "comments") return { data: [], more: false };
   if (resource === "entries") {
     const data = entries.find((item) => item.type === first && item.lang === lang && item.slug === slug);
     return data && { data };
@@ -164,7 +165,7 @@ test("server mode renders a declared taxonomy's archives and an entry's terms in
       requests.length = 0;
       const post = await page("/blog/tagged/");
       const read = requests.filter((path) => !/^\/(menus|globals)\//.test(path)).sort();
-      expect(read, theme).toEqual(["/content-model", "/entries/post/en/tagged", "/languages", "/settings"]);
+      expect(read, theme).toEqual(["/comments/post-en-tagged", "/content-model", "/entries/post/en/tagged", "/languages", "/settings"]);
       expect(main(post.html), theme).toContain(
         '<dl class="entry-terms"><dt>Topics</dt><dd><a href="/topics/climate/" rel="tag">Climate</a></dd><dt>Series</dt><dd>Part one</dd></dl>',
       );

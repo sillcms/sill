@@ -168,9 +168,10 @@ func insertedGlobals(v any) int {
 
 // linkedBytes is what the addresses of the links in v, a body or a part of one,
 // add to a page or file: a body has an address once, but whatever writes it out
-// repeats the address for each piece of text in the link.
-func linkedBytes(v any) int {
-	n := 0
+// repeats the address for each piece of text in the link. The sum can pass what
+// a 32-bit int holds.
+func linkedBytes(v any) int64 {
+	n := int64(0)
 	switch v := v.(type) {
 	case []any:
 		for _, item := range v {
@@ -185,7 +186,7 @@ func linkedBytes(v any) int {
 			marks, _ := child["marks"].([]any)
 			for _, mark := range marks {
 				key, _ := mark.(string)
-				n += links[key]
+				n += int64(links[key])
 			}
 		}
 	}
@@ -235,7 +236,7 @@ func validateBody(blocks []map[string]any) error {
 	if len(blocks) > MaxBodyBlocks {
 		return ValidationError{Msg: fmt.Sprintf("body must hold at most %d blocks", MaxBodyBlocks), Field: "body"}
 	}
-	nodes, linked, globals := 0, 0, 0
+	nodes, linked, globals := 0, int64(0), 0
 	for i, b := range blocks {
 		path := fmt.Sprintf("body[%d]", i)
 		t, _ := b["_type"].(string)
@@ -518,16 +519,37 @@ func importedHTMLBlockV1(b map[string]any) *blockProblem {
 	return nil
 }
 
-// ValidLinkHref reports whether href may be served as a link target: a site
-// path or an absolute http(s) URL, as redirects.ValidTarget allows, or a
-// mailto: address. These are the targets the public renderers link to; any
-// other scheme (javascript:, data:, vbscript:) is refused.
+// linkHrefRule says in an error what storableLinkHref accepts.
+const linkHrefRule = "href must be a site path, an absolute http(s) URL, or a mailto: or tel: address"
+
+// ValidLinkHref reports whether href may be a link target, in a text, on a
+// button or on a card or logo: a site path or an absolute http(s) URL, as
+// redirects.ValidTarget allows, or a mailto: or tel: address. These are the
+// targets the public renderers link to; any other scheme (javascript:, data:,
+// vbscript:) is refused, and so is a backslash, which browsers read as a
+// slash. A redirect takes only what ValidTarget allows, and an image only what
+// ValidImageSrc does.
 func ValidLinkHref(href string) bool {
+	if strings.Contains(href, `\`) {
+		return false
+	}
 	if redirects.ValidTarget(href) {
 		return true
 	}
 	addr, ok := cutPrefixFold(href, "mailto:")
-	return ok && addr != "" && !strings.ContainsFunc(href, isSpaceOrControl) && !strings.Contains(href, `\`)
+	if !ok {
+		addr, ok = cutPrefixFold(href, "tel:")
+	}
+	return ok && addr != "" && !strings.ContainsFunc(href, isSpaceOrControl)
+}
+
+// storableLinkHref reports whether a save takes href on a button, card or
+// logo: what ValidLinkHref allows, and a backslash after the start of a path or
+// URL. Stored entries, their revisions and exports can hold such an address, and
+// refusing it would block saving, copying, restoring or importing them. The
+// public API leaves it out.
+func storableLinkHref(href string) bool {
+	return ValidLinkHref(href) || redirects.ValidTarget(href)
 }
 
 func cutPrefixFold(s, prefix string) (string, bool) {
@@ -585,8 +607,8 @@ func buttonBlockV1(b map[string]any) *blockProblem {
 	if text, ok := b["text"].(string); !ok || strings.TrimSpace(text) == "" {
 		return &blockProblem{".text", "button text is required"}
 	}
-	if href, ok := b["href"].(string); !ok || !redirects.ValidTarget(href) {
-		return &blockProblem{".href", "button href must be a site path or an absolute http(s) URL"}
+	if href, ok := b["href"].(string); !ok || !storableLinkHref(href) {
+		return &blockProblem{".href", "button " + linkHrefRule}
 	}
 	return nil
 }

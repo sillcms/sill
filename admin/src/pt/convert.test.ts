@@ -27,9 +27,40 @@ describe('round trip', () => {
     });
   }
 
+  // Names every object has, which a lookup in a plain object finds.
+  for (const name of ['constructor', 'toString', '__proto__'])
+    test(`a mark or a block named ${name} comes back unchanged`, () => {
+      const span = { _type: 'span', _key: 's', text: 'Kept', marks: [name] };
+      const body = [
+        { _type: 'block', _key: 'a', style: 'normal', markDefs: [], children: [span] },
+        { _type: name, _key: 'b', text: 'Kept too' },
+      ];
+      expect(fromEditor(throughEditor(body))).toEqual(body);
+    });
+
+  test('a link stored without an address comes back without one', () => {
+    const body = [
+      {
+        _type: 'block',
+        _key: 'a',
+        markDefs: [{ _type: 'link', _key: 'l' }],
+        children: [{ _type: 'span', _key: 's', text: 'Later', marks: ['l'] }],
+      },
+    ];
+    expect(fromEditor(throughEditor(body))).toStrictEqual(body);
+  });
+
   test('an empty body stays empty', () => {
     expect(fromEditor(throughEditor([]))).toEqual([]);
   });
+});
+
+test('a text is drawn by its style, and as a paragraph when the editor does not know it', () => {
+  const type = must(schema.nodes[NODE.text], 'text node');
+  const toDOM = must(type.spec.toDOM, 'text toDOM');
+  const drawn = (style: string) => toDOM(type.create({ style }));
+  expect(drawn('h2')).toEqual(['h2', {}, 0]);
+  for (const style of ['intro', 'constructor', 'toString', '__proto__']) expect(drawn(style)).toEqual(['p', {}, 0]);
 });
 
 describe('blocks the editor cannot edit', () => {

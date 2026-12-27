@@ -37,6 +37,32 @@ export function contrastRatio(first: string, second: string): number {
   return (high + 0.05) / (low + 0.05);
 }
 
+const minContrast = 4.5;
+
+function mix(from: string, to: string, share: number): string {
+  const target = rgb(to);
+  const channels = rgb(from).map((channel, i) => Math.round((channel + ((target[i] ?? 0) - channel) * share) * 255));
+  return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+}
+
+// One accent cannot be readable on a light and on a dark background, so each
+// mode moves it towards that mode's text colour until text in it, and text on
+// it, reach WCAG AA. The API refuses an accent the light mode would have to move.
+function readableAccent(accent: string, mode: ThemeModeTokens): string {
+  for (let step = 0; step < 20; step++) {
+    const shade = mix(accent, mode.text, step / 20);
+    if ([mode.bg, mode.surface, mode.onAccent].every((color) => contrastRatio(shade, color) >= minContrast)) return shade;
+  }
+  return mode.accent;
+}
+
+export function withAccent(tokens: ThemeTokens, accent: string): ThemeTokens {
+  return {
+    light: { ...tokens.light, accent: readableAccent(accent, tokens.light) },
+    dark: { ...tokens.dark, accent: readableAccent(accent, tokens.dark) },
+  };
+}
+
 const colorNames = ["bg", "surface", "text", "muted", "accent", "on-accent", "border"] as const;
 const tokenKeys = {
   bg: "bg",

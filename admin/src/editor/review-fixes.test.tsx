@@ -28,6 +28,7 @@ function entry(fields: Partial<Entry>): Entry {
     version: 3,
     translation_status: 'done',
     source_changed: false,
+    comments_closed: false,
     excerpt: '',
     ...fields,
   };

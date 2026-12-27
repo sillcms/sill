@@ -16,6 +16,7 @@ func FuzzBodyHTMLSafeOutput(f *testing.F) {
 		`[]`,
 		`[{"_type":"block","children":[{"_type":"span","text":"<script>alert(1)</script>","marks":["l1"]}],"markDefs":[{"_key":"l1","_type":"link","href":"/docs/"}]}]`,
 		`[{"_type":"button","text":"Go","href":"https://example.test/"}]`,
+		`[{"_type":"button","text":"Call","href":"tel:+15550100"}]`,
 		`[{"_type":"image","src":"/media/2026/01/a.jpg","alt":"alt\",\" width=\"10","width":10,"height":10}]`,
 		`[{"_type":"gallery","images":[{"src":"/media/a.jpg","alt":"A","width":10,"height":10,"caption":"<b>cap</b>"}],"caption":"Gallery"}]`,
 		`[{"_type":"video","url":"https://video.example/embed/1","caption":"<script>x</script>"}]`,
@@ -79,15 +80,19 @@ func fuzzRenderedSafeHref(href string) bool {
 	if href == "#" {
 		return true
 	}
-	if strings.ContainsFunc(href, func(r rune) bool { return r == '\\' || unicode.IsControl(r) || unicode.IsSpace(r) }) {
+	if strings.ContainsFunc(href, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
 		return false
 	}
+	// Browsers read a backslash as a slash.
 	if strings.HasPrefix(href, "/") {
-		return !strings.HasPrefix(href, "//")
+		return !strings.HasPrefix(href, "//") && !strings.HasPrefix(href, `/\`)
 	}
 	lower := strings.ToLower(href)
 	if strings.HasPrefix(lower, "mailto:") {
 		return len(href) > len("mailto:")
+	}
+	if strings.HasPrefix(lower, "tel:") {
+		return len(href) > len("tel:")
 	}
 	if !strings.HasPrefix(lower, "http:") && !strings.HasPrefix(lower, "https:") {
 		return false

@@ -2,13 +2,9 @@
 // deliberately plain enough for agents to parse without depending on HTML.
 import type { ContentType, Entry, PTBlock, PTSpan } from "./cms";
 import { displayFields } from "./entry-fields";
-import { caveatWord, MAX_LIST_LEVEL } from "./portabletext";
+import { caveatWord, MAX_LIST_LEVEL, safeHref } from "./portabletext";
 import { markDefinitions, textSpans } from "./pt-spans";
 import { badgeOf, buttons, cardLinkLabel, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isObj, isSection, objects, sectionEmpty, sectionHidden, sectionLabel, text, type SectionButton } from "./sections";
-
-// Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
-// or "/\t/evil" would leave the site.
-const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) && !/[\\\x00-\x1f\x7f]/.test(href) ? href : "#");
 
 export function markdownMirrorPath(entryPath: string): string {
   if (entryPath === "/") return "/index.md";

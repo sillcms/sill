@@ -39,9 +39,9 @@ type ImportEntry struct {
 // not in this media library is imported without it, and dropped lists it as
 // type/lang/slug. An optional custom field that names a file or entry this site
 // does not have loses that link, and dropped lists it as type/lang/slug
-// fields.key. Custom fields pass the checks of a save, so a translation whose
-// shared values are not its source's is refused. Each imported translation
-// records its group's source, as creating one does.
+// fields.key. Custom fields pass the checks of a save apart from the link
+// length, so a translation whose shared values are not its source's is refused.
+// Each imported translation records its group's source, as creating one does.
 func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (dropped []string, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
@@ -283,12 +283,12 @@ func (s *Store) importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.
 		}
 	}
 	e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries
-		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, cover_media_id, excerpt, author_id, created_at, updated_at, scheduled_by, fields)
+		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, cover_media_id, excerpt, comments_closed, author_id, created_at, updated_at, scheduled_by, fields)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-			coalesce($10::timestamptz, CASE WHEN $6 = 'published' THEN now() ELSE NULL END), $11, $12, $13, $14,
-			coalesce($15, now()), coalesce($16, now()), CASE WHEN $6 = 'scheduled' THEN $17::uuid END, $18)
+			coalesce($10::timestamptz, CASE WHEN $6 = 'published' THEN now() ELSE NULL END), $11, $12, $13, $14, $15,
+			coalesce($16, now()), coalesce($17, now()), CASE WHEN $6 = 'scheduled' THEN $18::uuid END, $19)
 		RETURNING `+EntryCols,
 		id, in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt,
-		in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, item.CreatedAt, item.UpdatedAt, item.ScheduledBy, fields))
+		in.CoverMediaID.ID, *in.Excerpt, *in.CommentsClosed, in.AuthorID, item.CreatedAt, item.UpdatedAt, item.ScheduledBy, fields))
 	return e, dropped, mapErr(err)
 }

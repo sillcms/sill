@@ -437,21 +437,23 @@ const coveredEntries = `SELECT id FROM entries WHERE cover_media_id = $1
 // user may manage the file, and a conflict, with nothing changed, when the file
 // stays in use by other writes or is used in scheduled work that user may not
 // publish.
-func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) (Item, error) {
+	var item Item
 	var err error
 	for range 5 {
-		if err = s.delete(ctx, id, user); !errors.Is(err, errNewCover) {
+		if item, err = s.delete(ctx, id, user); !errors.Is(err, errNewCover) {
 			break
 		}
 	}
 	if db.IsLockTimeout(err) {
-		return errFileBusy
+		return Item{}, errFileBusy
 	}
-	return err
+	return item, err
 }
 
-func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) (Item, error) {
+	deleted := Item{ID: id}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, deleteLockTimeout.String()); err != nil {
 			return err
 		}
@@ -487,6 +489,11 @@ func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		if err := checkScheduledUseTx(ctx, tx, id, user); err != nil {
 			return err
 		}
+		// The delete takes the theme's row with it, so this comes first.
+		themeTags, err := themeTagsTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		// The key comes from the deleted row itself: a signed-upload completion can
 		// move it to its final key until the row lock is ours.
 		var key, version, name string
@@ -501,15 +508,28 @@ func (s *Store) delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		if !canManage(user, owner) {
 			return ErrForbidden
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, version),
+		if err := s.notify.PublicContentChangedTx(ctx, tx, append(fileTags(id, key, version), themeTags...),
 			mediaChange(ctx, user, "Deleted file '"+name+"'")); err != nil {
 			return err
 		}
 		// The object delete and the second purge run as a job queued with the
 		// row deletion, so neither is lost if this process stops after commit.
+		deleted.Filename = name
 		_, err = s.jobs.InsertTx(ctx, tx, PurgeDeletedArgs{ID: id, Key: key, Version: version}, nil)
 		return err
 	})
+	return deleted, err
+}
+
+// themeTagsTx returns the tag of every page when a theme shows the file, such
+// as a logo: each page has it, and none carries the file's own tag for it.
+func themeTagsTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) ([]string, error) {
+	var used bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM theme_options WHERE media_id = $1)`, id).Scan(&used)
+	if err != nil || !used {
+		return nil, err
+	}
+	return []string{"site"}, nil
 }
 
 // checkManageTx is ErrForbidden unless user may manage the file. It takes no lock.

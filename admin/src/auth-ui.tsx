@@ -67,3 +67,14 @@ export function KeepSignedIn({ checked, onCheckedChange }: { checked: boolean; o
     </div>
   );
 }
+
+export function TrustBrowser({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+  return (
+    <div className="auth-keep">
+      <Checkbox checked={checked} onCheckedChange={onCheckedChange}>
+        Don't ask again on this browser for 30 days
+      </Checkbox>
+      <p className="ui-help">You still enter your password. Leave this off on a shared computer.</p>
+    </div>
+  );
+}

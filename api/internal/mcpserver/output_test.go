@@ -81,7 +81,7 @@ func TestOutputSchemasDeclareTheFieldsScriptsChainOn(t *testing.T) {
 		for _, name := range s.Properties.Data.Required {
 			required[name] = true
 		}
-		for _, name := range []string{"id", "slug", "status", "version", "translation_group"} {
+		for _, name := range []string{"id", "slug", "status", "version", "translation_group", "body"} {
 			if !required[name] {
 				t.Errorf("get_entry outputSchema data does not require %q: %s", name, raw)
 			}

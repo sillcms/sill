@@ -14,14 +14,16 @@ While the restore stops running work and backs up the current site, reads still 
 
 Before it replaces anything, the restore locks all the tables it will replace in one step. It lets go and tries again for up to a minute if something still uses one of them, such as a long query or an open `psql` transaction. If that does not end in time, the restore fails and the site keeps its current database. Stop whatever holds the table, then start the restore again.
 
-A restore ends every session, password-reset link, email-confirmation link and unfinished sign-in. An API token, connected app, invitation or share link works after the restore only if it is in the backup and still worked just before the restore: one that was revoked or used up after the backup, or whose user was deactivated, stays ended. A share link made with a token or an app ends with it.
+A restore ends every session, password-reset link, email-confirmation link and unfinished sign-in, and the trust in every browser: people who use two-step sign-in give their second step again at the next sign-in. An API token, connected app, invitation or share link works after the restore only if it is in the backup and still worked just before the restore: one that was revoked or used up after the backup, or whose user was deactivated, stays ended. A share link made with a token or an app ends with it.
 
 Accounts come from the backup, but a restore changes nobody's way to sign in and gives nobody more access than just before it. Sill compares accounts by id:
 
 - An account signs in as it did just before the restore: with the same email address, password, two-step sign-in, unused recovery codes, passkeys and single sign-on links. A password that was changed after the backup stays changed.
 - An account that was deactivated or deleted after the backup is deactivated after the restore. A deleted one also comes back without a password or any other way to sign in, and with a random id in front of its email address if another account has that address now.
 - An account keeps the lower of its two roles, and a publishing right that was withdrawn stays withdrawn.
-- The rules on the Security page (passwords, two-step sign-in, single sign-on and session length) stay as they were just before the restore. So do the setting that entries need an approved review and the list of webhooks with its delivery log. If that setting is off now but was on in the backup, an entry the backup holds as scheduled goes live at its time without a review.
+- The [roles you made](admin.md#make-a-role), and what each may do, stay as they were just before the restore. An account becomes a contributor when its two roles each allow something that the other doesn't, or when its role in the backup was deleted since. If even that would let it do something it could not do just before the restore, it keeps the role it had then.
+- The rules on the Security page (passwords, two-step sign-in with the methods that count and the choice to trust a browser, single sign-on and session length), and the dates by which people have to set up two-step sign-in, stay as they were just before the restore. So do the setting that entries need an approved review, the list of webhooks with its delivery log, and the [email settings](email.md): the sender, the reply-to address, which notifications send mail and the [texts of the mails](email.md#change-what-a-mail-says). A text that you edited after the backup stays, and one that you restored since then stays the built-in one. The list of mail that was [not delivered](email.md#see-what-was-not-delivered), returned mail included, and the [marked addresses](email.md#marked-addresses) stay as well: a mark that was taken off after the backup stays off. Nobody gets the [daily list of agents' drafts](email.md#daily-list-of-agents-drafts) a second time on the day of a restore, and a restore turns it on for nobody who had it off, on its own or with all their email. The rest of a person's email preferences comes from the backup. If the review setting is off now but was on in the backup, an entry the backup holds as scheduled goes live at its time without a review.
+- The records of who did what stay as well: the [audit log](admin.md#read-the-audit-log), the login history with its alerts and the list of people who viewed the admin as somebody else. The restore takes nothing out of them, and a row about somebody the backup does not have keeps the text without the link to the person. Only the sign-in alerts of such a person go, with their account.
 
 All other settings and the content come from the backup, and with it who each entry belongs to: an author whose entry was given to somebody else since has it back.
 
@@ -64,7 +66,7 @@ psql -1 -v ON_ERROR_STOP=1 -f api/internal/backups/sign_out.sql \
   -c "UPDATE backups SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now() WHERE status = 'running'"
 ```
 
-It signs everyone out, revokes all tokens and links, clears the shared page cache in Redis when the API starts, and keeps the server from deleting that backup's file later. Then go through [what to check](#check-the-accounts-afterwards), as after a restored dump. Do the same for a copy of the database that uses the same `BACKUP_DIR`.
+It signs everyone out, ends the trust in every browser, revokes all tokens and links, clears the shared page cache in Redis when the API starts, and keeps the server from deleting that backup's file later. Then go through [what to check](#check-the-accounts-afterwards), as after a restored dump. Do the same for a copy of the database that uses the same `BACKUP_DIR`.
 
 ## Run a backup
 
@@ -105,13 +107,15 @@ scripts/restore.sh --force backups/cms-backup-20261208T094225Z.dump
 
 With `--force`, `pg_restore` drops objects contained in the dump before recreating them. Objects that exist only in the target are not removed, so an empty scratch database remains the safer restore target. Stop the API before overwriting a live database; writes made during the restore are lost. The script refuses the target while an API server heartbeat is less than 30 seconds old, even with `--force`; after an unclean stop, wait for the heartbeat to age out and run the script again. Start the API after the restore, and its normal startup migration step applies any migrations added after the backup was taken.
 
-The script signs everyone out, as a restore from the admin does. It cannot know which API tokens, connected apps, invitations and share links were revoked after the dump was taken, so it revokes all of them and says so. Create new ones after the restore, or keep the ones in the dump with `--keep-tokens`:
+The script signs everyone out and ends the trust in every browser, as a restore from the admin does. Unlike that restore, it also puts back the audit log, the login history and the list of people who viewed the admin as somebody else as they were in the dump, so what they recorded since then is gone. It cannot know which API tokens, connected apps, invitations and share links were revoked after the dump was taken, so it revokes all of them and says so. Create new ones after the restore, or keep the ones in the dump with `--keep-tokens`:
 
 ```sh
 scripts/restore.sh --keep-tokens backups/cms-backup-20261208T094225Z.dump
 ```
 
 With `--keep-tokens`, revoke by hand every token and link that ended after the dump was taken; until then it works again.
+
+If comments were deleted by email after the dump was taken, the restore brings them back. Repeat each deletion with `POST /api/v1/admin/comments/delete-by-email` for that address.
 
 When a step fails, the script prints PostgreSQL's error only up to the part that can quote a table row, because a row can hold a password hash or a private entry. The log of the PostgreSQL server has the full error.
 
@@ -127,16 +131,18 @@ Copy the media files or bucket objects before you restore an older backup, and k
 
 ### Check the accounts afterwards
 
-The accounts are the ones in the dump, with the email addresses of that time. Anyone can ask for a password reset on the sign-in page, and the mail goes to the address in the database. With **Connect existing accounts by verified email** on, single sign-on finds an account by that address too. So start the API with `MAIL_DRIVER` and `OIDC_ISSUER_URL` empty until you have checked the addresses. Password resets by email then answer `503`, nobody signs in through a provider, and invitations still work as links that you copy. If you have no password, `sill user reset-link` prints a link for your own account.
+The accounts are the ones in the dump, with the email addresses of that time. Anyone can ask for a password reset on the sign-in page, and the mail goes to the address in the database. With **Connect existing accounts by verified email** on, single sign-on finds an account by that address too. So start the API with `MAIL_DRIVER`, `OIDC_ISSUER_URL`, `OIDC_PROVIDERS`, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` empty until you have checked the addresses. Password resets by email then answer `503`, nobody signs in through a provider, and invitations still work as links that you copy. If you have no password, `sill user reset-link` prints a link for your own account.
 
-The script cannot know what changed after the dump was taken, so it prints this list. Check it as soon as the API runs, then set both variables again and restart the API:
+The script cannot know what changed after the dump was taken, so it prints this list. Check it as soon as the API runs, then set these variables again and restart the API:
 
 - **Email addresses that were changed:** check these before you turn email on. The old address is back, and a password reset goes to it. Confirm with each person, over a channel you already trust, that they still own the address. If they don't, deactivate the account and invite them at their new address. Someone who used single sign-on accepts that invitation with a password: the deactivated account keeps the link to their provider account, so single sign-on stays refused for them while the old account exists. Deleting it removes the link, but its entries then have no author.
 - **Accounts that were deactivated or deleted:** deactivate them again.
-- **Roles that were lowered and publishing rights that were withdrawn:** change them again.
-- **Passkeys, single sign-on links and two-step methods that were removed or replaced:** they work again. An administrator can turn off someone's two-step sign-in and send them a password reset; setting a new password removes all their passkeys and single sign-on links.
+- **Roles that were lowered and publishing rights that were withdrawn:** change them again. The roles you made are the ones in the dump: check under **Users**, on the **Roles** tab, what each may do.
+- **Passkeys, single sign-on links and two-step methods that were removed or replaced:** they work again. Have the person set a new password first, which removes their single sign-on links. Then an administrator can [reset their two-step verification](admin.md#help-someone-who-lost-their-device), which removes their passkeys. In the other order, someone with the old password could add a passkey in between, and the new password can [keep it](admin.md#what-a-new-password-does-to-passkeys).
 - **Passwords that were changed:** the old ones work again. Send a password reset once email is on.
 - **Settings that limit access:** the rules on the Security page, the setting that entries need an approved review, and the list of webhooks are the ones in the dump. Set them again, and remove webhooks that you had removed. If the API now runs with another `SESSION_ENCRYPTION_KEY`, [change the signing secret](webhooks.md#change-the-signing-secret) of every webhook.
+
+The script doesn't print one more thing to check before you turn email on: the sender, the reply-to address, the switches and the texts of the mails under **Integrations > Email** are the ones in the dump too. Mail that can't be delivered comes back to the sender address, with the links in it, so make sure that it is still [a mailbox that only administrators read](email.md#use-an-administrators-mailbox). The list of returned mail and the [marked addresses](email.md#marked-addresses) are the ones in the dump as well. Take off the marks that no longer fit; an address that was marked later gets notifications until a mail to it comes back again.
 
 ## Move content with an export bundle
 

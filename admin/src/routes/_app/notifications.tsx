@@ -34,7 +34,7 @@ function NotificationsPage() {
     meta: { errorMessage: 'Could not mark notifications read.' },
   });
   return <Page label="Notifications" className="notification-page">
-    <PageHeader title="Notifications" sub="Updates for your account, with email preferences you control." actions={search.view === 'inbox' && !!inbox.data?.unread_count && <Button disabled={mark.isPending} onClick={() => mark.mutate(undefined)}>Mark all read</Button>} />
+    <PageHeader title="Notifications" sub="Updates for your account, with email preferences you control." actions={search.view === 'inbox' && !!inbox.data?.unread_count && <Button busy={mark.isPending} onClick={() => mark.mutate(undefined)}>Mark all read</Button>} />
     <Tabs label="Notification views" tabs={[{ value: 'inbox', label: 'Inbox' }, { value: 'preferences', label: 'Email preferences' }]} value={search.view} onValueChange={(view) => void navigate({ search: { ...search, view: view === 'preferences' ? 'preferences' : 'inbox', page: 1 } })} >
     <TabPanel value={search.view}>
     {search.view === 'preferences' ? preferences.isPending ? <p role="status">Loading preferences…</p> : preferences.isError ? <LoadError what="notification preferences" onRetry={() => void preferences.refetch()} /> : <PreferencesForm initial={preferences.data} /> : <>
@@ -49,10 +49,10 @@ function NotificationsPage() {
             {item.body && <p dir="auto">{item.body}</p>}
             <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time>
           </div>
-          {item.read_at === null && <Button size="sm" disabled={mark.isPending} onClick={() => mark.mutate([item.id])} aria-label={`Mark ${item.title} as read`}>Mark read</Button>}
+          {item.read_at === null && <Button size="sm" busy={mark.isPending} onClick={() => mark.mutate([item.id])} aria-label={`Mark ${item.title} as read`}>Mark read</Button>}
         </li>)}
       </ul>}
-      <PrevNext label={`Page ${search.page}`} onPrev={() => void navigate({ search: { ...search, page: search.page - 1 } })} onNext={() => void navigate({ search: { ...search, page: search.page + 1 } })} prevDisabled={search.page === 1 || inbox.isFetching} nextDisabled={inbox.isFetching || (inbox.data?.items.length ?? 0) <= NOTIFICATION_PAGE_SIZE} />
+      <PrevNext label={`Page ${search.page}`} onPrev={() => void navigate({ search: { ...search, page: search.page - 1 } })} onNext={() => void navigate({ search: { ...search, page: search.page + 1 } })} busy={inbox.isFetching} prevDisabled={search.page === 1} nextDisabled={(inbox.data?.items.length ?? 0) <= NOTIFICATION_PAGE_SIZE} />
     </>}
     </TabPanel>
     </Tabs>
@@ -68,7 +68,7 @@ function PreferencesForm({ initial }: { initial: NotificationPreferences }) {
       const saved = await saveNotificationPreferences(values, initial);
       queryClient.setQueryData(notificationKeys.preferences, saved);
       reset(notificationSettingsValues(saved)); showToast('Notification preferences saved.');
-    } catch (err) { applyServerErrors(err, setError, ['email_enabled', 'token_expiring', 'quiet_enabled', 'start', 'end', 'time_zone']); }
+    } catch (err) { applyServerErrors(err, setError, ['email_enabled', 'token_expiring', 'drafts_digest', 'quiet_enabled', 'start', 'end', 'time_zone']); }
   })}>
     <FormAlert errors={errors} />
     <fieldset className="notification-fields" disabled={isSubmitting}>
@@ -76,6 +76,8 @@ function PreferencesForm({ initial }: { initial: NotificationPreferences }) {
       <Switch checked={watch('email_enabled')} onCheckedChange={(value) => setValue('email_enabled', value, { shouldDirty: true })}>Email notifications</Switch>
       <p className="ui-help">In-app notifications remain available when email is off.</p>
       <Switch checked={watch('token_expiring')} onCheckedChange={(value) => setValue('token_expiring', value, { shouldDirty: true })}>API token expiry reminders</Switch>
+      <Switch checked={watch('drafts_digest')} onCheckedChange={(value) => setValue('drafts_digest', value, { shouldDirty: true })}>Daily list of drafts left by agents</Switch>
+      <p className="ui-help">Every day at 08:00 in the site’s time zone, the drafts that agents left since the last mail and that you may review. No mail goes out when there are none.</p>
       <Switch checked={watch('quiet_enabled')} onCheckedChange={(value) => setValue('quiet_enabled', value, { shouldDirty: true })}>Quiet hours</Switch>
       <p className="ui-help">Email waits until quiet hours end. A window can run overnight. If someone signs in to your account after several failed tries, that email is always sent, even during quiet hours or when email is off.</p>
       {watch('quiet_enabled') && <div className="notification-quiet">
@@ -84,7 +86,7 @@ function PreferencesForm({ initial }: { initial: NotificationPreferences }) {
         <Field label="Quiet-hours time zone" error={errors.time_zone?.message}><Input {...register('time_zone')} /></Field>
       </div>}
     </fieldset>
-    <div><Button type="submit" variant="primary" disabled={!isDirty || isSubmitting}>{isSubmitting ? 'Saving…' : 'Save preferences'}</Button></div>
+    <div><Button type="submit" variant="primary" busy={isSubmitting} disabled={!isDirty}>{isSubmitting ? 'Saving…' : 'Save preferences'}</Button></div>
     <Dialog open={blocker.status === 'blocked'} onOpenChange={(open) => { if (!open && blocker.status === 'blocked') blocker.reset(); }} role="alertdialog" title="Leave without saving?" description="Your notification preferences have not been saved." footer={<><Button onClick={() => blocker.status === 'blocked' && blocker.reset()}>Stay</Button><Button onClick={() => blocker.status === 'blocked' && blocker.proceed()}>Leave without saving</Button></>} />
   </form>;
 }

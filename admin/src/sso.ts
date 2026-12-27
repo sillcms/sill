@@ -3,6 +3,7 @@ import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 
 export type OIDCProvider = components['schemas']['OIDCProvider'];
+export type OIDCProviderSummary = components['schemas']['OIDCProviderSummary'];
 export type OIDCSettings = components['schemas']['OIDCSettings'];
 export type OIDCPolicyInput = components['schemas']['OIDCPolicyInput'];
 
@@ -31,8 +32,12 @@ export function saveSSOPolicy(input: OIDCPolicyInput) {
 
 // The start route is a browser navigation, not an API call: it sets the
 // binding cookie and redirects to the provider.
-export function ssoStartURL(returnPath = '/', keepSignedIn = false): string {
-  const query = new URLSearchParams({ redirect: returnPath, ...(keepSignedIn && { keep_signed_in: 'true' }) });
+export function ssoStartURL(returnPath = '/', keepSignedIn = false, providerKey?: string): string {
+  const query = new URLSearchParams({
+    redirect: returnPath,
+    ...(keepSignedIn && { keep_signed_in: 'true' }),
+    ...(providerKey && providerKey !== 'main' && { provider: providerKey }),
+  });
   return `/api/v1/admin/session/oidc/start?${query}`;
 }
 
@@ -55,7 +60,7 @@ const SSO_MESSAGES: Record<string, string> = {
   domain_not_allowed: 'Your email domain is not allowed to sign in here.',
   not_invited: 'There is no account for your email. Ask an administrator to add you.',
   not_linked:
-    'An account with your email exists but is not connected to this provider. Sign in with your password, or ask an administrator.',
+    'This provider account is not connected to an account here. Sign in another way, or ask an administrator.',
   two_factor_setup_required:
     'Your role needs two-step verification. Sign in with your password once to set it up.',
   account_unavailable: 'This account cannot sign in. Ask an administrator.',
@@ -65,8 +70,11 @@ const SSO_MESSAGES: Record<string, string> = {
   failed: 'Sign-in with the provider failed. Try again.',
 };
 
+// What the callback says when the sign-in only waits for its second step.
+export const SECOND_STEP_REASONS: ReadonlySet<string> = new Set(['two_factor', 'two_factor_app', 'two_factor_passkey']);
+
 export function ssoMessage(reason: string | undefined): string {
-  if (!reason || reason === 'two_factor') return '';
+  if (!reason || SECOND_STEP_REASONS.has(reason)) return '';
   // hasOwn keeps ?sso=__proto__ or constructor from reading Object.prototype.
   return (Object.hasOwn(SSO_MESSAGES, reason) ? SSO_MESSAGES[reason] : undefined) ?? SSO_MESSAGES.failed ?? '';
 }

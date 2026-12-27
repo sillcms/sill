@@ -29,7 +29,12 @@ var emailRoutes = []struct{ method, path, body string }{
 	{http.MethodGet, "/events", ""},
 	{http.MethodPut, "/events", `{"events":{"token.expiring":false}}`},
 	{http.MethodGet, "/previews", ""},
+	{http.MethodGet, "/texts", ""},
+	{http.MethodPost, "/texts/invite/preview", `{"subject":"Hi","text":"Join: {link}"}`},
+	{http.MethodPut, "/texts/invite", `{"subject":"Hi","text":"Join: {link}"}`},
+	{http.MethodDelete, "/texts/invite", ""},
 	{http.MethodGet, "/failures", ""},
+	{http.MethodGet, "/marks", ""},
 	{http.MethodPost, "/domain/check", ""},
 	{http.MethodPost, "/test", `{"key":"invite"}`},
 }
@@ -60,9 +65,9 @@ func TestEmailSettingsNeedSettingsManage(t *testing.T) {
 	for who, c := range callers {
 		for _, r := range emailRoutes {
 			want := c.want
-			// The sender is where reset mail bounces to, so a chosen scope is
-			// not enough for it.
-			if who == "token with settings:manage" && r.method == http.MethodPut && r.path == "" {
+			// The sender is where reset mail bounces to and a text is what it says,
+			// so a chosen scope is not enough for them.
+			if who == "token with settings:manage" && (r.method == http.MethodPut && r.path == "" || r.path == "/texts/invite") {
 				want = http.StatusForbidden
 			}
 			if status, body := request(t, app, r.method, emailBase+r.path, c.token, r.body); status != want {
@@ -90,7 +95,7 @@ func TestEmailSenderRefusesScopedTokensButNotASession(t *testing.T) {
 	scoped := issue(t, auth.NewStore(pool), admin, auth.NewToken{Name: "settings", Scopes: []string{"settings:manage"}})
 	body := `{"sender_address":"bounces@attacker.example"}`
 	status, out := request(t, app, http.MethodPut, emailBase, scoped, body)
-	if status != http.StatusForbidden || !strings.Contains(string(out), "scoped tokens cannot change sign-in or sender settings") {
+	if status != http.StatusForbidden || !strings.Contains(string(out), "scoped tokens cannot change sign-in settings, the mail sender, mail texts or marked addresses") {
 		t.Errorf("scoped token: PUT = %d %s, want 403", status, out)
 	}
 
@@ -101,6 +106,39 @@ func TestEmailSenderRefusesScopedTokensButNotASession(t *testing.T) {
 	cookie := sessionCookie(t, login(t, app, "sender@example.test", sessionPassword))
 	if resp := cookieRequest(t, app, http.MethodPut, emailBase, cookie.Value, true, body); resp.StatusCode != http.StatusOK {
 		t.Errorf("administrator session: PUT = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestEmailSenderSaveFromAnOlderReadIsAConflict(t *testing.T) {
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		d.Email = emailsettings.NewStore(d.Pool, emailsettings.Config{Driver: "smtp", From: "noreply@example.com"}, &sentMail{})
+	})
+	read := func(out []byte) (o struct {
+		Data struct {
+			SenderName string `json:"sender_name"`
+			UpdatedAt  string `json:"updated_at"`
+		} `json:"data"`
+	}) {
+		t.Helper()
+		if err := json.Unmarshal(out, &o); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return o
+	}
+	_, out := request(t, app, http.MethodGet, emailBase, adminToken, "")
+	opened := read(out).Data.UpdatedAt
+	if opened == "" {
+		t.Fatalf("GET names no version: %s", out)
+	}
+	if status, out := request(t, app, http.MethodPut, emailBase, adminToken, `{"sender_name":"News","updated_at":"`+opened+`"}`); status != http.StatusOK || read(out).Data.UpdatedAt == opened {
+		t.Fatalf("first save = %d %s, want 200 with a new version", status, out)
+	}
+	status, out := request(t, app, http.MethodPut, emailBase, adminToken, `{"reply_to":"desk@example.com","updated_at":"`+opened+`"}`)
+	if status != http.StatusConflict || !strings.Contains(string(out), `"code":"conflict"`) || !strings.Contains(string(out), "email settings changed since they were read") {
+		t.Errorf("save from the older read = %d %s, want 409", status, out)
+	}
+	if _, out := request(t, app, http.MethodGet, emailBase, adminToken, ""); read(out).Data.SenderName != "News" {
+		t.Errorf("after the refused save: %s, want the name kept", out)
 	}
 }
 
@@ -186,13 +224,22 @@ func TestEmailOffAndSecretsStayOut(t *testing.T) {
 	}
 	want := map[string]any{
 		"driver": nil, "default_name": "", "default_address": "", "sender_name": "", "sender_address": "",
-		"reply_to": "", "dkim_selector": "", "domain_check": nil,
+		"reply_to": "", "dkim_selector": "", "domain_check": nil, "updated_at": "1970-01-01T00:00:00Z",
+		"updated_by_name": nil, "updated_by_email": nil,
+		// A time and an SMTP code when set.
+		"sender_refusal": nil,
 	}
 	for k, v := range want {
 		if got.Data[k] != v {
 			t.Errorf("%s = %v, want %v", k, got.Data[k], v)
 		}
 	}
+	// Each with whether its secret is set; TestSettingsNameTheWebhooksButNotTheirSecrets
+	// checks that the secret is not shown.
+	if webhooks, ok := got.Data["webhooks"].([]any); !ok || len(webhooks) != 2 {
+		t.Errorf("webhooks = %v, want one per provider", got.Data["webhooks"])
+	}
+	delete(got.Data, "webhooks")
 	// A new field must be judged here: the mail server's host, user and password
 	// are never shown.
 	if len(got.Data) != len(want) {

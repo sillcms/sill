@@ -40,7 +40,7 @@ func TestListReportsDefaultLookupFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetDefault(ctx, a, &v.ID); err != nil {
+	if _, err := store.SetDefault(ctx, a, &v.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -87,7 +87,10 @@ func TestSetDefaultOnAViewDeletedMeanwhileIsNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- entryviews.NewStore(race, content.DeclaredModel()).SetDefault(ctx, a, &v.ID) }()
+	go func() {
+		_, err := entryviews.NewStore(race, content.DeclaredModel()).SetDefault(ctx, a, &v.ID)
+		done <- err
+	}()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		var waiting bool
 		if err := race.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
@@ -107,5 +110,22 @@ func TestSetDefaultOnAViewDeletedMeanwhileIsNotFound(t *testing.T) {
 	}
 	if err := <-done; !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("SetDefault = %v, want not found", err)
+	}
+}
+
+func TestDeleteOfAViewThatIsBeingDeletedIsNotFound(t *testing.T) {
+	pool := testdb.Open(t)
+	a := entryviews.Actor{ID: testdb.User(t, pool, "editor"), ManageOwn: true}
+	store := entryviews.NewStore(pool, content.DeclaredModel())
+	v, err := store.Create(t.Context(), a, entryviews.Input{Name: "Mine", Config: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = testdb.ChangeDuring(t, pool, func() error {
+		_, err := store.Delete(t.Context(), a, v.ID)
+		return err
+	}, `DELETE FROM entry_views WHERE id = $1`, v.ID)
+	if !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("second delete = %v, want ErrNotFound", err)
 	}
 }

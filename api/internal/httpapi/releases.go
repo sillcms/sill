@@ -54,6 +54,7 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: release.ID.String(), ObjectName: release.Name})
 		return sendData(c, fiber.StatusCreated, release)
 	})
 	adm.Get("/releases/:id", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
@@ -82,6 +83,7 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: release.ID.String(), ObjectName: release.Name})
 		return sendData(c, fiber.StatusOK, release)
 	})
 	adm.Delete("/releases/:id", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
@@ -90,9 +92,11 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		if err := d.Releases.Delete(c.Context(), id, u); err != nil {
+		release, err := d.Releases.Delete(c.Context(), id, u)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: release.ID.String(), ObjectName: release.Name})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Post("/releases/:id/entries", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
@@ -194,6 +198,7 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		url := absolutePublicURL(publicAPISiteURL(d.SiteURL), "/preview/"+token+"/")
+		noteAudit(c, auditNote{ObjectID: link.ID.String()})
 		return sendData(c, fiber.StatusCreated, createdPreviewLink{Link: link, Token: token, URL: url})
 	})
 	adm.Get("/releases/:id/preview-links", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {

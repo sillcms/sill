@@ -96,7 +96,7 @@ function SetupCard() {
       className="hm-card-setup"
       actions={
         mayDismiss ? (
-          <Button size="sm" variant="ghost" onClick={() => dismiss.mutate()} disabled={dismiss.isPending}>
+          <Button size="sm" variant="ghost" onClick={() => dismiss.mutate()} busy={dismiss.isPending}>
             {dismiss.isPending ? 'Dismissing…' : 'Dismiss'}
           </Button>
         ) : undefined

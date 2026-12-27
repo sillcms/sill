@@ -3,6 +3,7 @@ import { can, type HasCapabilities, type HasEditOwn, mayEditOwn } from '../capab
 import type { Entry, EntryStatus } from '../entries';
 import { StaleVersionError } from '../entry-save';
 import type { SiteSettings } from '../settings';
+import type { Person } from '../users';
 import type { AIUse } from './form';
 
 // The stage badge for a CMS status. The boards' Idea and Review stages have no
@@ -93,6 +94,18 @@ type Who = HasEditOwn & { id: string };
 // leave out publishing once it was withdrawn from the user.
 export function canPublish(entry: Pick<Entry, 'author_id'>, user: Who): boolean {
   return can(user, 'entries:publish_any') || (can(user, 'entries:publish_own') && entry.author_id === user.id);
+}
+
+// Mirrors what the API asks of a new author the picker offers: the person may
+// edit entries, and by auth.CanSetAuthor the user gains no right to publish or
+// delete the entry by choosing themselves.
+export function canSetAuthor(entry: Pick<Entry, 'author_id'>, author: Pick<Person, 'id' | 'can_edit_entries'>, user: Who): boolean {
+  if (!can(user, 'entries:edit_any') || !author.can_edit_entries) return false;
+  if (author.id !== user.id || entry.author_id === user.id) return true;
+  return (
+    (can(user, 'entries:publish_any') || !can(user, 'entries:publish_own')) &&
+    (can(user, 'entries:delete_any') || !can(user, 'entries:delete_own'))
+  );
 }
 
 // Mirrors POST /entries/{id}/preview-links: a publisher of the entry, or its

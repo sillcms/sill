@@ -1,5 +1,6 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calendar, ChevronDown, Folder, Image as ImageIcon, Link2, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
+import { Pressable } from '../ui/Button';
+import { Calendar, ChevronDown, Folder, Image as ImageIcon, Link2, MessageSquare, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { type ContentField, contentModelQuery } from '../content-model';
@@ -24,6 +25,8 @@ import {
 import { Avatar } from '../ui/Avatar';
 import { Chip } from '../ui/Badge';
 import { Popover } from '../ui/Overlay';
+import { Switch } from '../ui/Choice';
+import { publicCommentsQuery } from '../settings';
 import { LoadError } from '../ui/Page';
 import { EntryCustomFields } from './CustomFields';
 import type { EntryFormValues } from './form';
@@ -62,12 +65,15 @@ export function Details({
   const [open, setOpen] = useState(customFields.length > 0);
   const [picking, setPicking] = useState(false);
   const coverId = watch('cover_media_id');
+  const commentsClosed = watch('comments_closed');
   // The picked image shows at once; the id goes out with the next save.
   const [cover, setCover] = useState<{ url: string; name: string } | null>(
     entry.cover ? { url: entry.cover.url, name: fileName(entry.cover.url) } : null,
   );
   const shownCover = coverId ? cover : null;
   const { data: model } = useQuery(contentModelQuery);
+  const publicComments = useQuery(publicCommentsQuery);
+  const takesComments = Boolean(publicComments.data?.enabled && publicComments.data.types.includes(entry.type));
 
   return (
     <div className="ed-details" data-open={open || undefined}>
@@ -139,6 +145,20 @@ export function Details({
               </dd>
             </Fragment>
           ))}
+
+          {takesComments && (
+            <>
+              <dt>
+                <MessageSquare size={16} aria-hidden />
+                Comments
+              </dt>
+              <dd>
+                <Switch checked={commentsClosed} onCheckedChange={(checked) => setValue('comments_closed', checked, { shouldDirty: true })}>
+                  Close comments
+                </Switch>
+              </dd>
+            </>
+          )}
 
           <dt>
             <ImageIcon size={16} aria-hidden />
@@ -295,14 +315,15 @@ function TermPicker({
       label={`Add ${noun}`}
       open={open}
       onOpenChange={(next) => {
+        if (next && disabled) return;
         setOpen(next);
         if (!next) setQ('');
       }}
       trigger={
-        <button type="button" className="ed-add" aria-label={`Add ${noun}`} disabled={disabled}>
+        <Pressable type="button" className="ed-add" aria-label={`Add ${noun}`} busy={disabled}>
           <Plus size={14} aria-hidden />
           {has.length === 0 && `Add ${taxonomy.singular}`}
-        </button>
+        </Pressable>
       }
     >
       <div className="ed-tag-pop">

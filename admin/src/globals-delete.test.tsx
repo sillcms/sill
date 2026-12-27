@@ -88,7 +88,7 @@ test('a cached usage list does not allow delete before a fresh check', async () 
     await until(() => usage.calls() === 1, 'the fresh lookup');
     expect(text()).toContain('Checking which pages use it');
     expect(text()).not.toContain('No page inserts this global');
-    expect(button('Delete global').disabled).toBe(true);
+    expect(button('Delete global').getAttribute('aria-disabled')).toBe('true');
   } finally {
     await page.unmount();
   }

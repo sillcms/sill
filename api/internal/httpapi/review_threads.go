@@ -42,6 +42,7 @@ func registerReviewThreadRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: t.ID.String()})
 		return sendData(c, fiber.StatusCreated, t)
 	})
 	adm.Post("/entries/:id/review/threads/:threadId/comments", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {

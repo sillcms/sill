@@ -188,8 +188,9 @@ func (s *Store) ConfirmEmailChange(ctx context.Context, token string) (User, err
 		// takes them in, so a confirmation racing a password reset cannot
 		// deadlock and then sees that the reset removed the change.
 		var userID uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT u.id FROM email_changes c JOIN users u ON u.id = c.user_id
-			WHERE c.token_hash = $1 FOR UPDATE OF u`, tokenHash[:]).Scan(&userID)
+		var oldEmail string
+		err := tx.QueryRow(ctx, `SELECT u.id, u.email FROM email_changes c JOIN users u ON u.id = c.user_id
+			WHERE c.token_hash = $1 FOR UPDATE OF u`, tokenHash[:]).Scan(&userID, &oldEmail)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return User{}, ErrInvalidEmailChangeToken
 		}
@@ -226,15 +227,24 @@ func (s *Store) ConfirmEmailChange(ctx context.Context, token string) (User, err
 		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, userID); err != nil {
 			return User{}, err
 		}
+		// The link arrived at the new address, so mail does.
+		if _, err := tx.Exec(ctx, `DELETE FROM marked_addresses WHERE address = lower($1)`, newEmail); err != nil {
+			return User{}, err
+		}
+		if err := dropMarksTx(ctx, tx, userID, oldEmail); err != nil {
+			return User{}, err
+		}
 		return u, nil
 	})
 }
 
-// Mail is one plain-text message.
+// Mail is one plain-text message. The fields are those of email.Message.
 type Mail struct {
 	To      string
 	Subject string
 	Text    string
+	Key     string
+	Values  map[string]string
 }
 
 // Mailer delivers mail. Send returns an error when River should retry.

@@ -25,10 +25,12 @@ export type NavIcon =
   | 'users'
   | 'key'
   | 'shield'
+  | 'audit'
   | 'refresh'
   | 'settings'
   | 'calendar'
   | 'release'
+  | 'comment'
   | 'integrations'
   | 'tools';
 
@@ -40,6 +42,7 @@ export type NavItem = {
     | '/'
     | '/board'
     | '/entries'
+    | '/comments'
     | '/media'
     | '/menus'
     | '/terms'
@@ -51,6 +54,7 @@ export type NavItem = {
     | '/publishing'
     | '/settings'
     | '/settings/languages'
+    | '/settings/audit-log'
     | '/calendar'
     | '/releases'
     | '/integrations'
@@ -101,7 +105,7 @@ export function termsLabel(model: Pick<ContentModel, 'taxonomies'> | undefined):
 }
 
 // Only screens that exist are listed; the boards' other items arrive with their screens.
-export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined, model?: ContentModel): NavGroup[] {
+export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined, model?: ContentModel, pendingComments?: number): NavGroup[] {
   const groups: Array<{ label: string; items: Array<NavItem & { show?: boolean }> }> = [
     {
       label: 'Content',
@@ -111,6 +115,7 @@ export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined,
         { id: 'calendar', label: 'Calendar', icon: 'calendar', to: '/calendar' },
         { id: 'releases', label: 'Releases', icon: 'release', to: '/releases' },
         ...typeItems(model?.types, counts),
+        { id: 'comments', label: 'Comments', icon: 'comment', to: '/comments', show: can(who, 'comments:moderate'), count: pendingComments },
         { id: 'media', label: 'Media', icon: 'image', to: '/media', show: can(who, 'media:upload') },
       ],
     },
@@ -131,6 +136,7 @@ export function navGroups(who: HasCapabilities, counts: ShellCounts | undefined,
         { id: 'users', label: 'Users', icon: 'users', to: '/users', show: can(who, 'users:manage') },
         { id: 'tokens', label: 'API tokens', icon: 'key', to: '/tokens' },
         { id: 'security', label: 'Security', icon: 'shield', to: '/security', show: can(who, 'settings:manage') },
+        { id: 'audit-log', label: 'Audit log', icon: 'audit', to: '/settings/audit-log', show: can(who, 'audit:read') },
         { id: 'integrations', label: 'Integrations', icon: 'integrations', to: '/integrations', show: can(who, 'integrations:read') },
         {
           id: 'publishing',
@@ -164,6 +170,7 @@ export function activeItem(groups: readonly NavGroup[], pathname: string, type: 
 
 const SECTION_LABELS: Record<string, string> = {
   entries: 'Entries',
+  comments: 'Comments',
   media: 'Media',
   menus: 'Menus',
   redirects: 'Redirects',
@@ -199,6 +206,7 @@ export function crumbs(groups: readonly NavGroup[], pathname: string, type: unkn
   if (section === 'account' && rest.length > 0) {
     return [{ label: 'Your account', to: '/account' }, { label: ACCOUNT_PAGES[rest.join('/')] ?? 'Edit' }];
   }
+  if (section === 'settings' && rest[0] === 'audit-log') return [{ label: 'Settings', to: '/settings' }, { label: 'Audit log' }];
   if (section === 'settings') {
     const page = settingsSections.find((item) => item.to === pathname.replace(/\/$/, ''));
     if (page) return [{ label: 'Settings', to: '/settings' }, { label: page.label }];

@@ -5,7 +5,8 @@ import { Copy, Crosshair, Download, FileText, RefreshCw, Trash2, X } from 'lucid
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { errorText } from './api';
+import { errorText, sessionQuery } from './api';
+import { can } from './capabilities';
 import { applyServerErrors } from './form-errors';
 import { formatShortDate } from './format';
 import {
@@ -37,6 +38,7 @@ import {
   slotLabel,
   typeLabel,
   knownUsage,
+  themeUses,
   usageSummary,
 } from './media-library';
 import { showToast } from './toast';
@@ -73,6 +75,7 @@ export function MediaDetails({ id, lang, onClose }: { id: string; lang: string; 
   const detail = useQuery(mediaDetailQuery(id));
   const text = useQuery(mediaTextQuery(id, lang));
   const usage = useQuery(mediaUsageQuery(id));
+  const { data: me } = useQuery(sessionQuery);
   const item = detail.data;
 
   return (
@@ -102,7 +105,7 @@ export function MediaDetails({ id, lang, onClose }: { id: string; lang: string; 
           </Button>
         </div>
       ) : (
-        <DetailsBody key={`${item.id}-${lang}`} item={item} text={text.data} lang={lang} usage={knownUsage(usage)} usageFailed={usage.isError && !usage.isFetching} onDeleted={onClose} />
+        <DetailsBody key={`${item.id}-${lang}`} item={item} text={text.data} lang={lang} mayChange={can(me, 'media:manage_any') || (me !== undefined && item.uploaded_by === me.id)} usage={knownUsage(usage)} usageFailed={usage.isError && !usage.isFetching} onDeleted={onClose} />
       )}
     </aside>
   );
@@ -112,6 +115,7 @@ function DetailsBody({
   item,
   text,
   lang,
+  mayChange,
   usage,
   usageFailed,
   onDeleted,
@@ -119,6 +123,8 @@ function DetailsBody({
   item: MediaDetail;
   text: MediaText;
   lang: string;
+  // Everyone who uploads sees every file, and changes their own unless they manage them all.
+  mayChange: boolean;
   usage: MediaUsage | undefined;
   usageFailed: boolean;
   onDeleted: () => void;
@@ -180,7 +186,15 @@ function DetailsBody({
         <Controller
           control={control}
           name="focal"
-          render={({ field }) => <FocalPicker src={previewURL(item)} value={field.value} onChange={field.onChange} />}
+          render={({ field }) =>
+            mayChange ? (
+              <FocalPicker src={previewURL(item)} value={field.value} onChange={field.onChange} />
+            ) : (
+              <div className="ml-preview">
+                <img src={previewURL(item)} alt="" />
+              </div>
+            )
+          }
         />
       ) : (
         <div className="ml-preview ml-preview-doc">
@@ -201,22 +215,26 @@ function DetailsBody({
           {text.alt_fallback && text.alt !== '' && (
             <span className="ml-fallback">Showing the default language's text until you save this one.</span>
           )}
-          <Textarea rows={3} {...register('alt')} />
+          <Textarea rows={3} readOnly={!mayChange} {...register('alt')} />
         </Field>
       )}
       <Field label={`Caption · ${lang.toUpperCase()}`} error={errors.caption?.message} count={{ length: caption.length, max: 2000 }}>
-        <Textarea rows={2} {...register('caption')} />
+        <Textarea rows={2} readOnly={!mayChange} {...register('caption')} />
       </Field>
-      <div className="ml-save">
-        <Button type="submit" size="sm" variant="primary" disabled={!isDirty || save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save'}
-        </Button>
-        {isDirty && (
-          <Button size="sm" variant="ghost" onClick={() => reset()}>
-            Cancel
+      {mayChange ? (
+        <div className="ml-save">
+          <Button type="submit" size="sm" variant="primary" busy={save.isPending} disabled={!isDirty}>
+            {save.isPending ? 'Saving…' : 'Save'}
           </Button>
-        )}
-      </div>
+          {isDirty && (
+            <Button size="sm" variant="ghost" onClick={() => reset()}>
+              Cancel
+            </Button>
+          )}
+        </div>
+      ) : (
+        <p className="ui-help">You can use this file, but only change files you uploaded.</p>
+      )}
 
       <dl className="ml-facts">
         <dt>Type</dt>
@@ -247,24 +265,28 @@ function DetailsBody({
           <Download size={14} className="ui-icon" aria-hidden />
           Download
         </a>
-        <Button size="sm" disabled={replace.isPending} onClick={() => fileInput.current?.click()}>
-          <RefreshCw size={14} className="ui-icon" aria-hidden />
-          {replace.isPending ? 'Replacing…' : 'Replace file'}
-        </Button>
-        <input
-          ref={fileInput}
-          type="file"
-          accept={item.mime}
-          className="ui-sr"
-          tabIndex={-1}
-          aria-hidden="true"
-          onChange={(e) => {
-            const file = e.currentTarget.files?.[0];
-            e.currentTarget.value = '';
-            if (file) replace.mutate(file);
-          }}
-        />
-        <DeleteFile item={item} usage={usage} onDeleted={onDeleted} />
+        {mayChange && (
+          <>
+            <Button size="sm" busy={replace.isPending} onClick={() => fileInput.current?.click()}>
+              <RefreshCw size={14} className="ui-icon" aria-hidden />
+              {replace.isPending ? 'Replacing…' : 'Replace file'}
+            </Button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept={item.mime}
+              className="ui-sr"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = '';
+                if (file) replace.mutate(file);
+              }}
+            />
+            <DeleteFile item={item} usage={usage} onDeleted={onDeleted} />
+          </>
+        )}
       </div>
       {replace.isError && (
         <p role="alert" className="pg-alert">
@@ -363,7 +385,7 @@ function Usage({ usage, failed }: { usage: MediaUsage | undefined; failed: boole
   const uses = usage.data;
   return (
     <section className="ml-usage" aria-label="Where this file is used">
-      <h3 className="ml-usage-h">{usageSummary(uses.length + usage.hidden)}</h3>
+      <h3 className="ml-usage-h">{usageSummary(uses.length + usage.hidden + usage.themes.length)}</h3>
       {uses.length > 0 && (
         <ul>
           {uses.map((u) => (
@@ -378,6 +400,7 @@ function Usage({ usage, failed }: { usage: MediaUsage | undefined; failed: boole
         </ul>
       )}
       {usage.hidden > 0 && <p className="ml-use-slot">{usage.hidden === 1 ? '1 entry' : `${usage.hidden} entries`} you can't open also use it.</p>}
+      {usage.themes.length > 0 && <p className="ml-use-slot">{themeUses(usage)}</p>}
     </section>
   );
 }
@@ -413,7 +436,7 @@ function DeleteFile({ item, usage, onDeleted }: { item: MediaDetail; usage: Medi
           <DialogClose>
             <Button size="sm">Cancel</Button>
           </DialogClose>
-          <Button size="sm" variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+          <Button size="sm" variant="danger" busy={remove.isPending} onClick={() => remove.mutate()}>
             Delete file
           </Button>
         </>

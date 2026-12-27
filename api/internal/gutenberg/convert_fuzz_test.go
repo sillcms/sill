@@ -109,6 +109,9 @@ func fuzzConvertedSafeHref(href string) bool {
 	if strings.HasPrefix(lower, "mailto:") {
 		return len(href) > len("mailto:")
 	}
+	if strings.HasPrefix(lower, "tel:") {
+		return len(href) > len("tel:")
+	}
 	u, err := url.Parse(href)
 	return err == nil && u.Host != "" && (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https"))
 }

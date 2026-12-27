@@ -149,7 +149,7 @@ function MenuEditor({ menu }: { menu: Menu }) {
                 <span aria-live="polite" className="pg-note mn-status">
                   {save.isPending ? 'Saving…' : isDirty ? 'Unsaved changes.' : status}
                 </span>
-                <Button type="submit" variant="primary" disabled={save.isPending}>
+                <Button type="submit" variant="primary" busy={save.isPending}>
                   {save.isPending ? 'Saving…' : 'Save menu'}
                 </Button>
               </>

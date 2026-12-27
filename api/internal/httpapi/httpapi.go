@@ -14,9 +14,11 @@ import (
 
 	"gocms/api/internal/adminevents"
 	"gocms/api/internal/analytics"
+	"gocms/api/internal/audit"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/botauth"
+	"gocms/api/internal/comments"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/emailsettings"
@@ -46,6 +48,7 @@ import (
 type Deps struct {
 	Pool        *pgxpool.Pool
 	Store       *content.Store
+	Comments    *comments.Store
 	Releases    *releases.Store
 	Redirects   *redirects.Store
 	Auth        *auth.Store
@@ -55,6 +58,9 @@ type Deps struct {
 	// RenderOrigin is the renderer's internal address (RENDER_ORIGIN_URL),
 	// where the admin's section styles are read.
 	RenderOrigin string
+	// SectionStyles is the process's short memory of that answer; the
+	// settings-change listener forgets it. Nil gets a fresh one.
+	SectionStyles *SectionStylesCache
 	// SiteName is the renderer's fallback site name (SITE_NAME).
 	SiteName      string
 	Media         *media.Store
@@ -125,6 +131,8 @@ type Deps struct {
 	AnalyticsAPIKeySet bool
 	// Analytics serves the stored visit reports.
 	Analytics *analytics.Store
+	// Audit records successful admin writes; New makes one when Pool is set.
+	Audit *audit.Store
 	// ReadinessLocal lets the readiness check run against a private
 	// or loopback SITE_URL, for local development.
 	ReadinessLocal bool
@@ -145,6 +153,19 @@ func New(d Deps) *fiber.App {
 	}
 	if d.Reauth == nil {
 		d.Reauth = auth.NewRateLimiter(10, 15*time.Minute)
+	}
+	if d.Audit == nil && d.Pool != nil {
+		d.Audit = audit.NewStore(d.Pool)
+	}
+	if d.Comments == nil && d.Pool != nil {
+		var notifier deploy.PublicChangeNotifier = deploy.NotifierFunc(deploy.RecordTagsTx)
+		if d.Deploys != nil {
+			notifier = d.Deploys
+		}
+		d.Comments = comments.NewStore(d.Pool, notifier)
+	}
+	if d.SectionStyles == nil {
+		d.SectionStyles = &SectionStylesCache{}
 	}
 	d.entrySaves = newRateLimiter(d.EntrySaveRate)
 	app := fiber.New(fiber.Config{
@@ -177,6 +198,7 @@ func New(d Deps) *fiber.App {
 	registerOAuthRoutes(app, d)
 	app.All("/mcp", adaptor.HTTPHandler(mcpserver.NewHandler(mcpserver.Deps{
 		Auth:         d.Auth,
+		Audit:        d.Audit,
 		Store:        d.Store,
 		Redirects:    d.Redirects,
 		Media:        d.Media,
@@ -192,9 +214,12 @@ func New(d Deps) *fiber.App {
 	})
 	registerPublicAPIRoutes(app, d)
 
+	// Before every admin route: those of two-step sign-in and passkeys are not in the group.
+	app.Use("/api/v1/admin", auditWrites(d.Audit))
 	registerLoginRoutes(app, d)
 	registerInviteAcceptRoutes(app, d)
 	registerEmailChangeConfirmRoute(app, d)
+	registerMailReportRoute(app, d)
 	if d.TwoFactorEnabled {
 		registerTwoFactorRoutes(app, d)
 	}
@@ -206,8 +231,11 @@ func New(d Deps) *fiber.App {
 	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie, OnUser: creditDeployActor}),
 		requireTypist, refuseDuringImpersonation)
 	registerSessionRoutes(adm, d)
+	registerSecondStepProofRoute(adm, d)
+	registerAuditRoutes(adm, d)
 	registerImpersonationRoutes(adm, d)
 	registerOIDCPolicyRoutes(adm, d)
+	registerOIDCIdentityRoutes(adm, d)
 	registerProfileRoutes(adm, d)
 	registerPreferenceRoutes(adm, d)
 	registerSectionStyleRoutes(adm, d)
@@ -224,6 +252,8 @@ func New(d Deps) *fiber.App {
 	registerGlobalRoutes(adm, d)
 	registerTermRoutes(adm, d)
 	registerSettingsRoutes(adm, d)
+	registerCommentRoutes(adm, d)
+	registerThemeRoutes(adm, d)
 	registerAgentRoutes(adm, d)
 	registerSignedBotRoutes(adm, d)
 	registerAgentReadinessRoutes(adm, d)
@@ -246,6 +276,7 @@ func New(d Deps) *fiber.App {
 	registerDeployRoutes(adm, d)
 	registerDeployHookRoutes(adm, d)
 	registerUserRoutes(adm, d)
+	registerRoleRoutes(adm, d)
 	registerInviteRoutes(adm, d)
 	registerTokenRoutes(adm, d)
 	registerShellRoutes(adm, d)

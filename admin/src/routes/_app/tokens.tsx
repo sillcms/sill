@@ -153,7 +153,7 @@ function TokensPage() {
           <Card
             title="Create a token"
             footer={
-              <Button type="submit" variant="primary" disabled={create.isPending}>
+              <Button type="submit" variant="primary" busy={create.isPending}>
                 Create token
               </Button>
             }
@@ -229,7 +229,7 @@ function TokensPage() {
                     <Menu
                       label={`Actions for ${token.name || 'unnamed token'}`}
                       trigger={
-                        <IconButton label={`Actions for ${token.name || 'unnamed token'}`} disabled={revoke.isPending || rotate.isPending}>
+                        <IconButton label={`Actions for ${token.name || 'unnamed token'}`} busy={revoke.isPending || rotate.isPending}>
                           <MoreHorizontal size={16} className="ui-icon" aria-hidden />
                         </IconButton>
                       }
@@ -269,7 +269,7 @@ function TokensPage() {
             </DialogClose>
             <Button
               variant="primary"
-              disabled={rotate.isPending}
+              busy={rotate.isPending}
               onClick={() =>
                 rotating &&
                 rotate.mutate(rotating, {
@@ -299,7 +299,7 @@ function TokensPage() {
             <DialogClose>
               <Button>Cancel</Button>
             </DialogClose>
-            <Button variant="danger" disabled={revoke.isPending} onClick={() => revoking && revoke.mutate(revoking)}>
+            <Button variant="danger" busy={revoke.isPending} onClick={() => revoking && revoke.mutate(revoking)}>
               Revoke
             </Button>
           </>
@@ -333,7 +333,7 @@ function RenameDialog({
           <DialogClose>
             <Button>Cancel</Button>
           </DialogClose>
-          <Button variant="primary" disabled={pending || tooLong} onClick={() => onSave(name.trim())}>
+          <Button variant="primary" busy={pending} disabled={tooLong} onClick={() => onSave(name.trim())}>
             Save
           </Button>
         </>
@@ -408,7 +408,7 @@ function EveryoneTokens() {
                     )}
                   </td>
                   <td className="pg-act">
-                    <Button size="sm" variant="ghost" disabled={revokeAll.isPending} onClick={() => setRevokingOwner(token)}>
+                    <Button size="sm" variant="ghost" busy={revokeAll.isPending} onClick={() => setRevokingOwner(token)}>
                       Revoke all…
                     </Button>
                   </td>
@@ -441,7 +441,7 @@ function EveryoneTokens() {
             </DialogClose>
             <Button
               variant="danger"
-              disabled={revokeAll.isPending}
+              busy={revokeAll.isPending}
               onClick={() => revokingOwner && revokeAll.mutate(revokingOwner)}
             >
               Revoke all

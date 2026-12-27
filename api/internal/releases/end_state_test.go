@@ -928,7 +928,7 @@ func (s *randomSite) replaceTranslation(t *testing.T) error {
 		}
 		clear(s.events)
 	}
-	if err := s.content.Delete(t.Context(), old.ID, s.editor); err != nil {
+	if _, err := s.content.Delete(t.Context(), old.ID, s.editor); err != nil {
 		return err
 	}
 	e, err := s.content.Create(t.Context(), in, s.editor)

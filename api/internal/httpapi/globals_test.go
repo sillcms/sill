@@ -243,3 +243,23 @@ func TestGlobalsAPI(t *testing.T) {
 		t.Fatalf("get after delete status = %d, want 404", status)
 	}
 }
+
+func TestGlobalValueErrorNamesItsLanguage(t *testing.T) {
+	app, pool := testApp(t)
+	admin, _, err := auth.NewStore(pool).IssueToken(t.Context(), testdb.User(t, pool, "administrator"), auth.Credential{}, auth.NewToken{Name: "globals"})
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/globals", admin, map[string]any{"key": "booking_long", "label": "Booking", "type": "link",
+		"values": map[string]any{"en": map[string]any{"label": "Book", "href": "/" + strings.Repeat("a", 2048)}}})
+	var problem struct {
+		Errors []struct{ Field, Message string }
+	}
+	if err := json.Unmarshal(raw, &problem); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	if status != fiber.StatusUnprocessableEntity || len(problem.Errors) != 1 || problem.Errors[0].Field != "values.en" ||
+		!strings.Contains(problem.Errors[0].Message, "at most 2048 characters") {
+		t.Fatalf("status = %d errors = %+v, want 422 on values.en with the limit", status, problem.Errors)
+	}
+}

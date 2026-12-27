@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"errors"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -58,7 +59,14 @@ func registerNotificationRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		p, err := d.Notifications.PutPreferences(c.Context(), u.ID, in)
+		put := d.Notifications.PutPreferences
+		if u.Scopes != nil {
+			put = d.Notifications.PutPreferencesScoped
+		}
+		p, err := put(c.Context(), u.ID, in)
+		if errors.Is(err, notifications.ErrUserOnly) {
+			return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot change email_enabled, quiet_hours or the drafts.digest event")
+		}
 		if err != nil {
 			return err
 		}

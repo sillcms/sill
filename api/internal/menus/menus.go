@@ -393,11 +393,10 @@ func retarget(items []Item, translations map[uuid.UUID]uuid.UUID) []Item {
 	return out
 }
 
-func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := s.write(ctx, "Deleted", func(tx pgx.Tx) (Menu, error) {
+func (s *Store) Delete(ctx context.Context, id uuid.UUID) (Menu, error) {
+	return s.write(ctx, "Deleted", func(tx pgx.Tx) (Menu, error) {
 		return scanMenu(tx.QueryRow(ctx, `DELETE FROM menus WHERE id = $1 RETURNING `+menuCols, id))
 	})
-	return err
 }
 
 // Public returns one menu tree for rendering. Entry items whose entries are

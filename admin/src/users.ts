@@ -1,11 +1,11 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components, operations } from '../../web/src/lib/api/admin-schema';
 import { ApiError, api } from './api';
+import type { Role } from './roles';
 
-export type Role = components['schemas']['Role'];
 export type UserRow = components['schemas']['User'];
 export type DirectoryUser = components['schemas']['DirectoryUser'];
-export type Person = Pick<components['schemas']['Person'], 'id' | 'name'> & Partial<Pick<components['schemas']['Person'], 'role'>>;
+export type Person = Pick<components['schemas']['Person'], 'id' | 'name'> & Partial<Pick<components['schemas']['Person'], 'role_name' | 'can_edit_entries'>>;
 export type Token = components['schemas']['Token'];
 export type CreatedToken = components['schemas']['CreatedToken'];
 export type OwnedToken = components['schemas']['OwnedToken'];
@@ -13,53 +13,29 @@ export type TokenAccess = components['schemas']['TokenAccess'];
 
 export const USERS_PAGE_SIZE = 50;
 
-export const ROLES: Record<Role, { label: string; description: string }> = {
-  administrator: { label: 'Administrator', description: 'Everything, including users, settings and webhooks.' },
-  editor: { label: 'Editor', description: "Publishes and edits anyone's entries; manages media, menus, terms and redirects." },
-  author: { label: 'Author', description: 'Writes, publishes and uploads media for their own entries.' },
-  contributor: { label: 'Contributor', description: 'Writes drafts of their own entries; cannot publish.' },
-};
-export const ROLE_NAMES: readonly Role[] = ['administrator', 'editor', 'author', 'contributor'];
-
-// Whether a role's publishing can be switched, as the API validates it:
-// contributors never publish, administrators always do, authors and editors
-// can have it withdrawn. This describes the role being picked for someone else,
-// not what the signed-in user may do (that is the session's capabilities).
-const PUBLISHING: Record<Role, 'never' | 'always' | 'withdrawable'> = {
-  administrator: 'always',
-  editor: 'withdrawable',
-  author: 'withdrawable',
-  contributor: 'never',
-};
-
-export function publishingIsWithdrawable(role: Role): boolean {
-  return PUBLISHING[role] === 'withdrawable';
-}
-
-export function publishingIsFixed(role: Role): boolean {
-  return PUBLISHING[role] !== 'withdrawable';
-}
-
-export function roleChangeSummary(name: string, from: Role, to: Role): string {
-  return `${name} goes from ${ROLES[from].label} to ${ROLES[to].label}. This signs them out of the admin at once.`;
-}
-
 export const userKeys = {
   all: ['users'] as const,
   lists: () => [...userKeys.all, 'list'] as const,
   list: (page: number) => [...userKeys.lists(), { page }] as const,
 };
 
-// People an entry can be given to: active users, matched by name.
-export const peopleQuery = (q: string) =>
+const peopleSearch = (q: string, canEditEntries: boolean) =>
   queryOptions({
-    queryKey: [...userKeys.all, 'people', { q }] as const,
+    queryKey: [...userKeys.all, 'people', { q, canEditEntries }] as const,
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({ status: 'active', limit: '8' });
       if (q) params.set('q', q);
+      if (canEditEntries) params.set('can_edit_entries', 'true');
       return (await api<{ data: Person[] }>(`/users?${params}`, { signal })).data;
     },
   });
+
+// People who can be asked for a review: active users, matched by name.
+export const peopleQuery = (q: string) => peopleSearch(q, false);
+
+// People an entry can be given to. The server applies the same rule before
+// the page cut, so a full page of matches comes back.
+export const authorPeopleQuery = (q: string) => peopleSearch(q, true);
 
 export const tokenKeys = {
   all: ['tokens'] as const,
@@ -75,7 +51,12 @@ export const usersQuery = (page: number) =>
     },
   });
 
-export type UserListFilter = { q?: string | undefined; role?: Role | undefined; status?: 'active' | 'deactivated' | undefined };
+export type UserListFilter = {
+  q?: string | undefined;
+  role?: Role | undefined;
+  status?: 'active' | 'deactivated' | undefined;
+  secondStep?: 'missing' | undefined;
+};
 
 export const directoryQuery = (page: number, filter: UserListFilter) =>
   queryOptions({
@@ -85,6 +66,7 @@ export const directoryQuery = (page: number, filter: UserListFilter) =>
       if (filter.q) q.set('q', filter.q);
       if (filter.role) q.set('role', filter.role);
       if (filter.status) q.set('status', filter.status);
+      if (filter.secondStep) q.set('second_step', filter.secondStep);
       return api<{ data: DirectoryUser[]; total: number }>(`/users?${q}`, { signal });
     },
   });
@@ -105,11 +87,13 @@ export function sendPasswordReset(id: string) {
   return api<void>(`/users/${id}/password-reset`, { method: 'POST' });
 }
 
-export function resetTwoFactor(id: string, password?: string) {
-  return api<void>(`/users/${id}/two-factor`, {
-    method: 'DELETE',
-    ...(password === undefined ? {} : { body: JSON.stringify({ password }) }),
-  });
+export function sendTwoFactorReminder(id: string) {
+  return api<void>(`/users/${id}/two-factor-reminder`, { method: 'POST' });
+}
+
+// The password is the caller's own, not the one of the account.
+export function resetTwoFactor(id: string, password: string) {
+  return api<void>(`/users/${id}/two-factor`, { method: 'DELETE', body: JSON.stringify({ password }) });
 }
 
 export function deleteUser(id: string) {
@@ -221,13 +205,6 @@ export const pendingInvitesQuery = queryOptions({
   queryKey: inviteKeys.pending(),
   queryFn: () => fetchPendingInvites(),
 });
-
-// Contributors cannot publish and administrators always can; the server
-// rejects any other pairing, so the form follows the role.
-export function publishingFor(role: Role, canPublish: boolean): boolean {
-  if (publishingIsWithdrawable(role)) return canPublish;
-  return PUBLISHING[role] === 'always';
-}
 
 // The resend endpoint only queues the mail job; delivery can still fail and
 // shows later as the row's email status.

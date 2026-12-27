@@ -4,10 +4,21 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func checkPrivateDirsFromEnv(t *testing.T) error {
+	t.Helper()
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return cfg.CheckPrivateDirs()
+}
 
 func TestConfigNeverMarshalsSecrets(t *testing.T) {
 	secrets := map[string]string{
@@ -25,6 +36,9 @@ func TestConfigNeverMarshalsSecrets(t *testing.T) {
 		"MEDIA_S3_SECRET_ACCESS_KEY": "s3-secret-value",
 		"SMTP_PASSWORD":              "smtp-password-value",
 		"OIDC_CLIENT_SECRET":         "oidc-secret-value",
+
+		"RESEND_WEBHOOK_SECRET":       "whsec_cmVzZW5kLXdlYmhvb2stc2VjcmV0",
+		"MAILGUN_WEBHOOK_SIGNING_KEY": "mailgun-signing-key-value",
 	}
 	for name, value := range secrets {
 		t.Setenv(name, value)
@@ -36,7 +50,7 @@ func TestConfigNeverMarshalsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.DatabaseURL == "" || cfg.OIDC.ClientSecret == "" || cfg.SMTPPassword == "" {
+	if cfg.DatabaseURL == "" || cfg.OIDC.ClientSecret == "" || cfg.SMTPPassword == "" || cfg.ResendWebhookSecret == "" || cfg.MailgunWebhookKey == "" {
 		t.Fatal("secrets did not load, the test would prove nothing")
 	}
 
@@ -177,17 +191,177 @@ func TestLoadReadsBackupSettings(t *testing.T) {
 	}
 }
 
-func TestLoadRefusesBackupDirInsideAServedDirectory(t *testing.T) {
+func TestLoadReadsLogArchiveSettings(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	for _, dir := range []string{"./data/media", "./data/media/backups", "./data/site/x"} {
-		t.Setenv("BACKUP_DIR", dir)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.LogArchiveDir != "" || cfg.LogArchiveDays != 0 {
+		t.Fatalf("log archive defaults = %q %d, want off and forever", cfg.LogArchiveDir, cfg.LogArchiveDays)
+	}
+	t.Setenv("LOG_ARCHIVE_DIR", "./data/log-archive")
+	t.Setenv("LOG_ARCHIVE_DAYS", "90")
+	cfg, err = Load()
+	if err != nil || cfg.LogArchiveDir != "./data/log-archive" || cfg.LogArchiveDays != 90 {
+		t.Fatalf("log archive settings = %q %d, err %v", cfg.LogArchiveDir, cfg.LogArchiveDays, err)
+	}
+	for _, bad := range []string{"-1", "soon", "36501", "144115188075855871"} {
+		t.Setenv("LOG_ARCHIVE_DAYS", bad)
 		if _, err := Load(); err == nil {
-			t.Fatalf("Load accepted BACKUP_DIR=%s", dir)
+			t.Fatalf("Load accepted LOG_ARCHIVE_DAYS=%s", bad)
+		}
+	}
+}
+
+func TestCheckPrivateDirsRefusesLogArchiveDirInsideAServedDirectory(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, dir := range []string{"./data/media", "./data/media/logs", "./data/MEDIA/logs", "./data/site/logs", "../web/logs", "./data"} {
+		t.Setenv("LOG_ARCHIVE_DIR", dir)
+		if err := checkPrivateDirsFromEnv(t); err == nil {
+			t.Fatalf("CheckPrivateDirs accepted LOG_ARCHIVE_DIR=%s", dir)
+		}
+	}
+	t.Setenv("LOG_ARCHIVE_DIR", "./data/media-log-archives")
+	if err := checkPrivateDirsFromEnv(t); err != nil {
+		t.Fatalf("CheckPrivateDirs refused a sibling of MEDIA_DIR: %v", err)
+	}
+}
+
+func TestCheckPrivateDirsResolvesSymlinksOfTheLogArchiveDir(t *testing.T) {
+	root := t.TempDir()
+	at := func(p string) string { return filepath.Join(root, p) }
+	if err := os.MkdirAll(at("media"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(at("private"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"to-media": "media", "dangling": "missing", "media/out": "private", "alias": "media/out"} {
+		if err := os.Symlink(at(target), at(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, tc := range []struct {
+		name, media, archive string
+		refused              bool
+	}{
+		{name: "archive is a link into media", media: "media", archive: "to-media", refused: true},
+		{name: "archive is below a link into media", media: "media", archive: "to-media/logs", refused: true},
+		{name: "media is a link", media: "to-media", archive: "media/logs", refused: true},
+		{name: "link to a missing target", media: "media", archive: "dangling/logs", refused: true},
+		{name: "archive is a link out of media", media: "media", archive: "media/out", refused: true},
+		{name: "a link that leads through media", media: "media", archive: "alias", refused: true},
+		{name: "below a link that leads through media", media: "media", archive: "alias/below", refused: true},
+		{name: "separate and not created yet", media: "media", archive: "private/logs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MEDIA_DIR", at(tc.media))
+			t.Setenv("LOG_ARCHIVE_DIR", at(tc.archive))
+			if err := checkPrivateDirsFromEnv(t); (err != nil) != tc.refused {
+				t.Fatalf("CheckPrivateDirs err = %v, want refused %v", err, tc.refused)
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsABackupDirTheStartupCheckRefuses(t *testing.T) {
+	root := t.TempDir()
+	at := func(p string) string { return filepath.Join(root, p) }
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("MEDIA_DRIVER", "local")
+	t.Setenv("MEDIA_DIR", at("media"))
+	t.Setenv("STATIC_OUTPUT_DIR", at("site"))
+	t.Setenv("WEB_DIR", at("web"))
+	t.Setenv("BACKUP_DIR", at("media/backups"))
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := cfg.CheckPrivateDirs(); err == nil || err.Error() != "BACKUP_DIR and its backups directory must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly" {
+		t.Fatalf("CheckPrivateDirs err = %v, want the public-directory refusal", err)
+	}
+}
+
+func TestCheckPrivateDirsRefusesBackupDirInsideAServedDirectory(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, dir := range []string{"./data/media", "./data/media/backups", "./data/MEDIA/backups", "./data/site/x"} {
+		t.Setenv("BACKUP_DIR", dir)
+		if err := checkPrivateDirsFromEnv(t); err == nil {
+			t.Fatalf("CheckPrivateDirs accepted BACKUP_DIR=%s", dir)
 		}
 	}
 	t.Setenv("BACKUP_DIR", "./data/media-backups")
-	if _, err := Load(); err != nil {
-		t.Fatalf("Load refused a sibling of MEDIA_DIR: %v", err)
+	if err := checkPrivateDirsFromEnv(t); err != nil {
+		t.Fatalf("CheckPrivateDirs refused a sibling of MEDIA_DIR: %v", err)
+	}
+}
+
+func TestCheckPrivateDirsResolvesSymlinksOfTheBackupDir(t *testing.T) {
+	root := t.TempDir()
+	at := func(p string) string { return filepath.Join(root, p) }
+	if err := os.MkdirAll(at("media"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(at("private"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"to-media": "media", "dangling": "missing", "media/out": "private", "alias": "media/out"} {
+		if err := os.Symlink(at(target), at(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(at("linked"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(at("media"), at("linked/backups")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, tc := range []struct {
+		name, media, backups string
+		refused              bool
+	}{
+		{name: "backups are a link into media", media: "media", backups: "to-media", refused: true},
+		{name: "backups are below a link into media", media: "media", backups: "to-media/backups", refused: true},
+		{name: "media is a link", media: "to-media", backups: "media/backups", refused: true},
+		{name: "link to a missing target", media: "media", backups: "dangling/backups", refused: true},
+		{name: "backups are a link out of media", media: "media", backups: "media/out", refused: true},
+		{name: "a link that leads through media", media: "media", backups: "alias", refused: true},
+		{name: "below a link that leads through media", media: "media", backups: "alias/below", refused: true},
+		{name: "backups are below a link out of media", media: "media", backups: "media/out/backups", refused: true},
+		{name: "media is a link and backups a link out of it", media: "to-media", backups: "media/out", refused: true},
+		{name: "separate and not created yet", media: "media", backups: "private/backups"},
+		{name: "media below the backups", media: "media", backups: "."},
+		{name: "media is where the backup files go", media: "backups", backups: ".", refused: true},
+		{name: "media beside the backup files", media: "private/media", backups: "private"},
+		{name: "backup files go through a link into media", media: "media", backups: "linked", refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MEDIA_DIR", at(tc.media))
+			t.Setenv("BACKUP_DIR", at(tc.backups))
+			if err := checkPrivateDirsFromEnv(t); (err != nil) != tc.refused {
+				t.Fatalf("CheckPrivateDirs err = %v, want refused %v", err, tc.refused)
+			}
+		})
+	}
+}
+
+// The defaults apply when nobody set the variable, so the error has to name it.
+func TestCheckPrivateDirsNamesThePublicDirectoryItCannotResolve(t *testing.T) {
+	dangling := filepath.Join(t.TempDir(), "dangling")
+	if err := os.Symlink(dangling+"-target", dangling); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, name := range []string{"MEDIA_DIR", "STATIC_OUTPUT_DIR", "WEB_DIR", "BACKUP_DIR"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, dangling)
+			if err := checkPrivateDirsFromEnv(t); err == nil || !strings.HasPrefix(err.Error(), name+": ") {
+				t.Fatalf("CheckPrivateDirs err = %v, want it to start with %s", err, name)
+			}
+		})
 	}
 }
 
@@ -697,6 +871,30 @@ func TestLoadEnvironment(t *testing.T) {
 	}
 }
 
+func TestLoadAuditLogDays(t *testing.T) {
+	t.Setenv("AUDIT_LOG_DAYS", "")
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.AuditLogDays != 365 {
+		t.Fatalf("default audit log days = %d, want 365", cfg.AuditLogDays)
+	}
+	t.Setenv("AUDIT_LOG_DAYS", "30")
+	cfg, err = Load()
+	if err != nil || cfg.AuditLogDays != 30 {
+		t.Fatalf("audit log days = %d, %v; want 30", cfg.AuditLogDays, err)
+	}
+	for _, bad := range []string{"0", "-1", "1.5", "forever", "36501", "106752"} {
+		t.Setenv("AUDIT_LOG_DAYS", bad)
+		if _, err := Load(); err == nil {
+			t.Fatalf("AUDIT_LOG_DAYS=%q: want an error", bad)
+		}
+	}
+}
+
 func TestLoadSessionRetention(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
@@ -814,5 +1012,25 @@ func TestLoadRejectsInvalidCDNPurgeSettings(t *testing.T) {
 				t.Fatalf("Load succeeded with %v", env)
 			}
 		})
+	}
+}
+
+// Anybody could sign reports with an empty or guessable secret.
+func TestLoadRefusesAWeakMailWebhookSecret(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/test")
+	for name, weak := range map[string][]string{
+		"RESEND_WEBHOOK_SECRET":       {"whsec_", "whsec_c2hvcnQ=", "whsec_not base64", "cmVzZW5kLXdlYmhvb2stc2VjcmV0"},
+		"MAILGUN_WEBHOOK_SIGNING_KEY": {"short"},
+	} {
+		for _, value := range weak {
+			t.Setenv(name, value)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), name) || value != "whsec_" && strings.Contains(err.Error(), value) {
+				t.Errorf("Load with %s=%q = %v, want an error that names the variable and not its value", name, value, err)
+			}
+		}
+		t.Setenv(name, " ")
+		if cfg, err := Load(); err != nil || cfg.ResendWebhookSecret != "" || cfg.MailgunWebhookKey != "" {
+			t.Errorf("Load with an empty %s = %v, want no secret", name, err)
+		}
 	}
 }

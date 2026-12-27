@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -27,8 +28,10 @@ type Provider struct {
 	// ClientID is the audience the ID tokens carry.
 	ClientID string
 
-	mu    sync.Mutex
-	codes map[string]issuedCode
+	mu                    sync.Mutex
+	codes                 map[string]issuedCode
+	promptValuesSet       bool
+	promptValuesSupported []string
 }
 
 type issuedCode struct {
@@ -45,13 +48,20 @@ func New(t *testing.T) *Provider {
 	p := &Provider{t: t, key: key, ClientID: "sill-test", codes: map[string]issuedCode{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{
+		p.mu.Lock()
+		promptValuesSet, promptValuesSupported := p.promptValuesSet, slices.Clone(p.promptValuesSupported)
+		p.mu.Unlock()
+		doc := map[string]any{
 			"issuer":                                p.srv.URL,
 			"authorization_endpoint":                p.srv.URL + "/authorize",
 			"token_endpoint":                        p.srv.URL + "/token",
 			"jwks_uri":                              p.srv.URL + "/jwks",
 			"id_token_signing_alg_values_supported": []string{"RS256"},
-		})
+		}
+		if promptValuesSet {
+			doc["prompt_values_supported"] = promptValuesSupported
+		}
+		writeJSON(w, doc)
 	})
 	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"keys": []map[string]any{{
@@ -91,6 +101,15 @@ func New(t *testing.T) *Provider {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// SetPromptValuesSupported makes discovery advertise values in
+// prompt_values_supported. Not calling it leaves the field out.
+func (p *Provider) SetPromptValuesSupported(values ...string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.promptValuesSet = true
+	p.promptValuesSupported = slices.Clone(values)
 }
 
 // sign runs in the server's handler goroutine, so it returns errors rather

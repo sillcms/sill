@@ -35,12 +35,13 @@ const (
 
 // frontMatter is the YAML at the top of an exported entry.
 type frontMatter struct {
-	Title   yamlText  `yaml:"title"`
-	Slug    string    `yaml:"slug"`
-	Lang    string    `yaml:"lang"`
-	Type    string    `yaml:"type"`
-	Excerpt yamlText  `yaml:"excerpt,omitempty"`
-	SEO     markedSEO `yaml:"seo,omitempty"`
+	Title          yamlText  `yaml:"title"`
+	Slug           string    `yaml:"slug"`
+	Lang           string    `yaml:"lang"`
+	Type           string    `yaml:"type"`
+	Excerpt        yamlText  `yaml:"excerpt,omitempty"`
+	CommentsClosed bool      `yaml:"comments_closed,omitempty"`
+	SEO            markedSEO `yaml:"seo,omitempty"`
 	// Fields are the custom fields, and AdminOnlyFields the keys of those that
 	// this site shows only in the admin, as in ExportedEntry.
 	Fields          *yaml.Node `yaml:"fields,omitempty"`
@@ -72,14 +73,14 @@ func (t yamlText) node() *yaml.Node {
 // included, as a Markdown file with front matter. It returns ErrForbidden when
 // u may not read the entry.
 func (s *Store) ExportMarkdown(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, []byte, error) {
-	work := int64(mdMaxWork)
+	work := newMDWork(mdMaxWork)
 	return s.exportMarkdown(ctx, id, u, math.MaxInt, &work)
 }
 
 // exportMarkdown is ExportMarkdown for a zip with room for limit bytes and with
 // work left for writeMarkdown. It returns ErrMarkdownZipTooLarge without building
 // more of the file than that.
-func (s *Store) exportMarkdown(ctx context.Context, id uuid.UUID, u *auth.User, limit int, work *int64) (Entry, []byte, error) {
+func (s *Store) exportMarkdown(ctx context.Context, id uuid.UUID, u *auth.User, limit int, work *mdWork) (Entry, []byte, error) {
 	e, err := s.GetForEdit(ctx, id)
 	if err != nil {
 		return Entry{}, nil, err
@@ -91,7 +92,7 @@ func (s *Store) exportMarkdown(ctx context.Context, id uuid.UUID, u *auth.User, 
 	if len(e.Body) > limit {
 		return Entry{}, nil, ErrMarkdownZipTooLarge
 	}
-	front := frontMatter{Title: yamlText(e.Title), Slug: e.Slug, Lang: e.Lang, Type: e.Type, Excerpt: yamlText(e.Excerpt), AdminOnlyFields: s.adminOnlyKeys(e)}
+	front := frontMatter{Title: yamlText(e.Title), Slug: e.Slug, Lang: e.Lang, Type: e.Type, Excerpt: yamlText(e.Excerpt), CommentsClosed: e.CommentsClosed, AdminOnlyFields: s.adminOnlyKeys(e)}
 	if err := json.Unmarshal(CheckedSEO(e.SEO), &front.SEO); err != nil {
 		return Entry{}, nil, fmt.Errorf("decode stored seo: %w", err)
 	}
@@ -161,7 +162,7 @@ func (s *Store) ExportMarkdownZip(ctx context.Context, ids []uuid.UUID, u *auth.
 		_, err = w.Write(content)
 		return err
 	}
-	names, done, size, work := map[string]bool{}, map[uuid.UUID]bool{}, 0, int64(mdMaxZipWork)
+	names, done, size, work := map[string]bool{}, map[uuid.UUID]bool{}, 0, newMDWork(mdMaxZipWork)
 	for _, id := range ids {
 		if done[id] {
 			continue
@@ -459,6 +460,16 @@ func readFrontMatter(front string) (in markdownInput, notes []string, err error)
 		*text.to = n.Value
 	}
 	in.Excerpt = &excerpt
+	if n := take(values, "comments_closed"); n != nil {
+		if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!bool" {
+			return in, nil, ValidationError{Msg: "comments_closed must be true or false in the front matter", Field: "comments_closed"}
+		}
+		closed, parseErr := strconv.ParseBool(n.Value)
+		if parseErr != nil {
+			return in, nil, ValidationError{Msg: "comments_closed must be true or false in the front matter", Field: "comments_closed"}
+		}
+		in.CommentsClosed = &closed
+	}
 	if in.SEO, err = json.Marshal(markedSEO{Title: yamlText(seoTitle), Description: yamlText(seoDescription)}); err != nil {
 		return in, nil, err
 	}

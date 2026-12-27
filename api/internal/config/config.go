@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gocms/api/internal/email"
 	"gocms/api/internal/logging"
+	"io/fs"
 	"net"
 	"net/mail"
 	"net/url"
@@ -15,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -67,6 +70,8 @@ type Config struct {
 	BackupInterval         time.Duration
 	BackupRetention        time.Duration
 	ExportDir              string
+	LogArchiveDir          string
+	LogArchiveDays         int
 	LogRequests            bool
 	WebhookAllowPrivate    bool
 	MediaS3Endpoint        string
@@ -98,6 +103,7 @@ type Config struct {
 	TrustedProxies   []string
 	TokenMaxLifetime time.Duration
 	SessionRetention time.Duration
+	AuditLogDays     int
 	Environment      string
 	// MailDriver is "" (no email), smtp or log.
 	MailDriver   string
@@ -107,14 +113,54 @@ type Config struct {
 	SMTPPassword logging.Secret
 	SMTPTLS      string
 	MailFrom     string
-	AdminURL     string
-	OIDC         OIDC
+	// The secrets that sign a mail provider's reports about returned mail. Without
+	// one, that provider's webhook answers 404.
+	ResendWebhookSecret logging.Secret
+	MailgunWebhookKey   logging.Secret
+	AdminURL            string
+	OIDC                OIDC
+	GitHub              GitHub
 
 	// SiteAISearch, SiteAIInput and SiteAITrain are the AI usage policy the
 	// renderer applies while agent_settings stores no value; the admin shows them.
 	SiteAISearch bool
 	SiteAIInput  bool
 	SiteAITrain  bool
+}
+
+// LoadPasskeyConfig reads only the passkey environment. The CLI uses it for
+// commands that need no other service configuration.
+func LoadPasskeyConfig() (enabled bool, rpID string, origins []string, err error) {
+	if v := os.Getenv("PASSKEYS_ENABLED"); v != "" {
+		enabled, err = strconv.ParseBool(v)
+		if err != nil {
+			return false, "", nil, errors.New("PASSKEYS_ENABLED must be a boolean")
+		}
+	}
+	rpID = strings.TrimSpace(os.Getenv("WEBAUTHN_RP_ID"))
+	if v := os.Getenv("WEBAUTHN_ORIGINS"); v != "" {
+		for _, value := range strings.Split(v, ",") {
+			origin := strings.TrimSuffix(strings.TrimSpace(value), "/")
+			if origin != "" {
+				origins = append(origins, origin)
+			}
+		}
+	}
+	for _, origin := range origins {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return false, "", nil, fmt.Errorf("WEBAUTHN_ORIGINS entry %q must be an absolute http(s) origin without credentials, path, query or fragment", origin)
+		}
+	}
+	if enabled {
+		if rpID == "" {
+			return false, "", nil, errors.New("WEBAUTHN_RP_ID is required when PASSKEYS_ENABLED=true")
+		}
+		if len(origins) == 0 {
+			return false, "", nil, errors.New("WEBAUTHN_ORIGINS is required when PASSKEYS_ENABLED=true")
+		}
+	}
+	return enabled, rpID, origins, nil
 }
 
 func Load() (Config, error) {
@@ -151,6 +197,7 @@ func Load() (Config, error) {
 		BackupDir:              getenv("BACKUP_DIR", "./data/backups"),
 		BackupRetention:        30 * 24 * time.Hour,
 		ExportDir:              getenv("EXPORT_DIR", "./data/exports"),
+		LogArchiveDir:          os.Getenv("LOG_ARCHIVE_DIR"),
 		LogRequests:            true,
 		MediaS3Endpoint:        os.Getenv("MEDIA_S3_ENDPOINT"),
 		MediaS3Region:          os.Getenv("MEDIA_S3_REGION"),
@@ -175,6 +222,7 @@ func Load() (Config, error) {
 		AdminSearchRate:    120,
 		EntrySaveRate:      120,
 		SessionRetention:   90 * 24 * time.Hour,
+		AuditLogDays:       365,
 		Environment:        getenv("APP_ENV", "production"),
 		MailDriver:         os.Getenv("MAIL_DRIVER"),
 		SMTPHost:           os.Getenv("SMTP_HOST"),
@@ -183,7 +231,11 @@ func Load() (Config, error) {
 		SMTPPassword:       logging.Secret(os.Getenv("SMTP_PASSWORD")),
 		SMTPTLS:            getenv("SMTP_TLS", "starttls"),
 		MailFrom:           os.Getenv("MAIL_FROM"),
-		AdminURL:           getenv("ADMIN_URL", "http://localhost:5173"),
+
+		ResendWebhookSecret: logging.Secret(strings.TrimSpace(os.Getenv("RESEND_WEBHOOK_SECRET"))),
+		MailgunWebhookKey:   logging.Secret(strings.TrimSpace(os.Getenv("MAILGUN_WEBHOOK_SIGNING_KEY"))),
+
+		AdminURL: getenv("ADMIN_URL", "http://localhost:5173"),
 	}
 	if u, err := url.Parse(c.AnalyticsAPIURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return c, errors.New("ANALYTICS_API_URL must be an http or https URL")
@@ -259,6 +311,29 @@ func Load() (Config, error) {
 		}
 		c.SessionRetention = d
 	}
+	if v := os.Getenv("AUDIT_LOG_DAYS"); v != "" {
+		days, err := strconv.Atoi(v)
+		if err != nil {
+			return c, errors.New("AUDIT_LOG_DAYS: " + err.Error())
+		}
+		// A hundred years; a far larger number would not fit a time.Duration.
+		if days < 1 || days > 36500 {
+			return c, errors.New("AUDIT_LOG_DAYS must be between 1 and 36500")
+		}
+		c.AuditLogDays = days
+	}
+	if v := os.Getenv("LOG_ARCHIVE_DAYS"); v != "" {
+		days, err := strconv.Atoi(v)
+		if err != nil {
+			return c, errors.New("LOG_ARCHIVE_DAYS: " + err.Error())
+		}
+		// The same limit as AUDIT_LOG_DAYS; a far larger number would overflow the
+		// date it is counted back to.
+		if days < 0 || days > 36500 {
+			return c, errors.New("LOG_ARCHIVE_DAYS must be between 0 (keep archives) and 36500")
+		}
+		c.LogArchiveDays = days
+	}
 	if v := os.Getenv("BACKUP_INTERVAL"); v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil {
@@ -307,35 +382,9 @@ func Load() (Config, error) {
 		}
 		c.TwoFactorEnabled = enabled
 	}
-	if v := os.Getenv("PASSKEYS_ENABLED"); v != "" {
-		enabled, err := strconv.ParseBool(v)
-		if err != nil {
-			return c, errors.New("PASSKEYS_ENABLED must be a boolean")
-		}
-		c.PasskeysEnabled = enabled
-	}
-	c.WebAuthnRPID = strings.TrimSpace(os.Getenv("WEBAUTHN_RP_ID"))
-	if v := os.Getenv("WEBAUTHN_ORIGINS"); v != "" {
-		for _, value := range strings.Split(v, ",") {
-			origin := strings.TrimSuffix(strings.TrimSpace(value), "/")
-			if origin != "" {
-				c.WebAuthnOrigins = append(c.WebAuthnOrigins, origin)
-			}
-		}
-	}
-	for _, origin := range c.WebAuthnOrigins {
-		u, err := url.Parse(origin)
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-			return c, fmt.Errorf("WEBAUTHN_ORIGINS entry %q must be an absolute http(s) origin without credentials, path, query or fragment", origin)
-		}
-	}
-	if c.PasskeysEnabled {
-		if c.WebAuthnRPID == "" {
-			return c, errors.New("WEBAUTHN_RP_ID is required when PASSKEYS_ENABLED=true")
-		}
-		if len(c.WebAuthnOrigins) == 0 {
-			return c, errors.New("WEBAUTHN_ORIGINS is required when PASSKEYS_ENABLED=true")
-		}
+	var err error
+	if c.PasskeysEnabled, c.WebAuthnRPID, c.WebAuthnOrigins, err = LoadPasskeyConfig(); err != nil {
+		return c, err
 	}
 	if v := os.Getenv("PUBLIC_API_RATE"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -573,12 +622,24 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("unknown MAIL_DRIVER %q (supported: smtp, log)", c.MailDriver)
 	}
 	if c.MailDriver != "" {
-		if a, err := mail.ParseAddress(c.MailFrom); err != nil || strings.ContainsAny(c.MailFrom, "\r\n") || a.Address == "" {
+		a, err := mail.ParseAddress(c.MailFrom)
+		if err != nil || strings.ContainsAny(c.MailFrom, "\r\n") || a.Address == "" {
 			return c, fmt.Errorf("MAIL_FROM must be an email address when MAIL_DRIVER=%s", c.MailDriver)
+		}
+		if !email.FromLineFits(*a) {
+			return c, errors.New("MAIL_FROM makes a From line over the 998 bytes that mail allows; use a shorter name")
 		}
 		if c.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
 			return c, fmt.Errorf("ADMIN_URL is required when MAIL_DRIVER=%s in production", c.MailDriver)
 		}
+	}
+	if c.ResendWebhookSecret != "" {
+		if _, err := email.ResendKey(c.ResendWebhookSecret); err != nil {
+			return c, fmt.Errorf("RESEND_WEBHOOK_SECRET %w", err)
+		}
+	}
+	if c.MailgunWebhookKey != "" && len(c.MailgunWebhookKey) < 16 {
+		return c, errors.New("MAILGUN_WEBHOOK_SIGNING_KEY must be the HTTP webhook signing key of your Mailgun account, at least 16 characters")
 	}
 	adminURL, err := url.Parse(c.AdminURL)
 	if err != nil || adminURL.Host == "" || (adminURL.Scheme != "http" && adminURL.Scheme != "https") || adminURL.User != nil || adminURL.RawQuery != "" || adminURL.Fragment != "" {
@@ -589,6 +650,17 @@ func Load() (Config, error) {
 	}
 	if c.OIDC.IssuerURL != "" && c.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
 		return c, errors.New("ADMIN_URL is required when OIDC_ISSUER_URL is set in production")
+	}
+	if c.GitHub, err = loadGitHub(c.AdminURL); err != nil {
+		return c, err
+	}
+	if c.GitHub.ClientID != "" && slices.ContainsFunc(c.OIDC.Providers, func(provider OIDCFurtherProvider) bool {
+		return provider.Key == "github"
+	}) {
+		return c, errors.New(`OIDC_PROVIDERS key "github" conflicts with GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET; rename the OIDC_PROVIDERS key`)
+	}
+	if c.GitHub.ClientID != "" && c.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
+		return c, errors.New("ADMIN_URL is required when GITHUB_CLIENT_ID is set in production")
 	}
 	if c.WebhookAllowPrivate && c.Environment == "production" {
 		return c, errors.New("WEBHOOK_ALLOW_PRIVATE_ADDRESSES requires APP_ENV=development")
@@ -602,23 +674,41 @@ func Load() (Config, error) {
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")
 	}
-	served := []string{c.StaticOutputDir, c.WebDir}
-	if c.MediaDriver == "local" {
-		served = append(served, c.MediaDir)
-	}
-	backupDir, err := filepath.Abs(c.BackupDir)
-	if err != nil {
-		return c, errors.New("BACKUP_DIR: " + err.Error())
-	}
-	for _, dir := range served {
-		if dir == "" {
-			continue
-		}
-		if abs, err := filepath.Abs(dir); err == nil && within(backupDir, abs) {
-			return c, errors.New("BACKUP_DIR must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
-		}
-	}
 	return c, nil
+}
+
+// CheckPrivateDirs compares the backup and log archive directories with the
+// directories served to anyone. Symlinks are resolved for the comparison, and
+// the error names the setting whose path cannot be resolved.
+func (c Config) CheckPrivateDirs() error {
+	served, err := c.servedDirs()
+	if err != nil {
+		return err
+	}
+	// The files are written to this directory below BACKUP_DIR (see backups.backupKey).
+	backups, err := locate("BACKUP_DIR", filepath.Join(c.BackupDir, "backups"))
+	if err != nil {
+		return err
+	}
+	for _, public := range served {
+		if backups.within(public) {
+			return errors.New("BACKUP_DIR and its backups directory must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
+		}
+	}
+	if c.LogArchiveDir != "" {
+		archive, err := locate("LOG_ARCHIVE_DIR", c.LogArchiveDir)
+		if err != nil {
+			return err
+		}
+		for _, public := range served {
+			// A parent is refused too: the archive directory becomes private, which
+			// would close the served directory to a separate web server.
+			if archive.within(public) || public.within(archive) {
+				return errors.New("LOG_ARCHIVE_DIR must not overlap MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
+			}
+		}
+	}
+	return nil
 }
 
 var deployHookName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -679,49 +769,144 @@ func getenv(k, def string) string {
 // CheckExportDir creates the directory export files are written to
 // (EXPORT_DIR/objectPrefix), the local media directory and, with the static
 // publisher, the static output directory, then refuses an export directory
-// that overlaps either of the other two: the front door serves both to
-// anyone, and exports can hold drafts and private entries. Paths are compared
-// after every symlink is resolved, so creating the directories first is what
+// that overlaps either of the other two or WEB_DIR: they are served to
+// anyone, and exports can hold drafts and private entries. Symlinks are
+// resolved for the comparison, so creating the directories first is what
 // makes a link to a missing target resolvable or an error. Without the static
 // publisher nothing is written to or served from the static output directory,
-// so it is checked only when it already exists.
+// so it is skipped when it does not exist. Any other error, such as a parent
+// that can't be entered, is returned.
 func (c Config) CheckExportDir(objectPrefix string) error {
-	objects, err := realDir(filepath.Join(c.ExportDir, objectPrefix))
+	objects, err := createdDir("EXPORT_DIR", filepath.Join(c.ExportDir, objectPrefix))
 	if err != nil {
-		return fmt.Errorf("EXPORT_DIR: %w", err)
+		return err
 	}
 	var public []struct{ name, dir string }
-	if _, err := os.Stat(c.StaticOutputDir); err == nil || slices.Contains(c.Publishers, "static") {
+	_, err = os.Stat(c.StaticOutputDir)
+	missing := errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+	if !missing || slices.Contains(c.Publishers, "static") {
 		public = append(public, struct{ name, dir string }{"STATIC_OUTPUT_DIR", c.StaticOutputDir})
 	}
 	if c.MediaDriver == "local" {
 		public = append(public, struct{ name, dir string }{"MEDIA_DIR", c.MediaDir})
 	}
-	for _, p := range public {
-		dir, err := realDir(p.dir)
+	if c.WebDir != "" {
+		web, err := locate("WEB_DIR", c.WebDir)
 		if err != nil {
-			return fmt.Errorf("%s: %w", p.name, err)
+			return err
 		}
-		if within(objects, dir) || within(dir, objects) {
+		if objects.within(web) || web.within(objects) {
+			return errors.New("EXPORT_DIR must not overlap WEB_DIR, which is served publicly")
+		}
+	}
+	for _, p := range public {
+		dir, err := createdDir(p.name, p.dir)
+		if err != nil {
+			return err
+		}
+		if objects.within(dir) || dir.within(objects) {
 			return fmt.Errorf("EXPORT_DIR must not overlap %s, which is served publicly", p.name)
 		}
 	}
 	return nil
 }
 
-func realDir(p string) (string, error) {
-	if err := os.MkdirAll(p, 0o755); err != nil {
-		return "", err
+// servedDirs returns the directories that are served to anyone.
+func (c Config) servedDirs() ([]location, error) {
+	dirs := []struct{ name, dir string }{{"STATIC_OUTPUT_DIR", c.StaticOutputDir}, {"WEB_DIR", c.WebDir}}
+	if c.MediaDriver == "local" {
+		dirs = append(dirs, struct{ name, dir string }{"MEDIA_DIR", c.MediaDir})
 	}
+	var out []location
+	for _, d := range dirs {
+		if d.dir == "" {
+			continue
+		}
+		l, err := locate(d.name, d.dir)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, nil
+}
+
+// location is where a directory setting leads: the directory itself with every
+// symlink resolved, then each directory and link passed on the way there.
+type location []string
+
+// locate finds the directory of the named setting, which may not exist yet.
+func locate(name, dir string) (location, error) {
+	path, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	// This refuses link loops, so the walk below ends.
+	real, err := resolvedPath(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	const sep = string(filepath.Separator)
+	l := location{real}
+	at := filepath.VolumeName(path) + sep
+	rest := strings.Split(strings.TrimPrefix(path, at), sep)
+	for len(rest) > 0 {
+		next := filepath.Join(at, rest[0])
+		rest = rest[1:]
+		l = append(l, next)
+		target, err := os.Readlink(next)
+		if err != nil {
+			// Not a link, or not created yet.
+			at = next
+			continue
+		}
+		if filepath.IsAbs(target) {
+			at = filepath.VolumeName(target) + sep
+			target = strings.TrimPrefix(target, at)
+		}
+		rest = append(strings.Split(target, sep), rest...)
+	}
+	return l, nil
+}
+
+func createdDir(name, dir string) (location, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return locate(name, dir)
+}
+
+// within reports whether l is root or below it. A link inside root counts even
+// when it leads out of root, because a server that serves root follows it.
+func (l location) within(root location) bool {
+	return slices.ContainsFunc(l, func(dir string) bool { return within(dir, root[0]) })
+}
+
+// resolvedPath returns p as an absolute path with every symlink resolved. The
+// part of p that does not exist yet is kept as written. A link to a missing
+// target is an error, because where it will lead is not known.
+func resolvedPath(p string) (string, error) {
 	abs, err := filepath.Abs(p)
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(abs)
+	missing := ""
+	for {
+		real, err := filepath.EvalSymlinks(abs)
+		if err == nil {
+			return filepath.Join(real, missing), nil
+		}
+		if _, statErr := os.Lstat(abs); !errors.Is(statErr, os.ErrNotExist) {
+			return "", err
+		}
+		missing = filepath.Join(filepath.Base(abs), missing)
+		abs = filepath.Dir(abs)
+	}
 }
 
-// within reports whether dir is root or below it.
+// within reports whether dir is root or below it. Letter case is ignored: some
+// disks do, and the directories may not exist yet.
 func within(dir, root string) bool {
-	rel, err := filepath.Rel(root, dir)
+	rel, err := filepath.Rel(strings.ToLower(root), strings.ToLower(dir))
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

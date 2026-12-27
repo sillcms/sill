@@ -7,7 +7,8 @@ administrator edits them once in Settings, Globals, and every page that shows on
 
 Each global has a key, a label, a type and one value per language. The types are text, long text,
 link, image and list of links. A language without its own value shows the default language's
-value. A new site starts with `address`, `phone`, `email`, `social_links` and `footer_text`.
+value. A link's address can have at most 2,048 characters; a longer one saved before this limit keeps
+working. A new site starts with `address`, `phone`, `email`, `social_links` and `footer_text`.
 
 The key is what themes and text blocks refer to, so it cannot change once the global exists.
 The label can. A global marked hidden is never shown on the public site or in the public API.

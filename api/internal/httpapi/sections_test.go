@@ -39,13 +39,13 @@ func TestPublicBodySections(t *testing.T) {
 
 func TestPublicBodyDropsUnsafeSectionLinks(t *testing.T) {
 	site, _ := url.Parse("https://example.test/")
-	body := `[{"_type":"sectionHero","heading":"H","buttons":[{"text":"Good","href":"/go/"},{"text":"Bad","href":"javascript:alert(1)"},{"text":"None"}]},` +
+	body := `[{"_type":"sectionHero","heading":"H","buttons":[{"text":"Good","href":"/go/"},{"text":"Bad","href":"javascript:alert(1)"},{"text":"Backslash","href":"/a\\b/"},{"text":"None"}]},` +
 		`{"_type":"sectionCta","heading":"Join","button":{"text":"Bad","href":"//evil.example"}},` +
-		`{"_type":"sectionCards","buttons":[{"text":"Bad","href":"data:text/html,x"}],"cards":[{"title":"A","href":"javascript:alert(1)"},{"title":"B","href":"https://example.com/","buttons":[{"text":"Bad","href":"//evil.example"}]}]},` +
+		`{"_type":"sectionCards","buttons":[{"text":"Bad","href":"data:text/html,x"}],"cards":[{"title":"A","href":"javascript:alert(1)"},{"title":"B","href":"https://example.com/","buttons":[{"text":"Bad","href":"//evil.example"}]},{"title":"C","href":"https://example.com/a\\b"}]},` +
 		`{"_type":"sectionLogos","logos":[{"alt":"L","href":"javascript:alert(1)"},{"alt":"M","href":"/m/"}]}]`
 	want := `[{"_type":"sectionHero","heading":"H","buttons":[{"text":"Good","href":"/go/"}]},` +
 		`{"_type":"sectionCta","heading":"Join"},` +
-		`{"_type":"sectionCards","buttons":[],"cards":[{"title":"A"},{"title":"B","href":"https://example.com/","buttons":[]}]},` +
+		`{"_type":"sectionCards","buttons":[],"cards":[{"title":"A"},{"title":"B","href":"https://example.com/","buttons":[]},{"title":"C"}]},` +
 		`{"_type":"sectionLogos","logos":[{"alt":"L"},{"alt":"M","href":"/m/"}]}]`
 	if got := publicBody(json.RawMessage(body), site); !sameJSON(t, got, []byte(want)) {
 		t.Errorf("publicBody = %s\nwant %s", got, want)

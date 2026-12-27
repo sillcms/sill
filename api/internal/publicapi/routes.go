@@ -52,6 +52,7 @@ var (
 	EntriesRoute      = Route{Path: "/entries", Query: []string{QueryLang, QueryType, QueryLimit, QueryCursor, QueryPage, QueryCounts, QueryResolveMedia}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
 	SearchRoute       = Route{Path: "/search", Query: []string{QueryLang, QueryLimit, QueryQ}, DefaultLimit: 20, MaxLimit: 50}
 	EntryRoute        = Route{Path: "/entries/:type/:lang/:slug"}
+	CommentsRoute     = Route{Path: "/comments/:entry"}
 	TermsRoute        = Route{Path: "/terms", Query: []string{QueryLang, QueryTaxonomy, QueryLimit, QueryCursor, QueryOffset}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
 	TermEntriesRoute  = Route{Path: "/terms/:taxonomy/:lang/:slug/entries", Query: []string{QueryLimit, QueryCursor, QueryPage}, DefaultLimit: listDefaultLimit, MaxLimit: listMaxLimit}
 	TermRoute         = Route{Path: "/terms/:taxonomy/:lang/:slug"}
@@ -68,6 +69,7 @@ var allRoutes = []Route{
 	EntriesRoute,
 	SearchRoute,
 	EntryRoute,
+	CommentsRoute,
 	TermsRoute,
 	TermEntriesRoute,
 	TermRoute,
@@ -83,6 +85,7 @@ var frontDoorRoutes = []Route{
 	EntriesRoute,
 	SearchRoute,
 	EntryRoute,
+	CommentsRoute,
 	TermsRoute,
 	TermEntriesRoute,
 	TermRoute,

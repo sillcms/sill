@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -70,6 +71,8 @@ const (
 	CapBackupsManage     Capability = "backups:manage"
 	CapExportsManage     Capability = "exports:manage"
 	CapImportsManage     Capability = "imports:manage"
+	CapAuditRead         Capability = "audit:read"
+	CapCommentsModerate  Capability = "comments:moderate"
 )
 
 // RoleCapabilities follows WordPress' roles: contributors write drafts,
@@ -114,6 +117,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapIntegrationsRead,
 		CapDeploysRun,
 		CapCachePurgePaths,
+		CapCommentsModerate,
 	),
 	RoleAdministrator: capabilitySet(
 		CapEntriesRead,
@@ -142,6 +146,8 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapBackupsManage,
 		CapExportsManage,
 		CapImportsManage,
+		CapAuditRead,
+		CapCommentsModerate,
 	),
 }
 
@@ -153,15 +159,21 @@ func capabilitySet(caps ...Capability) map[Capability]bool {
 	return set
 }
 
-func (r Role) Valid() bool {
+// BuiltIn reports whether r is one of the four roles that every site has. Their
+// capabilities are in RoleCapabilities; an administrator made any other role.
+func (r Role) BuiltIn() bool {
 	_, ok := RoleCapabilities[r]
 	return ok
 }
 
+var roleKeyRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// ParseRole reads a role key that somebody typed. It does not know whether the
+// site has the role: the store that uses it checks that.
 func ParseRole(s string) (Role, error) {
 	r := Role(strings.ToLower(strings.TrimSpace(s)))
-	if !r.Valid() {
-		return "", ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
+	if len(r) > 60 || !roleKeyRe.MatchString(string(r)) {
+		return "", ValidationError{Msg: "role must be administrator, editor, author, contributor or the key of a custom role", Field: "role"}
 	}
 	return r, nil
 }
@@ -170,7 +182,7 @@ func (u *User) Has(c Capability) bool {
 	if u == nil {
 		return false
 	}
-	if !RoleCapabilities[u.Role][c] {
+	if !u.grant().has(c) {
 		return false
 	}
 	if u.PublishingWithdrawn && u.Role != RoleAdministrator && (c == CapEntriesPublishOwn || c == CapEntriesPublishAny) {
@@ -214,8 +226,20 @@ func CanAccessEntry(u *User, authorID *uuid.UUID) bool {
 	return u.Has(CapEntriesEditAny) || ownsEntry(u, authorID)
 }
 
-// CanEditEntry reports whether the user may change an entry's fields.
-// Contributors are limited to their own drafts, as in WordPress.
+// OwnEntriesOnly is the author filter of the admin entry list, for everything
+// that shows entries out of it: callers who may not edit other people's entries
+// see only their own.
+func OwnEntriesOnly(u *User) *uuid.UUID {
+	if u.Has(CapEntriesEditAny) {
+		return nil
+	}
+	return &u.ID
+}
+
+// CanEditEntry reports whether the user may change an entry's fields. Someone
+// whose role cannot publish, such as a contributor, is limited to their own
+// drafts, as in WordPress. Publishing that was withdrawn from one person changes
+// nothing here.
 func CanEditEntry(u *User, authorID *uuid.UUID, status string) bool {
 	if u == nil {
 		return false
@@ -226,7 +250,7 @@ func CanEditEntry(u *User, authorID *uuid.UUID, status string) bool {
 	if !u.Has(CapEntriesEditOwn) || !ownsEntry(u, authorID) {
 		return false
 	}
-	return u.Role != RoleContributor || status == "draft"
+	return u.grant().canPublish() || status == "draft"
 }
 
 // EditsOwnPublished reports whether the user may edit their own entry once it
@@ -236,7 +260,7 @@ func (u *User) EditsOwnPublished() bool {
 	if u == nil {
 		return false
 	}
-	return u.Has(CapEntriesEditAny) || (u.Has(CapEntriesEditOwn) && u.Role != RoleContributor)
+	return u.Has(CapEntriesEditAny) || (u.Has(CapEntriesEditOwn) && u.grant().canPublish())
 }
 
 func CanPublishEntry(u *User, authorID *uuid.UUID) bool {
@@ -277,7 +301,19 @@ func CanDeleteEntry(u *User, authorID *uuid.UUID, status string) bool {
 	if !u.Has(CapEntriesDeleteOwn) || !ownsEntry(u, authorID) {
 		return false
 	}
-	return u.Role != RoleContributor || status == "draft"
+	return u.grant().canPublish() || status == "draft"
+}
+
+// CanSetAuthor reports whether the user may change an entry's author from one to
+// the other: they may edit every entry, and the change gives them no right to
+// publish or delete it that they did not have.
+func CanSetAuthor(u *User, from, to *uuid.UUID) bool {
+	// Every role that may delete its own entries may delete its own drafts, and
+	// an entry can become a draft later.
+	const status = "draft"
+	return u.Has(CapEntriesEditAny) &&
+		(CanPublishEntry(u, from) || !CanPublishEntry(u, to)) &&
+		(CanDeleteEntry(u, from, status) || !CanDeleteEntry(u, to, status))
 }
 
 const TokenPrefix = "cms_"

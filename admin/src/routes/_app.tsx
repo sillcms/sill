@@ -5,6 +5,7 @@ import { sessionQuery } from '../api';
 import { requireSession } from '../auth';
 import { browserStorage, pruneDrafts } from '../editor/draft-store';
 import { mountPasswordReminder, passwordReminderId } from '../password-reminder';
+import { SecondStepProofGate } from '../second-step-proof';
 import { SessionWatch, useSessionState } from '../SessionDialogs';
 import { Shell } from '../shell/Shell';
 import { closeToast, showToast } from '../toast';
@@ -36,6 +37,7 @@ function AppShell() {
         <Outlet />
       </Shell>
       <SessionWatch />
+      <SecondStepProofGate />
     </>
   );
 }

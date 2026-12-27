@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/comments"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/model"
@@ -80,10 +81,11 @@ type Entry struct {
 	TranslationStatus string          `json:"translation_status"`
 	SourceChanged     bool            `json:"source_changed"`
 	Title             string          `json:"title"`
-	Body              json.RawMessage `json:"body"`
+	Body              json.RawMessage `json:"body,omitempty"`
 	SEO               json.RawMessage `json:"seo"`
 	CoverMediaID      *uuid.UUID      `json:"cover_media_id,omitempty"`
 	Excerpt           string          `json:"excerpt"`
+	CommentsClosed    bool            `json:"comments_closed"`
 	// Fields holds the custom fields the entry's type declares, by key. It is
 	// set on admin reads and exports only.
 	Fields json.RawMessage `json:"fields,omitempty"`
@@ -107,6 +109,9 @@ type Entry struct {
 	// WasHomepage is set only on the entry Delete removed: the settings chose
 	// it as homepage, which the delete itself clears there.
 	WasHomepage bool `json:"-"`
+	// DraftID is set only on what a save returns: the draft it saved. The next
+	// draft after a publication has another one.
+	DraftID *uuid.UUID `json:"-"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
 	// edits waiting in its working draft. Live holds the published fields the
 	// draft replaces. DraftPublishAt, DraftNeedsReview and
@@ -167,6 +172,8 @@ type Entry struct {
 	// "new" for a scheduled entry, "change" for a live entry whose working
 	// draft is scheduled.
 	ScheduledKind string `json:"scheduled_kind,omitempty"`
+	// BodyOmitted is true when a text-limited list leaves Body and Fields out.
+	BodyOmitted bool `json:"body_omitted,omitempty"`
 	// fields is what the row stores. It stays unexported so that no response
 	// carries a field the model no longer declares; see StoredFields.
 	// openFields is Fields without the admin-only ones; see ForReader.
@@ -176,14 +183,15 @@ type Entry struct {
 // EntryLive holds the published content fields a working draft replaces, so
 // an admin read can compare the draft with what is live without another read.
 type EntryLive struct {
-	Title        string          `json:"title"`
-	Slug         string          `json:"slug"`
-	Body         json.RawMessage `json:"body"`
-	SEO          json.RawMessage `json:"seo"`
-	CoverMediaID *uuid.UUID      `json:"cover_media_id,omitempty"`
-	Excerpt      string          `json:"excerpt"`
-	Fields       json.RawMessage `json:"fields,omitempty"`
-	Cover        *Cover          `json:"cover,omitempty"`
+	Title          string          `json:"title"`
+	Slug           string          `json:"slug"`
+	Body           json.RawMessage `json:"body"`
+	SEO            json.RawMessage `json:"seo"`
+	CoverMediaID   *uuid.UUID      `json:"cover_media_id,omitempty"`
+	Excerpt        string          `json:"excerpt"`
+	CommentsClosed bool            `json:"comments_closed"`
+	Fields         json.RawMessage `json:"fields,omitempty"`
+	Cover          *Cover          `json:"cover,omitempty"`
 
 	typ                string
 	fields, openFields json.RawMessage
@@ -246,7 +254,10 @@ type Input struct {
 	// entry can assign it to another author.
 	CoverMediaID OptionalID `json:"cover_media_id,omitzero"`
 	Excerpt      *string    `json:"excerpt,omitempty"`
-	AuthorID     *uuid.UUID `json:"author_id,omitempty"`
+	// CommentsClosed keeps the stored value when omitted. true closes comments;
+	// false only reopens an entry that was closed, never a type comments are off for.
+	CommentsClosed *bool      `json:"comments_closed,omitempty"`
+	AuthorID       *uuid.UUID `json:"author_id,omitempty"`
 	// RevisionNote says what this save changed. A save without one clears the
 	// note the previous save left; an autosave keeps it.
 	RevisionNote *string `json:"revision_note,omitempty"`
@@ -337,7 +348,10 @@ func EntryEventFor(before, after Entry, deleted bool) string {
 // EntryCols lists the entries columns ScanEntry reads, in order. They are
 // unqualified, so a query using them must have entries as its only source of
 // these column names.
-const EntryCols = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title, body, seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt, trashed_at, fields`
+const EntryCols = entryColsBeforeBody + `, body, ` + entryColsAfterBody + `, fields`
+
+const entryColsBeforeBody = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title`
+const entryColsAfterBody = `seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt, comments_closed, trashed_at`
 
 // ScanEntry reads one row selected with EntryCols. A missing row is ErrNotFound.
 func ScanEntry(row pgx.Row) (Entry, error) {
@@ -348,7 +362,7 @@ func ScanEntry(row pgx.Row) (Entry, error) {
 func scanEntry(row pgx.Row, more ...any) (Entry, error) {
 	var e Entry
 	err := row.Scan(append([]any{&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields}, more...)...)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.CommentsClosed, &e.TrashedAt, &e.fields}, more...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -362,6 +376,25 @@ func CollectEntries(rows pgx.Rows, err error) ([]Entry, error) {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) { return ScanEntry(row) })
+}
+
+// collectEntriesWithTextOmission reads rows selected with EntryCols and
+// trailing imported_html_count and body_omitted columns. Body and fields can
+// be SQL NULL.
+func collectEntriesWithTextOmission(rows pgx.Rows, err error) ([]Entry, error) {
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
+		var count int
+		var omitted bool
+		e, err := scanEntry(row, &count, &omitted)
+		if omitted {
+			e.ImportedHTMLCount = count
+		}
+		e.BodyOmitted = omitted
+		return e, err
+	})
 }
 
 // ---- public reads: published only ----
@@ -413,7 +446,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 		ORDER BY lang = $1 DESC
 		LIMIT 1`, lang, typ, slug, fallbackLang, s.model.TaxonomyTypes()).Scan(
 		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.fields, &e.Cover, &e.ShareImageVersion, &termList)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.CommentsClosed, &e.TrashedAt, &e.fields, &e.Cover, &e.ShareImageVersion, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, nil, nil, ErrNotFound
 	}
@@ -488,6 +521,11 @@ type ListFilter struct {
 	// After lists the entries behind this one, as EntryPage.NextCursor names it.
 	// It needs the sort -created_at and no Offset.
 	After *db.Cursor
+	// TextBytes caps the total stored size of the bodies, seo objects,
+	// excerpts and custom fields the ordered page counts. Zero means no cap.
+	// The first entry whose text does not fit, and every entry after it, has
+	// BodyOmitted true instead of body and fields; seo and excerpt stay.
+	TextBytes int
 	// extra is how many rows ListPage reads past Limit.
 	extra int
 }
@@ -616,14 +654,59 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	f.Limit = listLimit(f.Limit)
 	f.Offset = max(f.Offset, 0)
 	args := append(append(f.args(), f.After.Args()...), f.Limit+f.extra, f.Offset)
-	order, orderArgs, err := s.listOrder(f, len(args)+1)
+	firstOrderArg := len(args) + 1
+	if f.TextBytes > 0 {
+		firstOrderArg++
+	}
+	order, orderArgs, err := s.listOrder(f, firstOrderArg)
 	if err != nil {
 		return nil, err
 	}
-	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
-		WHERE `+listMatches+` AND `+listAfter+`
-		ORDER BY `+order+` LIMIT $23 OFFSET $24`,
-		append(args, orderArgs...)...))
+	queryArgs := slices.Clone(args)
+	if f.TextBytes > 0 {
+		queryArgs = append(queryArgs, f.TextBytes)
+	}
+	queryArgs = append(queryArgs, orderArgs...)
+	var list []Entry
+	if f.TextBytes > 0 {
+		list, err = collectEntriesWithTextOmission(s.pool.Query(ctx, `WITH page AS (
+			SELECT entries.* FROM entries
+			WHERE `+listMatches+` AND `+listAfter+`
+			ORDER BY `+order+` LIMIT $23 OFFSET $24
+		), measured AS (
+			SELECT entries.*,
+				sum(octet_length(body::text) + octet_length(seo::text) + octet_length(excerpt) + octet_length(fields::text)) OVER (
+					ORDER BY `+order+` ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+				) AS text_bytes
+			FROM page entries
+		)
+		SELECT `+entryColsBeforeBody+`,
+			CASE WHEN text_bytes <= $25 THEN body END AS body,
+			`+entryColsAfterBody+`,
+			CASE WHEN text_bytes <= $25 THEN fields END AS fields,
+			CASE
+				WHEN text_bytes <= $25 THEN 0
+				WHEN jsonb_typeof(body) = 'array' THEN (
+					SELECT CASE WHEN bool_or(
+						jsonb_typeof(block.value) NOT IN ('object', 'null')
+						OR (jsonb_typeof(block.value) = 'object' AND block.value ? '_type'
+						AND jsonb_typeof(block.value -> '_type') NOT IN ('string', 'null'))
+					) THEN 0 ELSE count(*) FILTER (
+						WHERE jsonb_typeof(block.value) = 'object' AND block.value ->> '_type' = 'importedHtml'
+					)::int END
+					FROM jsonb_array_elements(body) AS block
+				)
+				ELSE 0
+			END AS imported_html_count,
+			text_bytes > $25 AS body_omitted
+		FROM measured entries
+		ORDER BY `+order, queryArgs...))
+	} else {
+		list, err = CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
+			WHERE `+listMatches+` AND `+listAfter+`
+			ORDER BY `+order+` LIMIT $23 OFFSET $24`,
+			queryArgs...))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -656,6 +739,9 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 // create is Create with after, when set, run in the insert's transaction.
 func (s *Store) create(ctx context.Context, in Input, author *auth.User, after func(tx pgx.Tx, e Entry) error) (Entry, error) {
 	if err := s.validate(&in, author); err != nil {
+		return Entry{}, err
+	}
+	if err := checkBodyLinkLengths(in.Body); err != nil {
 		return Entry{}, err
 	}
 	if author == nil {
@@ -711,10 +797,10 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 		if err := checkAddressFreeTx(ctx, tx, id, group, in, author); err != nil {
 			return Entry{}, err
 		}
-		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt, created_by, fields, fields_text, fields_admin_text)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING `+EntryCols,
+		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt, comments_closed, created_by, fields, fields_text, fields_admin_text)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING `+EntryCols,
 			id, in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus),
-			in.CoverMediaID.ID, *in.Excerpt, author.ID, in.fields, text, adminText))
+			in.CoverMediaID.ID, *in.Excerpt, *in.CommentsClosed, author.ID, in.fields, text, adminText))
 		if err != nil {
 			return e, mapErr(err)
 		}
@@ -780,7 +866,7 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		return e, err
 	}
 	manageRedirects := editor == nil || editor.Has(auth.CapRedirectsManage)
-	return s.write(ctx, id, editor, false, nil, manageRedirects, func(tx pgx.Tx) (Entry, error) {
+	return s.writeAfter(ctx, id, editor, false, nil, manageRedirects, lockScheduling(ctx, editor, in.PublishAt != nil), func(tx pgx.Tx) (Entry, error) {
 		if err := CheckSaveTx(ctx, tx, id, editor); err != nil {
 			return Entry{}, err
 		}
@@ -807,6 +893,9 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 			return Entry{}, err
 		}
 		in.fill(before)
+		if err := checkBodyLinkLengths(in.Body, before.Body); err != nil {
+			return Entry{}, err
+		}
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
 		}
@@ -817,18 +906,20 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		if before.Status == "scheduled" && in.PublishAt != nil && !in.PublishAt.After(time.Now()) {
 			return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 		}
-		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
+		var draftID *uuid.UUID
+		e, err := scanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
 			body = $6, seo = $7, publish_at = coalesce($8, publish_at),
 			translation_status = CASE WHEN $10 = '' THEN translation_status ELSE $10 END,
 			source_changed = CASE WHEN $10 = 'done' THEN false ELSE source_changed END,
-			cover_media_id = $11, excerpt = $12, author_id = coalesce($13, author_id),
+			cover_media_id = $11, excerpt = $12, comments_closed = $18, author_id = coalesce($13, author_id),
 			scheduled_by = CASE WHEN status = 'scheduled' AND $8::timestamptz IS DISTINCT FROM publish_at
 				AND $8::timestamptz IS NOT NULL THEN $14 ELSE scheduled_by END,
 			fields = $15, fields_text = $16, fields_admin_text = $17,
 			version = version + 1, updated_at = now()
-			WHERE id = $1 AND ($9 = 0 OR version = $9) RETURNING `+EntryCols,
+			WHERE id = $1 AND ($9 = 0 OR version = $9) RETURNING `+EntryCols+`, draft_id`,
 			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt, opts.IfVersion, in.TranslationStatus,
-			in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, editorID(editor), in.fields, text, adminText))
+			in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, editorID(editor), in.fields, text, adminText, *in.CommentsClosed), &draftID)
+		e.DraftID = draftID
 		if errors.Is(err, ErrNotFound) {
 			return Entry{}, staleOrMissingTx(ctx, tx, id)
 		}
@@ -916,7 +1007,7 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 	if u != nil {
 		userID = &u.ID
 	}
-	return s.write(ctx, id, u, false, mayPublish(u), false, func(tx pgx.Tx) (Entry, error) {
+	return s.writeAfter(ctx, id, u, false, mayPublish(u), false, lockScheduling(ctx, u, status == "scheduled"), func(tx pgx.Tx) (Entry, error) {
 		// write holds the row locked, so this is the status the change starts from.
 		var was string
 		if err := tx.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1`, id).Scan(&was); err != nil {
@@ -944,6 +1035,7 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 		// whoever published or scheduled the entry last time.
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
 			published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
+			draft_id = CASE WHEN $2 = 'published' THEN gen_random_uuid() ELSE draft_id END,
 			published_by = CASE WHEN $2 = 'published' AND status <> 'published' THEN $4 ELSE published_by END,
 			publish_at = CASE WHEN $2 = 'scheduled' THEN $3 ELSE publish_at END,
 			scheduled_by = CASE WHEN $2 = 'scheduled' THEN $4 ELSE scheduled_by END,
@@ -987,8 +1079,8 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 // Delete removes an entry. One that is due to go live, by itself or in a
 // release, needs the right to publish it. A nil user is an internal caller and
 // skips the permission check.
-func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
-	_, err := s.write(ctx, id, u, true, nil, false, func(tx pgx.Tx) (Entry, error) {
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, error) {
+	return s.writeAfter(ctx, id, u, true, nil, false, func(tx pgx.Tx) error { return comments.LockModerationTx(ctx, tx) }, func(tx pgx.Tx) (Entry, error) {
 		if err := checkDeleteTx(ctx, tx, id, u); err != nil {
 			return Entry{}, err
 		}
@@ -997,13 +1089,20 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 		e.WasHomepage = home
 		return e, err
 	})
-	return err
 }
 
 // mayPublish is the check write makes for a change that puts an entry on the
 // public site, takes it off or schedules it. A nil u is an internal caller.
 func mayPublish(u *auth.User) func(before Entry) bool {
 	return func(before Entry) bool { return u == nil || auth.CanPublishEntry(u, before.AuthorID) }
+}
+
+// lockScheduling is the first step of a write that may schedule an entry.
+func lockScheduling(ctx context.Context, u *auth.User, schedules bool) func(pgx.Tx) error {
+	if !schedules {
+		return nil
+	}
+	return func(tx pgx.Tx) error { return auth.LockSchedulingTx(ctx, tx, u) }
 }
 
 // write runs a change in a transaction and, when the entry was or now is
@@ -1014,7 +1113,18 @@ func mayPublish(u *auth.User) func(before Entry) bool {
 // without a user, is recorded on translations a source change flags.
 func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
+	return s.writeAfter(ctx, id, editor, deleted, allowed, manageRedirects, nil, fn)
+}
+
+// writeAfter is write with first, when set, run before anything is locked.
+func (s *Store) writeAfter(ctx context.Context, id uuid.UUID, editor *auth.User, deleted bool, allowed func(before Entry) bool,
+	manageRedirects bool, first func(pgx.Tx) error, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if first != nil {
+			if err := first(tx); err != nil {
+				return Entry{}, err
+			}
+		}
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return Entry{}, err
 		}
@@ -1522,6 +1632,9 @@ func (in *Input) fill(cur Entry) {
 	if in.Excerpt == nil {
 		in.Excerpt = &cur.Excerpt
 	}
+	if in.CommentsClosed == nil {
+		in.CommentsClosed = &cur.CommentsClosed
+	}
 }
 
 // fieldsBase is where editor's save of in starts for e's custom fields.
@@ -1533,10 +1646,10 @@ func (e Entry) fieldsBase(in Input, editor *auth.User) fieldsBase {
 	return base
 }
 
-// checkReassign refuses a change of author unless the editor may edit any
-// entry. A nil editor is an internal caller.
+// checkReassign refuses a change of author that auth.CanSetAuthor does not allow
+// the editor. A nil editor is an internal caller.
 func checkReassign(before Entry, in Input, editor *auth.User) error {
-	if in.AuthorID == nil || sameID(before.AuthorID, in.AuthorID) || editor == nil || editor.Has(auth.CapEntriesEditAny) {
+	if in.AuthorID == nil || sameID(before.AuthorID, in.AuthorID) || editor == nil || auth.CanSetAuthor(editor, before.AuthorID, in.AuthorID) {
 		return nil
 	}
 	return ErrForbidden
@@ -1590,7 +1703,9 @@ func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) 
 	}
 	var covers, authors []uuid.UUID
 	for i, e := range list {
-		list[i].ImportedHTMLCount = ImportedHTMLCount(e.Body)
+		if !e.BodyOmitted {
+			list[i].ImportedHTMLCount = ImportedHTMLCount(e.Body)
+		}
 		if e.CoverMediaID != nil {
 			covers = append(covers, *e.CoverMediaID)
 		}

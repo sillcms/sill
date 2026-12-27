@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,20 +28,27 @@ var (
 	ErrTwoFactorNotEnabled  = db.NotFound("two-step verification is not enabled")
 	ErrTwoFactorAlreadyOn   = db.Conflict("two-step verification is already enabled")
 	ErrTwoFactorKeyChanged  = db.Conflict("two-step verification key changed")
-	// ErrTwoFactorReadable means an administrator asked to reset two-step
-	// verification that the server can still check.
-	ErrTwoFactorReadable      = db.Conflict("two-step verification still works for this user")
-	errTwoFactorUnavailable   = errors.New("two-step verification is unavailable")
+	// ErrTwoFactorReadable means an administrator asked to reset their own
+	// two-step verification while the server can still check it.
+	ErrTwoFactorReadable    = db.Conflict("your two-step verification still works; another administrator can reset it")
+	errTwoFactorUnavailable = errors.New("two-step verification is unavailable")
+	// ErrSecondStepNotCounted means the site's rules do not count the second step
+	// that someone gave or wants to set up.
+	ErrSecondStepNotCounted   = db.Conflict("this second step does not count on this site; use another one")
 	ErrTwoFactorRequired      = errors.New("two-step verification is required")
 	ErrTwoFactorSetupRequired = errors.New("two-step verification setup is required")
 )
 
-// TwoFactorStatus is the signed-in user's two-step verification state.
+// TwoFactorStatus is the signed-in user's two-step verification state, with the
+// site's rules that they need to know. AllowedMethods holds SecondStepApp,
+// SecondStepPasskey or both.
 type TwoFactorStatus struct {
 	Enabled                bool      `json:"enabled"`
 	Required               bool      `json:"required"`
 	RecoveryCodesRemaining int       `json:"recovery_codes_remaining"`
 	UpdatedAt              time.Time `json:"updated_at,omitempty"`
+	AllowedMethods         []string  `json:"allowed_methods"`
+	AllowTrustedBrowsers   bool      `json:"allow_trusted_browsers"`
 }
 
 // TwoFactorEnrollment is shown once when enrollment starts. Only encrypted
@@ -51,10 +59,26 @@ type TwoFactorEnrollment struct {
 }
 
 // TwoFactorPolicy is the administrator-configured set of roles that must use
-// two-step verification.
+// two-step verification. GraceDays is how many days someone may still sign in
+// without it after their role began to need it, or after they got the role.
+// AllowedMethods holds SecondStepApp, SecondStepPasskey or both, and
+// AllowTrustedBrowsers lets people skip the second step on a browser for
+// TrustedBrowserLifetime. A scoped token gets neither of them.
 type TwoFactorPolicy struct {
-	RequiredRoles []Role    `json:"required_roles"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	RequiredRoles        []Role            `json:"required_roles"`
+	GraceDays            int               `json:"grace_days"`
+	AllowedMethods       []string          `json:"allowed_methods,omitempty"`
+	AllowTrustedBrowsers *bool             `json:"allow_trusted_browsers,omitempty"`
+	People               []RoleSecondSteps `json:"people"`
+	UpdatedAt            time.Time         `json:"updated_at"`
+}
+
+// TwoFactorPolicyInput replaces the required roles. A nil field stays as it is.
+type TwoFactorPolicyInput struct {
+	RequiredRoles        []Role
+	GraceDays            *int
+	AllowedMethods       []string
+	AllowTrustedBrowsers *bool
 }
 
 // ConfigureTwoFactor installs the key encrypting TOTP secrets and the issuer
@@ -105,7 +129,9 @@ func (s *Store) totpRecord(ctx context.Context, userID uuid.UUID) (*totpRecord, 
 }
 
 // StartTwoFactorEnrollment creates a fresh unenabled secret and recovery-code
-// set. Restarting enrollment replaces only an unfinished enrollment.
+// set. Restarting enrollment replaces only an unfinished enrollment. It returns
+// ErrSecondStepNotCounted while the site's rules do not count an authenticator
+// app.
 func (s *Store) StartTwoFactorEnrollment(ctx context.Context, userID uuid.UUID) (TwoFactorEnrollment, error) {
 	if err := s.twoFactorReady(); err != nil {
 		return TwoFactorEnrollment{}, err
@@ -113,6 +139,13 @@ func (s *Store) StartTwoFactorEnrollment(ctx context.Context, userID uuid.UUID) 
 	u, err := scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, userID))
 	if err != nil {
 		return TwoFactorEnrollment{}, err
+	}
+	var counts bool
+	if err := s.pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM two_factor_policy tp WHERE tp.id AND NOT `+appCounts("$1")+`)`, s.passkeyRP()).Scan(&counts); err != nil {
+		return TwoFactorEnrollment{}, err
+	}
+	if !counts {
+		return TwoFactorEnrollment{}, ErrSecondStepNotCounted
 	}
 	secret, err := generateTOTPSecret()
 	if err != nil {
@@ -247,8 +280,11 @@ func (s *Store) ResealLegacyTwoFactorSecrets(ctx context.Context) (resealed, unr
 }
 
 // CompleteTwoFactorEnrollment enables a started enrollment after the user
-// proves their authenticator can produce its codes.
-func (s *Store) CompleteTwoFactorEnrollment(ctx context.Context, userID uuid.UUID, code string) error {
+// proves their authenticator can produce its codes. Browsers that they trusted
+// with a passkey before ask for the second step again. It returns
+// ErrSecondStepNotCounted when the site's rules stopped counting the app since the
+// start, and ErrInvalidToken as checkSetUp does.
+func (s *Store) CompleteTwoFactorEnrollment(ctx context.Context, userID, sessionID uuid.UUID, code string) error {
 	rec, err := s.totpRecord(ctx, userID)
 	if err != nil {
 		return err
@@ -263,16 +299,24 @@ func (s *Store) CompleteTwoFactorEnrollment(ctx context.Context, userID uuid.UUI
 	if err != nil {
 		return err
 	}
-	res, err := s.pool.Exec(ctx, `UPDATE user_totp SET enabled = true, last_used_step = $3, updated_at = now()
-		WHERE user_id = $1 AND NOT enabled AND secret_ciphertext = $2
-		AND (last_used_step IS NULL OR last_used_step < $3)`, userID, rec.secretCiphertext, step)
-	if err != nil {
-		return err
-	}
-	if res.RowsAffected() != 1 {
-		return ErrTwoFactorAlreadyOn
-	}
-	return nil
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.lockSetUp(ctx, tx, userID, sessionID, SecondStepApp); err != nil {
+			return err
+		}
+		res, err := tx.Exec(ctx, `UPDATE user_totp SET enabled = true, last_used_step = $3, updated_at = now()
+			WHERE user_id = $1 AND NOT enabled AND secret_ciphertext = $2
+			AND (last_used_step IS NULL OR last_used_step < $3)`, userID, rec.secretCiphertext, step)
+		if err != nil {
+			return err
+		}
+		if res.RowsAffected() != 1 {
+			return ErrTwoFactorAlreadyOn
+		}
+		if err := s.endWaitingSignIns(ctx, tx, userID, sessionID); err != nil {
+			return err
+		}
+		return endTrust(ctx, tx, userID)
+	})
 }
 
 // VerifyPassword checks a user's current password as reauthentication for a
@@ -349,11 +393,12 @@ func (s *Store) DisableTwoFactor(ctx context.Context, userID, keepSessionID uuid
 	return s.removeAuthenticator(ctx, userID, keepSessionID, `DELETE FROM user_totp WHERE user_id = $1`)
 }
 
-// ResetUnreadableTwoFactor removes a user's enrollment when no configured key
-// opens its secret, so they can sign in with their password and enroll again,
-// also when policy requires their role. It returns ErrTwoFactorNotEnabled
-// without an enrollment and ErrTwoFactorReadable when the secret still opens,
-// so it cannot strip protection that works.
+// ResetUnreadableTwoFactor removes an administrator's own enrollment when no
+// configured key opens its secret, so they can sign in with their password and
+// enroll again, also when policy requires their role. It returns
+// ErrTwoFactorNotEnabled without an enrollment and ErrTwoFactorReadable when the
+// secret still opens, so it cannot get around DisableTwoFactor. ResetTwoFactor is
+// for anyone else.
 func (s *Store) ResetUnreadableTwoFactor(ctx context.Context, userID, keepSessionID uuid.UUID) error {
 	rec, err := s.totpRecord(ctx, userID)
 	if err != nil {
@@ -369,16 +414,10 @@ func (s *Store) ResetUnreadableTwoFactor(ctx context.Context, userID, keepSessio
 		`DELETE FROM user_totp WHERE user_id = $1 AND secret_ciphertext = $2`, rec.secretCiphertext)
 }
 
-// RemoveTwoFactor removes a user's enrollment without any check. It is for the
-// command line, where the operator already controls the database.
-func (s *Store) RemoveTwoFactor(ctx context.Context, userID uuid.UUID) error {
-	return s.removeAuthenticator(ctx, userID, uuid.Nil, `DELETE FROM user_totp WHERE user_id = $1`)
-}
-
 // removeAuthenticator runs del and ends the sessions a code from the
 // authenticator, or one of its recovery codes, signed in.
 func (s *Store) removeAuthenticator(ctx context.Context, userID, keepSessionID uuid.UUID, del string, args ...any) error {
-	removed, err := s.removeSignInMethod(ctx, userID, keepSessionID, []string{"totp", "recovery_code"}, del, args...)
+	removed, err := s.removeSignInMethod(ctx, userID, keepSessionID, false, []string{"totp", "recovery_code"}, del, args...)
 	if err != nil {
 		return err
 	}
@@ -388,11 +427,12 @@ func (s *Store) removeAuthenticator(ctx context.Context, userID, keepSessionID u
 	return nil
 }
 
-// removeSignInMethod runs del, whose $1 is userID, and ends the user's sessions
-// signed in by one of methods, except keepSessionID. A session with no recorded
-// method may be one of them, so it ends too. It reports whether del removed
-// anything.
-func (s *Store) removeSignInMethod(ctx context.Context, userID, keepSessionID uuid.UUID, methods []string, del string, args ...any) (bool, error) {
+// removeSignInMethod runs del, whose $1 is userID, and ends the trust of the
+// user's browsers and the sessions signed in by one of methods, except
+// keepSessionID. A session with no recorded method and one of a trusted browser
+// may come from one of them, so they end too. requireWay refuses the removal
+// that leaves no way in. It reports whether del removed anything.
+func (s *Store) removeSignInMethod(ctx context.Context, userID, keepSessionID uuid.UUID, requireWay bool, methods []string, del string, args ...any) (bool, error) {
 	var removed bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The lock waits out a sign-in in flight (see insertLoginSession), so its
@@ -400,14 +440,28 @@ func (s *Store) removeSignInMethod(ctx context.Context, userID, keepSessionID uu
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
 			return err
 		}
+		if err := keepDays(ctx, tx, s.passkeyRP(), userID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, del, append([]any{userID}, args...)...)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
 		removed = true
-		_, err = tx.Exec(ctx, `DELETE FROM admin_sessions
-			WHERE user_id = $1 AND id <> $2 AND (method = '' OR method = ANY ($3))`, userID, keepSessionID, methods)
-		return err
+		if requireWay {
+			way, err := s.hasSignInWay(ctx, tx, userID)
+			if err != nil {
+				return err
+			}
+			if !way {
+				return ErrLastSignInWay
+			}
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions
+			WHERE user_id = $1 AND id <> $2 AND (method IN ('', 'trusted_browser') OR method = ANY ($3))`, userID, keepSessionID, methods); err != nil {
+			return err
+		}
+		return endTrust(ctx, tx, userID)
 	})
 	return removed, err
 }
@@ -459,7 +513,15 @@ func (s *Store) TwoFactorStatus(ctx context.Context, userID uuid.UUID) (TwoFacto
 	if err != nil {
 		return TwoFactorStatus{}, err
 	}
-	status := TwoFactorStatus{Required: required}
+	policy, _, err := scanTwoFactorPolicy(s.pool.QueryRow(ctx, `SELECT `+twoFactorPolicyCols+` FROM two_factor_policy WHERE id`))
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return TwoFactorStatus{}, err
+	}
+	status := TwoFactorStatus{Required: required, AllowedMethods: policy.AllowedMethods, AllowTrustedBrowsers: *policy.AllowTrustedBrowsers}
+	if s.passkeys == nil {
+		// As in appCounts.
+		status.AllowedMethods = []string{SecondStepApp}
+	}
 	if rec == nil || !rec.enabled {
 		return status, nil
 	}
@@ -481,53 +543,157 @@ func (s *Store) twoFactorRequired(ctx context.Context, userID uuid.UUID) (bool, 
 	return required, err
 }
 
+const twoFactorPolicyCols = `required_roles, grace_days, app_off_since, passkey_off_since, allow_trusted_browsers, updated_at`
+
+// scanTwoFactorPolicy reads twoFactorPolicyCols. The policy it returns with an
+// error is the one of a site that has saved none.
+func scanTwoFactorPolicy(row pgx.Row) (policy TwoFactorPolicy, roles []string, err error) {
+	var appOff, passkeyOff *time.Time
+	var trust bool
+	err = row.Scan(&roles, &policy.GraceDays, &appOff, &passkeyOff, &trust, &policy.UpdatedAt)
+	if appOff == nil {
+		policy.AllowedMethods = append(policy.AllowedMethods, SecondStepApp)
+	}
+	if passkeyOff == nil {
+		policy.AllowedMethods = append(policy.AllowedMethods, SecondStepPasskey)
+	}
+	policy.AllowTrustedBrowsers = &trust
+	return policy, roles, err
+}
+
 // GetTwoFactorPolicy reads the role enforcement policy.
 func (s *Store) GetTwoFactorPolicy(ctx context.Context) (TwoFactorPolicy, error) {
-	var policy TwoFactorPolicy
-	var roles []string
-	err := s.pool.QueryRow(ctx, `SELECT required_roles, updated_at FROM two_factor_policy WHERE id = true`).Scan(&roles, &policy.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return TwoFactorPolicy{}, nil
-	}
-	if err != nil {
+	policy, roles, err := scanTwoFactorPolicy(s.pool.QueryRow(ctx, `SELECT `+twoFactorPolicyCols+` FROM two_factor_policy WHERE id`))
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return TwoFactorPolicy{}, err
 	}
+	return s.withPeople(ctx, policy, roles)
+}
+
+func (s *Store) withPeople(ctx context.Context, policy TwoFactorPolicy, roles []string) (TwoFactorPolicy, error) {
 	for _, role := range roles {
 		policy.RequiredRoles = append(policy.RequiredRoles, Role(role))
 	}
+	people, err := s.secondStepCounts(ctx)
+	if err != nil {
+		return TwoFactorPolicy{}, err
+	}
+	policy.People = people
 	return policy, nil
 }
 
-// PutTwoFactorPolicy replaces the roles required to use two-step verification.
-// A kept session that the requirement ended stays ended once it is lifted.
-func (s *Store) PutTwoFactorPolicy(ctx context.Context, roles []Role) (TwoFactorPolicy, error) {
-	seen := map[Role]bool{}
-	values := make([]string, 0, len(roles))
-	for _, role := range roles {
-		if !role.Valid() {
-			return TwoFactorPolicy{}, ValidationError{Msg: "required_roles entries must be administrator, editor, author or contributor", Field: "required_roles"}
+// checkAllowedMethods returns whether an authenticator app and a passkey are in
+// methods.
+func (s *Store) checkAllowedMethods(methods []string) (app, passkey bool, err error) {
+	for _, method := range methods {
+		switch method {
+		case SecondStepApp:
+			app = true
+		case SecondStepPasskey:
+			passkey = true
+		default:
+			return false, false, ValidationError{Msg: "allowed_methods entries must be totp or passkey", Field: "allowed_methods"}
 		}
+	}
+	switch {
+	case !app && !passkey:
+		return false, false, ValidationError{Msg: "at least one method must stay on", Field: "allowed_methods"}
+	case !app && s.passkeys == nil:
+		return false, false, ValidationError{Msg: "passkeys are not turned on for this server, so an authenticator app must stay on", Field: "allowed_methods"}
+	}
+	return app, passkey, nil
+}
+
+// PutTwoFactorPolicy replaces the rules of two-step verification. A role that
+// stays on the list keeps the time it was put there, so no save gives its people
+// more time than the days allow; one that was taken off starts again. A method
+// that stays off keeps its time in the same way. Trust in browsers ends while the
+// site does not allow it, and when a method stops counting: the browser may have
+// been trusted with that one.
+// A kept session that the requirement ended stays ended once it is lifted.
+func (s *Store) PutTwoFactorPolicy(ctx context.Context, in TwoFactorPolicyInput) (TwoFactorPolicy, error) {
+	if in.GraceDays != nil && (*in.GraceDays < 0 || *in.GraceDays > MaxTwoFactorGraceDays) {
+		return TwoFactorPolicy{}, ValidationError{Msg: fmt.Sprintf("grace_days must be between 0 and %d", MaxTwoFactorGraceDays), Field: "grace_days"}
+	}
+	seen := map[Role]bool{}
+	values := make([]string, 0, len(in.RequiredRoles))
+	for _, role := range in.RequiredRoles {
 		if !seen[role] {
 			seen[role] = true
 			values = append(values, string(role))
 		}
 	}
+	// Null leaves a method as it is.
+	var app, passkey *bool
+	if in.AllowedMethods != nil {
+		appOn, passkeyOn, err := s.checkAllowedMethods(in.AllowedMethods)
+		if err != nil {
+			return TwoFactorPolicy{}, err
+		}
+		app, passkey = &appOn, &passkeyOn
+	}
 	var policy TwoFactorPolicy
 	var stored []string
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := endExpiredSessions(ctx, tx); err != nil {
+		if err := s.endExpiredSessions(ctx, tx); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `INSERT INTO two_factor_policy (id, required_roles)
-			VALUES (true, $1)
-			ON CONFLICT (id) DO UPDATE SET required_roles = EXCLUDED.required_roles, updated_at = now()
-			RETURNING required_roles, updated_at`, values).Scan(&stored, &policy.UpdatedAt)
+		// Held, so that a role deleted at the same time is not left on the list.
+		held, err := tx.Exec(ctx, `SELECT 1 FROM roles WHERE key = ANY ($1) ORDER BY key FOR SHARE`, values)
+		if err != nil {
+			return err
+		}
+		if held.RowsAffected() != int64(len(values)) {
+			return ValidationError{Msg: "required_roles entries must be roles of this site", Field: "required_roles"}
+		}
+		before, _, err := scanTwoFactorPolicy(tx.QueryRow(ctx, `SELECT `+twoFactorPolicyCols+` FROM two_factor_policy WHERE id`))
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		policy, stored, err = scanTwoFactorPolicy(tx.QueryRow(ctx, `INSERT INTO two_factor_policy AS p
+				(id, required_roles, grace_days, required_since, app_off_since, passkey_off_since, allow_trusted_browsers)
+			VALUES (true, $1, COALESCE($2, 0), (SELECT COALESCE(jsonb_object_agg(role, now()), '{}') FROM unnest($1::text[]) AS role),
+				CASE WHEN NOT $3::boolean THEN now() END, CASE WHEN NOT $4::boolean THEN now() END, COALESCE($5, false))
+			ON CONFLICT (id) DO UPDATE SET required_roles = EXCLUDED.required_roles, updated_at = now(),
+				grace_days = COALESCE($2, p.grace_days),
+				required_since = EXCLUDED.required_since || (SELECT COALESCE(jsonb_object_agg(o.key, o.value), '{}')
+					FROM jsonb_each(p.required_since) o WHERE o.key = ANY (EXCLUDED.required_roles)),
+				app_off_since = CASE WHEN COALESCE($3, p.app_off_since IS NULL) THEN NULL ELSE COALESCE(p.app_off_since, now()) END,
+				passkey_off_since = CASE WHEN COALESCE($4, p.passkey_off_since IS NULL) THEN NULL ELSE COALESCE(p.passkey_off_since, now()) END,
+				allow_trusted_browsers = COALESCE($5, p.allow_trusted_browsers)
+			RETURNING `+twoFactorPolicyCols, values, in.GraceDays, app, passkey, in.AllowTrustedBrowsers))
+		if err != nil {
+			return err
+		}
+		if err := s.keepAdministratorsIn(ctx, tx, policy, stored); err != nil {
+			return err
+		}
+		tookAway := slices.ContainsFunc(before.AllowedMethods, func(m string) bool { return !slices.Contains(policy.AllowedMethods, m) })
+		if *policy.AllowTrustedBrowsers && !tookAway {
+			return nil
+		}
+		return deleteTrustedBrowsers(ctx, tx, `true`)
 	})
 	if err != nil {
 		return TwoFactorPolicy{}, err
 	}
-	for _, role := range stored {
-		policy.RequiredRoles = append(policy.RequiredRoles, Role(role))
+	return s.withPeople(ctx, policy, stored)
+}
+
+// keepAdministratorsIn refuses rules under which every administrator would need a
+// passkey to sign in and none has one. Sign-in lets people set one up, but not on
+// a device that cannot make one, and then nobody could change the rules back.
+func (s *Store) keepAdministratorsIn(ctx context.Context, tx pgx.Tx, policy TwoFactorPolicy, required []string) error {
+	if slices.Contains(policy.AllowedMethods, SecondStepApp) || !slices.Contains(required, string(RoleAdministrator)) {
+		return nil
 	}
-	return policy, nil
+	var ready bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users u JOIN two_factor_policy tp ON tp.id
+		WHERE u.role = 'administrator' AND u.deactivated_at IS NULL AND `+hasSecondStep("$1")+`)`, s.passkeyRP()).Scan(&ready); err != nil {
+		return err
+	}
+	if !ready {
+		return ValidationError{Msg: "add a passkey to an administrator's account first, or no administrator could sign in", Field: "allowed_methods"}
+	}
+	return nil
 }

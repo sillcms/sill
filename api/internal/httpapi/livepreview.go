@@ -83,9 +83,10 @@ func livePreviewRevision(header string) int64 {
 }
 
 // openLivePreview answers the renderer for a live preview token: the entry's
-// working copy with the editor's unsaved fields. It answers 401 once the
-// session that sent the draft has ended, so the frame shows a sign-in prompt,
-// and 403 once its user may no longer edit the entry.
+// working copy with the editor's unsaved fields, or the theme an administrator
+// is trying out. It answers 401 once the session that sent the draft has ended,
+// so the frame shows a sign-in prompt, and 403 once its user may no longer edit
+// the entry or change the theme.
 func openLivePreview(c fiber.Ctx, d Deps, token string) error {
 	draft, err := d.LivePreviews.Open(token)
 	if errors.Is(err, livepreview.ErrNotFound) {
@@ -101,6 +102,12 @@ func openLivePreview(c fiber.Ctx, d Deps, token string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if draft.Theme != nil {
+		if !u.Has(auth.CapSettingsManage) {
+			return fiber.NewError(fiber.StatusForbidden, "forbidden")
+		}
+		return c.JSON(fiber.Map{"theme": draft.Theme})
 	}
 	entry, err := d.Store.GetForEdit(c.Context(), draft.EntryID)
 	if err != nil {

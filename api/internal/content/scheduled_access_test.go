@@ -165,7 +165,8 @@ func TestWritesOnScheduledWorkNeedThePublishRight(t *testing.T) {
 			return err
 		}},
 		{"delete", func(t *testing.T, e content.Entry, u *auth.User) error {
-			return f.store.Delete(t.Context(), e.ID, u)
+			_, err := f.store.Delete(t.Context(), e.ID, u)
+			return err
 		}},
 		{"assign a reviewer", func(t *testing.T, e content.Entry, u *auth.User) error {
 			_, err := f.store.Assign(t.Context(), e.ID, content.AssignmentInput{ReviewerID: &u.ID}, u)
@@ -545,7 +546,8 @@ func TestSourceSaveAgainstWritesThatLockItsTranslation(t *testing.T) {
 			return err
 		}},
 		{"delete the author", scheduled, func(ctx context.Context, f scheduledFixture, id uuid.UUID) error {
-			return auth.NewStore(f.pool).DeleteUser(ctx, id)
+			_, err := auth.NewStore(f.pool).DeleteUser(ctx, id)
+			return err
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -583,7 +585,10 @@ func TestDeletingAUserLocksTheirReleasesBeforeTheirEntries(t *testing.T) {
 	if _, _, err := f.releases.AddEntry(t.Context(), r.ID, e.ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
-	testdb.LocksInOrder(t, f.pool, func() error { return auth.NewStore(f.pool).DeleteUser(t.Context(), f.author.ID) },
+	testdb.LocksInOrder(t, f.pool, func() error {
+		_, err := auth.NewStore(f.pool).DeleteUser(t.Context(), f.author.ID)
+		return err
+	},
 		`SELECT 1 FROM releases WHERE id = $1 FOR NO KEY UPDATE`, r.ID, `SELECT 1 FROM entries WHERE id = $1 FOR NO KEY UPDATE`, e.ID)
 	var owned bool
 	if err := f.pool.QueryRow(t.Context(), `SELECT owner_id IS NOT NULL FROM releases WHERE id = $1`, r.ID).Scan(&owned); err != nil || owned {
@@ -650,5 +655,28 @@ func (f scheduledFixture) requireFlagged(t *testing.T, id uuid.UUID) {
 	}
 	if !e.SourceChanged {
 		t.Error("the translation was not flagged, so the write did not reach it")
+	}
+}
+
+// A bulk schedule refused because the caller's rights changed says so for
+// that entry instead of hiding the conflict behind an internal error.
+func TestBulkScheduleRefusalGivesTheReason(t *testing.T) {
+	f := newScheduledFixture(t)
+	ctx := t.Context()
+	e, err := f.store.Create(ctx, content.Input{Type: "post", Slug: "bulk-rights-" + uuid.NewString()[:8], Lang: "en", Title: "Rights"}, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := *f.editor
+	if _, err := f.pool.Exec(ctx, `UPDATE users SET can_publish = false WHERE id = $1`, f.editor.ID); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(time.Hour)
+	results, err := f.store.Bulk(ctx, content.BulkInput{IDs: []uuid.UUID{e.ID}, Action: content.BulkStatus, Status: "scheduled", PublishAt: &at}, &stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].OK || results[0].Error != "what you may publish changed; reload the page and try again" {
+		t.Errorf("bulk result = %+v, want the rights-changed refusal", results)
 	}
 }

@@ -9,6 +9,25 @@ export type SiteSettingsInput = components['schemas']['SiteSettingsInput'];
 export type HomeRedirect = components['schemas']['HomeRedirect'];
 type SeoTypeTemplates = components['schemas']['SeoTypeTemplates'];
 
+const PublicCommentsAnswer = z.object({
+  data: z.object({
+    comments: z.object({ enabled: z.boolean(), types: z.array(z.string()) }),
+  }),
+});
+export type PublicCommentsSettings = z.infer<typeof PublicCommentsAnswer>['data']['comments'];
+
+// Public because editors without settings:manage still need to know whether
+// their entry's type takes comments. The answer never holds the blocked words.
+export const publicCommentsQuery = queryOptions({
+  queryKey: ['public-settings', 'comments'],
+  queryFn: async ({ signal }) => {
+    const res = await fetch('/api/public/v1/settings', { signal, credentials: 'same-origin' });
+    if (!res.ok) throw new ApiError(res.status, 'Could not load settings.');
+    return PublicCommentsAnswer.parse(await res.json()).data.comments;
+  },
+  staleTime: 5 * 60_000,
+});
+
 export const settingsQuery = queryOptions({
   queryKey: ['settings'],
   queryFn: async ({ signal }) => (await api<{ data: SiteSettings }>('/settings', { signal })).data,
@@ -124,6 +143,17 @@ export const SettingsFormSchema = z.object({
       home_entry_id: uuidOrEmpty,
     }),
   ),
+  comments: z.object({
+    enabled: z.boolean(),
+    types: z.array(z.string()),
+    blocked_words: z
+      .string()
+      .max(81000, 'Use at most 1000 lines of 80 characters.')
+      .refine((v) => {
+        const lines = v.split('\n').map((line) => line.trim()).filter(Boolean);
+        return lines.length <= 1000 && lines.every((line) => [...line].length <= 80);
+      }, 'Use at most 1000 lines of 80 characters.'),
+  }),
   seo_templates: z.object({
     title: z.string().max(500, 'Use at most 500 characters.'),
     description: z.string().max(500, 'Use at most 500 characters.'),
@@ -182,6 +212,11 @@ export function settingsFormValues(settings: SiteSettings, activeLanguages: read
     render_mode: settings.render_mode ?? 'follow',
     language_fallback: { post: settings.language_fallback.post, page: settings.language_fallback.page },
     languages,
+    comments: {
+      enabled: settings.comments.enabled,
+      types: settings.comments.types,
+      blocked_words: settings.comments.blocked_words.join('\n'),
+    },
     seo_templates: {
       title: settings.seo_templates.title ?? '',
       description: settings.seo_templates.description ?? '',
@@ -204,6 +239,9 @@ const settingsServerKeys = [
   'maintenance_mode',
   'require_approval',
   'writing_brief',
+  'comments.enabled',
+  'comments.types',
+  'comments.blocked_words',
   'render_mode',
   'language_fallback.post',
   'language_fallback.page',
@@ -228,6 +266,10 @@ export function settingsServerFields(codes: readonly string[]): Path<SettingsFor
   ];
 }
 
+// Go's zero time: the settings had never been saved when they were read, so a
+// save must find them that way.
+const NEVER_SAVED = '0001-01-01T00:00:00Z';
+
 export function settingsInput(values: SettingsFormValues, updatedAt: string | undefined): SiteSettingsInput {
   const languages: NonNullable<SiteSettingsInput['languages']> = {};
   for (const [code, language] of Object.entries(values.languages)) {
@@ -239,7 +281,7 @@ export function settingsInput(values: SettingsFormValues, updatedAt: string | un
     };
   }
   return {
-    updated_at: updatedAt ?? null,
+    updated_at: updatedAt ?? NEVER_SAVED,
     default_share_image_id: values.default_share_image_id || null,
     google_site_verification: values.google_site_verification,
     bing_site_verification: values.bing_site_verification,
@@ -250,6 +292,11 @@ export function settingsInput(values: SettingsFormValues, updatedAt: string | un
     scheduled_publishing: values.scheduled_publishing,
     require_approval: values.require_approval,
     writing_brief: values.writing_brief,
+    comments: {
+      enabled: values.comments.enabled,
+      types: values.comments.types,
+      blocked_words: values.comments.blocked_words.split('\n').map((line) => line.trim()).filter(Boolean),
+    },
     cache_lifetime_seconds: mapKinds((kind) => {
       const typed = values.cache_lifetime_seconds[kind].trim();
       return typed === '' ? null : Number(typed);

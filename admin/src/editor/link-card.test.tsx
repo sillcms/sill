@@ -54,6 +54,7 @@ const entry: Entry = {
   version: 1,
   translation_status: 'done',
   source_changed: false,
+  comments_closed: false,
   excerpt: '',
 };
 

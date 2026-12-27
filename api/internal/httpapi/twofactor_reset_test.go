@@ -52,26 +52,27 @@ func TestAdministratorResetsUnreadableTwoFactor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	administrator, _, cookie := passwordUser(t, app, pool, auth.RoleAdministrator)
 	path := "/api/v1/admin/users/" + target.String() + "/two-factor"
+	proof := `{"password":"` + sessionPassword + `"}`
 	reset := func(step, token string, want int) {
 		t.Helper()
-		if status, body := request(t, app, http.MethodDelete, path, token, ""); status != want {
+		if status, body := request(t, app, http.MethodDelete, path, token, proof); status != want {
 			t.Fatalf("%s: DELETE two-factor = %d %s, want %d", step, status, body, want)
 		}
 	}
-	reset("working setup", adminToken, fiber.StatusConflict)
 	if _, err := pool.Exec(t.Context(), `UPDATE user_totp SET secret_ciphertext = 'sealed-under-a-lost-key' WHERE user_id = $1`, target); err != nil {
 		t.Fatal(err)
 	}
 	reset("editor", editorToken, fiber.StatusForbidden)
 	reset("scoped token", scopedToken, fiber.StatusForbidden)
-	reset("unreadable setup", adminToken, fiber.StatusNoContent)
-	reset("no setup left", adminToken, fiber.StatusNotFound)
-
-	actor, _, err := store.ResolveToken(t.Context(), adminToken)
-	if err != nil {
-		t.Fatal(err)
+	reset("administrator's token", adminToken, fiber.StatusForbidden)
+	for _, want := range []int{fiber.StatusNoContent, fiber.StatusNotFound} {
+		if status, body := cookieCall(t, app, http.MethodDelete, path, cookie, proof); status != want {
+			t.Fatalf("administrator's session: DELETE two-factor = %d %s, want %d", status, body, want)
+		}
 	}
+
 	var line string
 	for _, candidate := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
 		if strings.Contains(candidate, `"event":"auth.two_factor_reset"`) {
@@ -81,7 +82,7 @@ func TestAdministratorResetsUnreadableTwoFactor(t *testing.T) {
 	if line == "" {
 		t.Fatalf("no reset log line in %s", logs.String())
 	}
-	if !strings.Contains(line, `"administrator_id":"`+actor.ID.String()+`"`) || !strings.Contains(line, `"target_id":"`+target.String()+`"`) {
+	if !strings.Contains(line, `"administrator_id":"`+administrator.String()+`"`) || !strings.Contains(line, `"target_id":"`+target.String()+`"`) {
 		t.Fatalf("reset log line misses a user id: %s", line)
 	}
 	if strings.Contains(line, "@example.test") {

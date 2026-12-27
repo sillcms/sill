@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Pagination } from './Table';
 
 function disabledCount(html: string): number {
-  return html.match(/disabled=""/g)?.length ?? 0;
+  return html.match(/ disabled=""| aria-disabled="true"/g)?.length ?? 0;
 }
 
 describe('Pagination', () => {

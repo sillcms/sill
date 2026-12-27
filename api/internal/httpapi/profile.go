@@ -92,7 +92,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, p)
 	})
-	adm.Delete("/session/account", func(c fiber.Ctx) error {
+	adm.Delete("/session/account", requireSecondStep(d), func(c fiber.Ctx) error {
 		u, err := sessionCookieUser(c)
 		if err != nil {
 			return err
@@ -107,9 +107,11 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		if err := verifyCurrentPassword(c, d, u.ID, in.CurrentPassword); err != nil {
 			return err
 		}
-		if err := d.Auth.DeleteUser(c.Context(), u.ID); err != nil {
+		name, err := d.Auth.DeleteUser(c.Context(), u.ID)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: u.ID.String(), ObjectName: name})
 		setSessionCookie(c, d, "", time.Unix(0, 0))
 		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
 		return c.SendStatus(fiber.StatusNoContent)
@@ -123,7 +125,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, change)
 	})
-	adm.Post("/session/email-change", func(c fiber.Ctx) error {
+	adm.Post("/session/email-change", requireSecondStep(d), func(c fiber.Ctx) error {
 		u, err := sessionCookieUser(c)
 		if err != nil {
 			return err
@@ -181,11 +183,19 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 // routes use: a per-user limit, the cutoff on failed proofs across replicas,
 // and a reauth_password entry in the login history for each wrong password.
 func verifyCurrentPassword(c fiber.Ctx, d Deps, userID uuid.UUID, password string) error {
-	if password == "" {
-		return auth.ValidationError{Msg: "current_password is required", Field: "current_password"}
-	}
 	if err := allowReauthentication(c, d, userID); err != nil {
 		return err
+	}
+	if err := checkCurrentPassword(c, d, userID, password); err != nil {
+		return err
+	}
+	d.Reauth.Reset(userID.String())
+	return nil
+}
+
+func checkCurrentPassword(c fiber.Ctx, d Deps, userID uuid.UUID, password string) error {
+	if password == "" {
+		return auth.ValidationError{Msg: "current_password is required", Field: "current_password"}
 	}
 	ok, err := d.Auth.VerifyPassword(c.Context(), userID, password, loginMetadata(c, d))
 	if err != nil {
@@ -194,7 +204,6 @@ func verifyCurrentPassword(c fiber.Ctx, d Deps, userID uuid.UUID, password strin
 	if !ok {
 		return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
 	}
-	d.Reauth.Reset(userID.String())
 	return nil
 }
 

@@ -122,6 +122,9 @@ first, with its result, status code, duration and number of tries. Filter it by 
 | Failed | `failed` | The last attempt failed |
 | Not sent | `dropped` | It waited, and was left out when the endpoint was turned on |
 
+Once a delivery is **Delivered**, an older attempt that fails late only adds to the number of tries. The
+status code, the duration and the answer stay those of the attempt that arrived.
+
 Open a delivery to see the payload and the start of the receiver's answer. Sill keeps the first 4 KB
 of the answer, with the signing secret replaced by `[secret]` when the receiver repeats it.
 **Send again** sends a finished delivery once more with the same `X-CMS-Delivery` and body. The

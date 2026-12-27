@@ -34,6 +34,8 @@ test('navigation results reuse role permissions and preserve page/post filters',
   expect(searchItems(undefined, admin, 'pages').map((item) => item.href)).toEqual(['/entries?type=page']);
   expect(searchItems(undefined, navGroups(holder('author'), undefined), 'users')).toEqual([]);
   expect(searchItems(undefined, admin, 'users').map((item) => item.href)).toEqual(['/users']);
+  expect(searchItems(undefined, admin, 'audit').map((item) => item.href)).toEqual(['/settings/audit-log']);
+  expect(searchItems(undefined, navGroups(holder('editor'), undefined), 'audit')).toEqual([]);
 });
 
 test('settings navigation includes new sections only for permitted roles and avoids duplicate language links', () => {

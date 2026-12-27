@@ -77,11 +77,13 @@ const MAX_BODY_GLOBALS = 1000;
 // every one after it.
 const MAX_BODY_GLOBAL_BYTES = 2 * 1024 * 1024;
 
-type Filling = { globals: Globals; left: number; bytesLeft: number };
+// linkPrefix starts the name of each link the filling adds. It is random, so no
+// link or mark stored in the body can have the same name.
+type Filling = { globals: Globals; left: number; bytesLeft: number; linkPrefix: string };
 
 function resolveTextBlock(block: PTBlock, filling: Filling): PTBlock {
   const markDefs: MarkDef[] = [...(block.markDefs ?? [])];
-  const children = (block.children ?? []).flatMap((child, index) => {
+  const children = (block.children ?? []).flatMap((child) => {
     if (!isGlobalRef(child)) return [child];
     if (filling.left === 0) return [];
     filling.left -= 1;
@@ -95,7 +97,7 @@ function resolveTextBlock(block: PTBlock, filling: Filling): PTBlock {
     }
     filling.bytesLeft -= bytes;
     if (!isLink(value)) return [{ _type: "span" as const, text, marks: [] }];
-    const linkKey = `${child._key ?? `global-${index}`}-link`;
+    const linkKey = `${filling.linkPrefix}-${filling.left}`;
     markDefs.push({ _type: "link", _key: linkKey, href: value.href });
     return [{ _type: "span" as const, text, marks: [linkKey] }];
   });
@@ -122,7 +124,7 @@ function resolveBlock(block: PTBlock, filling: Filling): PTBlock {
 // depth. A link global becomes a link to its address. A global that is
 // missing (not public, no value, deleted) leaves nothing in its place.
 export function resolveGlobals(blocks: PTBlock[], globals: Globals): PTBlock[] {
-  const filling = { globals, left: MAX_BODY_GLOBALS, bytesLeft: MAX_BODY_GLOBAL_BYTES };
+  const filling = { globals, left: MAX_BODY_GLOBALS, bytesLeft: MAX_BODY_GLOBAL_BYTES, linkPrefix: crypto.randomUUID() };
   return blocks.map((block) => resolveBlock(block, filling));
 }
 

@@ -45,7 +45,7 @@ export function SharePreviewDialog({
       }}
       title="Share this preview"
       description="Anyone with the link can see the latest saved draft, without signing in. They cannot edit it."
-      actions={<Button size="sm" variant="primary" disabled={share.isPending} onClick={() => share.mutate()}>New link</Button>}
+      actions={<Button size="sm" variant="primary" busy={share.isPending} onClick={() => share.mutate()}>New link</Button>}
     >
       {created && (
         <div className="ed-share-new">

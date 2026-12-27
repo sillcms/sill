@@ -297,3 +297,22 @@ func TestNotFoundPruneIsOneStatement(t *testing.T) {
 		t.Fatalf("prune ran %d statements, want 1", got)
 	}
 }
+
+func TestNotFoundPruneKeepsOldDailyCountsForTheArchive(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	path := "/archive-events-" + token() + "/"
+	if _, err := pool.Exec(ctx, `INSERT INTO not_found_log (path, hits) VALUES ($1, 1)`, path); err != nil {
+		t.Fatalf("seed log row: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO not_found_events (path, day, hits) VALUES ($1, (now() AT TIME ZONE 'UTC')::date - 40, 5)`, path); err != nil {
+		t.Fatalf("seed event: %v", err)
+	}
+	if err := NewStore(pool, &testdb.Notifier{}).KeepNotFoundEventsForArchive().pruneNotFoundLog(ctx); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	var events int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM not_found_events WHERE path = $1`, path).Scan(&events); err != nil || events != 1 {
+		t.Fatalf("events after prune = %d, %v; want the old row kept for archiving", events, err)
+	}
+}

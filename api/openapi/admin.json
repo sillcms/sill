@@ -26,6 +26,9 @@
       "name": "entries"
     },
     {
+      "name": "comments"
+    },
+    {
       "name": "releases"
     },
     {
@@ -81,6 +84,9 @@
     },
     {
       "name": "security"
+    },
+    {
+      "name": "audit"
     }
   ],
   "paths": {
@@ -222,7 +228,7 @@
       "get": {
         "operationId": "getSetupChecklist",
         "summary": "First-run setup checklist",
-        "description": "Six steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has an authenticator app or a passkey), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item is done; dismissed is true once an administrator hid the checklist. Requires entries:read.",
+        "description": "Steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has a second step that counts; left out for a scoped personal token or an OAuth token), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item in the answer is done; dismissed is true once an administrator hid the checklist. Requires entries:read.",
         "tags": [
           "meta"
         ],
@@ -2005,7 +2011,7 @@
                   "author_id": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "With action set_author: an active user who may edit entries."
+                    "description": "With action set_author: an active user who may edit entries. For each entry the caller needs the right that they would gain by it."
                   }
                 }
               }
@@ -3070,6 +3076,356 @@
         }
       }
     },
+    "/api/v1/admin/comments": {
+        "get": {
+            "operationId": "listComments",
+            "summary": "List comments awaiting moderation or in another state",
+            "tags": [
+                "comments"
+            ],
+            "description": "Filters combine with AND. Without state the list is pending. email matches the normalized address exactly; it is visible only because every caller of this route has comments:moderate.",
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/Limit"
+                },
+                {
+                    "$ref": "#/components/parameters/Offset"
+                },
+                {
+                    "name": "state",
+                    "in": "query",
+                    "schema": {
+                        "type": "string",
+                        "enum": [
+                            "pending",
+                            "approved",
+                            "spam",
+                            "trash"
+                        ],
+                        "default": "pending"
+                    }
+                },
+                {
+                    "name": "entry_id",
+                    "in": "query",
+                    "schema": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                {
+                    "name": "lang",
+                    "in": "query",
+                    "schema": {
+                        "type": "string"
+                    },
+                    "description": "Language code of the comment's entry"
+                },
+                {
+                    "name": "email",
+                    "in": "query",
+                    "schema": {
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "description": "Exact email address, compared after trimming and lowercasing"
+                }
+            ],
+            "responses": {
+                "200": {
+                    "description": "OK",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "data",
+                                    "total"
+                                ],
+                                "properties": {
+                                    "data": {
+                                        "type": "array",
+                                        "items": {
+                                            "$ref": "#/components/schemas/Comment"
+                                        }
+                                    },
+                                    "total": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "400": {
+                    "$ref": "#/components/responses/BadRequest"
+                },
+                "422": {
+                    "$ref": "#/components/responses/ValidationError"
+                },
+                "401": {
+                    "$ref": "#/components/responses/Unauthorized"
+                },
+                "403": {
+                    "$ref": "#/components/responses/Forbidden"
+                },
+                "500": {
+                    "$ref": "#/components/responses/InternalError"
+                }
+            }
+        }
+    },
+    "/api/v1/admin/comments/{id}": {
+        "get": {
+            "operationId": "getComment",
+            "summary": "Read one comment with its entry",
+            "tags": [
+                "comments"
+            ],
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/Id"
+                }
+            ],
+            "responses": {
+                "200": {
+                    "description": "OK",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "data"
+                                ],
+                                "properties": {
+                                    "data": {
+                                        "$ref": "#/components/schemas/Comment"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "404": {
+                    "$ref": "#/components/responses/NotFound"
+                },
+                "400": {
+                    "$ref": "#/components/responses/BadRequest"
+                },
+                "422": {
+                    "$ref": "#/components/responses/ValidationError"
+                },
+                "401": {
+                    "$ref": "#/components/responses/Unauthorized"
+                },
+                "403": {
+                    "$ref": "#/components/responses/Forbidden"
+                },
+                "500": {
+                    "$ref": "#/components/responses/InternalError"
+                }
+            }
+        },
+        "patch": {
+            "operationId": "moderateComment",
+            "summary": "Change one comment's state",
+            "tags": [
+                "comments"
+            ],
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/Id"
+                }
+            ],
+            "requestBody": {
+                "required": true,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/CommentStateInput"
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {
+                    "description": "Changed",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "data"
+                                ],
+                                "properties": {
+                                    "data": {
+                                        "$ref": "#/components/schemas/Comment"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "404": {
+                    "$ref": "#/components/responses/NotFound"
+                },
+                "409": {
+                    "$ref": "#/components/responses/Conflict"
+                },
+                "400": {
+                    "$ref": "#/components/responses/BadRequest"
+                },
+                "422": {
+                    "$ref": "#/components/responses/ValidationError"
+                },
+                "401": {
+                    "$ref": "#/components/responses/Unauthorized"
+                },
+                "403": {
+                    "$ref": "#/components/responses/Forbidden"
+                },
+                "500": {
+                    "$ref": "#/components/responses/InternalError"
+                }
+            }
+        }
+    },
+    "/api/v1/admin/comments/bulk": {
+        "post": {
+            "operationId": "moderateComments",
+            "summary": "Change many comments to one state",
+            "tags": [
+                "comments"
+            ],
+            "description": "Changes all items or none. A repeated or missing id is a 404 or 422 as appropriate, and one stale version is a 409 with nothing changed.",
+            "requestBody": {
+                "required": true,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/CommentBulkInput"
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {
+                    "description": "Changed",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "data"
+                                ],
+                                "properties": {
+                                    "data": {
+                                        "type": "object",
+                                        "required": [
+                                            "changed"
+                                        ],
+                                        "properties": {
+                                            "changed": {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "maximum": 100
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "404": {
+                    "$ref": "#/components/responses/NotFound"
+                },
+                "409": {
+                    "$ref": "#/components/responses/Conflict"
+                },
+                "400": {
+                    "$ref": "#/components/responses/BadRequest"
+                },
+                "422": {
+                    "$ref": "#/components/responses/ValidationError"
+                },
+                "401": {
+                    "$ref": "#/components/responses/Unauthorized"
+                },
+                "403": {
+                    "$ref": "#/components/responses/Forbidden"
+                },
+                "500": {
+                    "$ref": "#/components/responses/InternalError"
+                }
+            }
+        }
+    },
+    "/api/v1/admin/comments/delete-by-email": {
+        "post": {
+            "operationId": "deleteCommentsByEmail",
+            "summary": "Delete every comment with an email address",
+            "tags": [
+                "comments"
+            ],
+            "description": "Deletes the comments for good in every state and language. Replies of a deleted first comment become first comments; those that were hidden with it are pending again. The audit row holds only the number deleted, never the address.",
+            "requestBody": {
+                "required": true,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/CommentDeleteByEmailInput"
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {
+                    "description": "Deleted",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "data"
+                                ],
+                                "properties": {
+                                    "data": {
+                                        "type": "object",
+                                        "required": [
+                                            "deleted"
+                                        ],
+                                        "properties": {
+                                            "deleted": {
+                                                "type": "integer",
+                                                "minimum": 0
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "400": {
+                    "$ref": "#/components/responses/BadRequest"
+                },
+                "422": {
+                    "$ref": "#/components/responses/ValidationError"
+                },
+                "401": {
+                    "$ref": "#/components/responses/Unauthorized"
+                },
+                "403": {
+                    "$ref": "#/components/responses/Forbidden"
+                },
+                "500": {
+                    "$ref": "#/components/responses/InternalError"
+                }
+            }
+        }
+    },
     "/api/v1/admin/media": {
       "get": {
         "operationId": "listMedia",
@@ -3141,7 +3497,7 @@
             "name": "unused",
             "in": "query",
             "required": false,
-            "description": "true lists only files that no entry or saved draft uses as its cover, in its body or as its share image.",
+            "description": "true lists only files that no entry or saved draft uses as its cover, in its body or as its share image, and that no theme option names.",
             "schema": {
               "type": "boolean"
             }
@@ -3185,7 +3541,7 @@
                             "properties": {
                               "use_count": {
                                 "type": "integer",
-                                "description": "Entries whose live row or saved draft uses the file, each counted once."
+                                "description": "Entries whose live row or saved draft uses the file, each counted once, plus the theme options that name it."
                               }
                             }
                           }
@@ -3905,11 +4261,11 @@
     "/api/v1/admin/media/{id}/usage": {
       "get": {
         "operationId": "getMediaUsage",
-        "summary": "List the entries that use a file",
+        "summary": "List where a file is used",
         "tags": [
           "media"
         ],
-        "description": "Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file.",
+        "description": "Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file. themes lists the theme options that name the file, such as a logo.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -3924,7 +4280,8 @@
                   "type": "object",
                   "required": [
                     "data",
-                    "hidden"
+                    "hidden",
+                    "themes"
                   ],
                   "properties": {
                     "data": {
@@ -3937,6 +4294,27 @@
                       "type": "integer",
                       "minimum": 0,
                       "description": "Entries that use the file but the caller may not open."
+                    },
+                    "themes": {
+                      "type": "array",
+                      "description": "Theme options that name the file, whether or not the theme is the chosen one.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "theme",
+                          "option"
+                        ],
+                        "properties": {
+                          "theme": {
+                            "type": "string",
+                            "description": "The theme's name"
+                          },
+                          "option": {
+                            "type": "string",
+                            "description": "The option's label"
+                          }
+                        }
+                      }
                     }
                   }
                 }
@@ -5429,11 +5807,110 @@
         }
       }
     },
+    "/api/v1/admin/session/proof": {
+      "get": {
+        "operationId": "checkSessionSecondStep",
+        "summary": "Check whether this browser session may make a lasting access change",
+        "description": "Needs a browser session cookie. 204 when it may; 403 with problem code second_step_required when it needs a proof first. Meant for a client that is about to follow a link, such as a backup download.",
+        "tags": ["session"],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No proof needed now"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "proveSessionSecondStep",
+        "summary": "Prove this browser session's second step for ten minutes",
+        "description": "Needs a browser session cookie. The password is always required; a user with an authenticator app or a passkey also sends a current code or a passkey assertion, with the same per-user attempt limit as other reauthentication. A user with neither second method proves themselves with the password alone. A successful proof belongs only to the calling session and ends with it, with a password change, or when browser trust ends.",
+        "tags": ["session"],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CMS-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any non-empty value; a cross-site form cannot set it"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["password"],
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "description": "Current account password"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6,
+                    "description": "Current six-digit authenticator code; exactly one of code or passkey"
+                  },
+                  "passkey": {
+                    "$ref": "#/components/schemas/PasskeyCredential",
+                    "description": "A passkey assertion of the signed-in user; exactly one of code or passkey"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Proof accepted for this session"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/session/password": {
       "put": {
         "operationId": "changePassword",
         "summary": "Change my password; signs out my other sessions",
-        "description": "Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys, any outstanding reset link and a pending email change. The calling session stays signed in.",
+        "description": "Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, any outstanding reset link and a pending email change. It removes the user's passkeys unless their role needs a second step, their time to set one up is over and a passkey is the only second step they have; those stay and need the new password once before signing in alone again. The calling session stays signed in.",
         "tags": [
           "session"
         ],
@@ -6057,6 +6534,7 @@
       "post": {
         "operationId": "login",
         "summary": "Sign in with email and password; sets the session cookie",
+        "description": "A cms_trusted_browser cookie that a second step set skips that step for the same person until it ends. It is read only after the password was right.",
         "tags": [
           "session"
         ],
@@ -6874,7 +7352,7 @@
       "post": {
         "operationId": "clearCache",
         "summary": "Clear all cached public pages",
-        "description": "Publishes the site tag through the debounced deploy pipeline inside a transaction and records who pressed it. Requires settings:manage. Rate-limited to once a minute.",
+        "description": "Publishes the site tag through the debounced deploy pipeline inside a transaction and records who pressed it. The answer always names the caller in last_cleared_by, also a caller who may open neither the users nor the entries. Requires settings:manage. Rate-limited to once a minute.",
         "tags": [
           "settings"
         ],
@@ -7614,6 +8092,125 @@
         }
       }
     },
+    "/api/v1/admin/themes": {
+      "get": {
+        "operationId": "listThemes",
+        "summary": "List the themes in the site's code",
+        "description": "Themes are code: this lists the ones this version of the site has, with the options an administrator can set for each. The choice and the option values are theme in the site settings.",
+        "tags": [
+          "settings"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Theme"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/themes/preview": {
+      "put": {
+        "operationId": "putThemePreview",
+        "summary": "Preview the site in a theme without saving it",
+        "description": "Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after it was last sent, and the address opens only while the session that sent it is signed in and its user may change the settings. Each theme with its options has its own token, which never shows another one; sending the same again keeps it. A session holds at most 20 theme previews; one more ends the oldest. The site's redirects apply at the address, with a target on the site rewritten into the preview and a permanent move answered as 302; no redirect hit is counted. The address has no page while the site is served as a static build.",
+        "tags": [
+          "settings"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "key"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "description": "Key of a theme from GET /themes"
+                  },
+                  "options": {
+                    "$ref": "#/components/schemas/ThemeOptionValues"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LivePreview"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "The server holds as many previews as it can; try again shortly",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/languages": {
       "get": {
         "operationId": "listLanguages",
@@ -8301,7 +8898,7 @@
         "tags": [
           "backups"
         ],
-        "description": "The pg_dump custom-format file. 409 before the backup succeeded, 410 once its file expired or was deleted. Needs backups:manage (administrators).",
+        "description": "The pg_dump custom-format file. 409 before the backup succeeded, 410 once its file expired or was deleted. Needs backups:manage (administrators). A session of a trusted browser needs a second-step proof first.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -8678,7 +9275,7 @@
       "get": {
         "operationId": "getEmailSettings",
         "summary": "Email settings",
-        "description": "The sender, the DKIM selector, how the server sends mail and the last domain check. The mail server's host, user and password are operator configuration and never appear here. Needs settings:manage (administrators).",
+        "description": "The sender, the DKIM selector, how the server sends mail, the last domain check and whether the mail server refuses the sender. The mail server's host, user and password are operator configuration and never appear here. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
@@ -8715,7 +9312,7 @@
       "put": {
         "operationId": "putEmailSettings",
         "summary": "Save the email sender",
-        "description": "Replaces the sender name, sender address, reply address and DKIM selector; a field left out is emptied. An empty sender name or address uses the one in MAIL_FROM. Line breaks, and a sender name too long for a mail header once encoded, are refused with 422. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).",
+        "description": "Replaces the sender name, sender address, reply address and DKIM selector; a field left out is emptied. The answer names who last saved them and when, and the email address only to a caller with users:manage. An empty sender name or address uses the one in MAIL_FROM. Line breaks, and a sender name too long for a mail header once encoded, are refused with 422. Send the updated_at from the last read to refuse the save with 409 when the sender was saved since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
@@ -8756,6 +9353,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
@@ -8868,7 +9468,7 @@
       "get": {
         "operationId": "listEmailPreviews",
         "summary": "Mail previews",
-        "description": "Each mail with made-up data, written by the code that sends it. Every mail is plain text and in English, the language of the admin. Needs settings:manage (administrators).",
+        "description": "Each mail with made-up data and the text it is sent with now, edited or built-in, written by the code that sends it. Every mail is plain text, and the built-in texts are in English, the language of the admin. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
@@ -8906,11 +9506,260 @@
         }
       }
     },
+    "/api/v1/admin/integrations/email/texts": {
+      "get": {
+        "operationId": "listEmailTexts",
+        "summary": "Mail texts",
+        "description": "The subject and text of every mail as they are stored, with the placeholders that the mail has. A mail without an edited text has the built-in one. Each answer names who last edited or restored it and when, and the email address only to a caller with users:manage. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EmailText"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/texts/{key}": {
+      "put": {
+        "operationId": "putEmailText",
+        "summary": "Edit a mail's text",
+        "description": "Replaces the subject and text of one mail. Mail that is queued already goes out with the new text too, except a notification that was already waiting when the site was upgraded from a version without editable texts. An unknown placeholder, a missing required one, a brace outside a placeholder, a link or a placeholder with links in it without a space or line break on both sides, a subject of several lines and a subject or text that is too long answer 422. Send the updated_at from the last read to refuse the save with 409 when the text was saved or restored since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "Key of the mail, such as password_reset",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailTextInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EmailText"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "restoreEmailText",
+        "summary": "Restore a mail's built-in text",
+        "description": "Removes the edited text of one mail and answers with the built-in one, which the mail has again. The restore is recorded with its user and time, but the text does not count as edited. Restoring a mail that was never edited changes nothing. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "Key of the mail, such as password_reset",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "updated_at",
+            "in": "query",
+            "description": "updated_at from the last read; the restore fails with 409 if the text was saved or restored since. Without it, that is not checked",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EmailText"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/texts/{key}/preview": {
+      "post": {
+        "operationId": "previewEmailText",
+        "summary": "Preview an unsaved mail text",
+        "description": "Fills in a subject and text with made-up values, as the mail would be sent, and saves nothing. It refuses the same texts as the save. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "Key of the mail, such as password_reset",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailTextInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/EmailPreview"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/integrations/email/failures": {
       "get": {
         "operationId": "listEmailFailures",
         "summary": "Mail that was not delivered",
-        "description": "Mails whose last attempt failed, newest first, from the job queue, which keeps them for a week. The reason is a fixed text with at most the mail server's reply code; no address appears. A mail that a server took and returned later is not listed. Needs settings:manage (administrators).",
+        "description": "Mails whose last attempt failed, and mails that another server returned later, newest first. A mail leaves the list a week after its last attempt or its return. For a failed mail the reason is a fixed text with at most the mail server's reply code, and address is null. For a returned mail the reason is what the mail provider gave, at most 300 characters without links, and address is the recipient. For a token without users:manage, a returned mail has a null address and an empty reason. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
@@ -8952,6 +9801,169 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/marks": {
+      "get": {
+        "operationId": "listEmailMarks",
+        "summary": "Addresses that get no notification mail",
+        "description": "Addresses that returned a mail for good or whose owner marked a mail as spam, as a mail provider reported it, newest first. Notifications are not sent to them; password resets, invitations and other mail about access still are. For a token without users:manage, address is null and reason empty, and the address filter answers 403. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "address",
+            "in": "query",
+            "description": "Only the mark of this address, in upper or lower case. Needs users:manage as well",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EmailMark"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/marks/{id}": {
+      "delete": {
+        "operationId": "removeEmailMark",
+        "summary": "Take the mark off an address",
+        "description": "Notifications go to the address again. A later report marks it again, with another id, so removing a mark that a newer report has replaced answers 404. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The mark is off"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/email/webhooks/{provider}": {
+      "post": {
+        "operationId": "reportReturnedMail",
+        "summary": "Webhook for a mail provider's reports",
+        "description": "Resend or Mailgun reports here that a mail came back for good or was marked as spam. The caller needs no account: the request has to carry the provider's own signature, made with the secret in the server's environment and at most five minutes old. Resend signs in the svix-id, svix-timestamp and svix-signature headers, Mailgun in the signature object of the body. An accepted report answers 200, also when it is a repeat, is about an address Sill has not mailed or says nothing that matters here. 401 for a missing, wrong or old signature. 404 for an unknown provider and for one without a secret. 413 for a body over 64 KB. 300 requests per client in a minute.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "description": "The provider that sends the report",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "resend",
+                "mailgun"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "The event as the provider documents it"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The report was taken",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -9008,7 +10020,7 @@
       "post": {
         "operationId": "sendTestEmail",
         "summary": "Send yourself a test mail",
-        "description": "Sends one of the previews to the caller's own address and waits for the mail server's answer. Five tests per user in ten minutes. 503 when the server sends no mail. Needs settings:manage (administrators).",
+        "description": "Sends one of the previews to the caller's own address, only ever from the saved sender, and waits for the mail server's answer. Five tests per user in ten minutes. 503 when the server sends no mail. Needs settings:manage (administrators).",
         "tags": [
           "integrations"
         ],
@@ -9660,7 +10672,7 @@
       "post": {
         "operationId": "startWordPressImport",
         "summary": "Import the content of a scanned WordPress export",
-        "description": "Starts one import run from a finished scan and answers 202 with it. The worker imports categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages, and applies the author rules below; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Permalinks the scan classified as kept create no redirect; representable moved permalinks become exact 301 redirects in the same resumable run, while collisions, loops, unsafe paths and unavailable mappings are listed in permalink_conflicts and never overwrite an editor's redirect. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. When the import run is started by a browser session or an unscoped token, an author whose email already exists in Sill is linked to that account unchanged; every other author with a usable email address is created as a contributor without a usable password and listed in account_follow_up for a password reset. An author without a usable email address gets no account and is listed in account_follow_up to create or complete by hand. When it is started by a scoped personal token or an OAuth token, authors that no earlier import linked are not linked or created: their entries stay authorless and account_follow_up reports them as skipped. That decision is stored with the run, so a retry by another caller cannot widen it. An unfinished import from before Sill stored the decision creates no accounts when it is retried. A later import of the same site handles skipped authors again, under its own decision. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).",
+        "description": "Starts one import run from a finished scan and answers 202 with it. The worker imports categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages, and applies the author rules below; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Permalinks the scan classified as kept create no redirect; representable moved permalinks become exact 301 redirects in the same resumable run, while collisions, loops, unsafe paths and unavailable mappings are listed in permalink_conflicts and never overwrite an editor's redirect. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. When the import run is started by a browser session or an unscoped token, an author whose email already exists in Sill is linked to that account unchanged; every other author with a usable email address is created as a contributor without a usable password and listed in account_follow_up for a password reset. An author without a usable email address gets no account and is listed in account_follow_up to create or complete by hand. When it is started by a scoped personal token or an OAuth token, authors that no earlier import linked are not linked or created: their entries stay authorless and account_follow_up reports them as skipped. That decision is stored with the run, so a retry by another caller cannot widen it. An unfinished import from before Sill stored the decision creates no accounts when it is retried. A later import of the same site handles skipped authors again, under its own decision. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators). A session of a trusted browser needs a second-step proof first.",
         "tags": [
           "imports"
         ],
@@ -11626,11 +12638,292 @@
         }
       }
     },
+    "/api/v1/admin/roles": {
+      "get": {
+        "operationId": "listRoles",
+        "summary": "List the roles of the site with what each may do and how many people have it",
+        "description": "The built-in roles first, then the custom ones by name. There are at most 100 roles, so the list has no pages.",
+        "tags": [
+          "users"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "assignable"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RoleDetails"
+                      }
+                    },
+                    "assignable": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RoleCapability"
+                      },
+                      "description": "Every capability that a custom role may hold"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createRole",
+        "summary": "Create a custom role, from nothing or as a copy",
+        "description": "The key is made from the label once and never changes. A capability that is for administrators only, or one without those it requires, is a 422. A scoped or OAuth token gets 403 for a capability that it does not have itself. 409 when another role has the label, 422 when the site has 100 roles.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRole"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RoleDetails"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/roles/{key}": {
+      "get": {
+        "operationId": "getRole",
+        "summary": "Read a role",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RoleDetails"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateRole",
+        "summary": "Replace the label, description and capabilities of a custom role",
+        "description": "The people who have the role, and their tokens, hold the new capabilities from their next request. When the role loses a capability, the access of every app that its people connected ends. When it loses publishing, every schedule that its people made stops, as when one person loses it. A built-in role is a 409, and so is an updated_at that is not the current one. A scoped or OAuth token gets 403 when it adds a capability that it does not have itself.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Role"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RoleDetails"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRole",
+        "summary": "Delete a custom role that nobody has",
+        "description": "409 for a built-in role, while a person, an invitation that was neither used nor revoked, or the single sign-on default uses the role, and for an updated_at that is not the current one. The role also leaves the list of those that need two-step verification.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Role"
+            }
+          },
+          {
+            "name": "updated_at",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "The updated_at of the role as it was read. When it is set and the role changed since, the answer is 409"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/users": {
       "get": {
         "operationId": "listUsers",
         "summary": "List users",
-        "description": "Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status is ignored.",
+        "description": "Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status and second_step are ignored. can_edit_entries filters both answers before limit and offset.",
         "tags": [
           "users"
         ],
@@ -11647,6 +12940,7 @@
           {
             "name": "role",
             "in": "query",
+            "description": "The key of a role. A role that doesn't exist gives an empty list.",
             "schema": {
               "$ref": "#/components/schemas/Role"
             }
@@ -11662,6 +12956,25 @@
               ]
             },
             "description": "Directory only; omit for both"
+          },
+          {
+            "name": "second_step",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "missing"
+              ]
+            },
+            "description": "Directory only: just the users without an authenticator app or passkey. A scoped or OAuth token with users:manage gets 403"
+          },
+          {
+            "name": "can_edit_entries",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Only users whose role may edit entries (true) or only those whose role may not (false), applied before the page cut"
           },
           {
             "$ref": "#/components/parameters/Limit"
@@ -11807,7 +13120,7 @@
       "patch": {
         "operationId": "updateUser",
         "summary": "Change a user's role, publishing permission or both in one save",
-        "description": "A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. When the change takes away the right to publish an entry, every schedule they made for it stops, and so does every schedule of an entry they wrote: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. A scoped or OAuth token gets 403.",
+        "description": "A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a role that cannot publish, such as contributor, or off for an administrator. When the change takes away the right to publish an entry, every schedule they made for it stops, and so does every schedule of an entry they wrote: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. A scoped or OAuth token gets 403.",
         "tags": [
           "users"
         ],
@@ -12124,8 +13437,8 @@
     "/api/v1/admin/users/{id}/two-factor": {
       "delete": {
         "operationId": "resetUserTwoFactor",
-        "summary": "Reset a user's two-step verification that no server key opens",
-        "description": "Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. The user's sessions signed in with a code or a recovery code, or with no recorded method, end, except the caller's. A scoped token answers 403. A caller resetting their own enrollment needs a browser session (an API token answers 403) and must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.",
+        "summary": "Reset a user's two-step verification",
+        "description": "For someone who lost their device. Removes the authenticator, its recovery codes and the passkeys, ends all the user's sessions and queues an email to them when email delivery is configured. Their password, API tokens and connected apps stay. They sign in with their password and, when their role requires it, set up two-step verification again. Needs a browser session (an API or OAuth token answers 403) and the caller's own account password: a wrong one answers 401 and repeated wrong passwords answer 429. 404 when the user has no second step. A caller can reset their own two-step verification only while no server key opens its secret, and gets 409 otherwise; their passkeys and the calling session then stay.",
         "tags": [
           "users"
         ],
@@ -12134,7 +13447,7 @@
             "$ref": "#/components/parameters/Id"
           }
         ],
-        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; required when the caller resets their own enrollment"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password"], "properties": {"password": {"type": "string", "description": "Current account password of the caller"}}}}}},
         "responses": {
           "204": {
             "description": "Two-step verification was reset"
@@ -12196,6 +13509,64 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "Email delivery is not configured; nothing was queued",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}/two-factor-reminder": {
+      "post": {
+        "operationId": "sendUserTwoFactorReminder",
+        "summary": "Email the user a reminder to set up two-step verification",
+        "description": "The email holds the user's deadline when their role has one and a link to their account security page. One user gets at most one reminder in 24 hours: a second one answers 429 with Retry-After and sends nothing. 404 when two-step verification is off on the server. A scoped or OAuth token gets 403.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The email is queued"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "description": "The user is deactivated or already has a second step",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -14022,7 +15393,7 @@
       "get": {
         "operationId": "compareReleaseEntry",
         "summary": "Compare an entry's pinned version with its latest",
-        "description": "Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.",
+        "description": "Returns the title, excerpt, body and comment state of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.",
         "tags": [
           "releases"
         ],
@@ -14648,6 +16019,270 @@
         }
       }
     },
+    "/api/v1/admin/session/identities": {
+      "get": {
+        "operationId": "listConnectedAccounts",
+        "summary": "List the signed-in user's connected accounts",
+        "description": "Returns only safe account fields: never the provider subject or other claims. The list is empty when no provider is configured and nothing is connected. An account of a provider that gives no email, such as GitHub, is left out unless `include=without_email` is sent.",
+        "parameters": [
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "description": "`without_email` also lists accounts whose provider gives no email; their `email` is empty and `username` names them.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "without_email"
+              ]
+            }
+          }
+        ],
+        "tags": [
+          "security"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ConnectedAccount"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "startConnectedAccount",
+        "summary": "Start connecting a configured provider account",
+        "description": "Starts a browser redirect flow after fresh proof. Open the returned provider address in the same browser; the provider callback completes the connection and never signs anyone in.",
+        "tags": [
+          "security"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CMS-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any non-empty value; a cross-site form cannot set it"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "password"
+                ],
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6,
+                    "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"
+                  },
+                  "passkey": {
+                    "$ref": "#/components/schemas/PasskeyCredential",
+                    "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"
+                  },
+                  "provider": {
+                    "type": "string",
+                    "description": "Key of the provider to connect. Defaults to main; an unknown key is 404."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Provider address to open",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "url"
+                      ],
+                      "properties": {
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/session/identities/{id}": {
+      "delete": {
+        "operationId": "disconnectConnectedAccount",
+        "summary": "Disconnect one of the signed-in user's connected accounts",
+        "description": "An id of another user answers 404 like an unknown one. Disconnecting ends the user's trust in every browser and all their other sessions except password sessions, including trusted-browser sessions and those with no recorded method; it keeps this one and is refused with 409 when it would remove the last accepted way to sign in.",
+        "tags": [
+          "security"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CMS-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any non-empty value; a cross-site form cannot set it"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "password"
+                ],
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6,
+                    "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"
+                  },
+                  "passkey": {
+                    "$ref": "#/components/schemas/PasskeyCredential",
+                    "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/session/oidc": {
       "get": {
         "operationId": "getOIDCProvider",
@@ -14685,12 +16320,22 @@
       "get": {
         "operationId": "startOIDCSignIn",
         "summary": "Start a single sign-on: sets the cms_oidc_binding cookie and redirects to the provider",
-        "description": "A browser navigation, not an API call. The sign-in state is single-use, bound to this browser through the cookie and valid for 10 minutes; the provider request carries S256 PKCE and a nonce.",
+        "description": "A browser navigation, not an API call. The sign-in state is single-use, bound to this browser through the cookie and valid for 10 minutes; the provider request carries S256 PKCE, and an OpenID Connect request carries a nonce.",
         "tags": [
           "session"
         ],
         "security": [],
         "parameters": [
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "description": "Key of the provider to sign in with. Defaults to main. An unknown key is 404.",
+            "schema": {
+              "type": "string",
+              "default": "main"
+            }
+          },
           {
             "name": "redirect",
             "in": "query",
@@ -14789,6 +16434,67 @@
         }
       }
     },
+    "/api/v1/admin/session/oidc/callback/{key}": {
+      "get": {
+        "operationId": "finishOIDCSignInWithProvider",
+        "summary": "A further provider's or GitHub's redirect back: verifies the sign-in and starts a session",
+        "description": "Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure, as the main provider's callback does. The key must name a configured further provider or github; a state started for another provider is refused before any request goes to a provider. GitHub signs in only an identity already connected to a Sill account, identifies it by the numeric account id and updates the stored username; no email is read or stored.",
+        "tags": [
+          "session"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "Key of the further provider.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirect to the next page of the sign-in",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/v1/admin/session/passkey/begin": {
       "post": {
         "operationId": "beginPasskeyLogin",
@@ -14832,7 +16538,7 @@
       "post": {
         "operationId": "finishPasskeyLogin",
         "summary": "Sign in with a passkey; sets a verified session cookie",
-        "description": "A user-verified passkey satisfies the two-step verification requirement. The request body is the browser's PublicKeyCredential JSON, with keep_signed_in beside it when the person asked to stay signed in.",
+        "description": "A user-verified passkey satisfies the two-step verification requirement while passkeys count as a second step on the site. The request body is the browser's PublicKeyCredential JSON, with keep_signed_in and trust_browser beside it when the person asked for them, and second_step when it completes a sign-in that waits for its second step.",
         "tags": [
           "session"
         ],
@@ -14863,7 +16569,9 @@
                       "keep_signed_in": {
                         "type": "boolean",
                         "description": "Keep the person signed in, as on POST /api/v1/admin/session. Defaults to false."
-                      }
+                      },
+                      "trust_browser": {"type": "boolean", "description": "Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false."},
+                      "second_step": {"type": "boolean", "description": "Complete the sign-in whose pending session the cookie holds. A passkey of another account then answers 401 and starts no session, and so does a request without a waiting sign-in. Defaults to false."}
                     }
                   }
                 ]
@@ -14890,6 +16598,14 @@
               }
             }
           },
+          "202": {
+            "description": "Passkey accepted, but the site does not count it as a second step; Set-Cookie carries a pending cms_session as on POST /api/v1/admin/session",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["data"],
+              "properties": {"data": {"$ref": "#/components/schemas/TwoFactorChallenge"}}
+            }}}
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -14915,6 +16631,7 @@
       "post": {
         "operationId": "completeTwoFactorLogin",
         "summary": "Complete a password sign-in with an authenticator or recovery code; rotates the pending session cookie",
+        "description": "409 when the site's rules do not count the step that the caller gave.",
         "tags": ["session"],
         "security": [],
         "parameters": [
@@ -14928,7 +16645,9 @@
                 "type": "object",
                 "properties": {
                   "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Six-digit authenticator code; exactly one of code or recovery_code is required"},
-                  "recovery_code": {"type": "string", "minLength": 12, "maxLength": 12, "description": "Single-use recovery code; exactly one of code or recovery_code is required"}
+                  "recovery_code": {"type": "string", "minLength": 12, "maxLength": 12, "description": "Single-use recovery code; exactly one of code or recovery_code is required"},
+                  "trust_browser": {"type": "boolean", "description": "Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false."},
+                  "keep_signed_in": {"type": "boolean", "description": "Replace the first step's Keep me signed in choice for the finished session. Ignored while the session policy does not allow kept sessions. Omit it to keep the first step's choice."}
                 }
               }
             }
@@ -14943,9 +16662,18 @@
               }
             }
           },
+          "202": {
+            "description": "Code accepted, but the authenticator app no longer counts and the time to replace it is over; Set-Cookie carries a pending cms_session for the passkey set-up",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorChallenge"}}}
+              }
+            }
+          },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"},
           "422": {"$ref": "#/components/responses/ValidationError"},
           "429": {"$ref": "#/components/responses/TooManyRequests"},
           "500": {"$ref": "#/components/responses/InternalError"}
@@ -15091,7 +16819,7 @@
       },
       "delete": {
         "operationId": "deleteOtherSessions",
-        "summary": "Sign out every other session of the signed-in user",
+        "summary": "Sign out every other session of the signed-in user and end the trust in their browsers",
         "tags": [
           "session"
         ],
@@ -15320,7 +17048,7 @@
       "get": {
         "operationId": "getMyNotificationPreferences",
         "summary": "Read the signed-in user's notification preferences",
-        "description": "A user who has saved none gets email on, every event on and no quiet hours.",
+        "description": "A user who has saved none gets email on, every event on but drafts.digest, and no quiet hours.",
         "tags": [
           "session"
         ],
@@ -15357,7 +17085,7 @@
       "put": {
         "operationId": "putMyNotificationPreferences",
         "summary": "Replace the signed-in user's notification preferences",
-        "description": "Replaces every preference: an omitted field gets its default, and an event left out of events stays on. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false. Neither applies to the email about a sign-in that succeeded after failed tries, which is always sent, at once.",
+        "description": "Replaces every preference: an omitted field gets its default, and so does an event left out of events: drafts.digest is off, the others are on. A token with chosen scopes cannot change email_enabled, quiet_hours or drafts.digest: another value than the saved one answers 403, and a body without them leaves them as they are. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false. Neither applies to the email about a sign-in that succeeded after failed tries, which is always sent, at once.",
         "tags": [
           "session"
         ],
@@ -15811,7 +17539,7 @@
       "get": {
         "operationId": "getSectionStyles",
         "summary": "List the active theme's section styles",
-        "description": "The styles the site's active theme declares for each page section type, read from the renderer. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.",
+        "description": "The styles the site's active theme declares for each page section type, read from the renderer. One answer is kept for up to 15 seconds, but a theme save forgets it in every API process when the save commits. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.",
         "tags": [
           "entries"
         ],
@@ -15836,6 +17564,10 @@
                         "theme": {
                           "type": "string",
                           "description": "The active theme's key."
+                        },
+                        "server_theme": {
+                          "type": "string",
+                          "description": "The key of the theme that the renderer's SITE_THEME gives while none is chosen in the settings; absent when the renderer does not say."
                         },
                         "styles": {
                           "type": "object",
@@ -16070,7 +17802,8 @@
                 "reauth_password",
                 "reauth_totp",
                 "passkey",
-                "oidc"
+                "oidc",
+                "trusted_browser"
               ]
             }
           },
@@ -16191,7 +17924,8 @@
                 "reauth_password",
                 "reauth_totp",
                 "passkey",
-                "oidc"
+                "oidc",
+                "trusted_browser"
               ]
             }
           },
@@ -16218,7 +17952,7 @@
         ],
         "responses": {
           "200": {
-            "description": "time,result,method,device,ip_address,user_agent rows under a header row; time is in UTC",
+            "description": "time,result,method,device,ip_address,user_agent,provider_key,provider_name rows under a header row; time is in UTC",
             "content": {
               "text/csv": {
                 "schema": {
@@ -16482,6 +18216,7 @@
       "post": {
         "operationId": "beginPasskeyRegistration",
         "summary": "Start passkey registration after confirming the current password",
+        "description": "Also open to the pending session of a sign-in whose challenge had setup_required and the method passkey, for the person's first second step.",
         "tags": [
           "security"
         ],
@@ -16513,7 +18248,17 @@
                 "properties": {
                   "password": {
                     "type": "string",
-                    "description": "Current account password"
+                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6,
+                    "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"
+                  },
+                  "passkey": {
+                    "$ref": "#/components/schemas/PasskeyCredential",
+                    "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"
                   }
                 }
               }
@@ -16746,7 +18491,7 @@
       "delete": {
         "operationId": "deletePasskey",
         "summary": "Delete one of the signed-in user's passkeys after confirming the current password",
-        "description": "Also ends the user's other sessions that a passkey signed in, and those with no recorded method.",
+        "description": "Also ends the trust in the user's browsers and their other sessions that a passkey signed in, and those with no recorded method. The delete is refused with 409 when it would leave no password, accepted passkey or account of any configured single sign-on provider to sign in with.",
         "tags": [
           "security"
         ],
@@ -16787,7 +18532,17 @@
                 "properties": {
                   "password": {
                     "type": "string",
-                    "description": "Current account password"
+                    "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6,
+                    "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"
+                  },
+                  "passkey": {
+                    "$ref": "#/components/schemas/PasskeyCredential",
+                    "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"
                   }
                 }
               }
@@ -16809,6 +18564,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
@@ -16839,7 +18597,7 @@
         "summary": "Start authenticator enrollment and return its URI and recovery codes once",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password"], "properties": {"password": {"type": "string", "description": "Current account password"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password"], "properties": {"password": {"type": "string", "description": "Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in"}, "passkey": {"$ref": "#/components/schemas/PasskeyCredential", "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"}}}}}},
         "responses": {
           "200": {"description": "Enrollment started", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorEnrollment"}}}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -16853,10 +18611,10 @@
       "delete": {
         "operationId": "disableTwoFactor",
         "summary": "Turn off two-step verification unless policy requires the user's role to keep it",
-        "description": "Also ends the user's other sessions that a code or a recovery code signed in, and those with no recorded method.",
+        "description": "Also ends the trust in the user's browsers and their other sessions that a code or a recovery code signed in, and those with no recorded method.",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; exactly one of password or code is required"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; exactly one of password or code is required"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password"}, "passkey": {"$ref": "#/components/schemas/PasskeyCredential", "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"}}}}}},
         "responses": {
           "204": {"description": "Done"},
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -16872,6 +18630,7 @@
       "post": {
         "operationId": "completeTwoFactorEnrollment",
         "summary": "Enable the pending authenticator enrollment with a six-digit code",
+        "description": "Answers 409 when the policy stopped counting the authenticator app since the start. Ends the user's other sign-ins that wait for a set-up.",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["code"], "properties": {"code": {"type": "string", "minLength": 6, "maxLength": 6}}}}}},
@@ -16893,7 +18652,7 @@
         "summary": "Replace the user's recovery codes and return the new plaintext set once",
         "tags": ["security"],
         "security": [{"sessionCookie": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; exactly one of password or code is required"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; exactly one of password or code is required"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password"}, "passkey": {"$ref": "#/components/schemas/PasskeyCredential", "description": "A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in"}}}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"type": "object", "required": ["recovery_codes"], "properties": {"recovery_codes": {"type": "array", "items": {"type": "string"}, "minItems": 10, "maxItems": 10}}}}}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -16901,6 +18660,63 @@
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
           "422": {"$ref": "#/components/responses/ValidationError"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/security/trusted-browsers": {
+      "get": {
+        "operationId": "listTrustedBrowsers",
+        "summary": "List the browsers that skip the signed-in user's second step, newest first",
+        "description": "A user has at most 50: a new one ends the oldest. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.",
+        "tags": ["security"],
+        "parameters": [
+          {"$ref": "#/components/parameters/Limit"},
+          {"$ref": "#/components/parameters/Offset"}
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "required": ["data"],
+              "properties": {"data": {"type": "array", "items": {"$ref": "#/components/schemas/TrustedBrowser"}}}
+            }}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "delete": {
+        "operationId": "deleteTrustedBrowsers",
+        "summary": "Ask for the second step again on every browser of the signed-in user",
+        "description": "Nobody is signed out. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.",
+        "tags": ["security"],
+        "responses": {
+          "204": {"description": "Done"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/security/trusted-browsers/{id}": {
+      "delete": {
+        "operationId": "deleteTrustedBrowser",
+        "summary": "Ask for the second step again on one browser of the signed-in user",
+        "description": "Nobody is signed out. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.",
+        "tags": ["security"],
+        "parameters": [
+          {"$ref": "#/components/parameters/Id"}
+        ],
+        "responses": {
+          "204": {"description": "Done"},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
@@ -16999,7 +18815,7 @@
     "/api/v1/admin/security/two-factor-policy": {
       "get": {
         "operationId": "getTwoFactorPolicy",
-        "summary": "Read the roles required to use two-step verification",
+        "summary": "Read the two-step rules and how many people have a second step",
         "tags": ["security"],
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorPolicy"}}}}}},
@@ -17010,8 +18826,8 @@
       },
       "put": {
         "operationId": "putTwoFactorPolicy",
-        "summary": "Replace the roles required to use two-step verification",
-        "description": "Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.",
+        "summary": "Replace the two-step rules",
+        "description": "A role that stays on the list keeps the time it was first required, so saving does not start anybody's deadline again; taking a role off and adding it again does. Someone whose only second step stops counting has grace_days, from that save, to set up another one. The trust in every browser ends when a method stops counting. Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.",
         "tags": ["security"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TwoFactorPolicyInput"}}}},
         "responses": {
@@ -17116,6 +18932,219 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/audit-log/export": {
+      "get": {
+        "operationId": "exportAuditLog",
+        "summary": "Export audited writes as CSV",
+        "description": "The newest 10,000 rows the filter matches. Text a client sent that a spreadsheet would run as a formula starts with an apostrophe.",
+        "tags": [
+          "audit"
+        ],
+        "parameters": [
+          {
+            "name": "user",
+            "in": "query",
+            "required": false,
+            "description": "Only writes by this user id, or by this administrator viewing the admin as somebody",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "description": "Only this action, such as entries.create",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Only this object kind, such as entry",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "item",
+            "in": "query",
+            "required": false,
+            "description": "Only rows whose object id or object name contains this text, in any case; only the id for a caller who gets no names",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Only writes at or after this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "Only writes before this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "time,actor,impersonator,impersonated,via,token_id,token_name,action,object_kind,object_id,object_name,changes,actor_id,impersonator_id rows under a header row; time is in UTC",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/audit-log": {
+      "get": {
+        "operationId": "listAuditLog",
+        "summary": "List audited writes to the admin API, newest first, with keyset pagination",
+        "description": "One row for each successful write by an administrator, an API token, a connected app or an MCP client. Rows are kept for AUDIT_LOG_DAYS (default 365). A caller who may open neither the people directory nor entries gets no names.",
+        "tags": [
+          "audit"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "required": false,
+            "description": "Only writes by this user id, or by this administrator viewing the admin as somebody",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "description": "Only this action, such as entries.create",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Only this object kind, such as entry",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "item",
+            "in": "query",
+            "required": false,
+            "description": "Only rows whose object id or object name contains this text, in any case; only the id for a caller who gets no names",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Only writes at or after this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "Only writes before this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "next_cursor",
+                    "export_limit"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AuditLogRow"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "Pass as cursor for the next page; empty when this page is the last"
+                    },
+                    "export_limit": {
+                      "type": "integer",
+                      "description": "The most rows GET /api/v1/admin/audit-log/export returns"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -17386,6 +19415,126 @@
       }
     },
     "schemas": {
+      "AuditPerson": {
+        "type": "object",
+        "description": "The user a row names.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "AuditLogRow": {
+        "type": "object",
+        "description": "One audited write. object_name is empty when the write has no meaningful name; object_id is empty for writes with no single object.",
+        "required": [
+          "id",
+          "actor",
+          "impersonator",
+          "impersonated",
+          "token_id",
+          "token_name",
+          "via",
+          "action",
+          "object_kind",
+          "object_id",
+          "object_name",
+          "changes",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "actor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuditPerson"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The user who made the write; null when the caller may not see people's names, or the user was deleted."
+          },
+          "impersonator": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuditPerson"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The administrator viewing the admin as actor when the write was made; null otherwise, and once that administrator is deleted."
+          },
+          "impersonated": {
+            "type": "boolean",
+            "description": "True when an administrator made the write while viewing the admin as actor. It stays true once that administrator is deleted."
+          },
+          "token_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Id of the API token, or of the connected app's grant; null for a browser session."
+          },
+          "token_name": {
+            "type": "string",
+            "description": "Name of the API token or connected app the write came through; empty for a browser session, and when the caller may open neither the people directory nor entries."
+          },
+          "via": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "api_token",
+              "connected_app",
+              "mcp"
+            ],
+            "description": "Where the write came from: a browser session, an API token, a connected app, or an MCP client."
+          },
+          "action": {
+            "type": "string",
+            "description": "What happened, such as entries.create or users.delete."
+          },
+          "object_kind": {
+            "type": "string",
+            "description": "The kind of object the write changed, such as entry or user."
+          },
+          "object_id": {
+            "type": "string",
+            "description": "Id of the object the write changed; empty when the write has no single object."
+          },
+          "object_name": {
+            "type": "string",
+            "description": "Name of the object when the write was recorded, at most 200 characters; empty when the write has no meaningful name, and when the caller may open neither the people directory nor entries."
+          },
+          "changes": {
+            "type": "integer",
+            "description": "How many changes the row counts; more than one for a bulk write or repeated draft saves."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When repeated draft saves last updated the row; equal to created_at otherwise."
+          }
+        }
+      },
       "ContentModel": {
         "type": "object",
         "required": [
@@ -18296,6 +20445,14 @@
             "type": "string",
             "description": "Name of the DKIM key, such as s1; empty leaves DKIM unchecked",
             "maxLength": 100
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "updated_at from the settings this save was made against; the save fails with 409 if the sender was saved since. Missing or null skips the check"
           }
         }
       },
@@ -18309,7 +20466,12 @@
           "driver",
           "default_name",
           "default_address",
-          "domain_check"
+          "domain_check",
+          "sender_refusal",
+          "webhooks",
+          "updated_at",
+          "updated_by_name",
+          "updated_by_email"
         ],
         "properties": {
           "sender_name": {
@@ -18362,6 +20524,57 @@
               }
             ],
             "description": "The last check of the current domain and selector; null before one"
+          },
+          "sender_refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailSenderRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The mail server's last refusal of sender_address. Null when it has taken a mail from that address since, when another address was saved, and when the server sends no mail"
+          },
+          "webhooks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailWebhook"
+            },
+            "description": "Every mail provider that can report returned mail"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the sender, reply address or DKIM selector were last saved; 1970-01-01T00:00:00Z when they never were. A switch or a domain check leaves it as it is"
+          },
+          "updated_by_name": {
+            "type": ["string", "null"],
+            "description": "Name of the user who last saved the sender, reply address or DKIM selector. Null when nobody did, when the user was deleted, for a save from before Sill recorded this, and for callers with neither users:manage nor entries:read"
+          },
+          "updated_by_email": {
+            "type": ["string", "null"],
+            "description": "Email address of the user who last saved the sender, reply address or DKIM selector. Null when nobody did or the user was deleted, and for callers without users:manage"
+          }
+        }
+      },
+      "EmailSenderRefusal": {
+        "type": "object",
+        "required": [
+          "refused_at",
+          "code"
+        ],
+        "properties": {
+          "refused_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When a mail was last refused because of its sender. Sill sent that mail again with MAIL_FROM"
+          },
+          "code": {
+            "type": "integer",
+            "description": "SMTP reply code of the refusal, such as 553",
+            "minimum": 400,
+            "maximum": 599
           }
         }
       },
@@ -18481,7 +20694,7 @@
             "additionalProperties": {
               "type": "boolean"
             },
-            "description": "Switch per event key: token.expiring and invite.renewal_requested"
+            "description": "Switch per event key: token.expiring, invite.renewal_requested and drafts.digest"
           }
         }
       },
@@ -18503,13 +20716,136 @@
           },
           "lang": {
             "type": "string",
-            "description": "Language code of the mail"
+            "description": "Language code of the built-in text; empty for an edited text, which can be in any language"
           },
           "subject": {
             "type": "string"
           },
           "text": {
             "type": "string"
+          }
+        }
+      },
+      "EmailText": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "description",
+          "subject",
+          "text",
+          "edited",
+          "problem",
+          "placeholders",
+          "updated_at",
+          "updated_by_name",
+          "updated_by_email"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string",
+            "description": "With placeholders, such as {link}"
+          },
+          "text": {
+            "type": "string",
+            "description": "With placeholders, such as {link}"
+          },
+          "edited": {
+            "type": "boolean",
+            "description": "Whether an administrator edited it; false for the built-in text"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the edited text can't be sent, after an update of Sill that changed the placeholders. The mail then goes out with the built-in text. Null when there is no problem"
+          },
+          "placeholders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailPlaceholder"
+            }
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the text was last edited or restored; 1970-01-01T00:00:00Z when neither happened"
+          },
+          "updated_by_name": {
+            "type": ["string", "null"],
+            "description": "Name of the user who last edited or restored the text. Null when nobody did, when the user was deleted, for an edit from before Sill recorded this, and for callers with neither users:manage nor entries:read"
+          },
+          "updated_by_email": {
+            "type": ["string", "null"],
+            "description": "Email address of the user who last edited or restored the text. Null when nobody did or the user was deleted, and for callers without users:manage"
+          }
+        }
+      },
+      "EmailPlaceholder": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "sample",
+          "required",
+          "text_only"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name without the braces"
+          },
+          "description": {
+            "type": "string"
+          },
+          "sample": {
+            "type": "string",
+            "description": "The made-up value in previews and tests"
+          },
+          "required": {
+            "type": "boolean",
+            "description": "Whether the text must have it"
+          },
+          "text_only": {
+            "type": "boolean",
+            "description": "Whether the subject can't have it"
+          }
+        }
+      },
+      "EmailTextInput": {
+        "type": "object",
+        "required": [
+          "subject",
+          "text"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "One line with the placeholders of the mail",
+            "maxLength": 150
+          },
+          "text": {
+            "type": "string",
+            "description": "Plain text with the placeholders of the mail",
+            "maxLength": 5000
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "updated_at from the text this save was made against; the save fails with 409 if the text was saved or restored since. Missing or null skips the check. A preview ignores it"
           }
         }
       },
@@ -18547,6 +20883,76 @@
           }
         }
       },
+      "EmailMark": {
+        "type": "object",
+        "required": [
+          "id",
+          "address",
+          "kind",
+          "reason",
+          "marked_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "In lower case; null for a token without users:manage"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "returned",
+              "spam"
+            ],
+            "description": "returned: a mail came back for good. spam: the owner of the address marked a mail as spam"
+          },
+          "reason": {
+            "type": "string",
+            "description": "What the provider gave as the reason, as plain text; empty when it gave none, a week after marked_at, and for a token without users:manage",
+            "maxLength": 300
+          },
+          "marked_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EmailWebhook": {
+        "type": "object",
+        "required": [
+          "provider",
+          "name",
+          "url",
+          "secret_set"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "resend",
+              "mailgun"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Address to enter at the provider"
+          },
+          "secret_set": {
+            "type": "boolean",
+            "description": "Whether the server's environment has the provider's signing secret. Without it the webhook answers 404"
+          }
+        }
+      },
       "EmailFailure": {
         "type": "object",
         "required": [
@@ -18554,12 +20960,14 @@
           "name",
           "reason",
           "failed_at",
-          "retrying"
+          "retrying",
+            "returned",
+            "address"
         ],
         "properties": {
           "kind": {
             "type": "string",
-            "description": "Key of the mail, or notification when the event is no longer known"
+            "description": "Key of the mail, notification when the event is no longer known, or test for a returned test"
           },
           "name": {
             "type": "string"
@@ -18574,6 +20982,17 @@
           "retrying": {
             "type": "boolean",
             "description": "Whether Sill tries again by itself"
+          },
+          "returned": {
+            "type": "boolean",
+            "description": "Whether another server returned the mail after the mail server took it"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Recipient of a returned mail; null for the others, and for a token without users:manage"
           }
         }
       },
@@ -19961,6 +22380,267 @@
           }
         }
       },
+      "CommentEntry": {
+          "type": "object",
+          "description": "The entry a comment belongs to. For an unpublished entry the caller may not open it holds only id, lang and restricted; otherwise everything but restricted is present.",
+          "required": [
+              "id",
+              "lang"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "type": {
+                  "type": "string"
+              },
+              "slug": {
+                  "type": "string"
+              },
+              "lang": {
+                  "type": "string"
+              },
+              "title": {
+                  "type": "string"
+              },
+              "status": {
+                  "type": "string",
+                  "enum": [
+                      "draft",
+                      "scheduled",
+                      "published",
+                      "private",
+                      "trash"
+                  ]
+              },
+              "restricted": {
+                  "type": "boolean",
+                  "description": "True when the caller may not open the entry; absent otherwise"
+              }
+          }
+      },
+      "Comment": {
+          "type": "object",
+          "required": [
+              "id",
+              "entry_id",
+              "name",
+              "body",
+              "state",
+              "version",
+              "created_at",
+              "updated_at",
+              "state_changed_at",
+              "entry"
+          ],
+          "properties": {
+              "id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "entry_id": {
+                  "type": "string",
+                  "format": "uuid"
+              },
+              "parent_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "First comment this reply belongs to; absent on a first comment"
+              },
+              "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+              },
+              "email": {
+                  "type": "string",
+                  "format": "email",
+                  "maxLength": 254,
+                  "description": "Private moderator-only address; absent when the comment has none"
+              },
+              "body": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 5000
+              },
+              "state": {
+                  "type": "string",
+                  "enum": [
+                      "pending",
+                      "approved",
+                      "spam",
+                      "trash"
+                  ]
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 1
+              },
+              "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+              },
+              "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+              },
+              "state_changed_at": {
+                  "type": "string",
+                  "format": "date-time"
+              },
+              "source": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "description": "Import source; absent when empty"
+              },
+              "original_id": {
+                  "type": "string",
+                  "maxLength": 255,
+                  "description": "Id in the import source; absent when empty"
+              },
+              "original_date": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Creation time in the import source; absent when unknown"
+              },
+              "entry": {
+                  "$ref": "#/components/schemas/CommentEntry"
+              }
+          }
+      },
+      "CommentStateInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "state",
+              "version"
+          ],
+          "properties": {
+              "state": {
+                  "type": "string",
+                  "enum": [
+                      "pending",
+                      "approved",
+                      "spam",
+                      "trash"
+                  ]
+              },
+              "version": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Version read from the comment; a stale one is a 409"
+              }
+          }
+      },
+      "CommentBulkInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "items",
+              "state"
+          ],
+          "properties": {
+              "items": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                          "id",
+                          "version"
+                      ],
+                      "properties": {
+                          "id": {
+                              "type": "string",
+                              "format": "uuid"
+                          },
+                          "version": {
+                              "type": "integer",
+                              "minimum": 1
+                          }
+                      }
+                  }
+              },
+              "state": {
+                  "type": "string",
+                  "enum": [
+                      "pending",
+                      "approved",
+                      "spam",
+                      "trash"
+                  ]
+              }
+          }
+      },
+      "CommentDeleteByEmailInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "email"
+          ],
+          "properties": {
+              "email": {
+                  "type": "string",
+                  "format": "email",
+                  "maxLength": 254
+              }
+          }
+      },
+      "CommentsSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+              "enabled",
+              "types",
+              "blocked_words"
+          ],
+          "description": "Comment moderation settings. The object replaces all three values when saved; types may hold only declared content types with public pages.",
+          "properties": {
+              "enabled": {
+                  "type": "boolean",
+                  "description": "Whether visitor comments are enabled where a type allows them; false on a new site"
+              },
+              "types": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                      "type": "string"
+                  },
+                  "description": "Declared content types with public pages whose entries take comments"
+              },
+              "blocked_words": {
+                  "type": "array",
+                  "maxItems": 1000,
+                  "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                  },
+                  "description": "Literal strings a later public submission check refuses"
+              }
+          }
+      },
+      "PublicCommentsSettings": {
+          "type": "object",
+          "required": [
+              "enabled",
+              "types"
+          ],
+          "properties": {
+              "enabled": {
+                  "type": "boolean"
+              },
+              "types": {
+                  "type": "array",
+                  "items": {
+                      "type": "string"
+                  }
+              }
+          }
+      },
       "Entry": {
         "type": "object",
         "properties": {
@@ -20107,6 +22787,10 @@
           "excerpt": {
             "type": "string",
             "description": "Short summary for lists and previews; empty when not set."
+          },
+          "comments_closed": {
+            "type": "boolean",
+            "description": "True closes comments on this entry. False does not open them when the site or type settings have comments off."
           },
           "focus_keyword": {
             "type": "string",
@@ -20259,13 +22943,14 @@
           "version",
           "translation_status",
           "source_changed",
-          "excerpt"
+          "excerpt",
+          "comments_closed"
         ]
       },
       "EntryLive": {
         "type": "object",
         "description": "The published content fields a working draft replaces. Present with has_draft on admin reads of one entry.",
-        "required": ["title", "slug", "body", "seo", "excerpt"],
+        "required": ["title", "slug", "body", "seo", "excerpt", "comments_closed"],
         "properties": {
           "title": {"type": "string"},
           "slug": {"type": "string"},
@@ -20277,6 +22962,7 @@
             "description": "The live entry's cover image; absent when it has none."
           },
           "excerpt": {"type": "string"},
+          "comments_closed": {"type": "boolean"},
           "fields": {
             "type": "object",
             "description": "The live entry's custom field values, by field key.",
@@ -20331,14 +23017,14 @@
           },
           "body": {
             "$ref": "#/components/schemas/Body",
-            "description": "The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. The addresses of its links may take up 2 MiB, counted for every piece of text in a link, and its texts may insert 1,000 globals. A body stored before these limits still loads"
+            "description": "The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. The addresses of its links may take up 2 MiB, counted for every piece of text in a link, and one link address may have at most 2,048 characters; its texts may insert 1,000 globals. A longer link address the entry already holds can be saved unchanged, and sill entries import keeps it. A body stored before these limits still loads"
           },
           "seo": {
             "$ref": "#/components/schemas/Seo"
           },
           "fields": {
             "type": "object",
-            "description": "Custom field values by field key. Omitted keeps them all; a key left out keeps its value, or takes the field's default when it has none; null clears it. A value the field does not take, a required field without a value and a key the type does not declare are refused with 422 on fields.<key>. At most 256 KiB together. A change to a published entry goes to its working draft. A field that is not translatable is changed on the entry its translations follow. An admin-only field needs a caller with entries:read. When type changes, only values of fields both types declare are kept, and an admin-only one only where the new type's field is admin-only too.",
+            "description": "Custom field values by field key. Omitted keeps them all; a key left out keeps its value, or takes the field's default when it has none; null clears it. A value the field does not take, a required field without a value and a key the type does not declare are refused with 422 on fields.<key>. So is a URL field whose address has more than 2,048 characters, unless the entry already holds that address unchanged; sill entries import keeps longer addresses. At most 256 KiB together. A change to a published entry goes to its working draft. A field that is not translatable is changed on the entry its translations follow. An admin-only field needs a caller with entries:read. When type changes, only values of fields both types declare are kept, and an admin-only one only where the new type's field is admin-only too.",
             "additionalProperties": {
               "type": [
                 "string",
@@ -20374,6 +23060,10 @@
             "type": "string",
             "maxLength": 1000,
             "description": "Omitted keeps the current excerpt; an empty string clears it."
+          },
+          "comments_closed": {
+            "type": "boolean",
+            "description": "Omitted keeps the current value. true closes comments on this entry; false allows them again where the site and type settings allow them."
           },
           "focus_keyword": {
             "type": "string",
@@ -20929,6 +23619,10 @@
             "enum": ["person", "agent"],
             "description": "agent when that save used an API token or OAuth app."
           },
+          "comments_closed": {
+            "type": "boolean",
+            "description": "Whether comments were closed on the entry at this revision"
+          },
           "impersonator": {
             "$ref": "#/components/schemas/Impersonator",
             "description": "Absent unless an administrator made the save while viewing as its author."
@@ -20943,7 +23637,8 @@
           "created_at",
           "author_name",
           "note",
-          "actor_type"
+          "actor_type",
+          "comments_closed"
         ],
         "description": "List responses omit body, seo and fields"
       },
@@ -21393,7 +24088,7 @@
           "values": {
             "type": "object",
             "additionalProperties": {},
-            "description": "Replaces every language's value; a null or empty value removes that language's value"
+            "description": "Replaces every language's value; a null or empty value removes that language's value. A link's href has at most 2,048 characters, unless the global already holds the same longer address"
           }
         },
         "required": [
@@ -22532,12 +25227,140 @@
       },
       "Role": {
         "type": "string",
-        "enum": [
-          "contributor",
-          "author",
-          "editor",
-          "administrator"
-        ]
+        "description": "Key of a role: administrator, editor, author, contributor or that of a custom role. GET /api/v1/admin/roles lists them."
+      },
+      "RoleCapability": {
+        "type": "object",
+        "required": [
+          "capability",
+          "requires",
+          "always"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string"
+          },
+          "requires": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a role must hold as well; a save without them is a 422"
+          },
+          "always": {
+            "type": "boolean",
+            "description": "Every custom role holds it, whether a save names it or not"
+          }
+        }
+      },
+      "RoleDetails": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "description",
+          "built_in",
+          "capabilities",
+          "people",
+          "open_invites",
+          "updated_at"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "built_in": {
+            "type": "boolean",
+            "description": "Can be copied, but not changed or deleted"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sorted"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Accounts with the role, deactivated ones included"
+          },
+          "open_invites": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Invitations with the role that were neither used nor revoked, expired ones included"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RoleInput": {
+        "type": "object",
+        "required": [
+          "label",
+          "capabilities"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "Unique, whatever the case"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Added to what every custom role holds: entries:read, tokens:manage_own and preferences:manage_own"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The updated_at that was read. When it is sent and the role changed since, the save is a 409"
+          }
+        }
+      },
+      "NewRole": {
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "Unique, whatever the case"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Added to what every custom role holds: entries:read, tokens:manage_own and preferences:manage_own"
+          },
+          "copy_of": {
+            "$ref": "#/components/schemas/Role",
+            "description": "Role to take the capabilities and the description from, where the request leaves them out. Capabilities that are for administrators only are not copied, and a role that has them gives no description. Without copy_of, capabilities is required"
+          }
+        }
       },
       "DirectoryUser": {
         "allOf": [
@@ -22547,6 +25370,10 @@
           {
             "type": "object",
             "properties": {
+              "can_edit_entries": {
+                "type": "boolean",
+                "description": "Whether the user's role may edit entries, which an author needs"
+              },
               "can_publish": {
                 "type": "boolean",
                 "description": "Whether the user can publish now: their role allows it and publishing was not withdrawn"
@@ -22566,15 +25393,33 @@
                 "format": "date-time",
                 "description": "Latest admin session activity or successful sign-in"
               },
+              "has_second_step": {
+                "type": "boolean",
+                "description": "Whether the user has set up an authenticator app or a passkey. Left out for a scoped or OAuth token"
+              },
+              "email_mark": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "returned",
+                  "spam",
+                  null
+                ],
+                "description": "Why the address gets no notification mail: a mail to it came back for good, or its owner marked one as spam. Null when it does"
+              },
               "two_factor_unreadable": {
                 "type": "boolean",
                 "description": "No configured server key opens the user's two-step verification secret, so their codes fail until an administrator resets it"
               }
             },
             "required": [
+              "can_edit_entries",
               "can_publish",
               "deactivated_at",
               "last_active_at",
+              "email_mark",
               "two_factor_unreadable"
             ]
           }
@@ -22592,12 +25437,22 @@
           },
           "role": {
             "$ref": "#/components/schemas/Role"
+          },
+          "role_name": {
+            "type": "string",
+            "description": "What the site calls the role"
+          },
+          "can_edit_entries": {
+            "type": "boolean",
+            "description": "Whether the user's role may edit entries, which an author needs"
           }
         },
         "required": [
           "id",
           "name",
-          "role"
+          "role",
+          "role_name",
+          "can_edit_entries"
         ]
       },
       "User": {
@@ -22643,6 +25498,10 @@
           {
             "type": "object",
             "properties": {
+              "role_name": {
+                "type": "string",
+                "description": "What the site calls the role"
+              },
               "display_name": {
                 "type": "string"
               },
@@ -22671,7 +25530,7 @@
               },
               "edits_own_published": {
                 "type": "boolean",
-                "description": "True when the caller may edit their own entries after they leave draft: entries:edit_any, or entries:edit_own as any role but contributor. Contributors may edit only their own drafts. Follows token scopes."
+                "description": "True when the caller may edit their own entries after they leave draft: entries:edit_any, or entries:edit_own with a role that can publish its own entries. With another role they may edit only their own drafts. Follows token scopes, and withdrawn publishing does not change it."
               },
               "avatar_media_id": {
                 "type": [
@@ -22697,12 +25556,22 @@
                 "type": "boolean",
                 "description": "True when the password policy's change_every_days is set and the user's password is older than that. A reminder only; sign-in never depends on it. Always false for a user without a password."
               },
+              "password_changed_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the password was last set; absent for a user without a password, for a token limited to scopes and while viewing as another user"
+              },
               "password_age_days": {
                 "type": [
                   "integer",
                   "null"
                 ],
                 "description": "Whole days since the password was set; null unless password_change_due is true"
+              },
+              "two_factor_deadline": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When sign-in starts to ask the caller to set up two-step verification. Present only while that is still to come and the caller has no authenticator app or passkey; always absent for scoped tokens."
               },
               "session_expires_at": {
                 "type": "string",
@@ -23287,10 +26156,12 @@
             "type": "string"
           },
           "role": {
-            "$ref": "#/components/schemas/Role"
+            "$ref": "#/components/schemas/Role",
+            "description": "Empty when the role was deleted after the invite was used or revoked"
           },
           "can_publish": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether the person can publish once they accept: the role allows it and it was not switched off"
           },
           "note": {
             "type": "string"
@@ -23431,6 +26302,7 @@
         "required": [
           "email",
           "role",
+          "role_name",
           "can_publish",
           "invited_by_name",
           "expires_at",
@@ -23444,8 +26316,13 @@
           "role": {
             "$ref": "#/components/schemas/Role"
           },
+          "role_name": {
+            "type": "string",
+            "description": "What the site calls the role"
+          },
           "can_publish": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether the person can publish once they accept: the role allows it and it was not switched off"
           },
           "invited_by_name": {
             "type": "string"
@@ -23813,11 +26690,11 @@
               "integer",
               "null"
             ],
-            "description": "Of the last attempt; null when no response arrived"
+            "description": "Of the last attempt, or of the one that arrived while status is delivered, as are error, duration_ms, last_attempt_at and response_body; null when no response arrived"
           },
           "error": {
             "type": "string",
-            "description": "Why the last attempt failed, empty when it did not; a fixed text for a caller without webhooks:manage"
+            "description": "Why the last attempt failed, empty when it did not and while status is delivered; a fixed text for a caller without webhooks:manage"
           },
           "duration_ms": {
             "type": [
@@ -24088,7 +26965,9 @@
           "cache_lifetime_default_seconds",
           "render_mode",
           "effective_render_mode",
-          "language_fallback"
+          "language_fallback",
+          "theme",
+          "comments"
         ],
         "properties": {
           "agent_settings": {
@@ -24190,6 +27069,12 @@
           },
           "seo_templates": {
             "$ref": "#/components/schemas/SeoTemplates"
+          },
+          "theme": {
+            "$ref": "#/components/schemas/ThemeSettings"
+          },
+          "comments": {
+            "$ref": "#/components/schemas/CommentsSettings"
           }
         }
       },
@@ -24206,7 +27091,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "updated_at from the settings this save was made against; the save fails with 409 if they changed since. Missing or null skips the check"
+            "description": "updated_at from the settings this save was made against; the save fails with 409 if they changed since. 0001-01-01T00:00:00Z stands for settings that were never saved. Missing or null skips the check"
           },
           "default_share_image_id": {
             "type": [
@@ -24337,6 +27222,10 @@
               }
             }
           },
+          "comments": {
+            "$ref": "#/components/schemas/CommentsSettings",
+            "description": "Missing keeps the saved values. An object replaces them all."
+          },
           "render_mode": {
             "type": [
               "string",
@@ -24383,6 +27272,122 @@
           },
           "seo_templates": {
             "$ref": "#/components/schemas/SeoTemplates"
+          },
+          "theme": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The theme to use; null or left out leaves the choice to the server's SITE_THEME variable"
+              },
+              "options": {
+                "type": "object",
+                "description": "Replaces the options of the themes it names and keeps those of the others",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ThemeOptionValues"
+                }
+              }
+            },
+            "description": "Leave it out to keep the stored theme and options. The options of a theme apply while it is the chosen one."
+          }
+        }
+      },
+      "Theme": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "description",
+          "options"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]+$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "description": "What an administrator can set for the theme; empty for a theme without options",
+            "items": {
+              "$ref": "#/components/schemas/ThemeOption"
+            }
+          }
+        }
+      },
+      "ThemeOption": {
+        "type": "object",
+        "required": [
+          "key",
+          "type",
+          "label",
+          "description"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]+$"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "color",
+              "image",
+              "text"
+            ],
+            "description": "color is a hex colour such as #0057b8, dark enough to read on the theme's background; image is the id of an image in the media library; text is plain text whose line breaks are kept"
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "default": {
+            "type": "string",
+            "description": "The theme's own colour, which an empty value keeps; absent for the other types"
+          },
+          "max_length": {
+            "type": "integer",
+            "description": "The most characters a text holds; absent for the other types"
+          }
+        }
+      },
+      "ThemeOptionValues": {
+        "type": "object",
+        "description": "Values by option key. An empty value or a missing option is the theme's own look.",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "ThemeSettings": {
+        "type": "object",
+        "required": [
+          "key",
+          "options"
+        ],
+        "properties": {
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The chosen theme; null while the server's SITE_THEME variable decides. A key that GET /themes does not list is a theme that left the code: the site then uses the starter theme."
+          },
+          "options": {
+            "type": "object",
+            "description": "Option values by theme key. A theme keeps its own while another is chosen.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ThemeOptionValues"
+            }
           }
         }
       },
@@ -24485,7 +27490,8 @@
         "required": [
           "analytics",
           "seo_templates",
-          "languages"
+          "languages",
+          "comments"
         ],
         "properties": {
           "agent_settings": {
@@ -24563,6 +27569,9 @@
           },
           "seo_templates": {
             "$ref": "#/components/schemas/SeoTemplates"
+          },
+          "comments": {
+            "$ref": "#/components/schemas/PublicCommentsSettings"
           }
         }
       },
@@ -24615,14 +27624,27 @@
               "totp",
               "recovery_code",
               "passkey",
-              "oidc"
+              "oidc",
+              "trusted_browser"
             ],
-            "description": "The step that completed the sign-in. Absent for a session that started before this was recorded"
+            "description": "The step that completed the sign-in; trusted_browser is a password on a browser that skips the second step. Absent for a session that started before this was recorded"
           },
           "keep_signed_in": {
             "type": "boolean",
             "description": "True when the person asked to stay signed in and the longer limits apply to this session now"
           }
+        }
+      },
+      "TrustedBrowser": {
+        "type": "object",
+        "required": ["id", "current", "device", "created_at", "last_used_at", "expires_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "current": {"type": "boolean", "description": "True for the browser that sent this request"},
+          "device": {"type": "string", "description": "Browser and operating system summary derived from the user agent"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "last_used_at": {"type": ["string", "null"], "format": "date-time", "description": "The last sign-in that skipped the second step; null before the first"},
+          "expires_at": {"type": "string", "format": "date-time", "description": "30 days after created_at; signing in does not move it"}
         }
       },
       "LoginHistoryEntry": {
@@ -24662,8 +27684,16 @@
           },
           "method": {
             "type": "string",
-            "enum": ["password", "totp", "recovery_code", "reauth_password", "reauth_totp", "passkey", "oidc"],
-            "description": "Credential step whose result this entry records"
+            "enum": ["password", "totp", "recovery_code", "reauth_password", "reauth_totp", "passkey", "oidc", "trusted_browser"],
+            "description": "Credential step whose result this entry records; trusted_browser is a password on a browser that skips the second step"
+          },
+          "provider_key": {
+            "type": "string",
+            "description": "Key of the single sign-on provider this attempt used (`main`, a key of OIDC_PROVIDERS, or `github` for the GitHub OAuth provider); absent before it was recorded and for every other method. Never an issuer address"
+          },
+          "provider_name": {
+            "type": "string",
+            "description": "Display name of the single sign-on provider when this attempt was recorded; absent before it was recorded and for every other method. Never an issuer address or an account email address"
           }
         }
       },
@@ -24700,6 +27730,58 @@
             ],
             "format": "date-time",
             "description": "When a sign-in succeeded after the failures; null when none did"
+          }
+        }
+      },
+      "ConnectedAccount": {
+        "type": "object",
+        "required": [
+          "id",
+          "provider",
+          "email",
+          "connected_at",
+          "current"
+        ],
+        "description": "A connected provider account. The provider subject and other claims are never exposed.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider": {
+            "type": "string",
+            "description": "Provider display name for a provider configured now, or its issuer for one no longer configured."
+          },
+          "provider_key": {
+            "type": "string",
+            "description": "Key of the configured provider this account belongs to; absent for an issuer no longer configured."
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "email"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  ""
+                ]
+              }
+            ],
+            "description": "Verified email the provider gave when the account was connected or last used. Empty only for an account without one, which `include=without_email` adds to the list."
+          },
+          "connected_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether the account is of a provider configured now."
+          },
+          "username": {
+            "type": "string",
+            "description": "Username the provider gave when the account was connected or last used; present for GitHub."
           }
         }
       },
@@ -24889,19 +27971,24 @@
       },
       "TwoFactorChallenge": {
         "type": "object",
-        "required": ["two_factor_required", "setup_required"],
+        "required": ["two_factor_required", "setup_required", "method", "can_trust_browser", "can_use_recovery_code"],
         "properties": {
           "two_factor_required": {"type": "boolean", "const": true},
-          "setup_required": {"type": "boolean", "description": "True when policy requires the role and the user still has to enroll an authenticator"}
+          "setup_required": {"type": "boolean", "description": "True when policy requires the role and the user has to set up a second step first"},
+          "method": {"type": "string", "enum": ["totp", "passkey"], "description": "What to verify, or to set up when setup_required is true. For totp send a code to POST /api/v1/admin/session/two-factor. For passkey sign in with POST /api/v1/admin/session/passkey/begin and finish, after registering one with the pending session when setup_required is true."},
+          "can_trust_browser": {"type": "boolean", "description": "True when the next step may send trust_browser"},
+          "can_use_recovery_code": {"type": "boolean", "description": "True when a recovery code works in place of the method. False during set-up, and for an authenticator app that no longer counts and is all the user has."}
         }
       },
       "TwoFactorStatus": {
         "type": "object",
-        "required": ["enabled", "required", "recovery_codes_remaining"],
+        "required": ["enabled", "required", "recovery_codes_remaining", "allowed_methods", "allow_trusted_browsers"],
         "properties": {
           "enabled": {"type": "boolean"},
           "required": {"type": "boolean", "description": "True when policy requires the user's role to use two-step verification"},
           "recovery_codes_remaining": {"type": "integer", "minimum": 0},
+          "allowed_methods": {"type": "array", "items": {"type": "string", "enum": ["totp", "passkey"]}, "description": "The second steps that count on this site: an authenticator app (totp), a passkey, or both"},
+          "allow_trusted_browsers": {"type": "boolean", "description": "True when a sign-in may ask to skip the second step on this browser for 30 days"},
           "updated_at": {"type": "string", "format": "date-time"}
         }
       },
@@ -24917,7 +28004,8 @@
         "type": "object",
         "required": [
           "enabled",
-          "name"
+          "name",
+          "providers"
         ],
         "properties": {
           "enabled": {
@@ -24925,7 +28013,54 @@
           },
           "name": {
             "type": "string",
-            "description": "Provider name for the sign-in button; empty when single sign-on is off."
+            "description": "Main provider name for the sign-in button; empty when no main provider is configured."
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OIDCProviderSummary"
+            },
+            "description": "Every configured provider, main first. Issuer addresses are never exposed to anonymous callers."
+          }
+        }
+      },
+      "OIDCProviderSummary": {
+        "type": "object",
+        "required": [
+          "key",
+          "name"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Provider key: main for the provider OIDC_ISSUER_URL configures, a key from OIDC_PROVIDERS, or github for the GitHub OAuth provider."
+          },
+          "name": {
+            "type": "string",
+            "description": "Provider name for the sign-in button."
+          }
+        }
+      },
+      "OIDCProviderUsage": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "users"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Provider key."
+          },
+          "name": {
+            "type": "string",
+            "description": "Provider name from the server configuration."
+          },
+          "users": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of users with an account of this provider."
           }
         }
       },
@@ -24947,13 +28082,8 @@
             "description": "Email domains that may sign in; empty allows any."
           },
           "default_role": {
-            "type": "string",
-            "enum": [
-              "editor",
-              "author",
-              "contributor"
-            ],
-            "description": "Role of accounts created at their first sign-in."
+            "$ref": "#/components/schemas/Role",
+            "description": "Role of accounts created at their first sign-in: any but administrator."
           },
           "invite_only": {
             "type": "boolean",
@@ -24969,6 +28099,8 @@
         "type": "object",
         "required": [
           "provider",
+          "users",
+          "providers",
           "allowed_domains",
           "default_role",
           "invite_only",
@@ -24978,7 +28110,19 @@
         "properties": {
           "provider": {
             "type": "string",
-            "description": "Provider name from the server configuration; empty when single sign-on is off."
+            "description": "Main provider name from the server configuration; empty when no main provider is configured."
+          },
+          "users": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of users with an account of the main provider."
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OIDCProviderUsage"
+            },
+            "description": "Every configured provider with its user count, main first."
           },
           "allowed_domains": {
             "type": "array",
@@ -24989,13 +28133,8 @@
             "description": "Email domains that may sign in; empty allows any."
           },
           "default_role": {
-            "type": "string",
-            "enum": [
-              "editor",
-              "author",
-              "contributor"
-            ],
-            "description": "Role of accounts created at their first sign-in."
+            "$ref": "#/components/schemas/Role",
+            "description": "Role of accounts created at their first sign-in: any but administrator."
           },
           "invite_only": {
             "type": "boolean",
@@ -25013,9 +28152,44 @@
       },
       "TwoFactorPolicy": {
         "type": "object",
-        "required": ["required_roles", "updated_at"],
+        "required": ["required_roles", "grace_days", "people", "updated_at"],
         "properties": {
-          "required_roles": {"type": "array", "items": {"type": "string", "enum": ["administrator", "editor", "author", "contributor"]}},
+          "required_roles": {"type": "array", "items": {"$ref": "#/components/schemas/Role"}},
+          "grace_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 90,
+            "description": "Days a person may still sign in without a second step, counted from when their role was first required, from when they got the role or from when a method they had set up stopped counting, whichever is latest. 0 asks at the next sign-in."
+          },
+          "allowed_methods": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["totp", "passkey"]},
+            "description": "The second steps that count: an authenticator app (totp), a passkey, or both. Absent for a scoped or OAuth token."
+          },
+          "allow_trusted_browsers": {"type": "boolean", "description": "Whether people may skip the second step on a browser for 30 days. Absent for a scoped or OAuth token."},
+          "people": {
+            "type": "array",
+            "description": "Every role with its active users, by whether they have a second step that counts. Empty for a scoped or OAuth token.",
+            "items": {
+              "type": "object",
+              "required": [
+                "role",
+                "with_second_step",
+                "without_second_step"
+              ],
+              "properties": {
+                "role": {
+                  "$ref": "#/components/schemas/Role"
+                },
+                "with_second_step": {
+                  "type": "integer"
+                },
+                "without_second_step": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "updated_at": {"type": "string", "format": "date-time"}
         }
       },
@@ -25023,7 +28197,20 @@
         "type": "object",
         "required": ["required_roles"],
         "properties": {
-          "required_roles": {"type": "array", "items": {"type": "string", "enum": ["administrator", "editor", "author", "contributor"]}}
+          "required_roles": {"type": "array", "items": {"$ref": "#/components/schemas/Role"}},
+          "grace_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 90,
+            "description": "Stays as it is when left out"
+          },
+          "allowed_methods": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "enum": ["totp", "passkey"]},
+            "description": "The second steps that count: an authenticator app (totp), a passkey, or both. Stays as it is when left out. Passkeys alone are refused while the server has none, and while administrators need a second step and no active administrator has a passkey."
+          },
+          "allow_trusted_browsers": {"type": "boolean", "description": "Lets people skip the second step on a browser for 30 days. Stays as it is when left out; false also ends the trust in every browser."}
         }
       },
       "Notification": {
@@ -25117,11 +28304,16 @@
           },
           "events": {
             "type": "object",
-            "description": "Whether each event may send email. A response lists every event.",
+            "description": "Whether each event sends email. A response lists every event.",
             "additionalProperties": false,
             "properties": {
               "token.expiring": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "A reminder before an API token expires; defaults to true"
+              },
+              "drafts.digest": {
+                "type": "boolean",
+                "description": "The daily list of drafts that agents left for review, at 08:00 in the site's time zone; defaults to false"
               }
             }
           },
@@ -25697,7 +28889,7 @@
                 "type": "null"
               }
             ],
-            "description": "The administrator who last cleared the site cache, or null if never cleared or the user was deleted"
+            "description": "The administrator who last cleared the site cache. Null if it was never cleared, if the user was deleted, and for callers with neither users:manage nor entries:read; without users:manage the email is empty"
           },
           "cdn": {
             "$ref": "#/components/schemas/CDNStatus"
@@ -25820,7 +29012,7 @@
         "required": [
           "title",
           "excerpt",
-          "body", "fields"
+          "body", "fields", "comments_closed"
         ],
         "properties": {
           "title": {
@@ -25828,6 +29020,10 @@
           },
           "excerpt": {
             "type": "string"
+          },
+          "comments_closed": {
+            "type": "boolean",
+            "description": "Comments are closed on this version."
           },
           "fields": {
             "type": "object",
@@ -25859,7 +29055,7 @@
           "latest",
           "title_changed",
           "excerpt_changed",
-          "body_changed", "fields_changed"
+          "body_changed", "fields_changed", "comments_closed_changed"
         ],
         "properties": {
           "entry_id": {
@@ -25890,6 +29086,10 @@
           "body_changed": {
             "type": "boolean",
             "description": "The pinned and latest bodies differ."
+          },
+          "comments_closed_changed": {
+            "type": "boolean",
+            "description": "The pinned and latest comment states differ."
           }
         }
       },

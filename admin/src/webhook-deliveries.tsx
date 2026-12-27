@@ -37,7 +37,7 @@ export function DeliveriesPanel({ filters, manage, resend, onFilters }: { filter
           options={[{ value: 'all', label: 'All results' }, ...deliveryStatuses.map((status) => ({ value: status, label: RESULT_LABELS[status] }))]}
         />
         <span className="pg-grow" />
-        <Button disabled={list.isFetching} onClick={() => void list.refetch()}>Refresh</Button>
+        <Button busy={list.isFetching} onClick={() => void list.refetch()}>Refresh</Button>
       </Toolbar>
       {list.isError ? (
         <LoadError what="deliveries" onRetry={() => void list.refetch()} />
@@ -76,8 +76,9 @@ export function DeliveriesPanel({ filters, manage, resend, onFilters }: { filter
       {(page > 1 || (list.data?.length ?? 0) > WEBHOOK_PAGE_SIZE) && (
         <PrevNext
           label={`Page ${page}`}
-          prevDisabled={page === 1 || list.isPlaceholderData}
-          nextDisabled={list.isPlaceholderData || (list.data?.length ?? 0) <= WEBHOOK_PAGE_SIZE}
+          busy={list.isPlaceholderData}
+          prevDisabled={page === 1}
+          nextDisabled={(list.data?.length ?? 0) <= WEBHOOK_PAGE_SIZE}
           onPrev={() => onFilters({ page: page - 1 })}
           onNext={() => onFilters({ page: page + 1 })}
         />
@@ -106,7 +107,7 @@ function DeliveryDialog({ id, manage, resend, nameOf, onClose }: { id: number; m
       description={d ? <>To <bdi>{nameOf(d.endpoint_id)}</bdi></> : undefined}
       footer={
         <>
-          {resend && finished && <Button disabled={retry.isPending} onClick={() => retry.mutate()}>{retry.isPending ? 'Retrying…' : 'Send again'}</Button>}
+          {resend && finished && <Button busy={retry.isPending} onClick={() => retry.mutate()}>{retry.isPending ? 'Retrying…' : 'Send again'}</Button>}
           <Button variant="primary" onClick={onClose}>Close</Button>
         </>
       }

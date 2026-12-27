@@ -80,8 +80,8 @@ func (s *Store) IssueToken(ctx context.Context, userID uuid.UUID, via Credential
 		if err := holdSignIns(ctx, tx, userID, via); err != nil {
 			return issued{}, err
 		}
-		var role string
-		err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1`, userID).Scan(&role)
+		var owner User
+		err := tx.QueryRow(ctx, `SELECT `+RoleColumn("users.role")+` FROM users WHERE id = $1`, userID).Scan(owner.ScanRole())
 		if errors.Is(err, pgx.ErrNoRows) {
 			return issued{}, ErrNotFound
 		}
@@ -89,7 +89,7 @@ func (s *Store) IssueToken(ctx context.Context, userID uuid.UUID, via Credential
 			return issued{}, err
 		}
 		for _, name := range spec.Scopes {
-			if !RoleCapabilities[Role(role)][Capability(name)] {
+			if !owner.grant().has(Capability(name)) {
 				return issued{}, ValidationError{Msg: "scopes must be capabilities the owner's role has", Field: "scopes"}
 			}
 		}

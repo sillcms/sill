@@ -63,7 +63,7 @@ func TestMenuEntryNavigationChangesTagSite(t *testing.T) {
 		t.Fatalf("title-only update tags %#v include site although menu output does not change", last)
 	}
 
-	if err := contentStore.Delete(ctx, entry.ID, nil); err != nil {
+	if _, err := contentStore.Delete(ctx, entry.ID, nil); err != nil {
 		t.Fatalf("delete entry: %v", err)
 	}
 	last = notify.Calls()[len(notify.Calls())-1]

@@ -51,6 +51,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		}
 		meta := loginMetadata(c, d)
 		meta.KeepSignedIn = in.KeepSignedIn
+		meta.TrustedBrowser = c.Cookies(auth.TrustedBrowserCookieName)
 		result, err := d.Auth.Login(c.Context(), email, in.Password, meta)
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid email or password")
@@ -65,10 +66,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
 		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
 		if result.SecondFactor != "" {
-			return sendData(c, fiber.StatusAccepted, fiber.Map{
-				"two_factor_required": true,
-				"setup_required":      result.SecondFactor == auth.SecondFactorEnrollment,
-			})
+			return sendSecondStep(c, result)
 		}
 		return sendData(c, fiber.StatusOK, result.User)
 	})
@@ -79,8 +77,10 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 				return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 			}
 			type verificationInput struct {
-				Code         string `json:"code"`
-				RecoveryCode string `json:"recovery_code"`
+				Code               string `json:"code"`
+				RecoveryCode       string `json:"recovery_code"`
+				TrustBrowser       bool   `json:"trust_browser"`
+				KeepSignedInChoice *bool  `json:"keep_signed_in"`
 			}
 			in, err := bindBody[verificationInput](c)
 			if err != nil {
@@ -121,7 +121,10 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 				code = in.RecoveryCode
 				recovery = true
 			}
-			result, err := d.Auth.CompleteTwoFactorLogin(c.Context(), cookie, code, recovery, loginMetadata(c, d))
+			meta := loginMetadata(c, d)
+			meta.TrustBrowser = in.TrustBrowser
+			meta.KeepSignedInChoice = in.KeepSignedInChoice
+			result, err := d.Auth.CompleteTwoFactorLogin(c.Context(), cookie, code, recovery, meta)
 			if errors.Is(err, auth.ErrInvalidTwoFactorCode) {
 				return fiber.NewError(fiber.StatusUnauthorized, "invalid two-step verification code")
 			}
@@ -130,7 +133,11 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			}
 			perTwoFactor.Reset(userKey)
 			setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
+			auth.SetTrustedBrowserCookie(c, result, secureSessionCookie(c, d))
 			auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
+			if result.SecondFactor != "" {
+				return sendSecondStep(c, result)
+			}
 			return sendData(c, fiber.StatusOK, result.User)
 		})
 	}
@@ -222,6 +229,17 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 	})
 }
 
+// sendSecondStep answers a sign-in that still needs the second step.
+func sendSecondStep(c fiber.Ctx, result auth.LoginResult) error {
+	return sendData(c, fiber.StatusAccepted, fiber.Map{
+		"two_factor_required":   true,
+		"setup_required":        result.SecondFactor == auth.SecondFactorEnrollment,
+		"method":                result.SecondFactorMethod,
+		"can_trust_browser":     result.CanTrustBrowser,
+		"can_use_recovery_code": result.CanUseRecoveryCode,
+	})
+}
+
 // refuseOAuthToken keeps OAuth and scoped API tokens off routes that no scope covers.
 func refuseOAuthToken(c fiber.Ctx) error {
 	if u, ok := auth.UserFromContext(c); ok && u.Scopes != nil {
@@ -273,6 +291,14 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 			}
 			p.SessionExpiresAt = &ends
 			p.Impersonation = sess.Impersonation
+		}
+		if u.Scopes != nil {
+			// A limited token has no need to know that a password alone opens
+			// the account.
+			p.TwoFactorDeadline = nil
+		}
+		if u.Scopes != nil || p.Impersonation != nil {
+			p.PasswordChangedAt = nil
 		}
 		return sendData(c, fiber.StatusOK, p)
 	})
@@ -329,7 +355,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		d.LivePreviews.ForgetSession(u.ID, id)
 		return c.SendStatus(fiber.StatusNoContent)
 	})
-	adm.Put("/session/password", func(c fiber.Ctx) error {
+	adm.Put("/session/password", requireSecondStep(d), func(c fiber.Ctx) error {
 		u, err := sessionCookieUser(c)
 		if err != nil {
 			return err
@@ -356,6 +382,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	registerLoginHistoryRoutes(adm, d)
+	registerTrustedBrowserRoutes(adm, d)
 	perUserCheck := auth.NewRateLimiter(120, 15*time.Minute)
 	adm.Post("/password-check", refuseOAuthToken, func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
@@ -382,7 +409,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
-	adm.Put("/security/session-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
+	adm.Put("/security/session-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, requireSecondStep(d), func(c fiber.Ctx) error {
 		type policyInput struct {
 			IdleTimeoutSeconds      int   `json:"idle_timeout_seconds"`
 			AbsoluteLifetimeSeconds int   `json:"absolute_lifetime_seconds"`
@@ -403,14 +430,23 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		// The count of a role with one person is about that person (see
+		// hideSecondStep), and the rest tells what a stolen password still needs.
+		if u, _ := auth.UserFromContext(c); u.Scopes != nil {
+			policy.People = []auth.RoleSecondSteps{}
+			policy.AllowedMethods, policy.AllowTrustedBrowsers = nil, nil
+		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
-	adm.Put("/security/two-factor-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
+	adm.Put("/security/two-factor-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, requireSecondStep(d), func(c fiber.Ctx) error {
 		if !d.TwoFactorEnabled {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
 		type policyInput struct {
-			RequiredRoles []string `json:"required_roles"`
+			RequiredRoles        []string `json:"required_roles"`
+			GraceDays            *int     `json:"grace_days"`
+			AllowedMethods       []string `json:"allowed_methods"`
+			AllowTrustedBrowsers *bool    `json:"allow_trusted_browsers"`
 		}
 		in, err := bindBody[policyInput](c)
 		if err != nil {
@@ -424,7 +460,8 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 			}
 			roles = append(roles, role)
 		}
-		policy, err := d.Auth.PutTwoFactorPolicy(c.Context(), roles)
+		policy, err := d.Auth.PutTwoFactorPolicy(c.Context(), auth.TwoFactorPolicyInput{RequiredRoles: roles, GraceDays: in.GraceDays,
+			AllowedMethods: in.AllowedMethods, AllowTrustedBrowsers: in.AllowTrustedBrowsers})
 		if err != nil {
 			return err
 		}
@@ -442,7 +479,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
-	adm.Put("/security/password-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, func(c fiber.Ctx) error {
+	adm.Put("/security/password-policy", auth.Require(auth.CapSettingsManage), refuseScopedSettings, requireSecondStep(d), func(c fiber.Ctx) error {
 		in, err := bindBody[auth.PasswordPolicyInput](c)
 		if err != nil {
 			return err

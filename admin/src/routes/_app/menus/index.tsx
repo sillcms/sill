@@ -158,7 +158,7 @@ function FormFooter({ form, label, busy }: { form: string; label: string; busy: 
       <DialogClose>
         <Button>Cancel</Button>
       </DialogClose>
-      <Button type="submit" form={form} variant="primary" disabled={busy}>
+      <Button type="submit" form={form} variant="primary" busy={busy}>
         {label}
       </Button>
     </>
@@ -340,7 +340,7 @@ function DeleteMenu({ menu, onDone }: { menu: Menu; onDone: () => void }) {
           </DialogClose>
           <Button
             variant="danger"
-            disabled={remove.isPending || !menu.id}
+            busy={remove.isPending} disabled={!menu.id}
             onClick={() => menu.id && remove.mutate(menu.id)}
           >
             Delete

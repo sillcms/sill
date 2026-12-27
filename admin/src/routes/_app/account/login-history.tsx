@@ -7,6 +7,7 @@ import {
   exportLoginHistory,
   LOGIN_HISTORY_PAGE_SIZE,
   LOGIN_METHODS,
+  type LoginHistoryEntry,
   type LoginHistoryFilters,
   loginHistoryQuery,
   securityKeys,
@@ -31,7 +32,7 @@ const day = z.string().refine(isCalendarDate).optional().catch(undefined);
 const Search = z.object({
   page: z.number().int().positive().default(1).catch(1),
   result: z.enum(['signed_in', 'failed']).optional().catch(undefined),
-  method: z.enum(['password', 'totp', 'recovery_code', 'reauth_password', 'reauth_totp', 'passkey', 'oidc']).optional().catch(undefined),
+  method: z.enum(['password', 'totp', 'recovery_code', 'reauth_password', 'reauth_totp', 'passkey', 'trusted_browser', 'oidc']).optional().catch(undefined),
   from: day,
   to: day,
 });
@@ -64,7 +65,7 @@ function LoginHistoryPage() {
       title="Login history"
       sub="Every time someone tried to sign in as you."
       actions={
-        <Button size="sm" onClick={() => download.mutate()} disabled={!totals?.total || download.isPending}>
+        <Button size="sm" onClick={() => download.mutate()} busy={download.isPending} disabled={!totals?.total}>
           <Download size={14} aria-hidden />{download.isPending ? 'Downloading…' : 'Download CSV'}
         </Button>
       }
@@ -117,7 +118,10 @@ function LoginHistoryPage() {
                 <span className="security-meta"><time dateTime={entry.created_at}>{formatDateTime(entry.created_at)}</time></span>
                 <div className="security-device"><div><strong>{entry.device}</strong><small>{entry.user_agent || 'Device details unavailable'}</small></div></div>
                 <span className="security-meta">{entry.ip_address || 'Not recorded'}</span>
-                <span className="security-meta">{LOGIN_METHODS[entry.method]}</span>
+                <span className="security-meta history-method">
+                  {LOGIN_METHODS[entry.method]}
+                  {loginProviderSuffix(entry)}
+                </span>
                 <span>{entry.success ? <Badge tone="ok">Signed in</Badge> : <Badge tone="err">Failed</Badge>}</span>
               </div>
             ))}
@@ -127,12 +131,18 @@ function LoginHistoryPage() {
             onPrev={() => goTo(page - 1)}
             onNext={() => goTo(page + 1)}
             prevDisabled={page === 1}
-            nextDisabled={history.isPlaceholderData || page * LOGIN_HISTORY_PAGE_SIZE >= totals.total}
+            busy={history.isPlaceholderData}
+            nextDisabled={page * LOGIN_HISTORY_PAGE_SIZE >= totals.total}
           />
         </>
       )}
     </AccountSecurityPage>
   );
+}
+
+function loginProviderSuffix(entry: LoginHistoryEntry): string {
+  const provider = entry.provider_name || entry.provider_key;
+  return provider ? ' · ' + provider : '';
 }
 
 function AlertNote({ alert, viewingAs }: { alert: SignInAlert; viewingAs: boolean }) {
@@ -157,7 +167,7 @@ function AlertNote({ alert, viewingAs }: { alert: SignInAlert; viewingAs: boolea
         </p>
       </div>
       <div className="security-actions">
-        {!viewingAs && <Button size="sm" disabled={dismiss.isPending} onClick={() => dismiss.mutate()}>It was me</Button>}
+        {!viewingAs && <Button size="sm" busy={dismiss.isPending} onClick={() => dismiss.mutate()}>It was me</Button>}
         <Link to="/account/sign-in" className="ui-btn ui-btn-sm">Change password</Link>
       </div>
     </section>

@@ -73,7 +73,7 @@ export interface paths {
         };
         /**
          * First-run setup checklist
-         * @description Six steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has an authenticator app or a passkey), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
+         * @description Steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has a second step that counts; left out for a scoped personal token or an OAuth token), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item in the answer is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
          */
         get: operations["getSetupChecklist"];
         put?: never;
@@ -918,6 +918,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List comments awaiting moderation or in another state
+         * @description Filters combine with AND. Without state the list is pending. email matches the normalized address exactly; it is visible only because every caller of this route has comments:moderate.
+         */
+        get: operations["listComments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/comments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one comment with its entry */
+        get: operations["getComment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change one comment's state */
+        patch: operations["moderateComment"];
+        trace?: never;
+    };
+    "/api/v1/admin/comments/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change many comments to one state
+         * @description Changes all items or none. A repeated or missing id is a 404 or 422 as appropriate, and one stale version is a 409 with nothing changed.
+         */
+        post: operations["moderateComments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/comments/delete-by-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete every comment with an email address
+         * @description Deletes the comments for good in every state and language. Replies of a deleted first comment become first comments; those that were hidden with it are pending again. The audit row holds only the number deleted, never the address.
+         */
+        post: operations["deleteCommentsByEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/media": {
         parameters: {
             query?: never;
@@ -1076,8 +1154,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the entries that use a file
-         * @description Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file.
+         * List where a file is used
+         * @description Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file. themes lists the theme options that name the file, such as a logo.
          */
         get: operations["getMediaUsage"];
         put?: never;
@@ -1495,6 +1573,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/session/proof": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check whether this browser session may make a lasting access change
+         * @description Needs a browser session cookie. 204 when it may; 403 with problem code second_step_required when it needs a proof first. Meant for a client that is about to follow a link, such as a backup download.
+         */
+        get: operations["checkSessionSecondStep"];
+        put?: never;
+        /**
+         * Prove this browser session's second step for ten minutes
+         * @description Needs a browser session cookie. The password is always required; a user with an authenticator app or a passkey also sends a current code or a passkey assertion, with the same per-user attempt limit as other reauthentication. A user with neither second method proves themselves with the password alone. A successful proof belongs only to the calling session and ends with it, with a password change, or when browser trust ends.
+         */
+        post: operations["proveSessionSecondStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/session/password": {
         parameters: {
             query?: never;
@@ -1505,7 +1607,7 @@ export interface paths {
         get?: never;
         /**
          * Change my password; signs out my other sessions
-         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys, any outstanding reset link and a pending email change. The calling session stays signed in.
+         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, any outstanding reset link and a pending email change. It removes the user's passkeys unless their role needs a second step, their time to set one up is over and a passkey is the only second step they have; those stay and need the new password once before signing in alone again. The calling session stays signed in.
          */
         put: operations["changePassword"];
         post?: never;
@@ -1663,7 +1765,10 @@ export interface paths {
         /** The signed-in user's profile */
         get: operations["getSession"];
         put?: never;
-        /** Sign in with email and password; sets the session cookie */
+        /**
+         * Sign in with email and password; sets the session cookie
+         * @description A cms_trusted_browser cookie that a second step set skips that step for the same person until it ends. It is read only after the password was right.
+         */
         post: operations["login"];
         /** Sign out; ends the session and clears the cookie */
         delete: operations["logout"];
@@ -1829,7 +1934,7 @@ export interface paths {
         put?: never;
         /**
          * Clear all cached public pages
-         * @description Publishes the site tag through the debounced deploy pipeline inside a transaction and records who pressed it. Requires settings:manage. Rate-limited to once a minute.
+         * @description Publishes the site tag through the debounced deploy pipeline inside a transaction and records who pressed it. The answer always names the caller in last_cleared_by, also a caller who may open neither the users nor the entries. Requires settings:manage. Rate-limited to once a minute.
          */
         post: operations["clearCache"];
         delete?: never;
@@ -2012,6 +2117,46 @@ export interface paths {
          * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since. A 409 with code busy means that another write, such as a long import, kept the server busy for more than 2 seconds: nothing was saved, and the same save can be sent again. Turning require_approval from true to false needs a browser session: an API or OAuth token, or a session request that also sends an Authorization header, gets 403 and nothing is saved. Turning it on, omitting it or sending the stored value works with any credential that has settings:manage.
          */
         put: operations["putSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/themes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the themes in the site's code
+         * @description Themes are code: this lists the ones this version of the site has, with the options an administrator can set for each. The choice and the option values are theme in the site settings.
+         */
+        get: operations["listThemes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/themes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Preview the site in a theme without saving it
+         * @description Needs a browser session and settings:manage; a personal or OAuth token answers 403. Checks the options as a settings save does and saves nothing: the theme stays in server memory for 30 minutes after it was last sent, and the address opens only while the session that sent it is signed in and its user may change the settings. Each theme with its options has its own token, which never shows another one; sending the same again keeps it. A session holds at most 20 theme previews; one more ends the oldest. The site's redirects apply at the address, with a target on the site rewritten into the preview and a permanent move answered as 302; no redirect hit is counted. The address has no page while the site is served as a static build.
+         */
+        put: operations["putThemePreview"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2224,7 +2369,7 @@ export interface paths {
         };
         /**
          * Download a backup
-         * @description The pg_dump custom-format file. 409 before the backup succeeded, 410 once its file expired or was deleted. Needs backups:manage (administrators).
+         * @description The pg_dump custom-format file. 409 before the backup succeeded, 410 once its file expired or was deleted. Needs backups:manage (administrators). A session of a trusted browser needs a second-step proof first.
          */
         get: operations["downloadBackup"];
         put?: never;
@@ -2348,12 +2493,12 @@ export interface paths {
         };
         /**
          * Email settings
-         * @description The sender, the DKIM selector, how the server sends mail and the last domain check. The mail server's host, user and password are operator configuration and never appear here. Needs settings:manage (administrators).
+         * @description The sender, the DKIM selector, how the server sends mail, the last domain check and whether the mail server refuses the sender. The mail server's host, user and password are operator configuration and never appear here. Needs settings:manage (administrators).
          */
         get: operations["getEmailSettings"];
         /**
          * Save the email sender
-         * @description Replaces the sender name, sender address, reply address and DKIM selector; a field left out is emptied. An empty sender name or address uses the one in MAIL_FROM. Line breaks, and a sender name too long for a mail header once encoded, are refused with 422. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         * @description Replaces the sender name, sender address, reply address and DKIM selector; a field left out is emptied. The answer names who last saved them and when, and the email address only to a caller with users:manage. An empty sender name or address uses the one in MAIL_FROM. Line breaks, and a sender name too long for a mail header once encoded, are refused with 422. Send the updated_at from the last read to refuse the save with 409 when the sender was saved since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
          */
         put: operations["putEmailSettings"];
         post?: never;
@@ -2396,11 +2541,75 @@ export interface paths {
         };
         /**
          * Mail previews
-         * @description Each mail with made-up data, written by the code that sends it. Every mail is plain text and in English, the language of the admin. Needs settings:manage (administrators).
+         * @description Each mail with made-up data and the text it is sent with now, edited or built-in, written by the code that sends it. Every mail is plain text, and the built-in texts are in English, the language of the admin. Needs settings:manage (administrators).
          */
         get: operations["listEmailPreviews"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mail texts
+         * @description The subject and text of every mail as they are stored, with the placeholders that the mail has. A mail without an edited text has the built-in one. Each answer names who last edited or restored it and when, and the email address only to a caller with users:manage. Needs settings:manage (administrators).
+         */
+        get: operations["listEmailTexts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/texts/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit a mail's text
+         * @description Replaces the subject and text of one mail. Mail that is queued already goes out with the new text too, except a notification that was already waiting when the site was upgraded from a version without editable texts. An unknown placeholder, a missing required one, a brace outside a placeholder, a link or a placeholder with links in it without a space or line break on both sides, a subject of several lines and a subject or text that is too long answer 422. Send the updated_at from the last read to refuse the save with 409 when the text was saved or restored since. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         */
+        put: operations["putEmailText"];
+        post?: never;
+        /**
+         * Restore a mail's built-in text
+         * @description Removes the edited text of one mail and answers with the built-in one, which the mail has again. The restore is recorded with its user and time, but the text does not count as edited. Restoring a mail that was never edited changes nothing. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         */
+        delete: operations["restoreEmailText"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/texts/{key}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview an unsaved mail text
+         * @description Fills in a subject and text with made-up values, as the mail would be sent, and saves nothing. It refuses the same texts as the save. Needs settings:manage (administrators).
+         */
+        post: operations["previewEmailText"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2416,11 +2625,71 @@ export interface paths {
         };
         /**
          * Mail that was not delivered
-         * @description Mails whose last attempt failed, newest first, from the job queue, which keeps them for a week. The reason is a fixed text with at most the mail server's reply code; no address appears. A mail that a server took and returned later is not listed. Needs settings:manage (administrators).
+         * @description Mails whose last attempt failed, and mails that another server returned later, newest first. A mail leaves the list a week after its last attempt or its return. For a failed mail the reason is a fixed text with at most the mail server's reply code, and address is null. For a returned mail the reason is what the mail provider gave, at most 300 characters without links, and address is the recipient. For a token without users:manage, a returned mail has a null address and an empty reason. Needs settings:manage (administrators).
          */
         get: operations["listEmailFailures"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Addresses that get no notification mail
+         * @description Addresses that returned a mail for good or whose owner marked a mail as spam, as a mail provider reported it, newest first. Notifications are not sent to them; password resets, invitations and other mail about access still are. For a token without users:manage, address is null and reason empty, and the address filter answers 403. Needs settings:manage (administrators).
+         */
+        get: operations["listEmailMarks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/marks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take the mark off an address
+         * @description Notifications go to the address again. A later report marks it again, with another id, so removing a mark that a newer report has replaced answers 404. Scoped personal tokens and OAuth tokens get 403 even with settings:manage. Needs settings:manage (administrators).
+         */
+        delete: operations["removeEmailMark"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/email/webhooks/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Webhook for a mail provider's reports
+         * @description Resend or Mailgun reports here that a mail came back for good or was marked as spam. The caller needs no account: the request has to carry the provider's own signature, made with the secret in the server's environment and at most five minutes old. Resend signs in the svix-id, svix-timestamp and svix-signature headers, Mailgun in the signature object of the body. An accepted report answers 200, also when it is a repeat, is about an address Sill has not mailed or says nothing that matters here. 401 for a missing, wrong or old signature. 404 for an unknown provider and for one without a secret. 413 for a body over 64 KB. 300 requests per client in a minute.
+         */
+        post: operations["reportReturnedMail"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2458,7 +2727,7 @@ export interface paths {
         put?: never;
         /**
          * Send yourself a test mail
-         * @description Sends one of the previews to the caller's own address and waits for the mail server's answer. Five tests per user in ten minutes. 503 when the server sends no mail. Needs settings:manage (administrators).
+         * @description Sends one of the previews to the caller's own address, only ever from the saved sender, and waits for the mail server's answer. Five tests per user in ten minutes. 503 when the server sends no mail. Needs settings:manage (administrators).
          */
         post: operations["sendTestEmail"];
         delete?: never;
@@ -2636,7 +2905,7 @@ export interface paths {
         put?: never;
         /**
          * Import the content of a scanned WordPress export
-         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages, and applies the author rules below; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Permalinks the scan classified as kept create no redirect; representable moved permalinks become exact 301 redirects in the same resumable run, while collisions, loops, unsafe paths and unavailable mappings are listed in permalink_conflicts and never overwrite an editor's redirect. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. When the import run is started by a browser session or an unscoped token, an author whose email already exists in Sill is linked to that account unchanged; every other author with a usable email address is created as a contributor without a usable password and listed in account_follow_up for a password reset. An author without a usable email address gets no account and is listed in account_follow_up to create or complete by hand. When it is started by a scoped personal token or an OAuth token, authors that no earlier import linked are not linked or created: their entries stay authorless and account_follow_up reports them as skipped. That decision is stored with the run, so a retry by another caller cannot widen it. An unfinished import from before Sill stored the decision creates no accounts when it is retried. A later import of the same site handles skipped authors again, under its own decision. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
+         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages, and applies the author rules below; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Permalinks the scan classified as kept create no redirect; representable moved permalinks become exact 301 redirects in the same resumable run, while collisions, loops, unsafe paths and unavailable mappings are listed in permalink_conflicts and never overwrite an editor's redirect. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. When the import run is started by a browser session or an unscoped token, an author whose email already exists in Sill is linked to that account unchanged; every other author with a usable email address is created as a contributor without a usable password and listed in account_follow_up for a password reset. An author without a usable email address gets no account and is listed in account_follow_up to create or complete by hand. When it is started by a scoped personal token or an OAuth token, authors that no earlier import linked are not linked or created: their entries stay authorless and account_follow_up reports them as skipped. That decision is stored with the run, so a retry by another caller cannot widen it. An unfinished import from before Sill stored the decision creates no accounts when it is retried. A later import of the same site handles skipped authors again, under its own decision. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators). A session of a trusted browser needs a second-step proof first.
          */
         post: operations["startWordPressImport"];
         delete?: never;
@@ -3108,6 +3377,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the roles of the site with what each may do and how many people have it
+         * @description The built-in roles first, then the custom ones by name. There are at most 100 roles, so the list has no pages.
+         */
+        get: operations["listRoles"];
+        put?: never;
+        /**
+         * Create a custom role, from nothing or as a copy
+         * @description The key is made from the label once and never changes. A capability that is for administrators only, or one without those it requires, is a 422. A scoped or OAuth token gets 403 for a capability that it does not have itself. 409 when another role has the label, 422 when the site has 100 roles.
+         */
+        post: operations["createRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/roles/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a role */
+        get: operations["getRole"];
+        /**
+         * Replace the label, description and capabilities of a custom role
+         * @description The people who have the role, and their tokens, hold the new capabilities from their next request. When the role loses a capability, the access of every app that its people connected ends. When it loses publishing, every schedule that its people made stops, as when one person loses it. A built-in role is a 409, and so is an updated_at that is not the current one. A scoped or OAuth token gets 403 when it adds a capability that it does not have itself.
+         */
+        put: operations["updateRole"];
+        post?: never;
+        /**
+         * Delete a custom role that nobody has
+         * @description 409 for a built-in role, while a person, an invitation that was neither used nor revoked, or the single sign-on default uses the role, and for an updated_at that is not the current one. The role also leaves the list of those that need two-step verification.
+         */
+        delete: operations["deleteRole"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -3117,7 +3435,7 @@ export interface paths {
         };
         /**
          * List users
-         * @description Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status is ignored.
+         * @description Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status and second_step are ignored. can_edit_entries filters both answers before limit and offset.
          */
         get: operations["listUsers"];
         put?: never;
@@ -3148,7 +3466,7 @@ export interface paths {
         head?: never;
         /**
          * Change a user's role, publishing permission or both in one save
-         * @description A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. When the change takes away the right to publish an entry, every schedule they made for it stops, and so does every schedule of an entry they wrote: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. A scoped or OAuth token gets 403.
+         * @description A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a role that cannot publish, such as contributor, or off for an administrator. When the change takes away the right to publish an entry, every schedule they made for it stops, and so does every schedule of an entry they wrote: a scheduled entry goes back to draft, a scheduled working draft is marked draft_needs_review and a scheduled release becomes failed with the reason. A scoped or OAuth token gets 403.
          */
         patch: operations["updateUser"];
         trace?: never;
@@ -3244,8 +3562,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Reset a user's two-step verification that no server key opens
-         * @description Removes the enrollment and its recovery codes so the user signs in with their password and enrolls again. Refused with 409 while the server can still check the user's codes. The user's sessions signed in with a code or a recovery code, or with no recorded method, end, except the caller's. A scoped token answers 403. A caller resetting their own enrollment needs a browser session (an API token answers 403) and must send their current account password; a wrong password answers 401 and repeated wrong passwords answer 429.
+         * Reset a user's two-step verification
+         * @description For someone who lost their device. Removes the authenticator, its recovery codes and the passkeys, ends all the user's sessions and queues an email to them when email delivery is configured. Their password, API tokens and connected apps stay. They sign in with their password and, when their role requires it, set up two-step verification again. Needs a browser session (an API or OAuth token answers 403) and the caller's own account password: a wrong one answers 401 and repeated wrong passwords answer 429. 404 when the user has no second step. A caller can reset their own two-step verification only while no server key opens its secret, and gets 409 otherwise; their passkeys and the calling session then stay.
          */
         delete: operations["resetUserTwoFactor"];
         options?: never;
@@ -3264,6 +3582,26 @@ export interface paths {
         put?: never;
         /** Email the user a password reset link */
         post: operations["sendUserPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/two-factor-reminder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email the user a reminder to set up two-step verification
+         * @description The email holds the user's deadline when their role has one and a link to their account security page. One user gets at most one reminder in 24 hours: a second one answers 429 with Retry-After and sends nothing. 404 when two-step verification is off on the server. A scoped or OAuth token gets 403.
+         */
+        post: operations["sendUserTwoFactorReminder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3760,7 +4098,7 @@ export interface paths {
         };
         /**
          * Compare an entry's pinned version with its latest
-         * @description Returns the title, excerpt and body of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.
+         * @description Returns the title, excerpt, body and comment state of the pinned version and of the latest version (the working draft of a live entry), and whether each differs. The caller must be able to read the entry, or the call is a 403; that check comes before release membership, so an entry outside the release is a 403 or a 404 by access alone. Requires entries:read.
          */
         get: operations["compareReleaseEntry"];
         put?: never;
@@ -3945,6 +4283,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/session/identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in user's connected accounts
+         * @description Returns only safe account fields: never the provider subject or other claims. The list is empty when no provider is configured and nothing is connected. An account of a provider that gives no email, such as GitHub, is left out unless `include=without_email` is sent.
+         */
+        get: operations["listConnectedAccounts"];
+        put?: never;
+        /**
+         * Start connecting a configured provider account
+         * @description Starts a browser redirect flow after fresh proof. Open the returned provider address in the same browser; the provider callback completes the connection and never signs anyone in.
+         */
+        post: operations["startConnectedAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/identities/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect one of the signed-in user's connected accounts
+         * @description An id of another user answers 404 like an unknown one. Disconnecting ends the user's trust in every browser and all their other sessions except password sessions, including trusted-browser sessions and those with no recorded method; it keeps this one and is refused with 409 when it would remove the last accepted way to sign in.
+         */
+        delete: operations["disconnectConnectedAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/session/oidc": {
         parameters: {
             query?: never;
@@ -3971,7 +4353,7 @@ export interface paths {
         };
         /**
          * Start a single sign-on: sets the cms_oidc_binding cookie and redirects to the provider
-         * @description A browser navigation, not an API call. The sign-in state is single-use, bound to this browser through the cookie and valid for 10 minutes; the provider request carries S256 PKCE and a nonce.
+         * @description A browser navigation, not an API call. The sign-in state is single-use, bound to this browser through the cookie and valid for 10 minutes; the provider request carries S256 PKCE, and an OpenID Connect request carries a nonce.
          */
         get: operations["startOIDCSignIn"];
         put?: never;
@@ -3994,6 +4376,26 @@ export interface paths {
          * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure. Reasons: expired, failed, cancelled, rate_limited, locked, email_unverified, domain_not_allowed, not_invited, not_linked, two_factor_setup_required, account_unavailable, invite_email_mismatch, invite_unavailable. cancelled means the provider answered access_denied; any other provider error is failed. Past the per-IP limit every callback except access_denied is rate_limited instead.
          */
         get: operations["finishOIDCSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/oidc/callback/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A further provider's or GitHub's redirect back: verifies the sign-in and starts a session
+         * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure, as the main provider's callback does. The key must name a configured further provider or github; a state started for another provider is refused before any request goes to a provider. GitHub signs in only an identity already connected to a Sill account, identifies it by the numeric account id and updates the stored username; no email is read or stored.
+         */
+        get: operations["finishOIDCSignInWithProvider"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4030,7 +4432,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in with a passkey; sets a verified session cookie
-         * @description A user-verified passkey satisfies the two-step verification requirement. The request body is the browser's PublicKeyCredential JSON, with keep_signed_in beside it when the person asked to stay signed in.
+         * @description A user-verified passkey satisfies the two-step verification requirement while passkeys count as a second step on the site. The request body is the browser's PublicKeyCredential JSON, with keep_signed_in and trust_browser beside it when the person asked for them, and second_step when it completes a sign-in that waits for its second step.
          */
         post: operations["finishPasskeyLogin"];
         delete?: never;
@@ -4048,7 +4450,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Complete a password sign-in with an authenticator or recovery code; rotates the pending session cookie */
+        /**
+         * Complete a password sign-in with an authenticator or recovery code; rotates the pending session cookie
+         * @description 409 when the site's rules do not count the step that the caller gave.
+         */
         post: operations["completeTwoFactorLogin"];
         delete?: never;
         options?: never;
@@ -4107,7 +4512,7 @@ export interface paths {
         get: operations["listSessions"];
         put?: never;
         post?: never;
-        /** Sign out every other session of the signed-in user */
+        /** Sign out every other session of the signed-in user and end the trust in their browsers */
         delete: operations["deleteOtherSessions"];
         options?: never;
         head?: never;
@@ -4184,12 +4589,12 @@ export interface paths {
         };
         /**
          * Read the signed-in user's notification preferences
-         * @description A user who has saved none gets email on, every event on and no quiet hours.
+         * @description A user who has saved none gets email on, every event on but drafts.digest, and no quiet hours.
          */
         get: operations["getMyNotificationPreferences"];
         /**
          * Replace the signed-in user's notification preferences
-         * @description Replaces every preference: an omitted field gets its default, and an event left out of events stays on. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false. Neither applies to the email about a sign-in that succeeded after failed tries, which is always sent, at once.
+         * @description Replaces every preference: an omitted field gets its default, and so does an event left out of events: drafts.digest is off, the others are on. A token with chosen scopes cannot change email_enabled, quiet_hours or drafts.digest: another value than the saved one answers 403, and a body without them leaves them as they are. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false. Neither applies to the email about a sign-in that succeeded after failed tries, which is always sent, at once.
          */
         put: operations["putMyNotificationPreferences"];
         post?: never;
@@ -4321,7 +4726,7 @@ export interface paths {
         };
         /**
          * List the active theme's section styles
-         * @description The styles the site's active theme declares for each page section type, read from the renderer. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.
+         * @description The styles the site's active theme declares for each page section type, read from the renderer. One answer is kept for up to 15 seconds, but a theme save forgets it in every API process when the save commits. An editor stores one as a section's settings.style. A 503 means the renderer could not be reached.
          */
         get: operations["getSectionStyles"];
         put?: never;
@@ -4484,7 +4889,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start passkey registration after confirming the current password */
+        /**
+         * Start passkey registration after confirming the current password
+         * @description Also open to the pending session of a sign-in whose challenge had setup_required and the method passkey, for the person's first second step.
+         */
         post: operations["beginPasskeyRegistration"];
         delete?: never;
         options?: never;
@@ -4521,7 +4929,7 @@ export interface paths {
         post?: never;
         /**
          * Delete one of the signed-in user's passkeys after confirming the current password
-         * @description Also ends the user's other sessions that a passkey signed in, and those with no recorded method.
+         * @description Also ends the trust in the user's browsers and their other sessions that a passkey signed in, and those with no recorded method. The delete is refused with 409 when it would leave no password, accepted passkey or account of any configured single sign-on provider to sign in with.
          */
         delete: operations["deletePasskey"];
         options?: never;
@@ -4544,7 +4952,7 @@ export interface paths {
         post: operations["startTwoFactorEnrollment"];
         /**
          * Turn off two-step verification unless policy requires the user's role to keep it
-         * @description Also ends the user's other sessions that a code or a recovery code signed in, and those with no recorded method.
+         * @description Also ends the trust in the user's browsers and their other sessions that a code or a recovery code signed in, and those with no recorded method.
          */
         delete: operations["disableTwoFactor"];
         options?: never;
@@ -4561,7 +4969,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Enable the pending authenticator enrollment with a six-digit code */
+        /**
+         * Enable the pending authenticator enrollment with a six-digit code
+         * @description Answers 409 when the policy stopped counting the authenticator app since the start. Ends the user's other sign-ins that wait for a set-up.
+         */
         post: operations["completeTwoFactorEnrollment"];
         delete?: never;
         options?: never;
@@ -4581,6 +4992,50 @@ export interface paths {
         /** Replace the user's recovery codes and return the new plaintext set once */
         post: operations["regenerateRecoveryCodes"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/security/trusted-browsers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the browsers that skip the signed-in user's second step, newest first
+         * @description A user has at most 50: a new one ends the oldest. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.
+         */
+        get: operations["listTrustedBrowsers"];
+        put?: never;
+        post?: never;
+        /**
+         * Ask for the second step again on every browser of the signed-in user
+         * @description Nobody is signed out. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.
+         */
+        delete: operations["deleteTrustedBrowsers"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/security/trusted-browsers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Ask for the second step again on one browser of the signed-in user
+         * @description Nobody is signed out. Scoped personal tokens, OAuth tokens and a session that views as another user receive 403.
+         */
+        delete: operations["deleteTrustedBrowser"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4614,11 +5069,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the roles required to use two-step verification */
+        /** Read the two-step rules and how many people have a second step */
         get: operations["getTwoFactorPolicy"];
         /**
-         * Replace the roles required to use two-step verification
-         * @description Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
+         * Replace the two-step rules
+         * @description A role that stays on the list keeps the time it was first required, so saving does not start anybody's deadline again; taking a role off and adding it again does. Someone whose only second step stops counting has grace_days, from that save, to set up another one. The trust in every browser ends when a method stops counting. Scoped personal tokens and OAuth tokens receive 403 even when they have settings:manage; use a browser session or an unscoped token.
          */
         put: operations["putTwoFactorPolicy"];
         post?: never;
@@ -4652,10 +5107,96 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/audit-log/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export audited writes as CSV
+         * @description The newest 10,000 rows the filter matches. Text a client sent that a spreadsheet would run as a formula starts with an apostrophe.
+         */
+        get: operations["exportAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/audit-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List audited writes to the admin API, newest first, with keyset pagination
+         * @description One row for each successful write by an administrator, an API token, a connected app or an MCP client. Rows are kept for AUDIT_LOG_DAYS (default 365). A caller who may open neither the people directory nor entries gets no names.
+         */
+        get: operations["listAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description The user a row names. */
+        AuditPerson: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @description One audited write. object_name is empty when the write has no meaningful name; object_id is empty for writes with no single object. */
+        AuditLogRow: {
+            /** Format: uuid */
+            id: string;
+            /** @description The user who made the write; null when the caller may not see people's names, or the user was deleted. */
+            actor: components["schemas"]["AuditPerson"] | null;
+            /** @description The administrator viewing the admin as actor when the write was made; null otherwise, and once that administrator is deleted. */
+            impersonator: components["schemas"]["AuditPerson"] | null;
+            /** @description True when an administrator made the write while viewing the admin as actor. It stays true once that administrator is deleted. */
+            impersonated: boolean;
+            /**
+             * Format: uuid
+             * @description Id of the API token, or of the connected app's grant; null for a browser session.
+             */
+            token_id: string | null;
+            /** @description Name of the API token or connected app the write came through; empty for a browser session, and when the caller may open neither the people directory nor entries. */
+            token_name: string;
+            /**
+             * @description Where the write came from: a browser session, an API token, a connected app, or an MCP client.
+             * @enum {string}
+             */
+            via: "admin" | "api_token" | "connected_app" | "mcp";
+            /** @description What happened, such as entries.create or users.delete. */
+            action: string;
+            /** @description The kind of object the write changed, such as entry or user. */
+            object_kind: string;
+            /** @description Id of the object the write changed; empty when the write has no single object. */
+            object_id: string;
+            /** @description Name of the object when the write was recorded, at most 200 characters; empty when the write has no meaningful name, and when the caller may open neither the people directory nor entries. */
+            object_name: string;
+            /** @description How many changes the row counts; more than one for a bulk write or repeated draft saves. */
+            changes: number;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When repeated draft saves last updated the row; equal to created_at otherwise.
+             */
+            updated_at: string;
+        };
         ContentModel: {
             /** @description SHA-256 of the types, and of the taxonomies when there are any, in hex; changes with any change to them. */
             model_hash: string;
@@ -4988,6 +5529,11 @@ export interface components {
             reply_to?: string;
             /** @description Name of the DKIM key, such as s1; empty leaves DKIM unchecked */
             dkim_selector?: string;
+            /**
+             * Format: date-time
+             * @description updated_at from the settings this save was made against; the save fails with 409 if the sender was saved since. Missing or null skips the check
+             */
+            updated_at?: string | null;
         };
         EmailSettings: {
             /** @description Name in the From header; empty uses the one in MAIL_FROM */
@@ -5009,6 +5555,28 @@ export interface components {
             default_address: string;
             /** @description The last check of the current domain and selector; null before one */
             domain_check: components["schemas"]["EmailDomainCheck"] | null;
+            /** @description The mail server's last refusal of sender_address. Null when it has taken a mail from that address since, when another address was saved, and when the server sends no mail */
+            sender_refusal: components["schemas"]["EmailSenderRefusal"] | null;
+            /** @description Every mail provider that can report returned mail */
+            webhooks: components["schemas"]["EmailWebhook"][];
+            /**
+             * Format: date-time
+             * @description When the sender, reply address or DKIM selector were last saved; 1970-01-01T00:00:00Z when they never were. A switch or a domain check leaves it as it is
+             */
+            updated_at: string;
+            /** @description Name of the user who last saved the sender, reply address or DKIM selector. Null when nobody did, when the user was deleted, for a save from before Sill recorded this, and for callers with neither users:manage nor entries:read */
+            updated_by_name: string | null;
+            /** @description Email address of the user who last saved the sender, reply address or DKIM selector. Null when nobody did or the user was deleted, and for callers without users:manage */
+            updated_by_email: string | null;
+        };
+        EmailSenderRefusal: {
+            /**
+             * Format: date-time
+             * @description When a mail was last refused because of its sender. Sill sent that mail again with MAIL_FROM
+             */
+            refused_at: string;
+            /** @description SMTP reply code of the refusal, such as 553 */
+            code: number;
         };
         EmailDomainCheck: {
             domain: string;
@@ -5043,7 +5611,7 @@ export interface components {
             enabled: boolean;
         };
         EmailEventsInput: {
-            /** @description Switch per event key: token.expiring and invite.renewal_requested */
+            /** @description Switch per event key: token.expiring, invite.renewal_requested and drafts.digest */
             events: {
                 [key: string]: boolean;
             };
@@ -5051,10 +5619,55 @@ export interface components {
         EmailPreview: {
             key: string;
             name: string;
-            /** @description Language code of the mail */
+            /** @description Language code of the built-in text; empty for an edited text, which can be in any language */
             lang: string;
             subject: string;
             text: string;
+        };
+        EmailText: {
+            key: string;
+            name: string;
+            description: string;
+            /** @description With placeholders, such as {link} */
+            subject: string;
+            /** @description With placeholders, such as {link} */
+            text: string;
+            /** @description Whether an administrator edited it; false for the built-in text */
+            edited: boolean;
+            /** @description Why the edited text can't be sent, after an update of Sill that changed the placeholders. The mail then goes out with the built-in text. Null when there is no problem */
+            problem: string | null;
+            placeholders: components["schemas"]["EmailPlaceholder"][];
+            /**
+             * Format: date-time
+             * @description When the text was last edited or restored; 1970-01-01T00:00:00Z when neither happened
+             */
+            updated_at: string;
+            /** @description Name of the user who last edited or restored the text. Null when nobody did, when the user was deleted, for an edit from before Sill recorded this, and for callers with neither users:manage nor entries:read */
+            updated_by_name: string | null;
+            /** @description Email address of the user who last edited or restored the text. Null when nobody did or the user was deleted, and for callers without users:manage */
+            updated_by_email: string | null;
+        };
+        EmailPlaceholder: {
+            /** @description Name without the braces */
+            name: string;
+            description: string;
+            /** @description The made-up value in previews and tests */
+            sample: string;
+            /** @description Whether the text must have it */
+            required: boolean;
+            /** @description Whether the subject can't have it */
+            text_only: boolean;
+        };
+        EmailTextInput: {
+            /** @description One line with the placeholders of the mail */
+            subject: string;
+            /** @description Plain text with the placeholders of the mail */
+            text: string;
+            /**
+             * Format: date-time
+             * @description updated_at from the text this save was made against; the save fails with 409 if the text was saved or restored since. Missing or null skips the check. A preview ignores it
+             */
+            updated_at?: string | null;
         };
         EmailTestInput: {
             /** @description Key of the preview to send */
@@ -5068,8 +5681,35 @@ export interface components {
             /** @description Why it was not sent; empty when it was */
             reason: string;
         };
+        EmailMark: {
+            /** Format: uuid */
+            id: string;
+            /** @description In lower case; null for a token without users:manage */
+            address: string | null;
+            /**
+             * @description returned: a mail came back for good. spam: the owner of the address marked a mail as spam
+             * @enum {string}
+             */
+            kind: "returned" | "spam";
+            /** @description What the provider gave as the reason, as plain text; empty when it gave none, a week after marked_at, and for a token without users:manage */
+            reason: string;
+            /** Format: date-time */
+            marked_at: string;
+        };
+        EmailWebhook: {
+            /** @enum {string} */
+            provider: "resend" | "mailgun";
+            name: string;
+            /**
+             * Format: uri
+             * @description Address to enter at the provider
+             */
+            url: string;
+            /** @description Whether the server's environment has the provider's signing secret. Without it the webhook answers 404 */
+            secret_set: boolean;
+        };
         EmailFailure: {
-            /** @description Key of the mail, or notification when the event is no longer known */
+            /** @description Key of the mail, notification when the event is no longer known, or test for a returned test */
             kind: string;
             name: string;
             reason: string;
@@ -5077,6 +5717,10 @@ export interface components {
             failed_at: string;
             /** @description Whether Sill tries again by itself */
             retrying: boolean;
+            /** @description Whether another server returned the mail after the mail server took it */
+            returned: boolean;
+            /** @description Recipient of a returned mail; null for the others, and for a token without users:manage */
+            address: string | null;
         };
         Integration: {
             provider: string;
@@ -5477,6 +6121,88 @@ export interface components {
         Body: {
             _type: string;
         }[];
+        /** @description The entry a comment belongs to. For an unpublished entry the caller may not open it holds only id, lang and restricted; otherwise everything but restricted is present. */
+        CommentEntry: {
+            /** Format: uuid */
+            id: string;
+            type?: string;
+            slug?: string;
+            lang: string;
+            title?: string;
+            /** @enum {string} */
+            status?: "draft" | "scheduled" | "published" | "private" | "trash";
+            /** @description True when the caller may not open the entry; absent otherwise */
+            restricted?: boolean;
+        };
+        Comment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            entry_id: string;
+            /**
+             * Format: uuid
+             * @description First comment this reply belongs to; absent on a first comment
+             */
+            parent_id?: string;
+            name: string;
+            /**
+             * Format: email
+             * @description Private moderator-only address; absent when the comment has none
+             */
+            email?: string;
+            body: string;
+            /** @enum {string} */
+            state: "pending" | "approved" | "spam" | "trash";
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: date-time */
+            state_changed_at: string;
+            /** @description Import source; absent when empty */
+            source?: string;
+            /** @description Id in the import source; absent when empty */
+            original_id?: string;
+            /**
+             * Format: date-time
+             * @description Creation time in the import source; absent when unknown
+             */
+            original_date?: string;
+            entry: components["schemas"]["CommentEntry"];
+        };
+        CommentStateInput: {
+            /** @enum {string} */
+            state: "pending" | "approved" | "spam" | "trash";
+            /** @description Version read from the comment; a stale one is a 409 */
+            version: number;
+        };
+        CommentBulkInput: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            }[];
+            /** @enum {string} */
+            state: "pending" | "approved" | "spam" | "trash";
+        };
+        CommentDeleteByEmailInput: {
+            /** Format: email */
+            email: string;
+        };
+        /** @description Comment moderation settings. The object replaces all three values when saved; types may hold only declared content types with public pages. */
+        CommentsSettings: {
+            /** @description Whether visitor comments are enabled where a type allows them; false on a new site */
+            enabled: boolean;
+            /** @description Declared content types with public pages whose entries take comments */
+            types: string[];
+            /** @description Literal strings a later public submission check refuses */
+            blocked_words: string[];
+        };
+        PublicCommentsSettings: {
+            enabled: boolean;
+            types: string[];
+        };
         Entry: {
             /** Format: uuid */
             id: string;
@@ -5555,6 +6281,8 @@ export interface components {
             cover_media_id?: string;
             /** @description Short summary for lists and previews; empty when not set. */
             excerpt: string;
+            /** @description True closes comments on this entry. False does not open them when the site or type settings have comments off. */
+            comments_closed: boolean;
             /** @description The search phrase the editors write the entry for; absent when there is none. Public routes, previews and webhooks never have it, and a write answers without it to a token that lacks entries:read. */
             focus_keyword?: string;
             /** @description Admin reads only, present when the entry has a cover image. */
@@ -5665,6 +6393,7 @@ export interface components {
              */
             cover_media_id?: string;
             excerpt: string;
+            comments_closed: boolean;
             /** @description The live entry's custom field values, by field key. */
             fields?: {
                 [key: string]: string | number | boolean | string[] | null;
@@ -5689,10 +6418,10 @@ export interface components {
             /** Format: uuid */
             translation_group?: string;
             title: string;
-            /** @description The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. The addresses of its links may take up 2 MiB, counted for every piece of text in a link, and its texts may insert 1,000 globals. A body stored before these limits still loads */
+            /** @description The entry body blocks. Saving refuses with 422 a body over 2,000 top-level blocks or over 3,000 blocks at all levels, counting the column blocks, FAQ questions and answer blocks, cards, logos and buttons inside sections; each section type also has its own limits. The addresses of its links may take up 2 MiB, counted for every piece of text in a link, and one link address may have at most 2,048 characters; its texts may insert 1,000 globals. A longer link address the entry already holds can be saved unchanged, and sill entries import keeps it. A body stored before these limits still loads */
             body?: components["schemas"]["Body"];
             seo?: components["schemas"]["Seo"];
-            /** @description Custom field values by field key. Omitted keeps them all; a key left out keeps its value, or takes the field's default when it has none; null clears it. A value the field does not take, a required field without a value and a key the type does not declare are refused with 422 on fields.<key>. At most 256 KiB together. A change to a published entry goes to its working draft. A field that is not translatable is changed on the entry its translations follow. An admin-only field needs a caller with entries:read. When type changes, only values of fields both types declare are kept, and an admin-only one only where the new type's field is admin-only too. */
+            /** @description Custom field values by field key. Omitted keeps them all; a key left out keeps its value, or takes the field's default when it has none; null clears it. A value the field does not take, a required field without a value and a key the type does not declare are refused with 422 on fields.<key>. So is a URL field whose address has more than 2,048 characters, unless the entry already holds that address unchanged; sill entries import keeps longer addresses. At most 256 KiB together. A change to a published entry goes to its working draft. A field that is not translatable is changed on the entry its translations follow. An admin-only field needs a caller with entries:read. When type changes, only values of fields both types declare are kept, and an admin-only one only where the new type's field is admin-only too. */
             fields?: {
                 [key: string]: string | number | boolean | string[] | null;
             };
@@ -5710,6 +6439,8 @@ export interface components {
             cover_media_id?: string | null;
             /** @description Omitted keeps the current excerpt; an empty string clears it. */
             excerpt?: string;
+            /** @description Omitted keeps the current value. true closes comments on this entry; false allows them again where the site and type settings allow them. */
+            comments_closed?: boolean;
             /** @description The search phrase the editors write the entry for, seen only in the admin. Omitted keeps the current one; an empty string clears it. A change to a published entry goes to its working draft. Setting it needs a caller with entries:read. */
             focus_keyword?: string;
             /**
@@ -6005,6 +6736,8 @@ export interface components {
              * @enum {string}
              */
             actor_type: "person" | "agent";
+            /** @description Whether comments were closed on the entry at this revision */
+            comments_closed: boolean;
             /** @description Absent unless an administrator made the save while viewing as its author. */
             impersonator?: components["schemas"]["Impersonator"];
         };
@@ -6157,7 +6890,7 @@ export interface components {
             type: components["schemas"]["GlobalType"];
             /** @description Defaults to true on create; unchanged on update when absent */
             public?: boolean;
-            /** @description Replaces every language's value; a null or empty value removes that language's value */
+            /** @description Replaces every language's value; a null or empty value removes that language's value. A link's href has at most 2,048 characters, unless the global already holds the same longer address */
             values?: {
                 [key: string]: unknown;
             };
@@ -6510,9 +7243,60 @@ export interface components {
             live: components["schemas"]["Deploy"] | null;
             latest_failed: components["schemas"]["Deploy"] | null;
         };
-        /** @enum {string} */
-        Role: "contributor" | "author" | "editor" | "administrator";
+        /** @description Key of a role: administrator, editor, author, contributor or that of a custom role. GET /api/v1/admin/roles lists them. */
+        Role: string;
+        RoleCapability: {
+            capability: string;
+            /** @description What a role must hold as well; a save without them is a 422 */
+            requires: string[];
+            /** @description Every custom role holds it, whether a save names it or not */
+            always: boolean;
+        };
+        RoleDetails: {
+            key: components["schemas"]["Role"];
+            label: string;
+            description: string;
+            /** @description Can be copied, but not changed or deleted */
+            built_in: boolean;
+            /** @description Sorted */
+            capabilities: string[];
+            /**
+             * Format: int64
+             * @description Accounts with the role, deactivated ones included
+             */
+            people: number;
+            /**
+             * Format: int64
+             * @description Invitations with the role that were neither used nor revoked, expired ones included
+             */
+            open_invites: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        RoleInput: {
+            /** @description Unique, whatever the case */
+            label: string;
+            description?: string;
+            /** @description Added to what every custom role holds: entries:read, tokens:manage_own and preferences:manage_own */
+            capabilities: string[];
+            /**
+             * Format: date-time
+             * @description The updated_at that was read. When it is sent and the role changed since, the save is a 409
+             */
+            updated_at?: string;
+        };
+        NewRole: {
+            /** @description Unique, whatever the case */
+            label: string;
+            description?: string;
+            /** @description Added to what every custom role holds: entries:read, tokens:manage_own and preferences:manage_own */
+            capabilities?: string[];
+            /** @description Role to take the capabilities and the description from, where the request leaves them out. Capabilities that are for administrators only are not copied, and a role that has them gives no description. Without copy_of, capabilities is required */
+            copy_of?: components["schemas"]["Role"];
+        };
         DirectoryUser: components["schemas"]["User"] & {
+            /** @description Whether the user's role may edit entries, which an author needs */
+            can_edit_entries: boolean;
             /** @description Whether the user can publish now: their role allows it and publishing was not withdrawn */
             can_publish: boolean;
             /** Format: date-time */
@@ -6522,6 +7306,13 @@ export interface components {
              * @description Latest admin session activity or successful sign-in
              */
             last_active_at: string | null;
+            /** @description Whether the user has set up an authenticator app or a passkey. Left out for a scoped or OAuth token */
+            has_second_step?: boolean;
+            /**
+             * @description Why the address gets no notification mail: a mail to it came back for good, or its owner marked one as spam. Null when it does
+             * @enum {string|null}
+             */
+            email_mark: "returned" | "spam" | null;
             /** @description No configured server key opens the user's two-step verification secret, so their codes fail until an administrator resets it */
             two_factor_unreadable: boolean;
         };
@@ -6530,6 +7321,10 @@ export interface components {
             id: string;
             name: string;
             role: components["schemas"]["Role"];
+            /** @description What the site calls the role */
+            role_name: string;
+            /** @description Whether the user's role may edit entries, which an author needs */
+            can_edit_entries: boolean;
         };
         User: {
             /** Format: uuid */
@@ -6544,6 +7339,8 @@ export interface components {
             updated_at: string;
         };
         Profile: components["schemas"]["User"] & {
+            /** @description What the site calls the role */
+            role_name?: string;
             display_name: string;
             /** @description IANA time zone; empty means the browser's */
             time_zone: string;
@@ -6553,7 +7350,7 @@ export interface components {
             can_publish: boolean;
             /** @description The caller's effective capabilities, sorted: the role's, narrowed by the token's scopes and by withdrawn publishing. A token scoped to entries:read lists only that. */
             capabilities: string[];
-            /** @description True when the caller may edit their own entries after they leave draft: entries:edit_any, or entries:edit_own as any role but contributor. Contributors may edit only their own drafts. Follows token scopes. */
+            /** @description True when the caller may edit their own entries after they leave draft: entries:edit_any, or entries:edit_own with a role that can publish its own entries. With another role they may edit only their own drafts. Follows token scopes, and withdrawn publishing does not change it. */
             edits_own_published: boolean;
             /** Format: uuid */
             avatar_media_id: string | null;
@@ -6562,8 +7359,18 @@ export interface components {
             email_managed_by: string | null;
             /** @description True when the password policy's change_every_days is set and the user's password is older than that. A reminder only; sign-in never depends on it. Always false for a user without a password. */
             password_change_due: boolean;
+            /**
+             * Format: date-time
+             * @description When the password was last set; absent for a user without a password, for a token limited to scopes and while viewing as another user
+             */
+            password_changed_at?: string;
             /** @description Whole days since the password was set; null unless password_change_due is true */
             password_age_days: number | null;
+            /**
+             * Format: date-time
+             * @description When sign-in starts to ask the caller to set up two-step verification. Present only while that is still to come and the caller has no authenticator app or passkey; always absent for scoped tokens.
+             */
+            two_factor_deadline?: string;
             /**
              * Format: date-time
              * @description When the caller's browser session ends without further activity: the earliest of its idle timeout, absolute lifetime and expiry. GET /session counts as activity, so the idle timeout restarts. Only on GET with a session cookie; absent for tokens and on PATCH.
@@ -6771,7 +7578,9 @@ export interface components {
             /** Format: uuid */
             id: string;
             email: string;
+            /** @description Empty when the role was deleted after the invite was used or revoked */
             role: components["schemas"]["Role"];
+            /** @description Whether the person can publish once they accept: the role allows it and it was not switched off */
             can_publish: boolean;
             note: string;
             /** Format: uuid */
@@ -6827,6 +7636,9 @@ export interface components {
         InviteDetails: {
             email: string;
             role: components["schemas"]["Role"];
+            /** @description What the site calls the role */
+            role_name: string;
+            /** @description Whether the person can publish once they accept: the role allows it and it was not switched off */
             can_publish: boolean;
             invited_by_name: string;
             /** Format: date-time */
@@ -6944,9 +7756,9 @@ export interface components {
             event: "entry.published" | "entry.updated" | "entry.unpublished" | "entry.deleted" | "webhook.test";
             status: components["schemas"]["WebhookDeliveryStatus"];
             attempts: number;
-            /** @description Of the last attempt; null when no response arrived */
+            /** @description Of the last attempt, or of the one that arrived while status is delivered, as are error, duration_ms, last_attempt_at and response_body; null when no response arrived */
             status_code: number | null;
-            /** @description Why the last attempt failed, empty when it did not; a fixed text for a caller without webhooks:manage */
+            /** @description Why the last attempt failed, empty when it did not and while status is delivered; a fixed text for a caller without webhooks:manage */
             error: string;
             duration_ms: number | null;
             /** Format: date-time */
@@ -7082,12 +7894,14 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
             seo_templates: components["schemas"]["SeoTemplates"];
+            theme: components["schemas"]["ThemeSettings"];
+            comments: components["schemas"]["CommentsSettings"];
         };
         SiteSettingsInput: {
             agent_settings?: components["schemas"]["AgentSettings"];
             /**
              * Format: date-time
-             * @description updated_at from the settings this save was made against; the save fails with 409 if they changed since. Missing or null skips the check
+             * @description updated_at from the settings this save was made against; the save fails with 409 if they changed since. 0001-01-01T00:00:00Z stands for settings that were never saved. Missing or null skips the check
              */
             updated_at?: string | null;
             /**
@@ -7125,6 +7939,8 @@ export interface components {
                 robots?: number | null;
                 redirects?: number | null;
             };
+            /** @description Missing keeps the saved values. An object replaces them all. */
+            comments?: components["schemas"]["CommentsSettings"];
             /**
              * @description live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it
              * @enum {string|null}
@@ -7141,6 +7957,48 @@ export interface components {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
             seo_templates?: components["schemas"]["SeoTemplates"];
+            /** @description Leave it out to keep the stored theme and options. The options of a theme apply while it is the chosen one. */
+            theme?: {
+                /** @description The theme to use; null or left out leaves the choice to the server's SITE_THEME variable */
+                key?: string | null;
+                /** @description Replaces the options of the themes it names and keeps those of the others */
+                options?: {
+                    [key: string]: components["schemas"]["ThemeOptionValues"];
+                };
+            };
+        };
+        Theme: {
+            key: string;
+            name: string;
+            description: string;
+            /** @description What an administrator can set for the theme; empty for a theme without options */
+            options: components["schemas"]["ThemeOption"][];
+        };
+        ThemeOption: {
+            key: string;
+            /**
+             * @description color is a hex colour such as #0057b8, dark enough to read on the theme's background; image is the id of an image in the media library; text is plain text whose line breaks are kept
+             * @enum {string}
+             */
+            type: "color" | "image" | "text";
+            label: string;
+            description: string;
+            /** @description The theme's own colour, which an empty value keeps; absent for the other types */
+            default?: string;
+            /** @description The most characters a text holds; absent for the other types */
+            max_length?: number;
+        };
+        /** @description Values by option key. An empty value or a missing option is the theme's own look. */
+        ThemeOptionValues: {
+            [key: string]: string;
+        };
+        ThemeSettings: {
+            /** @description The chosen theme; null while the server's SITE_THEME variable decides. A key that GET /themes does not list is a theme that left the code: the site then uses the starter theme. */
+            key: string | null;
+            /** @description Option values by theme key. A theme keeps its own while another is chosen. */
+            options: {
+                [key: string]: components["schemas"]["ThemeOptionValues"];
+            };
         };
         /** @description Seconds a cached copy stays fresh, per kind of page */
         CacheLifetimes: {
@@ -7202,6 +8060,7 @@ export interface components {
             robots_txt?: string;
             language_fallback?: components["schemas"]["LanguageFallback"];
             seo_templates: components["schemas"]["SeoTemplates"];
+            comments: components["schemas"]["PublicCommentsSettings"];
         };
         AdminSession: {
             /** Format: uuid */
@@ -7219,12 +8078,32 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
             /**
-             * @description The step that completed the sign-in. Absent for a session that started before this was recorded
+             * @description The step that completed the sign-in; trusted_browser is a password on a browser that skips the second step. Absent for a session that started before this was recorded
              * @enum {string}
              */
-            method?: "password" | "totp" | "recovery_code" | "passkey" | "oidc";
+            method?: "password" | "totp" | "recovery_code" | "passkey" | "oidc" | "trusted_browser";
             /** @description True when the person asked to stay signed in and the longer limits apply to this session now */
             keep_signed_in: boolean;
+        };
+        TrustedBrowser: {
+            /** Format: uuid */
+            id: string;
+            /** @description True for the browser that sent this request */
+            current: boolean;
+            /** @description Browser and operating system summary derived from the user agent */
+            device: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description The last sign-in that skipped the second step; null before the first
+             */
+            last_used_at: string | null;
+            /**
+             * Format: date-time
+             * @description 30 days after created_at; signing in does not move it
+             */
+            expires_at: string;
         };
         LoginHistoryEntry: {
             /** Format: uuid */
@@ -7238,10 +8117,14 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /**
-             * @description Credential step whose result this entry records
+             * @description Credential step whose result this entry records; trusted_browser is a password on a browser that skips the second step
              * @enum {string}
              */
-            method: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc";
+            method: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc" | "trusted_browser";
+            /** @description Key of the single sign-on provider this attempt used (`main`, a key of OIDC_PROVIDERS, or `github` for the GitHub OAuth provider); absent before it was recorded and for every other method. Never an issuer address */
+            provider_key?: string;
+            /** @description Display name of the single sign-on provider when this attempt was recorded; absent before it was recorded and for every other method. Never an issuer address or an account email address */
+            provider_name?: string;
         };
         SignInAlert: {
             /** Format: uuid */
@@ -7257,6 +8140,23 @@ export interface components {
              * @description When a sign-in succeeded after the failures; null when none did
              */
             succeeded_at: string | null;
+        };
+        /** @description A connected provider account. The provider subject and other claims are never exposed. */
+        ConnectedAccount: {
+            /** Format: uuid */
+            id: string;
+            /** @description Provider display name for a provider configured now, or its issuer for one no longer configured. */
+            provider: string;
+            /** @description Key of the configured provider this account belongs to; absent for an issuer no longer configured. */
+            provider_key?: string;
+            /** @description Verified email the provider gave when the account was connected or last used. Empty only for an account without one, which `include=without_email` adds to the list. */
+            email: string | "";
+            /** Format: date-time */
+            connected_at: string;
+            /** @description Whether the account is of a provider configured now. */
+            current: boolean;
+            /** @description Username the provider gave when the account was connected or last used; present for GitHub. */
+            username?: string;
         };
         Passkey: {
             /** Format: uuid */
@@ -7346,14 +8246,27 @@ export interface components {
         TwoFactorChallenge: {
             /** @constant */
             two_factor_required: true;
-            /** @description True when policy requires the role and the user still has to enroll an authenticator */
+            /** @description True when policy requires the role and the user has to set up a second step first */
             setup_required: boolean;
+            /**
+             * @description What to verify, or to set up when setup_required is true. For totp send a code to POST /api/v1/admin/session/two-factor. For passkey sign in with POST /api/v1/admin/session/passkey/begin and finish, after registering one with the pending session when setup_required is true.
+             * @enum {string}
+             */
+            method: "totp" | "passkey";
+            /** @description True when the next step may send trust_browser */
+            can_trust_browser: boolean;
+            /** @description True when a recovery code works in place of the method. False during set-up, and for an authenticator app that no longer counts and is all the user has. */
+            can_use_recovery_code: boolean;
         };
         TwoFactorStatus: {
             enabled: boolean;
             /** @description True when policy requires the user's role to use two-step verification */
             required: boolean;
             recovery_codes_remaining: number;
+            /** @description The second steps that count on this site: an authenticator app (totp), a passkey, or both */
+            allowed_methods: ("totp" | "passkey")[];
+            /** @description True when a sign-in may ask to skip the second step on this browser for 30 days */
+            allow_trusted_browsers: boolean;
             /** Format: date-time */
             updated_at?: string;
         };
@@ -7364,32 +8277,46 @@ export interface components {
         };
         OIDCProvider: {
             enabled: boolean;
-            /** @description Provider name for the sign-in button; empty when single sign-on is off. */
+            /** @description Main provider name for the sign-in button; empty when no main provider is configured. */
             name: string;
+            /** @description Every configured provider, main first. Issuer addresses are never exposed to anonymous callers. */
+            providers: components["schemas"]["OIDCProviderSummary"][];
+        };
+        OIDCProviderSummary: {
+            /** @description Provider key: main for the provider OIDC_ISSUER_URL configures, a key from OIDC_PROVIDERS, or github for the GitHub OAuth provider. */
+            key: string;
+            /** @description Provider name for the sign-in button. */
+            name: string;
+        };
+        OIDCProviderUsage: {
+            /** @description Provider key. */
+            key: string;
+            /** @description Provider name from the server configuration. */
+            name: string;
+            /** @description Number of users with an account of this provider. */
+            users: number;
         };
         OIDCPolicyInput: {
             /** @description Email domains that may sign in; empty allows any. */
             allowed_domains: string[];
-            /**
-             * @description Role of accounts created at their first sign-in.
-             * @enum {string}
-             */
-            default_role: "editor" | "author" | "contributor";
+            /** @description Role of accounts created at their first sign-in: any but administrator. */
+            default_role: components["schemas"]["Role"];
             /** @description Only existing accounts may sign in; none are created. */
             invite_only: boolean;
             /** @description A verified provider email may sign in to an existing account with that email, except an administrator's. Turn on only for a provider that owns the domain's mailboxes. */
             link_verified_email: boolean;
         };
         OIDCSettings: {
-            /** @description Provider name from the server configuration; empty when single sign-on is off. */
+            /** @description Main provider name from the server configuration; empty when no main provider is configured. */
             provider: string;
+            /** @description Number of users with an account of the main provider. */
+            users: number;
+            /** @description Every configured provider with its user count, main first. */
+            providers: components["schemas"]["OIDCProviderUsage"][];
             /** @description Email domains that may sign in; empty allows any. */
             allowed_domains: string[];
-            /**
-             * @description Role of accounts created at their first sign-in.
-             * @enum {string}
-             */
-            default_role: "editor" | "author" | "contributor";
+            /** @description Role of accounts created at their first sign-in: any but administrator. */
+            default_role: components["schemas"]["Role"];
             /** @description Only existing accounts may sign in; none are created. */
             invite_only: boolean;
             /** @description A verified provider email may sign in to an existing account with that email, except an administrator's. Turn on only for a provider that owns the domain's mailboxes. */
@@ -7398,12 +8325,30 @@ export interface components {
             updated_at: string;
         };
         TwoFactorPolicy: {
-            required_roles: ("administrator" | "editor" | "author" | "contributor")[];
+            required_roles: components["schemas"]["Role"][];
+            /** @description Days a person may still sign in without a second step, counted from when their role was first required, from when they got the role or from when a method they had set up stopped counting, whichever is latest. 0 asks at the next sign-in. */
+            grace_days: number;
+            /** @description The second steps that count: an authenticator app (totp), a passkey, or both. Absent for a scoped or OAuth token. */
+            allowed_methods?: ("totp" | "passkey")[];
+            /** @description Whether people may skip the second step on a browser for 30 days. Absent for a scoped or OAuth token. */
+            allow_trusted_browsers?: boolean;
+            /** @description Every role with its active users, by whether they have a second step that counts. Empty for a scoped or OAuth token. */
+            people: {
+                role: components["schemas"]["Role"];
+                with_second_step: number;
+                without_second_step: number;
+            }[];
             /** Format: date-time */
             updated_at: string;
         };
         TwoFactorPolicyInput: {
-            required_roles: ("administrator" | "editor" | "author" | "contributor")[];
+            required_roles: components["schemas"]["Role"][];
+            /** @description Stays as it is when left out */
+            grace_days?: number;
+            /** @description The second steps that count: an authenticator app (totp), a passkey, or both. Stays as it is when left out. Passkeys alone are refused while the server has none, and while administrators need a second step and no active administrator has a passkey. */
+            allowed_methods?: ("totp" | "passkey")[];
+            /** @description Lets people skip the second step on a browser for 30 days. Stays as it is when left out; false also ends the trust in every browser. */
+            allow_trusted_browsers?: boolean;
         };
         Notification: {
             /** Format: uuid */
@@ -7430,9 +8375,12 @@ export interface components {
         NotificationPreferences: {
             /** @description Whether to email notifications at all; defaults to true */
             email_enabled?: boolean;
-            /** @description Whether each event may send email. A response lists every event. */
+            /** @description Whether each event sends email. A response lists every event. */
             events?: {
+                /** @description A reminder before an API token expires; defaults to true */
                 "token.expiring"?: boolean;
+                /** @description The daily list of drafts that agents left for review, at 08:00 in the site's time zone; defaults to false */
+                "drafts.digest"?: boolean;
             };
             quiet_hours?: components["schemas"]["QuietHours"] | null;
         };
@@ -7632,7 +8580,7 @@ export interface components {
              * @description When the site cache was last cleared manually, or null if never cleared
              */
             last_cleared_at: string | null;
-            /** @description The administrator who last cleared the site cache, or null if never cleared or the user was deleted */
+            /** @description The administrator who last cleared the site cache. Null if it was never cleared, if the user was deleted, and for callers with neither users:manage nor entries:read; without users:manage the email is empty */
             last_cleared_by: components["schemas"]["CacheClearActor"] | null;
             cdn: components["schemas"]["CDNStatus"];
         };
@@ -7670,6 +8618,8 @@ export interface components {
         ReleaseVersion: {
             title: string;
             excerpt: string;
+            /** @description Comments are closed on this version. */
+            comments_closed: boolean;
             /** @description Custom field values by field key. */
             fields: {
                 [key: string]: string | number | boolean | string[] | null;
@@ -7691,6 +8641,8 @@ export interface components {
             fields_changed: boolean;
             /** @description The pinned and latest bodies differ. */
             body_changed: boolean;
+            /** @description The pinned and latest comment states differ. */
+            comments_closed_changed: boolean;
         };
         ReleaseEntryInput: {
             /** Format: uuid */
@@ -9147,7 +10099,7 @@ export interface operations {
                     term_id?: string;
                     /**
                      * Format: uuid
-                     * @description With action set_author: an active user who may edit entries.
+                     * @description With action set_author: an active user who may edit entries. For each entry the caller needs the right that they would gain by it.
                      */
                     author_id?: string;
                 };
@@ -9803,6 +10755,177 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listComments: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+                state?: "pending" | "approved" | "spam" | "trash";
+                entry_id?: string;
+                /** @description Language code of the comment's entry */
+                lang?: string;
+                /** @description Exact email address, compared after trimming and lowercasing */
+                email?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Comment"][];
+                        total: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Comment"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    moderateComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentStateInput"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Comment"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    moderateComments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentBulkInput"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            changed: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteCommentsByEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentDeleteByEmailInput"];
+            };
+        };
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            deleted: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listMedia: {
         parameters: {
             query?: {
@@ -9822,7 +10945,7 @@ export interface operations {
                 mime?: string;
                 /** @description true lists only images whose alt text in lang is empty. */
                 missing_alt?: boolean;
-                /** @description true lists only files that no entry or saved draft uses as its cover, in its body or as its share image. */
+                /** @description true lists only files that no entry or saved draft uses as its cover, in its body or as its share image, and that no theme option names. */
                 unused?: boolean;
                 /** @description newest (the default) and oldest order by upload time, name by file name and size by size, largest first. Any other value is a 422. */
                 sort?: "newest" | "oldest" | "name" | "size";
@@ -9841,7 +10964,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: (components["schemas"]["Media"] & {
-                            /** @description Entries whose live row or saved draft uses the file, each counted once. */
+                            /** @description Entries whose live row or saved draft uses the file, each counted once, plus the theme options that name it. */
                             use_count: number;
                         })[];
                         /** Format: int64 */
@@ -10238,6 +11361,13 @@ export interface operations {
                         data: components["schemas"]["MediaUse"][];
                         /** @description Entries that use the file but the caller may not open. */
                         hidden: number;
+                        /** @description Theme options that name the file, whether or not the theme is the chosen one. */
+                        themes: {
+                            /** @description The theme's name */
+                            theme: string;
+                            /** @description The option's label */
+                            option: string;
+                        }[];
                     };
                 };
             };
@@ -11063,6 +12193,65 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    checkSessionSecondStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No proof needed now */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    proveSessionSecondStep: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Current account password */
+                    password: string;
+                    /** @description Current six-digit authenticator code; exactly one of code or passkey */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user; exactly one of code or passkey */
+                    passkey?: components["schemas"]["PasskeyCredential"];
+                };
+            };
+        };
+        responses: {
+            /** @description Proof accepted for this session */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
@@ -12276,6 +13465,75 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listThemes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Theme"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putThemePreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Key of a theme from GET /themes */
+                    key: string;
+                    options?: components["schemas"]["ThemeOptionValues"];
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["LivePreview"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            /** @description The server holds as many previews as it can; try again shortly */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listLanguages: {
         parameters: {
             query?: {
@@ -12940,6 +14198,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -13025,6 +14284,136 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listEmailTexts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailText"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putEmailText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key of the mail, such as password_reset */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailTextInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailText"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    restoreEmailText: {
+        parameters: {
+            query?: {
+                /** @description updated_at from the last read; the restore fails with 409 if the text was saved or restored since. Without it, that is not checked */
+                updated_at?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Key of the mail, such as password_reset */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailText"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    previewEmailText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key of the mail, such as password_reset */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailTextInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailPreview"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listEmailFailures: {
         parameters: {
             query?: {
@@ -13052,6 +14441,96 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEmailMarks: {
+        parameters: {
+            query?: {
+                /** @description Only the mark of this address, in upper or lower case. Needs users:manage as well */
+                address?: string;
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailMark"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    removeEmailMark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mark is off */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    reportReturnedMail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The provider that sends the report */
+                provider: "resend" | "mailgun";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The report was taken */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["TooLarge"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -14550,14 +16029,173 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RoleDetails"][];
+                        /** @description Every capability that a custom role may hold */
+                        assignable: components["schemas"]["RoleCapability"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createRole: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body or from another credential returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRole"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RoleDetails"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: components["schemas"]["Role"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RoleDetails"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: components["schemas"]["Role"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RoleDetails"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteRole: {
+        parameters: {
+            query?: {
+                /** @description The updated_at of the role as it was read. When it is set and the role changed since, the answer is 409 */
+                updated_at?: string;
+            };
+            header?: never;
+            path: {
+                key: components["schemas"]["Role"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listUsers: {
         parameters: {
             query?: {
                 /** @description Case-insensitive substring of the name or email (name only in the people search) */
                 q?: string;
+                /** @description The key of a role. A role that doesn't exist gives an empty list. */
                 role?: components["schemas"]["Role"];
                 /** @description Directory only; omit for both */
                 status?: "active" | "deactivated";
+                /** @description Directory only: just the users without an authenticator app or passkey. A scoped or OAuth token with users:manage gets 403 */
+                second_step?: "missing";
+                /** @description Only users whose role may edit entries (true) or only those whose role may not (false), applied before the page cut */
+                can_edit_entries?: boolean;
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
@@ -14805,11 +16443,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; required when the caller resets their own enrollment */
-                    password?: string;
+                    /** @description Current account password of the caller */
+                    password: string;
                 };
             };
         };
@@ -14854,6 +16492,50 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sendUserTwoFactorReminder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The email is queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The user is deactivated or already has a second step */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
             /** @description Email delivery is not configured; nothing was queued */
             503: {
@@ -16243,6 +17925,125 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listConnectedAccounts: {
+        parameters: {
+            query?: {
+                /** @description `without_email` also lists accounts whose provider gives no email; their `email` is empty and `username` names them. */
+                include?: "without_email";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ConnectedAccount"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    startConnectedAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
+                    password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
+                    /** @description Key of the provider to connect. Defaults to main; an unknown key is 404. */
+                    provider?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Provider address to open */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uri */
+                            url: string;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    disconnectConnectedAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
+                    password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
+                };
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getOIDCProvider: {
         parameters: {
             query?: never;
@@ -16269,6 +18070,8 @@ export interface operations {
     startOIDCSignIn: {
         parameters: {
             query?: {
+                /** @description Key of the provider to sign in with. Defaults to main. An unknown key is 404. */
+                provider?: string;
                 /** @description Where to go after signing in: a path starting with / (not //, no backslash), resolved against ADMIN_URL, or an absolute http(s) URL on ADMIN_URL's origin or OIDC_RETURN_ORIGINS. Defaults to /. */
                 redirect?: string;
                 /** @description true keeps the person signed in, as on POST /api/v1/admin/session. Any other value, a sign-in that accepts an invite, and a navigation whose Sec-Fetch-Site is not same-origin start an ordinary session. */
@@ -16303,6 +18106,33 @@ export interface operations {
             };
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the next page of the sign-in */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    finishOIDCSignInWithProvider: {
+        parameters: {
+            query?: {
+                state?: string;
+                code?: string;
+                error?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Key of the further provider. */
+                key: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -16358,6 +18188,10 @@ export interface operations {
                 "application/json": components["schemas"]["PasskeyCredential"] & {
                     /** @description Keep the person signed in, as on POST /api/v1/admin/session. Defaults to false. */
                     keep_signed_in?: boolean;
+                    /** @description Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false. */
+                    trust_browser?: boolean;
+                    /** @description Complete the sign-in whose pending session the cookie holds. A passkey of another account then answers 401 and starts no session, and so does a request without a waiting sign-in. Defaults to false. */
+                    second_step?: boolean;
                 };
             };
         };
@@ -16370,6 +18204,17 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["User"];
+                    };
+                };
+            };
+            /** @description Passkey accepted, but the site does not count it as a second step; Set-Cookie carries a pending cms_session as on POST /api/v1/admin/session */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TwoFactorChallenge"];
                     };
                 };
             };
@@ -16398,6 +18243,10 @@ export interface operations {
                     code?: string;
                     /** @description Single-use recovery code; exactly one of code or recovery_code is required */
                     recovery_code?: string;
+                    /** @description Skip the second step on this browser for the next 30 days, after this person's password only. Set-Cookie then also carries cms_trusted_browser. Ignored while the policy's allow_trusted_browsers is false. Defaults to false. */
+                    trust_browser?: boolean;
+                    /** @description Replace the first step's Keep me signed in choice for the finished session. Ignored while the session policy does not allow kept sessions. Omit it to keep the first step's choice. */
+                    keep_signed_in?: boolean;
                 };
             };
         };
@@ -16413,9 +18262,21 @@ export interface operations {
                     };
                 };
             };
+            /** @description Code accepted, but the authenticator app no longer counts and the time to replace it is over; Set-Cookie carries a pending cms_session for the passkey set-up */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TwoFactorChallenge"];
+                    };
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
@@ -17004,6 +18865,8 @@ export interface operations {
                         data: {
                             /** @description The active theme's key. */
                             theme: string;
+                            /** @description The key of the theme that the renderer's SITE_THEME gives while none is chosen in the settings; absent when the renderer does not say. */
+                            server_theme?: string;
                             /** @description Styles by section _type; a type with none is left out. */
                             styles: {
                                 [key: string]: {
@@ -17123,7 +18986,7 @@ export interface operations {
                 /** @description Only attempts that signed in, or only failed ones */
                 result?: "signed_in" | "failed";
                 /** @description Only attempts with this credential step */
-                method?: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc";
+                method?: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc" | "trusted_browser";
                 /** @description Only attempts at or after this time */
                 from?: string;
                 /** @description Only attempts before this time */
@@ -17165,7 +19028,7 @@ export interface operations {
                 /** @description Only attempts that signed in, or only failed ones */
                 result?: "signed_in" | "failed";
                 /** @description Only attempts with this credential step */
-                method?: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc";
+                method?: "password" | "totp" | "recovery_code" | "reauth_password" | "reauth_totp" | "passkey" | "oidc" | "trusted_browser";
                 /** @description Only attempts at or after this time */
                 from?: string;
                 /** @description Only attempts before this time */
@@ -17177,7 +19040,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description time,result,method,device,ip_address,user_agent rows under a header row; time is in UTC */
+            /** @description time,result,method,device,ip_address,user_agent,provider_key,provider_name rows under a header row; time is in UTC */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17343,8 +19206,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
                     password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -17425,8 +19292,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
                     password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -17442,6 +19313,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
@@ -17521,8 +19393,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password */
+                    /** @description Current account password; in a session a trusted browser signed in, send it with code or passkey unless the user has neither an authenticator app nor a passkey */
                     password: string;
+                    /** @description Current six-digit authenticator code, as the second proof after password in a session a trusted browser signed in */
+                    code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -17556,10 +19432,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; exactly one of password or code is required */
+                    /** @description Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey */
                     password?: string;
-                    /** @description Current six-digit authenticator code; exactly one of password or code is required */
+                    /** @description Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password */
                     code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -17620,10 +19498,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Current account password; exactly one of password or code is required */
+                    /** @description Current account password; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is required with code or passkey */
                     password?: string;
-                    /** @description Current six-digit authenticator code; exactly one of password or code is required */
+                    /** @description Current six-digit authenticator code; without trust in this browser exactly one of password or code is required, and in a session a trusted browser signed in it is the second proof after password */
                     code?: string;
+                    /** @description A passkey assertion of the signed-in user, as the second proof after password in a session a trusted browser signed in */
+                    passkey?: components["schemas"]["PasskeyCredential"];
                 };
             };
         };
@@ -17646,6 +19526,82 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listTrustedBrowsers: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TrustedBrowser"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteTrustedBrowsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteTrustedBrowser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -17814,6 +19770,90 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    exportAuditLog: {
+        parameters: {
+            query?: {
+                /** @description Only writes by this user id, or by this administrator viewing the admin as somebody */
+                user?: string;
+                /** @description Only this action, such as entries.create */
+                action?: string;
+                /** @description Only this object kind, such as entry */
+                kind?: string;
+                /** @description Only rows whose object id or object name contains this text, in any case; only the id for a caller who gets no names */
+                item?: string;
+                /** @description Only writes at or after this time */
+                from?: string;
+                /** @description Only writes before this time */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description time,actor,impersonator,impersonated,via,token_id,token_name,action,object_kind,object_id,object_name,changes,actor_id,impersonator_id rows under a header row; time is in UTC */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listAuditLog: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                /** @description Lists what follows an earlier page: its next_cursor. It needs the order that starts with the newest and no offset; anything else is a 422. While pages are read by cursor, no edit makes the list repeat or leave out an item. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Only writes by this user id, or by this administrator viewing the admin as somebody */
+                user?: string;
+                /** @description Only this action, such as entries.create */
+                action?: string;
+                /** @description Only this object kind, such as entry */
+                kind?: string;
+                /** @description Only rows whose object id or object name contains this text, in any case; only the id for a caller who gets no names */
+                item?: string;
+                /** @description Only writes at or after this time */
+                from?: string;
+                /** @description Only writes before this time */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AuditLogRow"][];
+                        /** @description Pass as cursor for the next page; empty when this page is the last */
+                        next_cursor: string;
+                        /** @description The most rows GET /api/v1/admin/audit-log/export returns */
+                        export_limit: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };

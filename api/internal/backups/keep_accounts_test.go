@@ -3,6 +3,7 @@ package backups
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -189,7 +190,9 @@ func TestRestoreGivesNobodyMoreAccessThanJustBefore(t *testing.T) {
 	no := false
 	must(users.UpdateUser(t.Context(), withdrawn, auth.UserChange{CanPublish: &no}))
 	must(users.DeactivateUser(t.Context(), disabled))
-	must(nil, users.DeleteUser(t.Context(), deleted))
+	if _, err := users.DeleteUser(t.Context(), deleted); err != nil {
+		t.Fatal(err)
+	}
 	must(users.ReactivateUser(t.Context(), reactivated))
 	restoreAs(t, s, pool, admin, backupID)
 
@@ -216,6 +219,83 @@ func TestRestoreGivesNobodyMoreAccessThanJustBefore(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "backups.administrator_kept") {
 		t.Errorf("logged that an administrator was kept although one was left:\n%s", logs)
+	}
+}
+
+// The roles are those from just before the restore, and each account keeps the
+// lower of its two roles as they are now.
+func TestRestoreGivesNobodyMoreThroughACustomRole(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	role := func(key string, capabilities ...auth.Capability) {
+		t.Helper()
+		db.exec(`INSERT INTO roles (key, label, capabilities) VALUES ($1, 'Name of ' || $1, $2)
+			ON CONFLICT (key) DO UPDATE SET capabilities = excluded.capabilities, updated_at = now()`, key, capabilities)
+	}
+	invite := func(key, state string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		db.exec(`INSERT INTO user_invites (id, email, role, expires_at, email_status, revoked_at)
+			VALUES ($1, $1::uuid::text || '@example.test', $2, now() + interval '1 day', 'sent', CASE WHEN $3 = 'revoked' THEN now() END)`, id, key, state)
+		return id
+	}
+	draft := []auth.Capability{auth.CapEntriesRead, auth.CapEntriesCreate, auth.CapEntriesEditOwn, auth.CapEntriesDeleteOwn, auth.CapTokensManageOwn, auth.CapPreferencesManageOwn}
+	role("desk", append(draft, auth.CapEntriesEditAny, auth.CapMenusManage)...)
+	role("library", auth.CapEntriesRead, auth.CapTokensManageOwn, auth.CapPreferencesManageOwn, auth.CapMediaUpload)
+	role("menus", append(draft, auth.CapMenusManage)...)
+	role("gone", append(draft, auth.CapTermsManage)...)
+	role("reused", append(draft, auth.CapEntriesEditAny)...)
+
+	admin := db.user("administrator")
+	same, raised, lowered := db.user("desk"), db.user("menus"), db.user("desk")
+	apart, apartFromLibrary, wasGone, wasGoneNowLibrary := db.user("author"), db.user("menus"), db.user("gone"), db.user("gone")
+	wasReplaced, deletedWithReplaced := db.user("reused"), db.user("reused")
+	deleted := db.user("gone")
+	closed, sent, sentForReplaced := invite("gone", "revoked"), invite("gone", "sent"), invite("reused", "sent")
+	backupID := backUp(t, s, pool)
+
+	role("desk", append(draft, auth.CapMenusManage)...)
+	db.exec(`UPDATE roles SET label = CASE key WHEN 'desk' THEN 'Name of menus' ELSE 'Name of desk' END || ' now' WHERE key IN ('desk', 'menus')`)
+	role("new", append(draft, auth.CapRedirectsManage)...)
+	db.exec(`UPDATE users SET role = 'editor' WHERE id = $1`, raised)
+	db.exec(`UPDATE users SET role = 'contributor' WHERE id = $1`, lowered)
+	db.exec(`UPDATE users SET role = 'new' WHERE id = $1`, apart)
+	db.exec(`UPDATE users SET role = 'library' WHERE id = ANY($1)`, []uuid.UUID{apartFromLibrary, wasGoneNowLibrary})
+	db.exec(`UPDATE users SET role = 'new' WHERE id = $1`, wasGone)
+	db.exec(`UPDATE users SET role = 'editor' WHERE id = $1`, wasReplaced)
+	db.exec(`DELETE FROM users WHERE id = ANY($1)`, []uuid.UUID{deleted, deletedWithReplaced})
+	db.exec(`UPDATE user_invites SET revoked_at = now() WHERE id = ANY($1)`, []uuid.UUID{sent, sentForReplaced})
+	db.exec(`DELETE FROM roles WHERE key IN ('gone', 'reused')`)
+	role("reused", auth.CapEntriesRead, auth.CapMenusManage)
+	before := db.texts(`SELECT to_jsonb(r)::text FROM roles r`)
+	restoreAs(t, s, pool, admin, backupID)
+
+	if after := db.texts(`SELECT to_jsonb(r)::text FROM roles r`); !slices.Equal(after, before) {
+		t.Errorf("roles after the restore:\n%s\nwant those from just before it:\n%s", strings.Join(after, "\n"), strings.Join(before, "\n"))
+	}
+	for _, tc := range []struct {
+		name string
+		id   uuid.UUID
+		want string
+	}{
+		{"with the same role", same, "desk"},
+		{"with a role that holds more now", raised, "menus"},
+		{"with a role that holds less now", lowered, "contributor"},
+		{"whose two roles each hold something more", apart, "contributor"},
+		{"who can do less than a contributor now", apartFromLibrary, "library"},
+		{"whose role was deleted", wasGone, "contributor"},
+		{"whose role was deleted and who can do less than a contributor now", wasGoneNowLibrary, "library"},
+		{"whose role was deleted and its key used again", wasReplaced, "contributor"},
+		{"who is only in the backup", deleted, "contributor, disabled"},
+		{"who is only in the backup, with a key used again", deletedWithReplaced, "contributor, disabled"},
+	} {
+		if got := db.account(tc.id); got != tc.want {
+			t.Errorf("account %s = %q after the restore, want %q", tc.name, got, tc.want)
+		}
+	}
+	if got := db.texts(`SELECT coalesce(role, 'no role') || CASE WHEN revoked_at IS NULL THEN ', open' ELSE ', closed' END FROM user_invites WHERE id = ANY($1)`,
+		[]uuid.UUID{closed, sent, sentForReplaced}); !slices.Equal(got, []string{"no role, closed", "no role, closed", "no role, closed"}) {
+		t.Errorf("invitations with a deleted role = %v, want all closed and without a role", got)
 	}
 }
 
@@ -249,7 +329,7 @@ func TestRestoreChangesNobodysWayToSignIn(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `SELECT email FROM users WHERE id = $1`, deleted).Scan(&address); err != nil {
 		t.Fatal(err)
 	}
-	if err := users.DeleteUser(t.Context(), deleted); err != nil {
+	if _, err := users.DeleteUser(t.Context(), deleted); err != nil {
 		t.Fatal(err)
 	}
 	db.exec(`UPDATE users SET email = $2 WHERE id = $1`, heir, address)
@@ -305,6 +385,192 @@ func TestRestoreKeepsTheApprovalRuleAndTheWebhooks(t *testing.T) {
 	}
 	if got, want := db.texts(`SELECT robots_txt || ', approval ' || require_approval FROM site_settings`), []string{"in the backup, approval true"}; !slices.Equal(got, want) {
 		t.Errorf("settings after the restore = %v, want %v", got, want)
+	}
+}
+
+func TestRestoreKeepsTheEmailSettings(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	settings := func() []string {
+		t.Helper()
+		return db.texts(`SELECT (to_jsonb(e) - 'updated_by')::text FROM email_settings e UNION ALL (SELECT (to_jsonb(m) - 'updated_by')::text FROM email_texts m ORDER BY key)`)
+	}
+	admin := db.user("administrator")
+	db.exec(`INSERT INTO email_settings (sender_name, sender_address, reply_to, events_off) VALUES ('Old', 'left@example.com', 'left@example.com', '{}')`)
+	db.exec(`INSERT INTO email_texts (key, subject, text) VALUES ('invite', 'Old', 'Old {link}'), ('password_reset', 'Restored since', '{link}')`)
+	backupID := backUp(t, s, pool)
+	writer := db.user("editor")
+	db.exec(`UPDATE email_settings SET sender_name = 'News', sender_address = 'news@example.com', reply_to = '', events_off = '{token.expiring}', updated_by = $1`, writer)
+	db.exec(`DELETE FROM email_texts WHERE key = 'password_reset'`)
+	db.exec(`UPDATE email_texts SET subject = 'New', text = 'New {link}', updated_by = $1`, writer)
+	before := settings()
+	restoreAs(t, s, pool, admin, backupID)
+	if after := settings(); !slices.Equal(after, before) {
+		t.Errorf("email settings after the restore = %v, want the ones from just before it, %v", after, before)
+	}
+	if got := db.texts(`SELECT 'yes' FROM email_settings WHERE updated_by IS NULL
+		UNION ALL SELECT 'yes' FROM email_texts WHERE updated_by IS NULL ORDER BY 1`); len(got) != 2 {
+		t.Errorf("email change authors after the restore = %v, want both cleared because the backup does not have the user", got)
+	}
+
+	db.exec(`DELETE FROM email_settings`)
+	db.exec(`DELETE FROM email_texts`)
+	restoreAs(t, s, pool, admin, backupID)
+	if after := settings(); len(after) != 0 {
+		t.Errorf("the restore brought back the email settings %v of a site that has none", after)
+	}
+}
+
+// The job queue, which has the mails that were refused, survives a restore. So does
+// what is known about mails that came back.
+func TestRestoreKeepsReturnedMailAndMarks(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	kept := func() []string {
+		t.Helper()
+		return db.texts(`SELECT to_jsonb(m)::text FROM sent_mails m UNION ALL SELECT to_jsonb(r)::text FROM mail_reports r
+			UNION ALL SELECT to_jsonb(a)::text FROM marked_addresses a ORDER BY 1`)
+	}
+	add := func(address string) {
+		t.Helper()
+		db.exec(`INSERT INTO sent_mails (message_id, mail_key, to_address) VALUES ('id of ' || $1, 'invite', $1)`, address)
+		db.exec(`INSERT INTO mail_reports (id, message_id, kind, reason) VALUES ('report on ' || $1, 'id of ' || $1, 'returned', 'No such user')`, address)
+		db.exec(`INSERT INTO marked_addresses (id, address, kind, reason) VALUES (gen_random_uuid(), $1, 'returned', 'No such user')`, address)
+	}
+	admin := db.user("administrator")
+	add("removed@example.com")
+	backupID := backUp(t, s, pool)
+	db.exec(`DELETE FROM mail_reports`)
+	db.exec(`DELETE FROM sent_mails`)
+	db.exec(`DELETE FROM marked_addresses`)
+	add("added@example.com")
+	before := kept()
+	if len(before) != 3 {
+		t.Fatalf("before the restore: %v, want a mail, a report and a mark", before)
+	}
+	restoreAs(t, s, pool, admin, backupID)
+	if after := kept(); !slices.Equal(after, before) {
+		t.Errorf("returned mail after the restore = %v, want what was there just before it, %v", after, before)
+	}
+}
+
+// The daily mail about agents' drafts must not go out a second time because the
+// backup is from before it.
+func TestRestoreKeepsWhichDailyMailsWentOut(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin, removed := db.user("administrator"), db.user("editor")
+	db.exec(`INSERT INTO email_settings (digest_day) VALUES ('2026-12-09')`)
+	db.exec(`INSERT INTO draft_digests (user_id, day, status) SELECT id, '2026-12-09', 'queued' FROM users`)
+	backupID := backUp(t, s, pool)
+	db.exec(`UPDATE email_settings SET digest_day = '2026-12-10', events_off = '{drafts.digest}'`)
+	db.exec(`UPDATE draft_digests SET day = '2026-12-10', status = 'sent', covered_until = '2026-12-10T08:00:00Z'`)
+	db.exec(`DELETE FROM users WHERE id = $1`, removed)
+	digests := func() []string {
+		t.Helper()
+		return db.texts(`SELECT to_jsonb(d)::text FROM draft_digests d UNION ALL SELECT digest_day::text || events_off::text FROM email_settings`)
+	}
+	before := digests()
+	restoreAs(t, s, pool, admin, backupID)
+	if after := digests(); !slices.Equal(after, before) {
+		t.Errorf("daily mails after the restore = %v, want the ones from just before it, %v", after, before)
+	}
+}
+
+// Only the person turns the daily mail about agents' drafts on, so a backup from
+// when they had it must not.
+func TestRestoreTurnsTheDailyMailOnForNobody(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin := db.user("administrator")
+	const on, off, noEmail = `true, '{"drafts.digest":true}'`, `true, '{}'`, `false, '{"drafts.digest":true}'`
+	people := []struct{ name, backup, running, want string }{
+		{"on in both", on, on, "gets it"},
+		{"turned off since", on, off, "email on, list off"},
+		{"turned all email off since", on, noEmail, "email on, list off"},
+		{"never saved a choice", on, "", "email on, list off"},
+		{"all email off in both", noEmail, noEmail, "email off, list on"},
+		{"turned on since", off, on, "email on, list off"},
+	}
+	ids := make([]uuid.UUID, len(people))
+	save := func(id uuid.UUID, choice string) {
+		t.Helper()
+		db.exec(`DELETE FROM notification_preferences WHERE user_id = $1`, id)
+		if choice != "" {
+			db.exec(`INSERT INTO notification_preferences (user_id, quiet_start, quiet_end, email_enabled, email_events)
+				VALUES ($1, 60, 120, `+choice+`)`, id)
+		}
+	}
+	for i, p := range people {
+		ids[i] = db.user("editor")
+		save(ids[i], p.backup)
+	}
+	backupID := backUp(t, s, pool)
+	for i, p := range people {
+		save(ids[i], p.running)
+	}
+	db.exec(`UPDATE notification_preferences SET quiet_start = NULL, quiet_end = NULL`)
+	restoreAs(t, s, pool, admin, backupID)
+	for i, p := range people {
+		got := db.texts(`SELECT CASE WHEN email_enabled AND email_events ? 'drafts.digest' THEN 'gets it'
+			ELSE 'email ' || CASE WHEN email_enabled THEN 'on' ELSE 'off' END || ', list ' || CASE WHEN email_events ? 'drafts.digest' THEN 'on' ELSE 'off' END END
+			FROM notification_preferences WHERE user_id = $1 AND quiet_start = 60`, ids[i])
+		if !slices.Equal(got, []string{p.want}) {
+			t.Errorf("%s: %q after the restore, want %q and the backup's quiet hours", p.name, got, p.want)
+		}
+	}
+}
+
+// The time to set up two-step sign-in is part of the site's rules, so a restore
+// must not start it again or bring an older one back.
+func TestRestoreKeepsTheTwoStepDeadlines(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin, editor, promoted := db.user("administrator"), db.user("editor"), db.user("author")
+	times := func(accounts ...uuid.UUID) []string {
+		t.Helper()
+		return db.texts(`SELECT 'rule ' || to_jsonb(p)::text FROM two_factor_policy p
+			UNION ALL SELECT 'role ' || to_jsonb(t)::text FROM (SELECT id, role, role_since, method_off_since, two_factor_reminded_at FROM users) t WHERE id = ANY($1)`, accounts)
+	}
+	db.exec(`UPDATE users SET role_since = now() - interval '300 days'`)
+	backupID := backUp(t, s, pool)
+	db.exec(`UPDATE two_factor_policy SET required_roles = '{editor}', grace_days = 14, required_since = '{"editor": "2026-03-01T12:00:00+00:00"}'`)
+	db.exec(`UPDATE users SET role_since = now() - interval '3 days', method_off_since = now() - interval '5 days', two_factor_reminded_at = now() - interval '1 hour' WHERE id = $1`, editor)
+	db.exec(`UPDATE users SET role = 'editor', role_since = now() - interval '2 days' WHERE id = $1`, promoted)
+	before := times(admin, editor)
+	restoreAs(t, s, pool, admin, backupID)
+	if after := times(admin, editor); !slices.Equal(after, before) {
+		t.Errorf("after the restore:\n%s\nwant what was there just before it:\n%s", strings.Join(after, "\n"), strings.Join(before, "\n"))
+	}
+	if got := db.texts(`SELECT role || ' for ' || extract(day FROM now() - role_since) || ' days' FROM users WHERE id = $1`, promoted); !slices.Equal(got, []string{"author for 300 days"}) {
+		t.Errorf("an account that the restore put back a role = %v, want the role with its own time", got)
+	}
+}
+
+// The backup's own trusted browsers must not come back, and a browser trusted
+// since then asks for the second step again, like everyone who is signed out. The
+// rules for them stay those of the running site.
+func TestRestoreEndsTheTrustInEveryBrowser(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin, editor := db.user("administrator"), db.user("editor")
+	trust := func(user uuid.UUID) {
+		t.Helper()
+		db.exec(`INSERT INTO trusted_browsers (id, user_id, token_hash, expires_at) VALUES ($1, $2, uuid_send($1), now() + interval '30 days')`, uuid.New(), user)
+	}
+	db.exec(`UPDATE two_factor_policy SET allow_trusted_browsers = true`)
+	trust(editor)
+	backupID := backUp(t, s, pool)
+	trust(admin)
+	db.exec(`UPDATE two_factor_policy SET allow_trusted_browsers = false, app_off_since = '2026-03-01T12:00:00Z'`)
+	rule := func() []string { return db.texts(`SELECT to_jsonb(p)::text FROM two_factor_policy p`) }
+	before := rule()
+	restoreAs(t, s, pool, admin, backupID)
+	if left := db.texts(`SELECT user_id::text FROM trusted_browsers`); len(left) != 0 {
+		t.Errorf("browsers of %v are trusted after the restore, want none", left)
+	}
+	if after := rule(); !slices.Equal(after, before) {
+		t.Errorf("rules after the restore = %v, want those just before it, %v", after, before)
 	}
 }
 
@@ -410,7 +676,7 @@ func TestAccessTakenAwayWhileTheRestoreStartsStaysAway(t *testing.T) {
 	changed := make(chan error, 3)
 	for _, change := range []func() error{
 		func() error { _, err := users.UpdateUserRole(t.Context(), demoted, auth.RoleEditor); return err },
-		func() error { return users.RemoveTwoFactor(t.Context(), unenrolled) },
+		func() error { return users.ResetTwoFactor(t.Context(), unenrolled) },
 		// A signed-in request reads its token before the account. PostgreSQL looks
 		// for a deadlock after a second, and then ends the one that asked last.
 		func() error {
@@ -548,7 +814,7 @@ func TestRestoreNeverLeavesTheSiteWithoutAnAdministrator(t *testing.T) {
 			if err := db.pool.QueryRow(db.Context(), `SELECT email FROM users WHERE id = $1`, ids[0]).Scan(&email); err != nil {
 				db.Fatal(err)
 			}
-			if err := users.DeleteUser(db.Context(), ids[0]); err != nil {
+			if _, err := users.DeleteUser(db.Context(), ids[0]); err != nil {
 				db.Fatal(err)
 			}
 			db.exec(`UPDATE users SET email = $2 WHERE id = $1`, starter, email)
@@ -722,7 +988,7 @@ func TestRestoreFindsAFreeAddressForADeletedAccount(t *testing.T) {
 			}
 			backupID := backUp(t, s, pool)
 
-			if err := users.DeleteUser(t.Context(), deleted); err != nil {
+			if _, err := users.DeleteUser(t.Context(), deleted); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := users.DeactivateUser(t.Context(), disabled); err != nil {
@@ -804,5 +1070,100 @@ func TestCommandForAPointInTimeRecovery(t *testing.T) {
 	}
 	if b, err := s.Get(t.Context(), id); err != nil || b.Status != "failed" || !fileStored(t, s.driver, id) {
 		t.Errorf("backup = %+v, err %v, file stored %v; want it failed and its file kept", b, err, fileStored(t, s.driver, id))
+	}
+}
+
+// Nobody can take a write, a sign-in or a view-as session out of the records by
+// restoring a backup from before it.
+func TestRestoreKeepsTheRecordsOfWhoDidWhat(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin := db.user("administrator")
+	records := func() []string {
+		t.Helper()
+		return db.texts(`SELECT (to_jsonb(a) - 'user_id' - 'impersonator_id')::text FROM audit_log a
+			UNION ALL SELECT (to_jsonb(h) - 'user_id')::text FROM login_history h
+			UNION ALL SELECT (to_jsonb(i) - 'session_id' - 'ended_at' - 'end_cause')::text FROM impersonations i
+			UNION ALL SELECT to_jsonb(a)::text FROM sign_in_alerts a WHERE user_id = $1 ORDER BY 1`, admin)
+	}
+	add := func(who uuid.UUID, name string) {
+		t.Helper()
+		db.exec(`INSERT INTO audit_log (user_id, impersonator_id, impersonated, via, action, object_kind, object_name) VALUES ($1, $1, true, 'admin', 'entries.publish', 'entry', $2)`, who, name)
+		db.exec(`INSERT INTO login_history (id, user_id, email, success, method, provider_key, provider_name) VALUES (gen_random_uuid(), $1, $2, true, 'oidc', 'team', 'Team IdP')`, who, name)
+		db.exec(`WITH s AS (INSERT INTO admin_sessions (id, token_hash, user_id, expires_at)
+				VALUES (gen_random_uuid(), sha256($2::text::bytea), $1, now() + interval '1 day') RETURNING id)
+			INSERT INTO impersonations (id, administrator_id, administrator_name, target_id, target_name, reason, session_id)
+			SELECT gen_random_uuid(), $1, $2, $1, $2, 'help', id FROM s`, who, name)
+		db.exec(`INSERT INTO sign_in_alerts (id, user_id, first_failed_at, last_failed_at) VALUES (gen_random_uuid(), $1, now(), now())`, who)
+	}
+	add(admin, "expired since")
+	backupID := backUp(t, s, pool)
+	db.exec(`DELETE FROM audit_log`)
+	db.exec(`DELETE FROM login_history`)
+	db.exec(`DELETE FROM impersonations`)
+	db.exec(`DELETE FROM sign_in_alerts`)
+	later := db.user("editor")
+	add(admin, "by the administrator")
+	add(later, "by somebody the backup does not have")
+	long := db.user("author")
+	add(long, "left open")
+	db.exec(`UPDATE impersonations SET started_at = now() - interval '1 day' WHERE administrator_id = $1`, long)
+	before := records()
+	if len(before) != 10 {
+		t.Fatalf("before the restore: %v, want 10 records", before)
+	}
+	var restoredFrom time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT clock_timestamp()`).Scan(&restoredFrom); err != nil {
+		t.Fatal(err)
+	}
+	restoreAs(t, s, pool, admin, backupID)
+	if after := records(); !slices.Equal(after, before) {
+		t.Errorf("records after the restore = %v, want the ones from just before it, %v", after, before)
+	}
+	want := []string{
+		"left open: nobody", "left open: nobody by nobody",
+		"by somebody the backup does not have: nobody", "by somebody the backup does not have: nobody by nobody",
+		fmt.Sprintf("by the administrator: %s", admin), fmt.Sprintf("by the administrator: %s by %s", admin, admin),
+	}
+	slices.Sort(want)
+	got := db.texts(`SELECT format('%s: %s by %s', object_name, coalesce(user_id::text, 'nobody'), coalesce(impersonator_id::text, 'nobody')) FROM audit_log
+		UNION ALL SELECT format('%s: %s', email, coalesce(user_id::text, 'nobody')) FROM login_history`)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("people of the records = %q, want %q", got, want)
+	}
+	if got := db.texts(`SELECT provider_key || '/' || provider_name FROM login_history WHERE method = 'oidc' ORDER BY email`); !slices.Equal(got, []string{"team/Team IdP", "team/Team IdP", "team/Team IdP"}) {
+		t.Errorf("login providers after the restore = %q, want three team/Team IdP rows", got)
+	}
+	if got := db.texts(`SELECT user_id::text FROM sign_in_alerts`); !slices.Equal(got, []string{admin.String()}) {
+		t.Errorf("alerts after the restore are for %v, want one for %s", got, admin)
+	}
+	wantViews := []string{"by somebody the backup does not have: sign_out", "by the administrator: sign_out", "left open: timeout"}
+	if got := db.texts(`SELECT administrator_name || ': ' || end_cause FROM impersonations
+		WHERE session_id IS NULL AND CASE end_cause WHEN 'timeout' THEN ended_at = started_at + make_interval(secs => $1)
+			ELSE ended_at BETWEEN $2 AND clock_timestamp() END ORDER BY 1`, auth.ImpersonationLimit.Seconds(), restoredFrom); !slices.Equal(got, wantViews) {
+		t.Errorf("ended view-as sessions = %q, want %q", got, wantViews)
+	}
+}
+
+func TestRestoreKeepsAGitHubIdentityWithItsUsername(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin := db.user("administrator")
+	linked := db.user("editor")
+	db.exec(`INSERT INTO user_identities (id, user_id, issuer, subject, email, username)
+		VALUES (gen_random_uuid(), $1, 'https://github.com', '12345', '', 'octocat')`, linked)
+	backupID := backUp(t, s, pool)
+
+	db.exec(`UPDATE user_identities SET subject = '67890', username = 'renamed' WHERE user_id = $1`, linked)
+	restoreAs(t, s, pool, admin, backupID)
+
+	var subject, email, username string
+	if err := pool.QueryRow(t.Context(), `SELECT subject, email, username FROM user_identities
+		WHERE user_id = $1 AND issuer = 'https://github.com'`, linked).Scan(&subject, &email, &username); err != nil {
+		t.Fatal(err)
+	}
+	if subject != "67890" || email != "" || username != "renamed" {
+		t.Errorf("restored GitHub identity = subject %q, email %q, username %q; want the identity just before the restore", subject, email, username)
 	}
 }

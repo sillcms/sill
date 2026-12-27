@@ -30,7 +30,7 @@ func TestDecodeInputRejectsUnknownKeys(t *testing.T) {
 	for _, body := range []string{
 		`{"site_name": "Top level is per language"}`,
 		`{"languages": {"en": {"site_name": "x", "logo": "/x.png"}}}`,
-		`{"google_site_verification": "", "theme": "dark"}`,
+		`{"google_site_verification": "", "logo": "/x.png"}`,
 	} {
 		_, err := DecodeInput(strings.NewReader(body))
 		var v ValidationError
@@ -544,6 +544,21 @@ func TestSiteBehaviorSettingsRoundTripAndPurge(t *testing.T) {
 	}
 }
 
+func TestPutAfterReadingUnsavedSettings(t *testing.T) {
+	store := NewStore(testdb.Open(t), &testdb.Notifier{})
+	ctx := t.Context()
+	var never time.Time
+	if _, err := store.Put(ctx, uuid.Nil, Input{MaintenanceMode: true, UpdatedAt: &never}); err != nil {
+		t.Fatalf("first save = %v, want it to pass", err)
+	}
+	if _, err := store.Put(ctx, uuid.Nil, Input{RobotsTxt: "User-agent: *\n", UpdatedAt: &never}); !errors.Is(err, ErrStale) {
+		t.Fatalf("second save from the same read = %v, want ErrStale", err)
+	}
+	if got, err := store.Get(ctx); err != nil || !got.MaintenanceMode {
+		t.Errorf("maintenance mode = %v, %v; want the first save kept", got.MaintenanceMode, err)
+	}
+}
+
 func TestPutRefusesStaleRead(t *testing.T) {
 	pool := testdb.Open(t)
 	notify := &testdb.Notifier{}
@@ -745,5 +760,57 @@ func TestWritingBrief(t *testing.T) {
 	}
 	if cleared, err := save(new("")); err != nil || cleared.WritingBrief != "" {
 		t.Errorf("an empty brief leaves %q, %v, want none", cleared.WritingBrief, err)
+	}
+}
+
+func TestCommentsSettingsDefaultAndValidation(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	got, err := store.Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Comments.Enabled || len(got.Comments.Types) != 0 || len(got.Comments.BlockedWords) != 0 {
+		t.Fatalf("default comments settings = %+v, want off with empty types and blocked words", got.Comments)
+	}
+	pub, err := store.Public(ctx)
+	if err != nil {
+		t.Fatalf("public: %v", err)
+	}
+	if pub.Comments.Enabled || len(pub.Comments.Types) != 0 {
+		t.Fatalf("default public comments settings = %+v, want off with empty types", pub.Comments)
+	}
+
+	post := model.Type{Key: "post", Label: "Posts", Singular: "post", Plural: "posts", Icon: "newspaper", URLPattern: "/blog/{slug}", ListColumns: []string{"title"}}
+	note := post
+	note.Key = "event"
+	note.URLPattern = ""
+	m, err := model.New(post, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store = store.WithModel(m)
+	_, err = store.Put(ctx, uuid.Nil, Input{Comments: &CommentsInput{Enabled: new(true), Types: []string{"event"}, BlockedWords: []string{}}})
+	var v ValidationError
+	if !errors.As(err, &v) || v.Field != "comments.types" {
+		t.Fatalf("type without public pages error = %v, want ValidationError on comments.types", err)
+	}
+
+	valid := &CommentsInput{Enabled: new(true), Types: []string{"post"}, BlockedWords: []string{"spam word"}}
+	got, err = store.Put(ctx, uuid.Nil, Input{Comments: valid})
+	if err != nil {
+		t.Fatalf("put valid comments settings: %v", err)
+	}
+	if !got.Comments.Enabled || !reflect.DeepEqual(got.Comments.Types, []string{"post"}) || !reflect.DeepEqual(got.Comments.BlockedWords, []string{"spam word"}) {
+		t.Fatalf("saved comments settings = %+v", got.Comments)
+	}
+	pub, err = store.Public(ctx)
+	if err != nil {
+		t.Fatalf("public after save: %v", err)
+	}
+	if !pub.Comments.Enabled || !reflect.DeepEqual(pub.Comments.Types, []string{"post"}) {
+		t.Fatalf("public comments settings = %+v", pub.Comments)
 	}
 }

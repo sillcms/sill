@@ -85,6 +85,7 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Name})
 		return sendData(c, fiber.StatusCreated, e)
 	})
 	adm.Get("/webhooks/deliveries", read, func(c fiber.Ctx) error {
@@ -144,6 +145,7 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Name})
 		return sendData(c, fiber.StatusOK, e)
 	})
 	adm.Delete("/webhooks/:id", manage, func(c fiber.Ctx) error {
@@ -151,9 +153,11 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.Webhooks.Delete(c.Context(), id); err != nil {
+		e, err := d.Webhooks.Delete(c.Context(), id)
+		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Name})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Post("/webhooks/:id/enable", manage, func(c fiber.Ctx) error {
@@ -173,6 +177,7 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Name})
 		return sendData(c, fiber.StatusOK, e)
 	})
 	adm.Post("/webhooks/:id/disable", manage, func(c fiber.Ctx) error {
@@ -184,6 +189,7 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Name})
 		return sendData(c, fiber.StatusOK, e)
 	})
 	adm.Post("/webhooks/:id/rotate-secret", manage, idempotentCreate(d), func(c fiber.Ctx) error {
@@ -195,6 +201,7 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: e.ID.String(), ObjectName: e.Name})
 		return sendData(c, fiber.StatusOK, e)
 	})
 	adm.Delete("/webhooks/:id/previous-secret", manage, func(c fiber.Ctx) error {
@@ -216,6 +223,7 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: strconv.FormatInt(delivery.ID, 10)})
 		return sendData(c, fiber.StatusAccepted, delivery)
 	})
 }

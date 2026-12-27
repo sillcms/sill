@@ -124,6 +124,43 @@ func TestPublicAPICacheCORSHeadersAndCredentialStripping(t *testing.T) {
 	}
 }
 
+func TestPublicAPICommentsCarryTheEntryCommentTag(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	cache := NewMemoryStore(1 << 20)
+	const id = "abcdef00-0000-4000-8000-000000000001"
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) {
+		cfg.Cache = cache
+		cfg.CDNTagHeader = "Cache-Tag"
+	})
+	path := "/api/public/v1/comments/" + id
+
+	for i := range 2 {
+		status, header, body := request(t, app, http.MethodGet, path, nil)
+		if status != http.StatusOK || !strings.Contains(string(body), `"upstream":1`) {
+			t.Fatalf("response %d = %d %s", i+1, status, body)
+		}
+		if got, want := header.Get("Cache-Tag"), "public-api,comments:"+id; got != want {
+			t.Fatalf("response %d Cache-Tag = %q, want %q", i+1, got, want)
+		}
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("upstream hits = %d, want one cached render", hits.Load())
+	}
+	if err := cache.PurgeTags(context.Background(), []string{"comments:00000000-0000-4000-8000-000000000002"}); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := request(t, app, http.MethodGet, path, nil); status != http.StatusOK || hits.Load() != 1 {
+		t.Fatalf("after an unrelated comment purge status = %d hits = %d, want a cache hit", status, hits.Load())
+	}
+	if err := cache.PurgeTags(context.Background(), []string{"comments:" + id}); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := request(t, app, http.MethodGet, path, nil); status != http.StatusOK || hits.Load() != 2 {
+		t.Fatalf("after the entry comment purge status = %d hits = %d, want a new render", status, hits.Load())
+	}
+}
+
 func TestPublicAPIEntriesCanonicalQuerySharesOneCacheEntry(t *testing.T) {
 	var hits atomic.Int64
 	var sawCredentials atomic.Bool
@@ -240,6 +277,7 @@ func TestPublicAPIRouteAllowlist(t *testing.T) {
 		"/api/public/v1/languages",
 		"/api/public/v1/entries",
 		"/api/public/v1/entries/post/en/hello",
+		"/api/public/v1/comments/00000000-0000-4000-8000-000000000001",
 		"/api/public/v1/terms",
 		"/api/public/v1/search",
 		"/api/public/v1/terms/category/en/news",

@@ -36,5 +36,7 @@ test('readers get no publishing controls and pending writes disable both actions
   const readonly = renderToStaticMarkup(<ScheduledChange entry={entry} timeZone="UTC" busy={false} />);
   expect(readonly).not.toContain('<button');
   const pending = renderToStaticMarkup(<ScheduledChange entry={entry} timeZone="UTC" busy={true} {...actions} />);
-  expect(pending.match(/disabled=""/g)).toHaveLength(2);
+  expect(pending.match(/aria-disabled="true"/g)).toHaveLength(2);
+  const blocked = renderToStaticMarkup(<ScheduledChange entry={entry} timeZone="UTC" busy={false} disabled {...actions} />);
+  expect(blocked.match(/ disabled=""/g)).toHaveLength(2);
 });

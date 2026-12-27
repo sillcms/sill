@@ -19,6 +19,12 @@ func registerCacheRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if by := status.LastClearedBy; by != nil && !seesAddresses(c) {
+			by.Email = ""
+			if u, _ := auth.UserFromContext(c); !u.Has(auth.CapEntriesRead) {
+				status.LastClearedBy = nil
+			}
+		}
 		return sendData(c, fiber.StatusOK, status)
 	})
 	adm.Get("/cache/stats", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {

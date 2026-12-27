@@ -49,6 +49,7 @@ type publicEntry struct {
 	Fields           json.RawMessage     `json:"fields"`
 	SEO              json.RawMessage     `json:"seo"`
 	Excerpt          string              `json:"excerpt"`
+	CommentsClosed   bool                `json:"comments_closed"`
 	Cover            *content.Cover      `json:"cover"`
 	PublishedAt      *time.Time          `json:"published_at"`
 	UpdatedAt        time.Time           `json:"updated_at"`
@@ -249,6 +250,23 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			data = append(data, publicSearchHit{SearchHit: hit, URL: urls.of(hit.Type, lang, hit.Slug)})
 		}
 		return c.JSON(fiber.Map{"data": data})
+	})
+	get(publicapi.CommentsRoute, func(c fiber.Ctx) error {
+		// Other spellings uuid.Parse accepts would each be cached separately.
+		id, err := uuid.Parse(c.Params("entry"))
+		if err != nil || id.String() != c.Params("entry") {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		var types []string
+		for _, typ := range publicContentModel(d).Manifest().Types {
+			types = append(types, typ.Key)
+		}
+		list, more, err := d.Comments.ListApprovedForEntry(c.Context(), id, types)
+		if err != nil {
+			return err
+		}
+		c.Set("X-Cache-Tags", "comments:"+id.String())
+		return c.JSON(fiber.Map{"data": list, "more": more})
 	})
 	get(publicapi.EntryRoute, func(c fiber.Ctx) error {
 		langs, err := d.Store.Languages(c.Context())
@@ -665,6 +683,7 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 		Fields:           fields,
 		SEO:              absoluteSEOImage(entry.SEO, urls.site),
 		Excerpt:          entry.Excerpt,
+		CommentsClosed:   entry.CommentsClosed,
 		Cover:            cover,
 		PublishedAt:      entry.PublishedAt,
 		UpdatedAt:        entry.UpdatedAt,

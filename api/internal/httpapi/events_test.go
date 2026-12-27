@@ -322,7 +322,7 @@ func TestEventStreamClosesOnRevokedToken(t *testing.T) {
 	nextSSE(t, msgs) // retry
 	nextSSE(t, msgs) // connected
 
-	if err := authStore.RevokeToken(t.Context(), userID, token.ID); err != nil {
+	if _, err := authStore.RevokeToken(t.Context(), userID, token.ID); err != nil {
 		t.Fatalf("revoke token: %v", err)
 	}
 
