@@ -83,7 +83,7 @@ export function parseBumps(title: string, body: string): Bump[] {
 }
 
 export function updateCount(title: string): number {
-  return Number(title.match(/ with (\d+) updates?$/)?.[1] ?? 1);
+  return Number(title.match(/ with (\d+) updates?\b/)?.[1] ?? 1);
 }
 
 export function ecosystemFromBranch(branch: string): Ecosystem | null {

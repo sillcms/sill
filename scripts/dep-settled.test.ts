@@ -39,6 +39,7 @@ describe("parseBumps", () => {
 
 test("updateCount reads how many updates a title announces", () => {
   expect(updateCount("Bump the go-minor group across 1 directory with 18 updates")).toBe(18);
+  expect(updateCount("Bump the go-minor group across 1 directory with 18 updates (#1153)")).toBe(18);
   expect(updateCount("Bump the js-minor group in /web with 1 update")).toBe(1);
   expect(updateCount("Bump golang from 1.26.11-alpine to 1.27.0-alpine in /api")).toBe(1);
 });
