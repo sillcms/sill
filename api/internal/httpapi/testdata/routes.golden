@@ -23,6 +23,7 @@ GET /api/public/v1/menus/:location/:lang 1
 GET /api/public/v1/globals/:lang 1
 GET /api/public/v1/openapi.json 1
 GET /api/public/v1 1
+GET /api/internal/comments/form/:entry 1
 GET /api/v1/admin 1
 GET /api/v1/admin/password-reset/requirements 1
 GET /api/v1/admin/session/options 1
@@ -177,6 +178,7 @@ HEAD /api/public/v1/menus/:location/:lang 1
 HEAD /api/public/v1/globals/:lang 1
 HEAD /api/public/v1/openapi.json 1
 HEAD /api/public/v1 1
+HEAD /api/internal/comments/form/:entry 1
 HEAD /api/v1/admin 1
 HEAD /api/v1/admin 3
 POST / 3
@@ -187,6 +189,7 @@ POST /mcp 1
 POST /api/public/v1 1
 POST /api/public/v1/preview 1
 POST /api/public/v1 1
+POST /api/internal/comments/submit/:entry 1
 POST /api/v1/admin 1
 POST /api/v1/admin/session 1
 POST /api/v1/admin/session/two-factor 1

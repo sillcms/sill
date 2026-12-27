@@ -16,7 +16,7 @@ import (
 // OpenAPI entry and no access without the process's site key.
 func registerCommentFormRoutes(app *fiber.App, d Deps) {
 	form := func(c fiber.Ctx) error {
-		if !sitecache.FromSite(c, d.SiteKey) {
+		if d.CommentTokens == nil || !sitecache.FromSite(c, d.SiteKey) {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
 		entryID, err := exactUUID(c.Params("entry"))
@@ -45,7 +45,7 @@ func registerCommentFormRoutes(app *fiber.App, d Deps) {
 		}})
 	}
 	submit := func(c fiber.Ctx) error {
-		if !sitecache.FromSite(c, d.SiteKey) {
+		if d.CommentTokens == nil || !sitecache.FromSite(c, d.SiteKey) {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
 		entryID, err := exactUUID(c.Params("entry"))

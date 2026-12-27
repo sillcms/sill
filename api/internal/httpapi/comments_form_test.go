@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/backups"
 	"gocms/api/internal/comments"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/sitecache"
@@ -43,7 +44,7 @@ func openCommentForm(t *testing.T, pool *pgxpool.Pool) {
 
 func commentFormApp(t *testing.T) (*fiber.App, *pgxpool.Pool, *comments.TokenSigner, *time.Time) {
 	t.Helper()
-	now := time.Now()
+	now := time.Now().Add(-time.Minute)
 	signer := comments.NewTokenSigner("comment form test secret")
 	signer.Now = func() time.Time { return now }
 	app, pool := newApp(t, func(d *httpapi.Deps) {
@@ -135,6 +136,44 @@ func TestCommentFormAndSubmitNeedTheSiteKey(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("forged requests stored %d comments", count)
+	}
+}
+
+func TestCommentFormIsClosedWithoutATokenSigner(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.SiteKey = commentFormSiteKey })
+	entryID := commentFormEntry(t, pool, "form-no-signer")
+	openCommentForm(t, pool)
+	if status, _, _ := formRequest(t, app, http.MethodGet, "/api/internal/comments/form/"+entryID.String(), nil, commentFormSiteKey); status != http.StatusNotFound {
+		t.Fatalf("form status = %d, want 404 without a signer", status)
+	}
+	if status, _, _ := formRequest(t, app, http.MethodPost, "/api/internal/comments/submit/"+entryID.String(), validSubmission("x"), commentFormSiteKey); status != http.StatusNotFound {
+		t.Fatalf("submit status = %d, want 404 without a signer", status)
+	}
+}
+
+func TestCommentSubmitMeetsTheRestoreFence(t *testing.T) {
+	signer := comments.NewTokenSigner("comment form test secret")
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.SiteKey = commentFormSiteKey
+		d.CommentTokens = signer
+		d.Backups = backups.NewStore(d.Pool, nil, nil, backups.Config{})
+	})
+	entryID := commentFormEntry(t, pool, "form-during-restore")
+	openCommentForm(t, pool)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, fenced) VALUES ($1, 'restore', 'running', true)`, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	values := validSubmission(signer.Sign(entryID, nil))
+	status, raw, _ := submitComment(t, app, entryID, values)
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("submit during restore = %d %s, want 503", status, raw)
+	}
+	var count int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM comments`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("restore-fenced submission stored %d comments", count)
 	}
 }
 
