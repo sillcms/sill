@@ -119,7 +119,12 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
     if (!method || !path) throw new Error("usage: vs drive http GET|HEAD <path>");
     // The front door sends no cache-status header. A page served from its cache never reaches Astro, so
     // a new line in the renderer's log for this path means the request missed the cache.
-    const renders = () => readFileSync(join(stackDir, "web.log"), "utf8").split(`] ${path.split("?")[0]} `).length;
+    const renders = () => {
+      const log = readFileSync(join(stackDir, "web.log"), "utf8");
+      const renderedPath = path.split("?")[0];
+      const spellings = renderedPath.endsWith("/") ? [renderedPath] : [renderedPath, `${renderedPath}/`];
+      return spellings.reduce((total, spelling) => total + log.split(`] ${spelling} `).length - 1, 0);
+    };
     const before = renders();
     const res = await fetch(`${run.site_url}${path}`, { method, redirect: "manual" });
     const html = method === "GET" ? await res.text() : "";
