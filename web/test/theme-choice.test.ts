@@ -67,6 +67,7 @@ function answer(path: string): unknown {
   if (path === "/redirects") return { data: [] };
   if (path === "/entries") return { data: [post], next_cursor: null, counts: { en: 1 } };
   if (path === "/entries/post/en/hello") return { data: post };
+  if (path.startsWith("/comments/")) return { data: [], more: false };
   if (path === "/menus/main/en") return { data: menu };
   if (path === "/terms") return { data: [], next_cursor: null };
   return undefined;

@@ -71,6 +71,16 @@ function answer(path: string, query: URLSearchParams): unknown {
   if (path === "/settings") return { data: { languages: { en: { site_name: "Zysitename" } }, language_fallback: { post: "default" } } };
   if (path === "/redirects") return { data: [] };
   if (path === "/terms") return { data: lang === "en" ? [{ id: "news", taxonomy: "category", slug: "news", name: "News", lang, description: "Zydescription", translation_group: "news", count: 1 }] : [], next_cursor: null };
+  if (path === "/comments/post-en-lantern") {
+    return {
+      data: [
+        { id: "00000000-0000-4000-8000-000000000020", name: "A reader", body: "Zycomment lantern", created_at: "2026-03-06T10:00:00Z" },
+        { id: "00000000-0000-4000-8000-000000000021", parent_id: "00000000-0000-4000-8000-000000000020", name: "Another reader", body: "Zyanswer", created_at: "2026-03-06T11:00:00Z" },
+      ],
+      more: false,
+    };
+  }
+  if (path.startsWith("/comments/")) return { data: [], more: false };
   if (path === "/entries") {
     const type = query.get("type");
     return { data: entries.filter((item) => item.lang === lang && (!type || item.type === type)), next_cursor: null, counts: {} };
@@ -195,6 +205,18 @@ test("the index holds each language's public entry pages and nothing else", () =
     // Results show the title and date themselves, so an excerpt starts with the entry's own text.
     expect(pageText.get("/blog/lantern/"), key).toMatch(/^Keepers lit/);
     expect(readdirSync(bundle).filter((name) => /\.(js|css)$/.test(name)), key).toEqual(["pagefind.js"]);
+  }
+});
+
+
+test("the static entry pages render comments outside the search index", () => {
+  for (const key of Object.keys(themes)) {
+    const html = readFileSync(join(outDir(key), "blog/lantern/index.html"), "utf8");
+    expect(html, key).toContain("Zycomment lantern");
+    expect(html, key).toContain("Zyanswer");
+    expect(html, key).toMatch(/<section[^>]*class="entry-comments"[^>]*data-pagefind-ignore/);
+    // The borrowed German page shows the English entry's comments too.
+    expect(readFileSync(join(outDir(key), "de/blog/lantern/index.html"), "utf8"), key).toContain("Zycomment lantern");
   }
 });
 

@@ -44,6 +44,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/comments/{entry}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the approved comments of one published entry
+         * @description Returns at most 200 approved comments of the entry, oldest first, with replies under the comment they answer. An approved reply under a comment that is not approved is left out. Comments carry only id, parent_id, name, body and created_at: never an email address or moderation state. It is 404 when the entry is missing, unpublished or in the trash.
+         */
+        get: operations["listEntryComments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/languages": {
         parameters: {
             query?: never;
@@ -441,6 +461,26 @@ export interface components {
                 breadcrumbs?: boolean;
             };
         };
+        PublicComment: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description ID of the approved first comment this reply answers; absent on a first comment
+             */
+            parent_id?: string;
+            /** @description Visitor-facing name exactly as text */
+            name: string;
+            /** @description Plain text; line breaks are significant and markup has no meaning */
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        PublicCommentList: {
+            data: components["schemas"]["PublicComment"][];
+            /** @description Whether more than 200 approved comments are visible; paging is not part of this route yet */
+            more: boolean;
+        };
         PublicCommentsSettings: {
             /** @description Whether visitor comments are enabled where the entry type allows them */
             enabled: boolean;
@@ -749,6 +789,31 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    listEntryComments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Approved comments, oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicCommentList"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ListTimeout"];
         };
     };
     listLanguages: {

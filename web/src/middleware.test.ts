@@ -23,7 +23,9 @@ const siteSignal = "search=yes, ai-input=yes, ai-train=yes";
 
 let restore: () => void;
 let served: Entry;
+let commentsAnswer: () => Response;
 beforeEach(() => {
+  commentsAnswer = () => Response.json({ data: [], more: false });
   const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
   const fetch = spyOn(globalThis, "fetch").mockImplementation(
@@ -33,6 +35,7 @@ beforeEach(() => {
         if (path.endsWith("/content-model")) return Response.json({ data: builtinContentModel });
         if (path.endsWith("/languages")) return Response.json({ data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] });
         if (path.includes("/entries/post/en/")) return Response.json({ data: served });
+        if (path.includes("/comments/")) return commentsAnswer();
         return Response.json({ data: { languages: {}, agent_settings: { ai_policy: {} } } });
       },
       { preconnect: globalThis.fetch.preconnect },
@@ -74,7 +77,7 @@ test("other responses get no Content-Signal", async () => {
 
 function post(usage: EntryAIUsage): Entry {
   return {
-    id: "p", type: "post", slug: "no-training", lang: "en", translation_group: "g", title: "No training", body: [],
+    id: "00000000-0000-4000-8000-000000000001", type: "post", slug: "no-training", lang: "en", translation_group: "g", title: "No training", body: [],
     seo: { ai_usage: usage }, updated_at: "2026-12-01T00:00:00Z", published_at: "2026-12-01T00:00:00Z",
   };
 }
@@ -114,15 +117,57 @@ function isComponent(value: unknown): value is AstroComponentFactory {
   return typeof value === "function";
 }
 
-async function pageSignal(usage: EntryAIUsage): Promise<string | null> {
+async function renderPage(usage: EntryAIUsage): Promise<Response> {
   served = post(usage);
   const locals: App.Locals = {};
   const request = new Request("https://example.test/blog/no-training/");
   const response = await withSiteHeaders(locals, () => container.renderToResponse(pageRoute, { request, params: { path: "blog/no-training" }, locals }));
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toContain("text/html");
-  return response.headers.get("Content-Signal");
+  return response;
 }
+
+async function pageSignal(usage: EntryAIUsage): Promise<string | null> {
+  return (await renderPage(usage)).headers.get("Content-Signal");
+}
+
+
+test("an entry page carries its comment tag and renders approved comments", async () => {
+  commentsAnswer = () =>
+    Response.json({
+      data: [{ id: "00000000-0000-4000-8000-000000000010", name: "A reader", body: "Visible words", created_at: "2026-01-01T10:00:00Z" }],
+      more: false,
+    });
+  const response = await renderPage({});
+  expect(response.headers.get("X-Cache-Tags")?.split(",").map((tag) => tag.trim())).toContain("comments:00000000-0000-4000-8000-000000000001");
+  expect(await response.text()).toContain("Visible words");
+  // Moderation changes the page without a new updated_at, so the date can't vouch for a copy.
+  expect(response.headers.get("Last-Modified")).toBeNull();
+});
+
+test("an entry page without comments sends when the entry last changed", async () => {
+  expect((await renderPage({})).headers.get("Last-Modified")).not.toBeNull();
+});
+
+test("a failed comments read renders the page but is not cacheable as an empty list", async () => {
+  commentsAnswer = () => Response.json({ error: "busy" }, { status: 500 });
+  const response = await renderPage({});
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(await response.text()).not.toContain("entry-comments");
+});
+
+test("the markdown copy has neither the comments nor their tag", async () => {
+  commentsAnswer = () =>
+    Response.json({
+      data: [{ id: "00000000-0000-4000-8000-000000000010", name: "A reader", body: "Only on HTML", created_at: "2026-01-01T10:00:00Z" }],
+      more: false,
+    });
+  served = post({});
+  const context = { locals: {}, props: {}, request: new Request("https://example.test/blog/no-training.md"), site: new URL("https://example.test/") };
+  const response = await markdownCopyResponse(context);
+  expect(response.headers.get("X-Cache-Tags")?.split(",").map((tag) => tag.trim()) ?? []).not.toContain("comments:00000000-0000-4000-8000-000000000001");
+  expect(await response.text()).not.toContain("Only on HTML");
+});
 
 test("the page route hands the entry's ai_usage to the middleware", async () => {
   expect(await pageSignal({ ai_train: false })).toBe("search=yes, ai-input=yes, ai-train=no");

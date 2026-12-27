@@ -7,7 +7,7 @@
 import type { GetStaticPaths } from "astro";
 import Seo from "../components/Seo.astro";
 import { markdownCopiesHeader, surfaceOn } from "../lib/agentswitches";
-import { contentModel, entries, entriesPage, languages, publishedEntry, searchEntries, siteKeyHeader, siteSettings, termArchive, terms, type ContentModel, type Entry, type EntryTerm, type Language, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
+import { approvedComments, contentModel, entries, entriesPage, languages, publishedEntry, searchEntries, siteKeyHeader, siteSettings, termArchive, terms, type ContentModel, type Entry, type EntryTerm, type Language, type PublicCommentList, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
 import { cacheTagsHeader, entryImageCacheTags, entryCacheTags, listCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { staticTermPages, staticTypeArchivePages } from "../lib/archives";
 import { fallbackEntryPaths, fallbackLanguage, findShown, shownIn } from "../lib/fallback";
@@ -87,6 +87,7 @@ if (isStaticOutput) {
 }
 
 let entry: Entry | undefined;
+let comments: PublicCommentList | null = null;
 let translations: TranslationRef[] = [];
 let entryTerms: EntryTerm[] = [];
 let posts: Entry[] = [];
@@ -137,7 +138,10 @@ if (resolution.kind === "search") {
 } else if (resolution.kind === "redirect") {
   return Astro.redirect(resolution.location, 301);
 }
-if (entry) entry = await withGlobals(entry, Astro.locals);
+if (entry) {
+  entry = await withGlobals(entry, Astro.locals);
+  comments = await approvedComments(entry.id);
+}
 
 if (resolution.kind === "search") {
   Astro.response.headers.set("Cache-Control", "no-store");
@@ -148,12 +152,15 @@ if (resolution.kind === "search") {
     "X-Cache-Tags",
     cacheTagsHeader([
       ...entryCacheTags(entry, entryTerms),
+      `comments:${entry.id}`,
       ...shareImageCacheTags(entry, settings.default_share_image),
       // A borrowed entry gives way when the page's own language publishes an entry at this address.
       ...(resolution.kind === "entry" && entry.lang !== resolution.lang ? listCacheTags(entry.type, resolution.lang) : []),
     ]),
   );
-  Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
+  if (comments === null) Astro.response.headers.set("Cache-Control", "no-store");
+  // Moderation changes a page with comments without touching updated_at.
+  if (!comments?.data.length) Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
   Astro.locals.entryAIUsage = entry.seo.ai_usage;
   if (!surfaceOn(settings, "markdown_copies")) Astro.response.headers.set(markdownCopiesHeader, "off");
 } else if (archive) {
@@ -243,7 +250,7 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
   <ThemeLayout lang={entry.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
     <Seo slot="head" entry={entry} langs={langs} settings={settings} model={model} translations={entryVersions.filter((version) => version.lang !== entry!.lang)} />
     {inSearchIndex && <meta slot="head" name="sill:search" content={entry.title} data-pagefind-meta={entry.published_at ? `title[content], published:${entry.published_at}` : "title[content]"} />}
-    <EntryTemplate entry={entry} langs={langs} settings={settings} model={model} typeDef={entryType} />
+    <EntryTemplate entry={entry} langs={langs} settings={settings} model={model} typeDef={entryType} comments={comments} />
   </ThemeLayout>
 ) : archive ? (
   <ThemeLayout lang={archive.term.lang} langs={langs} settings={settings} languageLinks={languageLinks}>

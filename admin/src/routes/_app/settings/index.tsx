@@ -379,7 +379,7 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
                 <Switch checked={field.value} onCheckedChange={field.onChange}>
                   Allow visitor comments
                 </Switch>
-                <p className="pg-note">Comments will appear on the site in a later version.</p>
+                <p className="pg-note">Approved comments show on the site. The form for visitors follows in a later version.</p>
               </div>
             )}
           />

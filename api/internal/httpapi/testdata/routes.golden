@@ -14,6 +14,7 @@ GET /api/public/v1/settings 1
 GET /api/public/v1/content-model 1
 GET /api/public/v1/entries 1
 GET /api/public/v1/search 2
+GET /api/public/v1/comments/:entry 1
 GET /api/public/v1/entries/:type/:lang/:slug 1
 GET /api/public/v1/terms 1
 GET /api/public/v1/terms/:taxonomy/:lang/:slug/entries 1
@@ -167,6 +168,7 @@ HEAD /api/public/v1/settings 1
 HEAD /api/public/v1/content-model 1
 HEAD /api/public/v1/entries 1
 HEAD /api/public/v1/search 2
+HEAD /api/public/v1/comments/:entry 1
 HEAD /api/public/v1/entries/:type/:lang/:slug 1
 HEAD /api/public/v1/terms 1
 HEAD /api/public/v1/terms/:taxonomy/:lang/:slug/entries 1

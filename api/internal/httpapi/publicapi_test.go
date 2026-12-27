@@ -5,13 +5,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/sitecache"
+	"gocms/api/internal/testdb"
 )
 
 func publicAPILanguage(t *testing.T, pool *pgxpool.Pool) string {
@@ -128,6 +136,176 @@ func TestPublicAPIEntryDetailShape(t *testing.T) {
 	for _, forbidden := range []string{"author_id", "status", "publish_at", "created_at"} {
 		if _, ok := entry[forbidden]; ok {
 			t.Fatalf("internal field %s leaked", forbidden)
+		}
+	}
+}
+
+func TestPublicAPICommentsAnswerHasNoEmailOrState(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	entryID, _ := insertPublicAPIEntry(t, pool, lang, "commented-entry", "published", &published, nil, "", "")
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET comments_closed = true WHERE id = $1`, entryID); err != nil {
+		t.Fatal(err)
+	}
+	root := uuid.New()
+	reply := uuid.New()
+	pending := uuid.New()
+	hiddenReply := uuid.New()
+	for _, row := range []struct {
+		id      uuid.UUID
+		parent  *uuid.UUID
+		name    string
+		email   string
+		body    string
+		state   string
+		created time.Time
+	}{
+		{root, nil, "Root visitor", "Person@Example.com", "first\n<text>body</text>", "approved", published.Add(time.Minute)},
+		{reply, &root, "Reply visitor", "reply@example.com", "reply body", "approved", published.Add(2 * time.Minute)},
+		{pending, nil, "Pending visitor", "pending@example.com", "pending body", "pending", published.Add(3 * time.Minute)},
+		{hiddenReply, &pending, "Hidden visitor", "hidden@example.com", "hidden body", "approved", published.Add(4 * time.Minute)},
+	} {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO comments (id, entry_id, parent_id, name, email, body, state, created_at)
+			VALUES ($1, $2, $3, $4, lower($5), $6, $7, $8)`, row.id, entryID, row.parent, row.name, row.email, row.body, row.state, row.created); err != nil {
+			t.Fatalf("insert comment %s: %v", row.id, err)
+		}
+	}
+
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/comments/"+entryID.String(), "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body %s", status, raw)
+	}
+	payload := decodePublicAPIBody(t, raw)
+	data, ok := payload["data"].([]any)
+	if !ok || len(data) != 2 {
+		t.Fatalf("data = %v, want the approved root and reply", payload["data"])
+	}
+	first := data[0].(map[string]any)
+	second := data[1].(map[string]any)
+	if first["id"] != root.String() || second["id"] != reply.String() || second["parent_id"] != root.String() {
+		t.Fatalf("comments = %v", data)
+	}
+	if _, present := first["parent_id"]; present {
+		t.Fatalf("root parent_id present in %v", first)
+	}
+	if payload["more"] != false {
+		t.Fatalf("more = %v, want false", payload["more"])
+	}
+	text := string(raw)
+	for _, leaked := range []string{"person@example.com", "reply@example.com", "pending@example.com", "hidden@example.com", "email", "state", "pending body", "hidden body"} {
+		if strings.Contains(text, leaked) {
+			t.Fatalf("public answer leaks %q: %s", leaked, text)
+		}
+	}
+}
+
+// publicAPIQueryCount counts the statements one pool sends.
+type publicAPIQueryCount struct{ atomic.Int64 }
+
+func (q *publicAPIQueryCount) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	q.Add(1)
+	return ctx
+}
+
+func (q *publicAPIQueryCount) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestSecondPublicCommentsReadRunsNoDatabaseQuery(t *testing.T) {
+	seed := testdb.Open(t)
+	cfg := seed.Config().Copy()
+	var queries publicAPIQueryCount
+	cfg.ConnConfig.Tracer = &queries
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	api := httptest.NewServer(adaptor.FiberApp(appOn(pool)))
+	t.Cleanup(api.Close)
+	door, err := sitecache.NewApp(sitecache.Config{
+		Origin:    "http://renderer.invalid",
+		APIOrigin: api.URL,
+		Cache:     sitecache.NewMemoryStore(1 << 20),
+		Timeout:   5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	lang := publicAPILanguage(t, seed)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	entryID, _ := insertPublicAPIEntry(t, seed, lang, "cached-comments", "published", &published, nil, "", "")
+	if _, err := seed.Exec(t.Context(), `INSERT INTO comments (id, entry_id, name, email, body, state)
+		VALUES ($1, $2, 'A reader', 'reader@example.com', 'Visible once cached', 'approved')`, uuid.New(), entryID); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/public/v1/comments/" + entryID.String()
+	get := func() int {
+		t.Helper()
+		resp, err := door.Test(httptest.NewRequest(http.MethodGet, path, nil), fiber.TestConfig{Timeout: 5 * time.Second})
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode
+	}
+	if status := get(); status != http.StatusOK {
+		t.Fatalf("first status = %d, want 200", status)
+	}
+	queries.Store(0)
+	if status := get(); status != http.StatusOK {
+		t.Fatalf("second status = %d, want 200", status)
+	}
+	if n := queries.Load(); n != 0 {
+		t.Fatalf("second comments read ran %d database queries, want 0", n)
+	}
+}
+
+func TestPublicAPICommentsAreNotFoundForAnUnpublishedEntry(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, statusValue := range []string{"draft", "trash"} {
+		entryID, _ := insertPublicAPIEntry(t, pool, lang, statusValue+"-commented", statusValue, &published, nil, "", "")
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/comments/"+entryID.String(), "", nil)
+		if status != http.StatusNotFound {
+			t.Fatalf("%s entry status = %d, body %s; want 404", statusValue, status, raw)
+		}
+	}
+}
+
+func TestPublicAPICommentsOfAnUndeclaredTypeAreNotFound(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	entryID, _ := insertPublicAPIEntry(t, pool, lang, "removed-type", "published", &published, nil, "", "")
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET type = 'removed' WHERE id = $1`, entryID); err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/comments/"+entryID.String(), "", nil); status != http.StatusNotFound {
+		t.Fatalf("status = %d, body %s; want 404", status, raw)
+	}
+}
+
+// Every spelling that answers is a copy of its own in the page cache.
+func TestPublicAPICommentsAnswerOneSpellingOfTheID(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	inserted, _ := insertPublicAPIEntry(t, pool, lang, "one-spelling", "published", &published, nil, "", "")
+	const id = "abcdef00-0000-4000-8000-000000000001"
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET id = $2 WHERE id = $1`, inserted, id); err != nil {
+		t.Fatal(err)
+	}
+	for spelling, want := range map[string]int{
+		id:                              http.StatusOK,
+		strings.ToUpper(id):             http.StatusNotFound,
+		strings.ReplaceAll(id, "-", ""): http.StatusNotFound,
+		"urn:uuid:" + id:                http.StatusNotFound,
+	} {
+		if status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/comments/"+spelling, "", nil); status != want {
+			t.Errorf("%s: status = %d, body %s; want %d", spelling, status, raw, want)
 		}
 	}
 }
@@ -389,7 +567,7 @@ func TestPublicAPITermsMenuLanguagesAndDiscovery(t *testing.T) {
 	}
 	sort.Strings(gotPaths)
 	wantPaths := []string{
-		"/content-model", "/entries", "/entries/{type}/{lang}/{slug}", "/globals/{lang}", "/languages", "/menus/{location}/{lang}", "/openapi.json", "/search", "/settings",
+		"/comments/{entry}", "/content-model", "/entries", "/entries/{type}/{lang}/{slug}", "/globals/{lang}", "/languages", "/menus/{location}/{lang}", "/openapi.json", "/search", "/settings",
 		"/terms", "/terms/{taxonomy}/{lang}/{slug}", "/terms/{taxonomy}/{lang}/{slug}/entries",
 	}
 	if fmt.Sprint(gotPaths) != fmt.Sprint(wantPaths) {
