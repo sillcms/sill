@@ -55,7 +55,7 @@ Changes nothing in the stack, but signs in as `admin@verify.test` on every run, 
 `vs drive <command>` acts on one browser page that stays open between commands, so a form filled by one command is still filled for the next. Every command prints one JSON line and appends it to `steps.log` in the evidence folder, with passwords, tokens, secrets and keys in the command, `--body` and the result replaced by `[redacted]` (stdout keeps them); a failure prints `{"error": ...}` and exits 1.
 
 ```text
-open <path> [--as admin|editor|author|signed-out] [--site]   admin path, or a front-door path with --site
+open <path> [--as admin|editor|author|signed-out] [--site] [--no-js]   admin path, or a front-door path with --site; --no-js turns script execution off until the next open
 click  --role <role> --name "<accessible name>" [--nth <n>]
 fill   --role <role> --name "<name>" --value "<text>"
 select --role combobox --name "<name>" --option "<option>"    native select or the admin's listbox

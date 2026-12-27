@@ -30,7 +30,7 @@ describe("feature files", () => {
     });
 
     test(`${f.file} sources each match a file`, () => {
-      const all = files(join(root, "admin", "src")).concat(files(join(root, "api")));
+      const all = files(join(root, "admin", "src")).concat(files(join(root, "api")), files(join(root, "web", "src")));
       for (const glob of f.sources) {
         expect(all.some((p) => new Bun.Glob(glob).match(p)), glob).toBe(true);
       }

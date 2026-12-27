@@ -80,3 +80,24 @@ test("the English texts say that they are English, and a cut list does not claim
   expect(html).toContain('<h2 id="entry-comments-heading" lang="en">More than 2 comments</h2>');
   expect(html).toContain('<p class="entry-comments-more" lang="en">This page shows the first 2 comments.</p>');
 });
+
+test("an open entry links the form and each first comment's reply with nofollow", async () => {
+  const entry = { id: "00000000-0000-4000-8000-0000000000e1", type: "post" };
+  const html = await container.renderToString(component, {
+    props: {
+      comments: [one, reply], more: false, lang: "en", entry,
+      settings: { comments: { enabled: true, types: ["post"] } }, typeDef: { url_pattern: "/blog/{slug}" },
+    },
+  });
+  expect(html).toContain(`<a rel="nofollow" href="/_comments/${entry.id}/new">Leave a comment</a>`);
+  expect(html).toContain(`<a rel="nofollow" href="/_comments/${entry.id}/new?reply_to=${one.id}">Reply</a>`);
+  expect(html).not.toContain(`reply_to=${reply.id}`);
+});
+
+test("an empty approved list still shows the form link, while a closed entry shows no section", async () => {
+  const base = { comments: [], more: false, lang: "en", typeDef: { url_pattern: "/blog/{slug}" }, settings: { comments: { enabled: true, types: ["post"] } } };
+  const open = await container.renderToString(component, { props: { ...base, entry: { id: "00000000-0000-4000-8000-0000000000e2", type: "post" } } });
+  expect(open).toContain("Leave a comment");
+  const closed = await container.renderToString(component, { props: { ...base, entry: { id: "00000000-0000-4000-8000-0000000000e2", type: "post", comments_closed: true } } });
+  expect(closed).not.toContain("entry-comments");
+});

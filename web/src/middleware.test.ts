@@ -4,7 +4,7 @@ import { experimental_AstroContainer } from "astro/container";
 import type { AstroComponentFactory } from "astro/runtime/server/index.js";
 import { createServer, type ViteDevServer } from "vite";
 import type { EntryAIUsage } from "./lib/aipolicy";
-import { builtinContentModel, type Entry } from "./lib/cms";
+import { builtinContentModel, type Entry, type PublicCommentsSettings } from "./lib/cms";
 import { markdownCopyResponse } from "./pages/[...path].md";
 import { astroDevServerReady } from "../test/astro-dev-server";
 
@@ -24,8 +24,10 @@ const siteSignal = "search=yes, ai-input=yes, ai-train=yes";
 let restore: () => void;
 let served: Entry;
 let commentsAnswer: () => Response;
+let publicComments: PublicCommentsSettings | undefined;
 beforeEach(() => {
   commentsAnswer = () => Response.json({ data: [], more: false });
+  publicComments = undefined;
   const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
   const fetch = spyOn(globalThis, "fetch").mockImplementation(
@@ -36,7 +38,7 @@ beforeEach(() => {
         if (path.endsWith("/languages")) return Response.json({ data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] });
         if (path.includes("/entries/post/en/")) return Response.json({ data: served });
         if (path.includes("/comments/")) return commentsAnswer();
-        return Response.json({ data: { languages: {}, agent_settings: { ai_policy: {} } } });
+        return Response.json({ data: { languages: {}, agent_settings: { ai_policy: {} }, ...(publicComments ? { comments: publicComments } : {}) } });
       },
       { preconnect: globalThis.fetch.preconnect },
     ),
@@ -139,10 +141,24 @@ test("an entry page carries its comment tag and renders approved comments", asyn
       more: false,
     });
   const response = await renderPage({});
-  expect(response.headers.get("X-Cache-Tags")?.split(",").map((tag) => tag.trim())).toContain("comments:00000000-0000-4000-8000-000000000001");
+  const tags = response.headers.get("X-Cache-Tags")?.split(",").map((tag) => tag.trim()) ?? [];
+  expect(tags).toContain("comments:00000000-0000-4000-8000-000000000001");
+  // Closing the entry purges entry:<id>; switching comments on or off purges site.
+  expect(tags).toContain("entry:00000000-0000-4000-8000-000000000001");
+  expect(tags).toContain("site");
   expect(await response.text()).toContain("Visible words");
   // Moderation changes the page without a new updated_at, so the date can't vouch for a copy.
   expect(response.headers.get("Last-Modified")).toBeNull();
+});
+
+test("an entry page that links the comment form stays cacheable and carries no form token", async () => {
+  publicComments = { enabled: true, types: ["post"] };
+  const response = await renderPage({});
+  const html = await response.text();
+  expect(html).toContain('<a rel="nofollow" href="/_comments/00000000-0000-4000-8000-000000000001/new">Leave a comment</a>');
+  expect(html).not.toContain('name="token"');
+  expect(response.headers.get("Cache-Control")).toBeNull();
+  expect(response.headers.get("X-Cache-Tags")).toContain("comments:00000000-0000-4000-8000-000000000001");
 });
 
 test("an entry page without comments sends when the entry last changed", async () => {

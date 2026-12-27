@@ -59,6 +59,7 @@ export type Entry = {
   cover?: Cover | null;
   published_at?: string;
   updated_at: string;
+  comments_closed?: boolean;
   translations?: TranslationRef[];
   terms?: EntryTerm[];
 };
@@ -103,6 +104,15 @@ export type Redirect = {
 };
 export type PublicComment = components["schemas"]["PublicComment"];
 export type PublicCommentList = components["schemas"]["PublicCommentList"];
+export type PublicCommentsSettings = components["schemas"]["PublicCommentsSettings"];
+// The trusted form endpoints are deliberately not in the public OpenAPI document.
+export type CommentFormTarget = {
+  entry_id: string;
+  lang: string;
+  title: string;
+  token: string;
+  parent?: Pick<PublicComment, "id" | "name" | "body" | "created_at">;
+};
 export type MenuItem = { label: string; href?: string; new_tab: boolean; children?: MenuItem[] };
 export type Menu = { id?: string; location: string; lang: string; name: string; items: MenuItem[] };
 export type PTSpan = { _type: "span"; text: string; marks?: string[] };
@@ -316,6 +326,31 @@ export async function approvedComments(entry: string): Promise<PublicCommentList
   }
 }
 
+// readCommentFormTarget asks the API whether this visitor may write on the
+// entry and returns the token of exactly this rendered form. The endpoint is
+// internal to renderer and front door; the key the door sets authenticates it.
+export async function commentFormTarget(entry: string, replyTo: string | null, siteKey: string | null, signal?: AbortSignal): Promise<CommentFormTarget | null> {
+  const address = new URL(`${base.replace(/\/$/, "")}/api/internal/comments/form/${encodeURIComponent(entry)}`);
+  if (replyTo) address.searchParams.set("reply_to", replyTo);
+  const res = await fetch(address, { headers: siteKey ? { [siteKeyHeader]: siteKey } : {}, ...(signal ? { signal } : {}) });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`CMS comment form: ${res.status}`);
+  const payload: { data: CommentFormTarget } = await res.json();
+  return payload.data;
+}
+
+// submitCommentForm forwards the form exactly as the browser encoded it, so no
+// renderer parsing changes the bytes the API validates. The answer is returned
+// uninterpreted because validation problems carry the field the page re-renders.
+export async function submitCommentForm(entry: string, body: string, siteKey: string | null, signal?: AbortSignal): Promise<Response> {
+  return await fetch(`${base.replace(/\/$/, "")}/api/internal/comments/submit/${encodeURIComponent(entry)}`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", ...(siteKey ? { [siteKeyHeader]: siteKey } : {}) },
+    body,
+    ...(signal ? { signal } : {}),
+  });
+}
+
 export async function publishedEntry(
   type: string,
   lang: string,
@@ -401,6 +436,7 @@ export type SiteSettings = {
   agent_settings?: AgentSettings;
   /** Set when agent settings are stored but the API cannot decode them; agent_settings is then absent. */
   agent_settings_unreadable?: boolean;
+  comments?: PublicCommentsSettings;
 };
 
 type SettingsRead = { read: number; settings: Promise<SiteSettings> };

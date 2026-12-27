@@ -18,8 +18,15 @@ import (
 // MCP speaks JSON-RPC and is described by the MCP protocol, not OpenAPI.
 // The redirect export and the preview lookup serve only the renderer on the
 // private API listener; public.json describes the routes available through
-// the front door.
-var undocumentedRoutes = []string{"/mcp", "/api/public/v1/redirects", "/api/public/v1/preview"}
+// the front door. The visitor comment form endpoints serve only the renderer
+// behind the front door's site key and are no API of their own.
+var undocumentedRoutes = []string{
+	"/mcp",
+	"/api/public/v1/redirects",
+	"/api/public/v1/preview",
+	"/api/internal/comments/form/:entry",
+	"/api/internal/comments/submit/:entry",
+}
 
 var fiberParam = regexp.MustCompile(`:([A-Za-z_]+)`)
 

@@ -17,7 +17,7 @@ interface Props {
   typeDef?: ContentType | undefined;
   comments?: PublicCommentList | null | undefined;
 }
-const { entry, langs, model, typeDef, comments } = Astro.props;
+const { entry, langs, settings, model, typeDef, comments } = Astro.props;
 const { cover } = entry;
 const heroCandidate = heroImageSrc(cover?.url || entry.seo.og_image || (entry.type === "page" && entry.slug === "home" ? "/hero.svg" : ""), mediaOrigin, Astro.site?.origin);
 const heroSrc = heroCandidate && (!isStaticOutput || (await mediaAvailable(heroCandidate))) ? heroCandidate : "";
@@ -30,5 +30,5 @@ const heroSrc = heroCandidate && (!isStaticOutput || (await mediaAvailable(heroC
   <PortableText blocks={entry.body} onUnknown={(type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`)} />
   <EntryFields entry={entry} typeDef={typeDef} lang={entry.lang} />
   <EntryTerms entry={entry} langs={langs} model={model} />
-  {comments && <EntryComments comments={comments.data} more={comments.more} lang={entry.lang} />}
+  {comments && <EntryComments comments={comments.data} more={comments.more} lang={entry.lang} entry={entry} settings={settings} typeDef={typeDef} />}
 </article>
