@@ -1,5 +1,5 @@
-// Package comments stores visitor comments and moderates their state. The
-// store never renders or accepts a comment; those belong to the public form.
+// Package comments stores visitor comments, moderates their state and applies
+// the submission rules of the public form. Rendering the form belongs to the site.
 package comments
 
 import (
