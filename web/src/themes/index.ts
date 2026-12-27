@@ -1,4 +1,4 @@
-import type { ContentModel, ContentType, Entry, Language, SearchResult, SiteSettings } from "../lib/cms";
+import type { ContentModel, ContentType, Entry, Language, PublicCommentList, SearchResult, SiteSettings } from "../lib/cms";
 import type { LanguageLink } from "../lib/language-links";
 import type { SectionStyles } from "../lib/sections";
 import type { ThemeTokens } from "../lib/theme";
@@ -15,7 +15,7 @@ export type LayoutProps = {
   settings: SiteSettings;
   languageLinks?: LanguageLink[];
 };
-export type EntryProps = { entry: Entry; langs: Language[]; settings: SiteSettings; model: ContentModel; typeDef?: ContentType | undefined };
+export type EntryProps = { entry: Entry; langs: Language[]; settings: SiteSettings; model: ContentModel; typeDef?: ContentType | undefined; comments?: PublicCommentList | null | undefined };
 export type ListProps = {
   posts: Entry[];
   langs: Language[];

@@ -4,6 +4,7 @@ package comments
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -166,6 +167,61 @@ func collectComments(rows pgx.Rows, err error) ([]Comment, error) {
 		out.Entry.ID = out.EntryID
 		return out, err
 	})
+}
+
+// PublicComment is what a visitor may read of one approved comment. It has
+// no email address or moderation state, so neither can be exposed by the
+// public API.
+type PublicComment struct {
+	ID        uuid.UUID  `json:"id"`
+	ParentID  *uuid.UUID `json:"parent_id,omitempty"`
+	Name      string     `json:"name"`
+	Body      string     `json:"body"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+// MaxPublicComments is how many comments of one entry visitors may read at once.
+const MaxPublicComments = 200
+
+// ListApprovedForEntry returns the approved comments of one published entry,
+// oldest first, and whether more than MaxPublicComments are visible. An
+// approved reply is visible only under an approved first comment. It is
+// ErrNotFound when the entry is not published. The single query keeps the
+// visitor read to one database round trip.
+func (s *Store) ListApprovedForEntry(ctx context.Context, entryID uuid.UUID) ([]PublicComment, bool, error) {
+	var published bool
+	var raw []byte
+	err := s.pool.QueryRow(ctx, `WITH visible AS (
+		SELECT c.id, c.parent_id, c.name, c.body, c.created_at
+		FROM comments c
+		WHERE c.entry_id = $1 AND c.state = 'approved'
+			AND (c.parent_id IS NULL OR EXISTS (
+				SELECT 1 FROM comments parent
+				WHERE parent.id = c.parent_id AND parent.entry_id = c.entry_id AND parent.state = 'approved'
+			))
+		ORDER BY c.created_at, c.id
+		LIMIT 201
+	)
+	SELECT EXISTS (SELECT 1 FROM entries WHERE id = $1 AND status = 'published'
+			AND lang IN (SELECT code FROM languages WHERE active)),
+		COALESCE((SELECT json_agg(json_build_object(
+			'id', id, 'parent_id', parent_id, 'name', name, 'body', body, 'created_at', created_at
+		) ORDER BY created_at, id) FROM visible), '[]'::json)`, entryID).Scan(&published, &raw)
+	if err != nil {
+		return nil, false, err
+	}
+	if !published {
+		return nil, false, ErrNotFound
+	}
+	list := []PublicComment{}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, false, err
+	}
+	more := len(list) > MaxPublicComments
+	if more {
+		list = list[:MaxPublicComments]
+	}
+	return list, more, nil
 }
 
 // List returns one page and the number of comments the filters match.

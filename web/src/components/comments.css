@@ -1,0 +1,43 @@
+.entry-comments {
+  margin-block-start: 2rem;
+
+  h2 {
+    font-size: 1.25rem;
+  }
+}
+
+.entry-comments-list {
+  padding-inline-start: 1.5rem;
+}
+
+.entry-comment {
+  margin-block-end: 1rem;
+  min-inline-size: 0;
+
+  p {
+    margin-block: 0.25rem 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+}
+
+.entry-comment-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+
+  time {
+    color: color-mix(in srgb, currentColor 70%, transparent);
+    font-size: 0.875em;
+  }
+}
+
+.entry-comment-replies {
+  margin-block-start: 0.5rem;
+  padding-inline-start: 1.25rem;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.entry-comments-more {
+  color: color-mix(in srgb, currentColor 70%, transparent);
+}

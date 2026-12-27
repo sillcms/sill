@@ -9,6 +9,7 @@ The front door exposes a JSON API under `/api/public/v1` on `SITE_LISTEN_ADDR`. 
 | `GET/HEAD /api/public/v1/languages` | `{"data":[...]}` with active languages |
 | `GET/HEAD /api/public/v1/entries?lang=&type=&limit=&cursor=&page=&counts=` | Published entries, newest `published_at` first |
 | `GET/HEAD /api/public/v1/entries/:type/:lang/:slug` | One published entry |
+| `GET/HEAD /api/public/v1/comments/:entry` | Approved comments of one published entry |
 | `GET/HEAD /api/public/v1/content-model` | The declared content types, their public custom fields and the declared taxonomies; see [Content types and custom fields](#content-types-and-custom-fields) |
 | `GET/HEAD /api/public/v1/terms?lang=&taxonomy=` | `{"data":[...]}` with the terms of one taxonomy, or of all without `taxonomy` |
 | `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug` | One term |
@@ -19,6 +20,8 @@ The front door exposes a JSON API under `/api/public/v1` on `SITE_LISTEN_ADDR`. 
 | `GET/HEAD /api/public/v1/search?q=&lang=&limit=` | Published entries matching `q`, best match first |
 
 Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. Term lists return `{"data":[...],"next_cursor":"..."}`. Term archives return `{"data":[...],"term":{...},"translations":[...],"next_cursor":"..."}`; `counts` has a total for each active language with published entries of the requested type, `translations` lists the term's translations in the other active languages, and `term.count` is the archive's total of published entries whose type has pages. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. To open one page of an entry list or a term archive directly, use [`page`](#numbered-pages) instead. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422, and a cursor that no page returned, or whose entry or term has changed or gone since, answers with `Cache-Control: no-store`. Draft, scheduled, private and trashed entries are never returned. `type` on the entry list takes the key of any declared type, and an unknown one returns an empty list with `Cache-Control: no-store`; the detail route answers 404 for one. `taxonomy` is `category`, `tag` or the key of a [declared taxonomy](#declared-taxonomies); an unknown one returns 422 on the term list and 404 in a path.
+
+A comments answer is `{"data":[...],"more":false}` with the approved comments of the entry, oldest first and at most 200; `more` is true when approved comments beyond those 200 exist. There is no comment paging yet. A comment object has only `id`, `parent_id`, `name`, `body` and `created_at`: never an email address or moderation state. `parent_id` is present only on a reply, and replies go only one level deep. An approved reply stays out while its first comment is not approved. The answer is 404 when the entry is missing, unpublished or in the trash. Comments that are already approved stay in the answer when comments are switched off or the entry closes new comments.
 
 ### Numbered pages
 

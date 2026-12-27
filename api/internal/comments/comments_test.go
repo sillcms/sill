@@ -80,6 +80,113 @@ func stateOf(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) string {
 	return state
 }
 
+func TestListApprovedForEntryShowsOnlyVisibleApprovedOldestFirst(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "public-comments")
+	first := comment(t, pool, entryID, commentSpec{state: comments.StateApproved})
+	pending := comment(t, pool, entryID, commentSpec{state: comments.StatePending})
+	spam := comment(t, pool, entryID, commentSpec{state: comments.StateSpam})
+	trash := comment(t, pool, entryID, commentSpec{state: comments.StateTrash})
+	older := comment(t, pool, entryID, commentSpec{state: comments.StateApproved})
+	reply := comment(t, pool, entryID, commentSpec{parent: &first, state: comments.StateApproved})
+	hiddenReply := comment(t, pool, entryID, commentSpec{parent: &pending, state: comments.StateApproved})
+
+	if _, err := pool.Exec(t.Context(), `UPDATE comments SET created_at = $2, name = 'First', body = 'first body' WHERE id = $1`, first, time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE comments SET created_at = $2, name = 'Older', body = 'older body' WHERE id = $1`, older, time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+
+	list, more, err := store(pool).ListApprovedForEntry(t.Context(), entryID)
+	if err != nil {
+		t.Fatalf("ListApprovedForEntry: %v", err)
+	}
+	if more {
+		t.Fatal("more = true, want false")
+	}
+	got := make([]uuid.UUID, 0, len(list))
+	for _, item := range list {
+		got = append(got, item.ID)
+	}
+	want := []uuid.UUID{older, first, reply}
+	if len(got) != len(want) {
+		t.Fatalf("visible comments = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("visible comments = %v, want %v", got, want)
+		}
+	}
+	for _, hidden := range []uuid.UUID{pending, spam, trash, hiddenReply} {
+		for _, item := range list {
+			if item.ID == hidden {
+				t.Fatalf("hidden comment %s is visible in %+v", hidden, list)
+			}
+		}
+	}
+	if list[1].ParentID != nil {
+		t.Fatalf("root parent = %v, want nil", list[1].ParentID)
+	}
+	if list[2].ParentID == nil || *list[2].ParentID != first {
+		t.Fatalf("reply parent = %v, want %s", list[2].ParentID, first)
+	}
+}
+
+func TestListApprovedForEntryStopsAtTwoHundred(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "many-comments")
+	for i := range 201 {
+		id := comment(t, pool, entryID, commentSpec{state: comments.StateApproved})
+		if _, err := pool.Exec(t.Context(), `UPDATE comments SET created_at = $2 WHERE id = $1`, id, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	list, more, err := store(pool).ListApprovedForEntry(t.Context(), entryID)
+	if err != nil {
+		t.Fatalf("ListApprovedForEntry: %v", err)
+	}
+	if len(list) != 200 || !more {
+		t.Fatalf("len, more = %d, %v; want 200, true", len(list), more)
+	}
+	var lastCreated time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT created_at FROM comments WHERE id = $1`, list[len(list)-1].ID).Scan(&lastCreated); err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(199 * time.Second); !lastCreated.Equal(want) {
+		t.Fatalf("last returned created_at = %s, want the 200th at %s", lastCreated, want)
+	}
+}
+
+func TestListApprovedForEntryIsNotFoundForAnUnpublishedEntry(t *testing.T) {
+	pool := testdb.Open(t)
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title)
+		VALUES ($1, 'post', 'draft-comments', 'en', $2, 'draft', 'draft-comments')`, id, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := store(pool).ListApprovedForEntry(t.Context(), id)
+	if !errors.Is(err, comments.ErrNotFound) {
+		t.Fatalf("ListApprovedForEntry error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestListApprovedForEntryIsNotFoundWhenTheLanguageIsInactive(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "inactive-language-comments")
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET status = 'published' WHERE id = $1`, entryID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE languages SET active = false WHERE code = 'en'`); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := store(pool).ListApprovedForEntry(t.Context(), entryID)
+	if !errors.Is(err, comments.ErrNotFound) {
+		t.Fatalf("ListApprovedForEntry error = %v, want ErrNotFound", err)
+	}
+}
+
 func TestBulkModerateWithOneOldVersionChangesNothing(t *testing.T) {
 	pool := testdb.Open(t)
 	entryID := entry(t, pool, "en", "bulk-post")

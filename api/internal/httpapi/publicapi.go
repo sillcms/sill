@@ -251,6 +251,18 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		return c.JSON(fiber.Map{"data": data})
 	})
+	get(publicapi.CommentsRoute, func(c fiber.Ctx) error {
+		id, err := uuid.Parse(c.Params("entry"))
+		if err != nil {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		list, more, err := d.Comments.ListApprovedForEntry(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		c.Set("X-Cache-Tags", "comments:"+id.String())
+		return c.JSON(fiber.Map{"data": list, "more": more})
+	})
 	get(publicapi.EntryRoute, func(c fiber.Ctx) error {
 		langs, err := d.Store.Languages(c.Context())
 		if err != nil {

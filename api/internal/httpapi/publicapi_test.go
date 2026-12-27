@@ -132,6 +132,79 @@ func TestPublicAPIEntryDetailShape(t *testing.T) {
 	}
 }
 
+func TestPublicAPICommentsAnswerHasNoEmailOrState(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	entryID, _ := insertPublicAPIEntry(t, pool, lang, "commented-entry", "published", &published, nil, "", "")
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET comments_closed = true WHERE id = $1`, entryID); err != nil {
+		t.Fatal(err)
+	}
+	root := uuid.New()
+	reply := uuid.New()
+	pending := uuid.New()
+	hiddenReply := uuid.New()
+	for _, row := range []struct {
+		id      uuid.UUID
+		parent  *uuid.UUID
+		name    string
+		email   string
+		body    string
+		state   string
+		created time.Time
+	}{
+		{root, nil, "Root visitor", "Person@Example.com", "first\n<text>body</text>", "approved", published.Add(time.Minute)},
+		{reply, &root, "Reply visitor", "reply@example.com", "reply body", "approved", published.Add(2 * time.Minute)},
+		{pending, nil, "Pending visitor", "pending@example.com", "pending body", "pending", published.Add(3 * time.Minute)},
+		{hiddenReply, &pending, "Hidden visitor", "hidden@example.com", "hidden body", "approved", published.Add(4 * time.Minute)},
+	} {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO comments (id, entry_id, parent_id, name, email, body, state, created_at)
+			VALUES ($1, $2, $3, $4, lower($5), $6, $7, $8)`, row.id, entryID, row.parent, row.name, row.email, row.body, row.state, row.created); err != nil {
+			t.Fatalf("insert comment %s: %v", row.id, err)
+		}
+	}
+
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/comments/"+entryID.String(), "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body %s", status, raw)
+	}
+	payload := decodePublicAPIBody(t, raw)
+	data, ok := payload["data"].([]any)
+	if !ok || len(data) != 2 {
+		t.Fatalf("data = %v, want the approved root and reply", payload["data"])
+	}
+	first := data[0].(map[string]any)
+	second := data[1].(map[string]any)
+	if first["id"] != root.String() || second["id"] != reply.String() || second["parent_id"] != root.String() {
+		t.Fatalf("comments = %v", data)
+	}
+	if _, present := first["parent_id"]; present {
+		t.Fatalf("root parent_id present in %v", first)
+	}
+	if payload["more"] != false {
+		t.Fatalf("more = %v, want false", payload["more"])
+	}
+	text := string(raw)
+	for _, leaked := range []string{"person@example.com", "reply@example.com", "pending@example.com", "hidden@example.com", "email", "state", "pending body", "hidden body"} {
+		if strings.Contains(text, leaked) {
+			t.Fatalf("public answer leaks %q: %s", leaked, text)
+		}
+	}
+}
+
+func TestPublicAPICommentsAreNotFoundForAnUnpublishedEntry(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, statusValue := range []string{"draft", "trash"} {
+		entryID, _ := insertPublicAPIEntry(t, pool, lang, statusValue+"-commented", statusValue, &published, nil, "", "")
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/comments/"+entryID.String(), "", nil)
+		if status != http.StatusNotFound {
+			t.Fatalf("%s entry status = %d, body %s; want 404", statusValue, status, raw)
+		}
+	}
+}
+
 func TestPublicAPIEntriesPaginateAndFilter(t *testing.T) {
 	app, pool := testApp(t)
 	lang := publicAPILanguage(t, pool)

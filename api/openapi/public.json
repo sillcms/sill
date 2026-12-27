@@ -131,6 +131,43 @@
         "description": "When lang has no published entry with this slug and the type's language fallback is default, returns the default language's entry with this slug, provided lang has no published translation of it. Its lang and url are the default language's."
       }
     },
+    "/comments/{entry}": {
+      "get": {
+        "operationId": "listEntryComments",
+        "summary": "List the approved comments of one published entry",
+        "parameters": [
+          {
+            "name": "entry",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "ID of the published entry"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approved comments, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicCommentList"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "description": "Returns at most 200 approved comments of the entry, oldest first, with replies under the comment they answer. An approved reply under a comment that is not approved is left out. Comments carry only id, parent_id, name, body and created_at: never an email address or moderation state. It is 404 when the entry is missing, unpublished or in the trash."
+      }
+    },
     "/languages": {
       "get": {
         "operationId": "listLanguages",
@@ -1464,6 +1501,57 @@
                 "description": "BreadcrumbList JSON-LD; default on"
               }
             }
+          }
+        }
+      },
+      "PublicComment": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "body",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "parent_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "ID of the approved first comment this reply answers; absent on a first comment"
+          },
+          "name": {
+            "type": "string",
+            "description": "Visitor-facing name exactly as text"
+          },
+          "body": {
+            "type": "string",
+            "description": "Plain text; line breaks are significant and markup has no meaning"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PublicCommentList": {
+        "type": "object",
+        "required": [
+          "data",
+          "more"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicComment"
+            }
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether more than 200 approved comments are visible; paging is not part of this route yet"
           }
         }
       },

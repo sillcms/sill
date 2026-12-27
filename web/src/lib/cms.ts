@@ -101,6 +101,8 @@ export type Redirect = {
   created_at: string;
   updated_at: string;
 };
+export type PublicComment = components["schemas"]["PublicComment"];
+export type PublicCommentList = components["schemas"]["PublicCommentList"];
 export type MenuItem = { label: string; href?: string; new_tab: boolean; children?: MenuItem[] };
 export type Menu = { id?: string; location: string; lang: string; name: string; items: MenuItem[] };
 export type PTSpan = { _type: "span"; text: string; marks?: string[] };
@@ -299,6 +301,19 @@ const termArchivePage = async (taxonomy: Taxonomy, lang: string, slug: string, p
 export async function termArchive(taxonomy: Taxonomy, lang: string, slug: string, limit: number, page: number): Promise<TermArchive | null> {
   const list = await readPage<TermArchivePage, null>((position) => termArchivePage(taxonomy, lang, slug, position), (first) => first.term.count, limit, page);
   return list && { term: list.first.term, entries: list.rows, translations: list.first.translations };
+}
+
+// Approved visitor comments of one published entry. A failed read is null so
+// the page can render without caching that failure as an empty comment list.
+export async function approvedComments(entry: string): Promise<PublicCommentList | null> {
+  const api = createClient<PublicPaths>({ baseUrl: publicAPIBase });
+  try {
+    const signal = requestSettings.getStore()?.signal;
+    return await api("get", "/comments/{entry}", { path: { entry }, ...(signal ? { signal } : {}) });
+  } catch (error) {
+    if (isStaticOutput) throw error;
+    return null;
+  }
 }
 
 export async function publishedEntry(
