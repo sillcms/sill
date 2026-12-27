@@ -71,11 +71,12 @@ const reservedAddressesSQL = `(SELECT d.entry_id, d.type, d.lang, d.slug, e.tran
 // language in the translation group of each row of addresses(type, lang, slug,
 // translation_group), which the statement defines. Whoever takes or reserves an
 // address locks it, in key order and after any entry, and only then checks in a
-// new statement that it is free.
-const lockAddressesSQL = `SELECT pg_advisory_xact_lock(key) FROM (
-	SELECT hashtextextended('entry_address:' || type || '/' || lang || '/' || slug, 0) AS key FROM addresses
-	UNION SELECT hashtextextended('entry_language:' || translation_group::text || '/' || lang, 0) FROM addresses
-	ORDER BY key) k`
+// new statement that it is free. An author chooses the slug, so the keys are the
+// two-number kind (see db.LockTextTx).
+const lockAddressesSQL = `SELECT pg_advisory_xact_lock(kind, key) FROM (
+	SELECT hashtext('entry_address') AS kind, hashtext(type || '/' || lang || '/' || slug) AS key FROM addresses
+	UNION SELECT hashtext('entry_language'), hashtext(translation_group::text || '/' || lang) FROM addresses
+	ORDER BY kind, key) k`
 
 // ReserveAddressesTx locks the addresses that the scheduled drafts and release
 // pins of entries ids take when they go live. It is ErrConflict when another
