@@ -16,6 +16,8 @@ export function slugify(title: string): string {
 }
 
 const ENDING = /-([a-z][0-9]){3}$/;
+// The placeholder drafts got before endings had that shape.
+const OLD_PLACEHOLDER = /^untitled-(?=[a-z]*[0-9])[0-9a-z]{6}$/;
 // A slug is at most 200 characters, and a cut may not end in a dash.
 const beforeEnding = (slug: string) => slug.slice(0, 190).replace(/-+$/, '');
 
@@ -23,6 +25,7 @@ const beforeEnding = (slug: string) => slug.slice(0, 190).replace(/-+$/, '');
 // title, with an ending when that was taken, or it is a new entry's placeholder.
 export function followsTitle(slug: string, title: string): boolean {
   const own = slugify(title);
+  if (own === 'untitled' && OLD_PLACEHOLDER.test(slug)) return true;
   return slug === own || (ENDING.test(slug) && slug.replace(ENDING, '') === (beforeEnding(own) || 'untitled'));
 }
 
