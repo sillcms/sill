@@ -143,7 +143,7 @@ async function find(text: string) {
   });
 }
 
-const BEFORE = ['Slug', 'Publish date', 'Author', 'Categories', 'Tags', 'Cover image'];
+const BEFORE = ['Slug', 'Excerpt', 'Publish date', 'Author', 'Categories', 'Tags', 'Cover image'];
 
 test('without a declared taxonomy the editor has the rows it always had', async () => {
   for (const model of [BUILT_IN_MODEL, { ...BUILT_IN_MODEL, taxonomies: [] }]) {
@@ -156,9 +156,9 @@ test('without a declared taxonomy the editor has the rows it always had', async 
 
 test('the editor has a picker for each taxonomy that covers the type, after Tags', async () => {
   await open('post');
-  expect(labels()).toEqual(['Slug', 'Publish date', 'Author', 'Categories', 'Tags', 'Topics', 'Areas', 'Cover image']);
+  expect(labels()).toEqual(['Slug', 'Excerpt', 'Publish date', 'Author', 'Categories', 'Tags', 'Topics', 'Areas', 'Cover image']);
   await open('event');
-  expect(labels()).toEqual(['Slug', 'Publish date', 'Author', 'Categories', 'Tags', 'Topics', 'Cover image']);
+  expect(labels()).toEqual(['Slug', 'Excerpt', 'Publish date', 'Author', 'Categories', 'Tags', 'Topics', 'Cover image']);
   await open('page');
   expect(labels()).toEqual(BEFORE);
 });
