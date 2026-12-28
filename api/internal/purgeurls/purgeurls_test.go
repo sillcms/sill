@@ -128,8 +128,22 @@ func TestExpandListTag(t *testing.T) {
 	f := setup(t)
 	got := expand(t, f, "list:post:en")
 	checkPaths(t, got,
-		[]string{"/blog/", "/blog/page/2/", "/blog/page/3/", "/rss-en.xml", "/sitemap-en.xml", "/sitemap-de.xml", "/llms.txt", "/AGENTS.md", "/category/news/"},
-		[]string{"/blog/page/4/", "/blog/hello/", "/about/", "/de/blog/", "/robots.txt"})
+		[]string{"/", "/blog/", "/blog/page/2/", "/blog/page/3/", "/rss-en.xml", "/sitemap-en.xml", "/sitemap-de.xml", "/llms.txt", "/AGENTS.md", "/category/news/"},
+		[]string{"/blog/page/4/", "/blog/hello/", "/about/", "/de/", "/de/blog/", "/robots.txt"})
+}
+
+func TestExpandPostListTagPurgesOnlyFallbackRoots(t *testing.T) {
+	f := setup(t)
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, published_at)
+		VALUES ($1, 'page', 'home', 'en', $2, 'published', 'Home', now())`, uuid.New(), uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	checkPaths(t, expand(t, f, "list:post:en"), []string{"/blog/"}, []string{"/"})
+
+	if _, err := f.pool.Exec(t.Context(), `DELETE FROM site_language_settings WHERE lang = 'de'`); err != nil {
+		t.Fatal(err)
+	}
+	checkPaths(t, expand(t, f, "list:post:de"), []string{"/de/", "/de/blog/"}, nil)
 }
 
 func TestExpandPageListTagLeavesTermArchives(t *testing.T) {

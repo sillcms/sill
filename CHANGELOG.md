@@ -174,6 +174,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Fixed
 
+- A language root without a homepage shows the first page of that language's posts instead of `404`, in live and static mode; a published homepage still wins. The root keeps the blog list's canonical address and stays out of the sitemap. The admin Home dashboard tells a settings manager when no homepage is set and links to the setting.
 - A page far down a long list is read with one request: for `/blog/page/500/` the site read the list 100 entries at a time, in 50 requests. A list with language fallback is also counted without looking up each missing translation.
 - A redirect that a moved entry left at a language's root goes away when Settings choose a homepage there, and when that entry is deleted for good.
 - On a phone, **Preview** and **Publish** stay in front of the text toolbar, and the media library's file sheet opens above the top bar.

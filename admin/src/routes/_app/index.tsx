@@ -45,6 +45,7 @@ function Home() {
         <h1>Welcome, {user.name}</h1>
         <p>Here is what needs attention.</p>
       </header>
+      <HomepageNotice />
       <div className="hm-grid">
         <SetupCard />
         <LiveSiteCard allowed={publishingAccess(user).history} />
@@ -55,6 +56,19 @@ function Home() {
         <HealthCard />
       </div>
     </Page>
+  );
+}
+
+function HomepageNotice() {
+  const { data: user } = useSuspenseQuery(sessionQuery);
+  const query = useQuery(setupChecklistQuery);
+  if (!can(user, 'settings:manage') || query.data?.has_homepage !== false) return null;
+  return (
+    <Card>
+      <p className="hm-empty">
+        Your site has no homepage yet. Visitors see your latest posts. <Link to="/settings">Choose a homepage</Link>
+      </p>
+    </Card>
   );
 }
 
