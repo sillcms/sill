@@ -168,7 +168,7 @@ test('without a hit rate, Metrics says why there is none', async () => {
 
 test('an administrator without a homepage sees the notice and one with a homepage does not', async () => {
   const html = await renderHome('administrator', undefined, undefined, false);
-  expect(html).toContain('Your site has no homepage yet. Visitors see your latest posts.');
+  expect(html).toContain('Your site has no homepage yet.');
   expect(html).toContain('Choose a homepage');
   expect(html).toContain('href="/settings"');
   expect(await renderHome('administrator')).not.toContain('Your site has no homepage yet.');

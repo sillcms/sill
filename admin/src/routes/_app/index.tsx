@@ -66,7 +66,7 @@ function HomepageNotice() {
   return (
     <Card>
       <p className="hm-empty">
-        Your site has no homepage yet. Visitors see your latest posts. <Link to="/settings">Choose a homepage</Link>
+        Your site has no homepage yet. <Link to="/settings">Choose a homepage</Link>
       </p>
     </Card>
   );
