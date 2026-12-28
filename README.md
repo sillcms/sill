@@ -30,7 +30,7 @@ cd api && go run ./cmd/server   # migrations, API, jobs and the public front doo
 cd web && bun install && set -a && . ../.env && set +a && bun run dev
 ```
 
-`sill user create` prints a `cms_...` API token once; only its hash is stored. Open the site at [http://localhost:8080](http://localhost:8080) and call the admin API on `:8795` with `Authorization: Bearer cms_...`. The admin app is in [`admin/`](admin/README.md).
+`sill user create` prints a `cms_...` API token once; only its hash is stored. Open the site at [http://localhost:8080](http://localhost:8080) and call the admin API on `:8795` with `Authorization: Bearer cms_...`. The admin app is in [`admin/`](admin/README.md). For a production deployment, set `ADMIN_URL` to the admin app's public origin even without email: invite and password links point there, including links copied from the admin.
 
 Or run the whole stack in containers:
 
