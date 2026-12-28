@@ -44,11 +44,14 @@ type Sent = { title: string; slug: string; excerpt: string };
 let server: Entry = post;
 let saves: Sent[] = [];
 let taken: string[] = [];
+// Set to hold every answer to a save until it resolves.
+let hold: Promise<void> | undefined;
 
 beforeEach(() => {
   server = post;
   saves = [];
   taken = [];
+  hold = undefined;
   localStorage.clear();
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -56,6 +59,7 @@ beforeEach(() => {
       if (init?.method === 'PUT' && url.pathname.endsWith('/entries/e1')) {
         const sent: Sent = JSON.parse(String(init.body));
         saves.push(sent);
+        await hold;
         if (taken.includes(sent.slug)) return Response.json({ status: 409, code: 'conflict', detail: 'an entry with this type, language and slug already exists' }, { status: 409 });
         server = { ...server, title: sent.title, slug: sent.slug, excerpt: sent.excerpt, version: (server.version ?? 0) + 1 };
         return Response.json({ data: server });
@@ -127,7 +131,7 @@ test('a title another post has still saves, under an address with an ending', as
   const page = await mount();
   await fill('#title', 'Monthly meetup');
   await wait(AUTOSAVE_DELAY + 100);
-  expect(saves.map((s) => s.slug)).toEqual(['monthly-meetup', expect.stringMatching(/^monthly-meetup-[0-9a-z]{6}$/)]);
+  expect(saves.map((s) => s.slug)).toEqual(['monthly-meetup', expect.stringMatching(/^monthly-meetup-([a-z][0-9]){3}$/)]);
   expect(server.title).toBe('Monthly meetup');
   expect(q<HTMLInputElement>('#slug').value).toBe(server.slug);
   await page.unmount();
@@ -137,5 +141,27 @@ test('an address somebody chose stays when the title changes', async () => {
   const page = await mount({ ...post, title: 'Spring menu', slug: 'menu' });
   await fill('#title', 'Summer menu');
   expect(q<HTMLInputElement>('#slug').value).toBe('menu');
+  await page.unmount();
+});
+
+test('a title changed while a taken address was being refused keeps its own clean address', async () => {
+  taken = ['monthly-meetup'];
+  const page = await mount();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  hold = promise;
+  await fill('#title', 'Monthly meetup');
+  await wait(AUTOSAVE_DELAY + 100);
+  await fill('#title', 'September meetup');
+  resolve();
+  await wait(100);
+  expect(q<HTMLInputElement>('#slug').value).toBe('september-meetup');
+  expect(server.slug).toBe('september-meetup');
+  await page.unmount();
+});
+
+test('an address with an ending follows the title again after a reload', async () => {
+  const page = await mount({ ...post, title: 'Monthly meetup', slug: 'monthly-meetup-a1b2c3' });
+  await fill('#title', 'October meetup');
+  expect(q<HTMLInputElement>('#slug').value).toBe('october-meetup');
   await page.unmount();
 });

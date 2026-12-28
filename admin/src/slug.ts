@@ -1,5 +1,5 @@
 import { ApiError } from './api';
-import { untitledSlug } from './entry-list';
+import { randomEnding } from './entry-list';
 
 // The server's rule: lowercase ASCII letters and digits in parts joined by
 // single dashes, at most 200 bytes. Accents are dropped ("Café" -> "cafe");
@@ -15,13 +15,18 @@ export function slugify(title: string): string {
     .replace(/-+$/, '');
 }
 
+const ENDING = /-([a-z][0-9]){3}$/;
+// A slug is at most 200 characters, and a cut may not end in a dash.
+const beforeEnding = (slug: string) => slug.slice(0, 190).replace(/-+$/, '');
+
 // Whether a slug still follows the title: nobody chose it, it came from the
-// title or is the placeholder of a new entry.
+// title, with an ending when that was taken, or it is a new entry's placeholder.
 export function followsTitle(slug: string, title: string): boolean {
-  return slug === slugify(title) || /^untitled-[0-9a-z]{6}$/.test(slug);
+  const own = slugify(title);
+  return slug === own || (ENDING.test(slug) && slug.replace(ENDING, '') === (beforeEnding(own) || 'untitled'));
 }
 
 // Two entries of a type and language cannot share a slug, but they may share a
 // title, as a monthly meetup does. The second one gets a random ending.
 export const slugTaken = (err: unknown) => err instanceof ApiError && err.status === 409 && err.problem.code !== 'user_changed';
-export const withRandomEnding = (slug: string) => `${slug.slice(0, 180)}-${untitledSlug().slice('untitled-'.length)}`;
+export const withRandomEnding = (slug: string) => `${beforeEnding(slug)}-${randomEnding()}`;

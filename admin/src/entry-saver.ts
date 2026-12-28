@@ -14,7 +14,7 @@ export type SaverOptions<T> = {
   onSaved: (saved: Entry, autosave: boolean, sent: T) => void;
   onError: (err: unknown, autosave: boolean) => void;
   // Fixes what the server refused, so the save goes once more; false when it can't.
-  repair?: (err: unknown) => boolean;
+  repair?: (err: unknown, sent: T) => boolean;
   onBusy: (busy: boolean) => void;
 };
 
@@ -56,7 +56,7 @@ export function createEntrySaver<T>(opts: SaverOptions<T>): EntrySaver {
       opts.onSaved(saved, autosave, next.sent);
       return { ok: true, saved };
     } catch (err) {
-      if (!again && opts.repair?.(err)) return send(autosave, true);
+      if (!again && opts.repair?.(err, next.sent)) return send(autosave, true);
       if (err instanceof StaleVersionError) stopped = true;
       opts.onError(err, autosave);
       return { ok: false, error: err };

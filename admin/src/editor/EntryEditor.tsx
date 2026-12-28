@@ -310,9 +310,10 @@ export function EntryEditor({
         setStatusLine(`${autosave ? 'Autosaved' : 'Saved with a revision'} at ${formatTime(new Date())}.`);
       },
       // Nobody chose this slug, so a taken one must not keep the text from being saved.
-      repair: (err) => {
+      repair: (err, sent) => {
         if (!slugFollowsRef.current || !slugTaken(err)) return false;
-        setValue('slug', withRandomEnding(getValues('slug')), { shouldDirty: true });
+        // The title may have moved the slug on while the save was out.
+        if (getValues('slug') === sent.slug) setValue('slug', withRandomEnding(sent.slug), { shouldDirty: true });
         return true;
       },
       onError: (err, autosave) => {
