@@ -169,3 +169,32 @@ func TestPrepareEnvironmentSecuresAnExistingSecretsDirectory(t *testing.T) {
 		t.Fatalf("secrets directory mode = %o, want 700", mode)
 	}
 }
+
+func TestPrepareEnvironmentReadsFurtherOIDCSecretFiles(t *testing.T) {
+	dataDir := t.TempDir()
+	secretsDir := filepath.Join(dataDir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+		t.Fatalf("mkdir secrets: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(secretsDir, "OIDC_TEAM_EU_CLIENT_SECRET"), []byte("oidc-file-secret"), 0o644); err != nil {
+		t.Fatalf("write oidc secret: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(secretsDir, "PATH"), []byte("/bad"), 0o644); err != nil {
+		t.Fatalf("write path file: %v", err)
+	}
+
+	env, err := PrepareEnvironment([]string{
+		"SITE_URL=https://www.example.com",
+		"ADMIN_URL=https://admin.example.com",
+		"PATH=/bin",
+	}, dataDir)
+	if err != nil {
+		t.Fatalf("PrepareEnvironment: %v", err)
+	}
+	if got := envValue(env, "OIDC_TEAM_EU_CLIENT_SECRET"); got != "oidc-file-secret" {
+		t.Errorf("OIDC_TEAM_EU_CLIENT_SECRET = %q, want the secret file", got)
+	}
+	if got := envValue(env, "PATH"); got != "/bin" {
+		t.Errorf("PATH = %q, want the process environment", got)
+	}
+}

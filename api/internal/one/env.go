@@ -90,8 +90,24 @@ func secretFiles(environ []string, dataDir string) ([]string, error) {
 	if err := os.Chmod(secretsDir, 0o700); err != nil {
 		return nil, fmt.Errorf("secure secrets directory: %w", err)
 	}
+	names := append([]string{}, secretFileNames...)
+	entries, err := os.ReadDir(secretsDir)
+	if err != nil {
+		return nil, fmt.Errorf("read secrets directory: %w", err)
+	}
+	known := make(map[string]bool, len(names))
+	for _, name := range names {
+		known[name] = true
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if oidcSecretFileName(name) && !known[name] {
+			names = append(names, name)
+			known[name] = true
+		}
+	}
 	out := environ
-	for _, name := range secretFileNames {
+	for _, name := range names {
 		if envValue(out, name) != "" {
 			continue
 		}
@@ -112,6 +128,22 @@ func secretFiles(environ []string, dataDir string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+func oidcSecretFileName(name string) bool {
+	if !strings.HasPrefix(name, "OIDC_") || !strings.HasSuffix(name, "_CLIENT_SECRET") {
+		return false
+	}
+	key := strings.TrimSuffix(strings.TrimPrefix(name, "OIDC_"), "_CLIENT_SECRET")
+	if key == "" {
+		return false
+	}
+	for _, r := range key {
+		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func envValue(environ []string, key string) string {
