@@ -16,6 +16,7 @@ const (
 	ReasonHookFailed    = "The deploy hook failed."
 	ReasonHookDisabled  = "The deploy hook was turned off before it ran."
 	ReasonCDNFailed     = "The CDN purge failed."
+	ReasonPagesTooLarge = "The site is too large for Cloudflare Pages."
 	ReasonOther         = "The deploy failed; the server log has the details."
 )
 

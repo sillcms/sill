@@ -130,3 +130,35 @@ printf '%s\n' '{"type":"pages-deploy-detailed","version":1,"pages_project":"site
 		t.Fatalf("state Failure = %q, want empty", state.Failure)
 	}
 }
+
+func TestPagesPublisherRefusesAFileOverThePagesLimit(t *testing.T) {
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	buildDir := writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	big := filepath.Join(buildDir, "big.bin")
+	file, err := os.Create(big)
+	if err != nil {
+		t.Fatalf("create big file: %v", err)
+	}
+	if err := file.Truncate(25*1024*1024 + 1); err != nil {
+		_ = file.Close()
+		t.Fatalf("size big file: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("close big file: %v", err)
+	}
+	argsLog := filepath.Join(logDir, "args")
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	err = publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+	if err == nil || !strings.Contains(err.Error(), "big.bin") || !strings.Contains(err.Error(), "25 MiB") {
+		t.Fatalf("Publish error = %v, want big.bin named with the 25 MiB limit", err)
+	}
+	if _, statErr := os.Stat(argsLog); !os.IsNotExist(statErr) {
+		t.Fatalf("wrangler ran for an oversized file; stat error = %v", statErr)
+	}
+}

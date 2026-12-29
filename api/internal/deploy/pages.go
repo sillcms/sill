@@ -40,6 +40,9 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if err != nil {
 		return withReason(ReasonOther, fmt.Errorf("pages upload: no current static build: %w", err))
 	}
+	if err := checkPagesBuildLimits(buildDir); err != nil {
+		return err
+	}
 	branch := staticValueOr(p.Branch, "main")
 	timeout := p.Timeout
 	if timeout <= 0 {
@@ -124,6 +127,43 @@ func pagesUploadEnviron(environ []string, values map[string]string) []string {
 		out = append(out, name+"="+value)
 	}
 	return out
+}
+
+const (
+	pagesMaxFiles    = 20000
+	pagesMaxFileSize = 25 * 1024 * 1024
+)
+
+func checkPagesBuildLimits(buildDir string) error {
+	files := 0
+	return filepath.WalkDir(buildDir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		files++
+		if files > pagesMaxFiles {
+			rel, relErr := filepath.Rel(buildDir, path)
+			if relErr != nil {
+				rel = entry.Name()
+			}
+			return withReason(ReasonPagesTooLarge, fmt.Errorf("pages upload file %s is over the 20,000 file limit", rel))
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if entry.Type().IsRegular() && info.Size() > pagesMaxFileSize {
+			rel, relErr := filepath.Rel(buildDir, path)
+			if relErr != nil {
+				rel = entry.Name()
+			}
+			return withReason(ReasonPagesTooLarge, fmt.Errorf("pages upload file %s is over the 25 MiB file limit", rel))
+		}
+		return nil
+	})
 }
 
 type wranglerOutputEntry struct {
