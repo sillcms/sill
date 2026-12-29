@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/storage"
 )
 
 const staticBuildLockKey int64 = 0x676f636d737462
@@ -32,6 +33,8 @@ type StaticPublisher struct {
 	BuildCmd  string
 	Timeout   time.Duration
 	APIURL    string
+	// Media reads the uploads a finished build uses. Nil leaves media out of the build.
+	Media storage.Driver
 	// Active reports whether the site is in static mode; when it is set and
 	// reports false, a publish builds nothing and takes the last build out of
 	// service.
@@ -145,6 +148,9 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	progress.finish()
 	if runErr == nil {
 		runErr = checkStaticBuildOutput(buildDir)
+	}
+	if runErr == nil && p.Media != nil {
+		runErr = copyStaticBuildMedia(ctx, p.Media, buildDir)
 	}
 	if runErr != nil {
 		removeErr := os.RemoveAll(buildDir)

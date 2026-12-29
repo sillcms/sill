@@ -1,6 +1,7 @@
 package deploy_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
 )
 
@@ -267,6 +269,54 @@ exit 1
 	}
 	if names := staticBuildDirNames(t, outputDir); len(names) != 1 {
 		t.Fatalf("build dirs after failure = %#v, want only the successful build", names)
+	}
+}
+
+func TestStaticPublisherCopiesMediaReferencedByTheBuild(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	driver, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageKey := "2026/12/00000000-0000-4000-8000-000000000001.png"
+	fileKey := "2026/12/00000000-0000-4000-8000-000000000002.pdf"
+	unusedKey := "2026/12/00000000-0000-4000-8000-000000000003.png"
+	for key, body := range map[string]string{imageKey: "image bytes", fileKey: "file bytes", unusedKey: "draft bytes"} {
+		if err := driver.Put(t.Context(), key, bytes.NewReader([]byte(body)), int64(len(body)), "application/octet-stream"); err != nil {
+			t.Fatalf("store %s: %v", key, err)
+		}
+	}
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+cat > "$ASTRO_OUT_DIR/index.html" <<'EOF'
+<img src="/media/2026/12/00000000-0000-4000-8000-000000000001.png">
+<a href="https://site.example/media/2026/12/00000000-0000-4000-8000-000000000002.pdf?download=1">file</a>
+<a href="/media/2026/12/00000000-0000-4000-8000-000000000009.png">missing</a>
+EOF
+`)
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	publisher.Media = driver
+
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	current := currentStaticBuild(t, outputDir)
+	for key, want := range map[string]string{imageKey: "image bytes", fileKey: "file bytes"} {
+		got, err := os.ReadFile(filepath.Join(current, "media", filepath.FromSlash(key)))
+		if err != nil {
+			t.Fatalf("read copied %s: %v", key, err)
+		}
+		if string(got) != want {
+			t.Fatalf("copied %s = %q, want %q", key, got, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(current, "media", filepath.FromSlash(unusedKey))); !os.IsNotExist(err) {
+		t.Fatalf("unused upload reached the build: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(current, "media/2026/12/00000000-0000-4000-8000-000000000009.png")); !os.IsNotExist(err) {
+		t.Fatalf("missing upload has a file in the build: %v", err)
 	}
 }
 
