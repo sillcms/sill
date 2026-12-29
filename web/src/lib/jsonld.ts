@@ -1,6 +1,7 @@
 import { jsonLdOn } from "./agentswitches";
 import type { ContentModel, Entry, Language, SiteSettings } from "./cms";
 import { entryListPath, entryPath, homePath } from "./paths";
+import { absoluteMediaHref } from "./media";
 import { faqPageJsonLd } from "./sections";
 
 export type JsonLdOptions = {
@@ -41,7 +42,7 @@ export function jsonLdGraph({ entry, langs, settings, model, site, canonical, si
     ...(withOrganization ? { author: { "@type": "Organization", name: siteName }, publisher: { "@id": organization["@id"] } } : {}),
     mainEntityOfPage: { "@id": canonical },
     // Editors type this URL by hand; a typo must not break the page or the static build.
-    ...(entry.seo.og_image && URL.canParse(entry.seo.og_image, site) ? { image: new URL(entry.seo.og_image, site).href } : {}),
+    ...(entry.seo.og_image && URL.canParse(entry.seo.og_image, site) ? { image: new URL(absoluteMediaHref(entry.seo.og_image, site), site).href } : {}),
     ...(entry.published_at ? { datePublished: entry.published_at } : {}),
     ...(entry.updated_at ? { dateModified: entry.updated_at } : {}),
   };

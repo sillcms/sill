@@ -45,6 +45,25 @@ test("jsonLdGraph builds one connected graph for a post", () => {
   expect(result["@graph"][3]).toMatchObject({ itemListElement: [{ position: 1 }, { position: 2 }, { position: 3 }] });
 });
 
+
+test("a static export writes an API media image in JSON-LD on the site origin", () => {
+  const before = process.env.OUTPUT;
+  process.env.OUTPUT = "static";
+  try {
+    const result = jsonLdGraph({
+      entry: { ...entry, seo: { og_image: "http://localhost:4321/media/hello.jpg" } },
+      langs,
+      site: "https://example.test",
+      canonical: "https://example.test/blog/hello/",
+      siteName: "Example Site",
+    });
+    expect(result["@graph"][2]).toMatchObject({ image: "https://example.test/media/hello.jpg" });
+  } finally {
+    if (before === undefined) delete process.env.OUTPUT;
+    else process.env.OUTPUT = before;
+  }
+});
+
 test("jsonLdGraph omits optional logo and image", () => {
   const result = jsonLdGraph({
     entry: { ...entry, type: "page", slug: "about", seo: {} },

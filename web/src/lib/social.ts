@@ -1,4 +1,5 @@
 import type { Entry } from "./cms";
+import { absoluteMediaHref } from "./media";
 
 export interface SocialTag {
   attr: "property" | "name";
@@ -59,7 +60,7 @@ export function socialTags({ entry, site, siteName, title, canonical, translatio
   const tw = (key: string, content: string): SocialTag => ({ attr: "name", key, content });
   const description = entry.seo.description;
   const raw = entry.seo.og_image;
-  const image = raw && URL.canParse(raw, site) ? new URL(raw, site).href : undefined;
+  const image = raw && URL.canParse(raw, site) ? new URL(absoluteMediaHref(raw, site), site).href : undefined;
   const handle = twitterHandle?.trim().replace(/^@?/, "@");
 
   const locale = ogLocale(entry.lang);
