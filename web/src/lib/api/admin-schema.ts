@@ -8720,7 +8720,7 @@ export interface components {
             ready: boolean;
             /** @description True when the entry version moved after the pin. */
             changed_since_pin: boolean;
-            /** @description True when publishing the pin closes comments on the live entry. */
+            /** @description True in an open, scheduled or failed release when publishing the pin closes comments on the live entry. */
             closes_comments: boolean;
             pinned_version: number;
             /**

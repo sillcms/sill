@@ -4,7 +4,7 @@ All settings are environment variables. `.env.example` lists them with safe loca
 
 ## Session encryption key
 
-`APP_ENV` defaults to `production`, and a server whose `APP_ENV` is unset or `production` refuses to start without `SESSION_ENCRYPTION_KEY`. Generate a dedicated key with `openssl rand -hex 32`; the key can be any independent random value of at least 16 characters. A repeated pattern, a character or keyboard row, or a common password is refused as easy to guess.
+`APP_ENV` defaults to `production`, and a server whose `APP_ENV` is unset or `production` refuses to start without `SESSION_ENCRYPTION_KEY`. Generate a dedicated key with `openssl rand -hex 32`; the key can be any independent random value of at least 16 characters. A repeated pattern or fewer than four different characters is refused as easy to guess, and so is a character run, keyboard row or common word when that one piece is at least half as long as the key.
 
 Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the server will not start.
 

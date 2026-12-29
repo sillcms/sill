@@ -697,7 +697,7 @@ func guessableEncryptionKey(key string) bool {
 			return true
 		}
 	}
-	up, down := 1, 1
+	up, down, longestRun := 1, 1, 1
 	for i := 1; i < len(lower); i++ {
 		if lower[i] == lower[i-1]+1 {
 			up++
@@ -709,19 +709,27 @@ func guessableEncryptionKey(key string) bool {
 		} else {
 			down = 1
 		}
-		if up >= 6 || down >= 6 {
-			return true
-		}
+		longestRun = max(longestRun, up, down)
+	}
+	if longestRun*2 >= len(lower) {
+		return true
 	}
 	for _, row := range []string{"qwertyuiop", "asdfghjkl", "zxcvbnm", "poiuytrewq", "lkjhgfdsa", "mnbvcxz"} {
-		for i := 0; i+6 <= len(lower); i++ {
-			if strings.Contains(row, lower[i:i+6]) {
+		run := 1
+		for i := 1; i < len(lower); i++ {
+			before, after := strings.IndexByte(row, lower[i-1]), strings.IndexByte(row, lower[i])
+			if before >= 0 && after == before+1 {
+				run++
+			} else {
+				run = 1
+			}
+			if run*2 >= len(lower) {
 				return true
 			}
 		}
 	}
 	return slices.ContainsFunc([]string{"password", "qwerty", "letmein", "changeme", "secret"}, func(word string) bool {
-		return strings.Contains(lower, word)
+		return len(word)*2 >= len(lower) && strings.Contains(lower, word)
 	})
 }
 

@@ -399,21 +399,22 @@ func TestSubmitAllowsOnlyFourWaitingPerProcess(t *testing.T) {
 			t.Fatalf("%d submissions wait for the entry, want 4", waiting)
 		}
 	}
+	select {
+	case err := <-outcomes:
+		if !errors.Is(err, db.ErrConflict) {
+			t.Fatalf("fifth Submit while four wait = %v, want busy", err)
+		}
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("no submission answered busy while four comments wait for the entry")
+	}
 	if err := holder.Rollback(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	busy := 0
-	for range 5 {
-		err := <-outcomes
-		if errors.Is(err, db.ErrConflict) {
-			busy++
-		} else if err != nil {
-			t.Fatalf("Submit: %v", err)
+	for range 4 {
+		if err := <-outcomes; err != nil {
+			t.Fatalf("Submit after the entry unlocks: %v", err)
 		}
-	}
-	if busy != 1 {
-		t.Fatalf("busy answers = %d, want 1 of 5 when four comments already wait", busy)
 	}
 }
 

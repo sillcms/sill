@@ -820,22 +820,35 @@ func TestLoadRejectsShortSessionEncryptionKey(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsGuessableSessionEncryptionKey(t *testing.T) {
+func TestLoadRejectsOnlyDominantGuessableSessionEncryptionKeyPieces(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
-	for _, key := range []string{
-		"aaaaaaaaaaaaaaaa",
-		"abababababababab",
-		"0123456789abcdef",
-		"abcdefghijklmnop",
-		"fedcba9876543210",
-		"passwordpassword",
-		"qwertyuiopasdfgh",
+	for _, tt := range []struct {
+		name string
+		key  string
+		load bool
+	}{
+		{"words around a digit run", "ci-session-key-0123456789abcdef", true},
+		{"a project's own digit run", "link-check-session-key-0123456789", true},
+		{"a hex key with abcdef in the middle", "9f3a7c1e5b8d42f6abcdef1937d5c8b2e4f607a1c3d5e7b9f0a2c4e6d8b0f1a3", true},
+		{"a dominant character run", "0123456789abcdef", false},
+		{"a dominant rising letter run", "abcdefghijklmnop", false},
+		{"a dominant falling run", "fedcba9876543210", false},
+		{"a dominant common word and digit run", "password12345678", false},
+		{"a dominant keyboard row", "qwertyuiopasdfgh", false},
+		{"a repeated pattern", "abababababababab", false},
+		{"fewer than four different characters", "aaaaaaaaaaaaaaaa", false},
 	} {
-		t.Setenv("SESSION_ENCRYPTION_KEY", key)
-		if _, err := Load(); err == nil {
-			t.Errorf("Load succeeded with guessable SESSION_ENCRYPTION_KEY %q", key)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("SESSION_ENCRYPTION_KEY", tt.key)
+			_, err := Load()
+			if tt.load && err != nil {
+				t.Fatalf("Load refused SESSION_ENCRYPTION_KEY %q: %v", tt.key, err)
+			}
+			if !tt.load && err == nil {
+				t.Fatalf("Load accepted guessable SESSION_ENCRYPTION_KEY %q", tt.key)
+			}
+		})
 	}
 }
 

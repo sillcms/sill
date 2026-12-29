@@ -94,12 +94,12 @@ export function commentPinText({
   liveEntry: boolean;
 }): string {
   const effect = !liveEntry
-    ? (pinClosed ? 'The pin closes comments when the entry publishes.' : 'The pin leaves comments open when the entry publishes.')
+    ? (pinClosed ? 'Comments will be closed when the entry publishes.' : 'Comments will be open when the entry publishes.')
     : pinClosed === liveClosed
-      ? `The pin keeps comments ${pinClosed ? 'closed' : 'open'} on the live entry.`
+      ? `This release keeps comments ${pinClosed ? 'closed' : 'open'} on the live entry.`
       : pinClosed
-        ? 'The pin closes comments on the live entry.'
-        : 'The pin reopens comments on the live entry.';
+        ? 'This release closes comments on the live entry.'
+        : 'This release reopens comments on the live entry.';
   return effect + (draftDiffers ? ` The latest draft has comments ${draftClosed ? 'closed' : 'open'}.` : '');
 }
 

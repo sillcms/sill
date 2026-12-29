@@ -69,8 +69,8 @@ type Entry struct {
 	Kind            string    `json:"kind"`
 	Ready           bool      `json:"ready"`
 	ChangedSincePin bool      `json:"changed_since_pin"`
-	// ClosesComments is true when publishing the pin closes comments on the
-	// live entry, even when nothing changed since the pin.
+	// ClosesComments is true when a release that can still publish holds a pin
+	// that closes comments on the live entry, even when nothing changed since the pin.
 	ClosesComments bool       `json:"closes_comments"`
 	PinnedVersion  int        `json:"pinned_version"`
 	AddedBy        *uuid.UUID `json:"added_by,omitempty"`
@@ -215,7 +215,8 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID, u *auth.User) (Release, e
 	if err != nil {
 		return Release{}, err
 	}
-	entries, err := s.entries(ctx, id, visibleAuthorID(u))
+	canStillPublish := r.Status == "open" || r.Status == "scheduled" || r.Status == "failed"
+	entries, err := s.entries(ctx, id, visibleAuthorID(u), canStillPublish)
 	if err != nil {
 		return Release{}, err
 	}
@@ -235,16 +236,16 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID, u *auth.User) (Release, e
 	return r, nil
 }
 
-func (s *Store) entries(ctx context.Context, releaseID uuid.UUID, visibleAuthor *uuid.UUID) ([]Entry, error) {
+func (s *Store) entries(ctx context.Context, releaseID uuid.UUID, visibleAuthor *uuid.UUID, canStillPublish bool) ([]Entry, error) {
 	rows, err := s.pool.Query(ctx, `SELECT re.entry_id, coalesce(d.title, e.title), coalesce(d.slug, e.slug), coalesce(d.lang, e.lang),
 		e.status, re.kind, re.pinned_version, (e.version <> re.pinned_version OR e.terms_version <> re.pinned_terms_version),
-		(re.kind = 'update' AND e.status = 'published' AND re.comments_closed AND NOT e.comments_closed),
+		($3::bool AND re.kind = 'update' AND e.status = 'published' AND re.comments_closed AND NOT e.comments_closed),
 		`+readyEntrySQL+`, re.added_by, re.added_at, re.failure_reason
 		FROM release_entries re
 		JOIN entries e ON e.id = re.entry_id
 		LEFT JOIN entry_drafts d ON d.entry_id = e.id
 		WHERE re.release_id = $1 AND ($2::uuid IS NULL OR e.author_id = $2)
-		ORDER BY re.added_at, re.entry_id`, releaseID, visibleAuthor)
+		ORDER BY re.added_at, re.entry_id`, releaseID, visibleAuthor, canStillPublish)
 	if err != nil {
 		return nil, err
 	}

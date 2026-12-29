@@ -961,6 +961,30 @@ func TestReleaseCompareReportsTheLiveCommentState(t *testing.T) {
 	if c.LiveCommentsClosed {
 		t.Errorf("live comments_closed after repinning = true, want false: the live entry is still open")
 	}
+
+	closedLive := f.entry(t, "live-closed-"+uuid.NewString()[:8], "Live closed")
+	in = content.Input{Type: closedLive.Type, Slug: closedLive.Slug, Lang: closedLive.Lang, Title: closedLive.Title, CommentsClosed: &closed}
+	if _, err := f.content.Save(t.Context(), closedLive.ID, in, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.content.SetStatus(t.Context(), closedLive.ID, "published"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.AddEntry(t.Context(), release.ID, closedLive.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	open := false
+	in.CommentsClosed = &open
+	if _, err := f.content.Save(t.Context(), closedLive.ID, in, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	c, err = f.store.Compare(t.Context(), release.ID, closedLive.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.LiveCommentsClosed {
+		t.Error("live comments_closed for a closed live entry = false, want true")
+	}
 }
 
 func TestReleaseListsPinThatClosesLiveComments(t *testing.T) {
@@ -1000,6 +1024,28 @@ func TestReleaseListsPinThatClosesLiveComments(t *testing.T) {
 	}
 	if release.Entries[0].ClosesComments {
 		t.Error("closes_comments after publishing = true, want false: live comments are already closed")
+	}
+	open := false
+	in.CommentsClosed = &open
+	if _, err := f.content.Save(t.Context(), entry.ID, in, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	reopening, err := f.store.Create(t.Context(), "Reopen comments", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.AddEntry(t.Context(), reopening.ID, entry.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Publish(t.Context(), reopening.ID, nil, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	release, err = f.store.Get(t.Context(), release.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.Entries[0].ClosesComments {
+		t.Error("closes_comments after a later release reopened live comments = true, want false: a published release cannot publish again")
 	}
 }
 

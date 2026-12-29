@@ -29294,7 +29294,7 @@
           },
           "closes_comments": {
             "type": "boolean",
-            "description": "True when publishing the pin closes comments on the live entry."
+            "description": "True in an open, scheduled or failed release when publishing the pin closes comments on the live entry."
           },
           "pinned_version": {
             "type": "integer",
