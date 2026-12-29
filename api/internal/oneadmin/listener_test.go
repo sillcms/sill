@@ -87,6 +87,26 @@ func TestStaticFileCacheAndMissingFile(t *testing.T) {
 	}
 }
 
+func TestSymlinkOutsideRootIsNotServed(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(root, "index.html"), "index")
+	writeFile(t, filepath.Join(outside, "secret.txt"), "outside secret")
+	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(root, "linked.txt")); err != nil {
+		t.Fatalf("link outside file: %v", err)
+	}
+	handler := NewHandler(Config{Root: root, APIOrigin: "http://127.0.0.1:8795"})
+
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/linked.txt", nil))
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("linked file status = %d, want 404", res.Code)
+	}
+	if strings.Contains(res.Body.String(), "outside secret") {
+		t.Fatal("linked file served content outside the admin root")
+	}
+}
+
 func TestAPIProxyPassesHostProtoAndUnforgedClientAddress(t *testing.T) {
 	type seen struct {
 		path      string

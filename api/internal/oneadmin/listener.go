@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -60,30 +59,49 @@ func serveAdminFile(w http.ResponseWriter, r *http.Request, root string) {
 	if name == "" {
 		name = "index.html"
 	}
-	full := filepath.Join(root, name)
-	info, err := os.Stat(full)
+	rootDir, err := os.OpenRoot(root)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer func() { _ = rootDir.Close() }()
+	info, err := rootDir.Stat(name)
 	if err == nil && !info.IsDir() {
-		cacheHeader(w, full)
-		http.ServeFile(w, r, full)
+		cacheHeader(w, name)
+		serveRootFile(w, r, rootDir, name)
 		return
 	}
 	if path.Ext(name) != "" {
 		http.NotFound(w, r)
 		return
 	}
-	index := filepath.Join(root, "index.html")
-	if _, err := os.Stat(index); err != nil {
+	if _, err := rootDir.Stat("index.html"); err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.ServeFile(w, r, index)
+	serveRootFile(w, r, rootDir, "index.html")
+}
+
+func serveRootFile(w http.ResponseWriter, r *http.Request, root *os.Root, name string) {
+	file, err := root.Open(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeContent(w, r, name, info.ModTime(), file)
 }
 
 var hashedAssetName = regexp.MustCompile(`[-_][A-Za-z0-9_-]{8,}\.[^/]+$`)
 
 func cacheHeader(w http.ResponseWriter, file string) {
-	base := filepath.Base(file)
+	base := path.Base(file)
 	if base == "index.html" {
 		w.Header().Set("Cache-Control", "no-store")
 		return
