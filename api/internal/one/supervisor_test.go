@@ -163,3 +163,16 @@ func readFile(t *testing.T, path string) string {
 	}
 	return string(raw)
 }
+
+func TestSupervisorReturnsTheEndedPartExitCode(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "events")
+	parts := []Part{
+		helperPart(t, "postgres", logPath, helperOptions{exitCode: 7}),
+		helperPart(t, "api", logPath, helperOptions{}),
+	}
+	code := (&Supervisor{Parts: parts, ShutdownTimeout: 2 * time.Second}).Run(context.Background())
+	if code != 7 {
+		t.Fatalf("Run exit code = %d, want the ended part's 7", code)
+	}
+}
