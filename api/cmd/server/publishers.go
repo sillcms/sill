@@ -36,6 +36,13 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.Mo
 				BuildCmd: cfg.StaticBuildCmd, Timeout: cfg.StaticBuildTimeout,
 				APIURL: cfg.CMSAPIURL, Active: staticActive,
 			})
+		case "pages":
+			publishers = append(publishers, &deploy.PagesPublisher{
+				OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
+				AccountID: cfg.CloudflareAccountID, Token: string(cfg.CloudflareAPIToken),
+				Project: cfg.CloudflarePagesProject, Branch: cfg.CloudflarePagesBranch,
+				Active: staticActive,
+			})
 		}
 	}
 	if hookStore != nil && len(cfg.DeployHooks) > 0 {
