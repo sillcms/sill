@@ -23,7 +23,7 @@ export function jsonLdGraph({ entry, langs, settings, model, site, canonical, si
     "@id": new URL("#organization", site).href,
     name: siteName,
     url: new URL("/", site).href,
-    ...(logoUrl && URL.canParse(logoUrl, site) ? { logo: new URL(logoUrl, site).href } : {}),
+    ...(logoUrl && URL.canParse(logoUrl, site) ? { logo: new URL(absoluteMediaHref(logoUrl, site), site).href } : {}),
   };
   const website = {
     "@type": "WebSite",

@@ -64,6 +64,25 @@ test("a static export writes an API media image in JSON-LD on the site origin", 
   }
 });
 
+test("a static export writes an API media logo in JSON-LD on the site origin", () => {
+  const before = process.env.OUTPUT;
+  process.env.OUTPUT = "static";
+  try {
+    const result = jsonLdGraph({
+      entry,
+      langs,
+      site: "https://example.test",
+      canonical: "https://example.test/blog/hello/",
+      siteName: "Example Site",
+      logoUrl: "http://localhost:8795/media/logo.png",
+    });
+    expect(result["@graph"][1]).toMatchObject({ logo: "https://example.test/media/logo.png" });
+  } finally {
+    if (before === undefined) delete process.env.OUTPUT;
+    else process.env.OUTPUT = before;
+  }
+});
+
 test("jsonLdGraph omits optional logo and image", () => {
   const result = jsonLdGraph({
     entry: { ...entry, type: "page", slug: "about", seo: {} },
