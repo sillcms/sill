@@ -1,6 +1,8 @@
 package one
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,7 +26,7 @@ func TestBuildPartsStartsDatabaseRendererAPIAndAdminInOrder(t *testing.T) {
 	}
 	env := []string{"DATABASE_URL=postgres://cms@/cms?host=" + filepath.Join(dataDir, "postgres-run") + "&sslmode=disable"}
 
-	parts := BuildParts(env, layout)
+	parts := BuildParts(env, layout, false)
 	gotNames := make([]string, 0, len(parts))
 	for _, part := range parts {
 		gotNames = append(gotNames, part.Name)
@@ -70,6 +72,38 @@ func TestBuildPartsStartsDatabaseRendererAPIAndAdminInOrder(t *testing.T) {
 	for i, part := range parts {
 		if part.Ready == nil {
 			t.Errorf("%s (%d) has no readiness check", part.Name, i)
+		}
+	}
+}
+
+func TestPostgreSQLReadinessCreatesTheDatabaseOnFirstStart(t *testing.T) {
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	if err := os.Mkdir(binDir, 0o755); err != nil {
+		t.Fatalf("mkdir bin: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "pg_isready"), []byte(`#!/bin/sh
+exit 0
+`), 0o755); err != nil {
+		t.Fatalf("write fake pg_isready: %v", err)
+	}
+	createdbArgs := filepath.Join(root, "createdb-args")
+	createdb := `#!/bin/sh
+printf '%s\n' "$@" > '` + createdbArgs + `'
+`
+	if err := os.WriteFile(filepath.Join(binDir, "createdb"), []byte(createdb), 0o755); err != nil {
+		t.Fatalf("write fake createdb: %v", err)
+	}
+	layout := ContainerLayout{DataDir: filepath.Join(root, "data"), PostgreSQLBinDir: binDir}
+	parts := BuildParts(nil, layout, true)
+
+	if err := parts[0].Ready(context.Background()); err != nil {
+		t.Fatalf("postgres readiness: %v", err)
+	}
+	got := readFile(t, createdbArgs)
+	for _, want := range []string{"-h\n" + filepath.Join(layout.DataDir, "postgres-run") + "\n", "-U\ncms\n", "cms\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("createdb args =\n%s\nwant %q", got, want)
 		}
 	}
 }

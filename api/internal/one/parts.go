@@ -1,7 +1,9 @@
 package one
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"os/exec"
@@ -26,7 +28,7 @@ type ContainerLayout struct {
 }
 
 // BuildParts returns the long-running container programs in start order.
-func BuildParts(environ []string, layout ContainerLayout) []Part {
+func BuildParts(environ []string, layout ContainerLayout, firstDatabase bool) []Part {
 	postgresData := filepath.Join(layout.DataDir, "postgres")
 	postgresRun := filepath.Join(layout.DataDir, "postgres-run")
 	return []Part{
@@ -40,7 +42,13 @@ func BuildParts(environ []string, layout ContainerLayout) []Part {
 				"-c", "unix_socket_permissions=0700",
 			},
 			Ready: func(ctx context.Context) error {
-				return waitPostgreSQL(ctx, layout.PostgreSQLBinDir, postgresRun)
+				if err := waitPostgreSQL(ctx, layout.PostgreSQLBinDir, postgresRun); err != nil {
+					return err
+				}
+				if !firstDatabase {
+					return nil
+				}
+				return createCMSDatabase(ctx, layout.PostgreSQLBinDir, postgresRun)
 			},
 			ReadyTimeout: 20 * time.Second,
 			StopSignal:   syscall.SIGINT,
@@ -83,6 +91,19 @@ func BuildParts(environ []string, layout ContainerLayout) []Part {
 			ReadyTimeout: 10 * time.Second,
 		},
 	}
+}
+
+func createCMSDatabase(ctx context.Context, binDir, socketDir string) error {
+	cmd := exec.CommandContext(ctx, filepath.Join(binDir, "createdb"), "-h", socketDir, "-U", "cms", "cms")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if bytes.Contains(stderr.Bytes(), []byte("already exists")) {
+			return nil
+		}
+		return fmt.Errorf("create cms database: %w", err)
+	}
+	return nil
 }
 
 func waitPostgreSQL(ctx context.Context, binDir, socketDir string) error {
