@@ -362,3 +362,30 @@ exit 1
 		t.Fatalf("server log carries upload credentials:\n%s", text)
 	}
 }
+
+func TestPagesPublisherTimesOutTheUploadProcessGroup(t *testing.T) {
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	command := writeFakeWrangler(t, logDir, "sleep 5\n")
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.Timeout = 50 * time.Millisecond
+	started := time.Now()
+	err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("Publish error = %v, want a timeout", err)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("Publish took %s, want the upload process group killed", elapsed)
+	}
+	state, stateErr := deploy.ReadPagesState(outputDir, "site-one")
+	if stateErr != nil {
+		t.Fatalf("ReadPagesState: %v", stateErr)
+	}
+	want := "The Cloudflare Pages upload took longer than the upload timeout."
+	if state.Failure != want {
+		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
+	}
+}
