@@ -302,7 +302,7 @@ function EntriesPage() {
     }
   }, [views.data, search.view]);
 
-  function setFilter(patch: Partial<Search>) {
+  function setFilter(patch: Partial<Search>, replace = false) {
     setSelected([]);
     void navigate({
       search: (prev) => {
@@ -312,6 +312,7 @@ function EntriesPage() {
           activeView && !prev.modified ? { ...pickFilters(activeView.config), view: activeView.id, modified: true as const } : prev;
         return { ...base, ...patch, page: 1 };
       },
+      replace,
     });
   }
 
@@ -451,11 +452,10 @@ function EntriesPage() {
 
       <div className="el-bar">
         <SearchBox
-          key={filters.q ?? ''}
           value={filters.q}
           label={`Search ${title.toLowerCase()}`}
           placeholder={phone ? `Search ${title.toLowerCase()}` : 'Search title or slug'}
-          onSearch={(q) => setFilter({ q })}
+          onSearch={(q, replace) => setFilter({ q }, replace)}
         />
         <div className="el-pills">
           <StageFilter page={page} value={filters.status} onChange={(status) => setFilter({ status })} />
@@ -856,12 +856,31 @@ function SearchBox({
   value: string | undefined;
   label: string;
   placeholder: string;
-  onSearch: (q: string | undefined) => void;
+  // replace is true for the debounced search, so typing leaves one history entry alone.
+  onSearch: (q: string | undefined, replace: boolean) => void;
 }) {
-  function commit(raw: string) {
+  const [text, setText] = useState(value ?? '');
+  const committed = useRef(value);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    if (value !== committed.current) setText(value ?? '');
+    committed.current = value;
+  }, [value]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  function commit(raw: string, replace: boolean) {
+    clearTimeout(timer.current);
     const q = raw.trim() || undefined;
-    if (q !== value) onSearch(q);
+    if (q === value) return;
+    committed.current = q;
+    onSearch(q, replace);
   }
+
+  function schedule(raw: string) {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => commit(raw, true), 300);
+  }
+
   return (
     <label className="el-search">
       <Search size={16} className="ui-icon" aria-hidden />
@@ -869,12 +888,16 @@ function SearchBox({
         type="search"
         aria-label={label}
         placeholder={placeholder}
-        defaultValue={value ?? ''}
+        value={text}
         maxLength={200}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') commit(e.currentTarget.value);
+        onChange={(e) => {
+          setText(e.target.value);
+          schedule(e.target.value);
         }}
-        onBlur={(e) => commit(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit(e.currentTarget.value, false);
+        }}
+        onBlur={(e) => commit(e.currentTarget.value, false)}
       />
     </label>
   );

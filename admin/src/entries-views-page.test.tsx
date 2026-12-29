@@ -227,6 +227,57 @@ const lastList = (s: ReturnType<typeof backend>) => s.lists.at(-1);
 const headers = (host: HTMLElement) =>
   [...host.querySelectorAll('thead th:not(.el-ck):not(.el-act)')].map((th) => th.textContent?.trim() ?? '');
 
+
+test('searching while typing keeps focus and replaces history; Enter still searches at once', async () => {
+  const server = backend();
+  const page = await mount('/entries');
+  try {
+    const input = () => document.querySelector<HTMLInputElement>('input[aria-label="Search entries"]');
+    await settle(() => input() !== null);
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    const searched = async (q: string) => {
+      for (let i = 0; i < 100 && lastList(server)?.get('q') !== q; i++) {
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+      }
+      return lastList(server)?.get('q');
+    };
+    const type = async (text: string) => {
+      await act(async () => {
+        const box = input();
+        if (!box || !setValue) return;
+        box.focus();
+        setValue.call(box, `${box.value}${text}`);
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+
+    await type('w');
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
+    expect(await searched('w')).toBe('w');
+    expect(page.router.history.length).toBe(1);
+    expect(document.activeElement).toBe(input());
+
+    await type('i');
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
+    expect(await searched('wi')).toBe('wi');
+    expect(page.router.history.length).toBe(1);
+    expect(document.activeElement).toBe(input());
+
+    await act(async () => {
+      const box = input();
+      if (!box || !setValue) return;
+      setValue.call(box, 'open');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(await searched('open')).toBe('open');
+    expect(page.router.history.length).toBe(2);
+    expect(document.activeElement).toBe(input());
+  } finally {
+    await page.unmount();
+  }
+});
+
 test('a bookmarked view applies its saved filters and columns, and a reload follows the current saved view', async () => {
   const server = backend();
   const first = await mount(`/entries?view=${LIVE}`);
