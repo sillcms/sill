@@ -1,0 +1,102 @@
+# Publish a static site to Cloudflare Pages
+
+Cloudflare Pages can serve a Sill static export while Sill runs on your own computer. Each successful static build is uploaded to one existing Cloudflare Pages project. The computer only runs the editor server and the builds; visitors can reach the copy on Cloudflare while the computer is off.
+
+The Docker image in this repository cannot run static builds, because it has neither Bun nor the `web/` site source. For this setup Sill has to run from a checkout.
+
+## Before you start
+
+You need:
+
+- a checkout of this repository on your own computer, with Go and Bun installed;
+- PostgreSQL for Sill;
+- an empty Cloudflare account;
+- a public address for the site. Until you add your own domain this is `https://<project>.pages.dev`, with `<project>` replaced by the project name you choose below.
+
+Install the site dependencies once from the checkout:
+
+```sh
+cd web
+bun install
+```
+
+## Create the Cloudflare token
+
+Sill signs in to Cloudflare with an API token. Give it no wider access than the upload needs:
+
+1. In the Cloudflare dashboard, open the API tokens page and create a custom token.
+2. Give it the account permission **Cloudflare Pages: Edit**.
+3. Limit the account resources to your account.
+4. Create the token and copy it. Cloudflare does not show the whole token again.
+
+Also copy the account id from the account overview in the dashboard.
+
+The token and account id stay in the server's environment. They are not settings in the admin and are never returned by the admin API.
+
+## Create the Pages project
+
+Create the project yourself; Sill never creates one. Choose a lowercase project name, for example `example-site`, and run this from the checkout with the token and account id in the environment:
+
+```sh
+cd web
+CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token> \
+  ./node_modules/.bin/wrangler pages project create example-site --production-branch main
+```
+
+The project address is then `https://example-site.pages.dev`. The branch in `--production-branch` and `CLOUDFLARE_PAGES_BRANCH` below must be the same for the upload to publish to that address.
+
+## Configure and start Sill
+
+Copy `.env.example` to `.env` when you do not have one yet, then set these values in `.env`:
+
+```sh title=".env"
+DATABASE_URL=postgres://cms:<password>@localhost:5432/cms?sslmode=disable
+SESSION_ENCRYPTION_KEY=<random-key>
+SITE_URL=https://example-site.pages.dev
+SITE_RENDER_MODE=static
+PUBLISHERS=static,pages
+STATIC_OUTPUT_DIR=./data/site
+WEB_DIR=../web
+CLOUDFLARE_ACCOUNT_ID=<account-id>
+CLOUDFLARE_API_TOKEN=<token>
+CLOUDFLARE_PAGES_PROJECT=example-site
+CLOUDFLARE_PAGES_BRANCH=main
+```
+
+Replace `<password>`, `<random-key>`, `<account-id>` and `<token>`. Generate the session key with `openssl rand -hex 32`. `SITE_URL` must be the public address, not a localhost address, because the static build writes it into canonical and absolute page URLs.
+
+Start the API from the checkout:
+
+```sh
+cd api
+set -a
+. ../.env
+set +a
+go run ./cmd/server
+```
+
+For the admin, create an administrator and start the admin development server as described in the [README](../../README.md), sign in, and open **Publishing**. The first publish starts by itself when no build exists. Its upload appears in the **Cloudflare Pages** row after it finishes.
+
+## Publish a change
+
+Publishing works as it does in other static-mode installations:
+
+1. Publish an entry or use **Republish site** in **Publishing**.
+2. Wait for the build to finish and for the Cloudflare Pages row to show the upload time.
+3. Open the project address.
+
+A retry of a failed upload uses the newest existing build of the same publish; it does not build the site again. An upload is refused before it starts when the build has more than 20,000 files or a file larger than 25 MiB.
+
+## Use your own domain
+
+Add the domain as a custom domain of the Pages project in the Cloudflare dashboard and follow its DNS instructions. Then change `SITE_URL` in `.env` to the domain's `https://` address and restart Sill. Use **Republish site** in **Publishing** so the next build writes the new address into the pages and uploads them.
+
+## What this installation cannot do
+
+Cloudflare Pages serves only the exported files. On the public Pages address:
+
+- no new publish can run while your computer is off, because the API and the static build run there;
+- visitor comments do not work: the comment form needs the Sill front door, so a static export does not show its form links;
+- draft previews do not work, because previews need the live renderer.
+
+The uploaded copy stays online while your computer is off. Editors can keep working when the computer is on, but new or changed pages reach visitors only after a build and upload finish.
