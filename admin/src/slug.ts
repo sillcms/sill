@@ -17,7 +17,7 @@ export function slugify(title: string): string {
 
 const ENDING = /-([a-z][0-9]){3}$/;
 // The placeholder drafts got before endings had that shape.
-const OLD_PLACEHOLDER = /^untitled-(?=[a-z]*[0-9])[0-9a-z]{6}$/;
+const OLD_PLACEHOLDER = /^untitled-(?=[a-z]*[0-9])(?=[0-9]*[a-z])[0-9a-z]{6}$/;
 // A slug is at most 200 characters, and a cut may not end in a dash.
 const beforeEnding = (slug: string) => slug.slice(0, 190).replace(/-+$/, '');
 
