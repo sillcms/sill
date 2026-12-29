@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
@@ -263,5 +265,70 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.page
 	}
 	if _, err := os.Stat(argsLog); !os.IsNotExist(err) {
 		t.Fatalf("wrangler ran after the static build failed; stat error = %v", err)
+	}
+}
+
+func TestWorkerRetriesAPagesUploadWithoutBuildingAgain(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	buildCountFile := filepath.Join(logDir, "build-count")
+	buildScript := writeStaticBuildScript(t, webDir, `
+count=0
+if [ -f `+staticShellQuote(buildCountFile)+` ]; then count=$(cat `+staticShellQuote(buildCountFile)+`); fi
+count=$((count + 1))
+printf '%s' "$count" > `+staticShellQuote(buildCountFile)+`
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<h1>build %s</h1>' "$count" > "$ASTRO_OUT_DIR/index.html"
+`)
+	failFlag := filepath.Join(logDir, "fail-once")
+	argsLog := filepath.Join(logDir, "args")
+	wrangler := writeFakeWrangler(t, logDir, `
+printf '%s\n' "$*" >> `+argsLog+`
+if [ ! -f `+staticShellQuote(failFlag)+` ]; then
+  touch `+staticShellQuote(failFlag)+`
+  printf '%s\n' '{"type":"command-failed","version":1,"message":"network unreachable token-1"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+  exit 1
+fi
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	staticPublisher := staticTestPublisher(pool, outputDir, webDir, buildScript)
+	pagesPublisher := pagesTestPublisher(outputDir, webDir, wrangler)
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, staticPublisher, pagesPublisher)
+
+	if err := worker.Work(t.Context(), staticJob("manual")); err == nil {
+		t.Fatal("first Work error = nil, want the upload failure")
+	}
+	first := lastRun(t, pool)
+	if first.Status != "failed" || first.FailureReason != "The Cloudflare Pages upload failed; the server log has the details." {
+		t.Fatalf("first run = %+v, want the fixed Pages upload failure", first)
+	}
+	if first.PagesDone == nil {
+		t.Fatalf("first run PagesDone = nil, want the completed static build count")
+	}
+
+	retryJob := staticJob("manual")
+	retryJob.Args.Retry = &deploy.RetryRun{ID: uuid.New(), Of: first.ID, Kind: deploy.KindRepublish, Summary: "Retried run"}
+	if err := worker.Work(t.Context(), retryJob); err != nil {
+		t.Fatalf("retry Work: %v", err)
+	}
+	buildCount, err := os.ReadFile(buildCountFile)
+	if err != nil {
+		t.Fatalf("read build count: %v", err)
+	}
+	if string(buildCount) != "1" {
+		t.Fatalf("static builds after the retry = %s, want 1", buildCount)
+	}
+	args, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatalf("read wrangler args: %v", err)
+	}
+	if lines := strings.Count(string(args), "\n"); lines != 2 {
+		t.Fatalf("wrangler invocations = %d, want the first failure and the retry", lines)
+	}
+	second := lastRun(t, pool)
+	if second.Status != "succeeded" || second.Kind != deploy.KindRepublish {
+		t.Fatalf("retry run = %+v, want a succeeded republish", second)
 	}
 }
