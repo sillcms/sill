@@ -41,7 +41,7 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return withReason(ReasonOther, fmt.Errorf("pages upload: no current static build: %w", err))
 	}
 	if err := checkPagesBuildLimits(buildDir); err != nil {
-		return err
+		return recordPagesFailure(outputDir, p.Project, ReasonPagesTooLarge, err)
 	}
 	branch := staticValueOr(p.Branch, "main")
 	timeout := p.Timeout
@@ -93,12 +93,16 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
 		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) {
-			return withReason(ReasonOther, fmt.Errorf("pages upload timed out after %s: %w", timeout, err))
+			return recordPagesFailure(outputDir, p.Project, ReasonPagesTimedOut,
+				withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))
 		}
-		return withReason(ReasonOther, fmt.Errorf("pages upload failed: %w", err))
+		reason := classifyPagesFailure(readWranglerOutput(outputPath))
+		return recordPagesFailure(outputDir, p.Project, reason,
+			withReason(reason, fmt.Errorf("pages upload failed: %w", err)))
 	}
 	if !pagesDeploySucceeded(outputPath) {
-		return withReason(ReasonOther, errors.New("pages upload finished without a deployment result"))
+		return recordPagesFailure(outputDir, p.Project, ReasonPagesFailed,
+			withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
 	}
 	if err := writePagesState(outputDir, pagesState{
 		Project:    p.Project,
@@ -173,20 +177,64 @@ type wranglerOutputEntry struct {
 	Message      string `json:"message"`
 }
 
-func pagesDeploySucceeded(path string) bool {
+func readWranglerOutput(path string) []wranglerOutputEntry {
 	file, err := os.Open(path)
 	if err != nil {
-		return false
+		return nil
 	}
 	defer func() { _ = file.Close() }()
 	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	var entries []wranglerOutputEntry
 	for scanner.Scan() {
 		var entry wranglerOutputEntry
-		if json.Unmarshal(scanner.Bytes(), &entry) == nil && entry.Type == "pages-deploy" && entry.URL != "" {
+		if json.Unmarshal(scanner.Bytes(), &entry) == nil {
+			entries = append(entries, entry)
+		}
+	}
+	return entries
+}
+
+func pagesDeploySucceeded(path string) bool {
+	for _, entry := range readWranglerOutput(path) {
+		if entry.Type == "pages-deploy" && entry.URL != "" {
 			return true
 		}
 	}
 	return false
+}
+
+func classifyPagesFailure(entries []wranglerOutputEntry) string {
+	message := ""
+	for _, entry := range entries {
+		if entry.Type == "command-failed" {
+			message += "\n" + entry.Message
+		}
+	}
+	lower := strings.ToLower(message)
+	switch {
+	case strings.Contains(message, "CLOUDFLARE_API_TOKEN") || strings.Contains(message, "Not logged in") || strings.Contains(lower, "authentication"):
+		return ReasonPagesNotSignedIn
+	case strings.Contains(lower, "pages project") && strings.Contains(lower, "does not exist"):
+		return ReasonPagesProjectMissing
+	default:
+		return ReasonPagesFailed
+	}
+}
+
+func recordPagesFailure(outputDir, project, reason string, publishErr error) error {
+	state, _ := ReadPagesState(outputDir, project)
+	var uploadedAt time.Time
+	if state.UploadedAt != nil {
+		uploadedAt = *state.UploadedAt
+	}
+	writeErr := writePagesState(outputDir, pagesState{
+		Project: project, URL: state.URL, UploadedAt: uploadedAt, Failure: reason,
+	})
+	if writeErr != nil {
+		return errors.Join(publishErr, fmt.Errorf("record pages upload failure: %w", writeErr))
+	}
+	return publishErr
 }
 
 // PagesState is the last Cloudflare Pages upload result the admin may show.

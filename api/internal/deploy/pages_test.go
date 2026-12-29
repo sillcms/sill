@@ -193,3 +193,31 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.page
 		t.Fatalf("wrangler ran for a build over the file limit; stat error = %v", statErr)
 	}
 }
+
+func TestPagesPublisherRecordsAMissingProjectFailure(t *testing.T) {
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	command := writeFakeWrangler(t, logDir, `
+printf '%s\n' '{"type":"command-failed","version":1,"message":"The Pages project \"site-one\" does not exist. token-1 account-1"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+exit 1
+`)
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+	if err == nil {
+		t.Fatal("Publish error = nil, want the missing project failure")
+	}
+	if strings.Contains(err.Error(), "token-1") || strings.Contains(err.Error(), "account-1") {
+		t.Fatalf("Publish error carries raw upload output: %v", err)
+	}
+	state, stateErr := deploy.ReadPagesState(outputDir, "site-one")
+	if stateErr != nil {
+		t.Fatalf("ReadPagesState: %v", stateErr)
+	}
+	want := "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`."
+	if state.Failure != want {
+		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
+	}
+}
