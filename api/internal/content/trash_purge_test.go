@@ -117,7 +117,8 @@ func TestPurgeTrashDeletesOnlyExpiredTrash(t *testing.T) {
 // for the other.
 func TestDeleteAndModerationDoNotDeadlock(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &testdb.Notifier{})
+	deletePool := testdb.OpenWithParam(t, pool, "application_name", "delete_deadlock_test")
+	store := content.NewStore(deletePool, &testdb.Notifier{})
 	author := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
 	entry, err := store.Create(t.Context(), validInput("delete-with-comments", "en"), author)
 	if err != nil {
@@ -160,7 +161,7 @@ func TestDeleteAndModerationDoNotDeadlock(t *testing.T) {
 		_, err := store.Delete(t.Context(), entry.ID, nil)
 		deleted <- err
 	}()
-	waitForPgSleep(t, pool)
+	waitForPgSleep(t, pool, "delete_deadlock_test")
 	moderation := comments.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx))
 	go func() {
 		_, err := moderation.BulkModerate(t.Context(), []comments.VersionedItem{{ID: low, Version: 1}, {ID: high, Version: 1}}, comments.StateApproved)
@@ -470,12 +471,12 @@ func TestPurgeTrashStopsWhenARestoreStarts(t *testing.T) {
 	}
 }
 
-func waitForPgSleep(t *testing.T, pool *pgxpool.Pool) {
+func waitForPgSleep(t *testing.T, pool *pgxpool.Pool, applicationName string) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		var sleeping bool
 		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event = 'PgSleep')`).Scan(&sleeping); err != nil {
+			WHERE datname = current_database() AND application_name = $1 AND wait_event = 'PgSleep')`, applicationName).Scan(&sleeping); err != nil {
 			t.Fatal(err)
 		}
 		if sleeping {
