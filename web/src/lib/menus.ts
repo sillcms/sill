@@ -2,6 +2,7 @@
 // cache tag, which every rendered page already carries, so no menu tag is
 // needed here.
 import { menu, type Menu, type MenuItem } from "./cms";
+import { mediaOutputHref } from "./media";
 import { isStaticOutput } from "./mode";
 
 export const HEADER_MENU = "main";
@@ -16,7 +17,7 @@ function toLinks(items: MenuItem[]): NavLink[] {
   return items.flatMap((item) => {
     const children = toLinks(item.children ?? []);
     const link: NavLink = { label: item.label, newTab: item.new_tab, children };
-    if (item.href) return [{ ...link, href: item.href }];
+    if (item.href) return [{ ...link, href: mediaOutputHref(item.href) }];
     return children.length > 0 ? [link] : [];
   });
 }
