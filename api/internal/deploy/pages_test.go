@@ -221,3 +221,23 @@ exit 1
 		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
 	}
 }
+
+func TestPagesPublisherUploadsOnlyInStaticMode(t *testing.T) {
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	argsLog := filepath.Join(logDir, "args")
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.Active = func(context.Context, deploy.RowQuerier) (bool, error) { return false, nil }
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish in live mode: %v", err)
+	}
+	if _, err := os.Stat(argsLog); !os.IsNotExist(err) {
+		t.Fatalf("wrangler ran in live mode; stat error = %v", err)
+	}
+}

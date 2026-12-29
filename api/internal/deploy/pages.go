@@ -32,6 +32,21 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if event.PathsOnly() {
 		return nil
 	}
+	if p.Active != nil {
+		var active bool
+		var err error
+		if event.static != nil {
+			active, err = event.static.active, event.static.err
+		} else {
+			active, err = p.Active(ctx, nil)
+		}
+		if err != nil {
+			return fmt.Errorf("pages upload: read render mode: %w", err)
+		}
+		if !active {
+			return nil
+		}
+	}
 	outputDir, err := filepath.Abs(staticValueOr(p.OutputDir, "./data/site"))
 	if err != nil {
 		return fmt.Errorf("pages upload output dir: %w", err)
