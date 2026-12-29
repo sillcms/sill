@@ -44,7 +44,7 @@ func TestPrepareEnvironmentDefaultsAndInternalAddresses(t *testing.T) {
 		"BACKUP_DIR":           filepath.Join(dataDir, "backups"),
 		"EXPORT_DIR":           filepath.Join(dataDir, "exports"),
 		"WEB_DIR":              "/opt/sill/web",
-		"STATIC_BUILD_CMD":     "bun run build",
+		"STATIC_BUILD_CMD":     "/usr/local/bin/sill-one-static-build",
 		"STATIC_BUILD_TIMEOUT": "10m",
 	}
 	for key, value := range want {

@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1
+
+# One container for a small Sill site. The JavaScript dependencies install in
+# the Debian build stage because some native modules cannot move between C
+# libraries; the runtime is the same Debian release.
+FROM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS go-build
+WORKDIR /src
+COPY api/go.mod api/go.sum ./
+RUN go mod download
+COPY api/ .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/sill-server ./cmd/server \
+  && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/sill ./cmd/sill \
+  && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/sill-one ./cmd/sill-one
+
+FROM oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS web-deps
+WORKDIR /opt/sill/web
+COPY web/package.json web/bun.lock web/bunfig.toml ./
+RUN bun install --frozen-lockfile
+
+FROM oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS admin-build
+WORKDIR /opt/sill/admin
+COPY admin/package.json admin/bun.lock admin/bunfig.toml ./
+RUN bun install --frozen-lockfile
+COPY admin/ .
+RUN bun run build
+
+FROM node:24-trixie@sha256:d1ad65ef0c4244223de9fb5fb5752cf756231585484fd1de67e1d66e156ca4c5 AS node-runtime
+
+FROM postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+RUN groupadd --system cms \
+  && useradd --system --gid cms --home-dir /home/cms --create-home --shell /usr/sbin/nologin cms \
+  && mkdir -p /data /opt/sill \
+  && chown cms:cms /data /home/cms
+COPY --from=go-build /out/sill-server /usr/local/bin/sill-server
+COPY --from=go-build /out/sill /usr/local/bin/sill
+COPY --from=go-build /out/sill-one /usr/local/bin/sill-one
+COPY api/cmd/sill-one/static-build.sh /usr/local/bin/sill-one-static-build
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=web-deps /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=web-deps --chown=cms:cms /opt/sill/web /opt/sill/web
+COPY --chown=cms:cms web/ /opt/sill/web/
+COPY --from=admin-build /opt/sill/admin/dist /opt/sill/admin
+ENV APP_ENV=production \
+    PUBLISHERS=cache,static \
+    SITE_RENDER_MODE=live \
+    DATABASE_URL="postgres://cms@/cms?host=/data/postgres-run&sslmode=disable" \
+    RENDERER_ENTRY=/data/renderer-dist/server/entry.mjs \
+    ASTRO_TELEMETRY_DISABLED=1 \
+    HOME=/home/cms
+USER cms
+EXPOSE 8080 8090
+ENTRYPOINT ["sill-one"]

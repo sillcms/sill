@@ -44,7 +44,7 @@ func PrepareEnvironment(environ []string, dataDir string) ([]string, error) {
 		out = mergeEnv(out, []string{"SITE_RENDER_MODE=live"})
 	}
 	if envValue(out, "STATIC_BUILD_CMD") == "" {
-		out = mergeEnv(out, []string{"STATIC_BUILD_CMD=bun run build"})
+		out = mergeEnv(out, []string{"STATIC_BUILD_CMD=/usr/local/bin/sill-one-static-build"})
 	}
 	if envValue(out, "STATIC_BUILD_TIMEOUT") == "" {
 		out = mergeEnv(out, []string{"STATIC_BUILD_TIMEOUT=10m"})
