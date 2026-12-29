@@ -122,13 +122,7 @@ func TestAPIProxyPassesHostProtoAndUnforgedClientAddress(t *testing.T) {
 	if got.proto != "https" {
 		t.Errorf("upstream X-Forwarded-Proto = %q, want https", got.proto)
 	}
-	forwarded := strings.Join(got.forwarded, ",")
-	if !strings.Contains(forwarded, "192.0.2.1") {
-		t.Errorf("upstream X-Forwarded-For = %q, want it to end at the direct peer 192.0.2.1", forwarded)
-	}
-	parts := strings.Split(strings.Join(got.forwarded, ","), ",")
-	last := strings.TrimSpace(parts[len(parts)-1])
-	if last != "192.0.2.1" {
-		t.Errorf("rightmost X-Forwarded-For hop = %q, want 192.0.2.1 so a visitor cannot forge it", last)
+	if len(got.forwarded) != 1 || got.forwarded[0] != "192.0.2.1" {
+		t.Errorf("upstream X-Forwarded-For = %#v, want only the direct peer 192.0.2.1 so a visitor cannot forge it", got.forwarded)
 	}
 }

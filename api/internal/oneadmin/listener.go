@@ -30,6 +30,9 @@ func NewHandler(cfg Config) http.Handler {
 	director := proxy.Director
 	proxy.Director = func(r *http.Request) {
 		host := r.Host
+		r.Header.Del("Forwarded")
+		r.Header.Del("X-Forwarded-For")
+		r.Header.Del("X-Real-Ip")
 		proto := r.Header.Get("X-Forwarded-Proto")
 		if proto == "" {
 			proto = "http"
