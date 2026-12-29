@@ -26,7 +26,7 @@ func TestConfigNeverMarshalsSecrets(t *testing.T) {
 		"DEPLOY_HOOK_URL":            "https://hook.example/deploy-hook-value",
 		"DEPLOY_HOOK_SECRET":         "deploy-secret-value",
 		"CMS_SIGNING_KEY":            "signing-key-value",
-		"SESSION_ENCRYPTION_KEY":     "session-key-value-0123456789",
+		"SESSION_ENCRYPTION_KEY":     "k9vW2xQ8zR4yT7uI",
 		"TOTP_ENCRYPTION_KEY":        "totp-key-value-0123456789",
 		"PAGE_CACHE_REDIS_URL":       "redis://redis-url-value",
 		"CDN_PURGE_URL":              "https://cdn.example/purge-url-value",
@@ -820,15 +820,34 @@ func TestLoadRejectsShortSessionEncryptionKey(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsGuessableSessionEncryptionKey(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	for _, key := range []string{
+		"aaaaaaaaaaaaaaaa",
+		"abababababababab",
+		"0123456789abcdef",
+		"abcdefghijklmnop",
+		"fedcba9876543210",
+		"passwordpassword",
+		"qwertyuiopasdfgh",
+	} {
+		t.Setenv("SESSION_ENCRYPTION_KEY", key)
+		if _, err := Load(); err == nil {
+			t.Errorf("Load succeeded with guessable SESSION_ENCRYPTION_KEY %q", key)
+		}
+	}
+}
+
 func TestLoadReadsSessionEncryptionKey(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
-	t.Setenv("SESSION_ENCRYPTION_KEY", "1234567890123456")
+	t.Setenv("SESSION_ENCRYPTION_KEY", "k9vW2xQ8zR4yT7uI")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.SessionEncryptionKey != "1234567890123456" {
+	if cfg.SessionEncryptionKey != "k9vW2xQ8zR4yT7uI" {
 		t.Fatal("SESSION_ENCRYPTION_KEY did not load")
 	}
 }
