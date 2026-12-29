@@ -17,6 +17,8 @@ import { SlotContext } from '../shell/Shell';
 import { capabilitiesFor, editsOwnPublished, withoutPublishing } from '../test-capabilities';
 import { BUILT_IN_MODEL } from '../test-content-model';
 import { SAVE_REFUSED } from '../entry-save';
+import { closeToasts, showToast } from '../toast';
+import { Toasts } from '../Toasts';
 import { EntryEditor } from './EntryEditor';
 import { sessionState } from '../session-expiry';
 import { readDrafts, saveDraft } from './draft-store';
@@ -116,6 +118,9 @@ beforeEach(() => {
       if (url.pathname.endsWith('/entries/e1/terms')) {
         return Response.json({ data: [{ id: 't1', taxonomy: 'tag', name: 'News', slug: 'news', lang: 'en' }], version: 'v1' });
       }
+      if (init?.method === 'POST' && url.pathname.endsWith('/entries/e1/draft/publish')) {
+        return Response.json({ data: { ...entry, status: 'published', has_draft: false, version: 3 } });
+      }
       if (url.pathname.endsWith('/entries/e1/revisions')) {
         return Response.json({ data: [{ id: 'r1', title: 'Old', status: 'draft', created_at: '2026-12-01T09:00:00Z' }] });
       }
@@ -126,6 +131,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  closeToasts();
   globalThis.fetch = realFetch;
   window.matchMedia = realMatchMedia;
   localStorage.clear();
@@ -171,6 +177,7 @@ async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who
       <QueryClientProvider client={client}>
         <SlotContext.Provider value={slots}>
           <RouterProvider router={router} />
+          <Toasts />
         </SlotContext.Provider>
       </QueryClientProvider>,
     ),
@@ -207,6 +214,25 @@ const selectHero = async () => {
   await act(async () => handle.focus());
   await settle();
 };
+
+
+test('a publish message replaces the save message before it', async () => {
+  phone(false);
+  const live = { ...entry, author_id: 'u1', status: 'published' as const, has_draft: true, version: 2 };
+  const page = await mount('form', live);
+  try {
+    showToast('Saved to the working draft. The change is not live yet.', undefined, { id: 'entry-write-result' });
+    await settle();
+    const publish = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Publish changes');
+    if (!publish) throw new Error('no Publish changes button');
+    await click(publish);
+    for (let i = 0; i < 100 && !document.body.textContent?.includes('Changes published.'); i++) await settle();
+    const texts = [...document.querySelectorAll('.ui-toast-text')].map((t) => t.textContent);
+    expect(texts).toEqual(['Changes published.']);
+  } finally {
+    await page.unmount();
+  }
+});
 
 test('the focus bar announces the save state, not the word count', async () => {
   phone(false);

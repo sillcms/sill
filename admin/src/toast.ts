@@ -3,6 +3,10 @@ import { passwordReminderId } from './password-reminder';
 
 export const toastManager = Toast.createToastManager();
 
+// A quick edit and the editor can be different screens, but their save and
+// publish answers are one sequence: the newer one replaces the older.
+export const ENTRY_WRITE_TOAST = 'entry-write-result';
+
 // The messages on screen by id, and whether each has an action.
 const open = new Map<string, boolean>();
 

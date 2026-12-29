@@ -49,7 +49,7 @@ import { registerShellCommand } from '../shell/commands';
 import { useSessionState } from '../SessionDialogs';
 import { PageSlot } from '../shell/Shell';
 import { followsTitle, slugify, slugTaken, withRandomEnding } from '../slug';
-import { showToast } from '../toast';
+import { ENTRY_WRITE_TOAST, showToast } from '../toast';
 import { markTranslationUpToDate, translationKeys } from '../translations';
 import { Button, IconButton } from '../ui/Button';
 import { Menu, MenuItem, MenuSeparator } from '../ui/Menu';
@@ -530,14 +530,14 @@ export function EntryEditor({
       if (change === 'cancel-schedule') {
         setCancellingSchedule(false);
         setAnnouncement('Schedule cancelled. Your draft is saved and the published version is unchanged.');
-        showToast('Schedule cancelled. Your draft is saved.');
+        showToast('Schedule cancelled. Your draft is saved.', undefined, { id: ENTRY_WRITE_TOAST });
       } else if (change !== 'draft' && change.status === 'scheduled') {
         const notice = saved.status === 'published' ? 'Changes scheduled. The current version stays live.' : 'Entry scheduled.';
         setAnnouncement(notice);
-        showToast(notice);
+        showToast(notice, undefined, { id: ENTRY_WRITE_TOAST });
       } else if (saved.status === 'published') {
         setAnnouncement('Changes published.');
-        showToast('Changes published.');
+        showToast('Changes published.', undefined, { id: ENTRY_WRITE_TOAST });
       }
       if (saved.status === 'trash') showToast(TRASH_NOTICE);
     },
