@@ -1034,3 +1034,17 @@ func TestLoadRefusesAWeakMailWebhookSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadRejectsPagesPublisherWithoutStatic(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cache,pages")
+	t.Setenv("CLOUDFLARE_ACCOUNT_ID", "account")
+	t.Setenv("CLOUDFLARE_API_TOKEN", "token")
+	t.Setenv("CLOUDFLARE_PAGES_PROJECT", "site")
+	t.Setenv("SITE_URL", "https://site.example")
+
+	_, err := Load()
+	if err == nil || err.Error() != "PUBLISHERS must include static when it includes pages" {
+		t.Fatalf("Load error = %v, want PUBLISHERS must include static when it includes pages", err)
+	}
+}

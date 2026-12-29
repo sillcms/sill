@@ -495,6 +495,10 @@ func Load() (Config, error) {
 		switch name {
 		case "cache":
 		case "static":
+		case "pages":
+			if !slices.Contains(c.Publishers, "static") {
+				return c, errors.New("PUBLISHERS must include static when it includes pages")
+			}
 		case "cdn":
 			u, err := url.Parse(string(c.CDNPurgeURL))
 			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
