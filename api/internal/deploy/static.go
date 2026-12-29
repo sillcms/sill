@@ -94,6 +94,10 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	}
 
 	buildsDir := filepath.Join(outputDir, "builds")
+	if event.retryOf != 0 && event.pagesConfigured && failedPagesBuildReusable(outputDir, event.pagesProject, event.pagesSiteURL, event.retryOf) {
+		event.report.setStaticSucceeded()
+		return nil
+	}
 	if err := os.MkdirAll(buildsDir, 0o755); err != nil {
 		return fmt.Errorf("static build output dir: %w", err)
 	}
@@ -160,7 +164,6 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		}
 	}
 	event.report.setPages(&progress.done, &progress.done)
-
 	if p.Active != nil {
 		// The site can have gone live during the build.
 		active, err := p.Active(ctx, p.Pool)
@@ -193,6 +196,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	if err := pruneImageCache(filepath.Join(imageCache, "assets"), filepath.Join(buildDir, "_astro")); err != nil {
 		slog.Warn("prune static image cache", "err", err)
 	}
+	event.report.setStaticSucceeded()
 	return nil
 }
 
@@ -322,7 +326,8 @@ func pruneStaticBuilds(buildsDir string, keep int) error {
 		if i < keep {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(buildsDir, name)); err != nil {
+		buildDir := filepath.Join(buildsDir, name)
+		if err := os.RemoveAll(buildDir); err != nil {
 			errs = append(errs, err)
 		}
 	}

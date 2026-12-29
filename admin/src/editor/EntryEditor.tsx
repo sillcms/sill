@@ -48,7 +48,7 @@ import { approveReview, openThread, type ReviewThread, requestChanges, submitRev
 import { registerShellCommand } from '../shell/commands';
 import { useSessionState } from '../SessionDialogs';
 import { PageSlot } from '../shell/Shell';
-import { slugify } from '../slug';
+import { followsTitle, slugify, slugTaken, withRandomEnding } from '../slug';
 import { showToast } from '../toast';
 import { markTranslationUpToDate, translationKeys } from '../translations';
 import { Button, IconButton } from '../ui/Button';
@@ -254,7 +254,7 @@ export function EntryEditor({
   // The slug follows the title while the entry has never been published and
   // nobody has typed a slug of their own: a published slug is a live URL.
   const [slugFollows, setSlugFollows] = useState(
-    entry.status === 'draft' && !entry.published_at && entry.slug === slugify(entry.title),
+    entry.status === 'draft' && !entry.published_at && followsTitle(entry.slug, entry.title),
   );
 
   const [saving, setSaving] = useState(false);
@@ -264,10 +264,12 @@ export function EntryEditor({
   // reaches the latest committed entry through a ref.
   const entryRef = useRef(entry);
   const lockRef = useRef({ readOnly, editor });
+  const slugFollowsRef = useRef(slugFollows);
   useEffect(() => {
     entryRef.current = entry;
     lockRef.current = { readOnly, editor };
-  }, [entry, readOnly, editor]);
+    slugFollowsRef.current = slugFollows;
+  }, [entry, readOnly, editor, slugFollows]);
   // The saver holds the version this editor last wrote or loaded. A background
   // refetch of the entry must not move it, or a save would overwrite someone
   // else's change.
@@ -306,6 +308,13 @@ export function EntryEditor({
         }
         setAutosaveFailed(false);
         setStatusLine(`${autosave ? 'Autosaved' : 'Saved with a revision'} at ${formatTime(new Date())}.`);
+      },
+      // Nobody chose this slug, so a taken one must not keep the text from being saved.
+      repair: (err, sent) => {
+        if (!slugFollowsRef.current || !slugTaken(err)) return false;
+        // The title may have moved the slug on while the save was out.
+        if (getValues('slug') === sent.slug) setValue('slug', withRandomEnding(sent.slug), { shouldDirty: true });
+        return true;
       },
       onError: (err, autosave) => {
         if (err instanceof StaleVersionError) {

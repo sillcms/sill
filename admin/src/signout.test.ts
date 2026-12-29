@@ -80,6 +80,7 @@ test('signing out removes the kept drafts and comment text of this browser', asy
     translation_status: '',
     cover_media_id: null,
     comments_closed: false,
+    excerpt: '',
     focus_keyword: '',
     fields: {},
   };

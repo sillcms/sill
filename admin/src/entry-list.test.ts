@@ -157,8 +157,8 @@ test('entryCount', () => {
 });
 
 test('untitledSlug is a valid slug', () => {
-  expect(untitledSlug(() => 0)).toBe('untitled-000000');
-  expect(untitledSlug(() => 0.999999)).toMatch(/^untitled-[0-9a-z]{6}$/);
+  expect(untitledSlug(() => 0)).toBe('untitled-a0a0a0');
+  expect(untitledSlug(() => 0.999999)).toMatch(/^untitled-([a-z][0-9]){3}$/);
 });
 
 describe('purgeLabel', () => {
