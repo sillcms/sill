@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -95,7 +94,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	}
 
 	buildsDir := filepath.Join(outputDir, "builds")
-	if event.retryOf != 0 && staticBuildBelongsToRun(outputDir, event.retryOf) {
+	if event.retryOf != 0 && event.pagesConfigured && failedPagesBuildReusable(outputDir, event.retryOf) {
 		event.report.setStaticSucceeded()
 		return nil
 	}
@@ -165,13 +164,6 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		}
 	}
 	event.report.setPages(&progress.done, &progress.done)
-	if event.runID != 0 {
-		if err := os.WriteFile(staticBuildRunMarker(buildDir), []byte(strconv.FormatInt(event.runID, 10)), 0o600); err != nil {
-			_ = os.RemoveAll(buildDir)
-			return fmt.Errorf("record static build run: %w", err)
-		}
-	}
-
 	if p.Active != nil {
 		// The site can have gone live during the build.
 		active, err := p.Active(ctx, p.Pool)
@@ -312,23 +304,6 @@ func staticBuildFailure(runErr, ctxErr error, timeout time.Duration) error {
 	return fmt.Errorf("static build failed: %w", runErr)
 }
 
-func staticBuildRunMarker(buildDir string) string {
-	return buildDir + ".run"
-}
-
-func staticBuildBelongsToRun(outputDir string, runID int64) bool {
-	buildDir, err := filepath.EvalSymlinks(filepath.Join(outputDir, "current"))
-	if err != nil {
-		return false
-	}
-	body, err := os.ReadFile(staticBuildRunMarker(buildDir))
-	if err != nil {
-		return false
-	}
-	got, err := strconv.ParseInt(strings.TrimSpace(string(body)), 10, 64)
-	return err == nil && got == runID
-}
-
 func pruneStaticBuilds(buildsDir string, keep int) error {
 	entries, err := os.ReadDir(buildsDir)
 	if err != nil {
@@ -348,9 +323,6 @@ func pruneStaticBuilds(buildsDir string, keep int) error {
 		}
 		buildDir := filepath.Join(buildsDir, name)
 		if err := os.RemoveAll(buildDir); err != nil {
-			errs = append(errs, err)
-		}
-		if err := os.Remove(staticBuildRunMarker(buildDir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}

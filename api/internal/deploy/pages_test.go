@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/riverqueue/river"
 
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
@@ -411,5 +412,158 @@ exit 1
 	want := "The Cloudflare Pages upload is not signed in."
 	if state.Failure != want {
 		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
+	}
+}
+
+func TestPagesPublisherResolvesWranglerBeforeEnteringWebDir(t *testing.T) {
+	root := t.TempDir()
+	webDir := filepath.Join(root, "web")
+	binDir := filepath.Join(webDir, "node_modules", ".bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatalf("make wrangler bin dir: %v", err)
+	}
+	outputDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	argsLog := filepath.Join(root, "args")
+	command := writeFakeWrangler(t, binDir, `
+printf '%s\n' "$*" > `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://abc123.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	if command != filepath.Join(binDir, "wrangler") {
+		t.Fatalf("test wrangler = %q, want the pinned binary path", command)
+	}
+	t.Chdir(root)
+
+	publisher := pagesTestPublisher(outputDir, "./web", "")
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if _, err := os.Stat(argsLog); err != nil {
+		t.Fatalf("wrangler did not run: %v", err)
+	}
+}
+
+func TestPagesPublisherRecordsTheProjectAddressFromWrangler(t *testing.T) {
+	for name, tt := range map[string]struct {
+		deploymentURL string
+		want          string
+	}{
+		"suffixed project": {deploymentURL: "https://abc123.site-one-x7k.pages.dev", want: "https://site-one-x7k.pages.dev"},
+		"outside pages":    {deploymentURL: "https://abc123.example.com", want: ""},
+		"plain http":       {deploymentURL: "http://abc123.site-one-x7k.pages.dev", want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outputDir := t.TempDir()
+			webDir := t.TempDir()
+			logDir := t.TempDir()
+			writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+			command := writeFakeWrangler(t, logDir, fmt.Sprintf(`
+printf '%%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":%q}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`, tt.deploymentURL))
+
+			publisher := pagesTestPublisher(outputDir, webDir, command)
+			if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+				t.Fatalf("Publish: %v", err)
+			}
+			state, err := deploy.ReadPagesState(outputDir, "site-one")
+			if err != nil {
+				t.Fatalf("ReadPagesState: %v", err)
+			}
+			if state.URL != tt.want {
+				t.Fatalf("state URL = %q, want %q", state.URL, tt.want)
+			}
+			if state.UploadedAt == nil || state.Failure != "" {
+				t.Fatalf("state = %+v, want a successful upload", state)
+			}
+		})
+	}
+}
+
+func TestPagesPublisherRecordsAFilesystemErrorAsADeployFailure(t *testing.T) {
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	buildDir := writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	unreadable := filepath.Join(buildDir, "unreadable")
+	if err := os.Mkdir(unreadable, 0o755); err != nil {
+		t.Fatalf("make unreadable dir: %v", err)
+	}
+	if err := os.Chmod(unreadable, 0); err != nil {
+		t.Fatalf("chmod unreadable dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o755) })
+	command := writeFakeWrangler(t, logDir, `
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://abc123.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the filesystem failure")
+	}
+	state, err := deploy.ReadPagesState(outputDir, "site-one")
+	if err != nil {
+		t.Fatalf("ReadPagesState: %v", err)
+	}
+	want := "The deploy failed; the server log has the details."
+	if state.Failure != want {
+		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
+	}
+}
+
+func TestWorkerUpdatesTheFailedPagesRunSoASecondRetryReusesTheBuild(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	buildCountFile := filepath.Join(logDir, "build-count")
+	buildScript := writeStaticBuildScript(t, webDir, `
+count=0
+if [ -f `+staticShellQuote(buildCountFile)+` ]; then count=$(cat `+staticShellQuote(buildCountFile)+`); fi
+count=$((count + 1))
+printf '%s' "$count" > `+staticShellQuote(buildCountFile)+`
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<h1>build %s</h1>' "$count" > "$ASTRO_OUT_DIR/index.html"
+`)
+	argsLog := filepath.Join(logDir, "args")
+	wrangler := writeFakeWrangler(t, logDir, `
+printf '%s\n' "$*" >> `+argsLog+`
+printf '%s\n' '{"type":"command-failed","version":1,"message":"network unreachable"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+exit 1
+`)
+	staticPublisher := staticTestPublisher(pool, outputDir, webDir, buildScript)
+	pagesPublisher := pagesTestPublisher(outputDir, webDir, wrangler)
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, staticPublisher, pagesPublisher)
+
+	if err := worker.Work(t.Context(), staticJob("manual")); err == nil {
+		t.Fatal("first Work error = nil, want the upload failure")
+	}
+	first := lastRun(t, pool)
+	retryOf := func(run deploy.Run) *river.Job[deploy.StaticDeployArgs] {
+		t.Helper()
+		job := staticJob("manual")
+		job.Args.Retry = &deploy.RetryRun{ID: uuid.New(), Of: run.ID, Kind: deploy.KindRepublish, Summary: "Retried run"}
+		return job
+	}
+	if err := worker.Work(t.Context(), retryOf(first)); err == nil {
+		t.Fatal("first retry Work error = nil, want the upload failure")
+	}
+	second := lastRun(t, pool)
+	if err := worker.Work(t.Context(), retryOf(second)); err == nil {
+		t.Fatal("second retry Work error = nil, want the upload failure")
+	}
+
+	buildCount, err := os.ReadFile(buildCountFile)
+	if err != nil {
+		t.Fatalf("read build count: %v", err)
+	}
+	if string(buildCount) != "1" {
+		t.Fatalf("static builds after two failed upload retries = %s, want 1", buildCount)
+	}
+	args, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatalf("read wrangler args: %v", err)
+	}
+	if lines := strings.Count(string(args), "\n"); lines != 3 {
+		t.Fatalf("wrangler invocations = %d, want the first failure and both retries", lines)
 	}
 }

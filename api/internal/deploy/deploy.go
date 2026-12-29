@@ -118,9 +118,11 @@ type PublishEvent struct {
 	// the worker.
 	report *runReport
 	// runID is this run's deploys row. retryOf is the failed run a manual
-	// retry belongs to, zero for an ordinary publish.
-	runID   int64
-	retryOf int64
+	// retry belongs to, zero for an ordinary publish. pagesConfigured says the
+	// run includes the Pages publisher.
+	runID           int64
+	retryOf         int64
+	pagesConfigured bool
 }
 
 // runReport is what a run's publishers report back for its deploys row.
@@ -513,16 +515,19 @@ func (w *Worker) checkModelTx(ctx context.Context, tx pgx.Tx, buildsStatic bool)
 // Timeout overrides River's one-minute job default when a static build runs:
 // the job may wait for another instance's build to release the lock, then run its own.
 func (w *Worker) Timeout(*river.Job[StaticDeployArgs]) time.Duration {
-	var build time.Duration
+	var build, upload time.Duration
 	for _, p := range w.publishers {
 		if sp, ok := p.(*StaticPublisher); ok {
 			build = max(build, sp.buildTimeout())
+		}
+		if pp, ok := p.(*PagesPublisher); ok {
+			upload = max(upload, pp.uploadTimeout())
 		}
 	}
 	if build == 0 {
 		return 0
 	}
-	return 2*build + time.Minute
+	return 2*build + time.Minute + upload
 }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) error {
@@ -554,10 +559,17 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		tags = append(tags, tag.Tag)
 	}
 	report := &runReport{}
+	pagesConfigured := false
+	for _, publisher := range w.publishers {
+		if _, ok := publisher.(*PagesPublisher); ok {
+			pagesConfigured = true
+			break
+		}
+	}
 	event := PublishEvent{
 		Reason: job.Args.Reason, Tags: uniqueTags(tags), ChangedAt: changedAt, AddressPurge: run.addressPurge,
 		ActorID: run.actorID, Summary: run.summary, static: mode, buildLocked: buildsStatic, report: report,
-		runID: run.id,
+		runID: run.id, pagesConfigured: pagesConfigured,
 	}
 	if job.Args.Retry != nil {
 		event.retryOf = job.Args.Retry.Of

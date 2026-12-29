@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
@@ -339,5 +340,75 @@ func TestWorkerTimeoutCoversStaticBuild(t *testing.T) {
 	}
 	if got := deploy.NewWorker(nil, deploy.Settings{}).Timeout(nil); got != 0 {
 		t.Fatalf("worker timeout without a static publisher = %v, want 0 (River default)", got)
+	}
+}
+
+func TestWorkerTimeoutIncludesThePagesUpload(t *testing.T) {
+	w := deploy.NewWorker(nil, deploy.Settings{}, &deploy.StaticPublisher{Timeout: 10 * time.Minute}, &deploy.PagesPublisher{Timeout: 3 * time.Minute})
+	if got, want := w.Timeout(nil), 24*time.Minute; got != want {
+		t.Fatalf("worker timeout = %v, want %v (two builds, one minute and the upload)", got, want)
+	}
+}
+
+func TestStaticPublisherLeavesNoRunMarkerForABuildDiscardedInLiveMode(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
+`)
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	reads := 0
+	publisher.Active = func(context.Context, deploy.RowQuerier) (bool, error) { reads++; return reads <= 2, nil }
+
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, publisher)
+	if err := worker.Work(t.Context(), staticJob("manual")); err != nil {
+		t.Fatalf("Work: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(outputDir, "builds"))
+	if err != nil {
+		t.Fatalf("read builds: %v", err)
+	}
+	for _, entry := range entries {
+		t.Fatalf("builds contains leftover %s after the discarded build", entry.Name())
+	}
+}
+
+func TestWorkerRetriesASuccessfulStaticOnlyPublishWithANewBuild(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	buildCountFile := filepath.Join(logDir, "build-count")
+	buildScript := writeStaticBuildScript(t, webDir, `
+count=0
+if [ -f `+staticShellQuote(buildCountFile)+` ]; then count=$(cat `+staticShellQuote(buildCountFile)+`); fi
+count=$((count + 1))
+printf '%s' "$count" > `+staticShellQuote(buildCountFile)+`
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<h1>build %s</h1>' "$count" > "$ASTRO_OUT_DIR/index.html"
+`)
+	staticPublisher := staticTestPublisher(pool, outputDir, webDir, buildScript)
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, staticPublisher)
+
+	if err := worker.Work(t.Context(), staticJob("manual")); err != nil {
+		t.Fatalf("first Work: %v", err)
+	}
+	first := lastRun(t, pool)
+	if first.Status != "succeeded" {
+		t.Fatalf("first run = %+v, want succeeded", first)
+	}
+	retryJob := staticJob("manual")
+	retryJob.Args.Retry = &deploy.RetryRun{ID: uuid.New(), Of: first.ID, Kind: deploy.KindRepublish, Summary: "Retried run"}
+	if err := worker.Work(t.Context(), retryJob); err != nil {
+		t.Fatalf("retry Work: %v", err)
+	}
+	buildCount, err := os.ReadFile(buildCountFile)
+	if err != nil {
+		t.Fatalf("read build count: %v", err)
+	}
+	if string(buildCount) != "2" {
+		t.Fatalf("static builds after retrying a successful static-only publish = %s, want 2", buildCount)
 	}
 }

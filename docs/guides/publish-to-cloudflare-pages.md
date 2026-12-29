@@ -11,7 +11,7 @@ You need:
 - a checkout of this repository on your own computer, with Go and Bun installed;
 - PostgreSQL for Sill;
 - an empty Cloudflare account;
-- a public address for the site. Until you add your own domain this is `https://<project>.pages.dev`, with `<project>` replaced by the project name you choose below.
+- a public address for the site. Until you add your own domain this is the `pages.dev` address Cloudflare assigns to the project below.
 
 Install the site dependencies once from the checkout:
 
@@ -43,7 +43,16 @@ CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token> \
   ./node_modules/.bin/wrangler pages project create example-site --production-branch main
 ```
 
-The project address is then `https://example-site.pages.dev`. The branch in `--production-branch` and `CLOUDFLARE_PAGES_BRANCH` below must be the same for the upload to publish to that address.
+Cloudflare does not always use `https://example-site.pages.dev`: when that subdomain is occupied, the project receives a random suffix. Copy the exact project address Cloudflare shows for the project before configuring Sill. When the dashboard does not show it yet, make the first upload yourself and read the address there:
+
+```sh
+probe=$(mktemp -d)
+printf '<h1>example</h1>' > "$probe/index.html"
+CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token> \
+  ./node_modules/.bin/wrangler pages deploy "$probe" --project-name example-site --branch main
+```
+
+Wrangler reports a deployment address such as `https://abc123.example-site-x7k.pages.dev`. The project address is that host without its first label, here `https://example-site-x7k.pages.dev`. The branch in `--production-branch` and `CLOUDFLARE_PAGES_BRANCH` below must be the same for uploads to publish to the project address.
 
 ## Configure and start Sill
 
@@ -52,7 +61,7 @@ Copy `.env.example` to `.env` when you do not have one yet, then set these value
 ```sh title=".env"
 DATABASE_URL=postgres://cms:<password>@localhost:5432/cms?sslmode=disable
 SESSION_ENCRYPTION_KEY=<random-key>
-SITE_URL=https://example-site.pages.dev
+SITE_URL=<project-address>
 SITE_RENDER_MODE=static
 PUBLISHERS=static,pages
 STATIC_OUTPUT_DIR=./data/site
@@ -63,7 +72,7 @@ CLOUDFLARE_PAGES_PROJECT=example-site
 CLOUDFLARE_PAGES_BRANCH=main
 ```
 
-Replace `<password>`, `<random-key>`, `<account-id>` and `<token>`. Generate the session key with `openssl rand -hex 32`. `SITE_URL` must be the public address, not a localhost address, because the static build writes it into canonical and absolute page URLs.
+Replace `<password>`, `<random-key>`, `<project-address>`, `<account-id>` and `<token>`. `<project-address>` is the exact `https://` address copied above, not a localhost address, because the static build writes it into canonical and absolute page URLs. Generate the session key with `openssl rand -hex 32`.
 
 Start the API from the checkout:
 
@@ -85,7 +94,7 @@ Publishing works as it does in other static-mode installations:
 2. Wait for the build to finish and for the Cloudflare Pages row to show the upload time.
 3. Open the project address.
 
-A retry of a failed upload uses the newest existing build of the same publish; it does not build the site again. An upload is refused before it starts when the build has more than 20,000 files or a file larger than 25 MiB.
+A retry of a failed upload uses that run's build while it is still the current build; it does not build the site again. Retrying a successful publish, or a failure whose build is no longer current, builds again. An upload is refused before it starts when the build has more than 20,000 files or a file larger than 25 MiB.
 
 ## Use your own domain
 

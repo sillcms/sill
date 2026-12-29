@@ -791,6 +791,38 @@ func TestKeyedDeployIsAcceptedOnceWhenTheServerStopsAfterQueueing(t *testing.T) 
 	}
 }
 
+func TestLiveDeployDoesNotReturnPagesRetryState(t *testing.T) {
+	pool := testdb.Open(t)
+	authStore := auth.NewStore(pool)
+	outputDir := t.TempDir()
+	state := `{"project":"site-one","url":"https://site-one.pages.dev","failure":"The Cloudflare Pages upload failed; the server log has the details.","build":"20261229T120000.000000000Z-publish01","run_id":123}`
+	if err := os.WriteFile(filepath.Join(outputDir, "pages-upload.json"), []byte(state), 0o600); err != nil {
+		t.Fatalf("write pages state: %v", err)
+	}
+	app := New(Deps{
+		Pool: pool, Auth: authStore,
+		CloudflarePagesOutputDir: outputDir, CloudflarePagesProject: "site-one",
+	})
+	admin, err := authStore.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Alice Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create administrator: %v", err)
+	}
+	adminTok, _, err := authStore.CreateToken(t.Context(), admin.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create administrator token: %v", err)
+	}
+
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys/live", adminTok, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("GET /deploys/live = %d %s, want 200", status, raw)
+	}
+	for _, key := range []string{`"build"`, `"run_id"`} {
+		if strings.Contains(string(raw), key) {
+			t.Fatalf("response returns internal Pages retry field %s: %s", key, raw)
+		}
+	}
+}
+
 func TestLiveDeployIncludesCloudflarePagesState(t *testing.T) {
 	pool := testdb.Open(t)
 	authStore := auth.NewStore(pool)

@@ -78,7 +78,7 @@ func TestNewPublishersLiveWebhookUsesTheDeployHookStore(t *testing.T) {
 
 func TestNewPublishersRunsPagesAfterStatic(t *testing.T) {
 	publishers := newPublishers(config.Config{
-		SiteRenderMode: "static", PageCache: "off", Publishers: []string{"static", "pages"},
+		SiteRenderMode: "static", PageCache: "off", Publishers: []string{"pages", "static"},
 		StaticOutputDir: "out", WebDir: "web", StaticBuildTimeout: 1,
 		CloudflareAccountID: "account", CloudflareAPIToken: "token", CloudflarePagesProject: "site", CloudflarePagesBranch: "main",
 	}, nil, nil, nil)

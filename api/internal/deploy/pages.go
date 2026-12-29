@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,13 @@ type PagesPublisher struct {
 	Timeout   time.Duration
 	// Active reports whether the site is in static mode.
 	Active ModeReader
+}
+
+func (p *PagesPublisher) uploadTimeout() time.Duration {
+	if p.Timeout <= 0 {
+		return 5 * time.Minute
+	}
+	return p.Timeout
 }
 
 func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error {
@@ -60,14 +68,16 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if err != nil {
 		return withReason(ReasonOther, fmt.Errorf("pages upload: no current static build: %w", err))
 	}
+	buildName := filepath.Base(buildDir)
 	if err := checkPagesBuildLimits(buildDir); err != nil {
-		return recordPagesFailure(outputDir, p.Project, ReasonPagesTooLarge, err)
+		var tagged *publisherError
+		if errors.As(err, &tagged) {
+			return recordPagesFailure(outputDir, p.Project, buildName, event.runID, tagged.reason, err)
+		}
+		return recordPagesFailure(outputDir, p.Project, buildName, event.runID, ReasonOther, withReason(ReasonOther, err))
 	}
 	branch := staticValueOr(p.Branch, "main")
-	timeout := p.Timeout
-	if timeout <= 0 {
-		timeout = 5 * time.Minute
-	}
+	timeout := p.uploadTimeout()
 	outputFile, err := os.CreateTemp("", "wrangler-output-*.ndjson")
 	if err != nil {
 		return fmt.Errorf("pages upload output file: %w", err)
@@ -84,12 +94,19 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 
 	uploadCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	webDir := staticValueOr(p.WebDir, "../web")
 	command := p.Command
 	if command == "" {
-		command = filepath.Join(staticValueOr(p.WebDir, "../web"), "node_modules", ".bin", "wrangler")
+		command = filepath.Join(webDir, "node_modules", ".bin", "wrangler")
+	}
+	if strings.Contains(command, "/") && !filepath.IsAbs(command) {
+		command, err = filepath.Abs(command)
+		if err != nil {
+			return fmt.Errorf("pages upload wrangler path: %w", err)
+		}
 	}
 	cmd := exec.CommandContext(uploadCtx, command, "pages", "deploy", buildDir, "--project-name", p.Project, "--branch", branch)
-	cmd.Dir = staticValueOr(p.WebDir, "../web")
+	cmd.Dir = webDir
 	cmd.Env = pagesUploadEnviron(os.Environ(), map[string]string{
 		"CLOUDFLARE_ACCOUNT_ID":     p.AccountID,
 		"CLOUDFLARE_API_TOKEN":      p.Token,
@@ -118,20 +135,21 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if err := cmd.Run(); err != nil {
 		logPagesUploadOutput(ctx, stdout.String()+stderr.String(), p.Token, p.AccountID)
 		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) {
-			return recordPagesFailure(outputDir, p.Project, ReasonPagesTimedOut,
+			return recordPagesFailure(outputDir, p.Project, buildName, event.runID, ReasonPagesTimedOut,
 				withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))
 		}
 		reason := classifyPagesFailure(readWranglerOutput(outputPath))
-		return recordPagesFailure(outputDir, p.Project, reason,
+		return recordPagesFailure(outputDir, p.Project, buildName, event.runID, reason,
 			withReason(reason, fmt.Errorf("pages upload failed: %w", err)))
 	}
-	if !pagesDeploySucceeded(outputPath) {
-		return recordPagesFailure(outputDir, p.Project, ReasonPagesFailed,
+	projectURL, deployed := pagesDeployResult(outputPath)
+	if !deployed {
+		return recordPagesFailure(outputDir, p.Project, buildName, event.runID, ReasonPagesFailed,
 			withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
 	}
 	if err := writePagesState(outputDir, pagesState{
 		Project:    p.Project,
-		URL:        "https://" + p.Project + ".pages.dev",
+		URL:        projectURL,
 		UploadedAt: time.Now().UTC(),
 	}); err != nil {
 		return withReason(ReasonOther, fmt.Errorf("record pages upload: %w", err))
@@ -251,13 +269,31 @@ func readWranglerOutput(path string) []wranglerOutputEntry {
 	return entries
 }
 
-func pagesDeploySucceeded(path string) bool {
+func pagesDeployResult(path string) (projectURL string, deployed bool) {
 	for _, entry := range readWranglerOutput(path) {
 		if entry.Type == "pages-deploy" && entry.URL != "" {
-			return true
+			return pagesProjectURL(entry.URL), true
 		}
 	}
-	return false
+	return "", false
+}
+
+func pagesProjectURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.User != nil || u.Host == "" || u.Host != u.Hostname() || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	labels := strings.Split(host, ".")
+	if len(labels) < 4 || !strings.HasSuffix(host, ".pages.dev") {
+		return ""
+	}
+	for _, label := range labels {
+		if label == "" {
+			return ""
+		}
+	}
+	return "https://" + strings.Join(labels[1:], ".")
 }
 
 func classifyPagesFailure(entries []wranglerOutputEntry) string {
@@ -278,7 +314,7 @@ func classifyPagesFailure(entries []wranglerOutputEntry) string {
 	}
 }
 
-func recordPagesFailure(outputDir, project, reason string, publishErr error) error {
+func recordPagesFailure(outputDir, project, buildName string, runID int64, reason string, publishErr error) error {
 	state, _ := ReadPagesState(outputDir, project)
 	var uploadedAt time.Time
 	if state.UploadedAt != nil {
@@ -286,6 +322,7 @@ func recordPagesFailure(outputDir, project, reason string, publishErr error) err
 	}
 	writeErr := writePagesState(outputDir, pagesState{
 		Project: project, URL: state.URL, UploadedAt: uploadedAt, Failure: reason,
+		Build: buildName, RunID: runID,
 	})
 	if writeErr != nil {
 		return errors.Join(publishErr, fmt.Errorf("record pages upload failure: %w", writeErr))
@@ -306,6 +343,8 @@ type pagesStateFile struct {
 	URL        string     `json:"url"`
 	UploadedAt *time.Time `json:"uploaded_at,omitempty"`
 	Failure    string     `json:"failure"`
+	Build      string     `json:"build,omitempty"`
+	RunID      int64      `json:"run_id,omitempty"`
 }
 
 type pagesState struct {
@@ -313,6 +352,8 @@ type pagesState struct {
 	URL        string
 	UploadedAt time.Time
 	Failure    string
+	Build      string
+	RunID      int64
 }
 
 const pagesStateName = "pages-upload.json"
@@ -324,6 +365,7 @@ func writePagesState(outputDir string, state pagesState) error {
 	}
 	body, err := json.Marshal(pagesStateFile{
 		Project: state.Project, URL: state.URL, UploadedAt: uploadedAt, Failure: state.Failure,
+		Build: state.Build, RunID: state.RunID,
 	})
 	if err != nil {
 		return err
@@ -340,22 +382,48 @@ func writePagesState(outputDir string, state pagesState) error {
 	return nil
 }
 
-// ReadPagesState returns the last upload result for project, or the zero
-// state when none belongs to it.
-func ReadPagesState(outputDir, project string) (PagesState, error) {
+func readPagesStateFile(outputDir string) (pagesStateFile, error) {
 	body, err := os.ReadFile(filepath.Join(outputDir, pagesStateName))
 	if errors.Is(err, os.ErrNotExist) {
-		return PagesState{}, nil
+		return pagesStateFile{}, nil
 	}
 	if err != nil {
-		return PagesState{}, err
+		return pagesStateFile{}, err
 	}
 	var state pagesStateFile
 	if err := json.Unmarshal(body, &state); err != nil {
+		return pagesStateFile{}, err
+	}
+	return state, nil
+}
+
+func failedPagesBuildReusable(outputDir string, runID int64) bool {
+	state, err := readPagesStateFile(outputDir)
+	if err != nil || state.Failure == "" || state.RunID != runID || state.Build == "" {
+		return false
+	}
+	if state.Build != filepath.Base(state.Build) || state.Build == "." || state.Build == ".." {
+		return false
+	}
+	current, err := filepath.EvalSymlinks(filepath.Join(outputDir, "current"))
+	if err != nil {
+		return false
+	}
+	build, err := filepath.EvalSymlinks(filepath.Join(outputDir, "builds", state.Build))
+	return err == nil && current == build
+}
+
+// ReadPagesState returns the last upload result for project, or the zero
+// state when none belongs to it.
+func ReadPagesState(outputDir, project string) (PagesState, error) {
+	state, err := readPagesStateFile(outputDir)
+	if err != nil {
 		return PagesState{}, err
 	}
 	if state.Project != project {
 		return PagesState{}, nil
 	}
-	return PagesState(state), nil
+	return PagesState{
+		Project: state.Project, URL: state.URL, UploadedAt: state.UploadedAt, Failure: state.Failure,
+	}, nil
 }
