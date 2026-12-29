@@ -142,13 +142,16 @@ func (s *Supervisor) stopAllExcept(running []runningPart, exited map[int]bool) b
 			continue
 		}
 		r := running[i]
-		if r.cmd.ProcessState == nil {
-			signal := r.part.StopSignal
-			if signal == nil {
-				signal = syscall.SIGTERM
-			}
-			_ = r.cmd.Process.Signal(signal)
+		select {
+		case <-r.done:
+			continue
+		default:
 		}
+		signal := r.part.StopSignal
+		if signal == nil {
+			signal = syscall.SIGTERM
+		}
+		_ = r.cmd.Process.Signal(signal)
 		select {
 		case <-r.done:
 		case <-time.After(perPart):

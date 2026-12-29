@@ -25,15 +25,16 @@ func TestSupervisorStartsInOrderAfterReadinessAndStopsInReverse(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int, 1)
 	go func() {
-		done <- (&Supervisor{Parts: parts, ShutdownTimeout: 2 * time.Second}).Run(ctx)
+		done <- (&Supervisor{Parts: parts, ShutdownTimeout: 4 * time.Second}).Run(ctx)
 	}()
 	waitForFile(t, filepath.Join(dir, "started-api"))
 	cancel()
-	if code := <-done; code != 0 {
-		t.Fatalf("Run exit code = %d, want 0", code)
+	code := <-done
+	got := strings.TrimSpace(readFile(t, logPath))
+	if code != 0 {
+		t.Fatalf("Run exit code = %d, want 0; events =\n%s", code, got)
 	}
 
-	got := strings.TrimSpace(readFile(t, logPath))
 	want := strings.Join([]string{
 		"start postgres",
 		"ready postgres",
@@ -85,6 +86,8 @@ func TestHelperProcess(t *testing.T) {
 	}
 	name := os.Getenv("ONE_HELPER_NAME")
 	logPath := os.Getenv("ONE_HELPER_LOG")
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
 	appendHelperLog(logPath, "start "+name)
 	if started := os.Getenv("ONE_HELPER_STARTED"); started != "" {
 		if err := os.WriteFile(started, []byte("1"), 0o600); err != nil {
@@ -117,8 +120,6 @@ func TestHelperProcess(t *testing.T) {
 		}
 		os.Exit(code)
 	}
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
 	<-signals
 	appendHelperLog(logPath, "stop "+name)
 	os.Exit(0)
