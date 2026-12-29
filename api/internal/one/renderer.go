@@ -47,5 +47,12 @@ func BuildRenderer(ctx context.Context, layout RendererLayout, environ []string,
 	if _, err := os.Stat(filepath.Join(layout.OutputDir, "server", "entry.mjs")); err != nil {
 		return fmt.Errorf("renderer build output: %w", err)
 	}
+	modules := filepath.Join(layout.OutputDir, "node_modules")
+	if err := os.RemoveAll(modules); err != nil {
+		return fmt.Errorf("replace renderer node_modules link: %w", err)
+	}
+	if err := os.Symlink(filepath.Join(layout.WebDir, "node_modules"), modules); err != nil {
+		return fmt.Errorf("link renderer node_modules: %w", err)
+	}
 	return nil
 }

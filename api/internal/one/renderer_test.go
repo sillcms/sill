@@ -23,7 +23,7 @@ func TestBuildRendererBuildsServerOutputWithoutSecrets(t *testing.T) {
 		t.Fatalf("write fake bun: %v", err)
 	}
 	webDir := filepath.Join(root, "web")
-	if err := os.Mkdir(webDir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(webDir, "node_modules"), 0o755); err != nil {
 		t.Fatalf("mkdir web: %v", err)
 	}
 	layout := RendererLayout{
@@ -41,6 +41,13 @@ func TestBuildRendererBuildsServerOutputWithoutSecrets(t *testing.T) {
 	err := BuildRenderer(context.Background(), layout, env, io.Discard, io.Discard)
 	if err != nil {
 		t.Fatalf("BuildRenderer: %v", err)
+	}
+	link, err := os.Readlink(filepath.Join(layout.OutputDir, "node_modules"))
+	if err != nil {
+		t.Fatalf("renderer node_modules link: %v", err)
+	}
+	if link != filepath.Join(webDir, "node_modules") {
+		t.Fatalf("renderer node_modules link = %q, want %q", link, filepath.Join(webDir, "node_modules"))
 	}
 	got := readFile(t, record)
 	for _, want := range []string{
