@@ -199,136 +199,171 @@ func staticMediaOrigin(raw string) string {
 	return scheme + "://" + host
 }
 
-// scanStaticMediaKeys reads text once. A candidate ends where HTML, JSON,
-// Markdown or CSS delimits an address; storage keys themselves carry none of
-// those bytes.
+// scanStaticMediaKeys reads text once as address tokens. A token ends at
+// whitespace, quotes, parentheses, angle brackets, or an HTML quote entity;
+// bytes such as = and , stay inside the token so a /media/ later in another
+// address is not mistaken for an address of this site.
 func scanStaticMediaKeys(ctx context.Context, r io.Reader, found map[string]bool, origins []string) error {
-	const needle = "/media/"
-	maxOrigin := 0
-	for _, origin := range origins {
-		maxOrigin = max(maxOrigin, len(origin))
-	}
-	history := newStaticMediaWindow(maxOrigin + len(needle) + 1)
 	reader := bufio.NewReader(r)
-	matched := 0
-	candidate := make([]byte, 0, 256)
-	inAddress := false
-	copyCandidate := false
+	token := make([]byte, 0, 256)
+	overlong := false
+	flush := func() {
+		if len(token) > 0 && !overlong {
+			if key, ok := staticMediaTokenKey(string(token), origins); ok {
+				found[key] = true
+			}
+		}
+		token = token[:0]
+		overlong = false
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		b, err := reader.ReadByte()
 		if errors.Is(err, io.EOF) {
-			break
+			flush()
+			return nil
 		}
 		if err != nil {
 			return err
 		}
-		history.add(b)
-		if !inAddress {
-			if b == needle[matched] {
-				matched++
-			} else {
-				matched = 0
-				if b == '/' {
-					matched = 1
-				}
-			}
-			if matched == len(needle) {
-				inAddress = true
-				copyCandidate = staticMediaAddressStart(history.before(len(needle)), origins)
-				candidate = candidate[:0]
-				matched = 0
-			}
+		if b == '&' && staticMediaQuoteEntity(reader) {
+			flush()
 			continue
 		}
-		if staticMediaDelimiter(b) || len(candidate) >= staticMediaAddressLimit {
-			if copyCandidate {
-				if key, ok := staticMediaKey("/media/" + string(candidate)); ok {
-					found[key] = true
-				}
-			}
-			inAddress = false
-			copyCandidate = false
-			matched = 0
-			if b == '/' {
-				matched = 1
-			}
+		if staticMediaTokenDelimiter(b) {
+			flush()
 			continue
 		}
-		candidate = append(candidate, b)
-	}
-	if inAddress && copyCandidate {
-		if key, ok := staticMediaKey("/media/" + string(candidate)); ok {
-			found[key] = true
+		if len(token) < staticMediaAddressLimit {
+			token = append(token, b)
+		} else {
+			overlong = true
 		}
 	}
-	return nil
 }
 
-type staticMediaWindow struct {
-	buf   []byte
-	start int
-	len   int
-}
-
-func newStaticMediaWindow(capacity int) *staticMediaWindow {
-	return &staticMediaWindow{buf: make([]byte, capacity)}
-}
-
-func (w *staticMediaWindow) add(b byte) {
-	if w.len < len(w.buf) {
-		w.buf[(w.start+w.len)%len(w.buf)] = b
-		w.len++
-		return
-	}
-	w.buf[w.start] = b
-	w.start = (w.start + 1) % len(w.buf)
-}
-
-func (w *staticMediaWindow) before(drop int) []byte {
-	length := w.len - drop
-	if length < 0 {
-		length = 0
-	}
-	out := make([]byte, length)
-	for i := range out {
-		out[i] = w.buf[(w.start+i)%len(w.buf)]
-	}
-	return out
-}
-
-// staticMediaAddressStart reports whether the bytes before /media/ start a
-// root-relative URL where the formats scanned here write one, or end at one of
-// the site's own origins.
-func staticMediaAddressStart(prefix []byte, origins []string) bool {
-	if len(prefix) == 0 || staticMediaAddressStartByte(prefix[len(prefix)-1]) {
+func staticMediaQuoteEntity(reader *bufio.Reader) bool {
+	for _, tail := range []string{"quot;", "#34;", "#39;"} {
+		peek, err := reader.Peek(len(tail))
+		if err != nil || string(peek) != tail {
+			continue
+		}
+		// Discard cannot fail after Peek filled the reader with these bytes.
+		_, _ = reader.Discard(len(tail))
 		return true
-	}
-	for _, origin := range origins {
-		if len(origin) == 0 || len(prefix) < len(origin) || string(prefix[len(prefix)-len(origin):]) != origin {
-			continue
-		}
-		before := len(prefix) - len(origin)
-		if before == 0 || staticMediaAddressStartByte(prefix[before-1]) {
-			return true
-		}
 	}
 	return false
 }
 
-func staticMediaAddressStartByte(b byte) bool {
-	return b <= ' ' || b == '\'' || b == '"' || b == '(' || b == ',' || b == '=' || b == '>'
-}
-
-func staticMediaDelimiter(b byte) bool {
-	if b <= ' ' || b == 0x7f {
+func staticMediaTokenDelimiter(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\v', '\f', '\r', '\'', '"', '(', ')', '<', '>':
 		return true
 	}
-	switch b {
-	case '\'', '"', '<', '>', '`', '\\', '(', ')', '[', ']', '{', '}', ',', ';':
-		return true
+	return false
+}
+
+// staticMediaTokenKey returns the storage key for one address token. The only
+// text allowed before the address is an unquoted HTML attribute name with = or
+// a srcset descriptor with its comma.
+func staticMediaTokenKey(token string, origins []string) (string, bool) {
+	address := token
+	if prefix := staticMediaAddressPrefix(token); prefix > 0 {
+		address = token[prefix:]
+	}
+	if address == "" {
+		return "", false
+	}
+	u, err := url.Parse(address)
+	if err == nil && u.Host != "" {
+		scheme := strings.ToLower(u.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return "", false
+		}
+		origin := staticMediaOrigin(address)
+		own := false
+		for _, candidate := range origins {
+			if origin != "" && origin == candidate {
+				own = true
+				break
+			}
+		}
+		if !own {
+			return "", false
+		}
+		return staticMediaKey(u.EscapedPath())
+	}
+	if !strings.HasPrefix(address, "/media/") {
+		return "", false
+	}
+	return staticMediaKey(address)
+}
+
+func staticMediaAddressPrefix(token string) int {
+	if equals := strings.IndexByte(token, '='); equals > 0 && staticMediaAttributeName(token[:equals]) {
+		return equals + 1
+	}
+	if strings.HasPrefix(token, ",") {
+		return 1
+	}
+	if comma := strings.IndexByte(token, ','); comma > 0 && staticMediaSrcsetDescriptor(token[:comma]) {
+		return comma + 1
+	}
+	return 0
+}
+
+func staticMediaAttributeName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		b := name[i]
+		if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' {
+			continue
+		}
+		switch b {
+		case '-', '_', ':', '.':
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func staticMediaSrcsetDescriptor(descriptor string) bool {
+	if len(descriptor) < 2 {
+		return false
+	}
+	unit := descriptor[len(descriptor)-1]
+	value := descriptor[:len(descriptor)-1]
+	switch unit {
+	case 'w':
+		positive := false
+		for i := 0; i < len(value); i++ {
+			if value[i] < '0' || value[i] > '9' {
+				return false
+			}
+			positive = positive || value[i] != '0'
+		}
+		return positive
+	case 'x':
+		digits := 0
+		dots := 0
+		positive := false
+		for i := 0; i < len(value); i++ {
+			switch {
+			case value[i] >= '0' && value[i] <= '9':
+				digits++
+				positive = positive || value[i] != '0'
+			case value[i] == '.':
+				dots++
+			default:
+				return false
+			}
+		}
+		return digits > 0 && dots <= 1 && positive
 	}
 	return false
 }
