@@ -38,6 +38,8 @@ Or run the whole stack in containers:
 docker compose --profile app up -d --build
 ```
 
+For one small server, [the one-container guide](docs/guides/one-container.md) builds a single image that also contains PostgreSQL, the admin and the static-site build tools.
+
 ## Why Sill
 
 **No rebuilds on publish.** A static site generator rebuilds pages when one changes. WordPress stacks plugins and caches to stay fast. In Sill the Go binary is the public front door, with a built-in page cache. Every page carries cache tags, and a publish purges only the tags it touched. Cached pages keep serving if the renderer is down.

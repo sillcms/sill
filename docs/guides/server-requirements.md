@@ -6,6 +6,8 @@ Memory figures use MiB or GiB (1024-based). Disk figures use GiB. `vCPU` means o
 
 ## Requirements by service
 
+The [one-container layout](one-container.md) runs the Go server, renderer, PostgreSQL and static builds in one allocation. For a small site, start with 2 vCPU, 2 GiB memory and 10 GiB disk, plus content growth. Measure the container as one service; a static build temporarily adds its own CPU, memory and disk use.
+
 The minimum is the smallest practical production allocation with the default configuration and low traffic. The recommended column is the starting allocation with headroom for the default page cache, background jobs and ordinary traffic bursts. Disk is the runtime baseline before the content data described in [Disk planning](#disk-planning).
 
 | Service | Minimum | Recommended | Must it be public? | What drives the number |
