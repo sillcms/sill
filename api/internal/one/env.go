@@ -84,11 +84,11 @@ var secretFileNames = []string{
 
 func secretFiles(environ []string, dataDir string) ([]string, error) {
 	secretsDir := filepath.Join(dataDir, "secrets")
-	if _, err := os.Stat(secretsDir); err != nil {
-		if os.IsNotExist(err) {
-			return environ, nil
-		}
-		return nil, fmt.Errorf("read secrets directory: %w", err)
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create secrets directory: %w", err)
+	}
+	if err := os.Chmod(secretsDir, 0o700); err != nil {
+		return nil, fmt.Errorf("secure secrets directory: %w", err)
 	}
 	out := environ
 	for _, name := range secretFileNames {

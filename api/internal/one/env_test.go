@@ -143,3 +143,29 @@ func TestPrepareEnvironmentReadsSecretFilesAndEnvironmentWins(t *testing.T) {
 		t.Fatalf("SMTP_PASSWORD = %q, want the environment to win", value)
 	}
 }
+
+func TestPrepareEnvironmentSecuresAnExistingSecretsDirectory(t *testing.T) {
+	dataDir := t.TempDir()
+	secretsDir := filepath.Join(dataDir, "secrets")
+	if err := os.Mkdir(secretsDir, 0o755); err != nil {
+		t.Fatalf("mkdir secrets: %v", err)
+	}
+	if err := os.Chmod(secretsDir, 0o755); err != nil {
+		t.Fatalf("open secrets directory permissions: %v", err)
+	}
+	_, err := PrepareEnvironment([]string{
+		"SITE_URL=https://www.example.com",
+		"ADMIN_URL=https://admin.example.com",
+		"SESSION_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}, dataDir)
+	if err != nil {
+		t.Fatalf("PrepareEnvironment: %v", err)
+	}
+	info, err := os.Stat(secretsDir)
+	if err != nil {
+		t.Fatalf("stat secrets: %v", err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o700 {
+		t.Fatalf("secrets directory mode = %o, want 700", mode)
+	}
+}
