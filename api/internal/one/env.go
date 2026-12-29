@@ -132,7 +132,7 @@ func sessionEncryptionKey(dataDir string) (string, error) {
 	if err := os.Chmod(secretsDir, 0o700); err != nil {
 		return "", fmt.Errorf("secure secrets directory: %w", err)
 	}
-	keyPath := filepath.Join(secretsDir, "session-encryption-key")
+	keyPath := filepath.Join(secretsDir, "SESSION_ENCRYPTION_KEY")
 	if raw, err := os.ReadFile(keyPath); err == nil {
 		if key := strings.TrimSpace(string(raw)); key != "" {
 			if err := os.Chmod(keyPath, 0o600); err != nil {

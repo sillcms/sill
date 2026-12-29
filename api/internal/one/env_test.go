@@ -75,7 +75,7 @@ func TestPrepareEnvironmentGeneratesTheSessionKeyInsideData(t *testing.T) {
 	if gotMode := dirInfo.Mode().Perm(); gotMode != 0o700 {
 		t.Errorf("secrets directory mode = %o, want 700", gotMode)
 	}
-	keyPath := filepath.Join(secretsDir, "session-encryption-key")
+	keyPath := filepath.Join(secretsDir, "SESSION_ENCRYPTION_KEY")
 	raw, err := os.ReadFile(keyPath)
 	if err != nil {
 		t.Fatalf("read session key: %v", err)
