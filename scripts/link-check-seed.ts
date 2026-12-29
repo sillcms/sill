@@ -1,5 +1,7 @@
 // Seeds published content in en and de through the admin API for scripts/link-check.sh.
 // Expects the de language to exist already (there is no admin endpoint for languages).
+export {};
+
 const api = process.env.CMS_API_URL;
 const token = process.env.CMS_ADMIN_TOKEN;
 if (!api || !token) throw new Error("CMS_API_URL and CMS_ADMIN_TOKEN are required");
