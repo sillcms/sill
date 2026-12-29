@@ -149,3 +149,20 @@ test("renders nothing of an imported HTML block", () => {
   expect(html).toBe("<p>Kept</p><p>After</p>");
   expect(seen).toEqual(["importedHtml"]);
 });
+
+test("a static export rewrites a media link on the API origin as root-relative", () => {
+  const before = process.env.OUTPUT;
+  process.env.OUTPUT = "static";
+  try {
+    const html = toHTML([
+      textBlock("download", {
+        children: [{ _type: "span", text: "download", marks: ["file"] }],
+        markDefs: [{ _key: "file", _type: "link", href: "http://localhost:8795/media/2026/12/file.pdf?download=1" }],
+      }),
+    ]);
+    expect(html).toBe('<p><a href="/media/2026/12/file.pdf?download=1">download</a></p>');
+  } finally {
+    if (before === undefined) delete process.env.OUTPUT;
+    else process.env.OUTPUT = before;
+  }
+});

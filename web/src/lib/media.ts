@@ -14,11 +14,13 @@ export const mediaPublicOrigin: string =
 declare const __CMS_MEDIA_PUBLIC_BASE__: string | undefined;
 export const mediaPublicBase: string =
   typeof __CMS_MEDIA_PUBLIC_BASE__ === "string" ? __CMS_MEDIA_PUBLIC_BASE__ : "";
-// The public site and renderer origins, for recognizing media addresses a
-// static export must not keep pointing at either service.
+// The public site, API and renderer origins, for recognizing media addresses a
+// static export must not keep pointing at any of these services.
 declare const __SILL_SITE_ORIGIN__: string | undefined;
+declare const __CMS_API_ORIGIN__: string | undefined;
 declare const __CMS_RENDERER_ORIGIN__: string | undefined;
 const siteOrigin = typeof __SILL_SITE_ORIGIN__ === "string" ? __SILL_SITE_ORIGIN__ : "";
+const apiOrigin = typeof __CMS_API_ORIGIN__ === "string" ? __CMS_API_ORIGIN__ : "http://localhost:8795";
 const rendererOrigin = typeof __CMS_RENDERER_ORIGIN__ === "string" ? __CMS_RENDERER_ORIGIN__ : "";
 
 export type MediaOutputOptions = {
@@ -31,7 +33,7 @@ function mediaOutputOptions(options: MediaOutputOptions): Required<MediaOutputOp
   return {
     staticOutput: options.staticOutput ?? process.env.OUTPUT === "static",
     publicBase: options.publicBase ?? mediaPublicBase,
-    origins: options.origins ?? [mediaOrigin, siteOrigin, rendererOrigin].filter(Boolean),
+    origins: options.origins ?? [mediaOrigin, siteOrigin, apiOrigin, rendererOrigin].filter(Boolean),
   };
 }
 
