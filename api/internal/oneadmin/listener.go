@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -58,6 +59,10 @@ func serveAdminFile(w http.ResponseWriter, r *http.Request, root string) {
 	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 	if name == "" {
 		name = "index.html"
+	}
+	if !filepath.IsLocal(name) {
+		http.NotFound(w, r)
+		return
 	}
 	rootDir, err := os.OpenRoot(root)
 	if err != nil {
