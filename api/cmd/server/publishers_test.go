@@ -6,6 +6,7 @@ import (
 	"gocms/api/internal/config"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/sitecache"
+	"gocms/api/internal/storage"
 )
 
 func TestNewPublishersStaticMemoryKeepsRedirectCacheInvalidationFirst(t *testing.T) {
@@ -13,7 +14,7 @@ func TestNewPublishersStaticMemoryKeepsRedirectCacheInvalidationFirst(t *testing
 		SiteRenderMode: "static",
 		PageCache:      "memory",
 		Publishers:     []string{"static"},
-	}, nil, nil, nil)
+	}, nil, nil, nil, nil)
 
 	if len(publishers) != 2 {
 		t.Fatalf("publishers len = %d, want cache plus static", len(publishers))
@@ -31,7 +32,7 @@ func TestNewPublishersStaticMemoryDoesNotDuplicateConfiguredCache(t *testing.T) 
 		SiteRenderMode: "static",
 		PageCache:      "memory",
 		Publishers:     []string{"cache", "static"},
-	}, nil, nil, nil)
+	}, nil, nil, nil, nil)
 
 	if len(publishers) != 2 {
 		t.Fatalf("publishers len = %d, want one cache publisher and one static publisher", len(publishers))
@@ -43,7 +44,7 @@ func TestNewPublishersStaticWithoutMemoryCacheStillReloadsRedirects(t *testing.T
 		SiteRenderMode: "static",
 		PageCache:      "off",
 		Publishers:     []string{"static"},
-	}, nil, nil, nil)
+	}, nil, nil, nil, nil)
 
 	if len(publishers) != 2 {
 		t.Fatalf("publishers len = %d, want cache plus static", len(publishers))
@@ -63,7 +64,7 @@ func TestNewPublishersLiveWebhookUsesTheDeployHookStore(t *testing.T) {
 		PageCache:      "off",
 		Publishers:     []string{"webhook"},
 		DeployHooks:    []config.DeployHook{{Name: "default", URL: "https://example.test/hook"}},
-	}, nil, nil, hooks)
+	}, nil, nil, hooks, nil)
 
 	if len(publishers) != 2 {
 		t.Fatalf("publishers len = %d, want cache plus hooks", len(publishers))
@@ -73,5 +74,38 @@ func TestNewPublishersLiveWebhookUsesTheDeployHookStore(t *testing.T) {
 	}
 	if publishers[1] != hooks {
 		t.Fatalf("second publisher = %T, want the deploy hook store", publishers[1])
+	}
+}
+
+func TestNewPublishersStaticReadsStorageUnlessMediaHasAPublicURL(t *testing.T) {
+	driver, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	withStorage := newPublishers(config.Config{
+		SiteRenderMode: "static",
+		PageCache:      "memory",
+		Publishers:     []string{"static"},
+	}, nil, nil, nil, driver)
+	static, ok := withStorage[1].(*deploy.StaticPublisher)
+	if !ok {
+		t.Fatalf("second publisher = %T, want *deploy.StaticPublisher", withStorage[1])
+	}
+	if static.Media != driver {
+		t.Fatalf("static publisher media = %T, want the media driver", static.Media)
+	}
+
+	public := newPublishers(config.Config{
+		SiteRenderMode: "static",
+		PageCache:      "memory",
+		Publishers:     []string{"static"},
+		MediaPublicURL: "https://media.example.com/base",
+	}, nil, nil, nil, driver)
+	static, ok = public[1].(*deploy.StaticPublisher)
+	if !ok {
+		t.Fatalf("second publisher = %T, want *deploy.StaticPublisher", public[1])
+	}
+	if static.Media != nil {
+		t.Fatalf("static publisher media = %T with MEDIA_PUBLIC_URL, want nil", static.Media)
 	}
 }

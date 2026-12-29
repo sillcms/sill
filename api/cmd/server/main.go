@@ -250,7 +250,7 @@ func main() {
 		hookConfigs = append(hookConfigs, deploy.HookConfig{Name: hook.Name, URL: hook.URL})
 	}
 	hookStore := deploy.NewHookStore(pool, jobs, hookConfigs)
-	publishers := newPublishers(cfg, pool, staticActive, hookStore)
+	publishers := newPublishers(cfg, pool, staticActive, hookStore, mediaDriver)
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...).WithModel(contentModel.Manifest().ModelHash))
 	river.AddWorker(workers, deploy.NewHookWorker(pool, hookConfigs, cfg.DeployHookSecret, signer))
 	if mailer != nil {
