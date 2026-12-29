@@ -264,6 +264,11 @@ var buildEnvNames = map[string]bool{
 	"SITE_AI_SEARCH": true, "SITE_AI_INPUT": true, "SITE_AI_TRAIN": true,
 }
 
+// StaticBuildEnviron keeps only the non-secret settings a site build may read.
+func StaticBuildEnviron(environ []string) []string {
+	return staticBuildEnviron(environ)
+}
+
 func staticBuildEnviron(environ []string) []string {
 	out := make([]string, 0, len(environ))
 	for _, kv := range environ {
