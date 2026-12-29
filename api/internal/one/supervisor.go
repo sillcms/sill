@@ -37,7 +37,7 @@ type Supervisor struct {
 type runningPart struct {
 	part Part
 	cmd  *exec.Cmd
-	done chan error
+	done chan struct{}
 }
 
 type exitEvent struct {
@@ -65,11 +65,11 @@ func (s *Supervisor) Run(ctx context.Context) int {
 			s.stopAll(running)
 			return 1
 		}
-		r := runningPart{part: part, cmd: cmd, done: make(chan error, 1)}
+		r := runningPart{part: part, cmd: cmd, done: make(chan struct{})}
 		index := i
 		go func() {
 			err := cmd.Wait()
-			r.done <- err
+			close(r.done)
 			events <- exitEvent{index: index, err: err}
 		}()
 		running = append(running, r)

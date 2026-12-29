@@ -26,23 +26,21 @@ func NewHandler(cfg Config) http.Handler {
 	if err != nil {
 		target = &url.URL{Scheme: "http", Host: "127.0.0.1:8795"}
 	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	director := proxy.Director
-	proxy.Director = func(r *http.Request) {
-		host := r.Host
-		r.Header.Del("Forwarded")
-		r.Header.Del("X-Forwarded-For")
-		r.Header.Del("X-Real-Ip")
-		proto := r.Header.Get("X-Forwarded-Proto")
-		if proto == "" {
-			proto = "http"
-			if r.TLS != nil {
-				proto = "https"
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			proto := r.In.Header.Get("X-Forwarded-Proto")
+			if proto == "" {
+				proto = "http"
+				if r.In.TLS != nil {
+					proto = "https"
+				}
 			}
-		}
-		director(r)
-		r.Host = host
-		r.Header.Set("X-Forwarded-Proto", proto)
+			r.SetURL(target)
+			r.Out.Host = r.In.Host
+			r.Out.Header.Del("X-Real-Ip")
+			r.SetXForwarded()
+			r.Out.Header.Set("X-Forwarded-Proto", proto)
+		},
 	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
