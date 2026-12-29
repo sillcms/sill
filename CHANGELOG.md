@@ -174,6 +174,9 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Fixed
 
+- A release comparison names what its comment pin does to comments on the live entry, and the release page marks an update whose pin closes them even when nothing changed after the pin.
+- A public comments API answer asked for with a query or another spelling of its address must be revalidated before a CDN serves it again; a purge by URL lists only the normal address.
+- At most four visitor comments of one API process wait for entries locked by a save or import; another one is asked to be sent again in a moment instead of taking every database connection.
 - A page far down a long list is read with one request: for `/blog/page/500/` the site read the list 100 entries at a time, in 50 requests. A list with language fallback is also counted without looking up each missing translation.
 - A redirect that a moved entry left at a language's root goes away when Settings choose a homepage there, and when that entry is deleted for good.
 - On a phone, **Preview** and **Publish** stay in front of the text toolbar, and the media library's file sheet opens above the top bar.
@@ -235,6 +238,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Security
 
+- The API refuses to start with a `SESSION_ENCRYPTION_KEY` that is easy to guess, such as a repeated pattern, a character or keyboard row, or a common password.
 - A session signed in on a trusted browser asks for the password and the second step again before a change that gives lasting access: users, invitations, roles, API tokens, app approvals, passwords, email addresses, sign-in rules, WordPress imports and backup downloads. The proof lasts ten minutes. The API answers `403` with the code `second_step_required`.
 - A restore from the admin keeps the login history, the sign-in alerts and the list of view-as sessions, so failed attempts still count after it. A view-as session that was open is recorded as ended.
 - The CSV export of the not-found log writes text that a spreadsheet would run as a formula as plain text.
