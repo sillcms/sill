@@ -60,7 +60,7 @@ func copyStaticMediaFile(ctx context.Context, driver storage.Driver, key, target
 		return err
 	}
 	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer func() { _ = os.Remove(tmpName) }()
 	_, copyErr := io.Copy(tmp, r)
 	closeInErr := r.Close()
 	closeOutErr := tmp.Close()
