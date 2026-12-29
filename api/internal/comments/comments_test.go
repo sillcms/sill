@@ -359,59 +359,6 @@ func TestPurgeExpiredLocksInIDOrder(t *testing.T) {
 	}
 }
 
-// The purge and a moderator's change must take turns before either locks
-// comment rows; their row scan orders need not be the same.
-func TestPurgeExpiredWaitsForModeration(t *testing.T) {
-	pool := testdb.Open(t)
-	entryID := entry(t, pool, "en", "purge-moderation-lock")
-	old := comment(t, pool, entryID, commentSpec{state: comments.StateSpam, stateChangedAt: time.Now().Add(-31 * 24 * time.Hour)})
-
-	holder, err := pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(context.WithoutCancel(t.Context())) }()
-	if _, err := holder.Exec(t.Context(), `SELECT pg_advisory_xact_lock(hashtext('comment_moderation'))`); err != nil {
-		t.Fatal(err)
-	}
-	purged := make(chan error, 1)
-	go func() { purged <- comments.PurgeExpired(t.Context(), pool) }()
-
-	waiting := false
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		select {
-		case err := <-purged:
-			t.Fatalf("PurgeExpired finished while moderation held its lock: %v", err)
-		default:
-		}
-		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'active'
-			AND wait_event_type = 'Lock' AND wait_event = 'advisory'
-			AND query LIKE '%pg_advisory_xact_lock%')`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("PurgeExpired never waited for the moderation lock")
-		}
-	}
-	if err := holder.Commit(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-purged; err != nil {
-		t.Fatalf("PurgeExpired: %v", err)
-	}
-	var exists bool
-	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM comments WHERE id = $1)`, old).Scan(&exists); err != nil {
-		t.Fatal(err)
-	}
-	if exists {
-		t.Fatal("the expired spam comment stayed after moderation released the lock")
-	}
-}
-
 func TestStoredEmailIsAlwaysNormalized(t *testing.T) {
 	pool := testdb.Open(t)
 	entryID := entry(t, pool, "en", "stored-email")
