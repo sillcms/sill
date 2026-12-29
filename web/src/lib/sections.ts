@@ -208,7 +208,8 @@ export function blocksOf(value: unknown): PTBlock[] {
 /** A button or link target the site may follow, or "" for one it refuses. */
 export function href(value: unknown): string {
   const target = text(value);
-  return target && safeHref(target) === target ? target : "";
+  const safe = safeHref(target);
+  return target && safe !== "#" ? safe : "";
 }
 
 export function buttons(block: PTBlock): SectionButton[] {

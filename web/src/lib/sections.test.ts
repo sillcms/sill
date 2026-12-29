@@ -2,9 +2,22 @@ import { expect, test } from "bun:test";
 import type { PTBlock } from "./cms";
 import { jsonLdGraph } from "./jsonld";
 import { entryMarkdown, portableTextMarkdown } from "./markdown";
+import { href } from "./sections";
 import { badgeOf, bodiesInOneDocument, buttons, cardLinkLabel, columnBlocks, comparisonTable, faqItems, faqPageJsonLd, installCommands, sectionClasses, sectionId, sectionIdIsStable, sectionLabel, sectionStyle, sectionStylesJson, uniqueSectionAnchors, visibleBlocks } from "./sections";
 
 const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type: "block", style: "normal", markDefs: [], children: [{ _type: "span", text: value }], ...extra });
+
+
+test("a static export keeps a section media link root-relative", () => {
+  const before = process.env.OUTPUT;
+  process.env.OUTPUT = "static";
+  try {
+    expect(href("http://localhost:4321/media/2026/12/file.pdf?download=1")).toBe("/media/2026/12/file.pdf?download=1");
+  } finally {
+    if (before === undefined) delete process.env.OUTPUT;
+    else process.env.OUTPUT = before;
+  }
+});
 
 test("settings map only to class names from the fixed lists", () => {
   const block: PTBlock = { _type: "sectionCta", heading: "H", style: "accent", settings: { background: "dark", spacing: "large", width: "full" } };
