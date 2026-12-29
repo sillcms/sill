@@ -102,3 +102,44 @@ func TestPrepareEnvironmentGeneratesTheSessionKeyInsideData(t *testing.T) {
 		t.Error("PrepareEnvironment generated a new key instead of reading the stored one")
 	}
 }
+
+func TestPrepareEnvironmentReadsSecretFilesAndEnvironmentWins(t *testing.T) {
+	dataDir := t.TempDir()
+	secretsDir := filepath.Join(dataDir, "secrets")
+	if err := os.Mkdir(secretsDir, 0o700); err != nil {
+		t.Fatalf("mkdir secrets: %v", err)
+	}
+	secretPath := filepath.Join(secretsDir, "SMTP_PASSWORD")
+	if err := os.WriteFile(secretPath, []byte("file-password\n"), 0o644); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+	got, err := PrepareEnvironment([]string{
+		"SITE_URL=https://www.example.com",
+		"ADMIN_URL=https://admin.example.com",
+	}, dataDir)
+	if err != nil {
+		t.Fatalf("PrepareEnvironment: %v", err)
+	}
+	if value := envValue(got, "SMTP_PASSWORD"); value != "file-password" {
+		t.Fatalf("SMTP_PASSWORD = %q, want the file value", value)
+	}
+	info, err := os.Stat(secretPath)
+	if err != nil {
+		t.Fatalf("stat secret: %v", err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("secret file mode = %o, want 600", mode)
+	}
+
+	got, err = PrepareEnvironment([]string{
+		"SITE_URL=https://www.example.com",
+		"ADMIN_URL=https://admin.example.com",
+		"SMTP_PASSWORD=environment-password",
+	}, dataDir)
+	if err != nil {
+		t.Fatalf("PrepareEnvironment with environment secret: %v", err)
+	}
+	if value := envValue(got, "SMTP_PASSWORD"); value != "environment-password" {
+		t.Fatalf("SMTP_PASSWORD = %q, want the environment to win", value)
+	}
+}

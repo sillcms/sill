@@ -16,6 +16,10 @@ func PrepareEnvironment(environ []string, dataDir string) ([]string, error) {
 	if envValue(environ, "SITE_URL") == "" || envValue(environ, "ADMIN_URL") == "" {
 		return nil, errors.New("SITE_URL and ADMIN_URL are required, for example SITE_URL=https://www.example.com ADMIN_URL=https://admin.example.com")
 	}
+	environ, err := secretFiles(environ, dataDir)
+	if err != nil {
+		return nil, err
+	}
 	out := mergeEnv(environ, []string{
 		"DATABASE_URL=postgres://cms@/cms?host=" + filepath.Join(dataDir, "postgres-run") + "&sslmode=disable",
 		"LISTEN_ADDR=127.0.0.1:8795",
@@ -51,6 +55,61 @@ func PrepareEnvironment(environ []string, dataDir string) ([]string, error) {
 			return nil, err
 		}
 		out = mergeEnv(out, []string{"SESSION_ENCRYPTION_KEY=" + key})
+	}
+	return out, nil
+}
+
+// secretFileNames are the settings a file in /data/secrets may supply. The
+// list is fixed so a volume file cannot replace process settings such as PATH.
+var secretFileNames = []string{
+	"ANALYTICS_API_KEY",
+	"CDN_PURGE_ALL_URL",
+	"CDN_PURGE_AUTH",
+	"CDN_PURGE_URL",
+	"CMS_SIGNING_KEY",
+	"DEPLOY_HOOK_SECRET",
+	"DEPLOY_HOOK_URL",
+	"DEPLOY_HOOKS",
+	"GITHUB_CLIENT_SECRET",
+	"MAILGUN_WEBHOOK_SIGNING_KEY",
+	"MEDIA_S3_ACCESS_KEY_ID",
+	"MEDIA_S3_SECRET_ACCESS_KEY",
+	"OIDC_CLIENT_SECRET",
+	"PAGE_CACHE_REDIS_URL",
+	"RESEND_WEBHOOK_SECRET",
+	"SESSION_ENCRYPTION_KEY",
+	"SMTP_PASSWORD",
+	"TOTP_ENCRYPTION_KEY",
+}
+
+func secretFiles(environ []string, dataDir string) ([]string, error) {
+	secretsDir := filepath.Join(dataDir, "secrets")
+	if _, err := os.Stat(secretsDir); err != nil {
+		if os.IsNotExist(err) {
+			return environ, nil
+		}
+		return nil, fmt.Errorf("read secrets directory: %w", err)
+	}
+	out := environ
+	for _, name := range secretFileNames {
+		if envValue(out, name) != "" {
+			continue
+		}
+		file := filepath.Join(secretsDir, name)
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, fmt.Errorf("read %s secret file: %w", name, err)
+		}
+		if err := os.Chmod(file, 0o600); err != nil {
+			return nil, fmt.Errorf("secure %s secret file: %w", name, err)
+		}
+		value := strings.TrimRight(string(raw), "\r\n")
+		if value != "" {
+			out = mergeEnv(out, []string{name + "=" + value})
+		}
 	}
 	return out, nil
 }
