@@ -32,6 +32,9 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if event.PathsOnly() {
 		return nil
 	}
+	if event.report != nil && !event.report.staticSucceeded {
+		return nil
+	}
 	if p.Active != nil {
 		var active bool
 		var err error

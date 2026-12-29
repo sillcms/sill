@@ -121,13 +121,20 @@ type PublishEvent struct {
 
 // runReport is what a run's publishers report back for its deploys row.
 type runReport struct {
-	pagesTotal *int
-	pagesDone  *int
+	pagesTotal      *int
+	pagesDone       *int
+	staticSucceeded bool
 }
 
 func (r *runReport) setPages(total, done *int) {
 	if r != nil {
 		r.pagesTotal, r.pagesDone = total, done
+	}
+}
+
+func (r *runReport) setStaticSucceeded() {
+	if r != nil {
+		r.staticSucceeded = true
 	}
 }
 

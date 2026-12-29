@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/testdb"
 )
 
 func writeFakeWrangler(t *testing.T, dir, body string) string {
@@ -239,5 +240,28 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.page
 	}
 	if _, err := os.Stat(argsLog); !os.IsNotExist(err) {
 		t.Fatalf("wrangler ran in live mode; stat error = %v", err)
+	}
+}
+
+func TestWorkerDoesNotUploadToPagesWhenTheStaticBuildFails(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>old</h1>"})
+	buildScript := writeStaticBuildScript(t, webDir, `exit 1`)
+	argsLog := filepath.Join(logDir, "args")
+	wrangler := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	staticPublisher := staticTestPublisher(pool, outputDir, webDir, buildScript)
+	pagesPublisher := pagesTestPublisher(outputDir, webDir, wrangler)
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, staticPublisher, pagesPublisher)
+
+	if err := worker.Work(t.Context(), staticJob("manual")); err == nil {
+		t.Fatal("Work error = nil, want the static build failure")
+	}
+	if _, err := os.Stat(argsLog); !os.IsNotExist(err) {
+		t.Fatalf("wrangler ran after the static build failed; stat error = %v", err)
 	}
 }

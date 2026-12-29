@@ -193,6 +193,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	if err := pruneImageCache(filepath.Join(imageCache, "assets"), filepath.Join(buildDir, "_astro")); err != nil {
 		slog.Warn("prune static image cache", "err", err)
 	}
+	event.report.setStaticSucceeded()
 	return nil
 }
 
