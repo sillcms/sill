@@ -81,7 +81,7 @@ import { QuickEditDrawer } from '../../../QuickEdit';
 import { canQuickEdit } from '../../../quick-edit';
 import { authorPeopleQuery, type Person } from '../../../users';
 import { AgentName, Avatar } from '../../../ui/Avatar';
-import { FilterPill } from '../../../ui/Badge';
+import { Badge, FilterPill } from '../../../ui/Badge';
 import { Button, IconButton } from '../../../ui/Button';
 import { Checkbox, Segmented, Switch } from '../../../ui/Choice';
 import { cx } from '../../../ui/cx';
@@ -1163,7 +1163,8 @@ function Cell({ column, entry, now }: { column: BuiltInColumn; entry: Entry; now
     case 'stage':
       return (
         <td>
-          <StageBadge status={entry.status} />
+          <StageBadge status={entry.status} />{' '}
+          <UnpublishedChangesBadge entry={entry} />
           <EntryReviewBadge state={entry.review_state} />
           <PurgeNote entry={entry} now={now} className="el-time" />
         </td>
@@ -1221,6 +1222,11 @@ function PurgeNote({ entry, now, className }: { entry: Entry; now: Date; classNa
 function StageBadge({ status }: { status: EntryStatus }) {
   const stage = STAGES[status];
   return <span className={`ui-stage ui-stage-${stage.tone}`}>{stage.label}</span>;
+}
+
+function UnpublishedChangesBadge({ entry }: { entry: Entry }) {
+  if (entry.status !== 'published' || !entry.has_draft) return null;
+  return <Badge>Unpublished changes</Badge>;
 }
 
 function EntryReviewBadge({ state }: { state: Entry['review_state'] }) {
@@ -1360,6 +1366,7 @@ function EntryCards({
             </span>
             <span className="el-card-meta">
               <StageBadge status={entry.status} />
+              <UnpublishedChangesBadge entry={entry} />
               <EntryReviewBadge state={entry.review_state} />
               <PurgeNote entry={entry} now={now} className="el-card-time" />
               <span className="el-slug">/{entry.slug}</span>
