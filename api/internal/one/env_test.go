@@ -198,3 +198,34 @@ func TestPrepareEnvironmentReadsFurtherOIDCSecretFiles(t *testing.T) {
 		t.Errorf("PATH = %q, want the process environment", got)
 	}
 }
+
+func TestPrepareEnvironmentSecuresASecretFileTheEnvironmentOverrides(t *testing.T) {
+	dataDir := t.TempDir()
+	secretsDir := filepath.Join(dataDir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+		t.Fatalf("mkdir secrets: %v", err)
+	}
+	file := filepath.Join(secretsDir, "SMTP_PASSWORD")
+	if err := os.WriteFile(file, []byte("file-secret"), 0o644); err != nil {
+		t.Fatalf("write smtp secret: %v", err)
+	}
+	if err := os.Chmod(file, 0o644); err != nil {
+		t.Fatalf("chmod smtp secret: %v", err)
+	}
+
+	_, err := PrepareEnvironment([]string{
+		"SITE_URL=https://www.example.com",
+		"ADMIN_URL=https://admin.example.com",
+		"SMTP_PASSWORD=environment-secret",
+	}, dataDir)
+	if err != nil {
+		t.Fatalf("PrepareEnvironment: %v", err)
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatalf("stat smtp secret: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("smtp secret file mode = %o, want 600", got)
+	}
+}

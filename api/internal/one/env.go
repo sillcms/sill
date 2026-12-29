@@ -108,9 +108,6 @@ func secretFiles(environ []string, dataDir string) ([]string, error) {
 	}
 	out := environ
 	for _, name := range names {
-		if envValue(out, name) != "" {
-			continue
-		}
 		file := filepath.Join(secretsDir, name)
 		raw, err := os.ReadFile(file)
 		if err != nil {
@@ -121,6 +118,9 @@ func secretFiles(environ []string, dataDir string) ([]string, error) {
 		}
 		if err := os.Chmod(file, 0o600); err != nil {
 			return nil, fmt.Errorf("secure %s secret file: %w", name, err)
+		}
+		if envValue(out, name) != "" {
+			continue
 		}
 		value := strings.TrimRight(string(raw), "\r\n")
 		if value != "" {
