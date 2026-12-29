@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,6 +26,41 @@ type staticErrorDriver struct{ err error }
 func (d staticErrorDriver) Put(context.Context, string, io.Reader, int64, string) error { return d.err }
 func (d staticErrorDriver) Open(context.Context, string) (io.ReadCloser, error)         { return nil, d.err }
 func (d staticErrorDriver) Delete(context.Context, string) error                        { return d.err }
+
+type staticRecordingDriver struct {
+	storage.Driver
+	keys []string
+}
+
+func (d *staticRecordingDriver) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	d.keys = append(d.keys, key)
+	return d.Driver.Open(ctx, key)
+}
+
+type staticBlockingReadDriver struct{ opened bool }
+
+func (d *staticBlockingReadDriver) Put(context.Context, string, io.Reader, int64, string) error {
+	return nil
+}
+func (d *staticBlockingReadDriver) Open(ctx context.Context, _ string) (io.ReadCloser, error) {
+	d.opened = true
+	return &staticBlockingReader{ctx: ctx}, nil
+}
+func (d *staticBlockingReadDriver) Delete(context.Context, string) error { return nil }
+
+type staticBlockingReader struct{ ctx context.Context }
+
+func (r *staticBlockingReader) Read([]byte) (int, error) {
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-r.ctx.Done():
+		return 0, r.ctx.Err()
+	case <-timer.C:
+		return 0, errors.New("storage read ignored the build deadline")
+	}
+}
+func (r *staticBlockingReader) Close() error { return nil }
 
 func writeStaticBuildScript(t *testing.T, webDir, body string) string {
 	t.Helper()
@@ -281,6 +318,7 @@ exit 1
 }
 
 func TestStaticPublisherCopiesMediaReferencedByTheBuild(t *testing.T) {
+	t.Setenv("SITE_URL", "https://site.example")
 	pool := testdb.Open(t)
 	webDir := t.TempDir()
 	outputDir := t.TempDir()
@@ -328,7 +366,10 @@ EOF
 	}
 }
 
-func TestStaticPublisherScansMediaAddressesStrictly(t *testing.T) {
+func TestStaticPublisherCopiedMediaHasPublicPermissions(t *testing.T) {
+	oldUmask := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(oldUmask) })
+
 	pool := testdb.Open(t)
 	webDir := t.TempDir()
 	outputDir := t.TempDir()
@@ -336,11 +377,62 @@ func TestStaticPublisherScansMediaAddressesStrictly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := "plain.png"
-	body := "plain bytes"
+	key := "2026/12/deep/00000000-0000-4000-8000-000000000001.png"
+	body := "image bytes"
 	if err := driver.Put(t.Context(), key, bytes.NewReader([]byte(body)), int64(len(body)), "image/png"); err != nil {
 		t.Fatal(err)
 	}
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<img src="/media/2026/12/deep/00000000-0000-4000-8000-000000000001.png">' > "$ASTRO_OUT_DIR/index.html"
+`)
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	publisher.Media = driver
+
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	current := currentStaticBuild(t, outputDir)
+	for _, dir := range []string{
+		filepath.Join(current, "media"),
+		filepath.Join(current, "media", "2026"),
+		filepath.Join(current, "media", "2026", "12"),
+		filepath.Join(current, "media", "2026", "12", "deep"),
+	} {
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatalf("stat copied media directory %s: %v", dir, err)
+		}
+		if got := info.Mode().Perm(); got != 0o755 {
+			t.Fatalf("copied media directory %s mode = %o, want 755", dir, got)
+		}
+	}
+	info, err := os.Stat(filepath.Join(current, "media", filepath.FromSlash(key)))
+	if err != nil {
+		t.Fatalf("stat copied media file: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o644 {
+		t.Fatalf("copied media file mode = %o, want 644", got)
+	}
+}
+
+func TestStaticPublisherScansMediaAddressesStrictly(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	local, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver := &staticRecordingDriver{Driver: local}
+	key := "plain.png"
+	doubleEncodedKey := "%2e%2e/secret.png"
+	for key, body := range map[string]string{key: "plain bytes", doubleEncodedKey: "double-encoded bytes"} {
+		if err := local.Put(t.Context(), key, bytes.NewReader([]byte(body)), int64(len(body)), "image/png"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := "plain bytes"
 	script := writeStaticBuildScript(t, webDir, `
 mkdir -p "$ASTRO_OUT_DIR"
 cat > "$ASTRO_OUT_DIR/index.html" <<'EOF'
@@ -349,6 +441,7 @@ cat > "$ASTRO_OUT_DIR/index.html" <<'EOF'
 <img src="/media//empty.png">
 <img src="/media/%2e%2e/secret.png">
 <img src="/media/2026%2f..%2fsecret.png">
+<img src="/media/%252e%252e/secret.png">
 EOF
 `)
 	publisher := staticTestPublisher(pool, outputDir, webDir, script)
@@ -365,6 +458,17 @@ EOF
 	if string(got) != body {
 		t.Fatalf("encoded copy = %q, want %q", got, body)
 	}
+	doubleEncoded, err := os.ReadFile(filepath.Join(current, "media", filepath.FromSlash(doubleEncodedKey)))
+	if err != nil {
+		t.Fatalf("read double-encoded copy: %v", err)
+	}
+	if string(doubleEncoded) != "double-encoded bytes" {
+		t.Fatalf("double-encoded copy = %q, want %q", doubleEncoded, "double-encoded bytes")
+	}
+	wantKeys := []string{"%2e%2e/secret.png", "plain.png"}
+	if !slices.Equal(driver.keys, wantKeys) {
+		t.Fatalf("storage keys = %#v, want %#v", driver.keys, wantKeys)
+	}
 	for _, path := range []string{
 		filepath.Join(current, "secret.png"),
 		filepath.Join(current, "media", "secret.png"),
@@ -373,6 +477,61 @@ EOF
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("strict scan wrote %s: %v", path, err)
 		}
+	}
+}
+
+func TestStaticPublisherCopiesOnlyMediaAddressesAtURLStarts(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	t.Setenv("SITE_URL", "https://SITE.example:443")
+	t.Setenv("CMS_MEDIA_URL", "http://media-internal.test:8080")
+	local, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	validKeys := []string{
+		"api.png", "comma.png", "css.png", "equals.png", "first.png", "markdown.pdf", "media.png",
+		"plain.png", "renderer.png", "second.png", "site.png", "text.png",
+	}
+	for _, key := range validKeys {
+		if err := local.Put(t.Context(), key, bytes.NewReader([]byte(key)), int64(len(key)), "application/octet-stream"); err != nil {
+			t.Fatalf("store %s: %v", key, err)
+		}
+	}
+	driver := &staticRecordingDriver{Driver: local}
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+cat > "$ASTRO_OUT_DIR/index.html" <<'EOF'
+<img src="/media/plain.png">
+<img src=/media/equals.png>
+<img srcset="/media/first.png 1x, /media/second.png 2x,/media/comma.png 3x">
+<br>/media/text.png
+<a href="https://site.example/media/site.png">site</a>
+<a href="http://api.test:8795/media/api.png">api</a>
+<a href="http://renderer.test:4321/media/renderer.png">renderer</a>
+<a href="http://media-internal.test:8080/media/media.png">media</a>
+<a href="https://external.example/media/external.png">external</a>
+<a href="/assets/media/middle.png">middle</a>
+<a href="//site.example/media/protocol.png">protocol</a>
+EOF
+printf '[file](/media/markdown.pdf)' > "$ASTRO_OUT_DIR/index.md"
+printf 'a{background:url(/media/css.png)}' > "$ASTRO_OUT_DIR/style.css"
+`)
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	publisher.APIURL = "http://api.test:8795"
+	publisher.RendererOrigin = "http://renderer.test:4321"
+	publisher.Media = driver
+
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	want := []string{
+		"api.png", "comma.png", "css.png", "equals.png", "first.png", "markdown.pdf", "media.png",
+		"plain.png", "renderer.png", "second.png", "site.png", "text.png",
+	}
+	if !slices.Equal(driver.keys, want) {
+		t.Fatalf("storage keys = %#v, want %#v", driver.keys, want)
 	}
 }
 
@@ -412,6 +571,52 @@ printf '<img src="/media/2026/12/00000000-0000-4000-8000-000000000001.png">' > "
 	}
 	if after := currentStaticBuild(t, outputDir); after != before {
 		t.Fatalf("current = %q after failure, want unchanged %q", after, before)
+	}
+}
+
+func TestStaticPublisherMediaCopyHonorsBuildTimeout(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	key := "2026/12/00000000-0000-4000-8000-000000000001.png"
+	local, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := "image bytes"
+	if err := local.Put(t.Context(), key, bytes.NewReader([]byte(body)), int64(len(body)), "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<img src="/media/2026/12/00000000-0000-4000-8000-000000000001.png">' > "$ASTRO_OUT_DIR/index.html"
+`)
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	publisher.Media = local
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("first Publish: %v", err)
+	}
+	before := currentStaticBuild(t, outputDir)
+
+	blocking := &staticBlockingReadDriver{}
+	publisher.Media = blocking
+	publisher.Timeout = 150 * time.Millisecond
+	started := time.Now()
+	err = publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+	if err == nil {
+		t.Fatal("second Publish error = nil, want timeout")
+	}
+	if !blocking.opened {
+		t.Fatal("the media copy did not start before the build deadline")
+	}
+	if !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("second Publish error = %q, want timeout", err.Error())
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("media copy stopped after %s, want promptly after the build deadline", elapsed)
+	}
+	if after := currentStaticBuild(t, outputDir); after != before {
+		t.Fatalf("current = %q after timeout, want unchanged %q", after, before)
 	}
 }
 

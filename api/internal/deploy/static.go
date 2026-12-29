@@ -119,7 +119,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	defer cancel()
 	cmd := exec.CommandContext(buildCtx, "sh", "-c", buildCmd)
 	cmd.Dir = webDir
-	cmd.Env = staticEnvWith(staticBuildEnviron(os.Environ()), map[string]string{
+	buildEnv := staticEnvWith(staticBuildEnviron(os.Environ()), map[string]string{
 		"OUTPUT":            "static",
 		"CMS_API_URL":       apiURL,
 		"ASTRO_OUT_DIR":     buildDir,
@@ -129,6 +129,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		"ASTRO_CACHE_DIR":    imageCache,
 		"ASTRO_BUILD_REPORT": reportPath,
 	})
+	cmd.Env = buildEnv
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -154,7 +155,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		runErr = checkStaticBuildOutput(buildDir)
 	}
 	if runErr == nil && p.Media != nil {
-		runErr = copyStaticBuildMedia(ctx, p.Media, buildDir)
+		runErr = copyStaticBuildMedia(buildCtx, p.Media, buildDir, staticMediaOrigins(buildEnv, apiURL, rendererOrigin))
 	}
 	if runErr != nil {
 		removeErr := os.RemoveAll(buildDir)
