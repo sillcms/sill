@@ -474,6 +474,34 @@ func TestLoadParsesPublishersAndCacheSettings(t *testing.T) {
 	}
 }
 
+func TestLoadPublishWait(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want time.Duration
+	}{
+		{"cached pages only", nil, time.Second},
+		{"set by hand", map[string]string{"DEPLOY_DEBOUNCE": "30s"}, 30 * time.Second},
+		{"static build", map[string]string{"PUBLISHERS": "cache,static"}, 30 * time.Second},
+		{"CDN", map[string]string{"PUBLISHERS": "cache,cdn", "CDN_PURGE_URL": "https://cdn.test/purge"}, 30 * time.Second},
+		{"deploy hook", map[string]string{"DEPLOY_HOOKS": "host=https://example.test/hook"}, 30 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			for _, name := range []string{"DEPLOY_DEBOUNCE", "PUBLISHERS", "CDN_PURGE_URL", "DEPLOY_HOOKS", "DEPLOY_HOOK_URL"} {
+				t.Setenv(name, tc.env[name])
+			}
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.DeployDebounce != tc.want {
+				t.Fatalf("DeployDebounce = %s, want %s", cfg.DeployDebounce, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadRedisPageCacheNeedsURL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("PAGE_CACHE", "redis")

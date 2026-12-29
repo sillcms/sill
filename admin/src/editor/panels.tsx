@@ -69,12 +69,13 @@ export function SeoPanel({
   const [picking, setPicking] = useState(false);
   const text = useEntryText();
   const tagline = settings.data?.languages[entry.lang]?.tagline ?? '';
-  const [title, description, robots, ogImage, slug, body, coverId, aiUsage] = watch([
+  const [title, description, robots, ogImage, slug, excerpt, body, coverId, aiUsage] = watch([
     'seo.title',
     'seo.description',
     'seo.robots',
     'seo.og_image',
     'slug',
+    'excerpt',
     'body',
     'cover_media_id',
     'seo.ai_usage',
@@ -85,7 +86,7 @@ export function SeoPanel({
   const problems = seoProblems({
     seoTitle: title,
     description,
-    excerpt: entry.excerpt,
+    excerpt,
     ogImage,
     robots,
     bodyMissingAlt,

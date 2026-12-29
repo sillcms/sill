@@ -75,7 +75,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `MAILGUN_WEBHOOK_SIGNING_KEY` | empty | HTTP webhook signing key of the Mailgun account, for the same reports from Mailgun, at least 16 characters. While it is empty, the webhook answers `404` |
 | `ADMIN_URL` | `http://localhost:5173`; required when `MAIL_DRIVER` is set and `APP_ENV=production` | Absolute `http(s)` URL of the admin app, used for links in email |
 | `WEBHOOK_ALLOW_PRIVATE_ADDRESSES` | `false` | Lets outgoing webhooks use loopback, private, link-local and other non-public addresses, when saving an endpoint and when delivering. For local development only: the server refuses to start when it is `true` and `APP_ENV` is `production` (the default) |
-| `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
+| `DEPLOY_DEBOUNCE` | `1s` when `PUBLISHERS` is only `cache` and no deploy hook is configured, `30s` otherwise | Wait after a change before it is published, so changes made together publish in one run. The job queue looks for due work every few seconds, so a change can take a few seconds longer |
 | `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |
 | `WEB_DIR` | `../web` | Astro project directory used by the static publisher |
 | `STATIC_BUILD_CMD` | `bun run build` | Command the static publisher runs in `WEB_DIR` |

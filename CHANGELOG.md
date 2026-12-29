@@ -85,6 +85,8 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Changed
 
+- **Addresses and excerpts in the entry editor:** the slug of an entry that was never published follows its title until someone types a slug, and gets a short random ending when another entry has it, so a new post is no longer published as `untitled-…`. The excerpt that lists, feeds and previews show can be edited under the title.
+- **Published changes show sooner in live mode:** with `PUBLISHERS=cache` and no deploy hook, `DEPLOY_DEBOUNCE` is now 1 second by default, so a change reaches visitors within a few seconds instead of 30. A static build, a CDN or a deploy hook keeps 30 seconds, and a value that is set always wins: remove `DEPLOY_DEBOUNCE=30s` from an existing `.env` to get the shorter wait.
 - **Breaking for integrations:** a scoped or OAuth token gets `403` when it creates, invites or reactivates a user, changes a role or publishing permission, or changes the sign-in policies. See [Check before you upgrade](docs/api/upgrading.md#check-before-you-upgrade), which also covers the next six points.
 - An `Idempotency-Key` answers only the session, token or app that used it first. When the same user sends it to the same route with another credential, the answer is `422`. Keys from before the upgrade also get `422` until their 24 hours are over.
 - A request body can have at most 3 MiB, uploads and imports excepted, an entry body 2 MiB of JSON, and the `seo` object 64 KiB.

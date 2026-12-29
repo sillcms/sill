@@ -14,6 +14,7 @@ const values: EntryFormValues = {
   translation_status: '',
   cover_media_id: null,
   comments_closed: false,
+  excerpt: '',
   focus_keyword: '',
   fields: {},
 };

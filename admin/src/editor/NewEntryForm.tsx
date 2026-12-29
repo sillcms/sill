@@ -4,14 +4,14 @@ import { Link, useBlocker, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { ApiError, sessionQuery } from '../api';
+import { sessionQuery } from '../api';
 import type { ContentField, ContentType } from '../content-model';
 import { createEntry, type EntryInput, entryKeys } from '../entries';
 import { untitledSlug } from '../entry-list';
 import { typistOf } from '../entry-save';
 import { applyServerErrors } from '../form-errors';
 import { invalidateEntryWrites, siteQuery } from '../nav';
-import { slugify } from '../slug';
+import { slugify, slugTaken, withRandomEnding } from '../slug';
 import { Button } from '../ui/Button';
 import { Field, FormAlert, Input } from '../ui/Field';
 import { Dialog } from '../ui/Overlay';
@@ -34,14 +34,12 @@ const newEntrySchema = (fields: readonly ContentField[]) =>
 
 type NewEntryValues = z.infer<ReturnType<typeof newEntrySchema>>;
 
-// Two entries of a type and language cannot share a slug, but they may share a
-// title, as a monthly meetup does. The second one gets a random ending.
 async function createWithFreeSlug(input: EntryInput, typist: string | undefined) {
   try {
     return await createEntry(input, typist);
   } catch (err) {
-    if (!(err instanceof ApiError && err.status === 409) || err.problem.code === 'user_changed') throw err;
-    return createEntry({ ...input, slug: `${input.slug.slice(0, 180)}-${untitledSlug().slice('untitled-'.length)}` }, typist);
+    if (!slugTaken(err)) throw err;
+    return createEntry({ ...input, slug: withRandomEnding(input.slug) }, typist);
   }
 }
 
