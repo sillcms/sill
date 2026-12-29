@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -33,9 +34,7 @@ func serveAdminFile(w http.ResponseWriter, r *http.Request, root string) {
 	full := filepath.Join(root, name)
 	info, err := os.Stat(full)
 	if err == nil && !info.IsDir() {
-		if filepath.Base(full) == "index.html" {
-			w.Header().Set("Cache-Control", "no-store")
-		}
+		cacheHeader(w, full)
 		http.ServeFile(w, r, full)
 		return
 	}
@@ -50,6 +49,21 @@ func serveAdminFile(w http.ResponseWriter, r *http.Request, root string) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeFile(w, r, index)
+}
+
+var hashedAssetName = regexp.MustCompile(`[-_][A-Za-z0-9_-]{8,}\.[^/]+$`)
+
+func cacheHeader(w http.ResponseWriter, file string) {
+	base := filepath.Base(file)
+	if base == "index.html" {
+		w.Header().Set("Cache-Control", "no-store")
+		return
+	}
+	if hashedAssetName.MatchString(base) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-cache")
 }
 
 func securityHeaders(h http.Header) {
