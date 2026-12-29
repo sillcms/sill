@@ -35,6 +35,7 @@ COPY --from=go-build /out/sill-server /usr/local/bin/sill-server
 COPY --from=go-build /out/sill /usr/local/bin/sill
 COPY --from=go-build /out/sill-one /usr/local/bin/sill-one
 COPY api/cmd/sill-one/static-build.sh /usr/local/bin/sill-one-static-build
+RUN chmod 0755 /usr/local/bin/sill-one-static-build
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=web-deps /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=web-deps --chown=cms:cms /opt/sill/web /opt/sill/web
