@@ -7242,6 +7242,15 @@ export interface components {
         DeployLiveState: {
             live: components["schemas"]["Deploy"] | null;
             latest_failed: components["schemas"]["Deploy"] | null;
+            cloudflare_pages?: components["schemas"]["CloudflarePagesState"];
+        };
+        /** @description The newest Cloudflare Pages upload state. Present only when the pages publisher is configured. uploaded_at is absent before the first successful upload; failure is the fixed message of the newest failed upload, or empty. */
+        CloudflarePagesState: {
+            project: string;
+            url: string;
+            /** Format: date-time */
+            uploaded_at?: string;
+            failure: string;
         };
         /** @description Key of a role: administrator, editor, author, contributor or that of a custom role. GET /api/v1/admin/roles lists them. */
         Role: string;

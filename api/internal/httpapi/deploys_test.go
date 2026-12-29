@@ -3,9 +3,12 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -785,5 +788,103 @@ func TestKeyedDeployIsAcceptedOnceWhenTheServerStopsAfterQueueing(t *testing.T) 
 				t.Fatalf("repeated request = %d %s, want the stored 202", status, raw)
 			}
 		})
+	}
+}
+
+func TestLiveDeployDoesNotReturnPagesRetryState(t *testing.T) {
+	pool := testdb.Open(t)
+	authStore := auth.NewStore(pool)
+	outputDir := t.TempDir()
+	state := `{"project":"site-one","site_url":"https://site-one.pages.dev","url":"https://site-one.pages.dev","failure":"The Cloudflare Pages upload failed; the server log has the details.","build":"20261229T120000.000000000Z-publish01","run_id":123}`
+	if err := os.WriteFile(filepath.Join(outputDir, "pages-upload.json"), []byte(state), 0o600); err != nil {
+		t.Fatalf("write pages state: %v", err)
+	}
+	app := New(Deps{
+		Pool: pool, Auth: authStore,
+		CloudflarePagesOutputDir: outputDir, CloudflarePagesProject: "site-one",
+	})
+	admin, err := authStore.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Alice Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create administrator: %v", err)
+	}
+	adminTok, _, err := authStore.CreateToken(t.Context(), admin.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create administrator token: %v", err)
+	}
+
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys/live", adminTok, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("GET /deploys/live = %d %s, want 200", status, raw)
+	}
+	for _, key := range []string{`"build"`, `"run_id"`, `"site_url"`} {
+		if strings.Contains(string(raw), key) {
+			t.Fatalf("response returns internal Pages retry field %s: %s", key, raw)
+		}
+	}
+}
+
+func TestLiveDeployIncludesCloudflarePagesState(t *testing.T) {
+	pool := testdb.Open(t)
+	authStore := auth.NewStore(pool)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	buildDir := filepath.Join(outputDir, "builds", "20261229T120000.000000000Z-publish01")
+	if err := os.MkdirAll(buildDir, 0o755); err != nil {
+		t.Fatalf("make build: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(buildDir, "index.html"), []byte("<h1>ok</h1>"), 0o644); err != nil {
+		t.Fatalf("write build: %v", err)
+	}
+	if err := os.Symlink(buildDir, filepath.Join(outputDir, "current")); err != nil {
+		t.Fatalf("link current: %v", err)
+	}
+	wrangler := filepath.Join(webDir, "wrangler")
+	script := `#!/bin/sh
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`
+	if err := os.WriteFile(wrangler, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake wrangler: %v", err)
+	}
+	publisher := &deploy.PagesPublisher{
+		OutputDir: outputDir, WebDir: webDir, Command: wrangler,
+		AccountID: "account", Token: "token", Project: "site-one", Branch: "main", Timeout: 5 * time.Second,
+	}
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("publish pages state: %v", err)
+	}
+	app := New(Deps{
+		Pool: pool, Auth: authStore,
+		CloudflarePagesOutputDir: outputDir, CloudflarePagesProject: "site-one",
+	})
+	admin, err := authStore.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Alice Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create administrator: %v", err)
+	}
+	adminTok, _, err := authStore.CreateToken(t.Context(), admin.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create administrator token: %v", err)
+	}
+
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys/live", adminTok, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("GET /deploys/live = %d %s, want 200", status, raw)
+	}
+	var response struct {
+		Data struct {
+			CloudflarePages *deploy.PagesState `json:"cloudflare_pages"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	pages := response.Data.CloudflarePages
+	if pages == nil {
+		t.Fatalf("cloudflare_pages = null in %s, want the upload state", raw)
+	}
+	if pages.URL != "https://site-one.pages.dev" || pages.UploadedAt == nil || pages.Failure != "" {
+		t.Fatalf("cloudflare_pages = %+v, want the project address, upload time and no failure", pages)
+	}
+	if strings.Contains(string(raw), "token") || strings.Contains(string(raw), "account") {
+		t.Fatalf("response carries credentials: %s", raw)
 	}
 }

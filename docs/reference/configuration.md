@@ -30,7 +30,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance; ignored by `redis`, whose `maxmemory` setting bounds it |
 | `PAGE_CACHE_REDIS_URL` | empty | `redis://` or `rediss://` URL of the Redis or Valkey server; required when `PAGE_CACHE=redis` |
 | `PAGE_CACHE_TTL` | empty | One lifetime for every page kind that has none saved in **Settings > Cache** (Go duration, minimum `1s`). It does not change the search page, the public API and redirects. Empty: each kind has [its own default](../guides/caching-and-publishing.md#cache-lifetimes) |
-| `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `static`, `cdn`; static mode requires `static`. `webhook` is still accepted for existing configurations, but deploy hooks run from `DEPLOY_HOOKS` or `DEPLOY_HOOK_URL` without it |
+| `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `static`, `pages`, `cdn`; static mode requires `static`, and `pages` requires `static`. `webhook` is still accepted for existing configurations, but deploy hooks run from `DEPLOY_HOOKS` or `DEPLOY_HOOK_URL` without it |
 | `CDN_PURGE_URL` | empty | Purge endpoint of the CDN in front of the site, an absolute http(s) URL; required when `PUBLISHERS` includes `cdn`. See [Purging a CDN](../guides/caching-and-publishing.md#purging-a-cdn) |
 | `CDN_PURGE_METHOD` | `POST` | HTTP method of the purge request: `POST`, `PUT`, `PATCH` or `DELETE` |
 | `CDN_PURGE_AUTH_HEADER` | `Authorization` | Header that carries `CDN_PURGE_AUTH` |
@@ -80,6 +80,10 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `WEB_DIR` | `../web` | Astro project directory used by the static publisher |
 | `STATIC_BUILD_CMD` | `bun run build` | Command the static publisher runs in `WEB_DIR` |
 | `STATIC_BUILD_TIMEOUT` | `10m` | Maximum runtime of one static build (Go duration) |
+| `CLOUDFLARE_ACCOUNT_ID` | empty | Cloudflare account id for the `pages` publisher; required when `PUBLISHERS` includes `pages` |
+| `CLOUDFLARE_API_TOKEN` | empty | Cloudflare API token for the `pages` publisher, with only the account's Cloudflare Pages Edit permission; required when `PUBLISHERS` includes `pages`. It stays in server configuration and is never stored in the database or returned by the API |
+| `CLOUDFLARE_PAGES_PROJECT` | empty | Existing Cloudflare Pages project name; required when `PUBLISHERS` includes `pages`. The publisher never creates it |
+| `CLOUDFLARE_PAGES_BRANCH` | `main` | Branch name passed to `wrangler pages deploy`; use the project's production branch for the project address |
 | `CMS_API_URL` | `http://localhost:8795` | API base URL used by the front door, Astro renderer and static publisher |
 | `MCP_PUBLIC_URL` | empty | The public URL of the MCP endpoint, e.g. `https://cms.example.com/mcp`; empty means the site publishes no MCP discovery files. It must be an absolute `http(s)` URL when set |
 | `CMS_MEDIA_URL` | `SITE_URL` | Front door origin the renderer and static builds read `/media/` files from to resize them. Read when the site is built (a build argument of the `web` image), not when it runs; use an internal address such as `http://api:8080` when the public URL is not reachable from the renderer. Resized image URLs name only the `/media/` path, so the API needs no copy of this value. A static build leaves out an image it cannot fetch and logs a warning |

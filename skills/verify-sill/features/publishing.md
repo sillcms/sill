@@ -9,7 +9,7 @@ Editors and administrators read the live publish state and publishing history, r
 
 ## Sub-features
 
-- `publishing-live` shows the live site's last successful publish, who started it, its duration and page count, or the newest failure after it.
+- `publishing-live` shows the live site's last successful publish, who started it, its duration and page count, or the newest failure after it. With the `pages` publisher configured it also shows the Cloudflare Pages address, last upload and last fixed failure message.
 - `publishing-history` lists publish, republish, cache clear and hook runs newest first, with paging.
 - `publishing-republish` queues a whole-site republish from `Republish site`.
 - `publishing-retry` queues a finished publish or cache clear again with `Run again`.
@@ -29,11 +29,15 @@ Preconditions:
 
 - `vs doctor` passes. The seed's writes have finished as one successful publish row; no deploy hook or CDN is configured.
 
-- **Open.** `vs drive open /publishing --as admin`. Heading `Publishing`; `Live site` is `Live`; the `Publishing history` table has a first row whose `What` starts `Created redirect '/old-about' and`; `Clear cached pages` has `Addresses`, `Clear addresses` and `Clear everything`; `Deploy hooks` says `No deploy hook configured`; `CDN purging` is `Not configured`. Record `vs drive snapshot --path publishing/initial.aria.yml`.
+- **Open.** `vs drive open /publishing --as admin`. Heading `Publishing`; `Live site` is `Live`; the `Publishing history` table has a first row whose `What` starts `Created redirect '/old-about' and`; `Clear cached pages` has `Addresses`, `Clear addresses` and `Clear everything`; `Deploy hooks` says `No deploy hook configured`; `CDN purging` is `Not configured`. Record `vs drive snapshot --path publishing/initial.aria.yml`. The usual verification stack has no `pages` publisher, so no Cloudflare Pages row appears.
 - **Warm the cache.** `vs drive http GET /about/ --out publishing/about-warm-1.json`, then `vs drive http GET /about/ --out publishing/about-warm-2.json`. The first answer may say `"rendered":true`; the second says `"rendered":false`: the cache served it. Warm a second page too: `vs drive http GET /blog/seed-post-one/ --out publishing/post-warm-1.json`, then `vs drive http GET /blog/seed-post-one/ --out publishing/post-warm-2.json` says `"rendered":false`.
 - **Clear one address.** `vs drive fill --role textbox --name Addresses --value /about`, `vs drive click --role button --name "Clear addresses"`, then `vs drive expect --text "Clearing /about."`. When the run finishes, `vs drive expect --text "Purged the address /about" --timeout 15000` passes and the row names `Verify admin`. Cross-check: `vs drive api GET "/api/v1/admin/deploys?limit=1" --out publishing/deploys.json` has `"status":"succeeded"` and `"summary":"Purged the address /about"`.
 - **Miss, then hit, with the second page still cached.** `vs drive http GET /about/ --out publishing/about-purged-1.json` says `"rendered":true`; `vs drive http GET /about/ --out publishing/about-purged-2.json` says `"rendered":false`. `vs drive http GET /blog/seed-post-one/ --out publishing/post-after-purge.json` still says `"rendered":false`: clearing `/about` left its cached copy alone.
 - **Proof.** `vs drive snapshot --path publishing/after-purge.aria.yml` after the row appears, `vs drive shot --path publishing/after-purge.png`, and `vs drive shot --path publishing/after-purge-mobile.png --mobile` for the stacked history rows.
+
+### Cloudflare Pages rows
+
+The `pages` publisher is not part of the usual verification stack, because uploads must never reach Cloudflare. To check these rows, run the API with `PUBLISHERS=static,pages`, static-mode settings and a throwaway `STATIC_OUTPUT_DIR` that already has a `current` build, then write a `pages-upload.json` state with a made-up project and no failure. **Live site** shows `Cloudflare Pages`, the project address as a link and `Last upload`. Adding the fixed `failure` text to that file shows `Last failure`; the API response never carries credentials or raw upload output. Capture desktop and mobile screenshots of both states.
 
 ## Gotchas
 

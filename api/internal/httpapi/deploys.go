@@ -132,6 +132,14 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if d.CloudflarePagesProject != "" {
+			pages, err := deploy.ReadPagesState(d.CloudflarePagesOutputDir, d.CloudflarePagesProject)
+			if err != nil {
+				return err
+			}
+			pages.Project = d.CloudflarePagesProject
+			state.CloudflarePages = &pages
+		}
 		u, _ := auth.UserFromContext(c)
 		for _, r := range []*deploy.Run{state.Live, state.LatestFailed} {
 			if r != nil {
