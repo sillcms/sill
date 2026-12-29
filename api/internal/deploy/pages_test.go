@@ -2,6 +2,7 @@ package deploy_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,5 +161,35 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.page
 	}
 	if _, statErr := os.Stat(argsLog); !os.IsNotExist(statErr) {
 		t.Fatalf("wrangler ran for an oversized file; stat error = %v", statErr)
+	}
+}
+
+func TestPagesPublisherRefusesABuildOverThePagesFileLimit(t *testing.T) {
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	buildDir := writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	manyDir := filepath.Join(buildDir, "many")
+	if err := os.Mkdir(manyDir, 0o755); err != nil {
+		t.Fatalf("make many dir: %v", err)
+	}
+	for i := 0; i < 20000; i++ {
+		name := filepath.Join(manyDir, fmt.Sprintf("%05d.txt", i))
+		if err := os.WriteFile(name, []byte("x"), 0o644); err != nil {
+			t.Fatalf("write file %d: %v", i, err)
+		}
+	}
+	argsLog := filepath.Join(logDir, "args")
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+	if err == nil || !strings.Contains(err.Error(), filepath.Join("many", "19999.txt")) || !strings.Contains(err.Error(), "20,000 file limit") {
+		t.Fatalf("Publish error = %v, want many/19999.txt named with the 20,000 file limit", err)
+	}
+	if _, statErr := os.Stat(argsLog); !os.IsNotExist(statErr) {
+		t.Fatalf("wrangler ran for a build over the file limit; stat error = %v", statErr)
 	}
 }
