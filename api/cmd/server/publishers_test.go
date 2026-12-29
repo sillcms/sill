@@ -75,3 +75,26 @@ func TestNewPublishersLiveWebhookUsesTheDeployHookStore(t *testing.T) {
 		t.Fatalf("second publisher = %T, want the deploy hook store", publishers[1])
 	}
 }
+
+func TestNewPublishersRunsPagesAfterStatic(t *testing.T) {
+	publishers := newPublishers(config.Config{
+		SiteRenderMode: "static", PageCache: "off", Publishers: []string{"pages", "static"},
+		StaticOutputDir: "out", WebDir: "web", StaticBuildTimeout: 1,
+		CloudflareAccountID: "account", CloudflareAPIToken: "token", CloudflarePagesProject: "site", CloudflarePagesBranch: "main",
+		SiteURL: "https://site.example",
+	}, nil, nil, nil)
+
+	if len(publishers) != 3 {
+		t.Fatalf("publishers len = %d, want cache, static and pages", len(publishers))
+	}
+	if _, ok := publishers[1].(*deploy.StaticPublisher); !ok {
+		t.Fatalf("second publisher = %T, want *deploy.StaticPublisher", publishers[1])
+	}
+	pages, ok := publishers[2].(*deploy.PagesPublisher)
+	if !ok {
+		t.Fatalf("third publisher = %T, want *deploy.PagesPublisher", publishers[2])
+	}
+	if pages.OutputDir != "out" || pages.WebDir != "web" || pages.AccountID != "account" || pages.Token != "token" || pages.Project != "site" || pages.Branch != "main" || pages.SiteURL != "https://site.example" {
+		t.Fatalf("pages publisher = %+v, want the Cloudflare Pages settings", pages)
+	}
+}
