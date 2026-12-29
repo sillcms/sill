@@ -2,8 +2,11 @@
 package one
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -24,4 +27,53 @@ func CheckPostgreSQLVersion(dataDir, major string) error {
 		return nil
 	}
 	return fmt.Errorf("PostgreSQL data directory is version %s, but this image runs PostgreSQL %s; do not start it here: make a backup with the old image, replace /data with an empty volume, start this image and restore the backup", version, major)
+}
+
+// PostgreSQLLayout locates the database files and server programs in the image.
+type PostgreSQLLayout struct {
+	DataDir   string
+	SocketDir string
+	BinDir    string
+}
+
+// PostgreSQLMajor is the server major version the image carries.
+const PostgreSQLMajor = "17"
+
+// PreparePostgreSQL creates a first data directory with passwordless access
+// only on the local socket. Host authentication needs a password, and the
+// server starts with no network listener, so no network port accepts one.
+func PreparePostgreSQL(ctx context.Context, layout PostgreSQLLayout, stdout, stderr io.Writer) (bool, error) {
+	if err := CheckPostgreSQLVersion(layout.DataDir, PostgreSQLMajor); err != nil {
+		return false, err
+	}
+	if err := secureDir(layout.SocketDir); err != nil {
+		return false, fmt.Errorf("PostgreSQL socket directory: %w", err)
+	}
+	if _, err := os.Stat(filepath.Join(layout.DataDir, "PG_VERSION")); err == nil {
+		return false, secureDir(layout.DataDir)
+	} else if !os.IsNotExist(err) {
+		return false, fmt.Errorf("read PostgreSQL data directory: %w", err)
+	}
+	if err := secureDir(layout.DataDir); err != nil {
+		return false, fmt.Errorf("PostgreSQL data directory: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(layout.BinDir, "initdb"),
+		"-D", layout.DataDir,
+		"--username=cms",
+		"--auth-local=trust",
+		"--auth-host=scram-sha-256",
+	)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		return false, fmt.Errorf("initialize PostgreSQL: %w", err)
+	}
+	return true, nil
+}
+
+func secureDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0o700)
 }
