@@ -11,6 +11,7 @@ import { ReleaseNameDialog, ReleasePreviewLinksDialog, StatusBadge, useReleaseTi
 import {
   addToRelease,
   chooseVersion,
+  commentPinText,
   compareQuery,
   deleteRelease,
   mayChangeEntries,
@@ -262,7 +263,8 @@ function ReleasePage() {
                     </td>
                     <td data-label="Stage">{STAGE_WORDS[entry.stage]}</td>
                     <td>
-                      <Badge tone={entry.kind === 'new' ? 'vio' : 'default'}>{entry.kind === 'new' ? 'New' : 'Update'}</Badge>
+                      <Badge tone={entry.kind === 'new' ? 'vio' : 'default'}>{entry.kind === 'new' ? 'New' : 'Update'}</Badge>{' '}
+                      {entry.closes_comments && <Badge tone="warn">Closes comments on publish</Badge>}
                     </td>
                     <td>
                       <ReadyBadge entry={entry} status={release.status} />
@@ -550,7 +552,7 @@ function CompareDialog({ releaseId, entry, onClose }: { releaseId: string; entry
           <dt>Body</dt>
           <dd>{c.body_changed ? 'The body changed. Open the entry to read the latest version.' : 'Unchanged.'}</dd>
           <dt>Comments</dt>
-          <dd>{c.comments_closed_changed ? (c.pinned.comments_closed ? 'Closes comments.' : 'Reopens comments.') : 'Unchanged.'}</dd>
+          <dd>{commentPinText({ pinClosed: c.pinned.comments_closed, liveClosed: c.live_comments_closed, draftClosed: c.latest.comments_closed, draftDiffers: c.comments_closed_changed })}</dd>
         </dl>
       )}
     </Dialog>

@@ -922,6 +922,87 @@ func TestReleaseComparesAndPreviewsPinnedCommentsClosed(t *testing.T) {
 	}
 }
 
+func TestReleaseCompareReportsTheLiveCommentState(t *testing.T) {
+	f := newReleaseFixture(t)
+	entry := f.entry(t, "live-comments-"+uuid.NewString()[:8], "Live comments")
+	if _, err := f.content.SetStatus(t.Context(), entry.ID, "published"); err != nil {
+		t.Fatal(err)
+	}
+	release, err := f.store.Create(t.Context(), "Live comments", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	closed := true
+	in := content.Input{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang, Title: entry.Title, CommentsClosed: &closed}
+	if _, err := f.content.Save(t.Context(), entry.ID, in, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := f.store.Compare(t.Context(), release.ID, entry.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LiveCommentsClosed {
+		t.Errorf("live comments_closed = true, want false: the close is only in the draft")
+	}
+	if _, err := f.store.Use(t.Context(), release.ID, entry.ID, "latest", f.editor); err != nil {
+		t.Fatal(err)
+	}
+	c, err = f.store.Compare(t.Context(), release.ID, entry.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.CommentsClosedChanged {
+		t.Errorf("comments_closed_changed = true, want false: the closed pin and draft agree")
+	}
+	if c.LiveCommentsClosed {
+		t.Errorf("live comments_closed after repinning = true, want false: the live entry is still open")
+	}
+}
+
+func TestReleaseListsPinThatClosesLiveComments(t *testing.T) {
+	f := newReleaseFixture(t)
+	entry := f.entry(t, "closes-comments-"+uuid.NewString()[:8], "Closes comments")
+	if _, err := f.content.SetStatus(t.Context(), entry.ID, "published"); err != nil {
+		t.Fatal(err)
+	}
+	closed := true
+	in := content.Input{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang, Title: entry.Title, CommentsClosed: &closed}
+	if _, err := f.content.Save(t.Context(), entry.ID, in, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	release, err := f.store.Create(t.Context(), "Closes comments", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, _, err = f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(release.Entries) != 1 {
+		t.Fatalf("release entries = %+v, want the one entry", release.Entries)
+	}
+	if release.Entries[0].ChangedSincePin {
+		t.Error("changed_since_pin = true, want false: the pin is the latest draft")
+	}
+	if !release.Entries[0].ClosesComments {
+		t.Error("closes_comments = false, want true: publishing the unchanged pin closes live comments")
+	}
+	if _, err := f.store.Publish(t.Context(), release.ID, nil, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	release, err = f.store.Get(t.Context(), release.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.Entries[0].ClosesComments {
+		t.Error("closes_comments after publishing = true, want false: live comments are already closed")
+	}
+}
+
 func TestReleasePinLeavesHiddenValuesOfAnotherTypeBehind(t *testing.T) {
 	f := newReleaseFixture(t)
 	declare := func(key string, fields ...model.Field) model.Type {

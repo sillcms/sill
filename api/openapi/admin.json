@@ -29055,7 +29055,7 @@
           "latest",
           "title_changed",
           "excerpt_changed",
-          "body_changed", "fields_changed", "comments_closed_changed"
+          "body_changed", "fields_changed", "comments_closed_changed", "live_comments_closed"
         ],
         "properties": {
           "entry_id": {
@@ -29070,6 +29070,10 @@
           },
           "latest": {
             "$ref": "#/components/schemas/ReleaseVersion"
+          },
+          "live_comments_closed": {
+            "type": "boolean",
+            "description": "Whether comments are closed on the live entry."
           },
           "title_changed": {
             "type": "boolean",
@@ -29241,6 +29245,7 @@
           "kind",
           "ready",
           "changed_since_pin",
+          "closes_comments",
           "pinned_version",
           "added_at"
         ],
@@ -29286,6 +29291,10 @@
           "changed_since_pin": {
             "type": "boolean",
             "description": "True when the entry version moved after the pin."
+          },
+          "closes_comments": {
+            "type": "boolean",
+            "description": "True when publishing the pin closes comments on the live entry."
           },
           "pinned_version": {
             "type": "integer",
