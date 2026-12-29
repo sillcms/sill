@@ -303,9 +303,10 @@ func TestReadMarkdownTakesLittleTime(t *testing.T) {
 		files[name] = file
 	}
 	for name, file := range files {
-		// Most take well under a second; the rest is room for a slow machine. A
-		// busy one can take many times longer once, a slow reader every time.
-		const limit = 3 * time.Second
+		// Most take well under a second, but a slow GitHub machine needs almost
+		// 4 seconds for one. The slow readers this caught took about 70. A busy
+		// machine can take many times longer once, a slow reader every time.
+		const limit = 8 * time.Second
 		took := time.Duration(math.MaxInt64)
 		for try := 0; try < 3 && took > limit; try++ {
 			start := cpuTime(t)
