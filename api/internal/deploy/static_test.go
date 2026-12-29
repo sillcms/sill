@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,12 @@ import (
 	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
 )
+
+type staticErrorDriver struct{ err error }
+
+func (d staticErrorDriver) Put(context.Context, string, io.Reader, int64, string) error { return d.err }
+func (d staticErrorDriver) Open(context.Context, string) (io.ReadCloser, error)         { return nil, d.err }
+func (d staticErrorDriver) Delete(context.Context, string) error                        { return d.err }
 
 func writeStaticBuildScript(t *testing.T, webDir, body string) string {
 	t.Helper()
@@ -318,6 +325,45 @@ EOF
 	}
 	if _, err := os.Stat(filepath.Join(current, "media/2026/12/00000000-0000-4000-8000-000000000009.png")); !os.IsNotExist(err) {
 		t.Fatalf("missing upload has a file in the build: %v", err)
+	}
+}
+
+func TestStaticPublisherMediaReadErrorKeepsTheLastBuildCurrent(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	key := "2026/12/00000000-0000-4000-8000-000000000001.png"
+	driver, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := "image bytes"
+	if err := driver.Put(t.Context(), key, bytes.NewReader([]byte(body)), int64(len(body)), "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<img src="/media/2026/12/00000000-0000-4000-8000-000000000001.png">' > "$ASTRO_OUT_DIR/index.html"
+`)
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	publisher.Media = driver
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("first Publish: %v", err)
+	}
+	before := currentStaticBuild(t, outputDir)
+
+	publisher.Media = staticErrorDriver{err: errors.New("storage offline")}
+	err = publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+	if err == nil {
+		t.Fatal("second Publish error = nil, want the media read error")
+	}
+	for _, want := range []string{"copy media upload " + key, "storage offline"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("second Publish error = %q, want %q", err.Error(), want)
+		}
+	}
+	if after := currentStaticBuild(t, outputDir); after != before {
+		t.Fatalf("current = %q after failure, want unchanged %q", after, before)
 	}
 }
 
