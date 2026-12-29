@@ -2,10 +2,12 @@ package deploy
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,7 +111,12 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return nil
 	}
 	cmd.WaitDelay = 2 * time.Second
+	stdout := &limitedBuffer{limit: 64 * 1024}
+	stderr := &limitedBuffer{limit: 64 * 1024}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
+		logPagesUploadOutput(ctx, stdout.String()+stderr.String(), p.Token, p.AccountID)
 		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) {
 			return recordPagesFailure(outputDir, p.Project, ReasonPagesTimedOut,
 				withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))
@@ -130,6 +137,37 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return withReason(ReasonOther, fmt.Errorf("record pages upload: %w", err))
 	}
 	return nil
+}
+
+type limitedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	room := b.limit - b.buf.Len()
+	if room > 0 {
+		if len(p) > room {
+			_, _ = b.buf.Write(p[:room])
+		} else {
+			_, _ = b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string { return b.buf.String() }
+
+func logPagesUploadOutput(ctx context.Context, output, token, accountID string) {
+	if token != "" {
+		output = strings.ReplaceAll(output, token, "[redacted]")
+	}
+	if accountID != "" {
+		output = strings.ReplaceAll(output, accountID, "[redacted]")
+	}
+	if output != "" {
+		slog.ErrorContext(ctx, "pages upload output", "event", "deploy.pages_upload_output", "output", output)
+	}
 }
 
 var pagesEnvNames = map[string]bool{

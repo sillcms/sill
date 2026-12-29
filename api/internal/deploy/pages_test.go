@@ -1,8 +1,10 @@
 package deploy_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -330,5 +332,33 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 	second := lastRun(t, pool)
 	if second.Status != "succeeded" || second.Kind != deploy.KindRepublish {
 		t.Fatalf("retry run = %+v, want a succeeded republish", second)
+	}
+}
+
+func TestPagesPublisherLogsUploadOutputWithoutCredentials(t *testing.T) {
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	command := writeFakeWrangler(t, logDir, `
+printf '%s\n' 'upload failed for token-1 in account-1' >&2
+printf '%s\n' '{"type":"command-failed","version":1,"message":"upload failed"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+exit 1
+`)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the upload failure")
+	}
+	text := logs.String()
+	if !strings.Contains(text, "upload failed for") {
+		t.Fatalf("server log misses the scrubbed upload output:\n%s", text)
+	}
+	if strings.Contains(text, "token-1") || strings.Contains(text, "account-1") {
+		t.Fatalf("server log carries upload credentials:\n%s", text)
 	}
 }
