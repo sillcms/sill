@@ -662,6 +662,9 @@ func loadStartupConfig() (config.Config, error) {
 	if err := cfg.CheckPrivateDirs(); err != nil {
 		return cfg, err
 	}
+	if cfg.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
+		slog.Warn("ADMIN_URL is not set; copied invite and password links point to http://localhost:5173", "event", "config.admin_url_fallback")
+	}
 	return cfg, nil
 }
 
