@@ -1,6 +1,6 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pressable } from '../ui/Button';
-import { Calendar, ChevronDown, Folder, Image as ImageIcon, Link2, MessageSquare, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
+import { AlignLeft, Calendar, ChevronDown, Folder, Image as ImageIcon, Link2, MessageSquare, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { type ContentField, contentModelQuery } from '../content-model';
@@ -29,11 +29,12 @@ import { Switch } from '../ui/Choice';
 import { publicCommentsQuery } from '../settings';
 import { LoadError } from '../ui/Page';
 import { EntryCustomFields } from './CustomFields';
+import { useEntryText } from './entry-text';
 import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
 import { fileName, publishDateText } from './view';
 
-// The details under the title: slug, publish date, author, the terms of each
+// The details under the title: slug, excerpt, publish date, author, the terms of each
 // taxonomy that covers the entry's type, and cover. On a phone they fold into
 // one row that opens them.
 export function Details({
@@ -65,6 +66,7 @@ export function Details({
   const [open, setOpen] = useState(customFields.length > 0);
   const [picking, setPicking] = useState(false);
   const coverId = watch('cover_media_id');
+  const text = useEntryText();
   const commentsClosed = watch('comments_closed');
   // The picked image shows at once; the id goes out with the next save.
   const [cover, setCover] = useState<{ url: string; name: string } | null>(
@@ -80,7 +82,7 @@ export function Details({
       <button type="button" className="ed-details-toggle" aria-expanded={open} aria-controls={`entry-details${customFields.length > 0 ? ' entry-custom-fields' : ''} entry-references`} onClick={() => setOpen(!open)}>
         <span className="ed-row">
           <SlidersHorizontal size={16} aria-hidden />
-          Details: slug, date, author, terms
+          Details: slug, excerpt, date, author, terms
         </span>
         <ChevronDown size={16} aria-hidden className="ed-chev" />
       </button>
@@ -103,6 +105,23 @@ export function Details({
             <span id="slug-help" className="visually-hidden">
               {slugHelp}
             </span>
+          </dd>
+
+          <dt>
+            <AlignLeft size={16} aria-hidden />
+            <label htmlFor="excerpt">Excerpt</label>
+          </dt>
+          <dd className="ed-dd-input" data-invalid={errors.excerpt ? '' : undefined}>
+            <textarea
+              id="excerpt"
+              className="ed-excerpt"
+              {...text}
+              rows={1}
+              placeholder="A short summary for lists, feeds and previews"
+              {...register('excerpt')}
+              aria-invalid={errors.excerpt ? true : undefined}
+              aria-describedby={errors.excerpt ? 'excerpt-error' : undefined}
+            />
           </dd>
 
           <dt>
@@ -193,6 +212,11 @@ export function Details({
       {errors.slug && (
         <p id="slug-error" className="ed-error" role="alert">
           Slug: {errors.slug.message}
+        </p>
+      )}
+      {errors.excerpt && (
+        <p id="excerpt-error" className="ed-error" role="alert">
+          {errors.excerpt.message}
         </p>
       )}
       <MediaPicker

@@ -280,7 +280,9 @@ display those fields.
 
 Redirect writes, including the automatic redirect for a moved published entry, record the `redirects` tag: the front door checks redirects before the page cache, so no cached page has to be purged. Term writes record `term:<id>`, and renaming or deleting a term also records `list:post:<lang>`; a write to a published entry also records `term:<id>` for every category and tag it was on, so their archives refresh. Menu writes record `site`, because navigation can appear on every page; publishing, unpublishing, moving or deleting an entry that a menu links to adds the same tag. When the API starts with another [content model](content-types.md) than the site was last published under, it records `site` once.
 
-When the debounce settles, the worker atomically drains all pending tags and runs every driver in
+The debounce is `DEPLOY_DEBOUNCE`. By default it is one second when a publish only removes cached pages, so
+visitors see a change within a few seconds, and 30 seconds with a static build, a CDN or a deploy hook.
+When it is over, the worker atomically drains all pending tags and runs every driver in
 `PUBLISHERS` (comma-separated, default `cache`):
 
 - `cache`: broadcasts those tags as page-cache purges through PostgreSQL NOTIFY.
