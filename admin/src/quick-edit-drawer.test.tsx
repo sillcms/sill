@@ -11,11 +11,14 @@ import { contentModelQuery } from './content-model';
 import { type Entry, entryKeys } from './entries';
 import { siteQuery } from './nav';
 import { QuickEditDrawer } from './QuickEdit';
+import { closeToasts } from './toast';
+import { Toasts } from './Toasts';
 import { EVENT_MODEL } from './test-content-model';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
+  closeToasts();
 });
 
 const admin: Profile = {
@@ -86,11 +89,38 @@ async function renderDrawer(direction: 'ltr' | 'rtl' = 'ltr', profile = admin, e
     mounted.render(
       <QueryClientProvider client={client}>
         <RouterProvider router={router} />
+        <Toasts />
       </QueryClientProvider>,
     );
   });
   return { client, mounted };
 }
+
+
+test('saving a published entry says the change is not live yet', async () => {
+  const published = { ...entry, status: 'published' as const };
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (init?.method === 'PUT' && url.pathname.endsWith('/entries/e1')) {
+        return Response.json({ data: { ...published, version: 3, has_draft: true } });
+      }
+      if (url.pathname.endsWith('/entries/e1')) return Response.json({ data: published });
+      return Response.json({ data: [] });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const { mounted } = await renderDrawer('ltr', admin, published);
+  try {
+    const form = () => document.querySelector<HTMLFormElement>('#quick-edit');
+    await settle(() => form() !== null);
+    await act(async () => form()?.requestSubmit());
+    await settle(() => document.body.textContent?.includes('Saved to the working draft.') ?? false);
+    expect(document.body.textContent).toContain('Saved to the working draft. The change is not live yet.');
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});
 
 test('a quick edit save after a 409 keeps the opened version instead of overwriting', async () => {
   const ifMatch: (string | null)[] = [];

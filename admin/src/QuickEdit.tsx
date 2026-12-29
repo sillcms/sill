@@ -241,7 +241,7 @@ function QuickEditForm({
       void queryClient.invalidateQueries({ queryKey: entryTermsKey(saved.id) });
       void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
       void queryClient.invalidateQueries({ queryKey: translationKeys.all });
-      showToast(saved.has_draft ? 'Saved to the working draft.' : 'Entry saved.');
+      showToast(saved.has_draft ? 'Saved to the working draft. The change is not live yet.' : 'Entry saved.');
       onSaved();
     },
     meta: { errorToast: false },
