@@ -99,10 +99,19 @@ func unreserved(c byte) bool {
 // limits, then drops trailing dashes. It does not otherwise change or validate
 // s; callers validate the result before storing it.
 func Truncate(s string) string {
+	return truncate(s, MaxBytes, MaxScalarValues)
+}
+
+// TruncateBytes is Truncate with a smaller byte limit.
+func TruncateBytes(s string, maxBytes int) string {
+	return truncate(s, maxBytes, MaxScalarValues)
+}
+
+func truncate(s string, maxBytes, maxScalars int) string {
 	bytes, scalars, end := 0, 0, 0
 	for i, r := range s {
 		size := utf8.RuneLen(r)
-		if bytes+size > MaxBytes || scalars == MaxScalarValues {
+		if bytes+size > maxBytes || scalars == maxScalars {
 			break
 		}
 		bytes += size

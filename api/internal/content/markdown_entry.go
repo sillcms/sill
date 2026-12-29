@@ -346,11 +346,8 @@ func (b *mdBody) notes() []string {
 	return list
 }
 
-var slugSeparator = regexp.MustCompile(`[^a-z0-9]+`)
-
 func slugFrom(s string) string {
-	slug := strings.Trim(slugSeparator.ReplaceAllString(strings.ToLower(s), "-"), "-")
-	return strings.TrimRight(slug[:min(len(slug), 200)], "-")
+	return slug.FromTitle(s)
 }
 
 // imageSizes returns the size of each of srcs that is an image in the media library.
