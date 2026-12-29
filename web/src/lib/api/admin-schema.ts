@@ -7560,6 +7560,9 @@ export interface components {
                 name: string;
                 /** @enum {string} */
                 direction: "ltr" | "rtl";
+                /** @description Empty for the default language */
+                url_prefix: string;
+                is_default: boolean;
             }[];
         };
         AdminShellSearch: {

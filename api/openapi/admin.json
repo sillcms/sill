@@ -26056,7 +26056,9 @@
               "required": [
                 "code",
                 "name",
-                "direction"
+                "direction",
+                "url_prefix",
+                "is_default"
               ],
               "properties": {
                 "code": {
@@ -26071,6 +26073,13 @@
                     "ltr",
                     "rtl"
                   ]
+                },
+                "url_prefix": {
+                  "type": "string",
+                  "description": "Empty for the default language"
+                },
+                "is_default": {
+                  "type": "boolean"
                 }
               }
             }

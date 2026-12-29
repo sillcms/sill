@@ -3,8 +3,9 @@ import { Pressable } from '../ui/Button';
 import { AlignLeft, Calendar, ChevronDown, Folder, Image as ImageIcon, Link2, MessageSquare, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
-import { type ContentField, contentModelQuery } from '../content-model';
+import { type ContentField, contentModelQuery, contentType } from '../content-model';
 import type { Entry } from '../entries';
+import { siteQuery } from '../nav';
 import { ReferencedBy } from '../entry-references';
 import { ApiError } from '../api';
 import {
@@ -33,6 +34,23 @@ import { useEntryText } from './entry-text';
 import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
 import { fileName, publishDateText } from './view';
+
+// The address the type's URL pattern gives the saved slug, with the language
+// prefix. The whole origin is shown because the slug alone is not what a
+// visitor types or copies.
+function publicAddress(
+  site: { site_url: string; languages: readonly { code: string; url_prefix: string; is_default: boolean }[] } | undefined,
+  type: ReturnType<typeof contentType>,
+  entryType: string,
+  lang: string,
+  slug: string,
+): string {
+  if (!site?.site_url || !type?.url_pattern || !slug) return '';
+  const language = site.languages.find((l) => l.code === lang);
+  const prefix = language && !language.is_default ? `${language.url_prefix.replace(/^\/+|\/+$/g, '')}/` : '';
+  const path = entryType === 'page' && slug === 'home' ? `/${prefix}` : `/${prefix}${type.url_pattern.replace(/^\/+/, '').replaceAll('{slug}', slug)}/`;
+  return `${site.site_url.replace(/\/+$/, '')}${path}`;
+}
 
 // The details under the title: slug, excerpt, publish date, author, the terms of each
 // taxonomy that covers the entry's type, and cover. On a phone they fold into
@@ -74,8 +92,12 @@ export function Details({
   );
   const shownCover = coverId ? cover : null;
   const { data: model } = useQuery(contentModelQuery);
+  const site = useQuery(siteQuery);
   const publicComments = useQuery(publicCommentsQuery);
   const takesComments = Boolean(publicComments.data?.enabled && publicComments.data.types.includes(entry.type));
+  const slug = watch('slug');
+  const publicSlug = entry.status === 'published' ? entry.live?.slug ?? entry.slug : slug;
+  const address = publicAddress(site.data, contentType(model, entry.type), entry.type, entry.lang, publicSlug);
 
   return (
     <div className="ed-details" data-open={open || undefined}>
@@ -105,6 +127,13 @@ export function Details({
             <span id="slug-help" className="visually-hidden">
               {slugHelp}
             </span>
+            {address && entry.status === 'published' ? (
+              <a className="ui-help ed-address" href={address} target="_blank" rel="noreferrer">
+                {address}
+              </a>
+            ) : address ? (
+              <span className="ui-help ed-address">{address}</span>
+            ) : null}
           </dd>
 
           <dt>

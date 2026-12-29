@@ -75,8 +75,8 @@ async function renderPage(role: Profile['role'], section: SettingsSection = 'gen
     site_url: 'https://example.org',
     timezone: 'UTC',
     languages: [
-      { code: 'en', name: 'English', direction: 'ltr' },
-      { code: 'ar', name: 'العربية', direction: 'rtl' },
+      { code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true },
+      { code: 'ar', name: 'العربية', direction: 'rtl', url_prefix: 'ar', is_default: false },
     ],
   });
   const routes = { general: SettingsRoute, seo: SeoRoute, editorial: EditorialRoute, publishing: PublishingRoute, cache: CacheRoute };

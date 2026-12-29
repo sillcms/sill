@@ -17,8 +17,10 @@ type siteBody struct {
 	SiteURL   string `json:"site_url"`
 	Timezone  string `json:"timezone"`
 	Languages []struct {
-		Code string `json:"code"`
-		Name string `json:"name"`
+		Code      string `json:"code"`
+		Name      string `json:"name"`
+		URLPrefix string `json:"url_prefix"`
+		IsDefault bool   `json:"is_default"`
 	} `json:"languages"`
 }
 
@@ -28,7 +30,7 @@ func TestAdminSiteForEveryRole(t *testing.T) {
 		d.Languages = languages.NewStore(d.Pool, &testdb.Notifier{})
 	})
 	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "fr", "de") })
-	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, name, url_prefix) VALUES ('fr', 'Français', 'fr'), ('de', 'Deutsch', 'de')
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, name, url_prefix) VALUES ('fr', 'Français', 'francais'), ('de', 'Deutsch', 'de')
 		ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, active = true`); err != nil {
 		t.Fatal(err)
 	}
@@ -48,11 +50,16 @@ func TestAdminSiteForEveryRole(t *testing.T) {
 				t.Errorf("site = %+v", got)
 			}
 			codes := make([]string, 0, len(got.Languages))
+			prefixes := map[string]string{}
 			for _, l := range got.Languages {
 				codes = append(codes, l.Code)
+				prefixes[l.Code] = l.URLPrefix
 			}
 			if len(codes) == 0 || codes[0] != "en" || !slices.Contains(codes, "fr") || slices.Contains(codes, "de") {
 				t.Errorf("languages = %v, want en first, fr, and not the inactive de", codes)
+			}
+			if prefixes["en"] != "" || prefixes["fr"] != "francais" || !got.Languages[0].IsDefault {
+				t.Errorf("language prefixes = %v, first default = %v; want en without one, fr at francais, en default", prefixes, got.Languages[0].IsDefault)
 			}
 		})
 	}
