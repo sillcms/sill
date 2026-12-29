@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -158,24 +159,15 @@ func processExitCode(err error) int {
 func mergeEnv(base, overrides []string) []string {
 	keys := map[string]bool{}
 	for _, kv := range overrides {
-		key, _, _ := cutEnv(kv)
+		key, _, _ := strings.Cut(kv, "=")
 		keys[key] = true
 	}
 	out := make([]string, 0, len(base)+len(overrides))
 	for _, kv := range base {
-		key, _, _ := cutEnv(kv)
+		key, _, _ := strings.Cut(kv, "=")
 		if !keys[key] {
 			out = append(out, kv)
 		}
 	}
 	return append(out, overrides...)
-}
-
-func cutEnv(kv string) (string, string, bool) {
-	for i, r := range kv {
-		if r == '=' {
-			return kv[:i], kv[i+1:], true
-		}
-	}
-	return kv, "", false
 }
