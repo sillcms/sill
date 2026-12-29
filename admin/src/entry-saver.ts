@@ -13,6 +13,8 @@ export type SaverOptions<T> = {
   read: (autosave: boolean) => { input: EntryInput; sent: T } | null;
   onSaved: (saved: Entry, autosave: boolean, sent: T) => void;
   onError: (err: unknown, autosave: boolean) => void;
+  // Fixes what the server refused, so the save goes once more; false when it can't.
+  repair?: (err: unknown, sent: T) => boolean;
   onBusy: (busy: boolean) => void;
 };
 
@@ -44,7 +46,7 @@ export function createEntrySaver<T>(opts: SaverOptions<T>): EntrySaver {
     if (b !== busy) opts.onBusy((busy = b));
   };
 
-  async function send(autosave: boolean): Promise<SaveResult> {
+  async function send(autosave: boolean, again = false): Promise<SaveResult> {
     if (stopped || sessionState.get().savesStopped) return { ok: false };
     const next = opts.read(autosave);
     if (!next) return { ok: false };
@@ -54,6 +56,7 @@ export function createEntrySaver<T>(opts: SaverOptions<T>): EntrySaver {
       opts.onSaved(saved, autosave, next.sent);
       return { ok: true, saved };
     } catch (err) {
+      if (!again && opts.repair?.(err, next.sent)) return send(autosave, true);
       if (err instanceof StaleVersionError) stopped = true;
       opts.onError(err, autosave);
       return { ok: false, error: err };

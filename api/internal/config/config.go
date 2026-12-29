@@ -452,6 +452,11 @@ func Load() (Config, error) {
 			return c, errors.New("PUBLISHERS must name at least one publisher")
 		}
 	}
+	// Dropping cached pages costs next to nothing, so visitors need not wait
+	// for a batch as they do for a build, a hook or a CDN's rate limit.
+	if os.Getenv("DEPLOY_DEBOUNCE") == "" && len(c.DeployHooks) == 0 && !slices.ContainsFunc(c.Publishers, func(name string) bool { return name != "cache" }) {
+		c.DeployDebounce = time.Second
+	}
 	switch c.PageCache {
 	case "memory", "off":
 	case "redis":
