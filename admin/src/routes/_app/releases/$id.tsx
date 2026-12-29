@@ -552,7 +552,15 @@ function CompareDialog({ releaseId, entry, onClose }: { releaseId: string; entry
           <dt>Body</dt>
           <dd>{c.body_changed ? 'The body changed. Open the entry to read the latest version.' : 'Unchanged.'}</dd>
           <dt>Comments</dt>
-          <dd>{commentPinText({ pinClosed: c.pinned.comments_closed, liveClosed: c.live_comments_closed, draftClosed: c.latest.comments_closed, draftDiffers: c.comments_closed_changed })}</dd>
+          <dd>
+            {commentPinText({
+              pinClosed: c.pinned.comments_closed,
+              liveClosed: c.live_comments_closed,
+              draftClosed: c.latest.comments_closed,
+              draftDiffers: c.comments_closed_changed,
+              liveEntry: entry.stage === 'published',
+            })}
+          </dd>
         </dl>
       )}
     </Dialog>

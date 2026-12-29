@@ -67,15 +67,18 @@ describe('list tabs', () => {
 });
 
 test('commentPinText compares the pin with the live entry, then names a differing draft', () => {
-  expect(commentPinText({ pinClosed: false, liveClosed: false, draftClosed: true, draftDiffers: true })).toBe(
+  expect(commentPinText({ pinClosed: false, liveClosed: false, draftClosed: true, draftDiffers: true, liveEntry: true })).toBe(
     'The pin keeps comments open on the live entry. The latest draft has comments closed.',
   );
-  expect(commentPinText({ pinClosed: true, liveClosed: false, draftClosed: true, draftDiffers: false })).toBe('The pin closes comments on the live entry.');
-  expect(commentPinText({ pinClosed: false, liveClosed: true, draftClosed: true, draftDiffers: true })).toBe(
+  expect(commentPinText({ pinClosed: true, liveClosed: false, draftClosed: true, draftDiffers: false, liveEntry: true })).toBe('The pin closes comments on the live entry.');
+  expect(commentPinText({ pinClosed: false, liveClosed: true, draftClosed: true, draftDiffers: true, liveEntry: true })).toBe(
     'The pin reopens comments on the live entry. The latest draft has comments closed.',
   );
-  expect(commentPinText({ pinClosed: true, liveClosed: true, draftClosed: false, draftDiffers: true })).toBe(
+  expect(commentPinText({ pinClosed: true, liveClosed: true, draftClosed: false, draftDiffers: true, liveEntry: true })).toBe(
     'The pin keeps comments closed on the live entry. The latest draft has comments open.',
+  );
+  expect(commentPinText({ pinClosed: true, liveClosed: false, draftClosed: true, draftDiffers: false, liveEntry: false })).toBe(
+    'The pin closes comments when the entry publishes.',
   );
 });
 
