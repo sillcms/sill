@@ -63,6 +63,7 @@ func helperPart(t *testing.T, name, logPath string, opts helperOptions) Part {
 		"ONE_HELPER_NAME=" + name,
 		"ONE_HELPER_LOG=" + logPath,
 		"ONE_HELPER_STARTED=" + filepath.Join(filepath.Dir(logPath), "started-"+name),
+		"ONE_HELPER_ENV_DUMP=" + filepath.Join(filepath.Dir(logPath), "env-"+name),
 	}
 	if opts.readyFile != "" {
 		env = append(env, "ONE_HELPER_READY="+opts.readyFile, "ONE_HELPER_READY_DELAY_MS="+strconv.Itoa(int(opts.readyDelay/time.Millisecond)))
@@ -104,6 +105,10 @@ func TestHelperProcess(t *testing.T) {
 			appendHelperLog(logPath, "ready "+name)
 			_ = os.WriteFile(ready, []byte("1"), 0o600)
 		}()
+	}
+	if dump := os.Getenv("ONE_HELPER_ENV_DUMP"); dump != "" {
+		_, found := os.LookupEnv("ONE_PARENT_SECRET")
+		_ = os.WriteFile(dump, []byte(strconv.FormatBool(found)), 0o600)
 	}
 	if raw := os.Getenv("ONE_HELPER_EXIT"); raw != "" {
 		code, err := strconv.Atoi(raw)
@@ -174,5 +179,16 @@ func TestSupervisorReturnsTheEndedPartExitCode(t *testing.T) {
 	code := (&Supervisor{Parts: parts, ShutdownTimeout: 2 * time.Second}).Run(context.Background())
 	if code != 7 {
 		t.Fatalf("Run exit code = %d, want the ended part's 7", code)
+	}
+}
+
+func TestSupervisorPartEnvironmentDoesNotInheritSecrets(t *testing.T) {
+	t.Setenv("ONE_PARENT_SECRET", "secret")
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "events")
+	parts := []Part{helperPart(t, "postgres", logPath, helperOptions{exitCode: 7})}
+	(&Supervisor{Parts: parts, ShutdownTimeout: time.Second}).Run(context.Background())
+	if got := strings.TrimSpace(readFile(t, filepath.Join(dir, "env-postgres"))); got != "false" {
+		t.Fatalf("parent secret visible in part environment = %s, want false", got)
 	}
 }

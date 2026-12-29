@@ -11,8 +11,9 @@ import (
 	"time"
 )
 
-// Part is one program the supervisor owns. Ready, when set, must return before
-// the next part starts.
+// Part is one program the supervisor owns. Env is the process's complete
+// environment when set; nil inherits the supervisor's. Ready, when set, must
+// return before the next part starts.
 type Part struct {
 	Name string
 	Path string
@@ -56,7 +57,7 @@ func (s *Supervisor) Run(ctx context.Context) int {
 		cmd := exec.Command(part.Path, part.Args...)
 		cmd.Dir = part.Dir
 		if len(part.Env) > 0 {
-			cmd.Env = mergeEnv(os.Environ(), part.Env)
+			cmd.Env = part.Env
 		}
 		cmd.Stdout = s.Stdout
 		cmd.Stderr = s.Stderr
