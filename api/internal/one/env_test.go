@@ -1,6 +1,7 @@
 package one
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,5 +51,54 @@ func TestPrepareEnvironmentDefaultsAndInternalAddresses(t *testing.T) {
 		if gotValue := envValue(got, key); gotValue != value {
 			t.Errorf("%s = %q, want %q", key, gotValue, value)
 		}
+	}
+}
+
+func TestPrepareEnvironmentGeneratesTheSessionKeyInsideData(t *testing.T) {
+	dataDir := t.TempDir()
+	got, err := PrepareEnvironment([]string{
+		"SITE_URL=https://www.example.com",
+		"ADMIN_URL=https://admin.example.com",
+	}, dataDir)
+	if err != nil {
+		t.Fatalf("PrepareEnvironment: %v", err)
+	}
+	key := envValue(got, "SESSION_ENCRYPTION_KEY")
+	if len(key) != 64 {
+		t.Fatalf("SESSION_ENCRYPTION_KEY length = %d, want 64 hex characters", len(key))
+	}
+	secretsDir := filepath.Join(dataDir, "secrets")
+	dirInfo, err := os.Stat(secretsDir)
+	if err != nil {
+		t.Fatalf("secrets directory: %v", err)
+	}
+	if gotMode := dirInfo.Mode().Perm(); gotMode != 0o700 {
+		t.Errorf("secrets directory mode = %o, want 700", gotMode)
+	}
+	keyPath := filepath.Join(secretsDir, "session-encryption-key")
+	raw, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatalf("read session key: %v", err)
+	}
+	if string(raw) != key {
+		t.Errorf("stored session key does not match the environment key")
+	}
+	fileInfo, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatalf("session key file: %v", err)
+	}
+	if gotMode := fileInfo.Mode().Perm(); gotMode != 0o600 {
+		t.Errorf("session key file mode = %o, want 600", gotMode)
+	}
+
+	again, err := PrepareEnvironment([]string{
+		"SITE_URL=https://www.example.com",
+		"ADMIN_URL=https://admin.example.com",
+	}, dataDir)
+	if err != nil {
+		t.Fatalf("PrepareEnvironment again: %v", err)
+	}
+	if envValue(again, "SESSION_ENCRYPTION_KEY") != key {
+		t.Error("PrepareEnvironment generated a new key instead of reading the stored one")
 	}
 }

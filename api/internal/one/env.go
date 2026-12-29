@@ -1,7 +1,11 @@
 package one
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -41,6 +45,13 @@ func PrepareEnvironment(environ []string, dataDir string) ([]string, error) {
 	if envValue(out, "STATIC_BUILD_TIMEOUT") == "" {
 		out = mergeEnv(out, []string{"STATIC_BUILD_TIMEOUT=10m"})
 	}
+	if envValue(out, "SESSION_ENCRYPTION_KEY") == "" {
+		key, err := sessionEncryptionKey(dataDir)
+		if err != nil {
+			return nil, err
+		}
+		out = mergeEnv(out, []string{"SESSION_ENCRYPTION_KEY=" + key})
+	}
 	return out, nil
 }
 
@@ -52,4 +63,37 @@ func envValue(environ []string, key string) string {
 		}
 	}
 	return ""
+}
+
+func sessionEncryptionKey(dataDir string) (string, error) {
+	secretsDir := filepath.Join(dataDir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+		return "", fmt.Errorf("create secrets directory: %w", err)
+	}
+	if err := os.Chmod(secretsDir, 0o700); err != nil {
+		return "", fmt.Errorf("secure secrets directory: %w", err)
+	}
+	keyPath := filepath.Join(secretsDir, "session-encryption-key")
+	if raw, err := os.ReadFile(keyPath); err == nil {
+		if key := strings.TrimSpace(string(raw)); key != "" {
+			if err := os.Chmod(keyPath, 0o600); err != nil {
+				return "", fmt.Errorf("secure session encryption key: %w", err)
+			}
+			return key, nil
+		}
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("read session encryption key: %w", err)
+	}
+	random := make([]byte, 32)
+	if _, err := rand.Read(random); err != nil {
+		return "", fmt.Errorf("generate session encryption key: %w", err)
+	}
+	key := hex.EncodeToString(random)
+	if err := os.WriteFile(keyPath, []byte(key), 0o600); err != nil {
+		return "", fmt.Errorf("write session encryption key: %w", err)
+	}
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		return "", fmt.Errorf("secure session encryption key: %w", err)
+	}
+	return key, nil
 }
