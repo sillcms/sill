@@ -61,10 +61,12 @@ A static export can also be served by another host: a CI build with `OUTPUT=stat
 | Redirects 301, 302, 307 | yes, read from the database, no rebuild | yes, from `_redirects` at build time | yes, from `_redirects` at build time | no, unless you translate `_redirects` into the host's own rules |
 | Redirects 410, 451 | yes | no: `_redirects` lists them as comments | no: `_redirects` lists them as comments | no |
 | Redirect hit counts | yes | no | no | no |
-| Media (`/media/...`) | served by the front door | page links point at `CMS_MEDIA_URL` or `MEDIA_PUBLIC_URL`, so that origin must be public; resized images are files in the export | same as Netlify | same as Netlify |
+| Media (`/media/...`) | served by the front door; the build also carries copies of the uploads its pages use | uploads the build uses are copied into it at `/media/...`, and resized images are files in the export; with `MEDIA_PUBLIC_URL` media addresses point there instead | same as Netlify | same as Netlify |
 | Not-found log | yes, recorded by the front door | through the beacon below | through the beacon below | through the beacon below |
 | Draft previews | no | no | no | no |
 | [Search](#search-in-static-mode) | yes, in the browser | yes, in the browser | yes, in the browser | yes, in the browser |
+
+The media copies are written by Sill's static publisher after the Astro build. A hand-run `OUTPUT=static` CI build has no access to object storage; with no `MEDIA_PUBLIC_URL`, that CI job must copy the referenced uploads into the export itself, as the publisher does.
 
 Image placeholders (the blurred preview shown while a photo loads) are inline `data:` images. A `Content-Security-Policy` on the host must allow `data:` in `img-src`, or browsers block them and the image space stays empty until the photo arrives.
 
