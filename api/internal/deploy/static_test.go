@@ -328,6 +328,54 @@ EOF
 	}
 }
 
+func TestStaticPublisherScansMediaAddressesStrictly(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	driver, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "plain.png"
+	body := "plain bytes"
+	if err := driver.Put(t.Context(), key, bytes.NewReader([]byte(body)), int64(len(body)), "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+cat > "$ASTRO_OUT_DIR/index.html" <<'EOF'
+<img src="/media/%70lain.png">
+<img src="/media/../secret.png">
+<img src="/media//empty.png">
+<img src="/media/%2e%2e/secret.png">
+<img src="/media/2026%2f..%2fsecret.png">
+EOF
+`)
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	publisher.Media = driver
+
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	current := currentStaticBuild(t, outputDir)
+	got, err := os.ReadFile(filepath.Join(current, "media", key))
+	if err != nil {
+		t.Fatalf("read encoded copy: %v", err)
+	}
+	if string(got) != body {
+		t.Fatalf("encoded copy = %q, want %q", got, body)
+	}
+	for _, path := range []string{
+		filepath.Join(current, "secret.png"),
+		filepath.Join(current, "media", "secret.png"),
+		filepath.Join(current, "media", "empty.png"),
+	} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("strict scan wrote %s: %v", path, err)
+		}
+	}
+}
+
 func TestStaticPublisherMediaReadErrorKeepsTheLastBuildCurrent(t *testing.T) {
 	pool := testdb.Open(t)
 	webDir := t.TempDir()
