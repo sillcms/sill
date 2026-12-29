@@ -33,6 +33,8 @@ type StaticPublisher struct {
 	BuildCmd  string
 	Timeout   time.Duration
 	APIURL    string
+	// RendererOrigin is the origin the renderer serves on, for rewriting its media links.
+	RendererOrigin string
 	// Media reads the uploads a finished build uses. Nil leaves media out of the build.
 	Media storage.Driver
 	// Active reports whether the site is in static mode; when it is set and
@@ -87,6 +89,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	buildCmd := staticValueOr(p.BuildCmd, "bun run build")
 	timeout := p.buildTimeout()
 	apiURL := staticValueOr(p.APIURL, "http://localhost:8795")
+	rendererOrigin := staticValueOr(p.RendererOrigin, "http://localhost:4321")
 
 	if !event.buildLocked {
 		lock, err := db.LockSession(ctx, p.Pool, staticBuildLockKey)
@@ -117,9 +120,10 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	cmd := exec.CommandContext(buildCtx, "sh", "-c", buildCmd)
 	cmd.Dir = webDir
 	cmd.Env = staticEnvWith(staticBuildEnviron(os.Environ()), map[string]string{
-		"OUTPUT":        "static",
-		"CMS_API_URL":   apiURL,
-		"ASTRO_OUT_DIR": buildDir,
+		"OUTPUT":            "static",
+		"CMS_API_URL":       apiURL,
+		"ASTRO_OUT_DIR":     buildDir,
+		"RENDER_ORIGIN_URL": rendererOrigin,
 		// Outside builds/, so the images Astro converted for one build are
 		// reused by the next instead of encoded again.
 		"ASTRO_CACHE_DIR":    imageCache,
@@ -263,7 +267,7 @@ func pruneImageCache(cacheDir, assetsDir string) error {
 var buildEnvNames = map[string]bool{
 	"PATH": true, "HOME": true, "TMPDIR": true, "LANG": true, "TZ": true,
 	"NODE_ENV": true, "NODE_EXTRA_CA_CERTS": true, "BUN_INSTALL": true, "ASTRO_TELEMETRY_DISABLED": true,
-	"CMS_API_URL": true, "ASTRO_OUT_DIR": true,
+	"CMS_API_URL": true, "ASTRO_OUT_DIR": true, "RENDER_ORIGIN_URL": true,
 	"CMS_MEDIA_URL": true, "MEDIA_PUBLIC_URL": true, "MEDIA_S3_PREFIX": true,
 	"SITE_URL": true, "SITE_NAME": true, "SITE_DESCRIPTION": true, "SITE_LOGO_URL": true,
 	"SITE_NOINDEX": true, "SITE_THEME": true, "SITE_TWITTER": true,
@@ -338,7 +342,7 @@ func staticEnvWith(base []string, values map[string]string) []string {
 			out = append(out, item)
 		}
 	}
-	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR", "ASTRO_CACHE_DIR", "ASTRO_BUILD_REPORT"} {
+	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR", "RENDER_ORIGIN_URL", "ASTRO_CACHE_DIR", "ASTRO_BUILD_REPORT"} {
 		out = append(out, key+"="+values[key])
 	}
 	return out

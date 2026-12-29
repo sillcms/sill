@@ -11,9 +11,10 @@ import (
 
 func TestNewPublishersStaticMemoryKeepsRedirectCacheInvalidationFirst(t *testing.T) {
 	publishers := newPublishers(config.Config{
-		SiteRenderMode: "static",
-		PageCache:      "memory",
-		Publishers:     []string{"static"},
+		SiteRenderMode:  "static",
+		PageCache:       "memory",
+		Publishers:      []string{"static"},
+		RenderOriginURL: "http://renderer.test",
 	}, nil, nil, nil, nil)
 
 	if len(publishers) != 2 {
@@ -22,8 +23,12 @@ func TestNewPublishersStaticMemoryKeepsRedirectCacheInvalidationFirst(t *testing
 	if _, ok := publishers[0].(sitecache.CachePublisher); !ok {
 		t.Fatalf("first publisher = %T, want sitecache.CachePublisher", publishers[0])
 	}
-	if _, ok := publishers[1].(*deploy.StaticPublisher); !ok {
+	static, ok := publishers[1].(*deploy.StaticPublisher)
+	if !ok {
 		t.Fatalf("second publisher = %T, want *deploy.StaticPublisher", publishers[1])
+	}
+	if static.RendererOrigin != "http://renderer.test" {
+		t.Fatalf("static publisher renderer origin = %q, want http://renderer.test", static.RendererOrigin)
 	}
 }
 

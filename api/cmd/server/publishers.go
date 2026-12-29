@@ -37,7 +37,7 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.Mo
 			publishers = append(publishers, &deploy.StaticPublisher{
 				Pool: pool, OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
 				BuildCmd: cfg.StaticBuildCmd, Timeout: cfg.StaticBuildTimeout,
-				APIURL: cfg.CMSAPIURL, Active: staticActive, Media: mediaDriver,
+				APIURL: cfg.CMSAPIURL, RendererOrigin: cfg.RenderOriginURL, Active: staticActive, Media: mediaDriver,
 			})
 		}
 	}
