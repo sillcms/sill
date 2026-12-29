@@ -1,5 +1,6 @@
 ---
 import type { NavLink } from "../lib/menus";
+import { mediaOutputHref } from "../lib/media";
 import "./menu-list.css";
 
 interface Props {
@@ -15,7 +16,7 @@ const { links, lang, dropdown = false } = Astro.props;
   {links.map((link) => (
     <li>
       {link.href ? (
-        <a href={link.href} lang={link.lang} target={link.newTab ? "_blank" : undefined} rel={link.newTab ? "noopener noreferrer" : undefined}>
+        <a href={mediaOutputHref(link.href)} lang={link.lang} target={link.newTab ? "_blank" : undefined} rel={link.newTab ? "noopener noreferrer" : undefined}>
           {link.label}
         </a>
       ) : dropdown ? (
