@@ -63,7 +63,7 @@ The image defaults to `APP_ENV=production`, `PUBLISHERS=cache,static` and live r
 
 Optional settings from [Configuration](../reference/configuration.md) can be passed with `-e`. Secret values can also be files in `/data/secrets`: the file name is the environment variable, for example `/data/secrets/SMTP_PASSWORD` or `/data/secrets/MEDIA_S3_SECRET_ACCESS_KEY`. An environment variable wins over its file. The container keeps the directory at mode `0700` and a recognized secret file at `0600`; secret values are never built into the image or written to the log.
 
-When `SESSION_ENCRYPTION_KEY` is neither in the environment nor in `/data/secrets/SESSION_ENCRYPTION_KEY`, the container generates one inside `/data/secrets` and reuses it on later starts. Keep that file with the database backup when moving the volume; losing it ends sessions and changes encrypted values that depend on it.
+When `SESSION_ENCRYPTION_KEY` is neither in the environment nor in `/data/secrets/SESSION_ENCRYPTION_KEY`, the container generates one inside `/data/secrets` and reuses it on later starts. Keep that file with the database backup when moving the volume; losing it ends sessions and makes values encrypted with it unreadable.
 
 ## Upgrade
 
