@@ -35,9 +35,14 @@ type Supervisor struct {
 }
 
 type runningPart struct {
-	part Part
-	cmd  *exec.Cmd
-	done chan struct{}
+	part   Part
+	cmd    *exec.Cmd
+	done   chan struct{}
+	result *processResult
+}
+
+type processResult struct {
+	err error
 }
 
 type exitEvent struct {
@@ -65,10 +70,11 @@ func (s *Supervisor) Run(ctx context.Context) int {
 			s.stopAll(running)
 			return 1
 		}
-		r := runningPart{part: part, cmd: cmd, done: make(chan struct{})}
+		r := runningPart{part: part, cmd: cmd, done: make(chan struct{}), result: &processResult{}}
 		index := i
 		go func() {
 			err := cmd.Wait()
+			r.result.err = err
 			close(r.done)
 			events <- exitEvent{index: index, err: err}
 		}()
@@ -79,11 +85,21 @@ func (s *Supervisor) Run(ctx context.Context) int {
 				limit = 10 * time.Second
 			}
 			readyCtx, cancel := context.WithTimeout(ctx, limit)
-			err := part.Ready(readyCtx)
-			cancel()
-			if err != nil {
+			ready := make(chan error, 1)
+			go func() {
+				ready <- part.Ready(readyCtx)
+			}()
+			select {
+			case err := <-ready:
+				cancel()
+				if err != nil {
+					s.stopAll(running)
+					return 1
+				}
+			case <-r.done:
+				cancel()
 				s.stopAll(running)
-				return 1
+				return processExitCode(r.result.err)
 			}
 		}
 	}

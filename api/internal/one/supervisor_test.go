@@ -192,3 +192,20 @@ func TestSupervisorPartEnvironmentDoesNotInheritSecrets(t *testing.T) {
 		t.Fatalf("parent secret visible in part environment = %s, want false", got)
 	}
 }
+
+func TestSupervisorReturnsTheExitCodeOfAPartThatEndsDuringReadiness(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "events")
+	part := helperPart(t, "postgres", logPath, helperOptions{exitCode: 7})
+	part.Ready = fileReady(filepath.Join(dir, "never-ready"))
+	part.ReadyTimeout = 500 * time.Millisecond
+
+	start := time.Now()
+	code := (&Supervisor{Parts: []Part{part}, ShutdownTimeout: time.Second}).Run(context.Background())
+	if code != 7 {
+		t.Fatalf("Run exit code = %d, want the ended part's 7", code)
+	}
+	if elapsed := time.Since(start); elapsed >= 400*time.Millisecond {
+		t.Fatalf("Run took %s, want it to stop waiting when the part exits", elapsed)
+	}
+}
