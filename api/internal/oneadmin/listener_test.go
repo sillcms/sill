@@ -86,3 +86,49 @@ func TestStaticFileCacheAndMissingFile(t *testing.T) {
 		t.Error("missing file fell back to index.html")
 	}
 }
+
+func TestAPIProxyPassesHostProtoAndUnforgedClientAddress(t *testing.T) {
+	type seen struct {
+		path      string
+		host      string
+		proto     string
+		forwarded []string
+	}
+	seenCh := make(chan seen, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenCh <- seen{path: r.URL.String(), host: r.Host, proto: r.Header.Get("X-Forwarded-Proto"), forwarded: r.Header.Values("X-Forwarded-For")}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+	handler := NewHandler(Config{Root: t.TempDir(), APIOrigin: upstream.URL})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/session?x=1", nil)
+	req.Host = "admin.example.test"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+
+	if res.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.Code)
+	}
+	got := <-seenCh
+	if got.path != "/api/v1/admin/session?x=1" {
+		t.Errorf("upstream path = %q", got.path)
+	}
+	if got.host != "admin.example.test" {
+		t.Errorf("upstream Host = %q, want admin.example.test", got.host)
+	}
+	if got.proto != "https" {
+		t.Errorf("upstream X-Forwarded-Proto = %q, want https", got.proto)
+	}
+	forwarded := strings.Join(got.forwarded, ",")
+	if !strings.Contains(forwarded, "192.0.2.1") {
+		t.Errorf("upstream X-Forwarded-For = %q, want it to end at the direct peer 192.0.2.1", forwarded)
+	}
+	parts := strings.Split(strings.Join(got.forwarded, ","), ",")
+	last := strings.TrimSpace(parts[len(parts)-1])
+	if last != "192.0.2.1" {
+		t.Errorf("rightmost X-Forwarded-For hop = %q, want 192.0.2.1 so a visitor cannot forge it", last)
+	}
+}

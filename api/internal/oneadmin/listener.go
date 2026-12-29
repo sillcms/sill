@@ -3,6 +3,8 @@ package oneadmin
 
 import (
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,8 +22,34 @@ const adminCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsaf
 
 // NewHandler serves the admin single-page application from Config.Root.
 func NewHandler(cfg Config) http.Handler {
+	target, err := url.Parse(cfg.APIOrigin)
+	if err != nil {
+		target = &url.URL{Scheme: "http", Host: "127.0.0.1:8795"}
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	director := proxy.Director
+	proxy.Director = func(r *http.Request) {
+		host := r.Host
+		proto := r.Header.Get("X-Forwarded-Proto")
+		if proto == "" {
+			proto = "http"
+			if r.TLS != nil {
+				proto = "https"
+			}
+		}
+		director(r)
+		r.Host = host
+		r.Header.Set("X-Forwarded-Proto", proto)
+	}
+	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		securityHeaders(w.Header())
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+			proxy.ServeHTTP(w, r)
+			return
+		}
 		serveAdminFile(w, r, cfg.Root)
 	})
 }
