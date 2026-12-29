@@ -119,10 +119,13 @@ type PublishEvent struct {
 	report *runReport
 	// runID is this run's deploys row. retryOf is the failed run a manual
 	// retry belongs to, zero for an ordinary publish. pagesConfigured says the
-	// run includes the Pages publisher.
+	// run includes the Pages publisher. pagesProject and pagesSiteURL are the
+	// settings a retry must match before reusing a failed upload's build.
 	runID           int64
 	retryOf         int64
 	pagesConfigured bool
+	pagesProject    string
+	pagesSiteURL    string
 }
 
 // runReport is what a run's publishers report back for its deploys row.
@@ -560,16 +563,20 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	}
 	report := &runReport{}
 	pagesConfigured := false
+	pagesProject := ""
+	pagesSiteURL := ""
 	for _, publisher := range w.publishers {
-		if _, ok := publisher.(*PagesPublisher); ok {
+		if pages, ok := publisher.(*PagesPublisher); ok {
 			pagesConfigured = true
+			pagesProject = pages.Project
+			pagesSiteURL = pages.SiteURL
 			break
 		}
 	}
 	event := PublishEvent{
 		Reason: job.Args.Reason, Tags: uniqueTags(tags), ChangedAt: changedAt, AddressPurge: run.addressPurge,
 		ActorID: run.actorID, Summary: run.summary, static: mode, buildLocked: buildsStatic, report: report,
-		runID: run.id, pagesConfigured: pagesConfigured,
+		runID: run.id, pagesConfigured: pagesConfigured, pagesProject: pagesProject, pagesSiteURL: pagesSiteURL,
 	}
 	if job.Args.Retry != nil {
 		event.retryOf = job.Args.Retry.Of

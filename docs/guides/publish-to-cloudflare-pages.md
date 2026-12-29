@@ -94,7 +94,7 @@ Publishing works as it does in other static-mode installations:
 2. Wait for the build to finish and for the Cloudflare Pages row to show the upload time.
 3. Open the project address.
 
-A retry of a failed upload uses that run's build while it is still the current build; it does not build the site again. Retrying a successful publish, or a failure whose build is no longer current, builds again. An upload is refused before it starts when the build has more than 20,000 files or a file larger than 25 MiB.
+A retry of a failed upload uses that run's build while it is still the current build and `CLOUDFLARE_PAGES_PROJECT` and `SITE_URL` are unchanged; it does not build the site again. Retrying a successful publish, or a failure whose build is no longer current or whose project or site address changed, builds again. An upload is refused before it starts when the build has more than 20,000 files or a file larger than 25 MiB.
 
 ## Use your own domain
 

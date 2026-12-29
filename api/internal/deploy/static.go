@@ -94,7 +94,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	}
 
 	buildsDir := filepath.Join(outputDir, "builds")
-	if event.retryOf != 0 && event.pagesConfigured && failedPagesBuildReusable(outputDir, event.retryOf) {
+	if event.retryOf != 0 && event.pagesConfigured && failedPagesBuildReusable(outputDir, event.pagesProject, event.pagesSiteURL, event.retryOf) {
 		event.report.setStaticSucceeded()
 		return nil
 	}

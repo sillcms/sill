@@ -81,6 +81,7 @@ func TestNewPublishersRunsPagesAfterStatic(t *testing.T) {
 		SiteRenderMode: "static", PageCache: "off", Publishers: []string{"pages", "static"},
 		StaticOutputDir: "out", WebDir: "web", StaticBuildTimeout: 1,
 		CloudflareAccountID: "account", CloudflareAPIToken: "token", CloudflarePagesProject: "site", CloudflarePagesBranch: "main",
+		SiteURL: "https://site.example",
 	}, nil, nil, nil)
 
 	if len(publishers) != 3 {
@@ -93,7 +94,7 @@ func TestNewPublishersRunsPagesAfterStatic(t *testing.T) {
 	if !ok {
 		t.Fatalf("third publisher = %T, want *deploy.PagesPublisher", publishers[2])
 	}
-	if pages.OutputDir != "out" || pages.WebDir != "web" || pages.AccountID != "account" || pages.Token != "token" || pages.Project != "site" || pages.Branch != "main" {
+	if pages.OutputDir != "out" || pages.WebDir != "web" || pages.AccountID != "account" || pages.Token != "token" || pages.Project != "site" || pages.Branch != "main" || pages.SiteURL != "https://site.example" {
 		t.Fatalf("pages publisher = %+v, want the Cloudflare Pages settings", pages)
 	}
 }

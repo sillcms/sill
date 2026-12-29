@@ -795,7 +795,7 @@ func TestLiveDeployDoesNotReturnPagesRetryState(t *testing.T) {
 	pool := testdb.Open(t)
 	authStore := auth.NewStore(pool)
 	outputDir := t.TempDir()
-	state := `{"project":"site-one","url":"https://site-one.pages.dev","failure":"The Cloudflare Pages upload failed; the server log has the details.","build":"20261229T120000.000000000Z-publish01","run_id":123}`
+	state := `{"project":"site-one","site_url":"https://site-one.pages.dev","url":"https://site-one.pages.dev","failure":"The Cloudflare Pages upload failed; the server log has the details.","build":"20261229T120000.000000000Z-publish01","run_id":123}`
 	if err := os.WriteFile(filepath.Join(outputDir, "pages-upload.json"), []byte(state), 0o600); err != nil {
 		t.Fatalf("write pages state: %v", err)
 	}
@@ -816,7 +816,7 @@ func TestLiveDeployDoesNotReturnPagesRetryState(t *testing.T) {
 	if status != fiber.StatusOK {
 		t.Fatalf("GET /deploys/live = %d %s, want 200", status, raw)
 	}
-	for _, key := range []string{`"build"`, `"run_id"`} {
+	for _, key := range []string{`"build"`, `"run_id"`, `"site_url"`} {
 		if strings.Contains(string(raw), key) {
 			t.Fatalf("response returns internal Pages retry field %s: %s", key, raw)
 		}

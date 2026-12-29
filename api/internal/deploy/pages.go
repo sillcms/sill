@@ -26,6 +26,7 @@ type PagesPublisher struct {
 	Token     string
 	Project   string
 	Branch    string
+	SiteURL   string
 	Timeout   time.Duration
 	// Active reports whether the site is in static mode.
 	Active ModeReader
@@ -72,9 +73,9 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if err := checkPagesBuildLimits(buildDir); err != nil {
 		var tagged *publisherError
 		if errors.As(err, &tagged) {
-			return recordPagesFailure(outputDir, p.Project, buildName, event.runID, tagged.reason, err)
+			return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, tagged.reason, err)
 		}
-		return recordPagesFailure(outputDir, p.Project, buildName, event.runID, ReasonOther, withReason(ReasonOther, err))
+		return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, ReasonOther, withReason(ReasonOther, err))
 	}
 	branch := staticValueOr(p.Branch, "main")
 	timeout := p.uploadTimeout()
@@ -135,20 +136,21 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if err := cmd.Run(); err != nil {
 		logPagesUploadOutput(ctx, stdout.String()+stderr.String(), p.Token, p.AccountID)
 		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) {
-			return recordPagesFailure(outputDir, p.Project, buildName, event.runID, ReasonPagesTimedOut,
+			return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, ReasonPagesTimedOut,
 				withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))
 		}
 		reason := classifyPagesFailure(readWranglerOutput(outputPath))
-		return recordPagesFailure(outputDir, p.Project, buildName, event.runID, reason,
+		return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, reason,
 			withReason(reason, fmt.Errorf("pages upload failed: %w", err)))
 	}
 	projectURL, deployed := pagesDeployResult(outputPath)
 	if !deployed {
-		return recordPagesFailure(outputDir, p.Project, buildName, event.runID, ReasonPagesFailed,
+		return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, ReasonPagesFailed,
 			withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
 	}
 	if err := writePagesState(outputDir, pagesState{
 		Project:    p.Project,
+		SiteURL:    p.SiteURL,
 		URL:        projectURL,
 		UploadedAt: time.Now().UTC(),
 	}); err != nil {
@@ -314,14 +316,14 @@ func classifyPagesFailure(entries []wranglerOutputEntry) string {
 	}
 }
 
-func recordPagesFailure(outputDir, project, buildName string, runID int64, reason string, publishErr error) error {
+func recordPagesFailure(outputDir, project, siteURL, buildName string, runID int64, reason string, publishErr error) error {
 	state, _ := ReadPagesState(outputDir, project)
 	var uploadedAt time.Time
 	if state.UploadedAt != nil {
 		uploadedAt = *state.UploadedAt
 	}
 	writeErr := writePagesState(outputDir, pagesState{
-		Project: project, URL: state.URL, UploadedAt: uploadedAt, Failure: reason,
+		Project: project, SiteURL: siteURL, URL: state.URL, UploadedAt: uploadedAt, Failure: reason,
 		Build: buildName, RunID: runID,
 	})
 	if writeErr != nil {
@@ -340,6 +342,7 @@ type PagesState struct {
 
 type pagesStateFile struct {
 	Project    string     `json:"project"`
+	SiteURL    string     `json:"site_url,omitempty"`
 	URL        string     `json:"url"`
 	UploadedAt *time.Time `json:"uploaded_at,omitempty"`
 	Failure    string     `json:"failure"`
@@ -349,6 +352,7 @@ type pagesStateFile struct {
 
 type pagesState struct {
 	Project    string
+	SiteURL    string
 	URL        string
 	UploadedAt time.Time
 	Failure    string
@@ -364,7 +368,7 @@ func writePagesState(outputDir string, state pagesState) error {
 		uploadedAt = &state.UploadedAt
 	}
 	body, err := json.Marshal(pagesStateFile{
-		Project: state.Project, URL: state.URL, UploadedAt: uploadedAt, Failure: state.Failure,
+		Project: state.Project, SiteURL: state.SiteURL, URL: state.URL, UploadedAt: uploadedAt, Failure: state.Failure,
 		Build: state.Build, RunID: state.RunID,
 	})
 	if err != nil {
@@ -397,9 +401,9 @@ func readPagesStateFile(outputDir string) (pagesStateFile, error) {
 	return state, nil
 }
 
-func failedPagesBuildReusable(outputDir string, runID int64) bool {
+func failedPagesBuildReusable(outputDir, project, siteURL string, runID int64) bool {
 	state, err := readPagesStateFile(outputDir)
-	if err != nil || state.Failure == "" || state.RunID != runID || state.Build == "" {
+	if err != nil || state.Project != project || state.SiteURL != siteURL || state.Failure == "" || state.RunID != runID || state.Build == "" {
 		return false
 	}
 	if state.Build != filepath.Base(state.Build) || state.Build == "." || state.Build == ".." {

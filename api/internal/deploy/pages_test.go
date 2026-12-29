@@ -48,8 +48,8 @@ func pagesTestPublisher(outputDir, webDir, command string) *deploy.PagesPublishe
 	return &deploy.PagesPublisher{
 		OutputDir: outputDir, WebDir: webDir, Command: command,
 		AccountID: "account-1", Token: "token-1", Project: "site-one", Branch: "main",
-		Timeout: 5 * time.Second,
-		Active:  func(context.Context, deploy.RowQuerier) (bool, error) { return true, nil },
+		SiteURL: "https://site-one.pages.dev", Timeout: 5 * time.Second,
+		Active: func(context.Context, deploy.RowQuerier) (bool, error) { return true, nil },
 	}
 }
 
@@ -336,6 +336,90 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 	}
 }
 
+func TestWorkerRebuildsARetryForAnotherPagesProject(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	buildCountFile := filepath.Join(logDir, "build-count")
+	buildScript := writeStaticBuildScript(t, webDir, `
+count=0
+if [ -f `+staticShellQuote(buildCountFile)+` ]; then count=$(cat `+staticShellQuote(buildCountFile)+`); fi
+count=$((count + 1))
+printf '%s' "$count" > `+staticShellQuote(buildCountFile)+`
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<h1>build %s</h1>' "$count" > "$ASTRO_OUT_DIR/index.html"
+`)
+	wrangler := writeFakeWrangler(t, logDir, `
+printf '%s\n' '{"type":"command-failed","version":1,"message":"network unreachable"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+exit 1
+`)
+	staticPublisher := staticTestPublisher(pool, outputDir, webDir, buildScript)
+	pagesPublisher := pagesTestPublisher(outputDir, webDir, wrangler)
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, staticPublisher, pagesPublisher)
+
+	if err := worker.Work(t.Context(), staticJob("manual")); err == nil {
+		t.Fatal("first Work error = nil, want the upload failure")
+	}
+	first := lastRun(t, pool)
+	pagesPublisher.Project = "site-two"
+	retryJob := staticJob("manual")
+	retryJob.Args.Retry = &deploy.RetryRun{ID: uuid.New(), Of: first.ID, Kind: deploy.KindRepublish, Summary: "Retried run"}
+	if err := worker.Work(t.Context(), retryJob); err == nil {
+		t.Fatal("retry Work error = nil, want the upload failure")
+	}
+
+	buildCount, err := os.ReadFile(buildCountFile)
+	if err != nil {
+		t.Fatalf("read build count: %v", err)
+	}
+	if string(buildCount) != "2" {
+		t.Fatalf("static builds after the project changed = %s, want 2", buildCount)
+	}
+}
+
+func TestWorkerRebuildsARetryForAnotherSiteURL(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	buildCountFile := filepath.Join(logDir, "build-count")
+	buildScript := writeStaticBuildScript(t, webDir, `
+count=0
+if [ -f `+staticShellQuote(buildCountFile)+` ]; then count=$(cat `+staticShellQuote(buildCountFile)+`); fi
+count=$((count + 1))
+printf '%s' "$count" > `+staticShellQuote(buildCountFile)+`
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<h1>build %s</h1>' "$count" > "$ASTRO_OUT_DIR/index.html"
+`)
+	wrangler := writeFakeWrangler(t, logDir, `
+printf '%s\n' '{"type":"command-failed","version":1,"message":"network unreachable"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+exit 1
+`)
+	staticPublisher := staticTestPublisher(pool, outputDir, webDir, buildScript)
+	pagesPublisher := pagesTestPublisher(outputDir, webDir, wrangler)
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, staticPublisher, pagesPublisher)
+
+	if err := worker.Work(t.Context(), staticJob("manual")); err == nil {
+		t.Fatal("first Work error = nil, want the upload failure")
+	}
+	first := lastRun(t, pool)
+	pagesPublisher.SiteURL = "https://site-two.pages.dev"
+	retryJob := staticJob("manual")
+	retryJob.Args.Retry = &deploy.RetryRun{ID: uuid.New(), Of: first.ID, Kind: deploy.KindRepublish, Summary: "Retried run"}
+	if err := worker.Work(t.Context(), retryJob); err == nil {
+		t.Fatal("retry Work error = nil, want the upload failure")
+	}
+
+	buildCount, err := os.ReadFile(buildCountFile)
+	if err != nil {
+		t.Fatalf("read build count: %v", err)
+	}
+	if string(buildCount) != "2" {
+		t.Fatalf("static builds after SITE_URL changed = %s, want 2", buildCount)
+	}
+}
+
 func TestPagesPublisherLogsUploadOutputWithoutCredentials(t *testing.T) {
 	outputDir := t.TempDir()
 	webDir := t.TempDir()
@@ -492,6 +576,9 @@ func TestPagesPublisherRecordsAFilesystemErrorAsADeployFailure(t *testing.T) {
 		t.Fatalf("chmod unreadable dir: %v", err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o755) })
+	if _, err := os.ReadDir(unreadable); err == nil {
+		t.Skip("the test user can still read a permissionless directory")
+	}
 	command := writeFakeWrangler(t, logDir, `
 printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://abc123.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
