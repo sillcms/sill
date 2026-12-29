@@ -282,6 +282,30 @@
   outline: none;
 }
 
+.ed-excerpt {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  max-height: 10lh;
+  box-sizing: border-box;
+  padding: 7px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink2);
+  font: inherit;
+  line-height: 20px;
+  resize: none;
+  field-sizing: content;
+}
+
+.ed-excerpt::placeholder {
+  color: var(--mut);
+}
+
+.ed-excerpt:focus {
+  outline: none;
+}
+
 .ed-dd-button {
   display: inline-flex;
   align-items: center;

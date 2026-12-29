@@ -22,24 +22,33 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.Mo
 	// The redirect cache is invalidated by cache-purge notifications even when
 	// page caching is off or the cache publisher is not configured.
 	publishers = append(publishers, sitecache.CachePublisher{Pool: pool})
+	var staticPublisher *deploy.StaticPublisher
+	var pagesPublisher *deploy.PagesPublisher
 	for _, name := range cfg.Publishers {
-		if name == "cache" {
-			continue
-		}
 		switch name {
-		case "webhook":
-			// webhook is a compatibility-only publisher name; delivery comes
-			// from the hook store below, not from a publisher of this name.
 		case "static":
 			if cfg.MediaPublicURL != "" {
 				mediaDriver = nil
 			}
-			publishers = append(publishers, &deploy.StaticPublisher{
+			staticPublisher = &deploy.StaticPublisher{
 				Pool: pool, OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
 				BuildCmd: cfg.StaticBuildCmd, Timeout: cfg.StaticBuildTimeout,
 				APIURL: cfg.CMSAPIURL, RendererOrigin: cfg.RenderOriginURL, Active: staticActive, Media: mediaDriver,
-			})
+			}
+		case "pages":
+			pagesPublisher = &deploy.PagesPublisher{
+				OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
+				AccountID: cfg.CloudflareAccountID, Token: string(cfg.CloudflareAPIToken),
+				Project: cfg.CloudflarePagesProject, Branch: cfg.CloudflarePagesBranch,
+				SiteURL: cfg.SiteURL, Active: staticActive,
+			}
 		}
+	}
+	if staticPublisher != nil {
+		publishers = append(publishers, staticPublisher)
+	}
+	if pagesPublisher != nil {
+		publishers = append(publishers, pagesPublisher)
 	}
 	if hookStore != nil && len(cfg.DeployHooks) > 0 {
 		publishers = append(publishers, hookStore)

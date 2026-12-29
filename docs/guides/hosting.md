@@ -24,6 +24,8 @@ With several API replicas, `STATIC_OUTPUT_DIR` must be storage that every replic
 
 Each successful build is written to a new directory under `STATIC_OUTPUT_DIR/builds/`, then `current` switches to it atomically. The newest three builds are kept. A failed or timed-out build removes its partial output, leaves the previous `current` untouched, and is recorded as failed in the deploys list.
 
+With `pages` in `PUBLISHERS`, each successful build is also uploaded to an existing Cloudflare Pages project; see [Publish a static site to Cloudflare Pages](publish-to-cloudflare-pages.md).
+
 Draft previews need the live renderer. In static mode the front door answers `/preview/<token>` as the static build would, with the 404 page, and a static export has no preview route. To preview drafts, switch the site to `live` on a host that runs the renderer.
 
 ### Search in static mode
