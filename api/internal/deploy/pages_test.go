@@ -100,3 +100,33 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 		t.Errorf("upload environment misses WRANGLER_OUTPUT_FILE_PATH; environment:\n%s", env)
 	}
 }
+
+func TestPagesPublisherRecordsASuccessfulUpload(t *testing.T) {
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	command := writeFakeWrangler(t, logDir, `
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://abc123.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+printf '%s\n' '{"type":"pages-deploy-detailed","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://abc123.site-one.pages.dev","alias":"https://site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	state, err := deploy.ReadPagesState(outputDir, "site-one")
+	if err != nil {
+		t.Fatalf("ReadPagesState: %v", err)
+	}
+	if state.URL != "https://site-one.pages.dev" {
+		t.Fatalf("state URL = %q, want https://site-one.pages.dev", state.URL)
+	}
+	if state.UploadedAt == nil {
+		t.Fatal("state UploadedAt = nil, want the upload time")
+	}
+	if state.Failure != "" {
+		t.Fatalf("state Failure = %q, want empty", state.Failure)
+	}
+}

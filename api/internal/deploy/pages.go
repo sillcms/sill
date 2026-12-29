@@ -1,7 +1,9 @@
 package deploy
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -92,6 +94,16 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		}
 		return withReason(ReasonOther, fmt.Errorf("pages upload failed: %w", err))
 	}
+	if !pagesDeploySucceeded(outputPath) {
+		return withReason(ReasonOther, errors.New("pages upload finished without a deployment result"))
+	}
+	if err := writePagesState(outputDir, pagesState{
+		Project:    p.Project,
+		URL:        "https://" + p.Project + ".pages.dev",
+		UploadedAt: time.Now().UTC(),
+	}); err != nil {
+		return withReason(ReasonOther, fmt.Errorf("record pages upload: %w", err))
+	}
 	return nil
 }
 
@@ -112,4 +124,94 @@ func pagesUploadEnviron(environ []string, values map[string]string) []string {
 		out = append(out, name+"="+value)
 	}
 	return out
+}
+
+type wranglerOutputEntry struct {
+	Type         string `json:"type"`
+	PagesProject string `json:"pages_project"`
+	URL          string `json:"url"`
+	Message      string `json:"message"`
+}
+
+func pagesDeploySucceeded(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		var entry wranglerOutputEntry
+		if json.Unmarshal(scanner.Bytes(), &entry) == nil && entry.Type == "pages-deploy" && entry.URL != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// PagesState is the last Cloudflare Pages upload result the admin may show.
+type PagesState struct {
+	Project    string     `json:"project"`
+	URL        string     `json:"url"`
+	UploadedAt *time.Time `json:"uploaded_at,omitempty"`
+	Failure    string     `json:"failure"`
+}
+
+type pagesStateFile struct {
+	Project    string     `json:"project"`
+	URL        string     `json:"url"`
+	UploadedAt *time.Time `json:"uploaded_at,omitempty"`
+	Failure    string     `json:"failure"`
+}
+
+type pagesState struct {
+	Project    string
+	URL        string
+	UploadedAt time.Time
+	Failure    string
+}
+
+const pagesStateName = "pages-upload.json"
+
+func writePagesState(outputDir string, state pagesState) error {
+	var uploadedAt *time.Time
+	if !state.UploadedAt.IsZero() {
+		uploadedAt = &state.UploadedAt
+	}
+	body, err := json.Marshal(pagesStateFile{
+		Project: state.Project, URL: state.URL, UploadedAt: uploadedAt, Failure: state.Failure,
+	})
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(outputDir, pagesStateName)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// ReadPagesState returns the last upload result for project, or the zero
+// state when none belongs to it.
+func ReadPagesState(outputDir, project string) (PagesState, error) {
+	body, err := os.ReadFile(filepath.Join(outputDir, pagesStateName))
+	if errors.Is(err, os.ErrNotExist) {
+		return PagesState{}, nil
+	}
+	if err != nil {
+		return PagesState{}, err
+	}
+	var state pagesStateFile
+	if err := json.Unmarshal(body, &state); err != nil {
+		return PagesState{}, err
+	}
+	if state.Project != project {
+		return PagesState{}, nil
+	}
+	return PagesState(state), nil
 }
