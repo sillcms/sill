@@ -1,0 +1,115 @@
+package deploy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// PagesPublisher uploads the newest static build to Cloudflare Pages.
+type PagesPublisher struct {
+	OutputDir string
+	WebDir    string
+	Command   string
+	AccountID string
+	Token     string
+	Project   string
+	Branch    string
+	Timeout   time.Duration
+	// Active reports whether the site is in static mode.
+	Active ModeReader
+}
+
+func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error {
+	if event.PathsOnly() {
+		return nil
+	}
+	outputDir, err := filepath.Abs(staticValueOr(p.OutputDir, "./data/site"))
+	if err != nil {
+		return fmt.Errorf("pages upload output dir: %w", err)
+	}
+	buildDir, err := filepath.EvalSymlinks(filepath.Join(outputDir, "current"))
+	if err != nil {
+		return withReason(ReasonOther, fmt.Errorf("pages upload: no current static build: %w", err))
+	}
+	branch := staticValueOr(p.Branch, "main")
+	timeout := p.Timeout
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	outputFile, err := os.CreateTemp("", "wrangler-output-*.ndjson")
+	if err != nil {
+		return fmt.Errorf("pages upload output file: %w", err)
+	}
+	outputPath := outputFile.Name()
+	if err := outputFile.Close(); err != nil {
+		_ = os.Remove(outputPath)
+		return fmt.Errorf("pages upload output file: %w", err)
+	}
+	if err := os.Remove(outputPath); err != nil {
+		return fmt.Errorf("pages upload output file: %w", err)
+	}
+	defer func() { _ = os.Remove(outputPath) }()
+
+	uploadCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	command := p.Command
+	if command == "" {
+		command = filepath.Join(staticValueOr(p.WebDir, "../web"), "node_modules", ".bin", "wrangler")
+	}
+	cmd := exec.CommandContext(uploadCtx, command, "pages", "deploy", buildDir, "--project-name", p.Project, "--branch", branch)
+	cmd.Dir = staticValueOr(p.WebDir, "../web")
+	cmd.Env = pagesUploadEnviron(os.Environ(), map[string]string{
+		"CLOUDFLARE_ACCOUNT_ID":     p.AccountID,
+		"CLOUDFLARE_API_TOKEN":      p.Token,
+		"WRANGLER_OUTPUT_FILE_PATH": outputPath,
+		"WRANGLER_SEND_METRICS":     "false",
+		"CI":                        "true",
+	})
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+			if errors.Is(err, syscall.ESRCH) {
+				return os.ErrProcessDone
+			}
+			return err
+		}
+		return nil
+	}
+	cmd.WaitDelay = 2 * time.Second
+	if err := cmd.Run(); err != nil {
+		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) {
+			return withReason(ReasonOther, fmt.Errorf("pages upload timed out after %s: %w", timeout, err))
+		}
+		return withReason(ReasonOther, fmt.Errorf("pages upload failed: %w", err))
+	}
+	return nil
+}
+
+var pagesEnvNames = map[string]bool{
+	"PATH": true, "HOME": true, "TMPDIR": true, "LANG": true, "TZ": true,
+	"NODE_EXTRA_CA_CERTS": true,
+}
+
+func pagesUploadEnviron(environ []string, values map[string]string) []string {
+	out := make([]string, 0, len(environ)+len(values))
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if pagesEnvNames[name] {
+			out = append(out, kv)
+		}
+	}
+	for name, value := range values {
+		out = append(out, name+"="+value)
+	}
+	return out
+}

@@ -1,0 +1,102 @@
+package deploy_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gocms/api/internal/deploy"
+)
+
+func writeFakeWrangler(t *testing.T, dir, body string) string {
+	t.Helper()
+	path := filepath.Join(dir, "wrangler")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nset -eu\n"+body), 0o755); err != nil {
+		t.Fatalf("write fake wrangler: %v", err)
+	}
+	return path
+}
+
+func writeCurrentBuild(t *testing.T, outputDir string, files map[string]string) string {
+	t.Helper()
+	buildDir := filepath.Join(outputDir, "builds", "20261229T120000.000000000Z-publish01")
+	if err := os.MkdirAll(buildDir, 0o755); err != nil {
+		t.Fatalf("make build: %v", err)
+	}
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(buildDir, name), []byte(text), 0o644); err != nil {
+			t.Fatalf("write build file %s: %v", name, err)
+		}
+	}
+	if err := os.Symlink(buildDir, filepath.Join(outputDir, "current")); err != nil {
+		t.Fatalf("link current: %v", err)
+	}
+	return buildDir
+}
+
+func pagesTestPublisher(outputDir, webDir, command string) *deploy.PagesPublisher {
+	return &deploy.PagesPublisher{
+		OutputDir: outputDir, WebDir: webDir, Command: command,
+		AccountID: "account-1", Token: "token-1", Project: "site-one", Branch: "main",
+		Timeout: 5 * time.Second,
+		Active:  func(context.Context, deploy.RowQuerier) (bool, error) { return true, nil },
+	}
+}
+
+func TestPagesPublisherUploadsCurrentBuildWithWrangler(t *testing.T) {
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	buildDir := writeCurrentBuild(t, outputDir, map[string]string{
+		"index.html": "<h1>ok</h1>", "_headers": "/*\n  X-Test: yes\n", "_redirects": "/old /new 301\n",
+	})
+	argsLog := filepath.Join(logDir, "args")
+	envLog := filepath.Join(logDir, "env")
+	command := writeFakeWrangler(t, logDir, `
+printf '%s\n' "$*" > `+argsLog+`
+env | sort > `+envLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	args, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatalf("read args: %v", err)
+	}
+	current, err := filepath.EvalSymlinks(filepath.Join(outputDir, "current"))
+	if err != nil {
+		t.Fatalf("resolve current: %v", err)
+	}
+	if current != buildDir && !strings.HasSuffix(current, buildDir) {
+		t.Fatalf("test setup current = %q, want %q", current, buildDir)
+	}
+	wantArgs := "pages deploy " + current + " --project-name site-one --branch main\n"
+	if string(args) != wantArgs {
+		t.Fatalf("wrangler args = %q, want %q", args, wantArgs)
+	}
+	envText, err := os.ReadFile(envLog)
+	if err != nil {
+		t.Fatalf("read env: %v", err)
+	}
+	env := string(envText)
+	for _, want := range []string{"CLOUDFLARE_ACCOUNT_ID=account-1", "CLOUDFLARE_API_TOKEN=token-1", "WRANGLER_SEND_METRICS=false", "CI=true"} {
+		if !strings.Contains(env, want+"\n") {
+			t.Errorf("upload environment misses %s; environment:\n%s", want, env)
+		}
+	}
+	for _, unwanted := range []string{"DATABASE_URL=", "DEPLOY_HOOK_SECRET=", "CLOUDFLARE_PAGES_PROJECT="} {
+		if strings.Contains(env, unwanted) {
+			t.Errorf("upload environment contains %s; environment:\n%s", unwanted, env)
+		}
+	}
+	if !strings.Contains(env, "WRANGLER_OUTPUT_FILE_PATH=") {
+		t.Errorf("upload environment misses WRANGLER_OUTPUT_FILE_PATH; environment:\n%s", env)
+	}
+}
