@@ -25218,11 +25218,38 @@
                 "type": "null"
               }
             ]
+          },
+          "cloudflare_pages": {
+            "$ref": "#/components/schemas/CloudflarePagesState"
           }
         },
         "required": [
           "live",
           "latest_failed"
+        ]
+      },
+      "CloudflarePagesState": {
+        "type": "object",
+        "description": "The newest Cloudflare Pages upload state. Present only when the pages publisher is configured. uploaded_at is absent before the first successful upload; failure is the fixed message of the newest failed upload, or empty.",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failure": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "url",
+          "failure"
         ]
       },
       "Role": {

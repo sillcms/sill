@@ -187,6 +187,7 @@ const FormShape: z.ZodType<EntryFormValues> = z.object({
   cover_media_id: z.string().nullable(),
   // A copy kept before the form had these holds none.
   comments_closed: z.boolean().default(false),
+  excerpt: z.string().default(''),
   focus_keyword: z.string().default(''),
   fields: z.record(z.string(), z.union([z.string(), z.boolean(), z.array(z.string()), z.null()])).default({}),
 });
@@ -225,10 +226,11 @@ const LABEL: Record<BuiltIn, string> = {
   seo: 'Search and sharing settings',
   cover_media_id: 'Cover image',
   comments_closed: 'Comments',
+  excerpt: 'Excerpt',
   focus_keyword: 'Focus keyword',
   translation_status: 'Translation status',
 };
-const BUILT_INS: BuiltIn[] = ['title', 'slug', 'body', 'seo', 'cover_media_id', 'comments_closed', 'focus_keyword', 'translation_status'];
+const BUILT_INS: BuiltIn[] = ['title', 'slug', 'excerpt', 'body', 'seo', 'cover_media_id', 'comments_closed', 'focus_keyword', 'translation_status'];
 
 // Each custom field is a field of its own here, so restoring one leaves the
 // newer values of the others alone. That includes the shared values of a

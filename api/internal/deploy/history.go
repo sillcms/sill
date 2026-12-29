@@ -52,8 +52,9 @@ type Run struct {
 // LiveState is the run visitors see and, when newer, the run that failed
 // after it. Either is nil when there is none.
 type LiveState struct {
-	Live         *Run `json:"live"`
-	LatestFailed *Run `json:"latest_failed"`
+	Live            *Run        `json:"live"`
+	LatestFailed    *Run        `json:"latest_failed"`
+	CloudflarePages *PagesState `json:"cloudflare_pages,omitempty"`
 }
 
 // ErrRunNotFound is returned by GetRun for an id with no row.

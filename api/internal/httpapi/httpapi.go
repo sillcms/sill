@@ -145,6 +145,10 @@ type Deps struct {
 	CommentTokens *comments.TokenSigner
 	// ContentModel is the checked model from the types package.
 	ContentModel *model.Model
+	// CloudflarePagesProject and CloudflarePagesOutputDir report the Pages
+	// upload state on /deploys/live when the pages publisher is configured.
+	CloudflarePagesProject   string
+	CloudflarePagesOutputDir string
 }
 
 func New(d Deps) *fiber.App {

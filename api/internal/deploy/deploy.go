@@ -117,17 +117,33 @@ type PublishEvent struct {
 	// report collects the page counts the static publisher saw; nil outside
 	// the worker.
 	report *runReport
+	// runID is this run's deploys row. retryOf is the failed run a manual
+	// retry belongs to, zero for an ordinary publish. pagesConfigured says the
+	// run includes the Pages publisher. pagesProject and pagesSiteURL are the
+	// settings a retry must match before reusing a failed upload's build.
+	runID           int64
+	retryOf         int64
+	pagesConfigured bool
+	pagesProject    string
+	pagesSiteURL    string
 }
 
 // runReport is what a run's publishers report back for its deploys row.
 type runReport struct {
-	pagesTotal *int
-	pagesDone  *int
+	pagesTotal      *int
+	pagesDone       *int
+	staticSucceeded bool
 }
 
 func (r *runReport) setPages(total, done *int) {
 	if r != nil {
 		r.pagesTotal, r.pagesDone = total, done
+	}
+}
+
+func (r *runReport) setStaticSucceeded() {
+	if r != nil {
+		r.staticSucceeded = true
 	}
 }
 
@@ -502,16 +518,19 @@ func (w *Worker) checkModelTx(ctx context.Context, tx pgx.Tx, buildsStatic bool)
 // Timeout overrides River's one-minute job default when a static build runs:
 // the job may wait for another instance's build to release the lock, then run its own.
 func (w *Worker) Timeout(*river.Job[StaticDeployArgs]) time.Duration {
-	var build time.Duration
+	var build, upload time.Duration
 	for _, p := range w.publishers {
 		if sp, ok := p.(*StaticPublisher); ok {
 			build = max(build, sp.buildTimeout())
+		}
+		if pp, ok := p.(*PagesPublisher); ok {
+			upload = max(upload, pp.uploadTimeout())
 		}
 	}
 	if build == 0 {
 		return 0
 	}
-	return 2*build + time.Minute
+	return 2*build + time.Minute + upload
 }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) error {
@@ -543,9 +562,24 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		tags = append(tags, tag.Tag)
 	}
 	report := &runReport{}
+	pagesConfigured := false
+	pagesProject := ""
+	pagesSiteURL := ""
+	for _, publisher := range w.publishers {
+		if pages, ok := publisher.(*PagesPublisher); ok {
+			pagesConfigured = true
+			pagesProject = pages.Project
+			pagesSiteURL = pages.SiteURL
+			break
+		}
+	}
 	event := PublishEvent{
 		Reason: job.Args.Reason, Tags: uniqueTags(tags), ChangedAt: changedAt, AddressPurge: run.addressPurge,
 		ActorID: run.actorID, Summary: run.summary, static: mode, buildLocked: buildsStatic, report: report,
+		runID: run.id, pagesConfigured: pagesConfigured, pagesProject: pagesProject, pagesSiteURL: pagesSiteURL,
+	}
+	if job.Args.Retry != nil {
+		event.retryOf = job.Args.Retry.Of
 	}
 	if job.JobRow != nil {
 		event.jobID = job.ID

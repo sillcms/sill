@@ -244,3 +244,48 @@ test('an editor following /cache lands on Publishing with the history but no hoo
   expect(button(host, 'Clear everything')).toBeUndefined();
   expect(calls.filter((c) => /\/(deploy-hooks|cache)\b/.test(c))).toEqual([]);
 });
+
+test('the live card shows the Cloudflare Pages address, upload time and failure', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/deploys/live')) {
+      return json({
+        live: run({ id: 1 }),
+        latest_failed: null,
+        cloudflare_pages: {
+          project: 'site-one',
+          url: 'https://site-one.pages.dev',
+          uploaded_at: '2026-12-17T10:00:04Z',
+          failure: 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.',
+        },
+      });
+    }
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+
+  expect(host.textContent).toContain('Cloudflare Pages');
+  expect(host.textContent).toContain('Last upload');
+  expect(host.textContent).toContain('The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.');
+  expect(host.querySelector('a[href="https://site-one.pages.dev"]')).not.toBeNull();
+});
+
+test('the Cloudflare Pages address is a link only for https', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/deploys/live')) {
+      return json({
+        live: run({ id: 1 }),
+        latest_failed: null,
+        cloudflare_pages: { project: 'site-one', url: 'http://site-one.pages.dev', uploaded_at: null, failure: '' },
+      });
+    }
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+
+  expect(host.textContent).toContain('http://site-one.pages.dev');
+  expect(host.querySelector('a[href="http://site-one.pages.dev"]')).toBeNull();
+});
