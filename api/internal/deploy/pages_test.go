@@ -389,3 +389,27 @@ func TestPagesPublisherTimesOutTheUploadProcessGroup(t *testing.T) {
 		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
 	}
 }
+
+func TestPagesPublisherRecordsANotSignedInFailure(t *testing.T) {
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	command := writeFakeWrangler(t, logDir, `
+printf '%s\n' '{"type":"command-failed","version":1,"message":"In a non-interactive environment, it is necessary to set a CLOUDFLARE_API_TOKEN environment variable"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+exit 1
+`)
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the sign-in failure")
+	}
+	state, err := deploy.ReadPagesState(outputDir, "site-one")
+	if err != nil {
+		t.Fatalf("ReadPagesState: %v", err)
+	}
+	want := "The Cloudflare Pages upload is not signed in."
+	if state.Failure != want {
+		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
+	}
+}
