@@ -19,7 +19,8 @@
     "@types/node": "^26.6.11",
     "axe-core": "4.13.0",
     "openapi-typescript": "7.13.0",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "wrangler": "4.175.0"
   },
   "overrides": {
     "domutils": "^4.1.2"

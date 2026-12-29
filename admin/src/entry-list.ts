@@ -189,10 +189,13 @@ export function entryCount(total: number, type?: Pick<ContentType, 'singular' | 
   return `${total} ${total === 1 ? (type?.singular ?? 'entry') : (type?.plural ?? 'entries')}`;
 }
 
-// A new entry gets a placeholder slug the editor renames; the suffix keeps
-// two quick "New" clicks from colliding.
-export function untitledSlug(random: () => number = Math.random): string {
-  return `untitled-${Math.floor(random() * 36 ** 6)
-    .toString(36)
-    .padStart(6, '0')}`;
+// Letter and digit in turn, as in "a1b2c3": nobody types that, so a slug that
+// ends this way can be told from one somebody chose.
+export function randomEnding(random: () => number = Math.random): string {
+  const pair = () => `${String.fromCharCode(97 + Math.floor(random() * 26))}${Math.floor(random() * 10)}`;
+  return pair() + pair() + pair();
 }
+
+// A new entry gets a placeholder slug the editor renames; the ending keeps
+// two quick "New" clicks from colliding.
+export const untitledSlug = (random?: () => number) => `untitled-${randomEnding(random)}`;

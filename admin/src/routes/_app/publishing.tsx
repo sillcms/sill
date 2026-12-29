@@ -44,7 +44,7 @@ import {
 } from '../../deploys';
 import type { HasCapabilities } from '../../capabilities';
 import { formatDateTime } from '../../format';
-import { durationText, homeKeys, liveDeployQuery } from '../../home';
+import { durationText, homeKeys, liveDeployQuery, type DeployLiveState } from '../../home';
 import { showToast } from '../../toast';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -152,7 +152,7 @@ function LiveStatusCard() {
       </Card>
     );
   }
-  const { live, latest_failed: failed } = query.data;
+  const { live, latest_failed: failed, cloudflare_pages: pages } = query.data;
   return (
     <Card
       title="Live site"
@@ -184,11 +184,60 @@ function LiveStatusCard() {
             <dt>Pages</dt>
             <dd className="ui-num">{pageCount(live.pages_done, live.pages_total) ?? 'Not recorded'}</dd>
           </div>
+          {pages && <CloudflarePagesRows pages={pages} />}
         </dl>
       ) : (
-        <p className="pg-note">{failed ? 'No successful publish yet.' : 'No publish has run yet.'}</p>
+        <>
+          <p className="pg-note">{failed ? 'No successful publish yet.' : 'No publish has run yet.'}</p>
+          {pages && (
+            <dl className="pg-dl">
+              <CloudflarePagesRows pages={pages} />
+            </dl>
+          )}
+        </>
       )}
     </Card>
+  );
+}
+
+function CloudflarePagesRows({ pages }: { pages: NonNullable<DeployLiveState['cloudflare_pages']> }) {
+  let https = false;
+  try {
+    https = new URL(pages.url).protocol === 'https:';
+  } catch {
+    https = false;
+  }
+  return (
+    <>
+      <div className="pg-dl-row">
+        <dt>Cloudflare Pages</dt>
+        <dd>
+          {pages.url ? (
+            https ? (
+              <a href={pages.url} target="_blank" rel="noreferrer">
+                {pages.url}
+              </a>
+            ) : (
+              pages.url
+            )
+          ) : (
+            'Not uploaded yet'
+          )}
+        </dd>
+      </div>
+      <div className="pg-dl-row">
+        <dt>Last upload</dt>
+        <dd>
+          {pages.uploaded_at ? <time dateTime={pages.uploaded_at}>{formatDateTime(pages.uploaded_at)}</time> : 'Never'}
+        </dd>
+      </div>
+      {pages.failure && (
+        <div className="pg-dl-row">
+          <dt>Last failure</dt>
+          <dd>{pages.failure}</dd>
+        </div>
+      )}
+    </>
   );
 }
 

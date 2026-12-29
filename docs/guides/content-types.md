@@ -89,7 +89,8 @@ A type's `URLPattern` decides where its entries live. `/events/{slug}` gives eve
 `/{slug}`, which has no list page). A type whose `URLPattern` is empty has no pages: its entries are in the public API
 but not on the site, so they are also left out of the sitemap, the feeds, llms.txt and the Markdown copies. When the home
 page chosen in the settings is such an entry, the site shows the page with the slug `home` instead, as it does when the
-chosen entry is not published.
+chosen entry is not published. When a language has neither a chosen homepage nor the page with the slug `home`, its root shows
+the first page of its posts instead, as long as the `post` type has a list page.
 
 The model check refuses a pattern under a path the server owns, such as `/api/` or `/media/`, and two types cannot share a
 pattern. It also refuses one where another type's list has its later pages: `/events/page/{slug}` beside `/events/{slug}`,

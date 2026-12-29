@@ -474,6 +474,34 @@ func TestLoadParsesPublishersAndCacheSettings(t *testing.T) {
 	}
 }
 
+func TestLoadPublishWait(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want time.Duration
+	}{
+		{"cached pages only", nil, time.Second},
+		{"set by hand", map[string]string{"DEPLOY_DEBOUNCE": "30s"}, 30 * time.Second},
+		{"static build", map[string]string{"PUBLISHERS": "cache,static"}, 30 * time.Second},
+		{"CDN", map[string]string{"PUBLISHERS": "cache,cdn", "CDN_PURGE_URL": "https://cdn.test/purge"}, 30 * time.Second},
+		{"deploy hook", map[string]string{"DEPLOY_HOOKS": "host=https://example.test/hook"}, 30 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			for _, name := range []string{"DEPLOY_DEBOUNCE", "PUBLISHERS", "CDN_PURGE_URL", "DEPLOY_HOOKS", "DEPLOY_HOOK_URL"} {
+				t.Setenv(name, tc.env[name])
+			}
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.DeployDebounce != tc.want {
+				t.Fatalf("DeployDebounce = %s, want %s", cfg.DeployDebounce, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadRedisPageCacheNeedsURL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("PAGE_CACHE", "redis")
@@ -1064,5 +1092,61 @@ func TestLoadRefusesAWeakMailWebhookSecret(t *testing.T) {
 		if cfg, err := Load(); err != nil || cfg.ResendWebhookSecret != "" || cfg.MailgunWebhookKey != "" {
 			t.Errorf("Load with an empty %s = %v, want no secret", name, err)
 		}
+	}
+}
+
+func TestLoadRejectsPagesPublisherWithoutStatic(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cache,pages")
+	t.Setenv("CLOUDFLARE_ACCOUNT_ID", "account")
+	t.Setenv("CLOUDFLARE_API_TOKEN", "token")
+	t.Setenv("CLOUDFLARE_PAGES_PROJECT", "site")
+	t.Setenv("SITE_URL", "https://site.example")
+
+	_, err := Load()
+	if err == nil || err.Error() != "PUBLISHERS must include static when it includes pages" {
+		t.Fatalf("Load error = %v, want PUBLISHERS must include static when it includes pages", err)
+	}
+}
+
+func TestLoadAcceptsPagesPublisherWithStatic(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cache,static,pages")
+	t.Setenv("CLOUDFLARE_ACCOUNT_ID", "account")
+	t.Setenv("CLOUDFLARE_API_TOKEN", "token")
+	t.Setenv("CLOUDFLARE_PAGES_PROJECT", "site")
+	t.Setenv("SITE_URL", "https://site.example")
+
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+}
+
+func TestLoadRejectsPagesPublisherWithoutARequiredSetting(t *testing.T) {
+	for name, tt := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"account id": {env: map[string]string{"CLOUDFLARE_ACCOUNT_ID": ""}, want: "CLOUDFLARE_ACCOUNT_ID is required when PUBLISHERS includes pages"},
+		"api token":  {env: map[string]string{"CLOUDFLARE_API_TOKEN": ""}, want: "CLOUDFLARE_API_TOKEN is required when PUBLISHERS includes pages"},
+		"project":    {env: map[string]string{"CLOUDFLARE_PAGES_PROJECT": ""}, want: "CLOUDFLARE_PAGES_PROJECT is required when PUBLISHERS includes pages"},
+		"local site": {env: map[string]string{"SITE_URL": "http://localhost:8080"}, want: "SITE_URL must be set and not be localhost when PUBLISHERS includes pages"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("PUBLISHERS", "cache,static,pages")
+			t.Setenv("CLOUDFLARE_ACCOUNT_ID", "account")
+			t.Setenv("CLOUDFLARE_API_TOKEN", "token")
+			t.Setenv("CLOUDFLARE_PAGES_PROJECT", "site")
+			t.Setenv("SITE_URL", "https://site.example")
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+
+			_, err := Load()
+			if err == nil || err.Error() != tt.want {
+				t.Fatalf("Load error = %v, want %s", err, tt.want)
+			}
+		})
 	}
 }

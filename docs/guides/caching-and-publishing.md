@@ -280,7 +280,9 @@ display those fields.
 
 Redirect writes, including the automatic redirect for a moved published entry, record the `redirects` tag: the front door checks redirects before the page cache, so no cached page has to be purged. Term writes record `term:<id>`, and renaming or deleting a term also records `list:post:<lang>`; a write to a published entry also records `term:<id>` for every category and tag it was on, so their archives refresh. Menu writes record `site`, because navigation can appear on every page; publishing, unpublishing, moving or deleting an entry that a menu links to adds the same tag. When the API starts with another [content model](content-types.md) than the site was last published under, it records `site` once.
 
-When the debounce settles, the worker atomically drains all pending tags and runs every driver in
+The debounce is `DEPLOY_DEBOUNCE`. By default it is one second when a publish only removes cached pages, so
+visitors see a change within a few seconds, and 30 seconds with a static build, a CDN or a deploy hook.
+When it is over, the worker atomically drains all pending tags and runs every driver in
 `PUBLISHERS` (comma-separated, default `cache`):
 
 - `cache`: broadcasts those tags as page-cache purges through PostgreSQL NOTIFY.
@@ -428,7 +430,7 @@ a test pins both to the same cases in `web/test/site-paths.json`.
 | `path:<address>` | the address, its trailing-slash page, and its markdown mirror or inverse page |
 | `comments:<id>` | the same addresses as `entry:<id>`, and the public API's list of the entry's comments |
 | `entry:<id>`, `group:<id>` | the entry page and its markdown mirror, the language root for a configured home, the address another language borrows it at under language fallback, and old addresses a move left a redirect at |
-| `list:post:<lang>` | every page of the blog index, the RSS feed, the language sitemaps, the agent indexes and every term archive page of the language |
+| `list:post:<lang>` | every page of the blog index, the language root while it has no homepage, the RSS feed, the language sitemaps, the agent indexes and every term archive page of the language |
 | `list:page:<lang>` | the language sitemaps and the agent indexes |
 | `list:<type>:<lang>` of another type with pages | every page of the type's list, the RSS feed, the language sitemaps and the agent indexes |
 | `term:<id>` | every page of the term archive, the pages of its published entries and their markdown mirrors, and the language sitemaps |
@@ -514,7 +516,7 @@ Each kind of response has its own lifetime. An administrator (`settings:manage`)
 
 | Kind | What it covers | Default lifetime | `stale-while-revalidate` |
 |---|---|---|---|
-| `home` | the home page of each language | 5 minutes | 10 minutes |
+| `home` | the root page of each language, whether a homepage or the latest-posts fallback | 5 minutes | 10 minutes |
 | `entries` | entry pages and their markdown mirrors | 1 hour | 10 minutes |
 | `archives` | lists of entries, term archives and their numbered pages | 10 minutes | 10 minutes |
 | `search` | the search page and the public API's search | 1 minute | none; browsers and CDNs get `no-store` |

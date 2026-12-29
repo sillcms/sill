@@ -64,7 +64,7 @@ export function seoProblems(input: SeoCheckInput): SeoProblem[] {
     });
   }
   if (input.excerpt.trim() === '') {
-    out.push({ id: 'excerpt', message: 'No excerpt', hint: 'Add one with Quick edit in the entries list; lists and AI answers use it.' });
+    out.push({ id: 'excerpt', message: 'No excerpt', hint: 'Fill in Excerpt under the title; lists and AI answers use it.' });
   }
   if (input.ogImage.trim() === '' && !input.hasCover && input.siteShareImage !== true) {
     if (input.siteShareImage === undefined) {

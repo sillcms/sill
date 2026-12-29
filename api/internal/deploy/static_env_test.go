@@ -36,3 +36,13 @@ func TestStaticBuildEnvironDropsPrefixedTokensAndKeepsTimezone(t *testing.T) {
 		t.Fatalf("build env = %v, want %v", got, want)
 	}
 }
+
+func TestStaticBuildEnvironDropsCloudflarePagesCredentials(t *testing.T) {
+	got := staticBuildEnviron([]string{
+		"PATH=/usr/bin", "CLOUDFLARE_ACCOUNT_ID=account", "CLOUDFLARE_API_TOKEN=token", "CLOUDFLARE_PAGES_PROJECT=site",
+	})
+	want := []string{"PATH=/usr/bin"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("build env = %v, want %v", got, want)
+	}
+}

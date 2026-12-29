@@ -73,7 +73,7 @@ export interface paths {
         };
         /**
          * First-run setup checklist
-         * @description Steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has a second step that counts; left out for a scoped personal token or an OAuth token), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item in the answer is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
+         * @description Steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has a second step that counts; left out for a scoped personal token or an OAuth token), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item in the answer is done; dismissed is true once an administrator hid the checklist. has_homepage is true when the default language root serves the published chosen home entry or the published page with slug home. When it is false, the root serves the latest posts if the post type has a list page, and 404 otherwise. Requires entries:read.
          */
         get: operations["getSetupChecklist"];
         put?: never;
@@ -5377,6 +5377,8 @@ export interface components {
             }[];
             complete: boolean;
             dismissed: boolean;
+            /** @description True when the default language root serves a homepage: the published chosen home entry or the published page with slug home. When false, the root serves the latest posts if the post type has a list page, and 404 otherwise. */
+            has_homepage: boolean;
         };
         HealthCheck: {
             /** @enum {string} */
@@ -7242,6 +7244,15 @@ export interface components {
         DeployLiveState: {
             live: components["schemas"]["Deploy"] | null;
             latest_failed: components["schemas"]["Deploy"] | null;
+            cloudflare_pages?: components["schemas"]["CloudflarePagesState"];
+        };
+        /** @description The newest Cloudflare Pages upload state. Present only when the pages publisher is configured. uploaded_at is absent before the first successful upload; failure is the fixed message of the newest failed upload, or empty. */
+        CloudflarePagesState: {
+            project: string;
+            url: string;
+            /** Format: date-time */
+            uploaded_at?: string;
+            failure: string;
         };
         /** @description Key of a role: administrator, editor, author, contributor or that of a custom role. GET /api/v1/admin/roles lists them. */
         Role: string;
