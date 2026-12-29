@@ -2,7 +2,7 @@
 
 Cloudflare Pages can serve a Sill static export while Sill runs on your own computer. Each successful static build is uploaded to one existing Cloudflare Pages project. The computer only runs the editor server and the builds; visitors can reach the copy on Cloudflare while the computer is off.
 
-The Docker image in this repository cannot run static builds, because it has neither Bun nor the `web/` site source. For this setup Sill has to run from a checkout.
+The API image in the multi-service layout cannot run static builds, because it has neither Bun nor the `web/` site source. For that setup Sill has to run from a checkout. The one-container image carries both; see [One container](one-container.md#publish-to-cloudflare-pages).
 
 ## Before you start
 

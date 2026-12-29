@@ -87,6 +87,10 @@ Optional settings from [Configuration](../reference/configuration.md) belong in 
 
 When `SESSION_ENCRYPTION_KEY` is neither in the environment nor in `/data/secrets/SESSION_ENCRYPTION_KEY`, the container generates one inside `/data/secrets` and reuses it on later starts. Keep that file with the database backup when moving the volume; losing it ends sessions and makes values encrypted with it unreadable. A key given in the environment is not copied into `/data`: it must be given again every time the container is recreated, which the retained `sill.env` file does. When the environment and `/data/secrets` hold different keys, the environment key wins and startup logs one line saying so without either value.
 
+## Publish to Cloudflare Pages
+
+The image carries the pinned `wrangler` upload tool, so a one-container site can use the `pages` publisher. Follow [Publish a static site to Cloudflare Pages](publish-to-cloudflare-pages.md) for the Cloudflare token, project, branch and limits. In this layout put `PUBLISHERS=cache,static,pages`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_PAGES_PROJECT` and `CLOUDFLARE_PAGES_BRANCH` in `sill.env`; `SITE_URL` there is the project address or custom domain. Put the token in `/data/secrets/CLOUDFLARE_API_TOKEN`; an environment value in `sill.env` also works and wins over the file. Set `SITE_RENDER_MODE=static` in `sill.env` or choose static mode in the admin, and recreate the container after changing its environment file.
+
 ## Upgrade
 
 Back up first, then build the new image from the new checkout and recreate the container on the same volume:

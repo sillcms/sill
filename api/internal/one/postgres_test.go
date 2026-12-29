@@ -74,7 +74,15 @@ func TestPreparePostgreSQLInitializesInASiblingAndRenamesIt(t *testing.T) {
 	}
 	dirPath := filepath.Join(root, "initdb-dir")
 	initdb := "#!/bin/sh\n" +
-		"while [ \"$#\" -gt 0 ]; do if [ \"$1\" = \"-D\" ]; then shift; printf '%s\\n' \"$1\" > '" + dirPath + "'; echo 17 > \"$1/PG_VERSION\"; fi; shift; done\n"
+		"while [ \"$#\" -gt 0 ]; do\n" +
+		"  if [ \"$1\" = \"-D\" ]; then\n" +
+		"    shift\n" +
+		"    if [ -n \"$(ls -A \"$1\" 2>/dev/null)\" ]; then echo 'initdb: directory is not empty' >&2; exit 1; fi\n" +
+		"    printf '%s\\n' \"$1\" > '" + dirPath + "'\n" +
+		"    echo 17 > \"$1/PG_VERSION\"\n" +
+		"  fi\n" +
+		"  shift\n" +
+		"done\n"
 	if err := os.WriteFile(filepath.Join(binDir, "initdb"), []byte(initdb), 0o755); err != nil {
 		t.Fatalf("write fake initdb: %v", err)
 	}

@@ -163,6 +163,28 @@ func TestPrepareEnvironmentReadsSecretFilesAndEnvironmentWins(t *testing.T) {
 	}
 }
 
+func TestPrepareEnvironmentReadsTheCloudflareTokenSecretFile(t *testing.T) {
+	dataDir := t.TempDir()
+	secretsDir := filepath.Join(dataDir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+		t.Fatalf("mkdir secrets: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(secretsDir, "CLOUDFLARE_API_TOKEN"), []byte("cloudflare-file-token\n"), 0o600); err != nil {
+		t.Fatalf("write Cloudflare token secret: %v", err)
+	}
+
+	got, err := PrepareEnvironment([]string{
+		"SITE_URL=https://www.example.com",
+		"ADMIN_URL=https://admin.example.com",
+	}, dataDir, io.Discard)
+	if err != nil {
+		t.Fatalf("PrepareEnvironment: %v", err)
+	}
+	if value := envValue(got, "CLOUDFLARE_API_TOKEN"); value != "cloudflare-file-token" {
+		t.Fatalf("CLOUDFLARE_API_TOKEN = %q, want the file value", value)
+	}
+}
+
 func TestPrepareEnvironmentSecuresAnExistingSecretsDirectory(t *testing.T) {
 	dataDir := t.TempDir()
 	secretsDir := filepath.Join(dataDir, "secrets")
