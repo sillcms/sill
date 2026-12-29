@@ -14,6 +14,55 @@ export const mediaPublicOrigin: string =
 declare const __CMS_MEDIA_PUBLIC_BASE__: string | undefined;
 export const mediaPublicBase: string =
   typeof __CMS_MEDIA_PUBLIC_BASE__ === "string" ? __CMS_MEDIA_PUBLIC_BASE__ : "";
+// The public site and renderer origins, for recognizing media addresses a
+// static export must not keep pointing at either service.
+declare const __SILL_SITE_ORIGIN__: string | undefined;
+declare const __CMS_RENDERER_ORIGIN__: string | undefined;
+const siteOrigin = typeof __SILL_SITE_ORIGIN__ === "string" ? __SILL_SITE_ORIGIN__ : "";
+const rendererOrigin = typeof __CMS_RENDERER_ORIGIN__ === "string" ? __CMS_RENDERER_ORIGIN__ : "";
+
+export type MediaOutputOptions = {
+  staticOutput?: boolean;
+  publicBase?: string;
+  origins?: string[];
+};
+
+function mediaOutputOptions(options: MediaOutputOptions): Required<MediaOutputOptions> {
+  return {
+    staticOutput: options.staticOutput ?? process.env.OUTPUT === "static",
+    publicBase: options.publicBase ?? mediaPublicBase,
+    origins: options.origins ?? [mediaOrigin, siteOrigin, rendererOrigin].filter(Boolean),
+  };
+}
+
+function rootMediaHref(href: string, origins: string[]): string {
+  if (href.startsWith("/media/")) return href;
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return href;
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.pathname.startsWith("/media/") || !origins.includes(url.origin)) return href;
+  return url.pathname + url.search + url.hash;
+}
+
+// In a static export without MEDIA_PUBLIC_URL, an upload addressed through the
+// API, renderer or site origin is served from the export itself instead.
+export function mediaOutputHref(href: string, options: MediaOutputOptions = {}): string {
+  const resolved = mediaOutputOptions(options);
+  if (!resolved.staticOutput || resolved.publicBase) return href;
+  return rootMediaHref(href, resolved.origins);
+}
+
+// Metadata formats that require an absolute address use SITE_URL for the same
+// upload, so they never name the API or renderer in a static export.
+export function absoluteMediaHref(href: string, site: string | URL, options: MediaOutputOptions = {}): string {
+  const resolved = mediaOutputOptions(options);
+  if (!resolved.staticOutput || resolved.publicBase) return href;
+  const root = rootMediaHref(href, resolved.origins);
+  return root.startsWith("/") ? new URL(root, site).href : href;
+}
 
 // The only widths the front door lets the image endpoint make, so each image
 // has a fixed set of copies.

@@ -1,6 +1,28 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { focalClass, heroImageSrc, imageWidths, mediaAvailable, mediaSrc, responsiveImage } from "./media";
+import { absoluteMediaHref, focalClass, heroImageSrc, imageWidths, mediaAvailable, mediaOutputHref, mediaSrc, responsiveImage } from "./media";
+
+
+test("a static export writes media on the API, renderer or site origin as root-relative", () => {
+  const origins = ["http://api:8080", "http://renderer:4321", "https://site.example"];
+  for (const origin of origins) {
+    expect(mediaOutputHref(`${origin}/media/2026/12/a.png`, { staticOutput: true, publicBase: "", origins })).toBe("/media/2026/12/a.png");
+    expect(mediaOutputHref(`${origin}/media/a.pdf?download=1#x`, { staticOutput: true, publicBase: "", origins })).toBe("/media/a.pdf?download=1#x");
+  }
+  expect(mediaOutputHref("https://cdn.example/media/a.png", { staticOutput: true, publicBase: "", origins })).toBe("https://cdn.example/media/a.png");
+  expect(mediaOutputHref("http://api:8080/media/a.png", { staticOutput: false, publicBase: "", origins })).toBe("http://api:8080/media/a.png");
+  expect(mediaOutputHref("http://api:8080/media/a.png", { staticOutput: true, publicBase: "https://objects.example/base/", origins })).toBe("http://api:8080/media/a.png");
+});
+
+test("an absolute media address needed in static metadata uses the site origin", () => {
+  const origins = ["http://api:8080", "http://renderer:4321", "https://site.example"];
+  for (const origin of origins) {
+    expect(absoluteMediaHref(`${origin}/media/a.png`, "https://site.example", { staticOutput: true, publicBase: "", origins })).toBe("https://site.example/media/a.png");
+  }
+  expect(absoluteMediaHref("/media/a.png", "https://site.example", { staticOutput: true, publicBase: "", origins })).toBe("https://site.example/media/a.png");
+  expect(absoluteMediaHref("https://cdn.example/media/a.png", "https://site.example", { staticOutput: true, publicBase: "", origins })).toBe("https://cdn.example/media/a.png");
+  expect(absoluteMediaHref("http://api:8080/media/a.png", "https://site.example", { staticOutput: true, publicBase: "https://objects.example/base/", origins })).toBe("http://api:8080/media/a.png");
+});
 
 test("media paths resolve against the media origin", () => {
   expect(mediaSrc("/media/2026/12/a.png", "http://api:8080")).toBe("http://api:8080/media/2026/12/a.png");

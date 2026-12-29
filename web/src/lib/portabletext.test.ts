@@ -22,6 +22,24 @@ test("escapes HTML text and link hrefs", () => {
   expect(html).toBe('<p><a href="https://example.test/?a=1&amp;b=2">&lt;b&gt;&amp;&quot;&#39;</a></p>');
 });
 
+
+test("a static export rewrites a media link on the media origin as root-relative", () => {
+  const before = process.env.OUTPUT;
+  process.env.OUTPUT = "static";
+  try {
+    const html = toHTML([
+      textBlock("download", {
+        children: [{ _type: "span", text: "download", marks: ["file"] }],
+        markDefs: [{ _key: "file", _type: "link", href: "http://localhost:4321/media/2026/12/file.pdf?download=1" }],
+      }),
+    ]);
+    expect(html).toBe('<p><a href="/media/2026/12/file.pdf?download=1">download</a></p>');
+  } finally {
+    if (before === undefined) delete process.env.OUTPUT;
+    else process.env.OUTPUT = before;
+  }
+});
+
 test("links to a phone number", () => {
   const html = toHTML([
     textBlock("call", {
