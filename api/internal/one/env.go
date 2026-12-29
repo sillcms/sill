@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,11 +13,11 @@ import (
 
 // PrepareEnvironment validates operator settings and returns the environment
 // the container's programs run with.
-func PrepareEnvironment(environ []string, dataDir string) ([]string, error) {
+func PrepareEnvironment(environ []string, dataDir string, stderr io.Writer) ([]string, error) {
 	if envValue(environ, "SITE_URL") == "" || envValue(environ, "ADMIN_URL") == "" {
 		return nil, errors.New("SITE_URL and ADMIN_URL are required, for example SITE_URL=https://www.example.com ADMIN_URL=https://admin.example.com")
 	}
-	environ, err := secretFiles(environ, dataDir)
+	environ, err := secretFiles(environ, dataDir, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -27,12 +28,16 @@ func PrepareEnvironment(environ []string, dataDir string) ([]string, error) {
 		"RENDER_ORIGIN_URL=http://127.0.0.1:4321",
 		"CMS_API_URL=http://127.0.0.1:8795",
 		"CMS_MEDIA_URL=http://127.0.0.1:8080",
-		"TRUSTED_PROXIES=127.0.0.1/32",
 		"MEDIA_DIR=" + filepath.Join(dataDir, "media"),
 		"STATIC_OUTPUT_DIR=" + filepath.Join(dataDir, "site"),
 		"BACKUP_DIR=" + filepath.Join(dataDir, "backups"),
 		"EXPORT_DIR=" + filepath.Join(dataDir, "exports"),
 		"WEB_DIR=/opt/sill/web",
+	})
+	operatorTrustedProxies := envValue(out, "TRUSTED_PROXIES")
+	out = mergeEnv(out, []string{
+		"ONE_OPERATOR_TRUSTED_PROXIES=" + operatorTrustedProxies,
+		"TRUSTED_PROXIES=" + withLoopbackTrustedProxy(operatorTrustedProxies),
 	})
 	if envValue(out, "APP_ENV") == "" {
 		out = mergeEnv(out, []string{"APP_ENV=production"})
@@ -82,7 +87,7 @@ var secretFileNames = []string{
 	"TOTP_ENCRYPTION_KEY",
 }
 
-func secretFiles(environ []string, dataDir string) ([]string, error) {
+func secretFiles(environ []string, dataDir string, stderr io.Writer) ([]string, error) {
 	secretsDir := filepath.Join(dataDir, "secrets")
 	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create secrets directory: %w", err)
@@ -119,10 +124,13 @@ func secretFiles(environ []string, dataDir string) ([]string, error) {
 		if err := os.Chmod(file, 0o600); err != nil {
 			return nil, fmt.Errorf("secure %s secret file: %w", name, err)
 		}
-		if envValue(out, name) != "" {
+		value := strings.TrimRight(string(raw), "\r\n")
+		if environmentValue := envValue(out, name); environmentValue != "" {
+			if name == "SESSION_ENCRYPTION_KEY" && value != "" && value != environmentValue {
+				_, _ = fmt.Fprintln(stderr, "sill-one: SESSION_ENCRYPTION_KEY from the environment overrides a different key in the secrets file")
+			}
 			continue
 		}
-		value := strings.TrimRight(string(raw), "\r\n")
 		if value != "" {
 			out = mergeEnv(out, []string{name + "=" + value})
 		}
@@ -187,4 +195,17 @@ func sessionEncryptionKey(dataDir string) (string, error) {
 		return "", fmt.Errorf("secure session encryption key: %w", err)
 	}
 	return key, nil
+}
+
+func withLoopbackTrustedProxy(value string) string {
+	const loopback = "127.0.0.1/32"
+	if value == "" {
+		return loopback
+	}
+	for _, proxy := range strings.Split(value, ",") {
+		if strings.TrimSpace(proxy) == loopback {
+			return value
+		}
+	}
+	return value + "," + loopback
 }

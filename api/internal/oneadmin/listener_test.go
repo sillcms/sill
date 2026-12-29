@@ -1,6 +1,7 @@
 package oneadmin
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -107,7 +108,45 @@ func TestSymlinkOutsideRootIsNotServed(t *testing.T) {
 	}
 }
 
-func TestAPIProxyPassesHostProtoAndUnforgedClientAddress(t *testing.T) {
+func TestAPIProxyBelievesForwardedHeadersFromATrustedProxy(t *testing.T) {
+	type seen struct {
+		proto     string
+		forwarded []string
+	}
+	seenCh := make(chan seen, 2)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenCh <- seen{proto: r.Header.Get("X-Forwarded-Proto"), forwarded: r.Header.Values("X-Forwarded-For")}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+	_, trustedProxy, err := net.ParseCIDR("192.0.2.1/32")
+	if err != nil {
+		t.Fatalf("parse trusted proxy: %v", err)
+	}
+	handler := NewHandler(Config{Root: t.TempDir(), APIOrigin: upstream.URL, TrustedProxies: []*net.IPNet{trustedProxy}})
+
+	for _, visitor := range []string{"203.0.113.9", "203.0.113.10"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/session", nil)
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("X-Forwarded-For", visitor)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+
+		if res.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204", res.Code)
+		}
+		got := <-seenCh
+		wantForwarded := visitor + ", 192.0.2.1"
+		if len(got.forwarded) != 1 || got.forwarded[0] != wantForwarded {
+			t.Errorf("upstream X-Forwarded-For = %#v, want %q", got.forwarded, wantForwarded)
+		}
+		if got.proto != "https" {
+			t.Errorf("upstream X-Forwarded-Proto = %q, want https from the trusted proxy", got.proto)
+		}
+	}
+}
+
+func TestAPIProxyReplacesForwardedHeadersFromAnUntrustedPeer(t *testing.T) {
 	type seen struct {
 		path      string
 		host      string
@@ -139,10 +178,10 @@ func TestAPIProxyPassesHostProtoAndUnforgedClientAddress(t *testing.T) {
 	if got.host != "admin.example.test" {
 		t.Errorf("upstream Host = %q, want admin.example.test", got.host)
 	}
-	if got.proto != "https" {
-		t.Errorf("upstream X-Forwarded-Proto = %q, want https", got.proto)
+	if got.proto != "http" {
+		t.Errorf("upstream X-Forwarded-Proto = %q, want the observed http scheme, not the forged https", got.proto)
 	}
 	if len(got.forwarded) != 1 || got.forwarded[0] != "192.0.2.1" {
-		t.Errorf("upstream X-Forwarded-For = %#v, want only the direct peer 192.0.2.1 so a visitor cannot forge it", got.forwarded)
+		t.Errorf("upstream X-Forwarded-For = %#v, want only the direct peer 192.0.2.1 so an untrusted peer cannot forge it", got.forwarded)
 	}
 }

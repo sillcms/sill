@@ -5,14 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"gocms/api/internal/one"
 	"gocms/api/internal/oneadmin"
+	"gocms/api/internal/sitecache"
 )
 
 func main() {
@@ -44,9 +47,14 @@ func runAdminListener() int {
 	if apiOrigin == "" {
 		apiOrigin = "http://127.0.0.1:8795"
 	}
+	trustedProxies, err := operatorTrustedProxies(os.Getenv("ONE_OPERATOR_TRUSTED_PROXIES"))
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "sill-one admin-listener: trusted proxies: %v\n", err)
+		return 2
+	}
 	server := &http.Server{
 		Addr:              ":8090",
-		Handler:           oneadmin.NewHandler(oneadmin.Config{Root: root, APIOrigin: apiOrigin}),
+		Handler:           oneadmin.NewHandler(oneadmin.Config{Root: root, APIOrigin: apiOrigin, TrustedProxies: trustedProxies}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -72,4 +80,15 @@ func runAdminListener() int {
 		_, _ = fmt.Fprintf(os.Stderr, "sill-one admin-listener: %v\n", err)
 		return 1
 	}
+}
+
+func operatorTrustedProxies(value string) ([]*net.IPNet, error) {
+	if value == "" {
+		return nil, nil
+	}
+	parts := strings.Split(value, ",")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return sitecache.ParseTrustedProxies(parts)
 }

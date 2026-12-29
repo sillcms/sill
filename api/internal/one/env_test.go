@@ -1,6 +1,8 @@
 package one
 
 import (
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,7 +10,7 @@ import (
 )
 
 func TestPrepareEnvironmentRequiresSiteAndAdminURLsWithAnExample(t *testing.T) {
-	_, err := PrepareEnvironment([]string{}, t.TempDir())
+	_, err := PrepareEnvironment([]string{}, t.TempDir(), io.Discard)
 	if err == nil {
 		t.Fatal("PrepareEnvironment accepted missing SITE_URL and ADMIN_URL")
 	}
@@ -24,7 +26,7 @@ func TestPrepareEnvironmentDefaultsAndInternalAddresses(t *testing.T) {
 	got, err := PrepareEnvironment([]string{
 		"SITE_URL=https://www.example.com",
 		"ADMIN_URL=https://admin.example.com",
-	}, dataDir)
+	}, dataDir, io.Discard)
 	if err != nil {
 		t.Fatalf("PrepareEnvironment: %v", err)
 	}
@@ -54,12 +56,29 @@ func TestPrepareEnvironmentDefaultsAndInternalAddresses(t *testing.T) {
 	}
 }
 
+func TestPrepareEnvironmentAddsLoopbackToOperatorTrustedProxies(t *testing.T) {
+	got, err := PrepareEnvironment([]string{
+		"SITE_URL=https://www.example.com",
+		"ADMIN_URL=https://admin.example.com",
+		"TRUSTED_PROXIES=192.0.2.1/32",
+	}, t.TempDir(), io.Discard)
+	if err != nil {
+		t.Fatalf("PrepareEnvironment: %v", err)
+	}
+	if value := envValue(got, "TRUSTED_PROXIES"); value != "192.0.2.1/32,127.0.0.1/32" {
+		t.Fatalf("TRUSTED_PROXIES = %q, want the operator proxy followed by loopback", value)
+	}
+	if value := envValue(got, "ONE_OPERATOR_TRUSTED_PROXIES"); value != "192.0.2.1/32" {
+		t.Fatalf("ONE_OPERATOR_TRUSTED_PROXIES = %q, want only the operator proxy", value)
+	}
+}
+
 func TestPrepareEnvironmentGeneratesTheSessionKeyInsideData(t *testing.T) {
 	dataDir := t.TempDir()
 	got, err := PrepareEnvironment([]string{
 		"SITE_URL=https://www.example.com",
 		"ADMIN_URL=https://admin.example.com",
-	}, dataDir)
+	}, dataDir, io.Discard)
 	if err != nil {
 		t.Fatalf("PrepareEnvironment: %v", err)
 	}
@@ -94,7 +113,7 @@ func TestPrepareEnvironmentGeneratesTheSessionKeyInsideData(t *testing.T) {
 	again, err := PrepareEnvironment([]string{
 		"SITE_URL=https://www.example.com",
 		"ADMIN_URL=https://admin.example.com",
-	}, dataDir)
+	}, dataDir, io.Discard)
 	if err != nil {
 		t.Fatalf("PrepareEnvironment again: %v", err)
 	}
@@ -116,7 +135,7 @@ func TestPrepareEnvironmentReadsSecretFilesAndEnvironmentWins(t *testing.T) {
 	got, err := PrepareEnvironment([]string{
 		"SITE_URL=https://www.example.com",
 		"ADMIN_URL=https://admin.example.com",
-	}, dataDir)
+	}, dataDir, io.Discard)
 	if err != nil {
 		t.Fatalf("PrepareEnvironment: %v", err)
 	}
@@ -135,7 +154,7 @@ func TestPrepareEnvironmentReadsSecretFilesAndEnvironmentWins(t *testing.T) {
 		"SITE_URL=https://www.example.com",
 		"ADMIN_URL=https://admin.example.com",
 		"SMTP_PASSWORD=environment-password",
-	}, dataDir)
+	}, dataDir, io.Discard)
 	if err != nil {
 		t.Fatalf("PrepareEnvironment with environment secret: %v", err)
 	}
@@ -157,7 +176,7 @@ func TestPrepareEnvironmentSecuresAnExistingSecretsDirectory(t *testing.T) {
 		"SITE_URL=https://www.example.com",
 		"ADMIN_URL=https://admin.example.com",
 		"SESSION_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-	}, dataDir)
+	}, dataDir, io.Discard)
 	if err != nil {
 		t.Fatalf("PrepareEnvironment: %v", err)
 	}
@@ -187,7 +206,7 @@ func TestPrepareEnvironmentReadsFurtherOIDCSecretFiles(t *testing.T) {
 		"SITE_URL=https://www.example.com",
 		"ADMIN_URL=https://admin.example.com",
 		"PATH=/bin",
-	}, dataDir)
+	}, dataDir, io.Discard)
 	if err != nil {
 		t.Fatalf("PrepareEnvironment: %v", err)
 	}
@@ -217,7 +236,7 @@ func TestPrepareEnvironmentSecuresASecretFileTheEnvironmentOverrides(t *testing.
 		"SITE_URL=https://www.example.com",
 		"ADMIN_URL=https://admin.example.com",
 		"SMTP_PASSWORD=environment-secret",
-	}, dataDir)
+	}, dataDir, io.Discard)
 	if err != nil {
 		t.Fatalf("PrepareEnvironment: %v", err)
 	}
@@ -227,5 +246,42 @@ func TestPrepareEnvironmentSecuresASecretFileTheEnvironmentOverrides(t *testing.
 	}
 	if got := info.Mode().Perm(); got != 0o600 {
 		t.Errorf("smtp secret file mode = %o, want 600", got)
+	}
+}
+
+func TestPrepareEnvironmentLogsWhenEnvironmentSessionKeyOverridesADifferentFile(t *testing.T) {
+	dataDir := t.TempDir()
+	secretsDir := filepath.Join(dataDir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+		t.Fatalf("mkdir secrets: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(secretsDir, "SESSION_ENCRYPTION_KEY"), []byte("file-secret-value"), 0o600); err != nil {
+		t.Fatalf("write session key file: %v", err)
+	}
+
+	var logBuffer bytes.Buffer
+	got, prepareErr := PrepareEnvironment([]string{
+		"SITE_URL=https://www.example.com",
+		"ADMIN_URL=https://admin.example.com",
+		"SESSION_ENCRYPTION_KEY=environment-secret-value",
+	}, dataDir, &logBuffer)
+	logBytes := logBuffer.Bytes()
+	if prepareErr != nil {
+		t.Fatalf("PrepareEnvironment: %v", prepareErr)
+	}
+	if value := envValue(got, "SESSION_ENCRYPTION_KEY"); value != "environment-secret-value" {
+		t.Fatalf("SESSION_ENCRYPTION_KEY = %q, want the environment to win", value)
+	}
+	logOutput := string(logBytes)
+	if strings.Count(strings.TrimSpace(logOutput), "\n") != 0 || strings.TrimSpace(logOutput) == "" {
+		t.Fatalf("log lines = %q, want exactly one", logOutput)
+	}
+	if !strings.Contains(logOutput, "SESSION_ENCRYPTION_KEY") || !strings.Contains(logOutput, "environment") || !strings.Contains(logOutput, "overrides") {
+		t.Fatalf("log line = %q, want it to say the environment key overrides the file", logOutput)
+	}
+	for _, secret := range []string{"file-secret-value", "environment-secret-value"} {
+		if strings.Contains(logOutput, secret) {
+			t.Fatalf("log line contains a secret value: %q", logOutput)
+		}
 	}
 }

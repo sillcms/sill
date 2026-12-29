@@ -2,6 +2,7 @@
 package oneadmin
 
 import (
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -14,8 +15,9 @@ import (
 
 // Config locates the admin files and the internal API.
 type Config struct {
-	Root      string
-	APIOrigin string
+	Root           string
+	APIOrigin      string
+	TrustedProxies []*net.IPNet
 }
 
 const adminCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-src https: http:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
@@ -28,17 +30,24 @@ func NewHandler(cfg Config) http.Handler {
 	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
-			proto := r.In.Header.Get("X-Forwarded-Proto")
+			trusted := trustedPeer(r.In.RemoteAddr, cfg.TrustedProxies)
+			r.SetURL(target)
+			r.Out.Host = r.In.Host
+			r.Out.Header.Del("X-Real-Ip")
+			if trusted {
+				r.Out.Header["X-Forwarded-For"] = r.In.Header["X-Forwarded-For"]
+			}
+			r.SetXForwarded()
+			proto := ""
+			if trusted {
+				proto = r.In.Header.Get("X-Forwarded-Proto")
+			}
 			if proto == "" {
 				proto = "http"
 				if r.In.TLS != nil {
 					proto = "https"
 				}
 			}
-			r.SetURL(target)
-			r.Out.Host = r.In.Host
-			r.Out.Header.Del("X-Real-Ip")
-			r.SetXForwarded()
 			r.Out.Header.Set("X-Forwarded-Proto", proto)
 		},
 	}
@@ -125,4 +134,21 @@ func securityHeaders(h http.Header) {
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+}
+
+func trustedPeer(remoteAddr string, trusted []*net.IPNet) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	for _, network := range trusted {
+		if network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }

@@ -24,7 +24,10 @@ func TestBuildPartsStartsDatabaseRendererAPIAndAdminInOrder(t *testing.T) {
 		SupervisorPath:    "/usr/local/bin/sill-one",
 		RendererStartPath: "/opt/sill/renderer-start.mjs",
 	}
-	env := []string{"DATABASE_URL=postgres://cms@/cms?host=" + filepath.Join(dataDir, "postgres-run") + "&sslmode=disable"}
+	env := []string{
+		"DATABASE_URL=postgres://cms@/cms?host=" + filepath.Join(dataDir, "postgres-run") + "&sslmode=disable",
+		"ONE_OPERATOR_TRUSTED_PROXIES=192.0.2.1/32",
+	}
 
 	parts := BuildParts(env, layout)
 	gotNames := make([]string, 0, len(parts))
@@ -48,6 +51,9 @@ func TestBuildPartsStartsDatabaseRendererAPIAndAdminInOrder(t *testing.T) {
 	if postgres.ReadyTimeout < 10*time.Second {
 		t.Errorf("postgres readiness timeout = %s, want at least 10s", postgres.ReadyTimeout)
 	}
+	if postgres.ShutdownReserve < 4*time.Second {
+		t.Errorf("postgres shutdown reserve = %s, want at least 4s", postgres.ShutdownReserve)
+	}
 	renderer := parts[1]
 	if renderer.Path != layout.NodePath || !slices.Equal(renderer.Args, []string{layout.RendererStartPath}) {
 		t.Errorf("renderer command = %s %v", renderer.Path, renderer.Args)
@@ -68,6 +74,9 @@ func TestBuildPartsStartsDatabaseRendererAPIAndAdminInOrder(t *testing.T) {
 	admin := parts[3]
 	if admin.Path != layout.SupervisorPath || !slices.Equal(admin.Args, []string{"admin-listener"}) {
 		t.Errorf("admin command = %s %v", admin.Path, admin.Args)
+	}
+	if got := envValue(admin.Env, "ONE_OPERATOR_TRUSTED_PROXIES"); got != envValue(env, "ONE_OPERATOR_TRUSTED_PROXIES") {
+		t.Errorf("admin ONE_OPERATOR_TRUSTED_PROXIES = %q, want the operator's proxies", got)
 	}
 	for i, part := range parts {
 		if part.Ready == nil {
@@ -123,12 +132,19 @@ func TestPostgreSQLReadinessCreatesAMissingDatabaseOnEveryStart(t *testing.T) {
 		t.Fatalf("write fake createdb: %v", err)
 	}
 	layout := ContainerLayout{DataDir: filepath.Join(root, "data"), PostgreSQLBinDir: binDir}
+	postgresDir := filepath.Join(layout.DataDir, "postgres")
+	if err := os.MkdirAll(postgresDir, 0o700); err != nil {
+		t.Fatalf("mkdir initialized postgres directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(postgresDir, "PG_VERSION"), []byte("17\n"), 0o600); err != nil {
+		t.Fatalf("write PG_VERSION: %v", err)
+	}
 	parts := BuildParts(nil, layout)
 
 	if err := parts[0].Ready(context.Background()); err != nil {
-		t.Fatalf("postgres readiness: %v", err)
+		t.Fatalf("postgres readiness on a subsequent start: %v", err)
 	}
 	if got := readFile(t, createdbArgs); !strings.Contains(got, "cms\n") {
-		t.Fatalf("createdb args =\n%s\nwant the cms database", got)
+		t.Fatalf("createdb args on a subsequent start =\n%s\nwant the cms database", got)
 	}
 }

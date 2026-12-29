@@ -51,6 +51,7 @@ type helperOptions struct {
 	readyFile  string
 	readyDelay time.Duration
 	exitCode   int
+	stopDelay  time.Duration
 }
 
 func helperPart(t *testing.T, name, logPath string, opts helperOptions) Part {
@@ -71,6 +72,9 @@ func helperPart(t *testing.T, name, logPath string, opts helperOptions) Part {
 	}
 	if opts.exitCode != 0 {
 		env = append(env, "ONE_HELPER_EXIT="+strconv.Itoa(opts.exitCode))
+	}
+	if opts.stopDelay != 0 {
+		env = append(env, "ONE_HELPER_STOP_DELAY_MS="+strconv.Itoa(int(opts.stopDelay/time.Millisecond)))
 	}
 	return Part{
 		Name: name,
@@ -121,6 +125,13 @@ func TestHelperProcess(t *testing.T) {
 		os.Exit(code)
 	}
 	<-signals
+	if raw := os.Getenv("ONE_HELPER_STOP_DELAY_MS"); raw != "" {
+		ms, err := strconv.Atoi(raw)
+		if err != nil {
+			os.Exit(93)
+		}
+		time.Sleep(time.Duration(ms) * time.Millisecond)
+	}
 	appendHelperLog(logPath, "stop "+name)
 	os.Exit(0)
 }
@@ -170,6 +181,67 @@ func readFile(t *testing.T, path string) string {
 	return string(raw)
 }
 
+func TestSupervisorLeavesTheRemainingShutdownBudgetForPostgreSQL(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "events")
+	postgres := helperPart(t, "postgres", logPath, helperOptions{stopDelay: 2500 * time.Millisecond})
+	postgres.StopSignal = syscall.SIGINT
+	postgres.ShutdownReserve = 4 * time.Second
+	parts := []Part{
+		postgres,
+		helperPart(t, "renderer", logPath, helperOptions{}),
+		helperPart(t, "api", logPath, helperOptions{}),
+		helperPart(t, "admin", logPath, helperOptions{}),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		done <- (&Supervisor{Parts: parts, ShutdownTimeout: 8 * time.Second}).Run(ctx)
+	}()
+	waitForFile(t, filepath.Join(dir, "started-admin"))
+	cancel()
+	code := <-done
+	if code != 0 {
+		t.Fatalf("Run exit code = %d, want 0", code)
+	}
+	got := readFile(t, logPath)
+	if !strings.Contains(got, "stop postgres") {
+		t.Fatalf("postgres was killed before its delayed clean stop; events =\n%s", got)
+	}
+}
+
+func TestSupervisorReservesShutdownTimeForPostgreSQL(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "events")
+	postgres := helperPart(t, "postgres", logPath, helperOptions{stopDelay: 100 * time.Millisecond})
+	postgres.StopSignal = syscall.SIGINT
+	postgres.ShutdownReserve = 800 * time.Millisecond
+	parts := []Part{
+		postgres,
+		helperPart(t, "api", logPath, helperOptions{stopDelay: 350 * time.Millisecond}),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		done <- (&Supervisor{Parts: parts, ShutdownTimeout: time.Second}).Run(ctx)
+	}()
+	waitForFile(t, filepath.Join(dir, "started-api"))
+	cancel()
+	code := <-done
+	if code != 1 {
+		t.Fatalf("Run exit code = %d, want 1 because api was killed to reserve time for postgres", code)
+	}
+	got := readFile(t, logPath)
+	if strings.Contains(got, "stop api") {
+		t.Fatalf("api stopped after 350ms instead of being killed inside its 200ms share; events =\n%s", got)
+	}
+	if !strings.Contains(got, "stop postgres") {
+		t.Fatalf("postgres did not stop cleanly; events =\n%s", got)
+	}
+}
+
 func TestSupervisorReturnsTheEndedPartExitCode(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "events")
@@ -180,6 +252,20 @@ func TestSupervisorReturnsTheEndedPartExitCode(t *testing.T) {
 	code := (&Supervisor{Parts: parts, ShutdownTimeout: 2 * time.Second}).Run(context.Background())
 	if code != 7 {
 		t.Fatalf("Run exit code = %d, want the ended part's 7", code)
+	}
+}
+
+func TestSupervisorReturnsADependencyExitCodeDuringLaterReadiness(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "events")
+	postgres := helperPart(t, "postgres", logPath, helperOptions{exitCode: 7})
+	api := helperPart(t, "api", logPath, helperOptions{})
+	api.Ready = fileReady(filepath.Join(dir, "api-never-ready"))
+	api.ReadyTimeout = 300 * time.Millisecond
+
+	code := (&Supervisor{Parts: []Part{postgres, api}, ShutdownTimeout: time.Second}).Run(context.Background())
+	if code != 7 {
+		t.Fatalf("Run exit code = %d, want the postgres dependency's 7", code)
 	}
 }
 

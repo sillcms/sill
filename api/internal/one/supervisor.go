@@ -24,6 +24,9 @@ type Part struct {
 	Ready        func(context.Context) error
 	ReadyTimeout time.Duration
 	StopSignal   os.Signal
+	// ShutdownReserve is the part of the shared shutdown deadline kept for
+	// this part while the parts that started after it stop first.
+	ShutdownReserve time.Duration
 }
 
 // Supervisor starts parts in order and stops them in reverse order.
@@ -75,8 +78,8 @@ func (s *Supervisor) Run(ctx context.Context) int {
 		go func() {
 			err := cmd.Wait()
 			r.result.err = err
-			close(r.done)
 			events <- exitEvent{index: index, err: err}
+			close(r.done)
 		}()
 		running = append(running, r)
 		if part.Ready != nil {
@@ -93,13 +96,19 @@ func (s *Supervisor) Run(ctx context.Context) int {
 			case err := <-ready:
 				cancel()
 				if err != nil {
+					select {
+					case event := <-events:
+						s.stopAll(running)
+						return processExitCode(event.err)
+					default:
+					}
 					s.stopAll(running)
 					return 1
 				}
-			case <-r.done:
+			case event := <-events:
 				cancel()
 				s.stopAll(running)
-				return processExitCode(r.result.err)
+				return processExitCode(event.err)
 			}
 		}
 	}
@@ -132,10 +141,7 @@ func (s *Supervisor) stopAllExcept(running []runningPart, exited map[int]bool) b
 	if limit == 0 {
 		limit = 8 * time.Second
 	}
-	perPart := limit / time.Duration(len(running))
-	if perPart < 100*time.Millisecond {
-		perPart = 100 * time.Millisecond
-	}
+	deadline := time.Now().Add(limit)
 	clean := true
 	for i := len(running) - 1; i >= 0; i-- {
 		if exited != nil && exited[i] {
@@ -152,9 +158,13 @@ func (s *Supervisor) stopAllExcept(running []runningPart, exited map[int]bool) b
 			signal = syscall.SIGTERM
 		}
 		_ = r.cmd.Process.Signal(signal)
+		wait := time.Until(deadline) - shutdownReserveAfter(running[:i], exited)
+		if wait < 0 {
+			wait = 0
+		}
 		select {
 		case <-r.done:
-		case <-time.After(perPart):
+		case <-time.After(wait):
 			clean = false
 			_ = r.cmd.Process.Kill()
 			<-r.done
@@ -190,4 +200,20 @@ func mergeEnv(base, overrides []string) []string {
 		}
 	}
 	return append(out, overrides...)
+}
+
+func shutdownReserveAfter(parts []runningPart, exited map[int]bool) time.Duration {
+	reserve := time.Duration(0)
+	for i, r := range parts {
+		if exited != nil && exited[i] {
+			continue
+		}
+		select {
+		case <-r.done:
+			continue
+		default:
+		}
+		reserve += r.part.ShutdownReserve
+	}
+	return reserve
 }

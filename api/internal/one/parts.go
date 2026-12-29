@@ -47,8 +47,9 @@ func BuildParts(environ []string, layout ContainerLayout) []Part {
 				}
 				return createCMSDatabase(ctx, layout.PostgreSQLBinDir, postgresRun)
 			},
-			ReadyTimeout: 20 * time.Second,
-			StopSignal:   syscall.SIGINT,
+			ReadyTimeout:    20 * time.Second,
+			StopSignal:      syscall.SIGINT,
+			ShutdownReserve: 4 * time.Second,
 		},
 		{
 			Name: "renderer",
@@ -81,6 +82,7 @@ func BuildParts(environ []string, layout ContainerLayout) []Part {
 			Env: []string{
 				"ONE_ADMIN_ROOT=" + layout.AdminDir,
 				"ONE_API_ORIGIN=http://127.0.0.1:8795",
+				"ONE_OPERATOR_TRUSTED_PROXIES=" + envValue(environ, "ONE_OPERATOR_TRUSTED_PROXIES"),
 			},
 			Ready: func(ctx context.Context) error {
 				return waitTCP(ctx, "127.0.0.1:8090")

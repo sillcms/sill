@@ -12,15 +12,35 @@ Build the image from the repository root:
 docker build -f Dockerfile.one -t sill-one:local .
 ```
 
-Create one volume and start the container. `SITE_URL` is the public site origin and `ADMIN_URL` the public admin origin; both are required.
+Create one volume and one settings file. `SITE_URL` is the public site origin and `ADMIN_URL` the public admin origin; both are required. The file can hold secrets, so keep it at mode `0600`; use the same file for installation and later upgrades.
+
+`TRUSTED_PROXIES` must name the address the container sees for the TLS proxy. For a proxy on the Docker host and the default bridge network, that address is the bridge gateway. Read it before writing the file:
+
+```sh
+docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'
+```
+
+Create the settings file with that address as a single-address range:
+
+```sh
+mkdir -p sill-one
+chmod 0700 sill-one
+cat > sill-one/sill.env <<EOF
+SITE_URL=https://www.example.com
+ADMIN_URL=https://admin.example.com
+TRUSTED_PROXIES=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')/32
+EOF
+chmod 0600 sill-one/sill.env
+```
+
+Start the container with the settings file:
 
 ```sh
 docker volume create sill-data
 docker run -d --name sill \
   -p 127.0.0.1:8080:8080 \
   -p 127.0.0.1:8090:8090 \
-  -e SITE_URL=https://www.example.com \
-  -e ADMIN_URL=https://admin.example.com \
+  --env-file sill-one/sill.env \
   -v sill-data:/data \
   sill-one:local
 ```
@@ -40,6 +60,8 @@ admin.example.com {
 ```
 
 The admin listener serves the admin files and forwards same-origin `/api` requests to the internal API. Do not proxy the admin API as a separate public service.
+
+`TRUSTED_PROXIES` controls which proxy may supply `X-Forwarded-For` and `X-Forwarded-Proto`. Sign-in, invite, search and comment limits use the visitor address those headers carry, so the setting must be right for the TLS proxy. List only the outside proxy in `sill.env`; the container adds its own admin listener at `127.0.0.1/32` where the internal API needs it. The example's `/32` trusts exactly one IPv4 address; use `/128` for one IPv6 address. Do not use `0.0.0.0/0`, the whole Docker network or another wide range: every peer in that range could choose visitor addresses, evade its own limits or make other visitors share one limit. If the proxy runs somewhere other than the Docker host, inspect the network the container uses and trust only the proxy address the container sees.
 
 ## Create the first administrator
 
@@ -61,9 +83,9 @@ Open the link, choose a password and sign in at `ADMIN_URL`. Store the API token
 
 The image defaults to `APP_ENV=production`, `PUBLISHERS=cache,static` and live rendering. Live mode is the initial mode; an administrator can switch the site to static mode in the admin, after which a publish builds the same Astro site as files under `/data/site`.
 
-Optional settings from [Configuration](../reference/configuration.md) can be passed with `-e`. Secret values can also be files in `/data/secrets`: the file name is the environment variable, for example `/data/secrets/SMTP_PASSWORD` or `/data/secrets/MEDIA_S3_SECRET_ACCESS_KEY`. An environment variable wins over its file. The container keeps the directory at mode `0700` and a recognized secret file at `0600`; secret values are never built into the image or written to the log.
+Optional settings from [Configuration](../reference/configuration.md) belong in the same `sill.env` file, one `NAME=value` per line. Secret values can also be files in `/data/secrets`: the file name is the environment variable, for example `/data/secrets/SMTP_PASSWORD` or `/data/secrets/MEDIA_S3_SECRET_ACCESS_KEY`. An environment variable wins over its file. The container keeps the directory at mode `0700` and a recognized secret file at `0600`; secret values are never built into the image or written to the log.
 
-When `SESSION_ENCRYPTION_KEY` is neither in the environment nor in `/data/secrets/SESSION_ENCRYPTION_KEY`, the container generates one inside `/data/secrets` and reuses it on later starts. Keep that file with the database backup when moving the volume; losing it ends sessions and makes values encrypted with it unreadable.
+When `SESSION_ENCRYPTION_KEY` is neither in the environment nor in `/data/secrets/SESSION_ENCRYPTION_KEY`, the container generates one inside `/data/secrets` and reuses it on later starts. Keep that file with the database backup when moving the volume; losing it ends sessions and makes values encrypted with it unreadable. A key given in the environment is not copied into `/data`: it must be given again every time the container is recreated, which the retained `sill.env` file does. When the environment and `/data/secrets` hold different keys, the environment key wins and startup logs one line saying so without either value.
 
 ## Upgrade
 
@@ -76,8 +98,7 @@ docker rm sill
 docker run -d --name sill \
   -p 127.0.0.1:8080:8080 \
   -p 127.0.0.1:8090:8090 \
-  -e SITE_URL=https://www.example.com \
-  -e ADMIN_URL=https://admin.example.com \
+  --env-file sill-one/sill.env \
   -v sill-data:/data \
   sill-one:local
 ```
