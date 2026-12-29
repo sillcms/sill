@@ -328,4 +328,3 @@ test("a static export writes API media images in markdown root-relative", () => 
     else process.env.OUTPUT = before;
   }
 });
-
