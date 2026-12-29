@@ -23,6 +23,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/model"
+	"gocms/api/internal/slug"
 )
 
 const (
@@ -206,7 +207,7 @@ func (s *Store) ExportMarkdownZip(ctx context.Context, ids []uuid.UUID, u *auth.
 // MarkdownFileName is the name of e's Markdown file, without a path.
 func MarkdownFileName(e Entry) string {
 	// Older rows can hold a slug that a save would refuse.
-	if !slugRe.MatchString(e.Slug) {
+	if !slug.Valid(e.Slug) {
 		return e.ID.String() + ".md"
 	}
 	return e.Slug + ".md"
