@@ -28,7 +28,7 @@ type ContainerLayout struct {
 }
 
 // BuildParts returns the long-running container programs in start order.
-func BuildParts(environ []string, layout ContainerLayout, firstDatabase bool) []Part {
+func BuildParts(environ []string, layout ContainerLayout) []Part {
 	postgresData := filepath.Join(layout.DataDir, "postgres")
 	postgresRun := filepath.Join(layout.DataDir, "postgres-run")
 	return []Part{
@@ -44,9 +44,6 @@ func BuildParts(environ []string, layout ContainerLayout, firstDatabase bool) []
 			Ready: func(ctx context.Context) error {
 				if err := waitPostgreSQL(ctx, layout.PostgreSQLBinDir, postgresRun); err != nil {
 					return err
-				}
-				if !firstDatabase {
-					return nil
 				}
 				return createCMSDatabase(ctx, layout.PostgreSQLBinDir, postgresRun)
 			},

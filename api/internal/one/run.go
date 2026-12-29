@@ -21,7 +21,7 @@ func RunContainer(ctx context.Context, layout ContainerLayout, environ []string,
 		SocketDir: filepath.Join(layout.DataDir, "postgres-run"),
 		BinDir:    layout.PostgreSQLBinDir,
 	}
-	initialized, err := PreparePostgreSQL(ctx, postgresLayout, stdout, stderr)
+	_, err = PreparePostgreSQL(ctx, postgresLayout, stdout, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "sill-one: %v\n", err)
 		return 1
@@ -37,7 +37,7 @@ func RunContainer(ctx context.Context, layout ContainerLayout, environ []string,
 		return 1
 	}
 	return (&Supervisor{
-		Parts:           BuildParts(env, layout, initialized),
+		Parts:           BuildParts(env, layout),
 		ShutdownTimeout: 8 * time.Second,
 		Stdout:          stdout,
 		Stderr:          stderr,

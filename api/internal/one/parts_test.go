@@ -26,7 +26,7 @@ func TestBuildPartsStartsDatabaseRendererAPIAndAdminInOrder(t *testing.T) {
 	}
 	env := []string{"DATABASE_URL=postgres://cms@/cms?host=" + filepath.Join(dataDir, "postgres-run") + "&sslmode=disable"}
 
-	parts := BuildParts(env, layout, false)
+	parts := BuildParts(env, layout)
 	gotNames := make([]string, 0, len(parts))
 	for _, part := range parts {
 		gotNames = append(gotNames, part.Name)
@@ -95,7 +95,7 @@ printf '%s\n' "$@" > '` + createdbArgs + `'
 		t.Fatalf("write fake createdb: %v", err)
 	}
 	layout := ContainerLayout{DataDir: filepath.Join(root, "data"), PostgreSQLBinDir: binDir}
-	parts := BuildParts(nil, layout, true)
+	parts := BuildParts(nil, layout)
 
 	if err := parts[0].Ready(context.Background()); err != nil {
 		t.Fatalf("postgres readiness: %v", err)
@@ -105,5 +105,30 @@ printf '%s\n' "$@" > '` + createdbArgs + `'
 		if !strings.Contains(got, want) {
 			t.Errorf("createdb args =\n%s\nwant %q", got, want)
 		}
+	}
+}
+
+func TestPostgreSQLReadinessCreatesAMissingDatabaseOnEveryStart(t *testing.T) {
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	if err := os.Mkdir(binDir, 0o755); err != nil {
+		t.Fatalf("mkdir bin: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "pg_isready"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write fake pg_isready: %v", err)
+	}
+	createdbArgs := filepath.Join(root, "createdb-args")
+	createdb := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + createdbArgs + "'\n"
+	if err := os.WriteFile(filepath.Join(binDir, "createdb"), []byte(createdb), 0o755); err != nil {
+		t.Fatalf("write fake createdb: %v", err)
+	}
+	layout := ContainerLayout{DataDir: filepath.Join(root, "data"), PostgreSQLBinDir: binDir}
+	parts := BuildParts(nil, layout)
+
+	if err := parts[0].Ready(context.Background()); err != nil {
+		t.Fatalf("postgres readiness: %v", err)
+	}
+	if got := readFile(t, createdbArgs); !strings.Contains(got, "cms\n") {
+		t.Fatalf("createdb args =\n%s\nwant the cms database", got)
 	}
 }
