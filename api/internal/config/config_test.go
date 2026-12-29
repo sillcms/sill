@@ -1048,3 +1048,45 @@ func TestLoadRejectsPagesPublisherWithoutStatic(t *testing.T) {
 		t.Fatalf("Load error = %v, want PUBLISHERS must include static when it includes pages", err)
 	}
 }
+
+func TestLoadAcceptsPagesPublisherWithStatic(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cache,static,pages")
+	t.Setenv("CLOUDFLARE_ACCOUNT_ID", "account")
+	t.Setenv("CLOUDFLARE_API_TOKEN", "token")
+	t.Setenv("CLOUDFLARE_PAGES_PROJECT", "site")
+	t.Setenv("SITE_URL", "https://site.example")
+
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+}
+
+func TestLoadRejectsPagesPublisherWithoutARequiredSetting(t *testing.T) {
+	for name, tt := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"account id": {env: map[string]string{"CLOUDFLARE_ACCOUNT_ID": ""}, want: "CLOUDFLARE_ACCOUNT_ID is required when PUBLISHERS includes pages"},
+		"api token":  {env: map[string]string{"CLOUDFLARE_API_TOKEN": ""}, want: "CLOUDFLARE_API_TOKEN is required when PUBLISHERS includes pages"},
+		"project":    {env: map[string]string{"CLOUDFLARE_PAGES_PROJECT": ""}, want: "CLOUDFLARE_PAGES_PROJECT is required when PUBLISHERS includes pages"},
+		"local site": {env: map[string]string{"SITE_URL": "http://localhost:8080"}, want: "SITE_URL must be set and not be localhost when PUBLISHERS includes pages"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("PUBLISHERS", "cache,static,pages")
+			t.Setenv("CLOUDFLARE_ACCOUNT_ID", "account")
+			t.Setenv("CLOUDFLARE_API_TOKEN", "token")
+			t.Setenv("CLOUDFLARE_PAGES_PROJECT", "site")
+			t.Setenv("SITE_URL", "https://site.example")
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+
+			_, err := Load()
+			if err == nil || err.Error() != tt.want {
+				t.Fatalf("Load error = %v, want %s", err, tt.want)
+			}
+		})
+	}
+}

@@ -61,6 +61,10 @@ type Config struct {
 	CDNPurgeMaxURLs        int
 	CDNPurgeAllURL         logging.Secret
 	CDNPurgeAllBody        string
+	CloudflareAccountID    string
+	CloudflareAPIToken     logging.Secret
+	CloudflarePagesProject string
+	CloudflarePagesBranch  string
 	AnalyticsAPIKey        logging.Secret
 	AnalyticsAPIURL        string
 	MediaDriver            string
@@ -189,6 +193,10 @@ func Load() (Config, error) {
 		CDNPurgeMaxURLs:        1000,
 		CDNPurgeAllURL:         logging.Secret(os.Getenv("CDN_PURGE_ALL_URL")),
 		CDNPurgeAllBody:        os.Getenv("CDN_PURGE_ALL_BODY"),
+		CloudflareAccountID:    os.Getenv("CLOUDFLARE_ACCOUNT_ID"),
+		CloudflareAPIToken:     logging.Secret(os.Getenv("CLOUDFLARE_API_TOKEN")),
+		CloudflarePagesProject: os.Getenv("CLOUDFLARE_PAGES_PROJECT"),
+		CloudflarePagesBranch:  getenv("CLOUDFLARE_PAGES_BRANCH", "main"),
 		AnalyticsAPIKey:        logging.Secret(os.Getenv("ANALYTICS_API_KEY")),
 		AnalyticsAPIURL:        strings.TrimRight(getenv("ANALYTICS_API_URL", "https://plausible.io"), "/"),
 		MediaDriver:            getenv("MEDIA_DRIVER", "local"),
@@ -498,6 +506,19 @@ func Load() (Config, error) {
 		case "pages":
 			if !slices.Contains(c.Publishers, "static") {
 				return c, errors.New("PUBLISHERS must include static when it includes pages")
+			}
+			if c.CloudflareAccountID == "" {
+				return c, errors.New("CLOUDFLARE_ACCOUNT_ID is required when PUBLISHERS includes pages")
+			}
+			if c.CloudflareAPIToken == "" {
+				return c, errors.New("CLOUDFLARE_API_TOKEN is required when PUBLISHERS includes pages")
+			}
+			if c.CloudflarePagesProject == "" {
+				return c, errors.New("CLOUDFLARE_PAGES_PROJECT is required when PUBLISHERS includes pages")
+			}
+			site, err := url.Parse(c.SiteURL)
+			if err != nil || site.Host == "" || strings.EqualFold(site.Hostname(), "localhost") || net.ParseIP(site.Hostname()).IsLoopback() {
+				return c, errors.New("SITE_URL must be set and not be localhost when PUBLISHERS includes pages")
 			}
 		case "cdn":
 			u, err := url.Parse(string(c.CDNPurgeURL))
