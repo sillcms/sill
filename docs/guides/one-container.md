@@ -119,7 +119,7 @@ A restore into the same database follows [Backups](backups.md). A stopped-contai
 
 ### Move to a new volume
 
-The dump must come after every write has stopped: scheduled jobs write as well as editors, so closing the admin is not enough. Stop the old container first, then open its database only with PostgreSQL in the image that last ran this volume; a new image can carry another PostgreSQL major version. The dump goes straight onto the new volume. `pg_dump -Fc` writes the custom format `scripts/backup.sh` writes, and `scripts/restore.sh` accepts it. In these commands `sill-one:local` is the image the replacement will run. Each block runs in a separate `sh -eu`; the first failed command ends that block without ending your shell, and removes the block's temporary container, so nothing keeps the old database open. After a failure in the first block, `docker start sill` brings the old site back; remove `sill-data-new` before you try again.
+The dump must come after every write has stopped: scheduled jobs write as well as editors, so closing the admin is not enough. Stop the old container first, then open its database only with PostgreSQL in the image that last ran this volume; a new image can carry another PostgreSQL major version. The dump goes straight onto the new volume, readable only by the image's user. It is a full copy of the database, password hashes included, so the restore block deletes it once the restore has succeeded. `pg_dump -Fc` writes the custom format `scripts/backup.sh` writes, and `scripts/restore.sh` accepts it. In these commands `sill-one:local` is the image the replacement will run. Each block runs in a separate `sh -eu`; the first failed command ends that block without ending your shell, and removes the block's temporary container, so nothing keeps the old database open. After a failure in the first block, `docker start sill` brings the old site back; remove `sill-data-new` before you try again.
 
 ```sh
 sh -eu <<'EOF'
@@ -144,9 +144,9 @@ for i in $(seq 1 30); do
   sleep 1
 done
 test "$ready" = yes
-docker exec sill-move-db pg_dump -Fc --compress=6 \
+docker exec sill-move-db sh -c 'umask 077 && exec pg_dump -Fc --compress=6 \
   --exclude-table=trash_restore_marker \
-  -h /tmp/postgres-run -U cms -d cms -f /data/move.dump
+  -h /tmp/postgres-run -U cms -d cms -f /data/move.dump'
 docker stop sill-move-db
 EOF
 ```
@@ -195,6 +195,7 @@ docker exec sill-restore-db createdb -h /data/postgres-run -U cms cms
 docker exec sill-restore-db \
   env RESTORE_DATABASE_URL='postgres://cms@%2Fdata%2Fpostgres-run/cms?sslmode=disable' \
   /src/scripts/restore.sh --keep-tokens /data/move.dump
+docker exec sill-restore-db rm /data/move.dump
 docker stop sill-restore-db
 docker run -d --name sill-new \
   -p 127.0.0.1:8080:8080 \
