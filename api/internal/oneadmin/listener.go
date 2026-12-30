@@ -18,6 +18,7 @@ import (
 type Config struct {
 	Root           string
 	APIOrigin      string
+	SiteOrigin     string
 	TrustedProxies []*net.IPNet
 }
 
@@ -55,10 +56,28 @@ func NewHandler(cfg Config) http.Handler {
 	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
 	}
+	siteTarget, err := url.Parse(cfg.SiteOrigin)
+	if err != nil {
+		siteTarget = &url.URL{}
+	}
+	mediaProxy := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(siteTarget)
+		},
+		ErrorHandler: proxy.ErrorHandler,
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		securityHeaders(w.Header())
 		if ambiguousPath(r.URL) {
 			http.NotFound(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/media/") && len(r.URL.Path) > len("/media/") {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				http.NotFound(w, r)
+				return
+			}
+			mediaProxy.ServeHTTP(w, r)
 			return
 		}
 		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
