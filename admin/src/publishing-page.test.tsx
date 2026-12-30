@@ -85,6 +85,7 @@ function hostConnection(over: Record<string, unknown> = {}) {
     kind: 'cloudflare',
     label: 'Cloudflare Pages',
     key: 'saved',
+    version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:1',
     account_id: 'account-1',
     project: 'site-two',
     project_id: 'p2',
@@ -791,12 +792,15 @@ test('a host failure is explained once, in the host card', async () => {
   expect(liveCard?.querySelector('.pg-alert')).toBeNull();
 });
 
-test('replace key sends only the new key, closes the dialog and clears it', async () => {
+test('replace key sends only the new key with the version shown when the dialog opened, closes the dialog and clears it', async () => {
   const posts: unknown[] = [];
+  const versions: (string | null)[] = [];
+  let status: unknown = { connected: true, environment: null, connection: hostConnection() };
   fakeApi((url, init) => {
-    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/integrations/publishing')) return json(status);
     if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
       posts.push(JSON.parse(String(init?.body)));
+      versions.push(new Headers(init?.headers).get('if-match'));
       return new Response(null, { status: 204 });
     }
     if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
@@ -804,12 +808,17 @@ test('replace key sends only the new key, closes the dialog and clears it', asyn
     if (url.pathname.endsWith('/deploy-hooks')) return json([]);
     return undefined;
   });
-  const { host } = await mount('administrator', '/publishing');
+  const { host, queryClient } = await mount('administrator', '/publishing');
   await waitFor(() => button(host, 'Replace key') !== undefined, 'the replace key button');
   const opener = button(host, 'Replace key');
   if (!opener) throw new Error('no replace key button');
   await act(async () => opener.click());
   await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+  status = { connected: true, environment: null, connection: hostConnection({ version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:2', project: 'site-three' }) };
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['publishing-host'] });
+  });
+  await waitFor(() => host.textContent?.includes('site-three') === true, 'the newer connection behind the open dialog');
 
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
   if (!key) throw new Error('no replacement key field');
@@ -820,6 +829,7 @@ test('replace key sends only the new key, closes the dialog and clears it', asyn
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the replace key dialog to close');
 
   expect(posts).toEqual([{ key: 'cf-replacement-secret' }]);
+  expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:1"']);
   expect(document.querySelector('input[type="password"]')).toBeNull();
   expect(document.body.innerHTML).not.toContain('cf-replacement-secret');
   expect(document.activeElement).toBe(opener);
@@ -857,9 +867,11 @@ test('a replacement key refusal is shown on the key field', async () => {
 test('disconnect asks first, cancel keeps the connection and confirm removes it', async () => {
   let status: unknown = { connected: true, environment: null, connection: hostConnection() };
   const deletes: string[] = [];
+  const versions: (string | null)[] = [];
   fakeApi((url, init) => {
     if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'DELETE') {
       deletes.push('delete');
+      versions.push(new Headers(init?.headers).get('if-match'));
       status = { connected: false, environment: null, connection: null };
       return new Response(null, { status: 204 });
     }
@@ -889,6 +901,7 @@ test('disconnect asks first, cancel keeps the connection and confirm removes it'
   });
   await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card after disconnect');
   expect(deletes).toEqual(['delete']);
+  expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:1"']);
   expect(host.textContent).toContain('Connect Cloudflare Pages');
 });
 
@@ -1213,11 +1226,13 @@ test('a replace-key conflict clears the key and shows the newest connection stat
 
 test('automatic publishing can be switched on after a successful publish', async () => {
   const puts: unknown[] = [];
+  const versions: (string | null)[] = [];
   let connection = hostConnection();
   fakeApi((url, init) => {
     if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
       const body = JSON.parse(String(init?.body));
       puts.push(body);
+      versions.push(new Headers(init?.headers).get('if-match'));
       connection = hostConnection({ auto_publish: Boolean(body.auto_publish), enabled: Boolean(body.enabled) });
       return json(connection);
     }
@@ -1233,5 +1248,6 @@ test('automatic publishing can be switched on after a successful publish', async
   await waitFor(() => host.textContent?.includes('Every change that goes live in Sill is uploaded.') === true, 'automatic publishing on');
 
   expect(puts).toEqual([{ auto_publish: true, enabled: true }]);
+  expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:1"']);
   expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
 });

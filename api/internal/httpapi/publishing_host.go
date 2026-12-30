@@ -16,9 +16,9 @@ type hostConnectionStore interface {
 	Connection(context.Context) (deploy.HostConnection, error)
 	Connect(context.Context, deploy.HostConnectionInput, string) (deploy.HostConnection, error)
 	CredentialsForCheck(context.Context) (deploy.HostCredentials, error)
-	ReplaceToken(context.Context, uuid.UUID, bool, string) error
-	UpdateSettings(context.Context, uuid.UUID, bool, bool, bool) (deploy.HostConnection, error)
-	Disconnect(context.Context, uuid.UUID, bool) error
+	ReplaceToken(context.Context, uuid.UUID, int, bool, string) error
+	UpdateSettings(context.Context, uuid.UUID, int, bool, bool, bool) (deploy.HostConnection, error)
+	Disconnect(context.Context, uuid.UUID, int, bool) error
 }
 
 type publishingHostStatus struct {
@@ -37,6 +37,25 @@ type publishingHostKeyInput struct {
 type publishingHostTestResult struct {
 	OK       bool                 `json:"ok"`
 	Projects []deploy.HostProject `json:"projects"`
+}
+
+// ifMatchHostConnectionVersion reads the connection version a write was made
+// against. It is one strong quoted entity tag holding the opaque version the
+// status or a write answer returned.
+func ifMatchHostConnectionVersion(c fiber.Ctx) (uuid.UUID, int, error) {
+	ifMatch := c.Get(fiber.HeaderIfMatch)
+	example := `"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3"`
+	if ifMatch == "" {
+		return uuid.Nil, 0, fiber.NewError(fiber.StatusPreconditionRequired, `If-Match header with the publishing host connection version is required, e.g. If-Match: `+example)
+	}
+	if len(ifMatch) < 3 || ifMatch[0] != '"' || ifMatch[len(ifMatch)-1] != '"' {
+		return uuid.Nil, 0, fiber.NewError(fiber.StatusBadRequest, `If-Match must be one quoted publishing host connection version, e.g. If-Match: `+example)
+	}
+	id, revision, ok := deploy.ParseHostConnectionVersion(ifMatch[1 : len(ifMatch)-1])
+	if !ok {
+		return uuid.Nil, 0, fiber.NewError(fiber.StatusBadRequest, `If-Match must be one quoted publishing host connection version, e.g. If-Match: `+example)
+	}
+	return id, revision, nil
 }
 
 func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
@@ -150,6 +169,10 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if d.HostConnections == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
 		}
+		expectedID, expectedRevision, err := ifMatchHostConnectionVersion(c)
+		if err != nil {
+			return err
+		}
 		in, err := bindBody[struct {
 			AutoPublish *bool `json:"auto_publish"`
 			Enabled     *bool `json:"enabled"`
@@ -199,7 +222,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 				return publishingHostPublishError(err)
 			}
 		}
-		connection, err := d.HostConnections.UpdateSettings(c.Context(), current.ID, current.Restored, *in.AutoPublish, *in.Enabled)
+		connection, err := d.HostConnections.UpdateSettings(c.Context(), expectedID, expectedRevision, current.Restored, *in.AutoPublish, *in.Enabled)
 		if err != nil {
 			return err
 		}
@@ -211,11 +234,15 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if d.HostConnections == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
 		}
+		expectedID, expectedRevision, err := ifMatchHostConnectionVersion(c)
+		if err != nil {
+			return err
+		}
 		connection, err := d.HostConnections.Connection(c.Context())
 		if err != nil {
 			return err
 		}
-		if err := d.HostConnections.Disconnect(c.Context(), connection.ID, connection.Restored); err != nil {
+		if err := d.HostConnections.Disconnect(c.Context(), expectedID, expectedRevision, connection.Restored); err != nil {
 			return err
 		}
 		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
@@ -225,6 +252,10 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 	adm.Post("/integrations/publishing/connection/replace-key", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), limited, func(c fiber.Ctx) error {
 		if d.HostConnections == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
+		}
+		expectedID, expectedRevision, err := ifMatchHostConnectionVersion(c)
+		if err != nil {
+			return err
 		}
 		in, err := bindBody[struct {
 			Key string `json:"key"`
@@ -252,7 +283,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostPublishError(err)
 		}
-		if err := d.HostConnections.ReplaceToken(c.Context(), connection.ID, connection.Restored, in.Key); err != nil {
+		if err := d.HostConnections.ReplaceToken(c.Context(), expectedID, expectedRevision, connection.Restored, in.Key); err != nil {
 			return err
 		}
 		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})

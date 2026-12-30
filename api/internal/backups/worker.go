@@ -603,7 +603,7 @@ BEGIN
 	PERFORM pg_temp.keep_accounts();
 	-- A copied database must not publish over the live site before an
 	-- administrator turns the connection back on for this server.
-	UPDATE host_connections SET restored = true, enabled = false, auto_publish = false;
+	UPDATE host_connections SET restored = true, enabled = false, auto_publish = false, revision = revision + 1;
 	IF NOT EXISTS (SELECT FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.granted AND l.pid = NEW.pid
 		AND l.objsubid = 1 AND (l.classid::bigint << 32) | l.objid::bigint = NEW.key) THEN
 		RAISE EXCEPTION 'the restore lost its lock on the database';

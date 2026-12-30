@@ -10244,9 +10244,20 @@
       "delete": {
         "operationId": "disconnectPublishingHost",
         "summary": "Disconnect the publishing host",
-        "description": "Deletes the saved connection and its sealed token. The already uploaded site stays on the host. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.",
+        "description": "Deletes the saved connection and its sealed token. The already uploaded site stays on the host. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Requires If-Match with the version this connection showed when the decision was made: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read. Needs integrations:manage.",
         "tags": [
           "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. \"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3\". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409.",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
           "204": {
@@ -10258,11 +10269,17 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "428": {
+            "description": "If-Match is missing"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -10319,9 +10336,20 @@
       "put": {
         "operationId": "putPublishingHostSettings",
         "summary": "Change publishing host settings",
-        "description": "Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection marked restored checks the saved key with the host, including its publishing permission, and clears that mark; that write needs an unscoped browser session with a fresh second-step proof and shares the ten key checks per user per minute. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.",
+        "description": "Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection marked restored checks the saved key with the host, including its publishing permission, and clears that mark; that write needs an unscoped browser session with a fresh second-step proof and shares the ten key checks per user per minute. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read. Needs integrations:manage.",
         "tags": [
           "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. \"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3\". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409.",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -10370,6 +10398,9 @@
           "422": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "428": {
+            "description": "If-Match is missing"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           },
@@ -10383,9 +10414,20 @@
       "post": {
         "operationId": "replacePublishingHostKey",
         "summary": "Replace the saved publishing host key",
-        "description": "Checks the replacement key with the host, including its permission to publish to the connected project, and only then seals it over the stored token. The old token and the replacement never appear in the response. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.",
+        "description": "Checks the replacement key with the host, including its permission to publish to the connected project, and only then seals it over the stored token. The old token and the replacement never appear in the response. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read. Needs integrations:manage.",
         "tags": [
           "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. \"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3\". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409.",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -10418,6 +10460,9 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "428": {
+            "description": "If-Match is missing"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -26885,12 +26930,13 @@
       },
       "PublishingHostConnection": {
         "type": "object",
-        "description": "The saved publishing host connection. key is only ever the fixed string \"saved\"; the token itself never leaves the server.",
+        "description": "The saved publishing host connection. key is only ever the fixed string \"saved\"; the token itself never leaves the server. version is the opaque concurrency token for writes to this connection.",
         "required": [
           "id",
           "kind",
           "label",
           "key",
+          "version",
           "account_id",
           "project",
           "project_id",
@@ -26921,6 +26967,10 @@
             "enum": [
               "saved"
             ]
+          },
+          "version": {
+            "type": "string",
+            "description": "Opaque version of this connection. Send it as one quoted If-Match value when changing settings, replacing the key or disconnecting. It changes when an administrator-visible write lands."
           },
           "account_id": {
             "type": "string"

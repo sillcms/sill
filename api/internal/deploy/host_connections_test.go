@@ -160,16 +160,16 @@ func TestHostConnectionStoreWritesRefuseAChangedConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := store.ReplaceToken(t.Context(), connection.ID, connection.Restored, "cf-replacement"); !errors.Is(err, deploy.ErrHostConnectionChanged) {
+	if err := store.ReplaceToken(t.Context(), connection.ID, connection.Revision, connection.Restored, "cf-replacement"); !errors.Is(err, deploy.ErrHostConnectionChanged) {
 		t.Fatalf("ReplaceToken with the old restored state = %v, want ErrHostConnectionChanged", err)
 	}
 	if err := store.RecordManualPublish(t.Context(), connection.ID, connection.Restored); !errors.Is(err, deploy.ErrHostConnectionChanged) {
 		t.Fatalf("RecordManualPublish with the old restored state = %v, want ErrHostConnectionChanged", err)
 	}
-	if _, err := store.UpdateSettings(t.Context(), connection.ID, connection.Restored, false, false); !errors.Is(err, deploy.ErrHostConnectionChanged) {
+	if _, err := store.UpdateSettings(t.Context(), connection.ID, connection.Revision, connection.Restored, false, false); !errors.Is(err, deploy.ErrHostConnectionChanged) {
 		t.Fatalf("UpdateSettings with the old restored state = %v, want ErrHostConnectionChanged", err)
 	}
-	if err := store.Disconnect(t.Context(), connection.ID, connection.Restored); !errors.Is(err, deploy.ErrHostConnectionChanged) {
+	if err := store.Disconnect(t.Context(), connection.ID, connection.Revision, connection.Restored); !errors.Is(err, deploy.ErrHostConnectionChanged) {
 		t.Fatalf("Disconnect with the old restored state = %v, want ErrHostConnectionChanged", err)
 	}
 	var rows int
@@ -196,7 +196,7 @@ func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
 	if connection.Project != "site-one" {
 		t.Fatalf("connected project = %q, want site-one", connection.Project)
 	}
-	if err := store.ReplaceToken(t.Context(), connection.ID, connection.Restored, "cf-second-token"); err != nil {
+	if err := store.ReplaceToken(t.Context(), connection.ID, connection.Revision, connection.Restored, "cf-second-token"); err != nil {
 		t.Fatalf("ReplaceToken: %v", err)
 	}
 	creds, err := store.CredentialsForPublish(t.Context(), true)
@@ -206,7 +206,11 @@ func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
 	if creds.Token != "cf-second-token" {
 		t.Errorf("token after replace = %q, want cf-second-token", creds.Token)
 	}
-	updated, err := store.UpdateSettings(t.Context(), connection.ID, connection.Restored, true, false)
+	current, err := store.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := store.UpdateSettings(t.Context(), current.ID, current.Revision, current.Restored, true, false)
 	if err != nil {
 		t.Fatalf("UpdateSettings off: %v", err)
 	}
@@ -219,14 +223,14 @@ func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true`); err != nil {
 		t.Fatalf("mark restored: %v", err)
 	}
-	updated, err = store.UpdateSettings(t.Context(), connection.ID, true, true, true)
+	updated, err = store.UpdateSettings(t.Context(), updated.ID, updated.Revision, true, true, true)
 	if err != nil {
 		t.Fatalf("UpdateSettings on: %v", err)
 	}
 	if !updated.AutoPublish || !updated.Enabled || updated.Restored {
 		t.Errorf("settings after enabling = %+v, want publishing on and the restored mark cleared", updated)
 	}
-	if err := store.Disconnect(t.Context(), connection.ID, updated.Restored); err != nil {
+	if err := store.Disconnect(t.Context(), updated.ID, updated.Revision, updated.Restored); err != nil {
 		t.Fatalf("Disconnect: %v", err)
 	}
 	if _, err := store.Connection(t.Context()); err == nil {

@@ -2792,7 +2792,7 @@ export interface paths {
         post?: never;
         /**
          * Disconnect the publishing host
-         * @description Deletes the saved connection and its sealed token. The already uploaded site stays on the host. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.
+         * @description Deletes the saved connection and its sealed token. The already uploaded site stays on the host. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Requires If-Match with the version this connection showed when the decision was made: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read. Needs integrations:manage.
          */
         delete: operations["disconnectPublishingHost"];
         options?: never;
@@ -2830,7 +2830,7 @@ export interface paths {
         get?: never;
         /**
          * Change publishing host settings
-         * @description Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection marked restored checks the saved key with the host, including its publishing permission, and clears that mark; that write needs an unscoped browser session with a fresh second-step proof and shares the ten key checks per user per minute. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.
+         * @description Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection marked restored checks the saved key with the host, including its publishing permission, and clears that mark; that write needs an unscoped browser session with a fresh second-step proof and shares the ten key checks per user per minute. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read. Needs integrations:manage.
          */
         put: operations["putPublishingHostSettings"];
         post?: never;
@@ -2851,7 +2851,7 @@ export interface paths {
         put?: never;
         /**
          * Replace the saved publishing host key
-         * @description Checks the replacement key with the host, including its permission to publish to the connected project, and only then seals it over the stored token. The old token and the replacement never appear in the response. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.
+         * @description Checks the replacement key with the host, including its permission to publish to the connected project, and only then seals it over the stored token. The old token and the replacement never appear in the response. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read. Needs integrations:manage.
          */
         post: operations["replacePublishingHostKey"];
         delete?: never;
@@ -7834,7 +7834,7 @@ export interface components {
             project: string;
             address: string;
         };
-        /** @description The saved publishing host connection. key is only ever the fixed string "saved"; the token itself never leaves the server. */
+        /** @description The saved publishing host connection. key is only ever the fixed string "saved"; the token itself never leaves the server. version is the opaque concurrency token for writes to this connection. */
         PublishingHostConnection: {
             /** Format: uuid */
             id: string;
@@ -7843,6 +7843,8 @@ export interface components {
             label: string;
             /** @enum {string} */
             key: "saved";
+            /** @description Opaque version of this connection. Send it as one quoted If-Match value when changing settings, replacing the key or disconnecting. It changes when an administrator-visible write lands. */
+            version: string;
             account_id: string;
             project: string;
             project_id: string;
@@ -14904,7 +14906,10 @@ export interface operations {
     disconnectPublishingHost: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409. */
+                "If-Match": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -14917,10 +14922,18 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            /** @description If-Match is missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             500: components["responses"]["InternalError"];
         };
     };
@@ -14954,7 +14967,10 @@ export interface operations {
     putPublishingHostSettings: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409. */
+                "If-Match": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -14981,6 +14997,13 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            /** @description If-Match is missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
@@ -14988,7 +15011,10 @@ export interface operations {
     replacePublishingHostKey: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409. */
+                "If-Match": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -15011,6 +15037,13 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            /** @description If-Match is missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };

@@ -47,18 +47,26 @@ export function connectPublishingHost(input: { key: string; account_id: string; 
   ).then((r) => r.data);
 }
 
-export function updatePublishingHostSettings(input: { auto_publish: boolean; enabled: boolean }, fetcher?: Fetcher) {
+function ifMatch(version: string) {
+  return { 'If-Match': `"${version}"` };
+}
+
+export function updatePublishingHostSettings(input: { auto_publish: boolean; enabled: boolean }, version: string, fetcher?: Fetcher) {
   return api<{ data: PublishingHostConnection }>(
     '/integrations/publishing/connection/settings',
-    { method: 'PUT', body: JSON.stringify(input) },
+    { method: 'PUT', body: JSON.stringify(input), headers: ifMatch(version) },
     fetcher,
   ).then((r) => r.data);
 }
 
-export function disconnectPublishingHost(fetcher?: Fetcher) {
-  return api<void>('/integrations/publishing/connection', { method: 'DELETE' }, fetcher);
+export function disconnectPublishingHost(version: string, fetcher?: Fetcher) {
+  return api<void>('/integrations/publishing/connection', { method: 'DELETE', headers: ifMatch(version) }, fetcher);
 }
 
-export function replacePublishingHostKey(key: string, fetcher?: Fetcher) {
-  return api<void>('/integrations/publishing/connection/replace-key', { method: 'POST', body: JSON.stringify({ key }) }, fetcher);
+export function replacePublishingHostKey(key: string, version: string, fetcher?: Fetcher) {
+  return api<void>(
+    '/integrations/publishing/connection/replace-key',
+    { method: 'POST', body: JSON.stringify({ key }), headers: ifMatch(version) },
+    fetcher,
+  );
 }

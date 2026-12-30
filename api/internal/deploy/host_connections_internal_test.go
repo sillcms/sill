@@ -28,7 +28,7 @@ func TestOpenStoredTokenDoesNotDisableAReplacedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := original.ReplaceToken(t.Context(), connection.ID, connection.Restored, "cf-replacement-token"); err != nil {
+	if err := original.ReplaceToken(t.Context(), connection.ID, connection.Revision, connection.Restored, "cf-replacement-token"); err != nil {
 		t.Fatal(err)
 	}
 

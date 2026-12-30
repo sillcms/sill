@@ -116,6 +116,8 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
   const queryClient = useQueryClient();
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
+  const [replaceVersion, setReplaceVersion] = useState('');
+  const [disconnectVersion, setDisconnectVersion] = useState('');
   const liveQuery = useQuery(liveDeployQuery);
   const historyQuery = useQuery(deployHistoryQuery(1));
   const [settingsError, setSettingsError] = useState('');
@@ -125,7 +127,7 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
     await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
   };
   const disconnect = useMutation({
-    mutationFn: () => disconnectPublishingHost(),
+    mutationFn: () => disconnectPublishingHost(disconnectVersion),
     onSuccess: async () => {
       setDisconnectOpen(false);
       await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
@@ -138,7 +140,8 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
     },
   });
   const settings = useMutation({
-    mutationFn: (input: { auto_publish: boolean; enabled: boolean }) => updatePublishingHostSettings(input),
+    mutationFn: (input: { auto_publish: boolean; enabled: boolean; version: string }) =>
+      updatePublishingHostSettings({ auto_publish: input.auto_publish, enabled: input.enabled }, input.version),
     meta: { errorToast: false },
     onSuccess: (saved) => {
       setSettingsError('');
@@ -168,6 +171,14 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
   }, [live?.id, liveQuery.data]);
 
   if (!connection) return null;
+  const openReplaceDialog = (open: boolean) => {
+    if (open) setReplaceVersion(connection.version);
+    setReplaceOpen(open);
+  };
+  const openDisconnectDialog = (open: boolean) => {
+    if (open) setDisconnectVersion(connection.version);
+    setDisconnectOpen(open);
+  };
   const mayUseAutomatic = live !== null;
   const address = safeHostAddress(connection.address);
   const off = connection.restored || !connection.enabled;
@@ -240,7 +251,7 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
           <p>Publishing is off because this connection was restored from a backup. Turn it on again when the key should be used for publishing.</p>
           {mayManage && (
             <div className="pg-row">
-              <Button variant="primary" onClick={() => settings.mutate({ auto_publish: false, enabled: true })} busy={settings.isPending}>
+              <Button variant="primary" onClick={() => settings.mutate({ auto_publish: false, enabled: true, version: connection.version })} busy={settings.isPending}>
                 Turn publishing on
               </Button>
             </div>
@@ -266,7 +277,7 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
           onCheckedChange={(next) => {
             if (settingsBusy.current) return;
             settingsBusy.current = true;
-            settings.mutate({ auto_publish: next, enabled: connection.enabled });
+            settings.mutate({ auto_publish: next, enabled: connection.enabled, version: connection.version });
           }}
           aria-labelledby="pb-auto-label"
         >
@@ -287,16 +298,16 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
         <div className="pg-row">
           <Dialog
             open={replaceOpen}
-            onOpenChange={setReplaceOpen}
+            onOpenChange={openReplaceDialog}
             trigger={<Button variant={keyRefused ? 'primary' : 'secondary'}>Replace key</Button>}
             title="Replace the Cloudflare Pages key"
             description="The new key is checked before it replaces the saved one. It is never shown again."
           >
-            <ReplaceKeyForm open={replaceOpen} onClose={() => setReplaceOpen(false)} />
+            <ReplaceKeyForm open={replaceOpen} version={replaceVersion} onClose={() => setReplaceOpen(false)} />
           </Dialog>
           <Dialog
             open={disconnectOpen}
-            onOpenChange={setDisconnectOpen}
+            onOpenChange={openDisconnectDialog}
             trigger={<Button variant="danger">Disconnect</Button>}
             role="alertdialog"
             title="Disconnect Cloudflare Pages?"
@@ -346,7 +357,7 @@ function publishFailureText(reason: string, live: { finished_at: string | null; 
 const ReplaceKeySchema = z.object({ key: z.string() });
 type ReplaceKeyValues = z.infer<typeof ReplaceKeySchema>;
 
-function ReplaceKeyForm({ open, onClose }: { open: boolean; onClose: () => void }) {
+function ReplaceKeyForm({ open, version, onClose }: { open: boolean; version: string; onClose: () => void }) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const {
@@ -368,7 +379,7 @@ function ReplaceKeyForm({ open, onClose }: { open: boolean; onClose: () => void 
     clearErrors();
     setBusy(true);
     try {
-      await replacePublishingHostKey(values.key);
+      await replacePublishingHostKey(values.key, version);
       reset({ key: '' });
       onClose();
     } catch (err) {

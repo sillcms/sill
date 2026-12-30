@@ -1186,7 +1186,7 @@ printf '%s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := connections.UpdateSettings(t.Context(), connection.ID, connection.Restored, false, true); err != nil {
+	if _, err := connections.UpdateSettings(t.Context(), connection.ID, connection.Revision, connection.Restored, false, true); err != nil {
 		t.Fatalf("turn automatic publishing off: %v", err)
 	}
 	if err := os.Remove(filepath.Join(outputDir, "pages-upload.json")); err != nil {

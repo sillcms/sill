@@ -3,10 +3,13 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
@@ -24,6 +27,141 @@ type publishingStatus struct {
 type publishingTestResult struct {
 	OK       bool                 `json:"ok"`
 	Projects []deploy.HostProject `json:"projects"`
+}
+
+func requestIfMatch(t *testing.T, app *fiber.App, method, path, token, body, ifMatch string) (int, []byte) {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if ifMatch != "" {
+		req.Header.Set("If-Match", ifMatch)
+	}
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response body: %v", err)
+	}
+	return resp.StatusCode, out
+}
+
+func quotedHostVersion(version string) string {
+	return `"` + version + `"`
+}
+
+func TestPublishingHostConnectionVersionsGuardWrites(t *testing.T) {
+	app, _ := newApp(t)
+	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, body)
+	}
+	created := dataMap(t, body)
+	id, _ := created["id"].(string)
+	version, _ := created["version"].(string)
+	if id == "" || version != id+":1" {
+		t.Fatalf("connected version = %q for id %q, want the opaque id:1 version", version, id)
+	}
+
+	settings := `{"auto_publish":false,"enabled":true}`
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, settings)
+	if status != http.StatusPreconditionRequired {
+		t.Fatalf("settings without If-Match = %d %s, want 428", status, body)
+	}
+	status, body = requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, settings, "not-a-version")
+	if status != http.StatusBadRequest {
+		t.Fatalf("settings with malformed If-Match = %d %s, want 400", status, body)
+	}
+	status, body = requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, settings, quotedHostVersion(version))
+	if status != http.StatusOK {
+		t.Fatalf("settings with the shown version = %d %s, want 200", status, body)
+	}
+	saved := dataMap(t, body)
+	nextVersion, _ := saved["version"].(string)
+	if nextVersion != id+":2" {
+		t.Fatalf("settings answer version = %q, want %s:2", nextVersion, id)
+	}
+	status, body = requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, settings, quotedHostVersion(version))
+	if status != http.StatusConflict || !strings.Contains(string(body), "changed since it was read") {
+		t.Fatalf("settings with the old version = %d %s, want 409 changed", status, body)
+	}
+
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"replacement-key"}`)
+	if status != http.StatusPreconditionRequired {
+		t.Fatalf("replace key without If-Match = %d %s, want 428", status, body)
+	}
+	status, body = requestIfMatch(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"replacement-key"}`, quotedHostVersion(nextVersion))
+	if status != http.StatusNoContent {
+		t.Fatalf("replace key with the shown version = %d %s, want 204", status, body)
+	}
+
+	status, body = requestIfMatch(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "", quotedHostVersion(nextVersion))
+	if status != http.StatusConflict {
+		t.Fatalf("disconnect with the pre-replacement version = %d %s, want 409", status, body)
+	}
+	status, body = requestIfMatch(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "", quotedHostVersion(id+":3"))
+	if status != http.StatusNoContent {
+		t.Fatalf("disconnect with the current version = %d %s, want 204", status, body)
+	}
+}
+
+func TestPublishingHostLateDisconnectLeavesTheReplacementConnection(t *testing.T) {
+	app, pool := newApp(t)
+	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect A = %d %s", status, body)
+	}
+	first := dataMap(t, body)
+	firstVersion, _ := first["version"].(string)
+	firstID, _ := first["id"].(string)
+
+	secondAdmin := testdb.User(t, pool, "administrator")
+	secondToken, _, err := auth.NewStore(pool).CreateToken(t.Context(), secondAdmin, "second administrator", nil)
+	if err != nil {
+		t.Fatalf("create the second administrator token: %v", err)
+	}
+	status, body = request(t, app, http.MethodGet, "/api/v1/admin/integrations/publishing", secondToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("second administrator status = %d %s", status, body)
+	}
+	status, body = requestIfMatch(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", secondToken, "", quotedHostVersion(firstVersion))
+	if status != http.StatusNoContent {
+		t.Fatalf("second administrator disconnect = %d %s, want 204", status, body)
+	}
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", secondToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect B = %d %s", status, body)
+	}
+	replacement := dataMap(t, body)
+	replacementID, _ := replacement["id"].(string)
+	if replacementID == "" || replacementID == firstID {
+		t.Fatalf("replacement id = %q, want a new connection different from %q", replacementID, firstID)
+	}
+
+	status, body = requestIfMatch(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "", quotedHostVersion(firstVersion))
+	if status != http.StatusConflict {
+		t.Fatalf("late disconnect with A's version = %d %s, want 409", status, body)
+	}
+	var storedID string
+	if err := pool.QueryRow(t.Context(), `SELECT id::text FROM host_connections`).Scan(&storedID); err != nil {
+		t.Fatal(err)
+	}
+	if storedID != replacementID {
+		t.Fatalf("connection after the late disconnect = %s, want replacement %s", storedID, replacementID)
+	}
 }
 
 func TestPublishingHostDatabaseErrorIsNotNoConnection(t *testing.T) {
@@ -158,8 +296,9 @@ func TestPublishingHostReplaceKeyRefusesAKeyThatCannotPublish(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("connect = %d %s", status, body)
 	}
+	version := dataOf[deploy.HostConnection](t, body).Version
 
-	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"read-key"}`)
+	status, body = requestIfMatch(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"read-key"}`, quotedHostVersion(version))
 	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"key"`) ||
 		!strings.Contains(string(body), "can't publish to it") || !strings.Contains(string(body), "Account, Cloudflare Pages, Edit") {
 		t.Fatalf("replace with a read-only key = %d %s, want 422 on key naming the missing Pages Edit permission", status, body)
@@ -192,16 +331,17 @@ func TestPublishingHostRetestRefusesAKeyThatCannotPublish(t *testing.T) {
 func TestReenablingARestoredPublishingHostRefusesAKeyThatCannotPublish(t *testing.T) {
 	app, pool := newApp(t)
 	hostStore := mustHostConnectionStore(t, pool)
-	if _, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+	connection, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
 		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
-	}, "read-key"); err != nil {
+	}, "read-key")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true, enabled = false, auto_publish = false`); err != nil {
 		t.Fatal(err)
 	}
 
-	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`)
+	status, body := requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`, quotedHostVersion(connection.Version))
 	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"key"`) ||
 		!strings.Contains(string(body), "can't publish to it") || !strings.Contains(string(body), "Account, Cloudflare Pages, Edit") {
 		t.Fatalf("restored enable with a read-only key = %d %s, want 422 on key naming the missing Pages Edit permission", status, body)
@@ -280,15 +420,16 @@ func TestPublishingHostAutomaticPublishingNeedsTheFirstManualPublish(t *testing.
 	if status != http.StatusOK {
 		t.Fatalf("connect = %d %s", status, body)
 	}
+	version := dataOf[deploy.HostConnection](t, body).Version
 
-	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`)
+	status, body = requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`, quotedHostVersion(version))
 	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"auto_publish"`) {
 		t.Fatalf("automatic publishing before the first manual publish = %d %s, want 422 on auto_publish", status, body)
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET first_publish_done = true`); err != nil {
 		t.Fatal(err)
 	}
-	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`)
+	status, body = requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`, quotedHostVersion(version))
 	if status != http.StatusOK {
 		t.Fatalf("automatic publishing after the first manual publish = %d %s, want 200", status, body)
 	}
@@ -316,8 +457,9 @@ func TestPublishingHostReplaceKeyRefusesAConnectionChangedDuringTheCheck(t *test
 	if status != http.StatusOK {
 		t.Fatalf("connect = %d %s", status, body)
 	}
+	version := dataOf[deploy.HostConnection](t, body).Version
 
-	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"replacement-key"}`)
+	status, body = requestIfMatch(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"replacement-key"}`, quotedHostVersion(version))
 	if status != http.StatusConflict {
 		t.Fatalf("replace key after the connection changed = %d %s, want 409", status, body)
 	}
@@ -337,9 +479,10 @@ func TestPublishingHostSettingsRefuseAConnectionChangedDuringTheRetest(t *testin
 		d.PublishingHosts = map[string]deploy.Host{"cloudflare": host}
 	})
 	hostStore := mustHostConnectionStore(t, pool)
-	if _, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+	connection, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
 		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
-	}, "good-key"); err != nil {
+	}, "good-key")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true, enabled = false, auto_publish = false`); err != nil {
@@ -351,7 +494,7 @@ func TestPublishingHostSettingsRefuseAConnectionChangedDuringTheRetest(t *testin
 		}
 	}
 
-	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":false,"enabled":true}`)
+	status, body := requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":false,"enabled":true}`, quotedHostVersion(connection.Version))
 	if status != http.StatusConflict {
 		t.Fatalf("settings after the connection changed = %d %s, want 409", status, body)
 	}
@@ -392,13 +535,14 @@ func TestPublishingHostSettingsReplaceKeyRetestAndDisconnect(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("connect = %d %s", status, body)
 	}
+	version := dataOf[deploy.HostConnection](t, body).Version
 
 	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/test", adminToken, `{}`)
 	if status != http.StatusOK || bytes.Contains(body, []byte("good-key")) {
 		t.Fatalf("retest = %d %s", status, body)
 	}
 
-	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":false}`)
+	status, body = requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":false}`, quotedHostVersion(version))
 	if status != http.StatusOK {
 		t.Fatalf("disable = %d %s", status, body)
 	}
@@ -407,7 +551,7 @@ func TestPublishingHostSettingsReplaceKeyRetestAndDisconnect(t *testing.T) {
 		t.Fatalf("disabled connection = %+v, want off and no automatic publishing", disabled)
 	}
 
-	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":false,"enabled":true}`)
+	status, body = requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":false,"enabled":true}`, quotedHostVersion(disabled.Version))
 	if status != http.StatusOK {
 		t.Fatalf("enable = %d %s", status, body)
 	}
@@ -420,7 +564,7 @@ func TestPublishingHostSettingsReplaceKeyRetestAndDisconnect(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `SELECT token_sealed FROM host_connections`).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
-	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"bad-key"}`)
+	status, body = requestIfMatch(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"bad-key"}`, quotedHostVersion(enabled.Version))
 	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"key"`) {
 		t.Fatalf("replace with a bad key = %d %s, want 422 on key", status, body)
 	}
@@ -432,7 +576,7 @@ func TestPublishingHostSettingsReplaceKeyRetestAndDisconnect(t *testing.T) {
 		t.Fatal("a refused replacement key changed the stored key")
 	}
 
-	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"replacement-key"}`)
+	status, body = requestIfMatch(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"replacement-key"}`, quotedHostVersion(enabled.Version))
 	if status != http.StatusNoContent || bytes.Contains(body, []byte("replacement-key")) {
 		t.Fatalf("replace key = %d %s, want 204 without the key", status, body)
 	}
@@ -448,14 +592,19 @@ func TestPublishingHostSettingsReplaceKeyRetestAndDisconnect(t *testing.T) {
 		t.Fatalf("retest after replacement = %d %s", status, body)
 	}
 
-	status, body = request(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "")
+	status, body = request(t, app, http.MethodGet, "/api/v1/admin/integrations/publishing", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("status before disconnect = %d %s", status, body)
+	}
+	version = dataOf[publishingStatus](t, body).Connection.Version
+	status, body = requestIfMatch(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "", quotedHostVersion(version))
 	if status != http.StatusNoContent {
 		t.Fatalf("disconnect = %d %s", status, body)
 	}
 	if countRows(t, pool, `SELECT count(*) FROM host_connections`) != 0 {
 		t.Fatal("disconnect left the connection row")
 	}
-	status, _ = request(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "")
+	status, _ = requestIfMatch(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "", quotedHostVersion(version))
 	if status != http.StatusNotFound {
 		t.Fatalf("second disconnect = %d, want 404", status)
 	}
@@ -572,7 +721,7 @@ func TestPublishingHostCredentialWritesNeedSecondStepProof(t *testing.T) {
 	}
 
 	proofSecondStep(t, app, pool, cookie, secret)
-	if err := hostStore.Disconnect(t.Context(), connection.ID, connection.Restored); err != nil {
+	if err := hostStore.Disconnect(t.Context(), connection.ID, connection.Revision, connection.Restored); err != nil {
 		t.Fatal(err)
 	}
 	resp, body = sendProtected(t, app, cookie, connect, http.MethodPut)
@@ -590,14 +739,18 @@ func TestReenablingARestoredPublishingHostRetestsTheSavedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := hostStore.ReplaceToken(t.Context(), connection.ID, connection.Restored, "bad-key"); err != nil {
+	if err := hostStore.ReplaceToken(t.Context(), connection.ID, connection.Revision, connection.Restored, "bad-key"); err != nil {
+		t.Fatal(err)
+	}
+	connection, err = hostStore.Connection(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true, enabled = false, auto_publish = false`); err != nil {
 		t.Fatal(err)
 	}
 
-	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`)
+	status, body := requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`, quotedHostVersion(connection.Version))
 	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"key"`) {
 		t.Fatalf("enable with a refused saved key = %d %s, want 422 on key", status, body)
 	}
@@ -613,9 +766,10 @@ func TestReenablingARestoredPublishingHostRetestsTheSavedKey(t *testing.T) {
 func TestReenablingARestoredPublishingHostSharesTheKeyCheckLimit(t *testing.T) {
 	app, pool := newApp(t)
 	hostStore := mustHostConnectionStore(t, pool)
-	if _, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+	connection, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
 		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
-	}, "good-key"); err != nil {
+	}, "good-key")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true, enabled = false, auto_publish = false`); err != nil {
@@ -629,7 +783,7 @@ func TestReenablingARestoredPublishingHostSharesTheKeyCheckLimit(t *testing.T) {
 		}
 	}
 
-	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`)
+	status, body := requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`, quotedHostVersion(connection.Version))
 	if status != http.StatusTooManyRequests {
 		t.Fatalf("restored enable after ten key checks = %d %s, want 429", status, body)
 	}
@@ -656,7 +810,11 @@ func TestReenablingARestoredPublishingHostNeedsSecondStepProof(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true, enabled = false, auto_publish = false`); err != nil {
 		t.Fatal(err)
 	}
-	enable := preparedAction{path: "/api/v1/admin/integrations/publishing/connection/settings", body: `{"auto_publish":true,"enabled":true}`}
+	enable := preparedAction{
+		path:    "/api/v1/admin/integrations/publishing/connection/settings",
+		body:    `{"auto_publish":true,"enabled":true}`,
+		headers: map[string]string{"If-Match": quotedHostVersion(connection.Version)},
+	}
 	resp, body := sendProtected(t, app, cookie, enable, http.MethodPut)
 	assertSecondStepProblem(t, resp, body)
 	var restored bool
