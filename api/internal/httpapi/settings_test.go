@@ -102,6 +102,9 @@ func TestSettingsSiteIconAPI(t *testing.T) {
 		if name == "jpeg" && !strings.Contains(string(raw), "Site icon must be a PNG; the chosen file is not a PNG") {
 			t.Errorf("jpeg icon refusal = %s, want Site icon to explain the file is not a PNG", raw)
 		}
+		if name == "wide" && !strings.Contains(string(raw), "Site icon must be square; the chosen file is 512 × 513 pixels") {
+			t.Errorf("wide icon refusal = %s, want Site icon to explain the 512 × 513 shape", raw)
+		}
 	}
 
 	status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": icon.String()})
