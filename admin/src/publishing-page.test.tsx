@@ -166,6 +166,10 @@ function button(host: HTMLElement, label: string): HTMLButtonElement | undefined
   return [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
 }
 
+function cardByTitle(host: HTMLElement, title: string): HTMLElement | undefined {
+  return [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.querySelector('h2')?.textContent === title);
+}
+
 test('with the event stream down, polling that first sees a finished run refreshes the live card and hooks', async () => {
   let history = [run({ id: 1 })];
   let live = run({ id: 1, actor: { id: 'u1', name: 'Old Publisher' } });
@@ -295,6 +299,38 @@ test('the live card shows the Cloudflare Pages address, upload time and failure'
   expect(host.textContent).toContain('The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.');
   expect(host.querySelector('a[href="https://site-one.pages.dev"]')).not.toBeNull();
 });
+
+const fixedFailureReasons = [
+  'The site build failed.',
+  'The site build took longer than the build timeout.',
+  'The deploy hook failed.',
+  'The deploy hook was turned off before it ran.',
+  'The CDN purge failed.',
+  'The site is too large for Cloudflare Pages.',
+  'The Cloudflare Pages upload is not signed in.',
+  'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.',
+  'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.',
+  'The Cloudflare Pages upload took longer than the upload timeout.',
+  'The Cloudflare Pages upload failed; the server log has the details.',
+  'The deploy failed; the server log has the details.',
+];
+
+for (const [index, reason] of fixedFailureReasons.entries()) {
+  test(`the live card punctuates fixed failure reason ${index + 1} once`, async () => {
+    fakeApi((url) => {
+      if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: run({ id: 2, status: 'failed', failure_reason: reason }) });
+      if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'failed' }), run({ id: 1 })]);
+      if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+      return undefined;
+    });
+    const { host } = await mount('administrator', '/publishing');
+    await waitFor(() => host.textContent?.includes('Last publish failed') === true, 'the failed live state');
+
+    const liveCard = cardByTitle(host, 'Live site');
+    expect(liveCard?.textContent).toContain(reason);
+    expect(liveCard?.textContent).not.toContain(`${reason}.`);
+  });
+}
 
 test('the Cloudflare Pages address is a link only for https', async () => {
   fakeApi((url) => {

@@ -159,6 +159,8 @@ function LiveStatusCard() {
     );
   }
   const { live, latest_failed: failed, cloudflare_pages: pages } = query.data;
+  const failureReason = failed?.failure_reason || 'reason not recorded';
+  const failureSentence = failureReason.endsWith('.') ? failureReason : `${failureReason}.`;
   return (
     <Card
       title="Live site"
@@ -167,7 +169,7 @@ function LiveStatusCard() {
       {failed && (
         <p className="pg-alert" role="status">
           The publish at <time dateTime={failed.finished_at ?? failed.started_at}>{formatDateTime(failed.finished_at ?? failed.started_at)}</time>{' '}
-          failed{failed.failed_page ? ` at ${failed.failed_page}` : ''}: {failed.failure_reason || 'reason not recorded'}.
+          failed{failed.failed_page ? ` at ${failed.failed_page}` : ''}: {failureSentence}
         </p>
       )}
       {live ? (
