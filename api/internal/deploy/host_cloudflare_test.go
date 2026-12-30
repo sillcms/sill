@@ -848,3 +848,19 @@ func TestCloudflareHostReportsAMissingProject(t *testing.T) {
 		t.Fatalf("requests = %d, want only a project read", len(standin.requests))
 	}
 }
+
+// The error reaches the server log, and Go's own text for it holds the address.
+func TestAnUnreachableCloudflareNamesNoAccount(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	host := deploy.NewCloudflareHost(cloudflareClient(server.URL))
+
+	_, err := host.Project(t.Context(), deploy.HostCredentials{Token: "cf-test-token", AccountID: "0123456789abcdef0123456789abcdef", Project: "site-one"})
+
+	if err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("Project = %v, want the refused connection", err)
+	}
+	if strings.Contains(err.Error(), "0123456789abcdef") {
+		t.Errorf("error names the account: %v", err)
+	}
+}

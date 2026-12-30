@@ -197,6 +197,11 @@ func (h *CloudflareHost) send(creds HostCredentials, req *http.Request, out any)
 	req.Header.Set("Authorization", "Bearer "+creds.Token)
 	resp, err := h.http.Do(req)
 	if err != nil {
+		// The address in Go's error holds the account id, and this gets logged.
+		var withAddress *url.Error
+		if errors.As(err, &withAddress) {
+			err = withAddress.Err
+		}
 		return fmt.Errorf("cloudflare request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
