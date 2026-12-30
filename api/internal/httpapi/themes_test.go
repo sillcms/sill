@@ -165,7 +165,7 @@ func TestMediaUsageNamesTheThemeOfALogo(t *testing.T) {
 	if status, raw := request(t, app, http.MethodPut, settingsPath, token, `{"theme":{"key":"business","options":{"business":{"logo":"`+id+`"}}}}`); status != http.StatusOK {
 		t.Fatalf("save: %d %s", status, raw)
 	}
-	if status, raw := request(t, app, http.MethodGet, "/api/v1/admin/media/"+id+"/usage", token, ""); status != http.StatusOK || !sameJSON(t, raw, `{"data":[],"hidden":0,"themes":[{"theme":"Business","option":"Logo"}]}`) {
+	if status, raw := request(t, app, http.MethodGet, "/api/v1/admin/media/"+id+"/usage", token, ""); status != http.StatusOK || !sameJSON(t, raw, `{"data":[],"hidden":0,"themes":[{"theme":"Business","option":"Logo"}],"settings":[]}`) {
 		t.Fatalf("usage: %d %s, want the logo of Business", status, raw)
 	}
 }

@@ -1,6 +1,8 @@
 package media
 
 import (
+	"bytes"
+	"errors"
 	"slices"
 	"testing"
 )
@@ -46,5 +48,25 @@ func TestSiteIconCountsAsAUse(t *testing.T) {
 	var left bool
 	if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM site_settings WHERE site_icon_id=$1)`, icon.ID).Scan(&left); err != nil || left {
 		t.Errorf("site icon after the delete = %v, %v; want the setting cleared", left, err)
+	}
+}
+
+func TestSiteIconReplacementKeepsTheSizeRule(t *testing.T) {
+	f := newReplaceFixture(t, nil)
+	icon := f.upload(t, "icon.png", pngOf(t, 512, 512, 10))
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO site_settings (id, site_icon_id) VALUES (true, $1)`, icon.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, replacement := range map[string][]byte{"small": pngOf(t, 511, 511, 20), "wide": pngOf(t, 512, 513, 30)} {
+		_, err := f.store.replaceNow(t.Context(), icon.ID, bytes.NewReader(replacement), 10<<20, f.owner)
+		var invalid ValidationError
+		if !errors.As(err, &invalid) {
+			t.Errorf("%s replacement error = %v, want a validation error", name, err)
+		}
+	}
+
+	if _, err := f.store.replaceNow(t.Context(), icon.ID, bytes.NewReader(pngOf(t, 600, 600, 40)), 10<<20, f.owner); err != nil {
+		t.Errorf("square 600 replacement: %v", err)
 	}
 }

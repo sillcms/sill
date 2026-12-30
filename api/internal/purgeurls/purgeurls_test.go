@@ -251,10 +251,13 @@ func TestExpandMediaTagsGiveFileAndResizedImageURLs(t *testing.T) {
 		for _, w := range []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"} {
 			want = append(want, "/_image/?href="+href+"&w="+w+"&q=85&f=webp")
 		}
+		for _, w := range []string{"32", "180"} {
+			want = append(want, "/_image/?href="+href+"&w="+w+"&q=85&f=png")
+		}
 		checkPaths(t, got, want, nil)
 	}
-	if n := len(got); n != 2*9+2 {
-		t.Fatalf("Expand gave %d URLs, want 2 files with 8 copies each and the entry page with its mirror: %v", n, got)
+	if n := len(got); n != 2*11+2 {
+		t.Fatalf("Expand gave %d URLs, want 2 files with 10 copies each and the entry page with its mirror: %v", n, got)
 	}
 }
 
@@ -266,6 +269,9 @@ func TestExpandMediaTagsGivePublicMediaURLs(t *testing.T) {
 		var paths []string
 		for _, w := range []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"} {
 			paths = append(paths, "/_image/?href="+url.QueryEscape(href)+"&w="+w+"&q=85&f=webp")
+		}
+		for _, w := range []string{"32", "180"} {
+			paths = append(paths, "/_image/?href="+url.QueryEscape(href)+"&w="+w+"&q=85&f=png")
 		}
 		return paths
 	}
@@ -309,9 +315,12 @@ func TestExpandMediaTagsGiveVersionedImageURLs(t *testing.T) {
 		for _, w := range []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"} {
 			want = append(want, "/_image/?href="+href+"&w="+w+"&q=85&f=webp&v="+version)
 		}
+		for _, w := range []string{"32", "180"} {
+			want = append(want, "/_image/?href="+href+"&w="+w+"&q=85&f=png&v="+version)
+		}
 		checkPaths(t, got, want, nil)
 	}
-	if n := len(got); n != 2*17 {
-		t.Fatalf("Expand gave %d URLs, want 2 files with a file and 16 copies each: %v", n, got)
+	if n := len(got); n != 2*21 {
+		t.Fatalf("Expand gave %d URLs, want 2 files with a file and 20 copies each: %v", n, got)
 	}
 }

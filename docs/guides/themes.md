@@ -56,7 +56,7 @@ the theme; the header then goes back to the site name.
 ## Site icon
 
 A theme may ship its own `<link rel="icon">` for a site that has chosen none. The icon an administrator chooses in
-**Settings → Search engines** wins over it: the renderer leaves the theme's `icon`, `shortcut icon` and
+**Settings → SEO defaults** wins over it: the renderer leaves the theme's `icon`, `shortcut icon` and
 `apple-touch-icon` links out and adds the site icon's PNG links, whatever order the theme wrote their attributes
 in. With no site icon, the theme's links are sent unchanged.
 
