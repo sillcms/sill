@@ -862,7 +862,7 @@ func TestLoadRejectsOnlyDominantGuessableSessionEncryptionKeyPieces(t *testing.T
 		{"a dominant character run", "0123456789abcdef", false},
 		{"a dominant rising letter run", "abcdefghijklmnop", false},
 		{"a dominant falling run", "fedcba9876543210", false},
-		{"a dominant common word and digit run", "password12345678", false},
+		{"a dominant common word and digit run", "password7x2m9k4p", false},
 		{"a dominant keyboard row", "qwertyuiopasdfgh", false},
 		{"a repeated pattern", "abababababababab", false},
 		{"fewer than four different characters", "aaaaaaaaaaaaaaaa", false},
