@@ -46,7 +46,7 @@ import { can, type HasCapabilities } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { durationText, homeKeys, liveDeployQuery, type DeployLiveState } from '../../home';
 import { PublishingHostCard } from '../../publishing-host-card';
-import { isCloudflarePagesFailure, publishingHostStatusQuery } from '../../publishing-host';
+import { isCloudflarePagesFailure, publishingHostKeys, publishingHostStatusQuery } from '../../publishing-host';
 import { showToast } from '../../toast';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -294,6 +294,7 @@ function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watc
     } else if (newestFinished !== lastFinished.current && !eventsLive) {
       void queryClient.invalidateQueries({ queryKey: homeKeys.live() });
       void queryClient.invalidateQueries({ queryKey: deployKeys.hooks() });
+      void queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
     }
     lastFinished.current = newestFinished;
   }, [runs, newestFinished, eventsLive, queryClient]);

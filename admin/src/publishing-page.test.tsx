@@ -209,6 +209,34 @@ test('with the event stream down, polling that first sees a finished run refresh
   expect(host.textContent).toContain('HTTP 200');
 });
 
+test('with the event stream down, a finished publish refreshes the host connection', async () => {
+  const running = run({ id: 1, kind: 'republish', status: 'running', finished_at: null, duration_ms: null });
+  let history = [running];
+  let connection = hostConnection({ auto_publish: false, first_publish_done: false, last_published_at: null });
+  const calls = fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json(history);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  await waitFor(() => host.querySelector('[role="switch"]') !== null, 'the automatic publishing switch');
+  const statusCalls = () => calls.filter((c) => c === 'GET /integrations/publishing').length;
+  const before = statusCalls();
+
+  history = [run({ id: 1, kind: 'republish' })];
+  connection = hostConnection({ auto_publish: true, first_publish_done: true, last_published_at: '2026-12-17T10:00:04Z' });
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: deployKeys.history(1) });
+  });
+  await waitFor(() => host.querySelector('[role="switch"]')?.getAttribute('aria-checked') === 'true', 'the refreshed automatic publishing switch');
+
+  expect(statusCalls()).toBeGreaterThan(before);
+});
+
 test('Run again from history page 2 goes to page 1', async () => {
   const rows = Array.from({ length: 21 }, (_, i) => run({ id: 100 - i, summary: `Published ${i}` }));
   fakeApi((url, init) => {
