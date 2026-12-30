@@ -127,12 +127,12 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return nil
 	}
 	cmd.WaitDelay = 2 * time.Second
-	stdout := &limitedBuffer{limit: 64 * 1024}
 	stderr := &limitedBuffer{limit: 64 * 1024}
-	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
-		logPagesUploadOutput(ctx, stdout.redacted(p.Token)+stderr.redacted(p.Token), p.Token, p.AccountID)
+		// Standard output stays unread: after some errors Wrangler reports
+		// the account there, with its email and every account's name and id.
+		logPagesUploadOutput(ctx, stderr.redacted(p.Token), p.Token, p.AccountID)
 		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) {
 			return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, ReasonPagesTimedOut,
 				withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))

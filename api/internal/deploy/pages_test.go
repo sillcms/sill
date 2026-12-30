@@ -772,3 +772,35 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.page
 		t.Fatalf("git in the upload saw %q, want no checkout", got)
 	}
 }
+
+// Wrangler 4.175.0 writes errors to standard error and, after some of them,
+// a report of the signed-in account to standard output.
+func TestPagesPublisherLogsOnlyTheErrorsOfAFailedUpload(t *testing.T) {
+	outputDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	command := writeFakeWrangler(t, t.TempDir(), `
+printf '%s\n' 'A request to the Cloudflare API failed. Authentication error [code: 10000]' >&2
+printf '%s\n' 'Getting User settings...'
+printf '%s\n' 'You are logged in with an User API Token, associated with the email owner@example.test.'
+printf '%s\n' '| Other Company | 0123456789abcdef |'
+exit 1
+`)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the upload failure")
+	}
+	text := logs.String()
+	if !strings.Contains(text, "Authentication error [code: 10000]") {
+		t.Fatalf("server log misses the error:\n%s", text)
+	}
+	for _, private := range []string{"owner@example.test", "Other Company", "0123456789abcdef"} {
+		if strings.Contains(text, private) {
+			t.Fatalf("server log carries the account report (%q):\n%s", private, text)
+		}
+	}
+}
