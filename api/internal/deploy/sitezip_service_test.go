@@ -613,3 +613,22 @@ printf '<img src="/media/photo.png"><img src="/media/pending/2026/12/unchecked.p
 		t.Fatalf("ZIP files = %q, want %q", names, want)
 	}
 }
+
+func TestSiteZipCreateQueuesNothingWhenItAnswersWithAnError(t *testing.T) {
+	outputDir := t.TempDir()
+	pool, jobs, store := newScriptedSiteZipStore(t, t.TempDir(), outputDir)
+	jobs.finishImmediately = false
+	if err := os.WriteFile(filepath.Join(outputDir, ".site-zip.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Create(t.Context()); err == nil {
+		t.Fatal("Create with an unreadable state succeeded, want its error")
+	}
+	var queued int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'site_zip'`).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 0 {
+		t.Errorf("Create answered with an error and queued %d jobs, want none", queued)
+	}
+}

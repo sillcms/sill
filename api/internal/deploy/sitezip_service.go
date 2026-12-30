@@ -138,6 +138,11 @@ func (s *SiteZipStore) Create(ctx context.Context) (SiteZipStatus, error) {
 	if missing := s.missingSetup(); len(missing) != 0 {
 		return SiteZipStatus{Status: "unavailable", SiteURL: s.siteURL, Missing: missing}, ErrSiteZipUnavailable
 	}
+	// Read first: once the job is queued, the creation must not answer an error.
+	state, err := s.readState()
+	if err != nil {
+		return SiteZipStatus{}, err
+	}
 	token := uuid.NewString()
 	res, err := s.jobs.Insert(ctx, SiteZipArgs{Token: token}, nil)
 	if err != nil {
@@ -145,10 +150,6 @@ func (s *SiteZipStore) Create(ctx context.Context) (SiteZipStatus, error) {
 	}
 	if res.UniqueSkippedAsDuplicate {
 		return SiteZipStatus{}, ErrSiteZipBusy
-	}
-	state, err := s.readState()
-	if err != nil {
-		return SiteZipStatus{}, err
 	}
 	st := SiteZipStatus{Status: "running", SiteURL: s.siteURL}
 	s.applyFinishedZip(&st, state)
