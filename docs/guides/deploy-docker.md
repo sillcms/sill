@@ -2,7 +2,7 @@
 
 Run the whole CMS on one Docker host with the compose `app` profile: PostgreSQL, the Go API/front door and the Astro renderer. Put a TLS reverse proxy in front of the front door and keep every other port private.
 
-Sill is in early access; check the [changelog](../../CHANGELOG.md) before you upgrade. The admin API listener is private by design; this guide does not expose it on the internet.
+Sill is in early access; check the [changelog](../../CHANGELOG.md) before you upgrade. The admin API listener is private by design; this guide does not expose it on the internet. For one small server with PostgreSQL, the admin and static builds in a single container, use [One container](one-container.md) instead.
 
 ## What runs
 
