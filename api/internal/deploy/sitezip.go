@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"archive/zip"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -15,49 +16,133 @@ func WriteSiteZip(buildDir, out string) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.Create(out)
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("static ZIP build directory: %w", err)
+	}
+	out, err = filepath.Abs(out)
 	if err != nil {
 		return err
 	}
-	zw := zip.NewWriter(file)
-	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		name := filepath.ToSlash(rel)
-		if name == "." || strings.HasPrefix(name, "../") {
-			return filepath.SkipDir
-		}
-		w, err := zw.Create(name)
-		if err != nil {
-			return err
-		}
-		in, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		_, copyErr := io.Copy(w, in)
-		closeErr := in.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		return closeErr
-	})
-	if err := zw.Close(); err != nil && walkErr == nil {
-		walkErr = err
+	tmp, err := os.CreateTemp(filepath.Dir(out), ".sitezip-*")
+	if err != nil {
+		return err
 	}
-	if err := file.Close(); err != nil && walkErr == nil {
-		walkErr = err
+	tmpName := tmp.Name()
+	keep := false
+	defer func() {
+		_ = tmp.Close()
+		if !keep {
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	zw := zip.NewWriter(tmp)
+	writeErr := writeZipDir(zw, root, root, "")
+	if closeErr := zw.Close(); writeErr == nil {
+		writeErr = closeErr
 	}
-	return walkErr
+	if writeErr == nil {
+		if err := tmp.Close(); err != nil {
+			writeErr = err
+		}
+	}
+	if writeErr != nil {
+		return writeErr
+	}
+	if err := os.Rename(tmpName, out); err != nil {
+		return err
+	}
+	keep = true
+	return nil
+}
+
+func writeZipDir(zw *zip.Writer, root, dir, prefix string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		name := entry.Name()
+		if prefix != "" {
+			name = prefix + "/" + entry.Name()
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		mode := info.Mode()
+		if mode&fs.ModeSymlink != 0 {
+			resolved, err := filepath.EvalSymlinks(path)
+			if err != nil {
+				return fmt.Errorf("static ZIP link %s: %w", name, err)
+			}
+			inside, err := filepath.Rel(root, resolved)
+			if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("static ZIP link %s leaves the build", name)
+			}
+			target, err := os.Stat(resolved)
+			if err != nil {
+				return fmt.Errorf("static ZIP link %s: %w", name, err)
+			}
+			if target.IsDir() {
+				if err := writeZipDir(zw, root, resolved, name); err != nil {
+					return err
+				}
+				continue
+			}
+			if !target.Mode().IsRegular() {
+				continue
+			}
+			if err := writeZipFile(zw, resolved, name); err != nil {
+				return err
+			}
+			continue
+		}
+		if info.IsDir() {
+			if err := writeZipDir(zw, root, path, name); err != nil {
+				return err
+			}
+			continue
+		}
+		if mode.IsRegular() {
+			if err := writeZipFile(zw, path, name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func writeZipFile(zw *zip.Writer, path, name string) error {
+	if !safeZipPath(name) {
+		return fmt.Errorf("static ZIP path %q is not a safe relative path", name)
+	}
+	w, err := zw.Create(name)
+	if err != nil {
+		return err
+	}
+	in, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(w, in)
+	closeErr := in.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
+}
+
+func safeZipPath(name string) bool {
+	if name == "" || strings.HasPrefix(name, "/") || strings.ContainsRune(name, '\\') || strings.ContainsRune(name, '\x00') {
+		return false
+	}
+	for segment := range strings.SplitSeq(name, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }

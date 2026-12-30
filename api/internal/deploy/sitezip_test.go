@@ -80,3 +80,22 @@ func TestWriteSiteZipContainsExactlyTheBuildFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteSiteZipRefusesALinkOutOfTheBuild(t *testing.T) {
+	build := t.TempDir()
+	outside := t.TempDir()
+	writeBuildFile(t, build, "index.html", "<h1>home</h1>")
+	writeBuildFile(t, outside, "secret.txt", "secret")
+	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(build, "linked.txt")); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "site.zip")
+
+	err := deploy.WriteSiteZip(build, out)
+	if err == nil {
+		t.Fatal("WriteSiteZip followed a link out of the build")
+	}
+	if _, statErr := os.Stat(out); statErr == nil {
+		t.Fatal("a refused link left a ZIP behind")
+	}
+}
