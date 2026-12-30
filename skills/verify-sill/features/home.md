@@ -10,6 +10,7 @@ Every signed-in user sees a Home dashboard with the first-run checklist, work as
 ## Sub-features
 
 - `home-setup` shows the setup checklist until it is complete or dismissed.
+- `home-no-homepage` shows a settings manager the no-homepage notice with a `Choose a homepage` link when the default language has none.
 - `home-live` shows the last good publish and, when newer, the failed publish's time, page reached and reason.
 - `home-needs` shows overdue drafts, drafts due this week, reviews waiting on the user and missing alt text from `GET /api/v1/admin/me/assignments`.
 - `home-pipeline` shows drafts, overdue, scheduled, in-review, changes-requested and published-this-week counts, plus drafts per agent, from `GET /api/v1/admin/entries/counts`.
@@ -38,6 +39,7 @@ Preconditions:
 - **Editor live card.** `vs drive api GET /api/v1/admin/deploys/live --as editor` returns 200. `vs drive open / --as editor` then shows the `Live site` heading with the other cards.
 - **Forbidden card.** `vs drive api GET /api/v1/admin/deploys/live --as author` returns 403. `vs drive open / --as author` then shows the other cards but no `Live site` heading and no error for it.
 - **Hebrew titles.** The baseline has no Hebrew assignment, so the `dir="auto" lang="he"` title is not driven here; `admin/src/home-page.test.tsx` ("an administrator sees the live site card and Hebrew entry titles keep their direction") covers it.
+- **No-homepage notice.** The baseline has a published page `home`, so the notice is not driven here; `admin/src/home-page.test.tsx` covers its administrator and editor cases.
 - **Proof.** `vs drive snapshot --path home/open.aria.yml` right after the first Open (before the editor open), plus the two API outputs with `--out home/<name>.json`.
 
 ## Gotchas

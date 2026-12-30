@@ -111,13 +111,78 @@ func TestPurgeTrashDeletesOnlyExpiredTrash(t *testing.T) {
 	}
 }
 
+func TestPurgeTrashWaitsForModeration(t *testing.T) {
+	pool := testdb.Open(t)
+	purgePool := testdb.OpenWithParam(t, pool, "application_name", "purge_moderation_lock_test")
+	store := content.NewStore(purgePool, &testdb.Notifier{})
+	author := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
+	entry, err := store.Create(t.Context(), validInput("purge-moderation-lock", "en"), author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO comments (id, entry_id, name, body)
+		VALUES (gen_random_uuid(), $1, 'A visitor', 'Text')`, entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetStatus(t.Context(), entry.ID, "trash"); err != nil {
+		t.Fatal(err)
+	}
+	testdb.BackdateTrash(t, pool, entry.ID, 31)
+
+	holder, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := holder.Exec(t.Context(), `SELECT pg_advisory_xact_lock(hashtext('comment_moderation'))`); err != nil {
+		t.Fatal(err)
+	}
+	purged := make(chan error, 1)
+	go func() { purged <- store.PurgeTrash(t.Context()) }()
+
+	waiting := false
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-purged:
+			t.Fatalf("PurgeTrash finished while moderation held its lock: %v", err)
+		default:
+		}
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND application_name = $1 AND pid <> pg_backend_pid() AND state = 'active'
+			AND wait_event_type = 'Lock' AND wait_event = 'advisory'
+			AND query LIKE '%pg_advisory_xact_lock%')`, "purge_moderation_lock_test").Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("PurgeTrash never waited for the moderation lock")
+		}
+	}
+	if err := holder.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-purged; err != nil {
+		t.Fatalf("PurgeTrash: %v", err)
+	}
+	var exists bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM entries WHERE id = $1)`, entry.ID).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatal("the expired trash entry stayed after moderation released the lock")
+	}
+}
+
 // Deleting an entry for good cascades to its comments in the order PostgreSQL
 // finds them, while moderation locks them in id order. The deletion takes the
 // moderation lock first, so the two cannot hold one comment each while asking
 // for the other.
 func TestDeleteAndModerationDoNotDeadlock(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &testdb.Notifier{})
+	deletePool := testdb.OpenWithParam(t, pool, "application_name", "delete_deadlock_test")
+	store := content.NewStore(deletePool, &testdb.Notifier{})
 	author := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
 	entry, err := store.Create(t.Context(), validInput("delete-with-comments", "en"), author)
 	if err != nil {
@@ -160,7 +225,7 @@ func TestDeleteAndModerationDoNotDeadlock(t *testing.T) {
 		_, err := store.Delete(t.Context(), entry.ID, nil)
 		deleted <- err
 	}()
-	waitForPgSleep(t, pool)
+	waitForPgSleep(t, pool, "delete_deadlock_test")
 	moderation := comments.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx))
 	go func() {
 		_, err := moderation.BulkModerate(t.Context(), []comments.VersionedItem{{ID: low, Version: 1}, {ID: high, Version: 1}}, comments.StateApproved)
@@ -470,12 +535,12 @@ func TestPurgeTrashStopsWhenARestoreStarts(t *testing.T) {
 	}
 }
 
-func waitForPgSleep(t *testing.T, pool *pgxpool.Pool) {
+func waitForPgSleep(t *testing.T, pool *pgxpool.Pool, applicationName string) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		var sleeping bool
 		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event = 'PgSleep')`).Scan(&sleeping); err != nil {
+			WHERE datname = current_database() AND application_name = $1 AND wait_event = 'PgSleep')`, applicationName).Scan(&sleeping); err != nil {
 			t.Fatal(err)
 		}
 		if sleeping {

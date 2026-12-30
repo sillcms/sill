@@ -35,6 +35,11 @@ const minFormAge = 3 * time.Second
 // Each waiting comment holds a database connection that editors need.
 const submitLockTimeout = 2 * time.Second
 
+// submitSlots bounds the submissions of one process that can be in their
+// database transaction at once. The rest answer busy at once instead of taking
+// the remaining connections while an entry save holds a row.
+var submitSlots = make(chan struct{}, 4)
+
 var (
 	ErrBadToken = errors.New("the comment form token is old or changed")
 	// ErrOldToken is an ErrBadToken whose signature still holds.
@@ -307,6 +312,12 @@ func (s *Store) Submit(ctx context.Context, in SubmissionInput) (SubmissionResul
 			return SubmissionResult{}, gone
 		}
 		return SubmissionResult{}, err
+	}
+	select {
+	case submitSlots <- struct{}{}:
+		defer func() { <-submitSlots }()
+	default:
+		return SubmissionResult{}, errBusy
 	}
 	result, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (SubmissionResult, error) {
 		if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, submitLockTimeout.String()); err != nil {

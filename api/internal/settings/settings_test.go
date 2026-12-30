@@ -191,6 +191,62 @@ func TestPutStoresAndPurgesSite(t *testing.T) {
 	}
 }
 
+func TestSetupReportsWhetherTheDefaultLanguageHasAHomepage(t *testing.T) {
+	pool := testdb.Open(t)
+	addGerman(t, pool)
+	store := NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	homepage := func() bool {
+		t.Helper()
+		got, err := store.Setup(ctx, nil)
+		if err != nil {
+			t.Fatalf("get settings: %v", err)
+		}
+		return got.HasHomepage
+	}
+	if homepage() {
+		t.Fatal("a new site reports a homepage")
+	}
+
+	german := insertEntry(t, pool, "home", "de", "published")
+	if homepage() {
+		t.Fatal("a German home page counts for the default language")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO site_language_settings (lang, home_entry_id) VALUES ('de', $1)`, german); err != nil {
+		t.Fatalf("choose the German homepage: %v", err)
+	}
+	if homepage() {
+		t.Fatal("a chosen German homepage counts for the default language")
+	}
+
+	automatic := insertEntry(t, pool, "home", "en", "published")
+	if !homepage() {
+		t.Fatal("the published English page with slug home is not reported")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE entries SET status = 'draft' WHERE id = $1`, automatic); err != nil {
+		t.Fatal(err)
+	}
+	if homepage() {
+		t.Fatal("a draft page with slug home is reported as a homepage")
+	}
+
+	chosen := insertEntry(t, pool, "start", "en", "draft")
+	if _, err := pool.Exec(ctx, `INSERT INTO site_language_settings (lang, home_entry_id) VALUES ('en', $1)
+		ON CONFLICT (lang) DO UPDATE SET home_entry_id = $1`, chosen); err != nil {
+		t.Fatalf("choose an English homepage: %v", err)
+	}
+	if homepage() {
+		t.Fatal("an unpublished chosen homepage is reported")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE entries SET status = 'published', published_at = now() WHERE id = $1`, chosen); err != nil {
+		t.Fatal(err)
+	}
+	if !homepage() {
+		t.Fatal("the published chosen homepage is not reported")
+	}
+}
+
 func TestHomeOfATypeWithoutPagesIsNotPublic(t *testing.T) {
 	pool := testdb.Open(t)
 	home := insertEntry(t, pool, "welcome", "en", "published")

@@ -80,6 +80,29 @@ export const compareQuery = (id: string, entryId: string) =>
       (await api<{ data: ReleaseComparison }>(`/releases/${id}/entries/${entryId}/compare`, { signal })).data,
   });
 
+export function commentPinText({
+  pinClosed,
+  liveClosed,
+  draftClosed,
+  draftDiffers,
+  liveEntry,
+}: {
+  pinClosed: boolean;
+  liveClosed: boolean;
+  draftClosed: boolean;
+  draftDiffers: boolean;
+  liveEntry: boolean;
+}): string {
+  const effect = !liveEntry
+    ? (pinClosed ? 'Comments will be closed when the entry publishes.' : 'Comments will be open when the entry publishes.')
+    : pinClosed === liveClosed
+      ? `This release keeps comments ${pinClosed ? 'closed' : 'open'} on the live entry.`
+      : pinClosed
+        ? 'This release closes comments on the live entry.'
+        : 'This release reopens comments on the live entry.';
+  return effect + (draftDiffers ? ` The latest draft has comments ${draftClosed ? 'closed' : 'open'}.` : '');
+}
+
 const PREVIEW_LINK_PAGE = 100;
 
 export const releasePreviewLinksQuery = (id: string) =>
