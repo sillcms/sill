@@ -2736,6 +2736,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/integrations/publishing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Publishing host connection status
+         * @description The saved publishing host connection, if there is one, and whether the process environment already configures publishing. environment carries no token. connection.key is always the fixed string "saved"; the sealed token is never returned. Needs integrations:read.
+         */
+        get: operations["getPublishingHost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/publishing/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a publishing host key
+         * @description Checks an unsaved key with the publishing host and lists the projects it can reach. kind is cloudflare; account_id is required for it, and project is optional. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten checks per user per minute; a refused key counts double. Needs integrations:manage.
+         */
+        post: operations["testPublishingHostKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/publishing/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Connect a publishing host
+         * @description Checks the key, chooses or creates the Cloudflare Pages project, seals the token and stores the one publishing host connection. The token is never returned. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Needs integrations:manage.
+         */
+        put: operations["connectPublishingHost"];
+        post?: never;
+        /**
+         * Disconnect the publishing host
+         * @description Deletes the saved connection and its sealed token. The already uploaded site stays on the host. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.
+         */
+        delete: operations["disconnectPublishingHost"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/publishing/connection/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retest the saved publishing host key
+         * @description Checks the sealed token with the publishing host again without exposing it. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.
+         */
+        post: operations["retestPublishingHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/publishing/connection/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change publishing host settings
+         * @description Replaces auto_publish and enabled. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection marked restored clears that mark; that write needs an unscoped browser session with a fresh second-step proof. Needs integrations:manage.
+         */
+        put: operations["putPublishingHostSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/publishing/connection/replace-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the saved publishing host key
+         * @description Checks the replacement key with the host and only then seals it over the stored token. The old token and the replacement never appear in the response. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Needs integrations:manage.
+         */
+        post: operations["replacePublishingHostKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/analytics/summary": {
         parameters: {
             query?: never;
@@ -7696,6 +7820,74 @@ export interface components {
              * @enum {string}
              */
             state?: "expired" | "used" | "revoked";
+        };
+        /** @description Publishing host status. environment and connection are null when absent; neither carries a token. */
+        PublishingHostStatus: {
+            connected: boolean;
+            environment: components["schemas"]["PublishingHostEnvironment"] | null;
+            connection: components["schemas"]["PublishingHostConnection"] | null;
+        };
+        /** @description The complete publishing connection in the process environment. It wins over the stored connection. */
+        PublishingHostEnvironment: {
+            /** @enum {string} */
+            kind: "cloudflare";
+            project: string;
+            address: string;
+        };
+        /** @description The saved publishing host connection. key is only ever the fixed string "saved"; the token itself never leaves the server. */
+        PublishingHostConnection: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "cloudflare";
+            label: string;
+            /** @enum {string} */
+            key: "saved";
+            account_id: string;
+            project: string;
+            project_id: string;
+            address: string;
+            team_id: string;
+            auto_publish: boolean;
+            enabled: boolean;
+            /** @description True while a restored backup keeps publishing switched off until an administrator turns it on again */
+            restored: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        PublishingHostProject: {
+            id: string;
+            name: string;
+            address: string;
+            production_branch: string;
+        };
+        PublishingHostTestResult: {
+            ok: boolean;
+            projects: components["schemas"]["PublishingHostProject"][] | null;
+        };
+        PublishingHostKeyInput: {
+            /** @enum {string} */
+            kind: "cloudflare";
+            key: string;
+            account_id: string;
+            project?: string;
+        };
+        PublishingHostConnectInput: {
+            /** @enum {string} */
+            kind: "cloudflare";
+            key: string;
+            account_id: string;
+            /** @description Existing project name, or the direct-upload project to create; a direct-upload project cannot be switched to Git later */
+            project: string;
+        };
+        PublishingHostSettingsInput: {
+            auto_publish: boolean;
+            enabled: boolean;
+        };
+        PublishingHostReplaceKeyInput: {
+            key: string;
         };
         Webhook: {
             /** Format: uuid */
@@ -14615,6 +14807,206 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    getPublishingHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingHostStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    testPublishingHostKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishingHostKeyInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingHostTestResult"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    connectPublishingHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishingHostConnectInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingHostConnection"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    disconnectPublishingHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    retestPublishingHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingHostTestResult"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putPublishingHostSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishingHostSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingHostConnection"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    replacePublishingHostKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishingHostReplaceKeyInput"];
+            };
+        };
+        responses: {
+            /** @description No content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
         };
     };
     getAnalyticsSummary: {

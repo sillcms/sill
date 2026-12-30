@@ -10084,6 +10084,338 @@
         }
       }
     },
+    "/api/v1/admin/integrations/publishing": {
+      "get": {
+        "operationId": "getPublishingHost",
+        "summary": "Publishing host connection status",
+        "description": "The saved publishing host connection, if there is one, and whether the process environment already configures publishing. environment carries no token. connection.key is always the fixed string \"saved\"; the sealed token is never returned. Needs integrations:read.",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublishingHostStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/publishing/test": {
+      "post": {
+        "operationId": "testPublishingHostKey",
+        "summary": "Check a publishing host key",
+        "description": "Checks an unsaved key with the publishing host and lists the projects it can reach. kind is cloudflare; account_id is required for it, and project is optional. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten checks per user per minute; a refused key counts double. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishingHostKeyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublishingHostTestResult"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/publishing/connection": {
+      "put": {
+        "operationId": "connectPublishingHost",
+        "summary": "Connect a publishing host",
+        "description": "Checks the key, chooses or creates the Cloudflare Pages project, seals the token and stores the one publishing host connection. The token is never returned. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishingHostConnectInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublishingHostConnection"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectPublishingHost",
+        "summary": "Disconnect the publishing host",
+        "description": "Deletes the saved connection and its sealed token. The already uploaded site stays on the host. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/publishing/connection/test": {
+      "post": {
+        "operationId": "retestPublishingHost",
+        "summary": "Retest the saved publishing host key",
+        "description": "Checks the sealed token with the publishing host again without exposing it. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublishingHostTestResult"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/publishing/connection/settings": {
+      "put": {
+        "operationId": "putPublishingHostSettings",
+        "summary": "Change publishing host settings",
+        "description": "Replaces auto_publish and enabled. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection marked restored clears that mark; that write needs an unscoped browser session with a fresh second-step proof. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishingHostSettingsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublishingHostConnection"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/publishing/connection/replace-key": {
+      "post": {
+        "operationId": "replacePublishingHostKey",
+        "summary": "Replace the saved publishing host key",
+        "description": "Checks the replacement key with the host and only then seals it over the stored token. The old token and the replacement never appear in the response. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishingHostReplaceKeyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/analytics/summary": {
       "get": {
         "operationId": "getAnalyticsSummary",
@@ -26481,6 +26813,262 @@
           "request_id"
         ],
         "description": "RFC 9457 problem details"
+      },
+      "PublishingHostStatus": {
+        "type": "object",
+        "description": "Publishing host status. environment and connection are null when absent; neither carries a token.",
+        "required": [
+          "connected",
+          "environment",
+          "connection"
+        ],
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublishingHostEnvironment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublishingHostConnection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PublishingHostEnvironment": {
+        "type": "object",
+        "description": "The complete publishing connection in the process environment. It wins over the stored connection.",
+        "required": [
+          "kind",
+          "project",
+          "address"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cloudflare"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          }
+        }
+      },
+      "PublishingHostConnection": {
+        "type": "object",
+        "description": "The saved publishing host connection. key is only ever the fixed string \"saved\"; the token itself never leaves the server.",
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "key",
+          "account_id",
+          "project",
+          "project_id",
+          "address",
+          "team_id",
+          "auto_publish",
+          "enabled",
+          "restored",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cloudflare"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "enum": [
+              "saved"
+            ]
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "auto_publish": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "restored": {
+            "type": "boolean",
+            "description": "True while a restored backup keeps publishing switched off until an administrator turns it on again"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PublishingHostProject": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "address",
+          "production_branch"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "production_branch": {
+            "type": "string"
+          }
+        }
+      },
+      "PublishingHostTestResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "projects"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "projects": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PublishingHostProject"
+            }
+          }
+        }
+      },
+      "PublishingHostKeyInput": {
+        "type": "object",
+        "required": [
+          "kind",
+          "key",
+          "account_id"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cloudflare"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        }
+      },
+      "PublishingHostConnectInput": {
+        "type": "object",
+        "required": [
+          "kind",
+          "key",
+          "account_id",
+          "project"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cloudflare"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string",
+            "description": "Existing project name, or the direct-upload project to create; a direct-upload project cannot be switched to Git later"
+          }
+        }
+      },
+      "PublishingHostSettingsInput": {
+        "type": "object",
+        "required": [
+          "auto_publish",
+          "enabled"
+        ],
+        "properties": {
+          "auto_publish": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PublishingHostReplaceKeyInput": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "writeOnly": true
+          }
+        }
       },
       "Webhook": {
         "type": "object",
