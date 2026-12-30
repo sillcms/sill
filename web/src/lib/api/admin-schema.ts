@@ -2767,7 +2767,7 @@ export interface paths {
         put?: never;
         /**
          * Check a publishing host key
-         * @description Checks an unsaved key with the publishing host and lists the projects it can reach. kind is cloudflare; account_id is required for it, and project is optional but checked with the host when present. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten checks per user per minute; a refused key counts double. Needs integrations:manage.
+         * @description Checks an unsaved key with the publishing host and lists the projects it can reach, at most 1,000. kind is cloudflare; account_id is required for it, and project is optional but checked with the host when present. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten checks per user per minute; a refused key counts double. Needs integrations:manage.
          */
         post: operations["testPublishingHostKey"];
         delete?: never;
