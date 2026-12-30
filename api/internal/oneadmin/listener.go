@@ -68,8 +68,8 @@ func NewHandler(cfg Config) http.Handler {
 		},
 		ModifyResponse: func(r *http.Response) error {
 			r.Header.Del("Set-Cookie")
-			r.Header.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-			r.Header.Set("X-Content-Type-Options", "nosniff")
+			r.Header.Del("Content-Security-Policy")
+			r.Header.Del("X-Content-Type-Options")
 			return nil
 		},
 		ErrorHandler: proxy.ErrorHandler,

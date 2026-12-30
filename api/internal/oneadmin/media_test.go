@@ -169,6 +169,11 @@ func TestAdminMediaStripsCredentialsAndCookies(t *testing.T) {
 	if got := res.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Errorf("nosniff = %q", got)
 	}
+	for _, name := range []string{"Content-Security-Policy", "X-Content-Type-Options"} {
+		if got := res.Header().Values(name); len(got) != 1 {
+			t.Errorf("%s = %q, want exactly one header value", name, got)
+		}
+	}
 }
 
 func TestAdminMediaKeepsThePortBoundary(t *testing.T) {
