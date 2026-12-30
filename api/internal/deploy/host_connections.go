@@ -27,7 +27,7 @@ var ErrHostConnectionExists = db.Conflict("a publishing host is already connecte
 var ErrHostConnectionChanged = db.Conflict("the publishing host connection changed since it was read")
 
 // HostConnection is the admin view of a publishing-host connection. Key is
-// only ever the constant "saved"; the token itself never leaves the store.
+// only ever "saved" or "unreadable"; the token itself never leaves the store.
 type HostConnection struct {
 	ID        uuid.UUID `json:"id"`
 	Kind      string    `json:"kind"`
@@ -46,6 +46,7 @@ type HostConnection struct {
 	AutoPublish       bool       `json:"auto_publish"`
 	Enabled           bool       `json:"enabled"`
 	Restored          bool       `json:"restored"`
+	KeyUnreadable     bool       `json:"-"`
 	LastPublishedAt   *time.Time `json:"last_published_at"`
 	LastFailedAt      *time.Time `json:"last_failed_at"`
 	LastFailureReason string     `json:"last_failure_reason"`
@@ -98,7 +99,7 @@ func (s *HostConnectionStore) open(id uuid.UUID, sealed []byte) (string, error) 
 }
 
 const hostConnectionColumns = `id, kind, label, account_id, project, production_branch, project_id, address, team_id,
-	auto_publish, first_publish_done, enabled, restored, last_published_at, last_failed_at, last_failure_reason, revision, created_at, updated_at`
+	auto_publish, first_publish_done, enabled, restored, key_unreadable, last_published_at, last_failed_at, last_failure_reason, revision, created_at, updated_at`
 
 // hostConnectionVersion makes the opaque API version from the row identity and
 // revision. ParseHostConnectionVersion is the only reader of its shape.
@@ -133,12 +134,15 @@ func ParseHostConnectionVersion(version string) (uuid.UUID, int, bool) {
 func scanHostConnection(row pgx.Row) (HostConnection, error) {
 	var c HostConnection
 	err := row.Scan(&c.ID, &c.Kind, &c.Label, &c.AccountID, &c.Project, &c.ProductionBranch, &c.ProjectID, &c.Address, &c.TeamID,
-		&c.AutoPublish, &c.FirstPublishDone, &c.Enabled, &c.Restored, &c.LastPublishedAt, &c.LastFailedAt, &c.LastFailureReason, &c.Revision, &c.CreatedAt, &c.UpdatedAt)
+		&c.AutoPublish, &c.FirstPublishDone, &c.Enabled, &c.Restored, &c.KeyUnreadable, &c.LastPublishedAt, &c.LastFailedAt, &c.LastFailureReason, &c.Revision, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNoHostConnection
 	}
 	if err == nil {
 		c.Key = "saved"
+		if c.KeyUnreadable {
+			c.Key = "unreadable"
+		}
 		c.Version = hostConnectionVersion(c.ID, c.Revision)
 	}
 	return c, err
@@ -260,8 +264,9 @@ func (s *HostConnectionStore) openStoredToken(ctx context.Context, stored stored
 	if err == nil {
 		return token, nil
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE host_connections SET enabled = false, auto_publish = false, updated_at = now()
-		WHERE id = $1 AND token_sealed = $2`, stored.creds.ConnectionID, stored.sealed); err != nil {
+	if _, err := s.pool.Exec(ctx, `UPDATE host_connections SET enabled = false, auto_publish = false, key_unreadable = true,
+		revision = revision + 1, updated_at = now()
+		WHERE id = $1 AND token_sealed = $2 AND NOT key_unreadable`, stored.creds.ConnectionID, stored.sealed); err != nil {
 		return "", err
 	}
 	return "", errors.New("host connection token cannot be unsealed")
@@ -278,7 +283,10 @@ func (s *HostConnectionStore) ReplaceToken(ctx context.Context, id uuid.UUID, re
 	if err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET token_sealed = $1, revision = revision + 1, updated_at = now()
+	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET token_sealed = $1, key_unreadable = false,
+		enabled = CASE WHEN key_unreadable AND NOT restored THEN true ELSE enabled END,
+		auto_publish = CASE WHEN key_unreadable THEN false ELSE auto_publish END,
+		revision = revision + 1, updated_at = now()
 		WHERE id = $2 AND revision = $3 AND restored = $4`, sealed, id, revision, restored)
 	if err != nil {
 		return err

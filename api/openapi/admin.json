@@ -26940,7 +26940,7 @@
       },
       "PublishingHostConnection": {
         "type": "object",
-        "description": "The saved publishing host connection. key is only ever the fixed string \"saved\"; the token itself never leaves the server. version is the opaque concurrency token for writes to this connection.",
+        "description": "The saved publishing host connection. key is only ever \"saved\" or \"unreadable\"; the token itself never leaves the server. version is the opaque concurrency token for writes to this connection.",
         "required": [
           "id",
           "kind",
@@ -26979,8 +26979,10 @@
           "key": {
             "type": "string",
             "enum": [
-              "saved"
-            ]
+              "saved",
+              "unreadable"
+            ],
+            "description": "\"unreadable\" when the saved key cannot be decrypted any more; replace it before publishing can continue"
           },
           "version": {
             "type": "string",

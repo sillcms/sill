@@ -139,6 +139,16 @@ func TestHostConnectionStoreDisablesATokenItCannotOpen(t *testing.T) {
 	if enabled || autoPublish {
 		t.Fatalf("unreadable connection enabled=%v auto_publish=%v, want both off", enabled, autoPublish)
 	}
+	marked, err := other.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if marked.Key != "unreadable" {
+		t.Fatalf("unreadable connection key = %q, want unreadable", marked.Key)
+	}
+	if marked.Revision != connection.Revision+1 {
+		t.Fatalf("unreadable mark revision = %d, want %d because the visible state changed", marked.Revision, connection.Revision+1)
+	}
 	if _, err := store.CredentialsForPublish(t.Context(), true); !errors.Is(err, deploy.ErrNoHostConnection) {
 		t.Fatalf("publish credentials after disabling = %v, want ErrNoHostConnection", err)
 	}

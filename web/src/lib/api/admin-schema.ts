@@ -7838,15 +7838,18 @@ export interface components {
             project: string;
             address: string;
         };
-        /** @description The saved publishing host connection. key is only ever the fixed string "saved"; the token itself never leaves the server. version is the opaque concurrency token for writes to this connection. */
+        /** @description The saved publishing host connection. key is only ever "saved" or "unreadable"; the token itself never leaves the server. version is the opaque concurrency token for writes to this connection. */
         PublishingHostConnection: {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
             kind: "cloudflare";
             label: string;
-            /** @enum {string} */
-            key: "saved";
+            /**
+             * @description "unreadable" when the saved key cannot be decrypted any more; replace it before publishing can continue
+             * @enum {string}
+             */
+            key: "saved" | "unreadable";
             /** @description Opaque version of this connection. Send it as one quoted If-Match value when changing settings, replacing the key or disconnecting. It changes when an administrator-visible write lands. */
             version: string;
             account_id: string;

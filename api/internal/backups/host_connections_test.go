@@ -47,3 +47,34 @@ func TestRestoreDisablesAPublishingHostConnection(t *testing.T) {
 		t.Fatalf("restored connection credentials = %+v, %v; want no publishable credentials", credentials, err)
 	}
 }
+func TestRestoreKeepsAnUnreadablePublishingKeyOff(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	admin := testdb.User(t, pool, "administrator")
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev", CreatedBy: admin,
+	}, "host-token"); err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := deploy.NewHostConnectionStore(pool, "another session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rotated.CredentialsForPublish(t.Context(), true); err == nil {
+		t.Fatal("the rotated store opened the connection key")
+	}
+	backupID := backUp(t, s, pool)
+
+	restoreAs(t, s, pool, admin, backupID)
+
+	var enabled, autoPublish, restored, keyUnreadable bool
+	if err := pool.QueryRow(t.Context(), `SELECT enabled, auto_publish, restored, key_unreadable FROM host_connections`).Scan(&enabled, &autoPublish, &restored, &keyUnreadable); err != nil {
+		t.Fatal(err)
+	}
+	if enabled || autoPublish || !restored || !keyUnreadable {
+		t.Fatalf("restored unreadable connection enabled=%v auto_publish=%v restored=%v key_unreadable=%v, want off, off, true, true", enabled, autoPublish, restored, keyUnreadable)
+	}
+}

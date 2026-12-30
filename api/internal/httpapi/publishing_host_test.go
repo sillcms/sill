@@ -159,6 +159,108 @@ func TestPublishingHostConnectionVersionsGuardWrites(t *testing.T) {
 	}
 }
 
+func TestReplacingAnUnreadablePublishingKeyTurnsPublishingOn(t *testing.T) {
+	app, pool := newApp(t)
+	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, body)
+	}
+	rotated, err := deploy.NewHostConnectionStore(pool, "another session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rotated.CredentialsForPublish(t.Context(), true); err == nil {
+		t.Fatal("the rotated store opened the connection key")
+	}
+
+	status, body = request(t, app, http.MethodGet, "/api/v1/admin/integrations/publishing", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("unreadable status = %d %s", status, body)
+	}
+	before := dataOf[publishingStatus](t, body)
+	if before.Connection == nil || before.Connection.Key != "unreadable" || before.Connection.Enabled || before.Connection.AutoPublish {
+		t.Fatalf("unreadable connection = %+v, want key unreadable and publishing off", before.Connection)
+	}
+
+	status, body = requestIfMatch(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"replacement-key"}`, quotedHostVersion(before.Connection.Version))
+	if status != http.StatusNoContent {
+		t.Fatalf("replace the unreadable key = %d %s, want 204", status, body)
+	}
+	status, body = request(t, app, http.MethodGet, "/api/v1/admin/integrations/publishing", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("status after replacement = %d %s", status, body)
+	}
+	after := dataOf[publishingStatus](t, body)
+	if after.Connection == nil || after.Connection.Key != "saved" || !after.Connection.Enabled || after.Connection.AutoPublish {
+		t.Fatalf("connection after replacement = %+v, want a saved key, publishing on and automatic publishing off", after.Connection)
+	}
+}
+
+func TestTurningOnADisabledPublishingHostRetestsTheSavedKey(t *testing.T) {
+	host := &countingPublishHost{Host: testPublishingHost{}}
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		d.PublishingHosts = map[string]deploy.Host{"cloudflare": host}
+	})
+	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, body)
+	}
+	version := dataOf[deploy.HostConnection](t, body).Version
+	status, body = requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":false,"enabled":false}`, quotedHostVersion(version))
+	if status != http.StatusOK {
+		t.Fatalf("disable = %d %s", status, body)
+	}
+	disabled := dataOf[deploy.HostConnection](t, body)
+	host.publishChecks = 0
+
+	status, body = requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":false,"enabled":true}`, quotedHostVersion(disabled.Version))
+	if status != http.StatusOK {
+		t.Fatalf("enable = %d %s", status, body)
+	}
+	if host.publishChecks != 1 {
+		t.Fatalf("upload-permission checks while turning publishing on = %d, want 1", host.publishChecks)
+	}
+}
+
+func TestReplacingAnUnreadableKeyDoesNotTurnOnARestoredConnection(t *testing.T) {
+	app, pool := newApp(t)
+	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, body)
+	}
+	rotated, err := deploy.NewHostConnectionStore(pool, "another session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rotated.CredentialsForPublish(t.Context(), true); err == nil {
+		t.Fatal("the rotated store opened the connection key")
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true`); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body = request(t, app, http.MethodGet, "/api/v1/admin/integrations/publishing", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("unreadable restored status = %d %s", status, body)
+	}
+	before := dataOf[publishingStatus](t, body)
+	status, body = requestIfMatch(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"replacement-key"}`, quotedHostVersion(before.Connection.Version))
+	if status != http.StatusNoContent {
+		t.Fatalf("replace the unreadable restored key = %d %s, want 204", status, body)
+	}
+	status, body = request(t, app, http.MethodGet, "/api/v1/admin/integrations/publishing", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("status after replacement = %d %s", status, body)
+	}
+	after := dataOf[publishingStatus](t, body)
+	if after.Connection == nil || after.Connection.Key != "saved" || after.Connection.Enabled || after.Connection.AutoPublish || !after.Connection.Restored {
+		t.Fatalf("restored connection after replacement = %+v, want a saved key, publishing off and the restored mark", after.Connection)
+	}
+}
+
 func TestPublishingHostLateDisconnectLeavesTheReplacementConnection(t *testing.T) {
 	app, pool := newApp(t)
 	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
@@ -772,6 +874,49 @@ func TestPublishingHostCredentialWritesNeedSecondStepProof(t *testing.T) {
 	resp, body = sendProtected(t, app, cookie, connect, http.MethodPut)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("connect after proof = %d %s, want 200", resp.StatusCode, body)
+	}
+}
+
+func TestTurningOnADisabledPublishingHostNeedsSecondStepProof(t *testing.T) {
+	app, pool, store := twoStepApp(t, trustEveryProxy)
+	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
+	cookie, secret, actorID := trustedAdmin(t, app, pool, store)
+	hostStore := mustHostConnectionStore(t, pool)
+	connection, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev", CreatedBy: actorID,
+	}, "good-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err = hostStore.UpdateSettings(t.Context(), connection.ID, connection.Revision, connection.Restored, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enable := preparedAction{
+		path:    "/api/v1/admin/integrations/publishing/connection/settings",
+		body:    `{"auto_publish":false,"enabled":true}`,
+		headers: map[string]string{"If-Match": quotedHostVersion(connection.Version)},
+	}
+	resp, body := sendProtected(t, app, cookie, enable, http.MethodPut)
+	assertSecondStepProblem(t, resp, body)
+	var enabled bool
+	if err := pool.QueryRow(t.Context(), `SELECT enabled FROM host_connections WHERE id = $1`, connection.ID).Scan(&enabled); err != nil {
+		t.Fatal(err)
+	}
+	if enabled {
+		t.Fatal("settings turned publishing on without the second-step proof")
+	}
+
+	proofSecondStep(t, app, pool, cookie, secret)
+	resp, body = sendProtected(t, app, cookie, enable, http.MethodPut)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("enable after proof = %d %s, want 200", resp.StatusCode, body)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT enabled FROM host_connections WHERE id = $1`, connection.ID).Scan(&enabled); err != nil {
+		t.Fatal(err)
+	}
+	if !enabled {
+		t.Fatal("the proven enable did not turn publishing on")
 	}
 }
 

@@ -63,3 +63,14 @@ func (h publishingHostTestHook) Test(ctx context.Context, creds deploy.HostCrede
 	}
 	return h.Host.Test(ctx, creds)
 }
+
+// countingPublishHost records upload-permission checks the route makes.
+type countingPublishHost struct {
+	deploy.Host
+	publishChecks int
+}
+
+func (h *countingPublishHost) TestPublish(ctx context.Context, creds deploy.HostCredentials) error {
+	h.publishChecks++
+	return h.Host.TestPublish(ctx, creds)
+}

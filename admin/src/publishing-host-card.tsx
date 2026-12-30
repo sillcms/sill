@@ -213,6 +213,7 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
   const failed = off || !failureIsNewest ? null : { failure_reason: connection.last_failure_reason };
   const failureText = failed ? publishFailureText(failed.failure_reason, connection.last_published_at) : '';
   const keyRefused = failed?.failure_reason === PAGES_TOKEN_REFUSED;
+  const keyUnreadable = connection.key === 'unreadable';
   const liveNow = !off && !publishing && !failed && connection.last_published_at !== null;
   const justPublished = liveNow && firstUpload.current?.id === connection.id && connection.last_published_at !== firstUpload.current.at;
   return (
@@ -242,6 +243,11 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
           Published. The new version is online.
         </p>
       )}
+      {keyUnreadable && (
+        <div className="pg-alert" role="status">
+          <p>The saved key can't be read any more, so publishing is off. Paste a new key to continue.</p>
+        </div>
+      )}
       {uploadUnavailableReason && <UploadUnavailableNotice reason={uploadUnavailableReason} />}
       {publishing && (
         <div role="status" className="pb-progress">
@@ -269,12 +275,24 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
         </div>
         <div className="pg-dl-row">
           <dt>Key</dt>
-          <dd>Saved and hidden</dd>
+          <dd>{keyUnreadable ? "Can't be read" : 'Saved and hidden'}</dd>
         </div>
       </dl>
       {connection.restored && (
         <div className="pg-alert" role="status">
           <p>Publishing is off because this connection was restored from a backup. Turn it on again when the key should be used for publishing.</p>
+          {mayManage && (
+            <div className="pg-row">
+              <Button variant="primary" onClick={() => settings.mutate({ auto_publish: false, enabled: true, version: connection.version })} busy={settings.isPending}>
+                Turn publishing on
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      {!connection.restored && !connection.enabled && !keyUnreadable && (
+        <div className="pg-alert" role="status">
+          <p>Publishing is off. Nothing is uploaded until publishing is turned on.</p>
           {mayManage && (
             <div className="pg-row">
               <Button variant="primary" onClick={() => settings.mutate({ auto_publish: false, enabled: true, version: connection.version })} busy={settings.isPending}>
@@ -299,7 +317,7 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
         </div>
         <Switch
           checked={connection.auto_publish}
-          disabled={!mayManage || !mayUseAutomatic || connection.restored || settings.isPending}
+          disabled={!mayManage || !mayUseAutomatic || off || settings.isPending}
           onCheckedChange={(next) => {
             if (settingsBusy.current) return;
             settingsBusy.current = true;
@@ -325,7 +343,7 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
           <Dialog
             open={replaceOpen}
             onOpenChange={openReplaceDialog}
-            trigger={<Button variant={keyRefused ? 'primary' : 'secondary'}>Replace key</Button>}
+            trigger={<Button variant={keyRefused || keyUnreadable ? 'primary' : 'secondary'}>Replace key</Button>}
             title="Replace the Cloudflare Pages key"
             description="The new key is checked before it replaces the saved one. It is never shown again."
           >
@@ -407,6 +425,7 @@ function ReplaceKeyForm({ open, version, onClose }: { open: boolean; version: st
     try {
       await replacePublishingHostKey(values.key, version);
       reset({ key: '' });
+      await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {

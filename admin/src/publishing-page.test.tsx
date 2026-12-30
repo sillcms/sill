@@ -1135,6 +1135,73 @@ test('a restored connection says publishing is off and can be turned on again', 
   expect(button(host, 'Publish now')).toBeDefined();
 });
 
+test('an unreadable saved key asks for a replacement and a checked replacement turns publishing on', async () => {
+  let connection = hostConnection({ key: 'unreadable', enabled: false, auto_publish: false });
+  const posts: unknown[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
+      posts.push(JSON.parse(String(init?.body)));
+      connection = hostConnection({ key: 'saved', enabled: true, auto_publish: false, version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3' });
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  const warning = "The saved key can't be read any more, so publishing is off. Paste a new key to continue.";
+  await waitFor(() => host.textContent?.includes(warning) === true, 'the unreadable-key warning');
+
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no host card');
+  expect(card.textContent).toContain(warning);
+  expect(card.querySelector('.ui-badge')?.textContent).toBe('Publishing is off');
+  expect(button(card, 'Replace key')?.className).toContain('ui-btn-primary');
+  expect(button(card, 'Turn publishing on')).toBeUndefined();
+
+  await act(async () => button(card, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
+  if (!key) throw new Error('no replacement key field');
+  await fill(key, 'cf-replacement-secret');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await waitFor(() => host.textContent?.includes(warning) === false, 'the unreadable-key warning to go');
+
+  expect(posts).toEqual([{ key: 'cf-replacement-secret' }]);
+  expect(card.textContent).not.toContain(warning);
+});
+
+test('a connection switched off offers Turn publishing on and keeps automatic publishing disabled', async () => {
+  const puts: unknown[] = [];
+  let connection = hostConnection({ enabled: false, auto_publish: false });
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      const body = JSON.parse(String(init?.body));
+      puts.push(body);
+      connection = hostConnection({ enabled: Boolean(body.enabled), auto_publish: Boolean(body.auto_publish), version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:2' });
+      return json(connection);
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Publishing is off') === true, 'the off state');
+
+  expect(host.querySelector('[role="switch"]')?.getAttribute('aria-disabled')).toBe('true');
+  const turnOn = button(host, 'Turn publishing on');
+  expect(turnOn).toBeDefined();
+  await act(async () => turnOn?.click());
+  await waitFor(() => host.textContent?.includes('Turn publishing on before choosing automatic publishing.') === false, 'the off copy to go');
+
+  expect(puts).toEqual([{ auto_publish: false, enabled: true }]);
+  expect(button(host, 'Publish now')).toBeDefined();
+});
+
 test('a person with only integrations read sees the state and no change controls', async () => {
   fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection() });
