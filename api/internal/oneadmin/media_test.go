@@ -252,3 +252,22 @@ func TestAdminMediaPreservesRevalidation(t *testing.T) {
 		t.Errorf("304 nosniff = %q", got)
 	}
 }
+
+func TestAdminMediaUnavailableIsSafeBadGateway(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for _, origin := range []string{closed.URL, "://invalid", ""} {
+		handler := oneadmin.NewHandler(oneadmin.Config{SiteOrigin: origin})
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/media/photo.png", nil))
+		if res.Code != http.StatusBadGateway || res.Body.String() != "bad gateway\n" {
+			t.Errorf("unavailable front door = %d %q, want generic 502", res.Code, res.Body.String())
+		}
+		if got := res.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+			t.Errorf("502 CSP = %q", got)
+		}
+		if got := res.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("502 nosniff = %q", got)
+		}
+	}
+}
