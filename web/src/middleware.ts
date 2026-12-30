@@ -54,6 +54,8 @@ export function withSiteHeaders(locals: App.Locals, next: () => Promise<Response
       const icon = await siteIcon(response);
       if (icon) {
         body = icon.body;
+        headers.delete("content-length");
+        headers.delete("etag");
         if (icon.tag) {
           const tags = (headers.get("X-Cache-Tags") ?? "").split(",").map((tag) => tag.trim()).filter(Boolean);
           headers.set("X-Cache-Tags", cacheTagsHeader([...tags, icon.tag]));

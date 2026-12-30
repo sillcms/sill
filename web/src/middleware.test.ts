@@ -29,7 +29,7 @@ test("a finished HTML page carries only the site icon's links and its media tag"
     },
   };
   const page = `<!doctype html><html><head><link href="/theme.ico" rel="shortcut icon"><link sizes="180x180" href="/apple.png" rel="apple-touch-icon"><link rel=icon href="/plain.ico"><link rel="stylesheet" href="/site.css"></head><body>Page<link rel="icon" href="/body.ico"></body></html>`;
-  const response = await withSiteHeaders({}, async () => new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "x-cache-tags": "site" } }));
+  const response = await withSiteHeaders({}, async () => new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "content-length": "1", etag: '"page"', "x-cache-tags": "site" } }));
   const html = await response.text();
   for (const unwanted of ["/theme.ico", "/apple.png", "/plain.ico"]) expect(html).not.toContain(unwanted);
   expect(html).toContain(`<link rel="icon" type="image/png" sizes="32x32" href="/_image/?w=32&amp;f=png&amp;v=0123abcd">`);
@@ -37,6 +37,8 @@ test("a finished HTML page carries only the site icon's links and its media tag"
   expect(html).toContain(`<link rel="stylesheet" href="/site.css">`);
   expect(html).toContain(`<link rel="icon" href="/body.ico">`);
   expect(response.headers.get("X-Cache-Tags")?.split(",").map((tag) => tag.trim())).toContain("media:0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10");
+  expect(response.headers.get("content-length")).toBeNull();
+  expect(response.headers.get("etag")).toBeNull();
 });
 
 test("every response names the renderer build, so the front door can drop pages of an older one", async () => {
