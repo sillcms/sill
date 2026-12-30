@@ -887,3 +887,40 @@ func TestStaticPublisherNamesTheMissingListPermission(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticPublisherTellsTheBuildWhetherItCopiesUploads(t *testing.T) {
+	t.Setenv("STATIC_MEDIA_COPIED", "1")
+	pool := testdb.Open(t)
+	local, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		media storage.Driver
+		want  string
+	}{
+		{"with storage", local, "1"},
+		{"without storage", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			webDir, outputDir := t.TempDir(), t.TempDir()
+			script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf '%s' "${STATIC_MEDIA_COPIED:-}" > "$ASTRO_OUT_DIR/env.txt"
+`)
+			publisher := staticTestPublisher(pool, outputDir, webDir, script)
+			publisher.Media = tc.media
+			if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(filepath.Join(currentStaticBuild(t, outputDir), "env.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Errorf("STATIC_MEDIA_COPIED = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

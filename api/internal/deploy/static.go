@@ -125,11 +125,18 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	defer cancel()
 	cmd := exec.CommandContext(buildCtx, "sh", "-c", buildCmd)
 	cmd.Dir = webDir
+	mediaCopied := ""
+	if p.Media != nil {
+		mediaCopied = "1"
+	}
 	buildEnv := staticEnvWith(staticBuildEnviron(os.Environ()), map[string]string{
 		"OUTPUT":            "static",
 		"CMS_API_URL":       apiURL,
 		"ASTRO_OUT_DIR":     buildDir,
 		"RENDER_ORIGIN_URL": rendererOrigin,
+		// Lets the pages address uploads in the export, which only this
+		// publisher copies there.
+		"STATIC_MEDIA_COPIED": mediaCopied,
 		// Outside builds/, so the images Astro converted for one build are
 		// reused by the next instead of encoded again.
 		"ASTRO_CACHE_DIR":    imageCache,
@@ -355,7 +362,7 @@ func staticEnvWith(base []string, values map[string]string) []string {
 			out = append(out, item)
 		}
 	}
-	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR", "RENDER_ORIGIN_URL", "ASTRO_CACHE_DIR", "ASTRO_BUILD_REPORT"} {
+	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR", "RENDER_ORIGIN_URL", "STATIC_MEDIA_COPIED", "ASTRO_CACHE_DIR", "ASTRO_BUILD_REPORT"} {
 		out = append(out, key+"="+values[key])
 	}
 	return out

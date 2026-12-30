@@ -116,7 +116,7 @@ A static export can also be served by another host: a CI build with `OUTPUT=stat
 
 The site icon is loaded as an image like the rest of the media library. When media lives on another origin, allow that origin in `img-src`; there is no separate icon directive.
 
-The media copies are written by Sill's static publisher after the Astro build. A hand-run `OUTPUT=static` CI build has no access to object storage; with no `MEDIA_PUBLIC_URL`, that CI job must copy the referenced uploads into the export itself, as the publisher does.
+The media copies are written by Sill's static publisher after the Astro build. A hand-run `OUTPUT=static` CI build has no access to object storage; with no `MEDIA_PUBLIC_URL`, that export links uploads at the address the build reads them from, so `CMS_MEDIA_URL` must be an address visitors can reach. A CI job that copies the referenced uploads into the export at `/media/...` sets `STATIC_MEDIA_COPIED=1` for the build, and the pages then link the copies. Sill's publisher sets it itself.
 
 Image placeholders (the blurred preview shown while a photo loads) are inline `data:` images. A `Content-Security-Policy` on the host must allow `data:` in `img-src`, or browsers block them and the image space stays empty until the photo arrives.
 

@@ -21,8 +21,8 @@ beforeAll(async () => {
 afterAll(() => vite?.close());
 
 test("a static export writes an unresized media fallback as root-relative", async () => {
-  const before = process.env.OUTPUT;
-  process.env.OUTPUT = "static";
+  const before = process.env.STATIC_MEDIA_COPIED;
+  process.env.STATIC_MEDIA_COPIED = "1";
   try {
     const html = await container.renderToString(component, {
       props: { src: "http://localhost:4321/media/2026/12/icon.svg", alt: "Icon", display: { width: 100, height: 50 } },
@@ -30,7 +30,7 @@ test("a static export writes an unresized media fallback as root-relative", asyn
     expect(html).toContain('src="/media/2026/12/icon.svg"');
     expect(html).not.toContain("localhost:4321");
   } finally {
-    if (before === undefined) delete process.env.OUTPUT;
-    else process.env.OUTPUT = before;
+    if (before === undefined) delete process.env.STATIC_MEDIA_COPIED;
+    else process.env.STATIC_MEDIA_COPIED = before;
   }
 });

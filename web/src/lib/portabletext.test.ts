@@ -24,8 +24,8 @@ test("escapes HTML text and link hrefs", () => {
 
 
 test("a static export rewrites a media link on the media origin as root-relative", () => {
-  const before = process.env.OUTPUT;
-  process.env.OUTPUT = "static";
+  const before = process.env.STATIC_MEDIA_COPIED;
+  process.env.STATIC_MEDIA_COPIED = "1";
   try {
     const html = toHTML([
       textBlock("download", {
@@ -35,8 +35,8 @@ test("a static export rewrites a media link on the media origin as root-relative
     ]);
     expect(html).toBe('<p><a href="/media/2026/12/file.pdf?download=1">download</a></p>');
   } finally {
-    if (before === undefined) delete process.env.OUTPUT;
-    else process.env.OUTPUT = before;
+    if (before === undefined) delete process.env.STATIC_MEDIA_COPIED;
+    else process.env.STATIC_MEDIA_COPIED = before;
   }
 });
 
@@ -151,8 +151,8 @@ test("renders nothing of an imported HTML block", () => {
 });
 
 test("a static export rewrites a media link on the API origin as root-relative", () => {
-  const before = process.env.OUTPUT;
-  process.env.OUTPUT = "static";
+  const before = process.env.STATIC_MEDIA_COPIED;
+  process.env.STATIC_MEDIA_COPIED = "1";
   try {
     const html = toHTML([
       textBlock("download", {
@@ -162,7 +162,7 @@ test("a static export rewrites a media link on the API origin as root-relative",
     ]);
     expect(html).toBe('<p><a href="/media/2026/12/file.pdf?download=1">download</a></p>');
   } finally {
-    if (before === undefined) delete process.env.OUTPUT;
-    else process.env.OUTPUT = before;
+    if (before === undefined) delete process.env.STATIC_MEDIA_COPIED;
+    else process.env.STATIC_MEDIA_COPIED = before;
   }
 });

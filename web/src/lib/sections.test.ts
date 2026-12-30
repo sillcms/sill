@@ -9,13 +9,13 @@ const text = (value: string, extra: Partial<PTBlock> = {}): PTBlock => ({ _type:
 
 
 test("a static export keeps a section media link root-relative", () => {
-  const before = process.env.OUTPUT;
-  process.env.OUTPUT = "static";
+  const before = process.env.STATIC_MEDIA_COPIED;
+  process.env.STATIC_MEDIA_COPIED = "1";
   try {
     expect(href("http://localhost:4321/media/2026/12/file.pdf?download=1")).toBe("/media/2026/12/file.pdf?download=1");
   } finally {
-    if (before === undefined) delete process.env.OUTPUT;
-    else process.env.OUTPUT = before;
+    if (before === undefined) delete process.env.STATIC_MEDIA_COPIED;
+    else process.env.STATIC_MEDIA_COPIED = before;
   }
 });
 

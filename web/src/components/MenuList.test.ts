@@ -21,8 +21,8 @@ beforeAll(async () => {
 afterAll(() => vite?.close());
 
 test("a static export writes a menu media link root-relative", async () => {
-  const before = process.env.OUTPUT;
-  process.env.OUTPUT = "static";
+  const before = process.env.STATIC_MEDIA_COPIED;
+  process.env.STATIC_MEDIA_COPIED = "1";
   try {
     const html = await container.renderToString(component, {
       props: { links: [{ label: "Download", href: "http://localhost:4321/media/2026/12/file.pdf?download=1", newTab: false, children: [] }] },
@@ -30,7 +30,7 @@ test("a static export writes a menu media link root-relative", async () => {
     expect(html).toContain('href="/media/2026/12/file.pdf?download=1"');
     expect(html).not.toContain("localhost:4321");
   } finally {
-    if (before === undefined) delete process.env.OUTPUT;
-    else process.env.OUTPUT = before;
+    if (before === undefined) delete process.env.STATIC_MEDIA_COPIED;
+    else process.env.STATIC_MEDIA_COPIED = before;
   }
 });

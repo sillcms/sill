@@ -77,8 +77,8 @@ test("navLinks keeps a label-only heading with its children and drops an empty o
 });
 
 test("navLinks writes a media link on the media origin root-relative in a static export", () => {
-  const before = process.env.OUTPUT;
-  process.env.OUTPUT = "static";
+  const before = process.env.STATIC_MEDIA_COPIED;
+  process.env.STATIC_MEDIA_COPIED = "1";
   try {
     const links = navLinks(
       { items: [{ label: "Download", href: "http://localhost:4321/media/2026/12/file.pdf?download=1", new_tab: false, children: [] }] },
@@ -86,7 +86,7 @@ test("navLinks writes a media link on the media origin root-relative in a static
     );
     expect(links[0]?.href).toBe("/media/2026/12/file.pdf?download=1");
   } finally {
-    if (before === undefined) delete process.env.OUTPUT;
-    else process.env.OUTPUT = before;
+    if (before === undefined) delete process.env.STATIC_MEDIA_COPIED;
+    else process.env.STATIC_MEDIA_COPIED = before;
   }
 });

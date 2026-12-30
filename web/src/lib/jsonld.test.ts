@@ -47,8 +47,8 @@ test("jsonLdGraph builds one connected graph for a post", () => {
 
 
 test("a static export writes an API media image in JSON-LD on the site origin", () => {
-  const before = process.env.OUTPUT;
-  process.env.OUTPUT = "static";
+  const before = process.env.STATIC_MEDIA_COPIED;
+  process.env.STATIC_MEDIA_COPIED = "1";
   try {
     const result = jsonLdGraph({
       entry: { ...entry, seo: { og_image: "http://localhost:4321/media/hello.jpg" } },
@@ -59,14 +59,14 @@ test("a static export writes an API media image in JSON-LD on the site origin", 
     });
     expect(result["@graph"][2]).toMatchObject({ image: "https://example.test/media/hello.jpg" });
   } finally {
-    if (before === undefined) delete process.env.OUTPUT;
-    else process.env.OUTPUT = before;
+    if (before === undefined) delete process.env.STATIC_MEDIA_COPIED;
+    else process.env.STATIC_MEDIA_COPIED = before;
   }
 });
 
 test("a static export writes an API media logo in JSON-LD on the site origin", () => {
-  const before = process.env.OUTPUT;
-  process.env.OUTPUT = "static";
+  const before = process.env.STATIC_MEDIA_COPIED;
+  process.env.STATIC_MEDIA_COPIED = "1";
   try {
     const result = jsonLdGraph({
       entry,
@@ -78,8 +78,8 @@ test("a static export writes an API media logo in JSON-LD on the site origin", (
     });
     expect(result["@graph"][1]).toMatchObject({ logo: "https://example.test/media/logo.png" });
   } finally {
-    if (before === undefined) delete process.env.OUTPUT;
-    else process.env.OUTPUT = before;
+    if (before === undefined) delete process.env.STATIC_MEDIA_COPIED;
+    else process.env.STATIC_MEDIA_COPIED = before;
   }
 });
 

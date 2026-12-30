@@ -24,14 +24,14 @@ const apiOrigin = typeof __CMS_API_ORIGIN__ === "string" ? __CMS_API_ORIGIN__ : 
 const rendererOrigin = typeof __CMS_RENDERER_ORIGIN__ === "string" ? __CMS_RENDERER_ORIGIN__ : "";
 
 export type MediaOutputOptions = {
-  staticOutput?: boolean;
+  mediaCopied?: boolean;
   publicBase?: string;
   origins?: string[];
 };
 
 function mediaOutputOptions(options: MediaOutputOptions): Required<MediaOutputOptions> {
   return {
-    staticOutput: options.staticOutput ?? process.env.OUTPUT === "static",
+    mediaCopied: options.mediaCopied ?? process.env.STATIC_MEDIA_COPIED === "1",
     publicBase: options.publicBase ?? mediaPublicBase,
     origins: options.origins ?? [mediaOrigin, siteOrigin, apiOrigin, rendererOrigin].filter(Boolean),
   };
@@ -49,11 +49,12 @@ function rootMediaHref(href: string, origins: string[]): string {
   return url.pathname + url.search + url.hash;
 }
 
-// In a static export without MEDIA_PUBLIC_URL, an upload addressed through the
-// API, renderer or site origin is served from the export itself instead.
+// Sill's static publisher copies the uploads a build uses into the export and
+// says so with STATIC_MEDIA_COPIED. Only then can an upload addressed through
+// the API, renderer or site origin be served from the export itself.
 export function mediaOutputHref(href: string, options: MediaOutputOptions = {}): string {
   const resolved = mediaOutputOptions(options);
-  if (!resolved.staticOutput || resolved.publicBase) return href;
+  if (!resolved.mediaCopied || resolved.publicBase) return href;
   return rootMediaHref(href, resolved.origins);
 }
 
@@ -61,7 +62,7 @@ export function mediaOutputHref(href: string, options: MediaOutputOptions = {}):
 // upload, so they never name the API or renderer in a static export.
 export function absoluteMediaHref(href: string, site: string | URL, options: MediaOutputOptions = {}): string {
   const resolved = mediaOutputOptions(options);
-  if (!resolved.staticOutput || resolved.publicBase) return href;
+  if (!resolved.mediaCopied || resolved.publicBase) return href;
   const root = rootMediaHref(href, resolved.origins);
   return root.startsWith("/") ? new URL(root, site).href : href;
 }

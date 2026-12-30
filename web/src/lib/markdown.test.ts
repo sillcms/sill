@@ -318,13 +318,13 @@ test("writes a nested list item with very many lines", () => {
 });
 
 test("a static export writes API media images in markdown root-relative", () => {
-  const before = process.env.OUTPUT;
-  process.env.OUTPUT = "static";
+  const before = process.env.STATIC_MEDIA_COPIED;
+  process.env.STATIC_MEDIA_COPIED = "1";
   try {
     const markdown = portableTextMarkdown([{ _type: "image", alt: "A lake", src: "http://localhost:4321/media/2026/01/lake.png", width: 1200, height: 800 }], "https://site.test/");
     expect(markdown).toBe("![A lake](/media/2026/01/lake.png)\n");
   } finally {
-    if (before === undefined) delete process.env.OUTPUT;
-    else process.env.OUTPUT = before;
+    if (before === undefined) delete process.env.STATIC_MEDIA_COPIED;
+    else process.env.STATIC_MEDIA_COPIED = before;
   }
 });
