@@ -86,6 +86,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Changed
 
+- **Addresses in any script:** entry, page and term slugs may use letters, digits and combining marks of every script, in NFC and Unicode lower case, beside the ASCII form everything had before. Typed slugs are canonicalised instead of refused, Sill's own front door redirects a non-canonical spelling of an address once to the canonical one in live and static mode (another static host answers 404), and machine-facing output percent-encodes it. Migration 176 widens the slug checks on `entries`, `entry_drafts` and `terms` and validates existing rows; see the [upgrade notes](docs/api/upgrading.md).
 - **Addresses and excerpts in the entry editor:** the slug of an entry that was never published follows its title until someone types a slug, and gets a short random ending when another entry has it, so a new post is no longer published as `untitled-…`. The excerpt that lists, feeds and previews show can be edited under the title.
 - **Published changes show sooner in live mode:** with `PUBLISHERS=cache` and no deploy hook, `DEPLOY_DEBOUNCE` is now 1 second by default, so a change reaches visitors within a few seconds instead of 30. A static build, a CDN or a deploy hook keeps 30 seconds, and a value that is set always wins: remove `DEPLOY_DEBOUNCE=30s` from an existing `.env` to get the shorter wait.
 - **Breaking for integrations:** a scoped or OAuth token gets `403` when it creates, invites or reactivates a user, changes a role or publishing permission, or changes the sign-in policies. See [Check before you upgrade](docs/api/upgrading.md#check-before-you-upgrade), which also covers the next six points.
@@ -212,6 +213,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - A public comments API answer asked for with a query or another spelling of its address must be revalidated before a CDN serves it again; a purge by URL lists only the normal address.
 - With the `pages` publisher, **Publishing** says when the copy at Cloudflare Pages is no longer updated, and the guide covers removing it and earlier deployments.
 - A Pages upload no longer sends the checkout's commit details, logs only Wrangler's error output without part of the token, and keeps its result file in a private directory.
+- A connected app whose client id holds a character such as `/`, `:` or a space can be disconnected, and the audit log names that id and an ignored missing page's path as written, not percent-encoded.
 - At most four visitor comments of one API process wait for entries locked by a save or import; another one is asked to be sent again in a moment instead of taking every database connection.
 - Changing or deleting an entry's own share image clears the cached copies of its page and of the lists that can draw it. With CDN purging turned off, it also clears pages whose tag list did not fit the CDN header.
 - Going from three columns to two in a **Columns** section asks first when the third holds content, and typing a label, badge or link label on the live preview no longer counts the spaces around it.

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Profile } from './api';
 import { can, mayEditOwn } from './capabilities';
 import type { Entry, EntryInput } from './entries';
+import { canonicalSlug } from './slug';
 
 export const byteLength = (s: string) => new TextEncoder().encode(s).length;
 
@@ -12,8 +13,7 @@ export const QuickEditSchema = z.object({
     .refine((v) => byteLength(v) <= 500, 'Titles are at most 500 bytes.'),
   slug: z
     .string()
-    .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'Use lowercase letters, digits and single dashes.')
-    .max(200, 'Slugs are at most 200 characters.'),
+    .refine((v) => canonicalSlug(v) !== null, 'Use lowercase letters and digits in any script, joined by single dashes, at most 200 bytes.'),
   excerpt: z.string().max(1000, 'Excerpts are at most 1,000 characters.'),
   author_id: z.string().optional(),
 });

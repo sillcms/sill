@@ -135,7 +135,9 @@ func (n *Notifier) EntryEventTx(ctx context.Context, tx pgx.Tx, event string, e 
 	}
 	url := redirects.EntryPathForModel(ref, langs, n.model)
 	if url != "" { // Empty for a type without pages.
-		url = n.siteURL + url
+		// A webhook payload is machine-facing, so the address carries the
+		// canonical encoded spelling, not the stored raw one.
+		url = n.siteURL + redirects.PagePath(url)
 	}
 	payload, err := json.Marshal(Payload{
 		Event: event, EntryID: e.ID, Type: e.Type, Lang: e.Lang, Slug: e.Slug,

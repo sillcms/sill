@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
+
+	"gocms/api/internal/slug"
 )
 
 const Prefix = "/api/public/v1"
@@ -128,6 +130,29 @@ func matchRoute(pattern, path string) bool {
 		}
 	}
 	return true
+}
+
+// CanonicalPath returns the one path for every spelling of the slug in path,
+// which r matched. A slug the API refuses is kept as it is.
+func (r Route) CanonicalPath(path string) string {
+	rest, ok := strings.CutPrefix(path, Prefix)
+	if !ok {
+		return path
+	}
+	parts := strings.Split(rest, "/")
+	for i, part := range strings.Split(r.Path, "/") {
+		if part != ":slug" || i >= len(parts) {
+			continue
+		}
+		decoded, err := url.PathUnescape(parts[i])
+		if err != nil {
+			continue
+		}
+		if canonical, err := slug.Canonical(decoded); err == nil {
+			parts[i] = slug.Encode(canonical)
+		}
+	}
+	return Prefix + strings.Join(parts, "/")
 }
 
 // CanonicalQuery returns the one query string for every request that r answers

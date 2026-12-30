@@ -226,6 +226,10 @@ rotated refresh token fails with `invalid_grant` and revokes every access and re
 from that code. A failure on the server's side returns `500` with `server_error`; retry the request
 later.
 
+`GET /api/v1/admin/oauth/grants` lists the apps that have access to your account, and
+`DELETE /api/v1/admin/oauth/grants/{clientID}` disconnects one. Send the client id percent-encoded
+as one path segment (`urn:app:x` is `urn%3Aapp%3Ax`); a malformed escape answers `400`.
+
 The supported scopes are the capability names used by the admin API:
 
 | Area | Scopes |
@@ -691,6 +695,23 @@ keeps it. An entry or revision without one has no `focus_keyword`.
 Only the admin API and the JSON export carry it. The public API, public search, previews, webhooks, the MCP tools and
 Markdown files leave it out. A token without `entries:read` gets write responses without it, and a save that sends it is a
 `422` on `focus_keyword`.
+
+### Slugs
+
+A slug is the changing part of an entry's or term's address: parts of Unicode letters, decimal digits and combining
+marks, joined by single dashes, in NFC and Unicode lower case, at most 200 scalar values, 200 bytes and 600
+percent-encoded bytes, with at most 8 combining marks in a row counted on the fully decomposed form. Letters of every
+script are allowed, so `שלום-עולם`, `café` and `winter-trip` are all slugs; spaces, punctuation and control
+characters are not, nor is any character Unicode marks as default-ignorable (invisible letters, joiners and variation
+selectors among them). A typed slug that breaks only the canonical form — uppercase or decomposed — is stored in its
+canonical form instead of refused. A slug derived from a title keeps letters of every script but drops Latin accents
+(`Crème` becomes `creme`) and spells out the Latin letters that have no ASCII base (`Straße` becomes `strasse`,
+`Łódź` becomes `lodz`), since that slug is a suggestion the editor can change. Invisible letters and variation selectors are left out of it. In addresses, redirect answers,
+sitemaps, feeds and webhook payloads a slug is percent-encoded. In live mode and in static mode, Sill's own front door
+answers a page address asked for in another spelling of the same slug with one 301 to the canonical spelling. In
+static mode it also does this for the fixed parts of an address (`/BLOG/…`), which are a 404 in live mode, and
+[another static host](../guides/hosting.md#static-mode-on-other-hosts) answers a 404 for every other spelling. An
+address that decodes to invalid UTF-8 or breaks the grammar is a 404.
 
 ### Paging by cursor
 

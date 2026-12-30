@@ -145,4 +145,6 @@ test("static headers add one exact block per page and skip any path that could m
   expect(headers).toBe(`${staticHeaders(site)}\n/en/kept/\n  Content-Signal: search=yes, ai-input=yes, ai-train=no\n`);
   for (const path of crafted) expect(safeHeaderPath(path)).toBe(false);
   for (const path of ["/", "/index.md", "/en/a-b/", "/en/a-b.md", "/blog/x_1/"]) expect(safeHeaderPath(path)).toBe(true);
+  // The front door decodes a block's path, so a raw `%` would name another file.
+  expect(staticHeaders(site, false, [{ path: "/en/%2F/", policy: page }])).toBe(staticHeaders(site));
 });

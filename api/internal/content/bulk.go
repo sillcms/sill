@@ -18,6 +18,7 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/slug"
 )
 
 // MaxBulkIDs is the most entries one bulk request may name.
@@ -343,7 +344,7 @@ func copyTitle(title string) string {
 // still take it first, which the insert reports as ErrConflict.
 func (s *Store) copySlug(ctx context.Context, src Entry) (string, error) {
 	// Room for "-copy-NNN" within the 200-character slug limit.
-	base := strings.TrimRight(src.Slug[:min(len(src.Slug), 190)], "-") + "-copy"
+	base := strings.TrimRight(slug.TruncateBytes(src.Slug, 190), "-") + "-copy"
 	rows, err := s.pool.Query(ctx, `SELECT slug FROM (SELECT type, lang, slug FROM entries
 		UNION ALL SELECT type, lang, slug FROM `+reservedAddressesSQL+` r) a
 		WHERE type = $1 AND lang = $2 AND (slug = $3 OR slug LIKE $3 || '-%')`,

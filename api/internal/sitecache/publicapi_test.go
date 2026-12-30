@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -668,5 +670,39 @@ func TestPublicAPIDoesNotServePurgedEntryOnOriginFailure(t *testing.T) {
 	status, _, body := request(t, app, http.MethodGet, path, nil)
 	if status == http.StatusOK || strings.Contains(string(body), "removed-entry") {
 		t.Fatalf("purged entry on origin 500 = %d %q, want it not served", status, body)
+	}
+}
+
+// The API reads every spelling of a slug as one, so they are one copy, and the
+// origin is asked for the address that copy is kept under.
+func TestPublicAPISlugSpellingsShareOneCacheEntry(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	app, _ := newPublicAPITestDoor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.URL.EscapedPath())
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}), nil)
+
+	for _, path := range []string{
+		"/api/public/v1/entries/post/en/HELLO", "/api/public/v1/entries/post/en/Hello", "/api/public/v1/entries/post/en/hello",
+		"/api/public/v1/terms/tag/en/CAF%C3%89", "/api/public/v1/terms/tag/en/cafe%CC%81",
+		"/api/public/v1/terms/tag/en/CAF%C3%89/entries", "/api/public/v1/terms/tag/en/caf%c3%a9/entries",
+	} {
+		if status, _, body := rawRequest(t, app, http.MethodGet, path, nil); status != http.StatusOK {
+			t.Fatalf("%s = %d %s", path, status, body)
+		}
+	}
+	want := []string{
+		"/api/public/v1/entries/post/en/hello",
+		"/api/public/v1/terms/tag/en/caf%C3%A9",
+		"/api/public/v1/terms/tag/en/caf%C3%A9/entries",
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(asked, want) {
+		t.Fatalf("origin was asked for %q, want %q", asked, want)
 	}
 }

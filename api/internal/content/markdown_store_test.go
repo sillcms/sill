@@ -231,15 +231,15 @@ func TestImportMarkdownFile(t *testing.T) {
 	}
 
 	e, notes := f.importFile(t, "\ufeff---\r\ntitle: Crème & Co.\r\ndate: 2026-01-01\r\ntags: [a]\r\n---\r\n# One\r\n\r\ntwo\r\nthree\r\n")
-	if e.Slug != "cr-me-co" || e.Lang != "en" || e.Type != "post" {
+	if e.Slug != "creme-co" || e.Lang != "en" || e.Type != "post" {
 		t.Errorf("defaults = %s %s %s", e.Type, e.Lang, e.Slug)
 	}
 	wantNotes(t, notes, "date, tags")
 	if want := `"text": "two three"`; !strings.Contains(string(e.Body), want) || !strings.Contains(string(e.Body), `"h2"`) {
 		t.Errorf("body = %s", e.Body)
 	}
-	if e, _ := f.importFile(t, "---\ntitle: שלום\n---\n"); e.Slug != "file" {
-		t.Errorf("slug from the file name = %q", e.Slug)
+	if e, _ := f.importFile(t, "---\ntitle: שלום\n---\n"); e.Slug != "שלום" {
+		t.Errorf("slug from the title = %q", e.Slug)
 	}
 
 	e, notes = f.importFile(t, "---\ntitle: Unsafe\n---\n[a](javascript:alert(1)) <b onclick=x>b</b> ![c](http://x.example/c.png) ![d](data:image/png;base64,x)\n\n<script>alert(2)</script>\n\n<!-- a remark -->\n\n![e](/media/none.png)\n")
