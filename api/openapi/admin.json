@@ -933,7 +933,7 @@
       "get": {
         "operationId": "downloadSiteZip",
         "summary": "Download the self-hosted site files",
-        "description": "The newest finished site.zip as a private, uncached attachment. The file holds the finished static build and its public media, with no drafts or server-only files. 409 while creation is running and 404 before the first file is made. Requires deploys:run, which editors and administrators have, or deploys:manage.",
+        "description": "The newest finished site.zip as a private, uncached attachment. The file holds the finished static build and its public media, with no drafts or server-only files. 409 while creation is running or before the first file is made. Requires deploys:run, which editors and administrators have, or deploys:manage.",
         "tags": [
           "deploys"
         ],
@@ -954,9 +954,6 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
@@ -25396,6 +25393,14 @@
             "format": "int64"
           },
           "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
             "type": "string",
             "format": "date-time"
           },

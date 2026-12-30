@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { useAdminEventsLive } from '../../admin-events';
+import { checkSecondStep } from '../../account-security';
 import { ApiError, sessionQuery } from '../../api';
 import {
   cacheKeys,
@@ -147,6 +148,29 @@ function PublishingPage() {
 }
 
 
+// A browser that skipped the second step at sign-in proves it before the
+// download: a refused link would save the error as the ZIP.
+function SiteZipDownloadLink() {
+  const check = useMutation({
+    mutationFn: checkSecondStep,
+    onSuccess: () => window.location.assign(siteZipDownloadURL),
+    meta: { errorMessage: 'Could not start the download. Try again.' },
+  });
+  return (
+    <a
+      className="ui-btn ui-btn-primary"
+      href={siteZipDownloadURL}
+      download
+      onClick={(event) => {
+        event.preventDefault();
+        if (!check.isPending) check.mutate();
+      }}
+    >
+      Download
+    </a>
+  );
+}
+
 function SiteZipCard() {
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -234,9 +258,7 @@ function SiteZipCard() {
                 </span>
               </div>
               <div className="pb-zip-actions">
-                <a className="ui-btn ui-btn-primary" href={siteZipDownloadURL} download>
-                  Download
-                </a>
+                <SiteZipDownloadLink />
                 <Button onClick={() => create.mutate()} busy={create.isPending}>
                   {create.isPending ? 'Queuing…' : label}
                 </Button>

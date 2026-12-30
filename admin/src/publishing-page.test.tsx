@@ -322,6 +322,7 @@ function publishingApi(zipState: SiteZipState, onCreate?: () => void) {
       return json({ ...zipState, status: 'running' }, 202);
     }
     if (url.pathname.endsWith('/site-zip')) return json(zipState);
+    if (url.pathname.endsWith('/session/proof')) return new Response(null, { status: 204 });
     return undefined;
   });
 }
@@ -385,4 +386,24 @@ test('Create files posts and shows the building state the API returns', async ()
   });
   await waitFor(() => (host.textContent ?? '').includes('Building the pages'), 'the building state');
   expect(posts).toBe(1);
+});
+
+test('Download proves this session before following the ZIP link', async () => {
+  const calls = publishingApi(siteZip({ status: 'ready', files: 61, created_at: new Date().toISOString() }));
+  const went: string[] = [];
+  const realAssign = window.location.assign;
+  Object.defineProperty(window.location, 'assign', { configurable: true, value: (to: string) => went.push(to) });
+  try {
+    const { host } = await mount('administrator', '/publishing');
+    const link = host.querySelector<HTMLAnchorElement>('a[download]');
+    if (!link) throw new Error('no ZIP download link');
+    await act(async () => {
+      link.click();
+    });
+    await waitFor(() => went.length === 1, 'the download navigation');
+    expect(calls).toContain('GET /session/proof');
+    expect(went).toEqual(['/api/v1/admin/site-zip/download']);
+  } finally {
+    Object.defineProperty(window.location, 'assign', { configurable: true, value: realAssign });
+  }
 });

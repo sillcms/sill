@@ -82,6 +82,32 @@ To keep the not-found log filling, build the export with `NOT_FOUND_BEACON_URL=h
 - A `Content-Security-Policy` on the static host must allow the front door's origin in `connect-src`.
 - Leave it unset for the CMS's own static builds: the static publisher does not pass it, because the front door already records the 404s it serves.
 
+## Download the site as files
+
+A user who may run deploys can make the finished static site without putting the site into static mode: open **Publishing**, use **Create files** in **Host it yourself**, and download `site.zip` when it is ready. Creating runs the same static build in a separate output folder and never moves `STATIC_OUTPUT_DIR/current`, so it does not change what visitors are served. One creation runs at a time and shares the static build lock with deploys.
+
+The API host needs the same build prerequisites as static mode even while the site renders live: the `web/` checkout with its installed dependencies and build tool at `WEB_DIR`, and an existing directory at `STATIC_OUTPUT_DIR` for the ZIP and its temporary build. When either directory is missing the card says which one instead of offering a creation that would fail.
+
+The files are made for the site address the build used. Links, canonical addresses and the site map use `SITE_URL`, so change that address and create the files again before uploading them somewhere else. Publishing another change does not change a ZIP that was already made; create and upload it again when visitors should see the change.
+
+Unpack `site.zip` and upload everything inside it, including hidden files and directories, to the folder the web server shows to visitors. Do not upload the ZIP file itself as a page. The export includes the pages, styles, scripts, search index, media used by the build, `404.html`, `_redirects` and `_headers`.
+
+### Redirects, headers and the 404 page on the web server
+
+After the files are uploaded, Sill's front door is no longer part of a visitor's request. `_redirects` and `_headers` are data files for hosts that support that format; a plain web server does not apply them by itself.
+
+| Host | `_redirects` and `_headers` | Custom 404 |
+| --- | --- | --- |
+| Netlify | Applied by the host; see the [redirects](https://docs.netlify.com/routing/redirects/) and [headers](https://docs.netlify.com/routing/headers/) documentation | `404.html` at the root is used |
+| Cloudflare Pages | Applied by the host; see the [redirects](https://developers.cloudflare.com/pages/configuration/redirects/) and [headers](https://developers.cloudflare.com/pages/configuration/headers/) documentation | `404.html` at the root is used |
+| Apache | Translate the rules into `.htaccess` or the virtual host, for example `Redirect 301 /old /new`; header rules need `mod_headers` (`Header always set ...`). See [mod_alias](https://httpd.apache.org/docs/2.4/mod/mod_alias.html#redirect), [mod_headers](https://httpd.apache.org/docs/2.4/mod/mod_headers.html) and [ErrorDocument](https://httpd.apache.org/docs/2.4/mod/core.html#errordocument) | `ErrorDocument 404 /404.html` |
+| nginx | Translate the rules into the server configuration, for example `return 301 /new/;` inside a matching `location`; response headers use `add_header`. See [return](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html#return), [add_header](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header) and [error_page](https://nginx.org/en/docs/http/ngx_http_core_module.html#error_page) | `error_page 404 /404.html;` |
+| Another file host or object store | Check the host's own redirect and header rules; without them the managed redirects and the export's headers do not apply | Check the host's custom error-page setting |
+
+Only 301, 302 and 307 redirects are active lines in `_redirects`; 410 and 451 responses are listed there as comments because the format cannot express them. On Apache, nginx and hosts with another rule syntax, translate pattern redirects by hand rather than copying the file verbatim. Header blocks matter for the AI content signal and for `Speculation-Rules`; a host that does not apply `_headers` can still serve the pages, but without those response headers.
+
+Test an uploaded redirect, a missing page and one page's response headers after uploading. Static hosts differ in whether a directory index, a trailing slash and a custom 404 are automatic.
+
 ## Docker
 
 The repository includes a multi-stage `api/Dockerfile` (static binary, non-root) and optional

@@ -356,7 +356,7 @@ export interface paths {
         };
         /**
          * Download the self-hosted site files
-         * @description The newest finished site.zip as a private, uncached attachment. The file holds the finished static build and its public media, with no drafts or server-only files. 409 while creation is running and 404 before the first file is made. Requires deploys:run, which editors and administrators have, or deploys:manage.
+         * @description The newest finished site.zip as a private, uncached attachment. The file holds the finished static build and its public media, with no drafts or server-only files. 409 while creation is running or before the first file is made. Requires deploys:run, which editors and administrators have, or deploys:manage.
          */
         get: operations["downloadSiteZip"];
         put?: never;
@@ -7304,6 +7304,10 @@ export interface components {
             size_bytes?: number;
             /** Format: date-time */
             created_at?: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
             /** @description Pages the current or newest build finished. */
             pages_done?: number;
             /** @description Pages the current build expects to write once known. */
@@ -9592,7 +9596,6 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
         };
