@@ -70,3 +70,39 @@ func TestSiteIconReplacementKeepsTheSizeRule(t *testing.T) {
 		t.Errorf("square 600 replacement: %v", err)
 	}
 }
+
+func TestDefaultShareImageCountsAsAUse(t *testing.T) {
+	f := newReplaceFixture(t, nil)
+	share := f.upload(t, "share.png", pngOf(t, 40, 10, 10))
+	other := f.upload(t, "other.png", pngOf(t, 40, 10, 20))
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO site_settings (id, seo_share_image_id) VALUES (true, $1)`, share.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := f.store.ListPage(t.Context(), ListFilter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, item := range list.Items {
+		counts[item.Filename] = item.UseCount
+	}
+	if counts["share.png"] != 1 || counts["other.png"] != 0 {
+		t.Errorf("use counts = %v, want 1 for share.png and 0 for other.png", counts)
+	}
+	unused, err := f.store.ListPage(t.Context(), ListFilter{Limit: 10, Unused: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unused.Items) != 1 || unused.Items[0].ID != other.ID {
+		t.Errorf("unused files = %+v, want only %s", unused.Items, other.ID)
+	}
+
+	usage, err := f.store.Usage(t.Context(), share.ID, f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(usage.Settings, []string{"Default share image"}) {
+		t.Errorf("settings uses = %v, want Default share image", usage.Settings)
+	}
+}

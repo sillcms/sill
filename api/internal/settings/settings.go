@@ -179,6 +179,28 @@ type LanguageSettings struct {
 	HomeEntryID *uuid.UUID `json:"home_entry_id"`
 }
 
+// OptionalUUID is a JSON uuid field that tells an omitted value from null:
+// Set is true when the field was present, and ID is nil when it was null.
+type OptionalUUID struct {
+	Set bool
+	ID  *uuid.UUID
+}
+
+// UnmarshalJSON reads null or one uuid string.
+func (o *OptionalUUID) UnmarshalJSON(b []byte) error {
+	o.Set = true
+	o.ID = nil
+	if string(b) == "null" {
+		return nil
+	}
+	var id uuid.UUID
+	if err := json.Unmarshal(b, &id); err != nil {
+		return err
+	}
+	o.ID = &id
+	return nil
+}
+
 // Input replaces all settings. Languages missing from the map lose their
 // per-language values, an empty Timezone means DefaultTimezone, a nil
 // ScheduledPublishing means on, a nil RenderMode follows the server's
@@ -193,13 +215,14 @@ type LanguageSettings struct {
 // stored brief for the same reason, and so does a nil CacheLifetimeSeconds; one
 // that is sent replaces all lifetimes, and a kind that is missing or nil in it
 // goes back to its default. A nil Theme keeps the stored choice and options; one
-// that is sent replaces the choice and the options of the themes it names.
+// that is sent replaces the choice and the options of the themes it names. An
+// omitted site icon keeps the stored one, and an explicit null clears it.
 type Input struct {
 	RefuseApprovalOff      error                       `json:"-"`
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
 	Comments               *CommentsInput              `json:"comments"`
 	DefaultShareImageID    *uuid.UUID                  `json:"default_share_image_id"`
-	SiteIconID             *uuid.UUID                  `json:"site_icon_id"`
+	SiteIconID             OptionalUUID                `json:"site_icon_id"`
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
 	Timezone               string                      `json:"timezone"`
@@ -743,7 +766,7 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 		if err := checkShareImage(ctx, tx, in.DefaultShareImageID); err != nil {
 			return Settings{}, err
 		}
-		if err := checkSiteIcon(ctx, tx, in.SiteIconID); err != nil {
+		if err := checkSiteIcon(ctx, tx, in.SiteIconID.ID); err != nil {
 			return Settings{}, err
 		}
 		var agents *string
@@ -794,7 +817,7 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				seo_page_description_template = EXCLUDED.seo_page_description_template,
 				seo_category_noindex = EXCLUDED.seo_category_noindex, seo_tag_noindex = EXCLUDED.seo_tag_noindex,
 				seo_post_noindex = EXCLUDED.seo_post_noindex, seo_page_noindex = EXCLUDED.seo_page_noindex,
-				seo_share_image_id = EXCLUDED.seo_share_image_id, site_icon_id = EXCLUDED.site_icon_id,
+				seo_share_image_id = EXCLUDED.seo_share_image_id, site_icon_id = CASE WHEN $32 THEN EXCLUDED.site_icon_id ELSE site_settings.site_icon_id END,
 				site_url = EXCLUDED.site_url, maintenance_mode = EXCLUDED.maintenance_mode,
 				robots_txt = EXCLUDED.robots_txt, scheduled_publishing = EXCLUDED.scheduled_publishing,
 				render_mode = EXCLUDED.render_mode, post_language_fallback = EXCLUDED.post_language_fallback,
@@ -809,7 +832,7 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 			t.Post.Title, t.Post.Description, t.Page.Title, t.Page.Description,
 			t.Category.Noindex, t.Tag.Noindex, t.Post.Noindex, t.Page.Noindex, in.DefaultShareImageID,
 			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing, in.RenderMode,
-			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents, in.WritingBrief, lifetimes, commentsJSON, in.SiteIconID); err != nil {
+			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents, in.WritingBrief, lifetimes, commentsJSON, in.SiteIconID.ID, in.SiteIconID.Set); err != nil {
 			return Settings{}, mapErr(err, "home_entry_id")
 		}
 		if in.Theme != nil {

@@ -11,7 +11,7 @@ Editors and authors upload images and files, find them by name or alt text, and 
 
 - `media-upload` uploads a file from the `Upload` button and lists it under `Files` with its type, size and dimensions.
 - `media-search` filters by file name, alt text or caption; no match shows `No files match` and `Clear filters`.
-- `media-details` opens a file's details: focal point, alt text, caption, `Where this file is used` (entries, theme options and settings such as the site icon), `Copy address`, `Download`, `Replace file`, `Delete`.
+- `media-details` opens a file's details: focal point, alt text, caption, `Where this file is used` (entries, theme options and settings such as the default share image or site icon), `Copy address`, `Download`, `Replace file`, `Delete`.
 - `media-replace` overwrites a file's bytes from `Replace file`, keeping its id and address; another type shows the API's 422 message.
 - `media-alt-text` saves alt text for the content language.
 - `media-serve` serves the file through the front door with `public, max-age=0, must-revalidate` and an ETag.

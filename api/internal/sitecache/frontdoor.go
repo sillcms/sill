@@ -527,14 +527,16 @@ func (d *frontDoor) serveFavicon(c fiber.Ctx) error {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
 	}
-	return d.serveMediaKey(c, key, "site")
+	// A permanent media redirect would keep sending browsers to the key of an
+	// icon the administrator has since replaced.
+	return d.serveMediaKey(c, key, false, "site")
 }
 
 func (d *frontDoor) serveMedia(c fiber.Ctx) error {
-	return d.serveMediaKey(c, c.Params("*"))
+	return d.serveMediaKey(c, c.Params("*"), true)
 }
 
-func (d *frontDoor) serveMediaKey(c fiber.Ctx, key string, extraTags ...string) error {
+func (d *frontDoor) serveMediaKey(c fiber.Ctx, key string, publicRedirect bool, extraTags ...string) error {
 	logging.SetCacheStatus(c, "bypass")
 	// Browser uploads land under pending/ before they are checked.
 	if hasPendingSegment(key) {
@@ -544,10 +546,12 @@ func (d *frontDoor) serveMediaKey(c fiber.Ctx, key string, extraTags ...string) 
 		extraTags = append(extraTags, tag)
 	}
 	d.setCDNTags(c, extraTags)
-	if public, ok := d.media.(mediaPublicURLer); ok {
-		if target := public.PublicURL(key); target != "" {
-			c.Set(fiber.HeaderLocation, target)
-			return c.SendStatus(fiber.StatusMovedPermanently)
+	if publicRedirect {
+		if public, ok := d.media.(mediaPublicURLer); ok {
+			if target := public.PublicURL(key); target != "" {
+				c.Set(fiber.HeaderLocation, target)
+				return c.SendStatus(fiber.StatusMovedPermanently)
+			}
 		}
 	}
 	r, err := d.media.Open(requestContext(c), key)

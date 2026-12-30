@@ -7927,7 +7927,7 @@ export interface components {
             default_share_image_id?: string | null;
             /**
              * Format: uuid
-             * @description Live square PNG of at least 512 pixels in the media library used as the site icon; null for none
+             * @description Live square PNG of at least 512 pixels in the media library used as the site icon; left out keeps the stored icon, null clears it
              */
             site_icon_id?: string | null;
             /** @description Content of the google-site-verification meta tag; empty clears it */
@@ -11402,7 +11402,7 @@ export interface operations {
                             /** @description The option's label */
                             option: string;
                         }[];
-                        /** @description Site settings that use the file, such as the site icon. */
+                        /** @description Site settings that use the file, such as the default share image or the site icon. */
                         settings: string[];
                     };
                 };

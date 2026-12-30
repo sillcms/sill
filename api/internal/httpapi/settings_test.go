@@ -111,6 +111,11 @@ func TestSettingsSiteIconAPI(t *testing.T) {
 		t.Fatalf("public settings = %d %s, want %s", status, raw, want)
 	}
 
+	status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_url": "https://example.org"})
+	if status != fiber.StatusOK || !strings.Contains(string(raw), `"site_icon_id":"`+icon.String()+`"`) {
+		t.Fatalf("put without site_icon_id = %d %s, want the stored icon kept", status, raw)
+	}
+
 	status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": nil})
 	if status != fiber.StatusOK || !strings.Contains(string(raw), `"site_icon_id":null`) {
 		t.Fatalf("clear icon put = %d %s, want 200 with a null icon id", status, raw)
