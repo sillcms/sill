@@ -74,7 +74,7 @@ printf started > "`+webDir+`/started"
 	if err := <-done; err != nil {
 		t.Fatalf("site ZIP worker: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(outputDir, "site.zip")); err != nil {
-		t.Fatalf("site.zip after the lock released: %v", err)
+	if _, err := os.Stat(filepath.Join(outputDir, ".site-zip-"+token+".zip")); err != nil {
+		t.Fatalf("token-named ZIP after the lock released: %v", err)
 	}
 }

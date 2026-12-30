@@ -7290,7 +7290,7 @@ export interface components {
             latest_failed: components["schemas"]["Deploy"] | null;
             cloudflare_pages?: components["schemas"]["CloudflarePagesState"];
         };
-        /** @description The self-hosted site ZIP state. unavailable means this server cannot build static files because a configured directory is missing. created_at is the time the newest good file was made; it stays after a later creation failed. pages_done and pages_total are zero when no count is known. */
+        /** @description The self-hosted site ZIP state. unavailable means this server cannot build static files because a configured directory is missing. created_at is the time the newest good file was made; it stays after a later creation failed or the server can no longer build files. pages_done and pages_total are zero when no count is known. */
         SiteZipState: {
             /** @enum {string} */
             status: "none" | "running" | "ready" | "failed" | "unavailable";

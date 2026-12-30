@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"archive/zip"
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -11,7 +12,10 @@ import (
 )
 
 // WriteSiteZip writes the regular files under buildDir as one ZIP at out.
-func WriteSiteZip(buildDir, out string) error {
+func WriteSiteZip(ctx context.Context, buildDir, out string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	root, err := filepath.Abs(buildDir)
 	if err != nil {
 		return err
@@ -38,7 +42,7 @@ func WriteSiteZip(buildDir, out string) error {
 	}()
 
 	zw := zip.NewWriter(tmp)
-	writeErr := writeZipDir(zw, root, root, "")
+	writeErr := writeZipDir(ctx, zw, root, root, "", map[string]bool{})
 	if closeErr := zw.Close(); writeErr == nil {
 		writeErr = closeErr
 	}
@@ -57,12 +61,28 @@ func WriteSiteZip(buildDir, out string) error {
 	return nil
 }
 
-func writeZipDir(zw *zip.Writer, root, dir, prefix string) error {
+func writeZipDir(ctx context.Context, zw *zip.Writer, root, dir, prefix string, ancestors map[string]bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	if ancestors[canonical] {
+		return fmt.Errorf("static ZIP directory %s leads to a folder already being walked", prefix)
+	}
+	ancestors[canonical] = true
+	defer delete(ancestors, canonical)
+
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		path := filepath.Join(dir, entry.Name())
 		name := entry.Name()
 		if prefix != "" {
@@ -87,7 +107,10 @@ func writeZipDir(zw *zip.Writer, root, dir, prefix string) error {
 				return fmt.Errorf("static ZIP link %s: %w", name, err)
 			}
 			if target.IsDir() {
-				if err := writeZipDir(zw, root, resolved, name); err != nil {
+				if ancestors[resolved] {
+					return fmt.Errorf("static ZIP link %s leads to a folder already being walked", name)
+				}
+				if err := writeZipDir(ctx, zw, root, resolved, name, ancestors); err != nil {
 					return err
 				}
 				continue
@@ -95,19 +118,19 @@ func writeZipDir(zw *zip.Writer, root, dir, prefix string) error {
 			if !target.Mode().IsRegular() {
 				continue
 			}
-			if err := writeZipFile(zw, resolved, name); err != nil {
+			if err := writeZipFile(ctx, zw, resolved, name); err != nil {
 				return err
 			}
 			continue
 		}
 		if info.IsDir() {
-			if err := writeZipDir(zw, root, path, name); err != nil {
+			if err := writeZipDir(ctx, zw, root, path, name, ancestors); err != nil {
 				return err
 			}
 			continue
 		}
 		if mode.IsRegular() {
-			if err := writeZipFile(zw, path, name); err != nil {
+			if err := writeZipFile(ctx, zw, path, name); err != nil {
 				return err
 			}
 		}
@@ -115,7 +138,7 @@ func writeZipDir(zw *zip.Writer, root, dir, prefix string) error {
 	return nil
 }
 
-func writeZipFile(zw *zip.Writer, path, name string) error {
+func writeZipFile(ctx context.Context, zw *zip.Writer, path, name string) error {
 	if !safeZipPath(name) {
 		return fmt.Errorf("static ZIP path %q is not a safe relative path", name)
 	}
@@ -127,12 +150,24 @@ func writeZipFile(zw *zip.Writer, path, name string) error {
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(w, in)
+	_, copyErr := io.Copy(w, contextReader{ctx: ctx, reader: in})
 	closeErr := in.Close()
 	if copyErr != nil {
 		return copyErr
 	}
 	return closeErr
+}
+
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
 }
 
 func safeZipPath(name string) bool {

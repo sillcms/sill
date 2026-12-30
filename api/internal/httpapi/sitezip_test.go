@@ -87,22 +87,30 @@ func writeSiteZipBuild(t *testing.T, webDir, body string) {
 	}
 }
 
-func runSiteZipJob(t *testing.T, store *deploy.SiteZipStore, pool *pgxpool.Pool) {
+func runSiteZipJobResult(t *testing.T, store *deploy.SiteZipStore, pool *pgxpool.Pool) (string, error) {
 	t.Helper()
 	var token string
 	if err := pool.QueryRow(t.Context(), `SELECT args->>'token' FROM river_job WHERE kind = 'site_zip' ORDER BY id DESC`).Scan(&token); err != nil {
 		t.Fatalf("read site ZIP job token: %v", err)
 	}
 	worker := deploy.NewSiteZipWorker(store)
-	if err := worker.Work(t.Context(), &river.Job[deploy.SiteZipArgs]{
+	workErr := worker.Work(t.Context(), &river.Job[deploy.SiteZipArgs]{
 		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 3},
 		Args:   deploy.SiteZipArgs{Token: token},
-	}); err != nil {
-		t.Fatalf("site ZIP worker: %v", err)
-	}
+	})
 	if _, err := pool.Exec(t.Context(), `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE kind = 'site_zip'`); err != nil {
 		t.Fatal(err)
 	}
+	return token, workErr
+}
+
+func runSiteZipJob(t *testing.T, store *deploy.SiteZipStore, pool *pgxpool.Pool) string {
+	t.Helper()
+	token, err := runSiteZipJobResult(t, store, pool)
+	if err != nil {
+		t.Fatalf("site ZIP worker: %v", err)
+	}
+	return token
 }
 
 func downloadSiteZip(t *testing.T, app *fiber.App, token string) (*http.Response, []byte) {
@@ -119,6 +127,42 @@ func downloadSiteZip(t *testing.T, app *fiber.App, token string) (*http.Response
 		t.Fatal(err)
 	}
 	return resp, body
+}
+
+func TestSiteZipUnavailableKeepsLastZipDownloadable(t *testing.T) {
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	writeSiteZipBuild(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf 'good' > "$ASTRO_OUT_DIR/index.html"
+`)
+	app, pool, store := newSiteZipApp(t, webDir, outputDir)
+
+	status, raw := request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("create = %d %s, want 202", status, raw)
+	}
+	runSiteZipJob(t, store, pool)
+	_, goodZip := downloadSiteZip(t, app, adminToken)
+	if err := os.RemoveAll(webDir); err != nil {
+		t.Fatal(err)
+	}
+
+	status, raw = request(t, app, http.MethodGet, "/api/v1/admin/site-zip", adminToken, "")
+	for _, want := range [][]byte{
+		[]byte(`"status":"unavailable"`),
+		[]byte(`"web_dir"`),
+		[]byte(`"files":1`),
+		[]byte(`"created_at"`),
+	} {
+		if status != http.StatusOK || !bytes.Contains(raw, want) {
+			t.Fatalf("unavailable status = %d %s, want the last ZIP details including %s", status, raw, want)
+		}
+	}
+	resp, body := downloadSiteZip(t, app, adminToken)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, goodZip) {
+		t.Fatalf("download with a missing web directory = %d, want the unchanged last good ZIP", resp.StatusCode)
+	}
 }
 
 func TestSiteZipCreateDownloadAndAudit(t *testing.T) {
@@ -276,6 +320,132 @@ exit 7
 	current, err := os.Readlink(filepath.Join(outputDir, "current"))
 	if err != nil || current != liveBuild {
 		t.Fatalf("the ZIP build changed the live current build to %q: %v", current, err)
+	}
+}
+
+func TestSiteZipStateWriteFailureKeepsTheLastZip(t *testing.T) {
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	writeSiteZipBuild(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf 'good' > "$ASTRO_OUT_DIR/index.html"
+`)
+	app, pool, store := newSiteZipApp(t, webDir, outputDir)
+
+	status, raw := request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("first create = %d %s, want 202", status, raw)
+	}
+	runSiteZipJob(t, store, pool)
+	_, goodZip := downloadSiteZip(t, app, adminToken)
+	goodState, err := os.ReadFile(filepath.Join(outputDir, ".site-zip.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeSiteZipBuild(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf 'replacement' > "$ASTRO_OUT_DIR/index.html"
+rm -f "`+outputDir+`/.site-zip.json"
+mkdir "`+outputDir+`/.site-zip.json"
+`)
+	status, raw = request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("replacement create = %d %s, want 202", status, raw)
+	}
+	_, workErr := runSiteZipJobResult(t, store, pool)
+	if workErr == nil {
+		t.Fatal("site ZIP worker wrote the replacement state over a directory")
+	}
+	if err := os.RemoveAll(filepath.Join(outputDir, ".site-zip.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outputDir, ".site-zip.json"), goodState, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, body := downloadSiteZip(t, app, adminToken)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, goodZip) {
+		t.Fatalf("download after the state write failure = %d and changed bytes, want the unchanged last good ZIP", resp.StatusCode)
+	}
+}
+
+func TestSiteZipReplacementUsesTheFinishedFileNamedInState(t *testing.T) {
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	writeSiteZipBuild(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf 'first' > "$ASTRO_OUT_DIR/index.html"
+`)
+	app, pool, store := newSiteZipApp(t, webDir, outputDir)
+
+	status, raw := request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("first create = %d %s, want 202", status, raw)
+	}
+	firstToken := runSiteZipJob(t, store, pool)
+	writeSiteZipBuild(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf 'replacement' > "$ASTRO_OUT_DIR/index.html"
+`)
+	status, raw = request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("replacement create = %d %s, want 202", status, raw)
+	}
+	secondToken := runSiteZipJob(t, store, pool)
+
+	firstFile := filepath.Join(outputDir, ".site-zip-"+firstToken+".zip")
+	secondFile := filepath.Join(outputDir, ".site-zip-"+secondToken+".zip")
+	stateBody, err := os.ReadFile(filepath.Join(outputDir, ".site-zip.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(stateBody, []byte(`"file":".site-zip-`+secondToken+`.zip"`)) {
+		t.Fatalf("state = %s, want it to name the replacement file", stateBody)
+	}
+	if _, err := os.Stat(firstFile); !os.IsNotExist(err) {
+		t.Fatalf("the replaced ZIP still exists: %v", err)
+	}
+	secondBody, err := os.ReadFile(secondFile)
+	if err != nil {
+		t.Fatalf("the finished replacement file: %v", err)
+	}
+	resp, download := downloadSiteZip(t, app, adminToken)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(download, secondBody) {
+		t.Fatalf("download = %d, want the replacement file named in the state", resp.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(outputDir, "site.zip")); !os.IsNotExist(err) {
+		t.Fatalf("a shared site.zip exists beside the token-named files: %v", err)
+	}
+}
+
+func TestSiteZipReplacementProgressDoesNotUseTheLastBuildTotal(t *testing.T) {
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	writeSiteZipBuild(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf 'good' > "$ASTRO_OUT_DIR/index.html"
+printf '12:00:00   ├─ /a/index.html (+1ms) \n'
+printf '12:00:00   ├─ /b/index.html (+1ms) \n'
+`)
+	app, pool, store := newSiteZipApp(t, webDir, outputDir)
+
+	status, raw := request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("first create = %d %s, want 202", status, raw)
+	}
+	runSiteZipJob(t, store, pool)
+	status, raw = request(t, app, http.MethodGet, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusOK || !bytes.Contains(raw, []byte(`"pages_total":2`)) {
+		t.Fatalf("finished status = %d %s, want two pages", status, raw)
+	}
+
+	status, raw = request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("replacement create = %d %s, want 202", status, raw)
+	}
+	if bytes.Contains(raw, []byte(`"pages_total"`)) {
+		t.Fatalf("replacement create = %s, want no page total until this build reports one", raw)
 	}
 }
 

@@ -34,7 +34,6 @@ const (
 	SiteZipQueue = "site-zips"
 
 	reasonSiteZipFailed = "The files could not be created; the server log has the details."
-	siteZipFile         = "site.zip"
 	siteZipStateFile    = ".site-zip.json"
 )
 
@@ -84,7 +83,12 @@ type SiteZipStatus struct {
 
 type siteZipState struct {
 	Token string `json:"token,omitempty"`
+	File  string `json:"file,omitempty"`
 	SiteZipStatus
+}
+
+func siteZipFileName(token string) string {
+	return ".site-zip-" + token + ".zip"
 }
 
 type siteZipJobInserter interface {
@@ -106,9 +110,10 @@ func NewSiteZipStore(pool *pgxpool.Pool, jobs siteZipJobInserter, publisher *Sta
 	return &SiteZipStore{pool: pool, jobs: jobs, publisher: publisher, siteURL: strings.TrimRight(siteURL, "/")}
 }
 
-// Create queues the one active creation and returns its running state. The
-// state is written after the unique job insert wins; a duplicate insert never
-// replaces the state of the creation already running.
+// Create queues the one active creation and returns its state. The state is
+// written after the unique job insert wins; a duplicate insert never replaces
+// the state of the creation already running. A fast worker can already have
+// finished, and then Create returns that outcome instead of replacing it.
 func (s *SiteZipStore) Create(ctx context.Context) (SiteZipStatus, error) {
 	if missing := s.missingSetup(); len(missing) != 0 {
 		return SiteZipStatus{Status: "unavailable", SiteURL: s.siteURL, Missing: missing}, ErrSiteZipUnavailable
@@ -133,14 +138,14 @@ func (s *SiteZipStore) Create(ctx context.Context) (SiteZipStatus, error) {
 	}
 	next := siteZipState{
 		Token: token,
+		File:  state.File,
 		SiteZipStatus: SiteZipStatus{
-			Status:     "running",
-			SiteURL:    s.siteURL,
-			Files:      state.Files,
-			SizeBytes:  state.SizeBytes,
-			CreatedAt:  state.CreatedAt,
-			StartedAt:  &now,
-			PagesTotal: state.PagesTotal,
+			Status:    "running",
+			SiteURL:   s.siteURL,
+			Files:     state.Files,
+			SizeBytes: state.SizeBytes,
+			CreatedAt: state.CreatedAt,
+			StartedAt: &now,
 		},
 	}
 	if err := s.writeState(next); err != nil {
@@ -150,22 +155,27 @@ func (s *SiteZipStore) Create(ctx context.Context) (SiteZipStatus, error) {
 }
 
 func (s *SiteZipStore) Status(ctx context.Context) (SiteZipStatus, error) {
-	if missing := s.missingSetup(); len(missing) != 0 {
-		return SiteZipStatus{Status: "unavailable", SiteURL: s.siteURL, Missing: missing}, nil
+	st, _, err := s.status(ctx)
+	return st, err
+}
+
+func (s *SiteZipStore) status(ctx context.Context) (SiteZipStatus, siteZipState, error) {
+	// River completes a job only after Work returns, and Work writes its outcome
+	// first. Reading the state after this query cannot turn that outcome back
+	// into a failed run.
+	active, err := s.activeToken(ctx)
+	if err != nil {
+		return SiteZipStatus{}, siteZipState{}, err
 	}
 	s.mu.Lock()
 	state, err := s.readState()
 	s.mu.Unlock()
 	if err != nil {
-		return SiteZipStatus{}, err
+		return SiteZipStatus{}, siteZipState{}, err
 	}
 	st := state.SiteZipStatus
 	if st.Status == "" {
 		st = SiteZipStatus{Status: "none", SiteURL: s.siteURL}
-	}
-	active, err := s.activeToken(ctx)
-	if err != nil {
-		return SiteZipStatus{}, err
 	}
 	if active != "" && (state.Token != active || (st.Status != "ready" && st.Status != "failed")) {
 		st.Status = "running"
@@ -174,31 +184,42 @@ func (s *SiteZipStore) Status(ctx context.Context) (SiteZipStatus, error) {
 		st.Status = "failed"
 		st.FailureReason = reasonSiteZipFailed
 	}
+	if missing := s.missingSetup(); len(missing) != 0 {
+		st.Status = "unavailable"
+		st.Missing = missing
+	}
 	if st.SiteURL == "" {
 		st.SiteURL = s.siteURL
 	}
-	if _, err := os.Stat(s.zipPath()); errors.Is(err, fs.ErrNotExist) {
+	zipPath := s.zipPath(state.File)
+	if zipPath == "" {
+		st.Files, st.SizeBytes = 0, 0
+		st.CreatedAt = nil
+		if st.Status == "ready" {
+			st.Status = "none"
+		}
+	} else if _, err := os.Stat(zipPath); errors.Is(err, fs.ErrNotExist) {
 		st.Files, st.SizeBytes = 0, 0
 		st.CreatedAt = nil
 		if st.Status == "ready" {
 			st.Status = "none"
 		}
 	}
-	return st, nil
+	return st, state, nil
 }
 
 // Open returns the last finished ZIP. A later failed or running creation does
 // not remove it, so it stays downloadable until a replacement succeeds. The
 // caller closes the file.
 func (s *SiteZipStore) Open(ctx context.Context) (SiteZipStatus, io.ReadCloser, error) {
-	st, err := s.Status(ctx)
+	st, state, err := s.status(ctx)
 	if err != nil {
 		return st, nil, err
 	}
 	if st.CreatedAt == nil {
 		return st, nil, ErrSiteZipNotReady
 	}
-	file, err := os.Open(s.zipPath())
+	file, err := os.Open(s.zipPath(state.File))
 	if errors.Is(err, fs.ErrNotExist) {
 		return st, nil, ErrSiteZipNotReady
 	}
@@ -239,12 +260,15 @@ func (s *SiteZipStore) outputDir() (string, error) {
 	return filepath.Abs(staticValueOr(s.publisher.OutputDir, "./data/site"))
 }
 
-func (s *SiteZipStore) zipPath() string {
+func (s *SiteZipStore) zipPath(name string) string {
+	if name == "" || filepath.Base(name) != name {
+		return ""
+	}
 	dir, err := s.outputDir()
 	if err != nil {
-		return filepath.Join(staticValueOr(s.publisher.OutputDir, "./data/site"), siteZipFile)
+		return filepath.Join(staticValueOr(s.publisher.OutputDir, "./data/site"), name)
 	}
-	return filepath.Join(dir, siteZipFile)
+	return filepath.Join(dir, name)
 }
 
 func (s *SiteZipStore) statePath() string {
@@ -315,34 +339,51 @@ func (s *SiteZipStore) noteProgress(token string, done int) {
 	_ = s.writeState(state)
 }
 
-func (s *SiteZipStore) finish(token string, outcome func(*siteZipState)) error {
+func (s *SiteZipStore) finish(token string, outcome func(*siteZipState)) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, err := s.readState()
 	if err != nil {
-		return err
+		return "", err
 	}
-	if state.Token != token {
-		return nil
+	if state.Status == "running" && state.Token != token {
+		return "", nil
 	}
+	// A terminal state has no active creation, so this worker's outcome can
+	// replace it even when Create has not written the running state yet.
+	previousFile := state.File
+	state.Token = token
 	outcome(&state)
-	return s.writeState(state)
+	if err := s.writeState(state); err != nil {
+		return "", err
+	}
+	if state.File == previousFile {
+		return "", nil
+	}
+	return previousFile, nil
 }
 
-func (s *SiteZipStore) build(ctx context.Context, token string) (int, int64, int, error) {
+type siteZipBuildResult struct {
+	file      string
+	files     int
+	sizeBytes int64
+	pages     int
+}
+
+func (s *SiteZipStore) build(ctx context.Context, token string) (siteZipBuildResult, error) {
 	outputDir, err := s.outputDir()
 	if err != nil {
-		return 0, 0, 0, err
+		return siteZipBuildResult{}, err
 	}
 	lock, err := db.LockSession(ctx, s.pool, staticBuildLockKey)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("static build lock: %w", err)
+		return siteZipBuildResult{}, fmt.Errorf("static build lock: %w", err)
 	}
 	defer db.CloseSession(lock)
 
 	sandbox := filepath.Join(outputDir, ".zip-build-"+token)
 	if err := os.MkdirAll(sandbox, 0o755); err != nil {
-		return 0, 0, 0, err
+		return siteZipBuildResult{}, err
 	}
 	defer func() { _ = os.RemoveAll(sandbox) }()
 
@@ -355,29 +396,37 @@ func (s *SiteZipStore) build(ctx context.Context, token string) (int, int64, int
 		s.noteProgress(token, done)
 	}
 	if err := publisher.Publish(ctx, PublishEvent{buildLocked: true}); err != nil {
-		return 0, 0, 0, err
+		return siteZipBuildResult{}, err
 	}
 	buildDir, err := filepath.EvalSymlinks(filepath.Join(sandbox, "current"))
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("read the finished static build: %w", err)
+		return siteZipBuildResult{}, fmt.Errorf("read the finished static build: %w", err)
 	}
-	zipPath := filepath.Join(outputDir, siteZipFile)
-	if err := WriteSiteZip(buildDir, zipPath); err != nil {
-		return 0, 0, 0, err
+	zipName := siteZipFileName(token)
+	zipPath := filepath.Join(outputDir, zipName)
+	if err := WriteSiteZip(ctx, buildDir, zipPath); err != nil {
+		return siteZipBuildResult{}, err
 	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.Remove(zipPath)
+		}
+	}()
 	info, err := os.Stat(zipPath)
 	if err != nil {
-		return 0, 0, 0, err
+		return siteZipBuildResult{}, err
 	}
 	reader, err := zip.OpenReader(zipPath)
 	if err != nil {
-		return 0, 0, 0, err
+		return siteZipBuildResult{}, err
 	}
 	files := len(reader.File)
 	if err := reader.Close(); err != nil {
-		return 0, 0, 0, err
+		return siteZipBuildResult{}, err
 	}
-	return files, info.Size(), int(pages.Load()), nil
+	keep = true
+	return siteZipBuildResult{file: zipName, files: files, sizeBytes: info.Size(), pages: int(pages.Load())}, nil
 }
 
 // SiteZipWorker runs the queued creation. A build failure is recorded in the
@@ -397,14 +446,14 @@ func (w *SiteZipWorker) Timeout(*river.Job[SiteZipArgs]) time.Duration {
 }
 
 func (w *SiteZipWorker) Work(ctx context.Context, job *river.Job[SiteZipArgs]) error {
-	files, size, pages, err := w.store.build(ctx, job.Args.Token)
+	result, err := w.store.build(ctx, job.Args.Token)
 	if err != nil {
 		reason, page := failureOf(err)
 		if reason == ReasonOther {
 			reason = reasonSiteZipFailed
 		}
 		finished := time.Now().UTC()
-		if writeErr := w.store.finish(job.Args.Token, func(state *siteZipState) {
+		if _, writeErr := w.store.finish(job.Args.Token, func(state *siteZipState) {
 			state.Status = "failed"
 			state.FinishedAt = &finished
 			state.FailureReason = reason
@@ -416,15 +465,26 @@ func (w *SiteZipWorker) Work(ctx context.Context, job *river.Job[SiteZipArgs]) e
 		return nil
 	}
 	finished := time.Now().UTC()
-	return w.store.finish(job.Args.Token, func(state *siteZipState) {
+	replaced, err := w.store.finish(job.Args.Token, func(state *siteZipState) {
 		state.Status = "ready"
-		state.Files = files
-		state.SizeBytes = size
+		state.File = result.file
+		state.Files = result.files
+		state.SizeBytes = result.sizeBytes
 		state.CreatedAt = &finished
 		state.FinishedAt = &finished
-		state.PagesDone = pages
-		state.PagesTotal = pages
+		state.PagesDone = result.pages
+		state.PagesTotal = result.pages
 		state.FailureReason = ""
 		state.FailedPage = ""
 	})
+	if err != nil {
+		_ = os.Remove(w.store.zipPath(result.file))
+		return err
+	}
+	if replaced != "" {
+		if err := os.Remove(w.store.zipPath(replaced)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.WarnContext(ctx, "remove replaced site ZIP", "event", "deploy.site_zip_replace_cleanup", "err", err)
+		}
+	}
+	return nil
 }

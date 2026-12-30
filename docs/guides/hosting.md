@@ -100,9 +100,33 @@ After the files are uploaded, Sill's front door is no longer part of a visitor's
 | --- | --- | --- |
 | Netlify | Applied by the host; see the [redirects](https://docs.netlify.com/routing/redirects/) and [headers](https://docs.netlify.com/routing/headers/) documentation | `404.html` at the root is used |
 | Cloudflare Pages | Applied by the host; see the [redirects](https://developers.cloudflare.com/pages/configuration/redirects/) and [headers](https://developers.cloudflare.com/pages/configuration/headers/) documentation | `404.html` at the root is used |
-| Apache | Translate the rules into `.htaccess` or the virtual host, for example `Redirect 301 /old /new`; header rules need `mod_headers` (`Header always set ...`). See [mod_alias](https://httpd.apache.org/docs/2.4/mod/mod_alias.html#redirect), [mod_headers](https://httpd.apache.org/docs/2.4/mod/mod_headers.html) and [ErrorDocument](https://httpd.apache.org/docs/2.4/mod/core.html#errordocument) | `ErrorDocument 404 /404.html` |
-| nginx | Translate the rules into the server configuration, for example `return 301 /new/;` inside a matching `location`; response headers use `add_header`. See [return](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html#return), [add_header](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header) and [error_page](https://nginx.org/en/docs/http/ngx_http_core_module.html#error_page) | `error_page 404 /404.html;` |
+| Apache | Translate the rules into `.htaccess` or the virtual host, for example `RedirectMatch 301 ^/old-about/?$ /about/`; header rules need `mod_headers` (`Header always set ...`), and `speculationrules.json` needs `ForceType application/speculationrules+json`. See [mod_alias](https://httpd.apache.org/docs/2.4/mod/mod_alias.html#redirect), [mod_headers](https://httpd.apache.org/docs/2.4/mod/mod_headers.html) and [ErrorDocument](https://httpd.apache.org/docs/2.4/mod/core.html#errordocument) | `ErrorDocument 404 /404.html` |
+| nginx | Translate the rules into the server configuration, for example `location = /old-about { return 301 /about/; }`; response headers use `add_header ... always` so they also apply to a 404, and `speculationrules.json` needs its content type overridden. See [return](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html#return), [add_header](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header) and [error_page](https://nginx.org/en/docs/http/ngx_http_core_module.html#error_page) | `error_page 404 /404.html;` |
 | Another file host or object store | Check the host's own redirect and header rules; without them the managed redirects and the export's headers do not apply | Check the host's custom error-page setting |
+
+An Apache redirect with `Redirect` appends the rest of the request path, so an exact redirect uses `RedirectMatch`. A `Files` block gives `speculationrules.json` the type `_headers` asks for:
+
+```apache
+RedirectMatch 301 ^/old-about/?$ /about/
+
+<Files "speculationrules.json">
+  ForceType application/speculationrules+json
+</Files>
+```
+
+An nginx `location` without `=` also matches longer paths, so an exact redirect uses `location =`; the address with a trailing slash is a different exact address. `always` sends the header on error responses too:
+
+```nginx
+location = /old-about { return 301 /about/; }
+location = /old-about/ { return 301 /about/; }
+
+location = /speculationrules.json {
+  types { }
+  default_type application/speculationrules+json;
+}
+
+add_header Content-Signal "search=yes, ai-input=yes, ai-train=yes" always;
+```
 
 Only 301, 302 and 307 redirects are active lines in `_redirects`; 410 and 451 responses are listed there as comments because the format cannot express them. On Apache, nginx and hosts with another rule syntax, translate pattern redirects by hand rather than copying the file verbatim. Header blocks matter for the AI content signal and for `Speculation-Rules`; a host that does not apply `_headers` can still serve the pages, but without those response headers.
 

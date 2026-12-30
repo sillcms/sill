@@ -3,6 +3,8 @@ package deploy_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -68,7 +70,7 @@ func TestWriteSiteZipContainsExactlyTheBuildFiles(t *testing.T) {
 		writeBuildFile(t, build, name, body)
 	}
 
-	if err := deploy.WriteSiteZip(build, out); err != nil {
+	if err := deploy.WriteSiteZip(context.Background(), build, out); err != nil {
 		t.Fatalf("WriteSiteZip: %v", err)
 	}
 	got := readZip(t, out)
@@ -92,7 +94,7 @@ func TestWriteSiteZipRefusesALinkOutOfTheBuild(t *testing.T) {
 	}
 	out := filepath.Join(t.TempDir(), "site.zip")
 
-	err := deploy.WriteSiteZip(build, out)
+	err := deploy.WriteSiteZip(context.Background(), build, out)
 	if err == nil {
 		t.Fatal("WriteSiteZip followed a link out of the build")
 	}
@@ -116,7 +118,7 @@ func TestWriteSiteZipConcurrentRunsLeaveOneWholeZIP(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs <- deploy.WriteSiteZip(build, out)
+			errs <- deploy.WriteSiteZip(context.Background(), build, out)
 		}()
 	}
 	wg.Wait()
@@ -143,5 +145,39 @@ func TestWriteSiteZipConcurrentRunsLeaveOneWholeZIP(t *testing.T) {
 	}
 	if !matches(first) && !matches(second) {
 		t.Fatalf("zip mixed two runs: %v", got)
+	}
+}
+
+func TestWriteSiteZipRefusesADirectoryLinkCycle(t *testing.T) {
+	build := t.TempDir()
+	writeBuildFile(t, build, "index.html", "<h1>home</h1>")
+	writeBuildFile(t, build, "assets/style.css", "body{}")
+	if err := os.Symlink("..", filepath.Join(build, "assets", "parent")); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "site.zip")
+
+	err := deploy.WriteSiteZip(context.Background(), build, out)
+	if err == nil {
+		t.Fatal("WriteSiteZip followed a directory link back into the build")
+	}
+	if _, statErr := os.Stat(out); statErr == nil {
+		t.Fatal("a refused directory link left a ZIP behind")
+	}
+}
+
+func TestWriteSiteZipStopsWhenCanceled(t *testing.T) {
+	build := t.TempDir()
+	writeBuildFile(t, build, "index.html", "<h1>home</h1>")
+	out := filepath.Join(t.TempDir(), "site.zip")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := deploy.WriteSiteZip(ctx, build, out)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("WriteSiteZip with a canceled context = %v, want context.Canceled", err)
+	}
+	if _, statErr := os.Stat(out); statErr == nil {
+		t.Fatal("a canceled packaging run left a ZIP behind")
 	}
 }
