@@ -206,7 +206,7 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
   };
   const mayUseAutomatic = connection.first_publish_done;
   const address = safeHostAddress(connection.address);
-  const off = connection.restored || !connection.enabled || uploadUnavailableReason !== '';
+  const off = connection.restored || !connection.enabled || Boolean(uploadUnavailableReason);
   const running = historyQuery.data?.runs.find((entry) => entry.status === 'running' && (entry.kind === 'publish' || entry.kind === 'republish'));
   const publishing = off || !running || (running.kind !== 'republish' && !connection.auto_publish) ? undefined : running;
   const failureIsNewest = Boolean(
