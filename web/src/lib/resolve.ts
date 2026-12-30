@@ -5,7 +5,8 @@
 // home's own address redirects to the language root, and a list's page/1/
 // redirects to the list.
 import { builtinContentModel, type ContentModel, type ContentType, type Language, type SiteSettings } from "./cms";
-import { entryListPath, homePath, isBuiltinTaxonomy, isConfiguredHome, termPath } from "./paths";
+import { entryListPath, entryPath, homePath, isBuiltinTaxonomy, isConfiguredHome, termPath } from "./paths";
+import { canonicalSlug } from "./slug";
 import { homeFor } from "./site";
 
 export type EntryResolution = { kind: "entry"; type: string; lang: string; slug: string };
@@ -16,7 +17,6 @@ export type RedirectResolution = { kind: "redirect"; location: string };
 export type NotFoundResolution = { kind: "not-found" };
 export type PathResolution = EntryResolution | ArchiveResolution | TermResolution | SearchResolution | RedirectResolution | NotFoundResolution;
 
-const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // No leading zeros, so every page has one URL; six digits keeps offsets sane.
 const pagePattern = /^[1-9][0-9]{0,5}$/;
 
@@ -28,12 +28,12 @@ function pageNumber(segments: string[]): number {
   return first === "page" && second !== undefined && pagePattern.test(second) ? Number(second) : 0;
 }
 
-function segmentsFor(pathname: string): string[] {
+function segmentsFor(pathname: string): string[] | null {
   let path = pathname.split(/[?#]/, 1)[0] ?? "";
   try {
     path = decodeURIComponent(path);
   } catch {
-    return [];
+    return null;
   }
   return path.split("/").filter(Boolean);
 }
@@ -74,11 +74,17 @@ function archiveResolution(type: ContentType, rest: string[], lang: string, lang
   return undefined;
 }
 
-function entrySlug(type: ContentType, rest: string[]): string | undefined {
+// The decoded slug of a type's entry at rest and its canonical spelling, or
+// undefined when the segments are not an entry address of the type or the slug
+// breaks the grammar. A non-canonical spelling still names the entry: the
+// resolver answers it with the one redirect to the canonical encoded address.
+function entrySlug(type: ContentType, rest: string[]): { slug: string; canonical: string } | undefined {
   const segments = patternSegments(type);
   if (segments.length === 0 || rest.length !== segments.length || !startsWithSegments(rest, segments.slice(0, -1))) return undefined;
   const slug = rest[rest.length - 1];
-  return slug !== undefined && slugPattern.test(slug) ? slug : undefined;
+  if (slug === undefined) return undefined;
+  const canonical = canonicalSlug(slug);
+  return canonical === null ? undefined : { slug, canonical };
 }
 
 // The key of the taxonomy whose archives are under /<segment>/.
@@ -91,6 +97,7 @@ export function resolveRequestPath(pathname: string, langs: Language[], settings
   const fallback = defaultLanguage(langs);
   if (!fallback) return { kind: "not-found" };
   const segments = segmentsFor(pathname);
+  if (!segments) return { kind: "not-found" };
   const { lang, rest } = matchLanguagePrefix(segments, langs);
   const activeLang = lang ?? fallback;
   const entry = (type: string, slug: string): EntryResolution | RedirectResolution =>
@@ -104,7 +111,11 @@ export function resolveRequestPath(pathname: string, langs: Language[], settings
   const taxonomy = taxonomyAt(rest[0] ?? "", model);
   if (taxonomy && (rest.length === 2 || rest.length === 4)) {
     const slug = rest[1];
-    if (slug === undefined || !slugPattern.test(slug)) return { kind: "not-found" };
+    const canonical = slug === undefined ? null : canonicalSlug(slug);
+    if (slug === undefined || canonical === null) return { kind: "not-found" };
+    if (canonical !== slug) {
+      return { kind: "redirect", location: encodeURI(termPath({ taxonomy, slug: canonical, lang: activeLang.code }, langs, model)) };
+    }
     if (rest.length === 2) return { kind: "term", taxonomy, lang: activeLang.code, slug, page: 1 };
     const page = pageNumber(rest.slice(2));
     if (page === 1) return { kind: "redirect", location: termPath({ taxonomy, slug, lang: activeLang.code }, langs, model) };
@@ -117,8 +128,15 @@ export function resolveRequestPath(pathname: string, langs: Language[], settings
     if (archive) return archive;
   }
   for (const type of model.types) {
-    const slug = entrySlug(type, rest);
-    if (slug) return entry(type.key, slug);
+    const match = entrySlug(type, rest);
+    if (!match) continue;
+    if (match.canonical !== match.slug) {
+      // The redirect is worked out from the path alone; whether the page
+      // exists is the next request's lookup, so an ordinary hit costs nothing.
+      const target = entryPath({ type: type.key, slug: match.canonical, lang: activeLang.code }, langs, settings, model);
+      if (target !== "") return { kind: "redirect", location: encodeURI(target) };
+    }
+    return entry(type.key, match.canonical);
   }
   return { kind: "not-found" };
 }

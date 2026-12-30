@@ -63,7 +63,7 @@ test("resolves posts and pages to exact public API lookups", () => {
 
 test("rejects paths that cannot be entries", () => {
   expect(resolveRequestPath("/blog/a/b/", langs)).toEqual({ kind: "not-found" });
-  expect(resolveRequestPath("/de/blog/Bad/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/de/blog/Bad/", langs)).toEqual({ kind: "redirect", location: "/de/blog/bad/" });
   expect(resolveRequestPath("/unknown/deep/path/", langs)).toEqual({ kind: "not-found" });
 });
 
@@ -72,6 +72,7 @@ test("resolves category and tag archives per language", () => {
   expect(resolveRequestPath("/de/tag/go-lang/", langs)).toEqual({ kind: "term", taxonomy: "tag", lang: "de", slug: "go-lang", page: 1 });
   expect(resolveRequestPath("/category/", langs)).toEqual({ kind: "entry", type: "page", lang: "en", slug: "category" });
   expect(resolveRequestPath("/tag/Bad_Slug/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/tag/Bad/", langs)).toEqual({ kind: "redirect", location: "/tag/bad/" });
   expect(resolveRequestPath("/category/a/b/", langs)).toEqual({ kind: "not-found" });
 });
 
@@ -101,7 +102,7 @@ test("resolves a declared taxonomy's archives from its URL pattern", () => {
   expect(resolve("/de/topics/klima/page/2/")).toEqual({ kind: "term", taxonomy: "topic", lang: "de", slug: "klima", page: 2 });
   expect(resolve("/de/topics/klima/page/1/")).toEqual({ kind: "redirect", location: "/de/topics/klima/" });
   expect(resolve("/topics/climate/page/01/")).toEqual({ kind: "not-found" });
-  expect(resolve("/topics/Climate/")).toEqual({ kind: "not-found" });
+  expect(resolve("/topics/Climate/")).toEqual({ kind: "redirect", location: "/topics/climate/" });
   // The address above the archives belongs to a page.
   expect(resolve("/topics/")).toEqual({ kind: "entry", type: "page", lang: "en", slug: "topics" });
   expect(resolve("/category/news/")).toEqual({ kind: "term", taxonomy: "category", lang: "en", slug: "news", page: 1 });
@@ -110,4 +111,28 @@ test("resolves a declared taxonomy's archives from its URL pattern", () => {
 test("a taxonomy has no archives at its key, without a URL pattern or undeclared", () => {
   for (const path of ["/topic/climate/", "/series/part-one/"]) expect(resolveRequestPath(path, langs, undefined, modelWithTopic())).toEqual({ kind: "not-found" });
   expect(resolveRequestPath("/topics/climate/", langs, undefined, modelWithEvent())).toEqual({ kind: "not-found" });
+});
+
+test("resolves encoded and raw Unicode slugs to the decoded slug", () => {
+  const encoded = "/blog/%D9%85%D8%B9%D9%84%D9%88%D9%85%D8%A7%D8%AA-%D8%A7%D9%84%D8%B2%D9%88%D8%A7%D8%B1/";
+  expect(resolveRequestPath(encoded, langs)).toEqual({ kind: "entry", type: "post", lang: "en", slug: "معلومات-الزوار" });
+  expect(resolveRequestPath("/blog/معلومات-الزوار/", langs)).toEqual({ kind: "entry", type: "post", lang: "en", slug: "معلومات-الزوار" });
+  expect(resolveRequestPath("/he/blog/שלום-עולם/", langs)).toEqual({ kind: "entry", type: "post", lang: "he", slug: "שלום-עולם" });
+  expect(resolveRequestPath("/tag/معلومات/", langs)).toEqual({ kind: "term", taxonomy: "tag", lang: "en", slug: "معلومات", page: 1 });
+});
+
+test("another spelling of an address redirects once to its canonical encoded form", () => {
+  // Uppercase, and decomposed Unicode, are spellings of the canonical slug.
+  expect(resolveRequestPath("/blog/معلومات-الزوار%2Fbad/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/de/blog/SHALOM/", langs)).toEqual({ kind: "redirect", location: "/de/blog/shalom/" });
+  const decomposed = "/blog/cafe%CC%81/"; // café as "cafe" + combining acute
+  expect(resolveRequestPath(decomposed, langs)).toEqual({ kind: "redirect", location: "/blog/caf%C3%A9/" });
+  const upperArabic = "/tag/%D9%85%D8%B9%D9%84%D9%88%D9%85%D8%A7%D8%AA/";
+  expect(resolveRequestPath(upperArabic, langs)).toEqual({ kind: "term", taxonomy: "tag", lang: "en", slug: "معلومات", page: 1 });
+});
+
+test("malformed and doubly escaped paths stay not found", () => {
+  expect(resolveRequestPath("/blog/%E0%A4%/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/%2561bout/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/blog/%61bout/", langs)).toEqual({ kind: "entry", type: "post", lang: "en", slug: "about" });
 });

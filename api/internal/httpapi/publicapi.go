@@ -22,6 +22,7 @@ import (
 	"gocms/api/internal/publicapi"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/settings"
+	"gocms/api/internal/slug"
 	"gocms/api/internal/terms"
 	"gocms/api/openapi"
 )
@@ -283,7 +284,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		entry, translations, termList, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), c.Params("slug"), fallback)
+		entry, translations, termList, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), canonicalSlugParam(c), fallback)
 		if err != nil {
 			return err
 		}
@@ -348,7 +349,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, c.Params("lang")) {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
-		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), c.Params("slug"))
+		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), canonicalSlugParam(c))
 		if err != nil {
 			return err
 		}
@@ -390,7 +391,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, c.Params("lang")) {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
-		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), c.Params("slug"))
+		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), canonicalSlugParam(c))
 		if err != nil {
 			return err
 		}
@@ -598,6 +599,21 @@ func publicFallback(ctx context.Context, d Deps, langs []content.Language) (cont
 		}
 	}
 	return content.Fallback{}, nil
+}
+
+// canonicalSlugParam reads a slug parameter as writes store it: percent-decoded
+// and canonicalised. A spelling that decodes or canonicalises to nothing valid
+// is left as it came, so its lookup misses as before.
+func canonicalSlugParam(c fiber.Ctx) string {
+	raw := c.Params("slug")
+	decoded, err := url.PathUnescape(raw)
+	if err != nil {
+		decoded = raw
+	}
+	if canonical, err := slug.Canonical(decoded); err == nil {
+		return canonical
+	}
+	return decoded
 }
 
 // entryURLs builds the absolute addresses of published entries.
