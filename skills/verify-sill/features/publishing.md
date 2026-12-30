@@ -1,7 +1,7 @@
 ---
 id: publishing
 sources: [admin/src/routes/_app/publishing.tsx, admin/src/publishing-host.ts, admin/src/publishing-host-card.tsx, admin/src/routes/_app/cache.tsx, admin/src/deploys.ts, admin/src/cache.ts, admin/src/publishing.css, api/internal/sitecache/**, api/internal/purgeurls/**, api/internal/deploy/**, api/internal/settings/cache.go, api/internal/httpapi/deploys.go, api/internal/httpapi/cache.go]
-last-verified: fb0f0921 2026-12-23
+last-verified: 186989f1 2026-12-30
 ---
 # Publishing
 

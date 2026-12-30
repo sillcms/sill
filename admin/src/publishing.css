@@ -285,11 +285,6 @@
   color: var(--ink);
 }
 
-.pb-progress-line span:last-child {
-  color: var(--mut);
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-}
 
 .pb-progressbar {
   height: 6px;
@@ -326,7 +321,6 @@
   font-weight: 700;
 }
 
-
 @keyframes pb-progress-indeterminate {
   from {
     translate: -100% 0;
@@ -336,7 +330,6 @@
     translate: 250% 0;
   }
 }
-
 @media (prefers-reduced-motion: no-preference) {
   .pb-progressbar span {
     animation: pb-progress-indeterminate 1.4s linear infinite;
