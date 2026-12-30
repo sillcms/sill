@@ -737,3 +737,31 @@ test('an environment-configured connection is read-only and says the server conf
   expect(button(card as HTMLElement, 'Replace key')).toBeUndefined();
   expect(button(card as HTMLElement, 'Disconnect')).toBeUndefined();
 });
+
+test('a restored connection says publishing is off and can be turned on again', async () => {
+  const puts: unknown[] = [];
+  let connection = hostConnection({ restored: true, enabled: false });
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      const body = JSON.parse(String(init?.body));
+      puts.push(body);
+      connection = hostConnection({ restored: false, enabled: true, auto_publish: Boolean(body.auto_publish) });
+      return json(connection);
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  const warning = 'Publishing is off because this connection was restored from a backup. Turn it on again when the key should be used for publishing.';
+  await waitFor(() => host.textContent?.includes(warning) === true, 'the restored warning');
+
+  const turnOn = button(host, 'Turn publishing on');
+  expect(turnOn).toBeDefined();
+  await act(async () => turnOn?.click());
+  await waitFor(() => host.textContent?.includes(warning) === false, 'the restored warning to go');
+
+  expect(puts).toEqual([{ auto_publish: false, enabled: true }]);
+});

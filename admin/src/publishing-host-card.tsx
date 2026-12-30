@@ -200,6 +200,18 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
           <dd>Saved and hidden</dd>
         </div>
       </dl>
+      {connection.restored && (
+        <div className="pg-alert" role="status">
+          <p>Publishing is off because this connection was restored from a backup. Turn it on again when the key should be used for publishing.</p>
+          {mayManage && (
+            <div className="pg-row">
+              <Button variant="primary" onClick={() => settings.mutate({ auto_publish: false, enabled: true })} busy={settings.isPending}>
+                Turn publishing on
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
       <div className="pb-auto">
         <div className="pb-auto-copy">
           <span id="pb-auto-label">Publish changes automatically</span>
@@ -213,7 +225,7 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
         </div>
         <Switch
           checked={connection.auto_publish}
-          disabled={!mayManage || !mayUseAutomatic || settings.isPending}
+          disabled={!mayManage || !mayUseAutomatic || connection.restored || settings.isPending}
           onCheckedChange={(next) => settings.mutate({ auto_publish: next, enabled: connection.enabled })}
           aria-labelledby="pb-auto-label"
         >
