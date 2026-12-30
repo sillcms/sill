@@ -32,8 +32,12 @@ type Host interface {
 	Kind() string
 	Test(ctx context.Context, creds HostCredentials) (HostTestResult, error)
 	Projects(ctx context.Context, creds HostCredentials) ([]HostProject, error)
+	EnsureProject(ctx context.Context, creds HostCredentials, name string) (HostProject, error)
 }
 
 // ErrHostKeyRefused means the host would not accept the credential. Its text
 // is safe to show; host error bodies are never copied into it.
 var ErrHostKeyRefused = errors.New("the host refused the API key")
+
+// ErrHostProjectMissing means the host account has no project of that name.
+var ErrHostProjectMissing = errors.New("the host project does not exist")

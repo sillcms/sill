@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,39 +105,100 @@ func (h *CloudflareHost) project(ctx context.Context, creds HostCredentials) (Ho
 		return HostProject{}, errors.New("cloudflare account id or project is not identifier-shaped")
 	}
 	var answer struct {
-		Result struct {
-			ID               string   `json:"id"`
-			Name             string   `json:"name"`
-			Subdomain        string   `json:"subdomain"`
-			Domains          []string `json:"domains"`
-			ProductionBranch string   `json:"production_branch"`
-		} `json:"result"`
+		Result cloudflareProject `json:"result"`
 	}
 	path := "/accounts/" + url.PathEscape(creds.AccountID) + "/pages/projects/" + url.PathEscape(creds.Project)
 	if err := h.get(ctx, creds, path, nil, &answer); err != nil {
+		if status, ok := errors.AsType[cloudflareStatusError](err); ok && status.code == http.StatusNotFound {
+			return HostProject{}, ErrHostProjectMissing
+		}
 		return HostProject{}, err
 	}
-	address := "https://" + answer.Result.Subdomain
-	if len(answer.Result.Domains) > 0 {
-		address = "https://" + answer.Result.Domains[0]
+	return answer.Result.hostProject(), nil
+}
+
+func (h *CloudflareHost) EnsureProject(ctx context.Context, creds HostCredentials, name string) (HostProject, error) {
+	if !cloudflareProjectName.MatchString(name) {
+		return HostProject{}, errors.New("cloudflare project is not identifier-shaped")
 	}
-	return HostProject{
-		ID: answer.Result.ID, Name: answer.Result.Name, Address: address, ProductionBranch: answer.Result.ProductionBranch,
-	}, nil
+	lookUp := creds
+	lookUp.Project = name
+	project, err := h.project(ctx, lookUp)
+	if err == nil {
+		return project, nil
+	}
+	if !errors.Is(err, ErrHostProjectMissing) {
+		return HostProject{}, err
+	}
+	branch := creds.Branch
+	if branch == "" {
+		branch = "main"
+	}
+	body, err := json.Marshal(map[string]string{"name": name, "production_branch": branch})
+	if err != nil {
+		return HostProject{}, err
+	}
+	var answer struct {
+		Result cloudflareProject `json:"result"`
+	}
+	path := "/accounts/" + url.PathEscape(creds.AccountID) + "/pages/projects"
+	if err := h.post(ctx, creds, path, body, &answer); err != nil {
+		return HostProject{}, err
+	}
+	return answer.Result.hostProject(), nil
+}
+
+type cloudflareProject struct {
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	Subdomain        string   `json:"subdomain"`
+	Domains          []string `json:"domains"`
+	ProductionBranch string   `json:"production_branch"`
+}
+
+func (p cloudflareProject) hostProject() HostProject {
+	address := "https://" + p.Subdomain
+	if len(p.Domains) > 0 {
+		address = "https://" + p.Domains[0]
+	}
+	return HostProject{ID: p.ID, Name: p.Name, Address: address, ProductionBranch: p.ProductionBranch}
+}
+
+func (h *CloudflareHost) post(ctx context.Context, creds HostCredentials, path string, body []byte, out any) error {
+	req, err := cloudflareRequest(ctx, http.MethodPost, path, nil, body)
+	if err != nil {
+		return err
+	}
+	return h.send(creds, req, out)
 }
 
 func (h *CloudflareHost) get(ctx context.Context, creds HostCredentials, path string, query url.Values, out any) error {
-	u, err := url.Parse(cloudflareAPIBase + path)
+	req, err := cloudflareRequest(ctx, http.MethodGet, path, query, nil)
 	if err != nil {
 		return err
+	}
+	return h.send(creds, req, out)
+}
+
+func cloudflareRequest(ctx context.Context, method, path string, query url.Values, body []byte) (*http.Request, error) {
+	u, err := url.Parse(cloudflareAPIBase + path)
+	if err != nil {
+		return nil, err
 	}
 	if query != nil {
 		u.RawQuery = query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
+}
+
+func (h *CloudflareHost) send(creds HostCredentials, req *http.Request, out any) error {
 	req.Header.Set("Authorization", "Bearer "+creds.Token)
 	resp, err := h.http.Do(req)
 	if err != nil {
@@ -151,6 +213,10 @@ func (h *CloudflareHost) get(ctx context.Context, creds HostCredentials, path st
 	}
 	return nil
 }
+
+type cloudflareStatusError struct{ code int }
+
+func (e cloudflareStatusError) Error() string { return fmt.Sprintf("cloudflare answered %d", e.code) }
 
 func cloudflareFailure(status int, body io.Reader) error {
 	var answer struct {
@@ -167,5 +233,5 @@ func cloudflareFailure(status int, body io.Reader) error {
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return ErrHostKeyRefused
 	}
-	return fmt.Errorf("cloudflare answered %d", status)
+	return cloudflareStatusError{code: status}
 }

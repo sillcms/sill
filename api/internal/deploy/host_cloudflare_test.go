@@ -62,6 +62,10 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":[{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main"}],"result_info":{"page":1,"per_page":10,"count":1,"total_count":1,"total_pages":1}}`)
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one":
 		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main"}}`)
+	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-two":
+		// No real missing-project answer is recorded; the client keys only on the status.
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, `{"success":false,"errors":[],"messages":[],"result":null}`)
 	case "POST /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects":
 		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"project-id-two","name":"site-two","subdomain":"site-two.pages.dev","production_branch":"main"}}`)
 	default:
@@ -406,5 +410,26 @@ func TestCloudflareStandInRefusesUndocumentedRequests(t *testing.T) {
 				t.Errorf("check error = %v, want one containing %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestCloudflareHostCreatesAMissingProject(t *testing.T) {
+	standin := newCloudflareStandIn(t)
+	host := deploy.NewCloudflareHost(cloudflareClient(standin.server.URL))
+	creds := deploy.HostCredentials{
+		Token:     "cf-test-token",
+		AccountID: "0123456789abcdef0123456789abcdef",
+		Branch:    "main",
+	}
+	project, err := host.EnsureProject(t.Context(), creds, "site-two")
+	if err != nil {
+		t.Fatalf("EnsureProject: %v", err)
+	}
+	want := deploy.HostProject{ID: "project-id-two", Name: "site-two", Address: "https://site-two.pages.dev", ProductionBranch: "main"}
+	if project != want {
+		t.Errorf("EnsureProject = %+v, want %+v", project, want)
+	}
+	if len(standin.requests) != 2 || standin.requests[0].Method != http.MethodGet || standin.requests[1].Method != http.MethodPost {
+		t.Fatalf("requests = %d, want a project read followed by a create", len(standin.requests))
 	}
 }
