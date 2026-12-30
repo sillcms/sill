@@ -75,6 +75,7 @@ type Deps struct {
 	Email         *emailsettings.Store
 	Backups       *backups.Store
 	Exports       *exports.Store
+	SiteZips      *deploy.SiteZipStore
 	Imports       *importer.Store
 	// ImportMaxBytes caps one WXR upload; zero uses importer.MaxWXRBytes. It
 	// exists so tests can exercise the oversize rejection without a large file.
@@ -274,6 +275,7 @@ func New(d Deps) *fiber.App {
 	registerSeoCheckRoutes(adm, d)
 	registerBackupRoutes(adm, d)
 	registerExportRoutes(adm, d)
+	registerSiteZipRoutes(adm, d)
 	registerImportRoutes(adm, d)
 	registerWebhookRoutes(adm, d)
 	registerHomeRoutes(adm, d)
