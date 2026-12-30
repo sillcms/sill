@@ -844,12 +844,21 @@ test('a restored connection says publishing is off and can be turned on again', 
   const warning = 'Publishing is off because this connection was restored from a backup. Turn it on again when the key should be used for publishing.';
   await waitFor(() => host.textContent?.includes(warning) === true, 'the restored warning');
 
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes(warning));
+  if (!card) throw new Error('no restored host card');
+  expect(card.querySelector('.ui-badge')?.textContent).toBe('Publishing is off');
+  expect(card.textContent).not.toContain('Published. The new version is online.');
+  expect(card.textContent).not.toContain('Nothing is uploaded until you press Publish now.');
+  expect(button(host, 'Publish now')).toBeUndefined();
+  expect(button(host, 'Republish site')).toBeDefined();
+
   const turnOn = button(host, 'Turn publishing on');
   expect(turnOn).toBeDefined();
   await act(async () => turnOn?.click());
   await waitFor(() => host.textContent?.includes(warning) === false, 'the restored warning to go');
 
   expect(puts).toEqual([{ auto_publish: false, enabled: true }]);
+  expect(button(host, 'Publish now')).toBeDefined();
 });
 
 test('a person with only integrations read sees the state and no change controls', async () => {

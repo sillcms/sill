@@ -157,18 +157,21 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
   const live = liveQuery.data?.live ?? null;
   const mayUseAutomatic = live !== null;
   const address = safeHostAddress(connection.address);
-  const publishing = historyQuery.data?.runs.find(
-    (entry) => entry.status === 'running' && (entry.kind === 'publish' || entry.kind === 'republish'),
-  );
-  const failed = liveQuery.data?.latest_failed ?? null;
+  const off = connection.restored || !connection.enabled;
+  const publishing = off
+    ? undefined
+    : historyQuery.data?.runs.find((entry) => entry.status === 'running' && (entry.kind === 'publish' || entry.kind === 'republish'));
+  const failed = off ? null : (liveQuery.data?.latest_failed ?? null);
   const failureText = failed ? publishFailureText(failed.failure_reason, live) : '';
   const keyRefused = failed?.failure_reason === PAGES_TOKEN_REFUSED;
-  const published = !publishing && !failed && live !== null;
+  const published = !off && !publishing && !failed && live !== null;
   return (
     <Card
       title="Cloudflare Pages"
       actions={
-        publishing ? (
+        off ? (
+          <Badge tone="warn">Publishing is off</Badge>
+        ) : publishing ? (
           <Badge tone="info">Publishing</Badge>
         ) : failed ? (
           <Badge tone="err">Last publish failed</Badge>
@@ -236,9 +239,11 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
           <span className="pg-note">
             {connection.auto_publish
               ? 'Every change that goes live in Sill is uploaded.'
-              : mayUseAutomatic
-                ? 'Nothing is uploaded until you press Publish now.'
-                : 'Automatic publishing turns on after the first successful publish started by hand.'}
+              : off
+                ? 'Turn publishing on before choosing automatic publishing.'
+                : mayUseAutomatic
+                  ? 'Nothing is uploaded until you press Publish now.'
+                  : 'Automatic publishing turns on after the first successful publish started by hand.'}
           </span>
         </div>
         <Switch
