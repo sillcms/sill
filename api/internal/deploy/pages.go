@@ -212,6 +212,20 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			reason := storedProjectFailure(err)
 			return recordFailure(reason, withReason(reason, fmt.Errorf("pages upload: read the stored host project: %w", err)))
 		}
+		// The build scan and that read take time, in which an administrator can
+		// disconnect, switch publishing off or replace the key.
+		latest, ok, _, err := p.publishCredentials(ctx, event.HostConnectionID)
+		if errors.Is(err, ErrHostConnectionChanged) {
+			return withReason(ReasonPagesConnectionChanged, err)
+		}
+		if err != nil {
+			return err
+		}
+		if !ok || latest.connectionID != creds.connectionID {
+			slog.InfoContext(ctx, "pages upload skipped because the host connection changed", "event", "deploy.pages_upload_skipped")
+			return nil
+		}
+		creds = latest
 		creds.branch = project.ProductionBranch
 	}
 	uploadCtx, cancel := context.WithTimeout(ctx, timeout)
