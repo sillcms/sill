@@ -27,6 +27,7 @@ const ADMINISTRATOR = [
   'deploys:manage',
   'settings:manage',
   'webhooks:manage',
+  'integrations:manage',
   'backups:manage',
   'exports:manage',
   'imports:manage',
