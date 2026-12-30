@@ -111,10 +111,10 @@ func (s *HostConnectionStore) Connect(ctx context.Context, in HostConnectionInpu
 	if token == "" {
 		return HostConnection{}, ValidationError{Msg: "key is required", Field: "key"}
 	}
-	if !validCloudflareIdentifier(in.AccountID) {
+	if !ValidCloudflareIdentifier(in.AccountID) {
 		return HostConnection{}, ValidationError{Msg: "account id is not identifier-shaped", Field: "account_id"}
 	}
-	if !cloudflareProjectName.MatchString(in.Project) {
+	if !ValidCloudflareProjectName(in.Project) {
 		return HostConnection{}, ValidationError{Msg: "project is not identifier-shaped", Field: "project"}
 	}
 	id, err := db.NewID()

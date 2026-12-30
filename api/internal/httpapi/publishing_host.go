@@ -75,6 +75,9 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if in.Project == "" {
+			return deploy.ValidationError{Msg: "project is required", Field: "project"}
+		}
 		project, err := host.Project(c.Context(), creds)
 		if err != nil {
 			countRefusedPublishingKey(c, keyChecks, err)
@@ -208,6 +211,12 @@ func publishingHostCredentials(d Deps, in publishingHostKeyInput) (deploy.Host, 
 	}
 	if in.Key == "" {
 		return nil, deploy.HostCredentials{}, deploy.ValidationError{Msg: "key is required", Field: "key"}
+	}
+	if !deploy.ValidCloudflareIdentifier(in.AccountID) {
+		return nil, deploy.HostCredentials{}, deploy.ValidationError{Msg: "account id is not identifier-shaped", Field: "account_id"}
+	}
+	if in.Project != "" && !deploy.ValidCloudflareProjectName(in.Project) {
+		return nil, deploy.HostCredentials{}, deploy.ValidationError{Msg: "project is not identifier-shaped", Field: "project"}
 	}
 	return host, deploy.HostCredentials{Token: in.Key, AccountID: in.AccountID, Project: in.Project, Branch: "main"}, nil
 }

@@ -66,12 +66,20 @@ func (h *CloudflareHost) Projects(ctx context.Context, creds HostCredentials) ([
 var cloudflareIdentifier = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 var cloudflareProjectName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-func validCloudflareIdentifier(value string) bool {
+// ValidCloudflareIdentifier reports whether value is shaped like a Cloudflare
+// account identifier.
+func ValidCloudflareIdentifier(value string) bool {
 	return value != "" && len(value) <= 64 && cloudflareIdentifier.MatchString(value)
 }
 
+// ValidCloudflareProjectName reports whether value is shaped like a Cloudflare
+// Pages project name.
+func ValidCloudflareProjectName(value string) bool {
+	return cloudflareProjectName.MatchString(value)
+}
+
 func (h *CloudflareHost) projectsPage(ctx context.Context, creds HostCredentials, page int) ([]HostProject, error) {
-	if !validCloudflareIdentifier(creds.AccountID) {
+	if !ValidCloudflareIdentifier(creds.AccountID) {
 		return nil, errors.New("cloudflare account id is not identifier-shaped")
 	}
 	query := url.Values{"page": {fmt.Sprint(page)}, "per_page": {"10"}}
@@ -101,7 +109,7 @@ func (h *CloudflareHost) projectsPage(ctx context.Context, creds HostCredentials
 }
 
 func (h *CloudflareHost) Project(ctx context.Context, creds HostCredentials) (HostProject, error) {
-	if !validCloudflareIdentifier(creds.AccountID) || !cloudflareProjectName.MatchString(creds.Project) {
+	if !ValidCloudflareIdentifier(creds.AccountID) || !ValidCloudflareProjectName(creds.Project) {
 		return HostProject{}, errors.New("cloudflare account id or project is not identifier-shaped")
 	}
 	var answer struct {

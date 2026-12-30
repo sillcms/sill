@@ -96,6 +96,26 @@ func TestPublishingHostConnectsOnlyAfterTheHostAcceptsTheKey(t *testing.T) {
 	}
 }
 
+func TestPublishingHostConnectValidatesIdentifiersBeforeCallingTheHost(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		body  string
+		field string
+	}{
+		{"account", `{"kind":"cloudflare","key":"good-key","account_id":"https://bad.example","project":"site"}`, "account_id"},
+		{"empty project", `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":""}`, "project"},
+		{"project shape", `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"Bad_Name"}`, "project"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, _ := newApp(t)
+			status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, tc.body)
+			if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"`+tc.field+`"`) {
+				t.Fatalf("connect = %d %s, want 422 on %s", status, body, tc.field)
+			}
+		})
+	}
+}
+
 func TestPublishingHostSettingsReplaceKeyRetestAndDisconnect(t *testing.T) {
 	app, pool := newApp(t)
 	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
