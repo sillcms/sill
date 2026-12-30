@@ -12,6 +12,7 @@ import { applyServerErrors } from './form-errors';
 import {
   connectPublishingHost,
   publishingHostKeys,
+  replacePublishingHostKey,
   updatePublishingHostSettings,
   publishingHostStatusQuery,
   testPublishingHostKey,
@@ -80,6 +81,7 @@ export function PublishingHostCard() {
 
 function ConnectedHostCard({ connection, mayManage }: { connection: import('./publishing-host').PublishingHostConnection | null; mayManage: boolean }) {
   const queryClient = useQueryClient();
+  const [replaceOpen, setReplaceOpen] = useState(false);
   const liveQuery = useQuery(liveDeployQuery);
   const historyQuery = useQuery(deployHistoryQuery(1));
   const [settingsError, setSettingsError] = useState('');
@@ -193,7 +195,15 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
       )}
       {mayManage && !publishing && (
         <div className="pg-row">
-          <Button variant={keyRefused ? 'primary' : 'secondary'}>Replace key</Button>
+          <Dialog
+            open={replaceOpen}
+            onOpenChange={setReplaceOpen}
+            trigger={<Button variant={keyRefused ? 'primary' : 'secondary'}>Replace key</Button>}
+            title="Replace the Cloudflare Pages key"
+            description="The new key is checked before it replaces the saved one. It is never shown again."
+          >
+            <ReplaceKeyForm open={replaceOpen} onClose={() => setReplaceOpen(false)} />
+          </Dialog>
           <Button variant="danger">Disconnect</Button>
         </div>
       )}
@@ -214,6 +224,57 @@ function publishFailureText(reason: string, live: { finished_at: string | null; 
     return `The site is too large for Cloudflare Pages. Publish to a different host or make the site smaller.${lastGood}`;
   }
   return `${reason || 'The publish failed.'}${lastGood}`;
+}
+
+
+const ReplaceKeySchema = z.object({ key: z.string() });
+type ReplaceKeyValues = z.infer<typeof ReplaceKeySchema>;
+
+function ReplaceKeyForm({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    clearErrors,
+    formState: { errors },
+  } = useForm<ReplaceKeyValues>({ resolver: zodResolver(ReplaceKeySchema), defaultValues: { key: '' } });
+
+  useEffect(() => {
+    if (!open) reset({ key: '' });
+    // reset's identity changes with each render; the dialog's open state is the boundary.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const submit = handleSubmit(async (values) => {
+    clearErrors();
+    setBusy(true);
+    try {
+      await replacePublishingHostKey(values.key);
+      reset({ key: '' });
+      onClose();
+    } catch (err) {
+      applyServerErrors(err, setError, ['key']);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  return (
+    <form noValidate onSubmit={(event) => event.preventDefault()}>
+      <FormAlert errors={errors} />
+      <Field label="New API token" error={errors.key?.message} description="Stored encrypted and never shown again.">
+        <Input type="password" autoComplete="off" spellCheck={false} {...register('key')} />
+      </Field>
+      <div className="pg-row">
+        <Button variant="primary" onClick={() => void submit()} busy={busy}>
+          {busy ? 'Replacing…' : 'Replace key'}
+        </Button>
+        <Button onClick={onClose}>Cancel</Button>
+      </div>
+    </form>
+  );
 }
 
 function safeHostAddress(address: string): string | undefined {

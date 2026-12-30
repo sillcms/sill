@@ -601,3 +601,36 @@ test('a publish refused by the host key makes Replace key the main action', asyn
   expect(card?.querySelector('[role="status"]')?.textContent).toBe(text);
   expect(button(card as HTMLElement, 'Replace key')?.className).toContain('ui-btn-primary');
 });
+
+test('replace key sends only the new key, closes the dialog and clears it', async () => {
+  const posts: unknown[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
+      posts.push(JSON.parse(String(init?.body)));
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Replace key') !== undefined, 'the replace key button');
+  const opener = button(host, 'Replace key');
+  await act(async () => opener?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+
+  const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
+  if (!key) throw new Error('no replacement key field');
+  expect(key.autocomplete).toBe('off');
+  await fill(key, 'cf-replacement-secret');
+  const replace = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key');
+  await act(async () => replace?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the replace key dialog to close');
+
+  expect(posts).toEqual([{ key: 'cf-replacement-secret' }]);
+  expect(document.querySelector('input[type="password"]')).toBeNull();
+  expect(document.body.innerHTML).not.toContain('cf-replacement-secret');
+  expect(document.activeElement).toBe(opener);
+});
