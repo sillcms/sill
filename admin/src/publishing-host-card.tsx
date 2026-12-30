@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -58,12 +59,14 @@ export function PublishingHostCard() {
       </Card>
     );
   }
+  const uploadUnavailableReason = query.data.upload_available ? '' : query.data.upload_unavailable_reason;
   if (query.data.environment) {
-    return <EnvironmentHostCard environment={query.data.environment} />;
+    return <EnvironmentHostCard environment={query.data.environment} uploadUnavailableReason={uploadUnavailableReason} />;
   }
   if (!query.data.connected) {
     return (
       <Card title="Connect a host" description="Sill builds the pages and uploads them to the host. Visitors keep reading them there, even while this server is off.">
+        {uploadUnavailableReason && <UploadUnavailableNotice reason={uploadUnavailableReason} />}
         <ul className="pb-hosts">
           <li className="pb-host-row">
             <span className="pb-host-mark" aria-hidden>C</span>
@@ -71,7 +74,7 @@ export function PublishingHostCard() {
               <h3>Cloudflare Pages</h3>
               <p>{cloudflareLine}</p>
             </div>
-            {mayManage && (
+            {mayManage && !uploadUnavailableReason && (
               <Dialog
                 open={connectOpen}
                 onOpenChange={setConnectOpen}
@@ -88,14 +91,33 @@ export function PublishingHostCard() {
       </Card>
     );
   }
-  return <ConnectedHostCard connection={query.data.connection} mayManage={mayManage} />;
+  return <ConnectedHostCard connection={query.data.connection} mayManage={mayManage} uploadUnavailableReason={uploadUnavailableReason} />;
 }
 
 
-function EnvironmentHostCard({ environment }: { environment: import('./publishing-host').PublishingHostEnvironment }) {
+function UploadUnavailableNotice({ reason }: { reason: string }) {
+  if (reason === 'publisher_off') {
+    return (
+      <p className="pg-alert" role="status">
+        This server isn't set up to upload the site. Add static and pages to PUBLISHERS in the server configuration, then restart Sill.
+      </p>
+    );
+  }
+  if (reason === 'render_mode') {
+    return (
+      <p className="pg-alert" role="status">
+        The site isn't published as static files. Change <Link to="/settings/publishing">Render mode</Link> in Settings.
+      </p>
+    );
+  }
+  return null;
+}
+
+function EnvironmentHostCard({ environment, uploadUnavailableReason }: { environment: import('./publishing-host').PublishingHostEnvironment; uploadUnavailableReason: string }) {
   const address = safeHostAddress(environment.address);
   return (
     <Card title="Cloudflare Pages" actions={<Badge tone="ok">Connected</Badge>}>
+      {uploadUnavailableReason && <UploadUnavailableNotice reason={uploadUnavailableReason} />}
       <dl className="pg-dl">
         <div className="pg-dl-row">
           <dt>Address</dt>
@@ -111,7 +133,7 @@ function EnvironmentHostCard({ environment }: { environment: import('./publishin
   );
 }
 
-function ConnectedHostCard({ connection, mayManage }: { connection: import('./publishing-host').PublishingHostConnection | null; mayManage: boolean }) {
+function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: { connection: import('./publishing-host').PublishingHostConnection | null; mayManage: boolean; uploadUnavailableReason: string }) {
   const queryClient = useQueryClient();
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
@@ -220,6 +242,7 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
           Published. The new version is online.
         </p>
       )}
+      {uploadUnavailableReason && <UploadUnavailableNotice reason={uploadUnavailableReason} />}
       {publishing && (
         <div role="status" className="pb-progress">
           <div className="pb-progress-line">

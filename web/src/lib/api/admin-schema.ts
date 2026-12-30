@@ -2745,7 +2745,7 @@ export interface paths {
         };
         /**
          * Publishing host connection status
-         * @description The saved publishing host connection, if there is one, and whether the process environment already configures publishing. environment carries no token. connection.key is always the fixed string "saved"; the sealed token is never returned. A stored token the server can no longer open is switched off with automatic publishing when the server next tries to use it. Needs integrations:read.
+         * @description The saved publishing host connection, if there is one, whether the process environment already configures publishing, and whether this server can upload now. upload_unavailable_reason is publisher_off when PUBLISHERS lacks static or pages, render_mode when the site is not in static mode, and empty when upload_available is true. environment carries no token. connection.key is always the fixed string "saved"; the sealed token is never returned. A stored token the server can no longer open is switched off with automatic publishing when the server next tries to use it. Needs integrations:read.
          */
         get: operations["getPublishingHost"];
         put?: never;
@@ -2786,7 +2786,7 @@ export interface paths {
         get?: never;
         /**
          * Connect a publishing host
-         * @description Checks the key, the named existing Cloudflare Pages project and the key's permission to publish to it, seals the token and stores the one publishing host connection. The token is never returned. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Needs integrations:manage.
+         * @description Checks the key, the named existing Cloudflare Pages project and the key's permission to publish to it, seals the token and stores the one publishing host connection. The token is never returned. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. 409 when a host is already connected or PUBLISHERS lacks static or pages. Needs integrations:manage.
          */
         put: operations["connectPublishingHost"];
         post?: never;
@@ -7824,6 +7824,10 @@ export interface components {
         /** @description Publishing host status. environment and connection are null when absent; neither carries a token. */
         PublishingHostStatus: {
             connected: boolean;
+            /** @description True when this server can upload a static build to Cloudflare Pages now */
+            upload_available: boolean;
+            /** @description Why an upload cannot run: publisher_off when PUBLISHERS lacks static or pages, render_mode when the site is not in static mode, empty when upload_available is true */
+            upload_unavailable_reason: string;
             environment: components["schemas"]["PublishingHostEnvironment"] | null;
             connection: components["schemas"]["PublishingHostConnection"] | null;
         };

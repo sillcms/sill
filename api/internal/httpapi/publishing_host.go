@@ -10,6 +10,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
+	sitesettings "gocms/api/internal/settings"
 )
 
 type hostConnectionStore interface {
@@ -22,9 +23,28 @@ type hostConnectionStore interface {
 }
 
 type publishingHostStatus struct {
-	Connected   bool                    `json:"connected"`
-	Environment *deploy.HostEnvironment `json:"environment"`
-	Connection  *deploy.HostConnection  `json:"connection"`
+	Connected               bool                    `json:"connected"`
+	Environment             *deploy.HostEnvironment `json:"environment"`
+	Connection              *deploy.HostConnection  `json:"connection"`
+	UploadAvailable         bool                    `json:"upload_available"`
+	UploadUnavailableReason string                  `json:"upload_unavailable_reason"`
+}
+
+func publishingUploadAvailability(c fiber.Ctx, d Deps) (bool, string, error) {
+	if !d.PublishingUploadsConfigured {
+		return false, "publisher_off", nil
+	}
+	if d.Settings == nil {
+		return true, "", nil
+	}
+	mode, err := d.Settings.RenderMode(c.Context())
+	if err != nil {
+		return false, "", err
+	}
+	if mode != sitesettings.RenderStatic {
+		return false, "render_mode", nil
+	}
+	return true, "", nil
 }
 
 type publishingHostKeyInput struct {
@@ -62,7 +82,11 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 	keyChecks := auth.NewRateLimiter(10, time.Minute)
 	limited := limitBy(keyChecks, byUser, "too many publishing host key checks")
 	adm.Get("/integrations/publishing", auth.Require(auth.CapIntegrationsRead), func(c fiber.Ctx) error {
-		status := publishingHostStatus{Environment: d.PublishingHostEnv}
+		uploadAvailable, uploadUnavailableReason, err := publishingUploadAvailability(c, d)
+		if err != nil {
+			return err
+		}
+		status := publishingHostStatus{Environment: d.PublishingHostEnv, UploadAvailable: uploadAvailable, UploadUnavailableReason: uploadUnavailableReason}
 		if d.HostConnections != nil {
 			connection, err := d.HostConnections.Connection(c.Context())
 			if err != nil && !errors.Is(err, deploy.ErrNoHostConnection) {
@@ -104,6 +128,9 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 	})
 
 	adm.Put("/integrations/publishing/connection", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), limited, func(c fiber.Ctx) error {
+		if !d.PublishingUploadsConfigured {
+			return fiber.NewError(fiber.StatusConflict, "this server is not set up to upload to a publishing host")
+		}
 		if d.HostConnections == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
 		}

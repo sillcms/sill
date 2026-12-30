@@ -158,6 +158,10 @@ type Deps struct {
 	// PublishingHostEnv describes the operator-configured connection that wins
 	// over the stored one, or nil when the environment has none.
 	PublishingHostEnv *deploy.HostEnvironment
+	// PublishingUploadsConfigured reports that PUBLISHERS includes the static
+	// build and the Pages upload. Without both, connecting another host cannot
+	// make an upload run.
+	PublishingUploadsConfigured bool
 }
 
 func New(d Deps) *fiber.App {

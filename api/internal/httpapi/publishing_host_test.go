@@ -61,6 +61,48 @@ func quotedHostVersion(version string) string {
 	return `"` + version + `"`
 }
 
+func TestPublishingHostStatusReportsWhetherUploadsCanRun(t *testing.T) {
+	status := func(configured, staticBuilds bool, defaultMode string) map[string]any {
+		app, _ := newApp(t, func(d *httpapi.Deps) {
+			d.PublishingUploadsConfigured = configured
+			d.Settings.StaticBuilds = staticBuilds
+			d.Settings.DefaultRenderMode = defaultMode
+		})
+		code, body := request(t, app, http.MethodGet, "/api/v1/admin/integrations/publishing", adminToken, "")
+		if code != http.StatusOK {
+			t.Fatalf("publishing status = %d %s, want 200", code, body)
+		}
+		return dataMap(t, body)
+	}
+
+	available := status(true, true, "static")
+	if available["upload_available"] != true || available["upload_unavailable_reason"] != "" {
+		t.Fatalf("static status availability = %v %q, want available without a reason", available["upload_available"], available["upload_unavailable_reason"])
+	}
+	live := status(true, true, "")
+	if live["upload_available"] != false || live["upload_unavailable_reason"] != "render_mode" {
+		t.Fatalf("live status availability = %v %q, want render_mode", live["upload_available"], live["upload_unavailable_reason"])
+	}
+
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		d.PublishingUploadsConfigured = false
+		d.Settings.StaticBuilds = true
+		d.Settings.DefaultRenderMode = "static"
+	})
+	code, body := request(t, app, http.MethodGet, "/api/v1/admin/integrations/publishing", adminToken, "")
+	if code != http.StatusOK {
+		t.Fatalf("publisher-off status = %d %s, want 200", code, body)
+	}
+	off := dataMap(t, body)
+	if off["upload_available"] != false || off["upload_unavailable_reason"] != "publisher_off" {
+		t.Fatalf("publisher-off availability = %v %q, want publisher_off", off["upload_available"], off["upload_unavailable_reason"])
+	}
+	code, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`)
+	if code != http.StatusConflict {
+		t.Fatalf("connect without the pages publisher = %d %s, want 409", code, body)
+	}
+}
+
 func TestPublishingHostConnectionVersionsGuardWrites(t *testing.T) {
 	app, _ := newApp(t)
 	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`

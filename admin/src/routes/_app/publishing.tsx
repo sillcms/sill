@@ -113,8 +113,9 @@ function PublishingPage() {
   }
 
   const connection = hostStatus.data?.connection;
-  const connectedHostPublishes = Boolean(hostStatus.data?.connected && connection?.enabled && !connection.restored);
-  const hostPublishes = Boolean(hostStatus.data?.environment || connectedHostPublishes);
+  const uploadAvailable = hostStatus.data?.upload_available === true;
+  const connectedHostPublishes = Boolean(uploadAvailable && hostStatus.data?.connected && connection?.enabled && !connection.restored);
+  const hostPublishes = Boolean(uploadAvailable && (hostStatus.data?.environment || connectedHostPublishes));
   return (
     <Page className="pb">
       <PageHeader
