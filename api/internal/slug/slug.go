@@ -159,8 +159,9 @@ var latinASCII = map[rune]string{
 	'ı': "i",
 }
 
-// overlongMarks is dropped from a title before it is normalised: past 30 marks
-// Go and JavaScript put them in a different order.
+// overlongMarks is dropped from a title. Past 30 marks Go and JavaScript order
+// them differently, so the title is first decomposed rune by rune, which orders
+// nothing, and normalised as a whole only once the long runs are gone.
 var overlongMarks = regexp.MustCompile(fmt.Sprintf(`\p{M}{%d,}`, maxCombiningRun+1))
 
 // FromTitle derives a slug from a title. Latin accents are dropped with their
@@ -173,36 +174,34 @@ func FromTitle(title string) string {
 	}
 	var out []rune
 	keepMark := false
-	markRun := 0
-	for _, r := range norm.NFD.String(overlongMarks.ReplaceAllString(title, "")) {
+	var decomposed strings.Builder
+	for _, r := range title {
+		decomposed.WriteString(norm.NFD.String(string(r)))
+	}
+	for _, r := range norm.NFD.String(overlongMarks.ReplaceAllString(decomposed.String(), "")) {
 		if spelling, ok := latinASCII[r]; ok {
 			for _, spelled := range spelling {
 				out = append(out, spelled)
 			}
 			keepMark = false
-			markRun = 0
 			continue
 		}
 		switch {
 		case unicode.IsLetter(r):
 			out = append(out, r)
 			keepMark = !unicode.Is(unicode.Latin, r)
-			markRun = 0
 		case unicode.Is(unicode.Nd, r):
 			out = append(out, r)
 			keepMark = true
-			markRun = 0
 		case unicode.Is(unicode.M, r):
-			if keepMark && markRun < maxCombiningRun {
+			if keepMark {
 				out = append(out, r)
 			}
-			markRun++
 		default:
 			if len(out) > 0 && out[len(out)-1] != '-' {
 				out = append(out, '-')
 			}
 			keepMark = false
-			markRun = 0
 		}
 	}
 	slug := strings.Trim(string(out), "-")

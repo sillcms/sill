@@ -177,6 +177,21 @@
   ],
   "titles": [
     {
+      "name": "a long run takes the accent of a precomposed base with it",
+      "title": "\u03ac\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
+      "slug": "α"
+    },
+    {
+      "name": "nine marks after decomposition, precomposed base",
+      "title": "\u03ac\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
+      "slug": "α"
+    },
+    {
+      "name": "nine marks after decomposition, plain base",
+      "title": "α\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
+      "slug": "α"
+    },
+    {
       "name": "more than eight marks in a row are dropped whatever their order",
       "title": "1\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0323 a",
       "slug": "1-a"

@@ -87,8 +87,9 @@ const LATIN_ASCII = new Map<string, string>([
   ['ı', 'i'],
 ]);
 
-// Dropped before normalising: past 30 marks Go and JavaScript put them in a
-// different order.
+// Dropped from a title. Past 30 marks Go and JavaScript order them differently, so
+// the title is first decomposed character by character, which orders nothing, and
+// normalised as a whole only once the long runs are gone.
 const OVERLONG_MARKS = new RegExp(`\\p{M}{${MAX_COMBINING_RUN + 1},}`, 'gu');
 
 type SlugifyOptions = { keepLatinAccents?: boolean };
@@ -100,28 +101,23 @@ type SlugifyOptions = { keepLatinAccents?: boolean };
 export function slugify(title: string, options: SlugifyOptions = {}): string {
   let out = '';
   let keepMark = false;
-  let markRun = 0;
-  for (const rune of title.replace(OVERLONG_MARKS, '').normalize('NFD')) {
+  const decomposed = [...title].map((rune) => rune.normalize('NFD')).join('');
+  for (const rune of decomposed.replace(OVERLONG_MARKS, '').normalize('NFD')) {
     const spelling = LATIN_ASCII.get(rune);
     if (!options.keepLatinAccents && spelling !== undefined) {
       out += spelling;
       keepMark = false;
-      markRun = 0;
     } else if (LETTER.test(rune)) {
       out += rune;
       keepMark = options.keepLatinAccents === true || !LATIN.test(rune);
-      markRun = 0;
     } else if (DIGIT.test(rune)) {
       out += rune;
       keepMark = true;
-      markRun = 0;
     } else if (MARK.test(rune)) {
-      if (keepMark && markRun < MAX_COMBINING_RUN) out += rune;
-      markRun += 1;
+      if (keepMark) out += rune;
     } else {
       if (out !== '' && !out.endsWith('-')) out += '-';
       keepMark = false;
-      markRun = 0;
     }
   }
   const trimmed = truncateSlug(out.replace(/^-+|-+$/g, '').normalize('NFC').toLowerCase().normalize('NFC'));
