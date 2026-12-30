@@ -387,11 +387,12 @@ func TestAReplaceKeepsBothFilesWhenItCannotCheckItsEnd(t *testing.T) {
 		store, held := storeWithOrder(t, f, flaky)
 		// Another session waits for the row and has it once the replace fails.
 		release, blocked := make(chan struct{}), make(chan error, 1)
+		blockedPool := testdb.OpenWithParam(t, f.pool, "application_name", "replace_row_waiter_test")
 		var once sync.Once
 		flaky.onWrite = func() {
 			once.Do(func() {
 				go func() {
-					tx, err := f.pool.Begin(context.Background())
+					tx, err := blockedPool.Begin(context.Background())
 					if err == nil {
 						_, err = tx.Exec(context.Background(), `SELECT 1 FROM media WHERE id = $1 FOR UPDATE`, item.ID)
 						close(held)
@@ -400,7 +401,7 @@ func TestAReplaceKeepsBothFilesWhenItCannotCheckItsEnd(t *testing.T) {
 					}
 					blocked <- err
 				}()
-				waitForLockWait(t, f.pool, &gatedDriver{})
+				waitForLockWait(t, f.pool, nil, "replace_row_waiter_test", "")
 			})
 		}
 		_, err := store.replaceNow(t.Context(), item.ID, bytes.NewReader(newFile), 10<<20, f.owner)
@@ -421,7 +422,8 @@ func TestOverlappingReplacesThatFailBringTheOldFileBack(t *testing.T) {
 	refuseWrites(t, f.pool, "media", false)
 	firstFile, secondFile := pngOf(t, 12, 6, 200), pngOf(t, 16, 6, 90)
 	second := &flakyDriver{Driver: f.driver, key: item.StorageKey}
-	secondStore := NewStore(f.pool, second, f.notify, nil)
+	secondPool := testdb.OpenWithParam(t, f.pool, "application_name", "overlapping_replace_lock_test")
+	secondStore := NewStore(secondPool, second, f.notify, nil)
 	firstStore, held := storeWithOrder(t, f, first)
 
 	var startSecond, awaitFirst sync.Once
@@ -433,7 +435,7 @@ func TestOverlappingReplacesThatFailBringTheOldFileBack(t *testing.T) {
 				_, err := secondStore.replaceNow(context.Background(), item.ID, bytes.NewReader(secondFile), 10<<20, f.owner)
 				secondDone <- err
 			}()
-			waitForLockWait(t, f.pool, &gatedDriver{})
+			waitForLockWait(t, f.pool, nil, "overlapping_replace_lock_test", "")
 		})
 	}
 	second.onWrite = func() {
@@ -891,15 +893,17 @@ func TestARecoveryDeletesNoFileThatTheStorageSaysIsNotThere(t *testing.T) {
 func TestAFailedReplaceDoesNotPutBackADeletedFile(t *testing.T) {
 	f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
 	refuseWrites(t, f.pool, "media", false)
+	deletePool := testdb.OpenWithParam(t, f.pool, "application_name", "failed_replace_delete_lock_test")
+	deleteStore := NewStore(deletePool, f.driver, f.notify, f.store.jobs)
 	deleted := make(chan error, 1)
 	var once sync.Once
 	flaky.onWrite = func() {
 		once.Do(func() {
 			go func() {
-				_, err := f.store.Delete(context.Background(), item.ID, f.owner)
+				_, err := deleteStore.Delete(context.Background(), item.ID, f.owner)
 				deleted <- err
 			}()
-			waitForLockWait(t, f.pool, &gatedDriver{})
+			waitForLockWait(t, f.pool, nil, "failed_replace_delete_lock_test", "")
 		})
 	}
 	_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
@@ -959,15 +963,16 @@ func TestARecoveryPurgesWhatAnotherOnePutBack(t *testing.T) {
 	noPurge := deploy.NotifierFunc(func(context.Context, pgx.Tx, []string) error {
 		return errors.New("the purge is refused")
 	})
+	cleanupPool := testdb.OpenWithParam(t, f.pool, "application_name", "media_cleanup_test")
 	cleaned := make(chan error, 1)
 	var once sync.Once
 	flaky.onWrite = func() {
 		once.Do(func() {
 			f.anHourLater(t)
 			go func() {
-				cleaned <- NewCleanupWorker(f.pool, f.driver, noPurge, f.store.jobs).Work(context.Background(), nil)
+				cleaned <- NewCleanupWorker(cleanupPool, f.driver, noPurge, f.store.jobs).Work(context.Background(), nil)
 			}()
-			waitForLockWait(t, f.pool, &gatedDriver{})
+			waitForLockWait(t, f.pool, nil, "media_cleanup_test", "AND status='live' FOR NO KEY UPDATE")
 		})
 	}
 	_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
