@@ -681,3 +681,112 @@ exit 1
 		t.Fatalf("wrangler invocations = %d, want the first failure and both retries", lines)
 	}
 }
+
+func TestPagesPublisherUsesTheStoredConnectionWhenTheEnvironmentHasNone(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	argsLog := filepath.Join(logDir, "args")
+	envLog := filepath.Join(logDir, "env")
+	command := writeFakeWrangler(t, logDir, `
+printf '%s\n' "$*" > `+argsLog+`
+env | sort > `+envLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "stored-account", Project: "stored-site", ProjectID: "project-id", Address: "https://stored-site.pages.dev",
+	}, "stored-token"); err != nil {
+		t.Fatal(err)
+	}
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	args, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatalf("wrangler did not run: %v", err)
+	}
+	if !strings.Contains(string(args), "--project-name stored-site --branch main") {
+		t.Fatalf("wrangler args = %q, want the stored project", args)
+	}
+	envText, err := os.ReadFile(envLog)
+	if err != nil {
+		t.Fatalf("read env: %v", err)
+	}
+	for _, want := range []string{"CLOUDFLARE_ACCOUNT_ID=stored-account", "CLOUDFLARE_API_TOKEN=stored-token"} {
+		if !strings.Contains(string(envText), want+"\n") {
+			t.Errorf("upload environment misses %s; environment:\n%s", want, envText)
+		}
+	}
+}
+
+func TestPagesPublisherEnvironmentWinsOverTheStoredConnection(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	envLog := filepath.Join(logDir, "env")
+	command := writeFakeWrangler(t, logDir, `
+env | sort > `+envLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "stored-account", Project: "stored-site", ProjectID: "project-id", Address: "https://stored-site.pages.dev",
+	}, "stored-token"); err != nil {
+		t.Fatal(err)
+	}
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.Connections = connections
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	envText, err := os.ReadFile(envLog)
+	if err != nil {
+		t.Fatalf("read env: %v", err)
+	}
+	if !strings.Contains(string(envText), "CLOUDFLARE_ACCOUNT_ID=account-1\n") || strings.Contains(string(envText), "stored-token") {
+		t.Fatalf("upload environment did not use the operator configuration:\n%s", envText)
+	}
+}
+
+func TestPagesPublisherDoesNothingWithoutAPublishableConnection(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	argsLog := filepath.Join(logDir, "args")
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish without a connection: %v", err)
+	}
+	if _, err := os.Stat(argsLog); !os.IsNotExist(err) {
+		t.Fatalf("wrangler ran without a publishable connection; stat error = %v", err)
+	}
+}

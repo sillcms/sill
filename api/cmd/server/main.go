@@ -577,6 +577,8 @@ func main() {
 		CacheHits:                cacheHits,
 		CloudflarePagesProject:   pagesProject,
 		CloudflarePagesOutputDir: pagesOutputDir,
+		HostConnections:          hostConnectionsFor(cfg, pool),
+		PublishingHostEnv:        publishingHostEnvironment(cfg),
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)

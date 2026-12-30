@@ -18,6 +18,7 @@ import (
 )
 
 func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.ModeReader, hookStore *deploy.HookStore) []deploy.Publisher {
+	hostConnections := hostConnectionsFor(cfg, pool)
 	publishers := make([]deploy.Publisher, 0, len(cfg.Publishers)+1)
 	// The redirect cache is invalidated by cache-purge notifications even when
 	// page caching is off or the cache publisher is not configured.
@@ -37,7 +38,7 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.Mo
 				OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
 				AccountID: cfg.CloudflareAccountID, Token: string(cfg.CloudflareAPIToken),
 				Project: cfg.CloudflarePagesProject, Branch: cfg.CloudflarePagesBranch,
-				SiteURL: cfg.SiteURL, Active: staticActive,
+				SiteURL: cfg.SiteURL, Active: staticActive, Connections: hostConnections,
 			}
 		}
 	}
@@ -156,4 +157,26 @@ func cdnTagHeader(cfg config.Config) string {
 // media-file-version:<version>:<key>), which only a URL purge can use.
 func isMediaFileTag(tag string) bool {
 	return strings.HasPrefix(tag, media.FileTagPrefix) || strings.HasPrefix(tag, media.FileVersionTagPrefix)
+}
+
+// hostConnectionsFor opens the admin-saved host connection store. The derived
+// key cannot fail once the configured secret is non-empty.
+func hostConnectionsFor(cfg config.Config, pool *pgxpool.Pool) *deploy.HostConnectionStore {
+	if pool == nil || cfg.SessionEncryptionKey == "" {
+		return nil
+	}
+	connections, err := deploy.NewHostConnectionStore(pool, string(cfg.SessionEncryptionKey))
+	if err != nil {
+		panic("host connection sealing key: " + err.Error())
+	}
+	return connections
+}
+
+// publishingHostEnvironment describes the complete Cloudflare connection in
+// the process environment; a partial one is a configuration error.
+func publishingHostEnvironment(cfg config.Config) *deploy.HostEnvironment {
+	if cfg.CloudflareAccountID == "" && cfg.CloudflareAPIToken == "" && cfg.CloudflarePagesProject == "" {
+		return nil
+	}
+	return &deploy.HostEnvironment{Kind: "cloudflare", Project: cfg.CloudflarePagesProject}
 }

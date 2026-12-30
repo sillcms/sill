@@ -6,6 +6,7 @@ import (
 	"gocms/api/internal/config"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/sitecache"
+	"gocms/api/internal/testdb"
 )
 
 func TestNewPublishersStaticMemoryKeepsRedirectCacheInvalidationFirst(t *testing.T) {
@@ -96,5 +97,23 @@ func TestNewPublishersRunsPagesAfterStatic(t *testing.T) {
 	}
 	if pages.OutputDir != "out" || pages.WebDir != "web" || pages.AccountID != "account" || pages.Token != "token" || pages.Project != "site" || pages.Branch != "main" || pages.SiteURL != "https://site.example" {
 		t.Fatalf("pages publisher = %+v, want the Cloudflare Pages settings", pages)
+	}
+}
+
+func TestNewPublishersWiresTheStoredHostConnection(t *testing.T) {
+	pool := testdb.Open(t)
+	publishers := newPublishers(config.Config{
+		SiteRenderMode: "static", PageCache: "off", Publishers: []string{"pages", "static"},
+		StaticOutputDir: "out", WebDir: "web", StaticBuildTimeout: 1,
+		SessionEncryptionKey: "test session encryption key",
+		SiteURL:              "https://site.example",
+	}, pool, nil, nil)
+
+	pages, ok := publishers[2].(*deploy.PagesPublisher)
+	if !ok {
+		t.Fatalf("third publisher = %T, want *deploy.PagesPublisher", publishers[2])
+	}
+	if pages.Connections == nil {
+		t.Fatal("pages publisher has no stored-connection source")
 	}
 }

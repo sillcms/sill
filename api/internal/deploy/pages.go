@@ -28,6 +28,9 @@ type PagesPublisher struct {
 	Branch    string
 	SiteURL   string
 	Timeout   time.Duration
+	// Connections is the admin-saved publishing connection used when the
+	// environment sets no Cloudflare credentials. Environment credentials win.
+	Connections *HostConnectionStore
 	// Active reports whether the site is in static mode.
 	Active ModeReader
 }
@@ -37,6 +40,34 @@ func (p *PagesPublisher) uploadTimeout() time.Duration {
 		return 5 * time.Minute
 	}
 	return p.Timeout
+}
+
+type pagesCredentials struct {
+	accountID string
+	token     string
+	project   string
+	branch    string
+}
+
+// publishCredentials chooses the operator's environment connection first. A
+// stored connection is used only when the environment has none; a disabled or
+// restored one is no connection at all.
+func (p *PagesPublisher) publishCredentials(ctx context.Context) (pagesCredentials, bool, error) {
+	branch := staticValueOr(p.Branch, "main")
+	if p.AccountID != "" || p.Token != "" || p.Project != "" {
+		return pagesCredentials{accountID: p.AccountID, token: p.Token, project: p.Project, branch: branch}, true, nil
+	}
+	if p.Connections == nil {
+		return pagesCredentials{}, false, nil
+	}
+	stored, err := p.Connections.Credentials(ctx)
+	if errors.Is(err, ErrNoHostConnection) {
+		return pagesCredentials{}, false, nil
+	}
+	if err != nil {
+		return pagesCredentials{}, false, fmt.Errorf("pages upload: read host connection: %w", err)
+	}
+	return pagesCredentials{accountID: stored.AccountID, token: stored.Token, project: stored.Project, branch: branch}, true, nil
 }
 
 func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error {
@@ -61,6 +92,13 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			return nil
 		}
 	}
+	creds, ok, err := p.publishCredentials(ctx)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
 	outputDir, err := filepath.Abs(staticValueOr(p.OutputDir, "./data/site"))
 	if err != nil {
 		return fmt.Errorf("pages upload output dir: %w", err)
@@ -73,11 +111,10 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if err := checkPagesBuildLimits(buildDir); err != nil {
 		var tagged *publisherError
 		if errors.As(err, &tagged) {
-			return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, tagged.reason, err)
+			return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, tagged.reason, err)
 		}
-		return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, ReasonOther, withReason(ReasonOther, err))
+		return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, ReasonOther, withReason(ReasonOther, err))
 	}
-	branch := staticValueOr(p.Branch, "main")
 	timeout := p.uploadTimeout()
 	outputFile, err := os.CreateTemp("", "wrangler-output-*.ndjson")
 	if err != nil {
@@ -106,11 +143,11 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			return fmt.Errorf("pages upload wrangler path: %w", err)
 		}
 	}
-	cmd := exec.CommandContext(uploadCtx, command, "pages", "deploy", buildDir, "--project-name", p.Project, "--branch", branch)
+	cmd := exec.CommandContext(uploadCtx, command, "pages", "deploy", buildDir, "--project-name", creds.project, "--branch", creds.branch)
 	cmd.Dir = webDir
 	cmd.Env = pagesUploadEnviron(os.Environ(), map[string]string{
-		"CLOUDFLARE_ACCOUNT_ID":     p.AccountID,
-		"CLOUDFLARE_API_TOKEN":      p.Token,
+		"CLOUDFLARE_ACCOUNT_ID":     creds.accountID,
+		"CLOUDFLARE_API_TOKEN":      creds.token,
 		"WRANGLER_OUTPUT_FILE_PATH": outputPath,
 		"WRANGLER_SEND_METRICS":     "false",
 		"CI":                        "true",
@@ -134,22 +171,22 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
-		logPagesUploadOutput(ctx, stdout.String()+stderr.String(), p.Token, p.AccountID)
+		logPagesUploadOutput(ctx, stdout.String()+stderr.String(), creds.token, creds.accountID)
 		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) {
-			return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, ReasonPagesTimedOut,
+			return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, ReasonPagesTimedOut,
 				withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))
 		}
 		reason := classifyPagesFailure(readWranglerOutput(outputPath))
-		return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, reason,
+		return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, reason,
 			withReason(reason, fmt.Errorf("pages upload failed: %w", err)))
 	}
 	projectURL, deployed := pagesDeployResult(outputPath)
 	if !deployed {
-		return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, ReasonPagesFailed,
+		return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, ReasonPagesFailed,
 			withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
 	}
 	if err := writePagesState(outputDir, pagesState{
-		Project:    p.Project,
+		Project:    creds.project,
 		SiteURL:    p.SiteURL,
 		URL:        projectURL,
 		UploadedAt: time.Now().UTC(),
