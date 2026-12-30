@@ -1,6 +1,7 @@
 package deploy_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -19,6 +22,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
 )
 
@@ -530,5 +534,57 @@ printf good > "$ASTRO_OUT_DIR/index.html"
 	}
 	if !bytes.Equal(res.body, wantZip) {
 		t.Fatalf("open served %d bytes, want the finished %d-byte ZIP", len(res.body), len(wantZip))
+	}
+}
+
+func TestSiteZipLeavesOutAPendingUploadAPageNames(t *testing.T) {
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	writeSiteZipServiceBuild(t, webDir, `mkdir -p "$ASTRO_OUT_DIR"
+printf '<img src="/media/photo.png"><img src="/media/pending/2026/12/unchecked.png">' > "$ASTRO_OUT_DIR/index.html"
+`)
+	media, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"photo.png", "pending/2026/12/unchecked.png"} {
+		if err := media.Put(t.Context(), key, strings.NewReader("bytes"), 5, "image/png"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool := testdb.Open(t)
+	riverJobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := &deploy.StaticPublisher{Pool: pool, OutputDir: outputDir, WebDir: webDir, BuildCmd: "./build.sh", Timeout: 5 * time.Second, APIURL: "http://api.test", Media: media}
+	store := deploy.NewSiteZipStore(pool, &scriptedSiteZipJobs{inner: riverJobs, pool: pool}, publisher, "https://site.example")
+
+	if _, err := store.Create(t.Context()); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	runSiteZipJob(t, pool, store)
+	_, file, err := store.Open(t.Context())
+	if err != nil {
+		t.Fatalf("open the ZIP: %v", err)
+	}
+	defer func() { _ = file.Close() }()
+	body, err := io.ReadAll(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range archive.File {
+		if !strings.HasSuffix(entry.Name, "/") {
+			names = append(names, entry.Name)
+		}
+	}
+	slices.Sort(names)
+	if want := []string{"index.html", "media/photo.png"}; !slices.Equal(names, want) {
+		t.Fatalf("ZIP files = %q, want %q", names, want)
 	}
 }
