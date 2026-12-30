@@ -116,6 +116,7 @@ const GROUPS: { title: string; items: (Permission & { covers?: Capability })[] }
       { capability: 'tokens:manage_any', label: "Manage everyone's API tokens", short: "everyone's tokens" },
       { capability: 'settings:manage', label: 'Change settings', short: 'settings' },
       { capability: 'webhooks:manage', label: 'Manage webhooks', short: 'webhooks' },
+      { capability: 'integrations:manage', label: 'Manage integrations', short: 'integrations' },
       { capability: 'deploys:manage', label: 'Manage deploys', short: 'deploys' },
       { capability: 'backups:manage', label: 'Manage backups', short: 'backups' },
       { capability: 'exports:manage', label: 'Manage exports', short: 'exports' },
