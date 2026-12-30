@@ -79,7 +79,7 @@ var cloudflareProjectName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 // ValidCloudflareIdentifier reports whether value is shaped like a Cloudflare
 // account identifier.
 func ValidCloudflareIdentifier(value string) bool {
-	return value != "" && len(value) <= 64 && cloudflareIdentifier.MatchString(value)
+	return value != "" && len(value) <= 32 && cloudflareIdentifier.MatchString(value)
 }
 
 // ValidCloudflareProjectName reports whether value is shaped like a Cloudflare
@@ -136,6 +136,24 @@ func (h *CloudflareHost) Project(ctx context.Context, creds HostCredentials) (Ho
 		return HostProject{}, err
 	}
 	return answer.Result.hostProject(), nil
+}
+
+// TestPublish checks that the credential may publish to the named project by
+// asking for a direct-upload token. The token is deliberately decoded into an
+// empty struct: it is proof of permission only and is never kept.
+func (h *CloudflareHost) TestPublish(ctx context.Context, creds HostCredentials) error {
+	if !ValidCloudflareIdentifier(creds.AccountID) || !ValidCloudflareProjectName(creds.Project) {
+		return errors.New("cloudflare account id or project is not identifier-shaped")
+	}
+	var answer struct{}
+	path := "/accounts/" + url.PathEscape(creds.AccountID) + "/pages/projects/" + url.PathEscape(creds.Project) + "/upload-token"
+	if err := h.get(ctx, creds, path, nil, &answer); err != nil {
+		if status, ok := errors.AsType[cloudflareStatusError](err); ok && status.code == http.StatusNotFound {
+			return ErrHostProjectMissing
+		}
+		return err
+	}
+	return nil
 }
 
 type cloudflareProject struct {

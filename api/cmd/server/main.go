@@ -528,7 +528,7 @@ func main() {
 	if slices.Contains(cfg.Publishers, "pages") {
 		pagesProject, pagesOutputDir = cfg.CloudflarePagesProject, cfg.StaticOutputDir
 	}
-	app := httpapi.New(httpapi.Deps{
+	apiDeps := httpapi.Deps{
 		Pool:                     pool,
 		Store:                    contentStore,
 		ContentModel:             contentModel,
@@ -577,9 +577,12 @@ func main() {
 		CacheHits:                cacheHits,
 		CloudflarePagesProject:   pagesProject,
 		CloudflarePagesOutputDir: pagesOutputDir,
-		HostConnections:          hostConnectionsFor(cfg, pool),
 		PublishingHostEnv:        publishingHostEnvironment(cfg),
-	})
+	}
+	if hostConnections := hostConnectionsFor(cfg, pool); hostConnections != nil {
+		apiDeps.HostConnections = hostConnections
+	}
+	app := httpapi.New(apiDeps)
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)
 	if err != nil {

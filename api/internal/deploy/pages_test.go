@@ -58,6 +58,8 @@ func (*pagesHostStub) Test(context.Context, deploy.HostCredentials) (deploy.Host
 	return deploy.HostTestResult{}, nil
 }
 
+func (*pagesHostStub) TestPublish(context.Context, deploy.HostCredentials) error { return nil }
+
 func (*pagesHostStub) Projects(context.Context, deploy.HostCredentials) ([]deploy.HostProject, error) {
 	return nil, nil
 }
@@ -295,6 +297,49 @@ printf '%s
 		t.Fatalf("ReadPagesState: %v", stateErr)
 	}
 	want := "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`."
+	if state.Failure != want {
+		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
+	}
+}
+
+func TestPagesPublisherRefusesAReplacedStoredProjectBeforeUploading(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	argsLog := filepath.Join(logDir, "args")
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "stored-account", Project: "stored-site", ProjectID: "project-id", Address: "https://stored-site.pages.dev",
+	}, "stored-token"); err != nil {
+		t.Fatal(err)
+	}
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+	publisher.Host = &pagesHostStub{project: deploy.HostProject{
+		ID: "replacement-project-id", Name: "stored-site", Address: "https://stored-site.pages.dev", ProductionBranch: "main",
+	}}
+	err = publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+	if err == nil || !strings.Contains(err.Error(), "project was replaced and has to be connected again") {
+		t.Fatalf("Publish error = %v, want the plain replaced-project reason", err)
+	}
+	if _, statErr := os.Stat(argsLog); !os.IsNotExist(statErr) {
+		t.Fatalf("wrangler ran for a replaced stored project; stat error = %v", statErr)
+	}
+	state, stateErr := deploy.ReadPagesState(outputDir, "stored-site")
+	if stateErr != nil {
+		t.Fatalf("ReadPagesState: %v", stateErr)
+	}
+	want := "The Cloudflare Pages project was replaced and has to be connected again."
 	if state.Failure != want {
 		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
 	}

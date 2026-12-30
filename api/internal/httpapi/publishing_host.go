@@ -1,14 +1,25 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
 )
+
+type hostConnectionStore interface {
+	Connection(context.Context) (deploy.HostConnection, error)
+	Connect(context.Context, deploy.HostConnectionInput, string) (deploy.HostConnection, error)
+	CredentialsForCheck(context.Context) (deploy.HostCredentials, error)
+	ReplaceToken(context.Context, uuid.UUID, bool, string) error
+	UpdateSettings(context.Context, uuid.UUID, bool, bool, bool) (deploy.HostConnection, error)
+	Disconnect(context.Context, uuid.UUID, bool) error
+}
 
 type publishingHostStatus struct {
 	Connected   bool                    `json:"connected"`
@@ -65,6 +76,10 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 				countRefusedPublishingKey(c, keyChecks, err)
 				return publishingHostError(err)
 			}
+			if err := host.TestPublish(c.Context(), creds); err != nil {
+				countRefusedPublishingKey(c, keyChecks, err)
+				return publishingHostPublishError(err)
+			}
 		}
 		return sendData(c, fiber.StatusOK, publishingHostTestResult{OK: true, Projects: projects})
 	})
@@ -88,6 +103,10 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostError(err)
+		}
+		if err := host.TestPublish(c.Context(), creds); err != nil {
+			countRefusedPublishingKey(c, keyChecks, err)
+			return publishingHostPublishError(err)
 		}
 		u, _ := auth.UserFromContext(c)
 		connection, err := d.HostConnections.Connect(c.Context(), deploy.HostConnectionInput{
@@ -120,7 +139,10 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if _, err := host.Test(c.Context(), creds); err != nil {
 			return publishingHostError(err)
 		}
-		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
+		if err := host.TestPublish(c.Context(), creds); err != nil {
+			return publishingHostPublishError(err)
+		}
+		noteAudit(c, auditNote{ObjectID: creds.ConnectionID.String(), ObjectName: connection.Label})
 		return sendData(c, fiber.StatusOK, publishingHostTestResult{OK: true})
 	})
 
@@ -172,6 +194,10 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 				countRefusedPublishingKey(c, keyChecks, err)
 				return publishingHostError(err)
 			}
+			if err := host.TestPublish(c.Context(), creds); err != nil {
+				countRefusedPublishingKey(c, keyChecks, err)
+				return publishingHostPublishError(err)
+			}
 		}
 		connection, err := d.HostConnections.UpdateSettings(c.Context(), current.ID, current.Restored, *in.AutoPublish, *in.Enabled)
 		if err != nil {
@@ -222,6 +248,10 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostError(err)
 		}
+		if err := host.TestPublish(c.Context(), creds); err != nil {
+			countRefusedPublishingKey(c, keyChecks, err)
+			return publishingHostPublishError(err)
+		}
 		if err := d.HostConnections.ReplaceToken(c.Context(), connection.ID, connection.Restored, in.Key); err != nil {
 			return err
 		}
@@ -253,6 +283,16 @@ func countRefusedPublishingKey(c fiber.Ctx, limiter *auth.RateLimiter, err error
 	if errors.Is(err, deploy.ErrHostKeyRefused) {
 		limiter.Decide(byUser(c))
 	}
+}
+
+// publishingHostPublishError uses the permission failure's more specific fixed
+// text only for the upload-token check; an ordinary key refusal keeps the
+// general text.
+func publishingHostPublishError(err error) error {
+	if errors.Is(err, deploy.ErrHostKeyRefused) {
+		return deploy.ValidationError{Msg: "the key can read the project but can't publish to it; it needs the permission Account, Cloudflare Pages, Edit", Field: "key"}
+	}
+	return publishingHostError(err)
 }
 
 // publishingHostError turns the fixed host failures into field validation

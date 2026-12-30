@@ -151,7 +151,7 @@ type Deps struct {
 	CloudflarePagesOutputDir string
 	// HostConnections stores the one host connection the admin manages. Nil
 	// keeps only the routes' guards; production wires it with the session key.
-	HostConnections *deploy.HostConnectionStore
+	HostConnections hostConnectionStore
 	// PublishingHosts are the host implementations by kind; nil uses the real
 	// ones, and tests replace them so no credential leaves the machine.
 	PublishingHosts map[string]deploy.Host

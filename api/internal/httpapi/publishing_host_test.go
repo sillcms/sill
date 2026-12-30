@@ -2,11 +2,14 @@ package httpapi_test
 
 import (
 	"bytes"
-	"gocms/api/internal/auth"
+	"context"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
+	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/testdb"
@@ -125,6 +128,151 @@ func TestPublishingHostConnectsOnlyAfterTheHostAcceptsTheKey(t *testing.T) {
 	}
 }
 
+func TestPublishingHostConnectRefusesAKeyThatCannotPublish(t *testing.T) {
+	app, pool := newApp(t)
+	connect := `{"kind":"cloudflare","key":"read-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"key"`) ||
+		!strings.Contains(string(body), "can't publish to it") || !strings.Contains(string(body), "Account, Cloudflare Pages, Edit") {
+		t.Fatalf("connect with a read-only key = %d %s, want 422 on key naming the missing Pages Edit permission", status, body)
+	}
+	if countRows(t, pool, `SELECT count(*) FROM host_connections`) != 0 {
+		t.Fatal("a read-only key connected the publishing host")
+	}
+}
+
+func TestPublishingHostKeyCheckWithAProjectRefusesAKeyThatCannotPublish(t *testing.T) {
+	app, _ := newApp(t)
+	check := `{"kind":"cloudflare","key":"read-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/test", adminToken, check)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"key"`) ||
+		!strings.Contains(string(body), "can't publish to it") || !strings.Contains(string(body), "Account, Cloudflare Pages, Edit") {
+		t.Fatalf("project key check with a read-only key = %d %s, want 422 on key naming the missing Pages Edit permission", status, body)
+	}
+}
+
+func TestPublishingHostReplaceKeyRefusesAKeyThatCannotPublish(t *testing.T) {
+	app, pool := newApp(t)
+	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, body)
+	}
+
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"read-key"}`)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"key"`) ||
+		!strings.Contains(string(body), "can't publish to it") || !strings.Contains(string(body), "Account, Cloudflare Pages, Edit") {
+		t.Fatalf("replace with a read-only key = %d %s, want 422 on key naming the missing Pages Edit permission", status, body)
+	}
+	creds, err := mustHostConnectionStore(t, pool).CredentialsForCheck(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creds.Token != "good-key" {
+		t.Fatalf("stored token after the refused replacement = %q, want good-key", creds.Token)
+	}
+}
+
+func TestPublishingHostRetestRefusesAKeyThatCannotPublish(t *testing.T) {
+	app, pool := newApp(t)
+	hostStore := mustHostConnectionStore(t, pool)
+	if _, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
+	}, "read-key"); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/test", adminToken, `{}`)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"key"`) ||
+		!strings.Contains(string(body), "can't publish to it") || !strings.Contains(string(body), "Account, Cloudflare Pages, Edit") {
+		t.Fatalf("retest of a read-only key = %d %s, want 422 on key naming the missing Pages Edit permission", status, body)
+	}
+}
+
+func TestReenablingARestoredPublishingHostRefusesAKeyThatCannotPublish(t *testing.T) {
+	app, pool := newApp(t)
+	hostStore := mustHostConnectionStore(t, pool)
+	if _, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
+	}, "read-key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true, enabled = false, auto_publish = false`); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"key"`) ||
+		!strings.Contains(string(body), "can't publish to it") || !strings.Contains(string(body), "Account, Cloudflare Pages, Edit") {
+		t.Fatalf("restored enable with a read-only key = %d %s, want 422 on key naming the missing Pages Edit permission", status, body)
+	}
+	var enabled bool
+	if err := pool.QueryRow(t.Context(), `SELECT enabled FROM host_connections`).Scan(&enabled); err != nil {
+		t.Fatal(err)
+	}
+	if enabled {
+		t.Fatal("a read-only key enabled the restored connection")
+	}
+}
+
+type replacingHostConnectionStore struct {
+	*deploy.HostConnectionStore
+	afterConnection func()
+}
+
+func (s *replacingHostConnectionStore) Connection(ctx context.Context) (deploy.HostConnection, error) {
+	connection, err := s.HostConnectionStore.Connection(ctx)
+	if err == nil && s.afterConnection != nil {
+		after := s.afterConnection
+		s.afterConnection = nil
+		after()
+	}
+	return connection, err
+}
+
+func TestPublishingHostRetestAuditsTheConnectionWhoseKeyItTested(t *testing.T) {
+	pool := testdb.Open(t)
+	hostStore := mustHostConnectionStore(t, pool)
+	first, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
+	}, "good-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacing := &replacingHostConnectionStore{HostConnectionStore: hostStore}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		d.HostConnections = replacing
+	})
+	var replacementID uuid.UUID
+	replacing.afterConnection = func() {
+		if _, err := pool.Exec(t.Context(), `DELETE FROM host_connections`); err != nil {
+			t.Errorf("delete the first connection between the retest reads: %v", err)
+		}
+		replacement, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+			Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
+		}, "replacement-key")
+		if err != nil {
+			t.Errorf("connect the replacement between the retest reads: %v", err)
+		}
+		replacementID = replacement.ID
+	}
+	if replacementID == first.ID {
+		t.Fatal("test setup made the replacement before the retest")
+	}
+
+	status, body := request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/test", adminToken, `{}`)
+	if status != http.StatusOK {
+		t.Fatalf("retest = %d %s, want 200", status, body)
+	}
+	var objectID string
+	if err := pool.QueryRow(t.Context(), `SELECT object_id FROM audit_log WHERE action = 'publishing.host_retest'`).Scan(&objectID); err != nil {
+		t.Fatal(err)
+	}
+	if objectID != replacementID.String() {
+		t.Fatalf("retest audit object id = %s, want the tested replacement connection %s", objectID, replacementID)
+	}
+}
+
 func TestPublishingHostAutomaticPublishingNeedsTheFirstManualPublish(t *testing.T) {
 	app, pool := newApp(t)
 	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
@@ -223,6 +371,7 @@ func TestPublishingHostConnectValidatesIdentifiersBeforeCallingTheHost(t *testin
 		field string
 	}{
 		{"account", `{"kind":"cloudflare","key":"good-key","account_id":"https://bad.example","project":"site"}`, "account_id"},
+		{"account over 32 characters", `{"kind":"cloudflare","key":"good-key","account_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","project":"site"}`, "account_id"},
 		{"empty project", `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":""}`, "project"},
 		{"project shape", `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"Bad_Name"}`, "project"},
 	} {

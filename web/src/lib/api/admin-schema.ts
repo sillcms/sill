@@ -2767,7 +2767,7 @@ export interface paths {
         put?: never;
         /**
          * Check a publishing host key
-         * @description Checks an unsaved key with the publishing host and lists the projects it can reach, at most 1,000. kind is cloudflare; account_id is required for it, and project is optional but checked with the host when present. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten checks per user per minute; a refused key counts double. Needs integrations:manage.
+         * @description Checks an unsaved key with the publishing host and lists the projects it can reach, at most 1,000. kind is cloudflare; account_id is required for it, and project is optional but checked with the host when present. A check without project proves only that the key can list projects and does not claim that it can publish; a named project also makes the host prove publishing permission. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten checks per user per minute; a refused key counts double. Needs integrations:manage.
          */
         post: operations["testPublishingHostKey"];
         delete?: never;
@@ -2786,7 +2786,7 @@ export interface paths {
         get?: never;
         /**
          * Connect a publishing host
-         * @description Checks the key and the named existing Cloudflare Pages project, seals the token and stores the one publishing host connection. The token is never returned. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Needs integrations:manage.
+         * @description Checks the key, the named existing Cloudflare Pages project and the key's permission to publish to it, seals the token and stores the one publishing host connection. The token is never returned. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Needs integrations:manage.
          */
         put: operations["connectPublishingHost"];
         post?: never;
@@ -2811,7 +2811,7 @@ export interface paths {
         put?: never;
         /**
          * Retest the saved publishing host key
-         * @description Checks the sealed token with the publishing host again without exposing it. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.
+         * @description Checks the sealed token with the publishing host again without exposing it, including its permission to publish to the connected project. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.
          */
         post: operations["retestPublishingHost"];
         delete?: never;
@@ -2830,7 +2830,7 @@ export interface paths {
         get?: never;
         /**
          * Change publishing host settings
-         * @description Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection marked restored checks the saved key with the host and clears that mark; that write needs an unscoped browser session with a fresh second-step proof and shares the ten key checks per user per minute. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.
+         * @description Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection marked restored checks the saved key with the host, including its publishing permission, and clears that mark; that write needs an unscoped browser session with a fresh second-step proof and shares the ten key checks per user per minute. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.
          */
         put: operations["putPublishingHostSettings"];
         post?: never;
@@ -2851,7 +2851,7 @@ export interface paths {
         put?: never;
         /**
          * Replace the saved publishing host key
-         * @description Checks the replacement key with the host and only then seals it over the stored token. The old token and the replacement never appear in the response. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.
+         * @description Checks the replacement key with the host, including its permission to publish to the connected project, and only then seals it over the stored token. The old token and the replacement never appear in the response. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.
          */
         post: operations["replacePublishingHostKey"];
         delete?: never;
@@ -7865,6 +7865,7 @@ export interface components {
             production_branch: string;
         };
         PublishingHostTestResult: {
+            /** @description True when the key passed the checks the request made. A key check without a project does not check or claim publishing permission. */
             ok: boolean;
             projects: components["schemas"]["PublishingHostProject"][] | null;
         };

@@ -50,6 +50,7 @@ type pagesCredentials struct {
 	accountID          string
 	token              string
 	project            string
+	projectID          string
 	branch             string
 	connectionID       uuid.UUID
 	connectionRestored bool
@@ -74,7 +75,7 @@ func (p *PagesPublisher) publishCredentials(ctx context.Context, manual bool) (p
 		return pagesCredentials{}, false, false, fmt.Errorf("pages upload: read host connection: %w", err)
 	}
 	return pagesCredentials{
-		accountID: stored.AccountID, token: stored.Token, project: stored.Project,
+		accountID: stored.AccountID, token: stored.Token, project: stored.Project, projectID: stored.ProjectID,
 		connectionID: stored.ConnectionID, connectionRestored: stored.ConnectionRestored,
 	}, true, true, nil
 }
@@ -86,6 +87,9 @@ func (p *PagesPublisher) currentStoredProject(ctx context.Context, creds pagesCr
 	project, err := p.Host.Project(ctx, HostCredentials{Token: creds.token, AccountID: creds.accountID, Project: creds.project})
 	if err != nil {
 		return HostProject{}, err
+	}
+	if project.ID != creds.projectID {
+		return HostProject{}, ErrHostProjectReplaced
 	}
 	if project.ProductionBranch == "" {
 		return HostProject{}, errors.New("host project has no production branch")
@@ -140,6 +144,9 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			}
 			if errors.Is(err, ErrHostProjectMissing) {
 				reason = ReasonPagesProjectMissing
+			}
+			if errors.Is(err, ErrHostProjectReplaced) {
+				reason = ReasonPagesProjectReplaced
 			}
 			return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, reason,
 				withReason(reason, fmt.Errorf("pages upload: read the stored host project: %w", err)))
