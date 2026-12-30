@@ -73,7 +73,7 @@ export interface paths {
         };
         /**
          * First-run setup checklist
-         * @description Steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has a second step that counts; left out for a scoped personal token or an OAuth token), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item in the answer is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
+         * @description Steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has a second step that counts; left out for a scoped personal token or an OAuth token), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item in the answer is done; dismissed is true once an administrator hid the checklist. has_homepage is true when the default language root serves the published chosen home entry or the published page with slug home. When it is false, the root serves the latest posts if the post type has a list page, and 404 otherwise. Requires entries:read.
          */
         get: operations["getSetupChecklist"];
         put?: never;
@@ -5377,6 +5377,8 @@ export interface components {
             }[];
             complete: boolean;
             dismissed: boolean;
+            /** @description True when the default language root serves a homepage: the published chosen home entry or the published page with slug home. When false, the root serves the latest posts if the post type has a list page, and 404 otherwise. */
+            has_homepage: boolean;
         };
         HealthCheck: {
             /** @enum {string} */
@@ -8650,6 +8652,8 @@ export interface components {
             changed_since_pin: boolean;
             pinned: components["schemas"]["ReleaseVersion"];
             latest: components["schemas"]["ReleaseVersion"];
+            /** @description Whether comments are closed on the live entry. */
+            live_comments_closed: boolean;
             /** @description The pinned and latest titles differ. */
             title_changed: boolean;
             /** @description The pinned and latest excerpts differ. */
@@ -8735,6 +8739,8 @@ export interface components {
             ready: boolean;
             /** @description True when the entry version moved after the pin. */
             changed_since_pin: boolean;
+            /** @description True in an open, scheduled or failed release when publishing the pin closes comments on the live entry. */
+            closes_comments: boolean;
             pinned_version: number;
             /**
              * Format: uuid

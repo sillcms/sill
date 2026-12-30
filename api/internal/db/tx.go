@@ -16,8 +16,9 @@ type Beginner interface {
 // is returned with it. A write that returns nothing calls pgx.BeginFunc
 // directly; InTx is that call for a write that returns a value.
 //
-// Transactions lock rows in one order, so that two of them never wait for each
-// other: scheduling (auth.LockSchedulingTx), releases, languages
+// Transactions lock in one order, so that two of them never wait for each
+// other: the comment moderation advisory lock (comments.LockModerationTx),
+// then scheduling (auth.LockSchedulingTx), releases, languages
 // (redirects.LockAddressesTx), entries, working drafts, media, terms, users.
 // Within a table, rows are locked by id, and a write that touches several entries
 // locks them all before the first change, FOR NO KEY UPDATE: a row that only

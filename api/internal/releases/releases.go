@@ -61,17 +61,20 @@ type Release struct {
 // entry's current status; Kind is whether the pin was a new entry or an update
 // to a live entry.
 type Entry struct {
-	EntryID         uuid.UUID  `json:"entry_id"`
-	Title           string     `json:"title"`
-	Slug            string     `json:"slug"`
-	Lang            string     `json:"lang"`
-	Stage           string     `json:"stage"`
-	Kind            string     `json:"kind"`
-	Ready           bool       `json:"ready"`
-	ChangedSincePin bool       `json:"changed_since_pin"`
-	PinnedVersion   int        `json:"pinned_version"`
-	AddedBy         *uuid.UUID `json:"added_by,omitempty"`
-	AddedAt         time.Time  `json:"added_at"`
+	EntryID         uuid.UUID `json:"entry_id"`
+	Title           string    `json:"title"`
+	Slug            string    `json:"slug"`
+	Lang            string    `json:"lang"`
+	Stage           string    `json:"stage"`
+	Kind            string    `json:"kind"`
+	Ready           bool      `json:"ready"`
+	ChangedSincePin bool      `json:"changed_since_pin"`
+	// ClosesComments is true when a release that can still publish holds a pin
+	// that closes comments on the live entry, even when nothing changed since the pin.
+	ClosesComments bool       `json:"closes_comments"`
+	PinnedVersion  int        `json:"pinned_version"`
+	AddedBy        *uuid.UUID `json:"added_by,omitempty"`
+	AddedAt        time.Time  `json:"added_at"`
 	// FailureReason says why this entry kept a scheduled run, or a publish
 	// with skip_failed, from publishing it.
 	FailureReason string `json:"failure_reason,omitempty"`
@@ -212,7 +215,8 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID, u *auth.User) (Release, e
 	if err != nil {
 		return Release{}, err
 	}
-	entries, err := s.entries(ctx, id, visibleAuthorID(u))
+	canStillPublish := r.Status == "open" || r.Status == "scheduled" || r.Status == "failed"
+	entries, err := s.entries(ctx, id, visibleAuthorID(u), canStillPublish)
 	if err != nil {
 		return Release{}, err
 	}
@@ -232,15 +236,16 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID, u *auth.User) (Release, e
 	return r, nil
 }
 
-func (s *Store) entries(ctx context.Context, releaseID uuid.UUID, visibleAuthor *uuid.UUID) ([]Entry, error) {
+func (s *Store) entries(ctx context.Context, releaseID uuid.UUID, visibleAuthor *uuid.UUID, canStillPublish bool) ([]Entry, error) {
 	rows, err := s.pool.Query(ctx, `SELECT re.entry_id, coalesce(d.title, e.title), coalesce(d.slug, e.slug), coalesce(d.lang, e.lang),
 		e.status, re.kind, re.pinned_version, (e.version <> re.pinned_version OR e.terms_version <> re.pinned_terms_version),
+		($3::bool AND re.kind = 'update' AND e.status = 'published' AND re.comments_closed AND NOT e.comments_closed),
 		`+readyEntrySQL+`, re.added_by, re.added_at, re.failure_reason
 		FROM release_entries re
 		JOIN entries e ON e.id = re.entry_id
 		LEFT JOIN entry_drafts d ON d.entry_id = e.id
 		WHERE re.release_id = $1 AND ($2::uuid IS NULL OR e.author_id = $2)
-		ORDER BY re.added_at, re.entry_id`, releaseID, visibleAuthor)
+		ORDER BY re.added_at, re.entry_id`, releaseID, visibleAuthor, canStillPublish)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +254,7 @@ func (s *Store) entries(ctx context.Context, releaseID uuid.UUID, visibleAuthor 
 	for rows.Next() {
 		var entry Entry
 		if err := rows.Scan(&entry.EntryID, &entry.Title, &entry.Slug, &entry.Lang, &entry.Stage, &entry.Kind,
-			&entry.PinnedVersion, &entry.ChangedSincePin, &entry.Ready, &entry.AddedBy, &entry.AddedAt, &entry.FailureReason); err != nil {
+			&entry.PinnedVersion, &entry.ChangedSincePin, &entry.ClosesComments, &entry.Ready, &entry.AddedBy, &entry.AddedAt, &entry.FailureReason); err != nil {
 			return nil, err
 		}
 		entries = append(entries, entry)

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { canAddToRelease } from './editor/view';
 import { NameSchema } from './release-ui';
-import { fetchReleases, inTab, mayChangeEntries, mayChooseVersion, mayManage, mayRemove, publishRelease, readiness, type Release, tabCount } from './releases';
+import { commentPinText, fetchReleases, inTab, mayChangeEntries, mayChooseVersion, mayManage, mayRemove, publishRelease, readiness, type Release, tabCount } from './releases';
 import { holder, withoutPublishing } from './test-capabilities';
 
 const ME = 'me';
@@ -64,6 +64,25 @@ describe('list tabs', () => {
     const all: Array<Pick<Release, 'status'>> = (['open', 'scheduled', 'publishing', 'published', 'failed'] as const).map((status) => ({ status }));
     expect(all.filter((r) => inTab(r, 'joinable')).map((x) => x.status)).toEqual(['open', 'scheduled']);
   });
+});
+
+test('commentPinText compares the pin with the live entry, then names a differing draft', () => {
+  expect(commentPinText({ pinClosed: false, liveClosed: false, draftClosed: true, draftDiffers: true, liveEntry: true })).toBe(
+    'This release keeps comments open on the live entry. The latest draft has comments closed.',
+  );
+  expect(commentPinText({ pinClosed: true, liveClosed: false, draftClosed: true, draftDiffers: false, liveEntry: true })).toBe('This release closes comments on the live entry.');
+  expect(commentPinText({ pinClosed: false, liveClosed: true, draftClosed: true, draftDiffers: true, liveEntry: true })).toBe(
+    'This release reopens comments on the live entry. The latest draft has comments closed.',
+  );
+  expect(commentPinText({ pinClosed: true, liveClosed: true, draftClosed: false, draftDiffers: true, liveEntry: true })).toBe(
+    'This release keeps comments closed on the live entry. The latest draft has comments open.',
+  );
+  expect(commentPinText({ pinClosed: true, liveClosed: false, draftClosed: true, draftDiffers: false, liveEntry: false })).toBe(
+    'Comments will be closed when the entry publishes.',
+  );
+  expect(commentPinText({ pinClosed: false, liveClosed: false, draftClosed: false, draftDiffers: false, liveEntry: false })).toBe(
+    'Comments will be open when the entry publishes.',
+  );
 });
 
 describe('fetchReleases', () => {

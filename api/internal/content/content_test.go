@@ -522,6 +522,15 @@ func TestTagsForChangeIncludesListForBodyAndSEOEdits(t *testing.T) {
 	}
 }
 
+func TestPublishingAPageRecordsItsLanguageTag(t *testing.T) {
+	before := content.Entry{Type: "page", Slug: "home", Lang: "en", Status: "draft", Title: "Home"}
+	published := before
+	published.Status = "published"
+	if tags := content.TagsForChange(before, published, false); !slices.Contains(tags, "lang:en") {
+		t.Fatalf("publish homepage tags = %#v, want lang:en", tags)
+	}
+}
+
 func TestPublicChangeTagsAddsSiteOnlyForNavigationChanges(t *testing.T) {
 	before := content.Entry{Type: "post", Slug: "hello", Lang: "en", Status: "scheduled", Title: "Hello"}
 	published := before

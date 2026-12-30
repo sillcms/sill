@@ -177,6 +177,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Fixed
 
+- A language root without a homepage shows the first page of that language's posts instead of `404`, in live and static mode; a published homepage still wins. The root keeps the blog list's canonical address and stays out of the sitemap. The admin Home dashboard tells a settings manager when no homepage is set and links to the setting.
 - Copied invite links say when they open another origin than the admin in use, their field selects the whole link for copying by hand, and a link-only invite no longer speaks of an emailed link. In production the server warns at startup when `ADMIN_URL` is unset, because invite and password links point to the local default.
 - A page far down a long list is read with one request: for `/blog/page/500/` the site read the list 100 entries at a time, in 50 requests. A list with language fallback is also counted without looking up each missing translation.
 - A redirect that a moved entry left at a language's root goes away when Settings choose a homepage there, and when that entry is deleted for good.
@@ -205,6 +206,9 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - `PUT /api/v1/admin/settings` names `languages.<code>.home_entry_id` when a language's home page entry is missing or belongs to another language, so the error shows on that language's Home page field. It named `home_entry_id` before.
 - A quote section shows the person's role even without a name or photo. The site ignores a section anchor that repeats another section's anchor or an id reserved by the bundled themes' layouts.
 - Text in a section's Markdown copy that starts like a quote is escaped, and the copy's images, in sections and out of them, point only to the site's own media.
+- A release comparison names what its comment pin does to comments on the live entry, and the release page marks an update whose pin closes them even when nothing changed after the pin.
+- A public comments API answer asked for with a query or another spelling of its address must be revalidated before a CDN serves it again; a purge by URL lists only the normal address.
+- At most four visitor comments of one API process wait for entries locked by a save or import; another one is asked to be sent again in a moment instead of taking every database connection.
 - Changing or deleting an entry's own share image clears the cached copies of its page and of the lists that can draw it. With CDN purging turned off, it also clears pages whose tag list did not fit the CDN header.
 - Going from three columns to two in a **Columns** section asks first when the third holds content, and typing a label, badge or link label on the live preview no longer counts the spaces around it.
 - A page's FAQ structured data follows the **Page type (article or page)** switch in Settings → Agents.
@@ -239,6 +243,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Security
 
+- The API refuses to start with a `SESSION_ENCRYPTION_KEY` that is easy to guess, such as a repeated pattern, a character or keyboard row, or a common password.
 - A session signed in on a trusted browser asks for the password and the second step again before a change that gives lasting access: users, invitations, roles, API tokens, app approvals, passwords, email addresses, sign-in rules, WordPress imports and backup downloads. The proof lasts ten minutes. The API answers `403` with the code `second_step_required`.
 - A restore from the admin keeps the login history, the sign-in alerts and the list of view-as sessions, so failed attempts still count after it. A view-as session that was open is recorded as ended.
 - The CSV export of the not-found log writes text that a spreadsheet would run as a formula as plain text.

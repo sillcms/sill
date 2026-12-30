@@ -396,7 +396,10 @@ func (s *Store) BulkModerate(ctx context.Context, items []VersionedItem, state s
 // LockModerationTx makes moderation, deletion by email, purges and permanent
 // entry deletion take turns. Row locks alone can deadlock: a deletion learns of
 // a late reply only when it already holds the first comment. Visitors' comments
-// don't wait for this lock.
+// don't wait for this lock. Entry deletion takes it before the entry row, so a
+// slow save can keep moderators waiting as long as the database lock timeout;
+// that bounded wait is deliberate, because taking the entry first would make
+// deletion an exception to the lock order that prevents comment deadlocks.
 func LockModerationTx(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('comment_moderation'))`)
 	return err
