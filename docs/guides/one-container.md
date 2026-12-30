@@ -214,5 +214,6 @@ The socket address in `RESTORE_DATABASE_URL` is percent-encoded because PostgreS
 - Small sites: rendering, PostgreSQL, background jobs and static builds share one allocation. Give the container at least the combined memory guidance in [Server requirements](server-requirements.md), and measure the site before reducing it.
 - Static builds need temporary disk space in the container filesystem as well as the final output in `/data`.
 - The renderer is rebuilt at every container start so canonical URLs and media settings match the runtime environment. Nothing is downloaded during that build.
+- All programs in the container run as one user, so a flaw in a theme or an npm package can reach the database and the keys in `/data/secrets`.
 - PostgreSQL listens only on a Unix socket inside the container. External database tools are not part of this layout.
 - Plain `docker stop` gives the container Docker's ten-second shutdown grace period. The supervisor's shared shutdown deadline is eight seconds, so the stop commands in this guide fit without `--time`.
