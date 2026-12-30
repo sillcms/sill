@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { capabilitiesFor, editsOwnPublished } from './test-capabilities';
 import './test-dom';
-import { afterEach, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterEach, expect, jest, setDefaultTimeout, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
@@ -20,6 +20,7 @@ setDefaultTimeout(120_000);
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
+  jest.useRealTimers();
   globalThis.fetch = realFetch;
   document.body.innerHTML = '';
   localStorage.clear();
@@ -182,7 +183,7 @@ function backend(
   return state;
 }
 
-async function mount(initial: string) {
+async function mount(initial: string | string[]) {
   const component = EntriesRoute.options.component;
   if (!component) throw new Error('the entries route has no component');
   const root = createRootRoute();
@@ -193,7 +194,7 @@ async function mount(initial: string) {
     component,
   });
   const created = createRoute({ getParentRoute: () => root, path: '/entries/$id', component: () => <p>Editor</p> });
-  const router = createRouter({ routeTree: root.addChildren([route, created]), history: createMemoryHistory({ initialEntries: [initial] }) });
+  const router = createRouter({ routeTree: root.addChildren([route, created]), history: createMemoryHistory({ initialEntries: Array.isArray(initial) ? initial : [initial] }) });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const host = document.createElement('div');
   const action = document.createElement('div');
@@ -227,52 +228,110 @@ const lastList = (s: ReturnType<typeof backend>) => s.lists.at(-1);
 const headers = (host: HTMLElement) =>
   [...host.querySelectorAll('thead th:not(.el-ck):not(.el-act)')].map((th) => th.textContent?.trim() ?? '');
 
+const searchInput = () => document.querySelector<HTMLInputElement>('input[aria-label="Search entries"]');
+const inputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
 
-test('searching while typing keeps focus and replaces history; Enter still searches at once', async () => {
+async function flushMicrotasks() {
+  for (let i = 0; i < 10; i++) await act(async () => Promise.resolve());
+}
+
+async function typeInSearch(text: string, replace = false) {
+  await act(async () => {
+    const box = searchInput();
+    if (!box || !inputValue) throw new Error('no search input');
+    box.focus();
+    inputValue.call(box, replace ? text : `${box.value}${text}`);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function advanceSearchClock(ms: number) {
+  await act(async () => {
+    jest.advanceTimersByTime(ms);
+    await Promise.resolve();
+  });
+  await flushMicrotasks();
+}
+
+test('Back within the search pause cancels the abandoned search', async () => {
+  jest.useFakeTimers();
+  const server = backend();
+  const page = await mount(['/entries?q=before', '/entries']);
+  try {
+    await flushMicrotasks();
+    await typeInSearch('new', true);
+    await act(async () => page.router.history.back());
+    await flushMicrotasks();
+    expect(searchInput()?.value).toBe('before');
+
+    await advanceSearchClock(300);
+    expect(server.lists.some((params) => params.get('q') === 'new')).toBe(false);
+    expect(page.router.state.location.search.q).toBe('before');
+    expect(searchInput()?.value).toBe('before');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('leaving the entries page cancels a pending search', async () => {
+  jest.useFakeTimers();
+  const server = backend();
+  const page = await mount('/entries');
+  await flushMicrotasks();
+  await typeInSearch('new', true);
+  const entries = page.router.history.length;
+  await page.unmount();
+
+  await advanceSearchClock(300);
+  expect(server.lists.some((params) => params.get('q') === 'new')).toBe(false);
+  expect(page.router.history.length).toBe(entries);
+});
+
+test('searching while typing waits the full pause, keeps focus and replaces history', async () => {
+  jest.useFakeTimers();
   const server = backend();
   const page = await mount('/entries');
   try {
-    const input = () => document.querySelector<HTMLInputElement>('input[aria-label="Search entries"]');
-    await settle(() => input() !== null);
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-    const searched = async (q: string) => {
-      for (let i = 0; i < 100 && lastList(server)?.get('q') !== q; i++) {
-        await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
-      }
-      return lastList(server)?.get('q');
-    };
-    const type = async (text: string) => {
-      await act(async () => {
-        const box = input();
-        if (!box || !setValue) return;
-        box.focus();
-        setValue.call(box, `${box.value}${text}`);
-        box.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-    };
+    await flushMicrotasks();
 
-    await type('w');
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
-    expect(await searched('w')).toBe('w');
+    await typeInSearch('w');
+    await advanceSearchClock(299);
+    expect(server.lists.some((params) => params.get('q') === 'w')).toBe(false);
+    expect(document.activeElement).toBe(searchInput());
+    await advanceSearchClock(1);
+    expect(lastList(server)?.get('q')).toBe('w');
     expect(page.router.history.length).toBe(1);
-    expect(document.activeElement).toBe(input());
+    expect(document.activeElement).toBe(searchInput());
 
-    await type('i');
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
-    expect(await searched('wi')).toBe('wi');
+    await typeInSearch('i');
+    await advanceSearchClock(299);
+    expect(server.lists.some((params) => params.get('q') === 'wi')).toBe(false);
+    await advanceSearchClock(1);
+    expect(lastList(server)?.get('q')).toBe('wi');
     expect(page.router.history.length).toBe(1);
-    expect(document.activeElement).toBe(input());
+    expect(document.activeElement).toBe(searchInput());
+  } finally {
+    await page.unmount();
+  }
+});
 
+test('Enter searches before the pause ends and pushes history', async () => {
+  jest.useFakeTimers();
+  const server = backend();
+  const page = await mount('/entries');
+  try {
+    await flushMicrotasks();
+    await typeInSearch('open', true);
     await act(async () => {
-      const box = input();
-      if (!box || !setValue) return;
-      setValue.call(box, 'open');
-      box.dispatchEvent(new Event('input', { bubbles: true }));
+      const box = searchInput();
+      if (!box) throw new Error('no search input');
       box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    expect(await searched('open')).toBe('open');
+    await flushMicrotasks();
+
+    expect(lastList(server)?.get('q')).toBe('open');
     expect(page.router.history.length).toBe(2);
-    expect(document.activeElement).toBe(input());
+    expect(document.activeElement).toBe(searchInput());
   } finally {
     await page.unmount();
   }

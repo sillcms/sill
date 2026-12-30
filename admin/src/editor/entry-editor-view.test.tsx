@@ -87,6 +87,11 @@ let saves: unknown[] = [];
 let typists: (string | null)[] = [];
 let signedInAs = 'u1';
 let revisionDetailRequests: string[] = [];
+const defaultRevisionRows = () => [
+  { id: 'r1', title: 'Old', slug: 'start', status: 'draft', created_at: '2026-12-01T09:00:00Z' },
+  { id: 'r2', title: 'First', slug: 'start', status: 'draft', created_at: '2026-12-01T08:00:00Z' },
+];
+let revisionRows = defaultRevisionRows();
 let next = 0;
 beforeEach(() => {
   next = 0;
@@ -96,6 +101,7 @@ beforeEach(() => {
   typists = [];
   signedInAs = 'u1';
   revisionDetailRequests = [];
+  revisionRows = defaultRevisionRows();
   told = [];
   localStorage.clear();
   setSectionKeySource(() => `k${++next}`);
@@ -124,12 +130,7 @@ beforeEach(() => {
         return Response.json({ data: { ...entry, status: 'published', has_draft: false, version: 3 } });
       }
       if (url.pathname.endsWith('/entries/e1/revisions')) {
-        return Response.json({
-          data: [
-            { id: 'r1', title: 'Old', slug: 'start', status: 'draft', created_at: '2026-12-01T09:00:00Z' },
-            { id: 'r2', title: 'First', slug: 'start', status: 'draft', created_at: '2026-12-01T08:00:00Z' },
-          ],
-        });
+        return Response.json({ data: revisionRows });
       }
       if (url.pathname.includes('/revisions/r')) {
         revisionDetailRequests.push(url.pathname);
@@ -253,6 +254,29 @@ test('history rows name the changes their metadata shows without reading each re
     expect(rows[0]).toContain('Title and address changed');
     expect(rows[1]).toContain('Title changed');
     expect(revisionDetailRequests).toEqual([]);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('an unsaved title does not rewrite the newest history row', async () => {
+  phone(false);
+  revisionRows = [
+    { id: 'r1', title: 'Home', slug: 'home', status: 'draft', created_at: '2026-12-01T09:00:00Z' },
+    { id: 'r2', title: 'First', slug: 'start', status: 'draft', created_at: '2026-12-01T08:00:00Z' },
+  ];
+  const page = await mount('form');
+  try {
+    await click(need('History'));
+    const labels = () => {
+      const row = document.querySelector('.ed-rev');
+      if (!row) throw new Error('no history row');
+      return [...row.querySelectorAll('.ed-rev-s')].map((span) => span.textContent);
+    };
+    expect(labels()).toEqual(['draft · Home']);
+    await setTitle('Typed but unsaved');
+    await settle();
+    expect(labels()).toEqual(['draft · Home']);
   } finally {
     await page.unmount();
   }

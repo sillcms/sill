@@ -863,7 +863,10 @@ function SearchBox({
   const committed = useRef(value);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
-    if (value !== committed.current) setText(value ?? '');
+    if (value !== committed.current) {
+      clearTimeout(timer.current);
+      setText(value ?? '');
+    }
     committed.current = value;
   }, [value]);
   useEffect(() => () => clearTimeout(timer.current), []);

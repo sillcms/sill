@@ -174,8 +174,7 @@ test('the slug row shows the whole public address and links it for a live entry'
   expect(row('Slug').querySelector('a')?.textContent).toBe('https://example.org/');
 
   await open('page', 'editor', TAXONOMY_MODEL, { ...entryOf('page'), slug: 'home' });
-  expect(row('Slug').textContent).toContain('https://example.org/');
-  expect(row('Slug').textContent).not.toContain('https://example.org/home/');
+  expect(row('Slug').querySelector('.ed-address')?.textContent).toBe('https://example.org/pages/home/');
 
   await open('post', 'editor', TAXONOMY_MODEL, {
     ...entryOf('post'),

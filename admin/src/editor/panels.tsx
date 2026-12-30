@@ -415,7 +415,7 @@ export function RevisionsPanel({
       ) : (
         <ol className="timeline ed-revs">
           {list.data.map((r, index) => {
-            const newer = index === 0 ? current : list.data[index - 1];
+            const newer = index === 0 ? entry : list.data[index - 1];
             const change = newer ? revisionChangeText(r, newer) : '';
             return (
               <li key={r.id}>
