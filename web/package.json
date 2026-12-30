@@ -23,6 +23,8 @@
     "wrangler": "4.175.0"
   },
   "overrides": {
-    "domutils": "^4.1.2"
+    "domutils": "^4.1.2",
+    "js-yaml": "4.3.3",
+    "ws": "8.23.2"
   }
 }
