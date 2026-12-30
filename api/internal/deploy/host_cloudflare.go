@@ -41,6 +41,8 @@ func NewCloudflareHost(client *http.Client) *CloudflareHost {
 
 func (h *CloudflareHost) Kind() string { return "cloudflare" }
 
+// Test checks the credential and the named project. With a ProjectID it answers
+// ErrHostProjectReplaced when the project of that name has another id.
 func (h *CloudflareHost) Test(ctx context.Context, creds HostCredentials) (HostTestResult, error) {
 	if _, _, err := h.projectsPage(ctx, creds, 1); err != nil {
 		return HostTestResult{}, err
@@ -48,8 +50,12 @@ func (h *CloudflareHost) Test(ctx context.Context, creds HostCredentials) (HostT
 	if creds.Project == "" {
 		return HostTestResult{}, nil
 	}
-	if _, err := h.Project(ctx, creds); err != nil {
+	project, err := h.Project(ctx, creds)
+	if err != nil {
 		return HostTestResult{}, err
+	}
+	if creds.ProjectID != "" && project.ID != creds.ProjectID {
+		return HostTestResult{}, ErrHostProjectReplaced
 	}
 	return HostTestResult{ProjectReachable: true}, nil
 }

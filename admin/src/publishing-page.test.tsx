@@ -1306,6 +1306,35 @@ test('a conflict because someone else changed the connection refreshes the card 
   expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
 });
 
+test('turning on and replacing the key for a replaced project say to disconnect and connect again', async () => {
+  const message = 'the project at the host is not the one that was connected; disconnect, then connect again';
+  fakeApi((url) => {
+    if (url.pathname.includes('/integrations/publishing/connection')) {
+      return Response.json(
+        { detail: message, errors: [{ field: 'project', message }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ enabled: false }) });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Turn publishing on') !== undefined, 'the turn on button');
+  await act(async () => button(host, 'Turn publishing on')?.click());
+  await waitFor(() => host.querySelector('[role="alert"]')?.textContent === message, 'the refusal on the card');
+
+  await act(async () => button(host, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
+  if (!key) throw new Error('no replacement key field');
+  await fill(key, 'cf-replacement-secret');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await waitFor(() => dialog().textContent?.includes(message) === true, 'the refusal in the dialog');
+});
+
 test('a disconnect or a switch for a connection someone else removed shows the empty card', async () => {
   for (const press of ['disconnect', 'switch']) {
     let status: unknown = { upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ first_publish_done: true, auto_publish: true }) };

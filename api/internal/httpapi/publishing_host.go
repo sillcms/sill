@@ -315,7 +315,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if !ok {
 			return fiber.NewError(fiber.StatusInternalServerError, "unknown publishing host")
 		}
-		creds := deploy.HostCredentials{Token: in.Key, AccountID: connection.AccountID, Project: connection.Project, Branch: "main"}
+		creds := deploy.HostCredentials{Token: in.Key, AccountID: connection.AccountID, Project: connection.Project, ProjectID: connection.ProjectID, Branch: "main"}
 		if _, err := host.Test(c.Context(), creds); err != nil {
 			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostError(err)
@@ -377,6 +377,8 @@ func publishingHostError(err error) error {
 		return deploy.ValidationError{Msg: "the host refused the API key", Field: "key"}
 	case errors.Is(err, deploy.ErrHostProjectMissing):
 		return deploy.ValidationError{Msg: "the host project does not exist", Field: "project"}
+	case errors.Is(err, deploy.ErrHostProjectReplaced):
+		return deploy.ValidationError{Msg: "the project at the host is not the one that was connected; disconnect, then connect again", Field: "project"}
 	default:
 		return err
 	}
