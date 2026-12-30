@@ -154,7 +154,13 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 			if err != nil {
 				return err
 			}
+			decision := keyChecks.Decide(byUser(c))
+			setRateLimitHeaders(c, keyChecks.Max, decision)
+			if !decision.Allowed {
+				return refuseRateLimited(c, decision.RetryAfter, "too many publishing host key checks")
+			}
 			if _, err := host.Test(c.Context(), creds); err != nil {
+				countRefusedPublishingKey(c, keyChecks, err)
 				return publishingHostError(err)
 			}
 		}

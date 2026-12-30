@@ -345,6 +345,38 @@ func TestReenablingARestoredPublishingHostRetestsTheSavedKey(t *testing.T) {
 	}
 }
 
+func TestReenablingARestoredPublishingHostSharesTheKeyCheckLimit(t *testing.T) {
+	app, pool := newApp(t)
+	hostStore := mustHostConnectionStore(t, pool)
+	if _, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
+	}, "good-key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, enabled = false, auto_publish = false`); err != nil {
+		t.Fatal(err)
+	}
+	check := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1"}`
+	for i := range 10 {
+		status, body := request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/test", adminToken, check)
+		if status != http.StatusOK {
+			t.Fatalf("key check %d = %d %s, want 200", i+1, status, body)
+		}
+	}
+
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`)
+	if status != http.StatusTooManyRequests {
+		t.Fatalf("restored enable after ten key checks = %d %s, want 429", status, body)
+	}
+	var enabled bool
+	if err := pool.QueryRow(t.Context(), `SELECT enabled FROM host_connections`).Scan(&enabled); err != nil {
+		t.Fatal(err)
+	}
+	if enabled {
+		t.Fatal("a rate-limited restored enable switched the connection on")
+	}
+}
+
 func TestReenablingARestoredPublishingHostNeedsSecondStepProof(t *testing.T) {
 	app, pool, store := twoStepApp(t, trustEveryProxy)
 	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
