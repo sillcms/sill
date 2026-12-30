@@ -411,8 +411,12 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 	if err != nil {
 		t.Fatal(err)
 	}
+	if after.LastFailedAt == nil || after.LastFailureReason != want {
+		t.Fatalf("recorded failure = %v %q, want a time and %q", after.LastFailedAt, after.LastFailureReason, want)
+	}
+	after.LastFailedAt, after.LastFailureReason, after.UpdatedAt = before.LastFailedAt, before.LastFailureReason, before.UpdatedAt
 	if after != before {
-		t.Fatalf("stored connection after the refused key = %+v, want unchanged %+v", after, before)
+		t.Fatalf("stored connection after the refused key = %+v, want only the failure added to %+v", after, before)
 	}
 	creds, err := connections.CredentialsForPublish(t.Context(), true)
 	if err != nil {
@@ -571,7 +575,7 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	if replacement.Project != "replacement-site" || firstPublishDone || autoPublish {
 		t.Fatalf("replacement connection after the old upload = %+v first_publish_done=%v auto_publish=%v, want no first-publish record", replacement, firstPublishDone, autoPublish)
 	}
-	if !strings.Contains(logs.String(), "deploy.pages_first_publish_conflict") {
+	if !strings.Contains(logs.String(), "deploy.pages_publish_conflict") {
 		t.Fatalf("server log misses the skipped first-publish record:\n%s", logs.String())
 	}
 }
@@ -1069,8 +1073,9 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	if failedAt != nil || failureReason != "" {
 		t.Fatalf("successful publish failure state = %v %q, want none", failedAt, failureReason)
 	}
-	if revision != connection.Revision {
-		t.Fatalf("upload bookkeeping revision = %d, want the shown version %d unchanged", revision, connection.Revision)
+	// The first manual publish also turns automatic publishing on.
+	if revision != connection.Revision+1 {
+		t.Fatalf("revision after the first manual publish = %d, want %d", revision, connection.Revision+1)
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET last_published_at = '2000-01-01T00:00:00Z'`); err != nil {
 		t.Fatal(err)
@@ -1255,8 +1260,20 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	if !connection.AutoPublish {
 		t.Fatal("automatic publishing is still off after the first manual publish")
 	}
+	// The switch is something an administrator sees, so a screen showing it
+	// off is now stale.
+	if want := connection.ID.String() + ":2"; connection.Version != want {
+		t.Fatalf("version after the first manual publish = %q, want %q", connection.Version, want)
+	}
 	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "content_changed"}); err != nil {
 		t.Fatalf("automatic Publish: %v", err)
+	}
+	connection, err = connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := connection.ID.String() + ":2"; connection.Version != want {
+		t.Fatalf("version after a later upload = %q, want it unchanged at %q", connection.Version, want)
 	}
 	args, err := os.ReadFile(argsLog)
 	if err != nil {

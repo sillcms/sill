@@ -36,8 +36,9 @@ func TestRestoreDisablesAPublishingHostConnection(t *testing.T) {
 	if enabled || autoPublish || !restored {
 		t.Fatalf("restored connection enabled=%v auto_publish=%v restored=%v, want off, off, true", enabled, autoPublish, restored)
 	}
-	if revision != connection.Revision+1 {
-		t.Fatalf("restored connection revision = %d, want %d because the restored-off state is a visible write", revision, connection.Revision+1)
+	// One for the first publish turning automatic publishing on, one for the restore.
+	if revision != connection.Revision+2 {
+		t.Fatalf("restored connection revision = %d, want %d because the restored-off state is a visible write", revision, connection.Revision+2)
 	}
 	if _, err := deploy.NewHostConnectionStore(pool, "test session encryption key"); err != nil {
 		t.Fatal(err)

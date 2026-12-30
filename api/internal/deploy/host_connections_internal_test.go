@@ -28,7 +28,8 @@ func TestOpenStoredTokenDoesNotDisableAReplacedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := original.ReplaceToken(t.Context(), connection.ID, connection.Revision, connection.Restored, "cf-replacement-token"); err != nil {
+	// The first publish turned automatic publishing on, which raised the revision.
+	if err := original.ReplaceToken(t.Context(), connection.ID, connection.Revision+1, connection.Restored, "cf-replacement-token"); err != nil {
 		t.Fatal(err)
 	}
 

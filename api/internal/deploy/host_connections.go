@@ -305,12 +305,13 @@ func (s *HostConnectionStore) ReplaceToken(ctx context.Context, id uuid.UUID, re
 // used, including one that finished after publishing was turned off. The
 // first manual one turns automatic publishing on only while the connection is
 // still enabled and unrestored; later ones leave the operator's setting
-// unchanged. Upload bookkeeping does not change the version an administrator
-// is writing against.
+// unchanged. Only turning the switch on changes the version an administrator
+// is writing against; other upload bookkeeping does not.
 func (s *HostConnectionStore) RecordPublishSuccess(ctx context.Context, id uuid.UUID, restored bool, manual bool) error {
 	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET last_published_at = now(),
 		first_publish_done = true,
 		auto_publish = CASE WHEN $3 AND NOT first_publish_done AND enabled AND NOT restored THEN true ELSE auto_publish END,
+		revision = revision + CASE WHEN $3 AND NOT first_publish_done AND enabled AND NOT restored AND NOT auto_publish THEN 1 ELSE 0 END,
 		updated_at = now()
 		WHERE id = $1 AND restored = $2`, id, restored, manual)
 	if err != nil {
