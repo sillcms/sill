@@ -87,7 +87,8 @@ function readTag(page: string, lower: string, start: number): TagToken | undefin
 // htmlTokens names only the tags and comments, skipping both scripts and
 // raw-text elements whose contents cannot be tags.
 function htmlTokens(page: string): Token[] {
-  const lower = page.toLowerCase();
+  // ASCII-only folding keeps every offset aligned when a non-ASCII lowercase expands.
+  const lower = page.replace(/[A-Z]/g, (char) => char.toLowerCase());
   const tokens: Token[] = [];
   const rawTextTags = new Set(["script", "style", "title", "textarea"]);
   let rawText = "";
@@ -145,15 +146,10 @@ export function htmlWithSiteIcon(page: string, hrefs: SiteIconHrefs): string {
   const close = tokens.find((token) => token.kind === "tag" && token.closing && token.name === "head");
   if (!close) return page;
   const remove: TagToken[] = [];
-  let inHead = false;
   for (const token of tokens) {
     if (token.start >= close.start) break;
     if (token.kind !== "tag") continue;
-    if (token.name === "head") {
-      if (!token.closing) inHead = true;
-      continue;
-    }
-    if (inHead && token.name === "link" && !token.closing && iconRel(token.attributes.get("rel"))) remove.push(token);
+    if (token.name === "link" && !token.closing && iconRel(token.attributes.get("rel"))) remove.push(token);
   }
   let head = "";
   let copied = 0;
