@@ -316,24 +316,28 @@ func newGate(t *testing.T, inner storage.Driver) *gatedDriver {
 	return d
 }
 
-// waitForLockWait returns once a session waits on a row lock, and fails if a
-// second Put starts first: that replace did not wait for the first one.
-func waitForLockWait(t *testing.T, pool *pgxpool.Pool, gate *gatedDriver) {
+// waitForLockWait returns once the named session waits on a row lock, and
+// fails if a second Put starts first: that replace did not wait for the first one.
+// Another session's lock wait says nothing about the request the test started.
+// https://github.com/sillcms/sill/issues/1230
+func waitForLockWait(t *testing.T, pool *pgxpool.Pool, gate *gatedDriver, applicationName, queryFragment string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if gate.puts.Load() > 1 {
+		if gate != nil && gate.puts.Load() > 1 {
 			t.Fatal("a second write reached storage while the first replace held the file")
 		}
 		var waiting int
-		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'`).Scan(&waiting); err != nil {
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname=current_database() AND application_name=$1 AND wait_event_type='Lock'
+			AND strpos(query, $2) > 0`, applicationName, queryFragment).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting > 0 {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the second request never waited for the first replace's row lock")
+			t.Fatal("the request the test started never waited for the first replace's row lock")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -356,12 +360,14 @@ func TestConcurrentReplacesLeaveMatchingBytesAndRow(t *testing.T) {
 		first <- err
 	}()
 	gate.wait(t, first)
+	secondPool := testdb.OpenWithParam(t, f.pool, "application_name", "second_replace_lock_test")
+	secondStore := NewStore(secondPool, gate, f.notify, f.store.jobs)
 	second := make(chan error, 1)
 	go func() {
-		_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 16, 6, 200)), 10<<20, f.owner)
+		_, err := secondStore.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 16, 6, 200)), 10<<20, f.owner)
 		second <- err
 	}()
-	waitForLockWait(t, f.pool, gate)
+	waitForLockWait(t, f.pool, gate, "second_replace_lock_test", "")
 	gate.open()
 	if err := <-first; err != nil {
 		t.Fatalf("first replace: %v", err)
@@ -513,12 +519,14 @@ func TestDeleteDuringReplaceLeavesNoObject(t *testing.T) {
 		replaced <- err
 	}()
 	gate.wait(t, replaced)
+	deletePool := testdb.OpenWithParam(t, f.pool, "application_name", "delete_during_replace_lock_test")
+	deleteStore := NewStore(deletePool, gate, f.notify, f.store.jobs)
 	deleted := make(chan error, 1)
 	go func() {
-		_, err := f.store.Delete(t.Context(), item.ID, f.owner)
+		_, err := deleteStore.Delete(t.Context(), item.ID, f.owner)
 		deleted <- err
 	}()
-	waitForLockWait(t, f.pool, gate)
+	waitForLockWait(t, f.pool, gate, "delete_during_replace_lock_test", "")
 	gate.open()
 	if err := <-replaced; err != nil {
 		t.Fatalf("replace: %v", err)
