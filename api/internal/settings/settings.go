@@ -1099,6 +1099,9 @@ func checkSiteIcon(ctx context.Context, tx pgx.Tx, id *uuid.UUID) error {
 	var mime string
 	var width, height *int
 	err := tx.QueryRow(ctx, `SELECT mime,width,height FROM media WHERE id = $1 AND status = 'live' FOR SHARE`, *id).Scan(&mime, &width, &height)
+	if err == nil && mime != "image/png" {
+		return ValidationError{Msg: "Site icon must be a PNG; the chosen file is not a PNG", Field: "site_icon_id"}
+	}
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (mime != "image/png" || width == nil || height == nil || *width != *height || *width < 512) {
 		return ValidationError{Msg: "site_icon_id must be a square PNG of at least 512 pixels in the media library", Field: "site_icon_id"}
 	}

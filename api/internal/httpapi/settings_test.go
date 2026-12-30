@@ -99,6 +99,9 @@ func TestSettingsSiteIconAPI(t *testing.T) {
 		if status != fiber.StatusUnprocessableEntity || !strings.Contains(string(raw), "site_icon_id") {
 			t.Fatalf("%s icon put = %d %s, want 422 naming site_icon_id", name, status, raw)
 		}
+		if name == "jpeg" && !strings.Contains(string(raw), "Site icon must be a PNG; the chosen file is not a PNG") {
+			t.Errorf("jpeg icon refusal = %s, want Site icon to explain the file is not a PNG", raw)
+		}
 	}
 
 	status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": icon.String()})
