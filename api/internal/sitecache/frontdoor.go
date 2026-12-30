@@ -759,6 +759,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			// A new build can put a file at path, and every build purges site.
 			missing = func() error { return d.serveFallbackRedirect(c, rule, path, "site") }
 		}
+		if missing == nil && d.publicInteractiveOrigin != "" && commentAssetPath(path) {
+			missing = func() error { return d.serveCommentAsset(c, method) }
+		}
 		return d.static.serve(c, build, path, method == http.MethodHead, d.notFound, missing)
 	}
 

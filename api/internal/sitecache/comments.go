@@ -118,6 +118,59 @@ func (d *frontDoor) handleComments(c fiber.Ctx) error {
 	return nil
 }
 
+// serveCommentAsset answers one asset the form page references when the static
+// build has no file at that address. The rest of the renderer stays closed.
+func (d *frontDoor) serveCommentAsset(c fiber.Ctx, method string) error {
+	resp, err := d.fetchPathFrom(d.origin, c, method, c.Path(), false)
+	if err != nil {
+		return badGateway(c)
+	}
+	return writeOriginResponse(c, resp, method == http.MethodHead)
+}
+
+func commentAssetPath(path string) bool {
+	if rest, ok := strings.CutPrefix(path, "/_astro/"); ok {
+		for _, segment := range strings.Split(rest, "/") {
+			if !commentAssetSegment(segment) {
+				return false
+			}
+		}
+		return true
+	}
+	name, ok := strings.CutPrefix(path, "/theme/")
+	if !ok || !strings.HasSuffix(name, ".css") {
+		return false
+	}
+	parts := strings.Split(strings.TrimSuffix(name, ".css"), ".")
+	if len(parts) > 2 || !commentAssetSegment(parts[0]) {
+		return false
+	}
+	if len(parts) == 1 {
+		return true
+	}
+	if len(parts[1]) != 6 {
+		return false
+	}
+	for _, c := range parts[1] {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func commentAssetSegment(segment string) bool {
+	if segment == "" || segment[0] == '.' {
+		return false
+	}
+	for _, c := range segment {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
 func commentFormAnswer(c fiber.Ctx, status int, message string, retryAfter time.Duration) error {
 	if retryAfter > 0 {
 		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(max(1, int(retryAfter.Seconds()+0.5))))

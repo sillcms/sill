@@ -485,3 +485,68 @@ func TestLiveCommentFormStillUsesTheSiteOriginWhenInteractiveOriginIsSet(t *test
 		t.Fatalf("renderer saw method %q, want POST", seen.method)
 	}
 }
+
+func TestStaticCommentAssetsUseTheRendererOnlyForMissingAssetFiles(t *testing.T) {
+	files := staticFixtureFiles()
+	files["_astro/static.css"] = "static asset"
+	outputDir, _ := staticSite(t, files)
+	var renders atomic.Int64
+	paths := make([]string, 0)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		paths = append(paths, r.URL.Path)
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+			t.Errorf("asset forwarded credentials")
+		}
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		_, _ = io.WriteString(w, "renderer asset")
+	}))
+	t.Cleanup(origin.Close)
+	app, err := NewApp(Config{
+		Origin: origin.URL, SiteURL: "https://site.example", PublicInteractiveOrigin: "https://forms.example",
+		Cache: &OffStore{}, Timeout: time.Second, StaticDir: outputDir,
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	headers := map[string]string{"Cookie": "cms_session=visitor", "Authorization": "Bearer secret"}
+
+	status, _, body := commentRequest(t, app, http.MethodGet, "/_astro/static.css", nil, headers)
+	if status != http.StatusOK || string(body) != "static asset" {
+		t.Fatalf("existing static asset = %d %q, want the build's file", status, body)
+	}
+	if renders.Load() != 0 {
+		t.Fatal("an existing static asset reached the renderer")
+	}
+
+	for _, path := range []string{"/_astro/form.css", "/theme/starter.css"} {
+		status, _, body := commentRequest(t, app, http.MethodGet, path, nil, headers)
+		if status != http.StatusOK || string(body) != "renderer asset" {
+			t.Fatalf("%s = %d %q, want the renderer asset", path, status, body)
+		}
+	}
+	status, header, body := commentRequest(t, app, http.MethodGet, "/_astro/form.css", nil, nil)
+	if status != http.StatusOK || string(body) != "renderer asset" {
+		t.Fatalf("anonymous asset = %d %q, want the renderer asset", status, body)
+	}
+	if got := header.Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Fatalf("anonymous asset Cache-Control = %q", got)
+	}
+	if renders.Load() != 3 {
+		t.Fatalf("asset renders = %d, want 3", renders.Load())
+	}
+	for i, path := range []string{"/_astro/form.css", "/theme/starter.css", "/_astro/form.css"} {
+		if paths[i] != path {
+			t.Fatalf("renderer path %d = %q, want %q", i, paths[i], path)
+		}
+	}
+
+	before := renders.Load()
+	for _, path := range []string{"/", "/blog/", "/search/", "/api/public/v1/settings", "/_astro/../secret.css", "/theme/not-css.js"} {
+		commentRequest(t, app, http.MethodGet, path, nil, nil)
+	}
+	if renders.Load() != before {
+		t.Fatalf("a non-asset path reached the renderer: paths %v", paths)
+	}
+}
