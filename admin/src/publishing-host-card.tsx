@@ -110,6 +110,7 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
   const liveQuery = useQuery(liveDeployQuery);
   const historyQuery = useQuery(deployHistoryQuery(1));
   const [settingsError, setSettingsError] = useState('');
+  const [conflictNotice, setConflictNotice] = useState(false);
   const disconnect = useMutation({
     mutationFn: () => disconnectPublishingHost(),
     onSuccess: async () => {
@@ -127,7 +128,10 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
       );
     },
     onError: (err) => {
-      if (err instanceof ApiError) {
+      if (err instanceof ApiError && err.status === 409) {
+        setConflictNotice(true);
+        void queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
+      } else if (err instanceof ApiError) {
         setSettingsError(err.errors.find((entry) => entry.field === 'auto_publish')?.message ?? err.message);
       } else {
         setSettingsError(errorText(err));
@@ -232,6 +236,11 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
           <span className="ui-sr">Publish changes automatically</span>
         </Switch>
       </div>
+      {conflictNotice && (
+        <p role="alert" className="pg-alert">
+          Someone else changed this connection. The latest state is shown.
+        </p>
+      )}
       {settingsError && (
         <p role="alert" className="pg-alert">
           {settingsError}

@@ -799,3 +799,28 @@ test('a person with only integrations read sees no connect button on an empty ca
   expect(host.textContent).toContain('Cloudflare Pages');
   expect(button(host, 'Connect Cloudflare Pages')).toBeUndefined();
 });
+
+test('a conflict because someone else changed the connection refreshes the card instead of saving over it', async () => {
+  let connection = hostConnection({ project: 'site-two' });
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      connection = hostConnection({ project: 'site-three', project_id: 'p3', address: 'https://site-three.pages.dev' });
+      return Response.json(
+        { detail: 'the publishing host connection changed since it was read' },
+        { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.querySelector('[role="switch"]') !== null, 'the automatic publishing switch');
+  await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
+  await waitFor(() => host.textContent?.includes('Someone else changed this connection. The latest state is shown.') === true, 'the conflict notice');
+
+  expect(host.textContent).toContain('site-three');
+  expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+});
