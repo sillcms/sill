@@ -28,7 +28,7 @@ type siteBody struct {
 	} `json:"languages"`
 }
 
-func TestAdminSiteFallsBackToTheServerAddress(t *testing.T) {
+func TestAdminSiteUsesTheServerAddress(t *testing.T) {
 	app, pool := newApp(t, func(d *httpapi.Deps) {
 		d.SiteURL = "http://127.0.0.1:59072"
 		d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{})
@@ -39,10 +39,19 @@ func TestAdminSiteFallsBackToTheServerAddress(t *testing.T) {
 	if got.SiteURL != "http://127.0.0.1:59072" {
 		t.Fatalf("site_url = %q, want the server's public address while settings have none", got.SiteURL)
 	}
+	put := `{"site_url": "https://stored.example"}`
+	if status, raw := request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, put); status != http.StatusOK {
+		t.Fatalf("put settings = %d %s", status, raw)
+	}
+	got = shellGet[siteBody](t, app, "/api/v1/admin/site", token, http.StatusOK)
+	if got.SiteURL != "http://127.0.0.1:59072" {
+		t.Fatalf("site_url = %q with a stored reference address, want the server's public address", got.SiteURL)
+	}
 }
 
 func TestAdminSiteForEveryRole(t *testing.T) {
 	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.SiteURL = "https://server.example"
 		d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{})
 		d.Languages = languages.NewStore(d.Pool, &testdb.Notifier{})
 	})
@@ -67,7 +76,7 @@ func TestAdminSiteForEveryRole(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			_, token := shellUser(t, pool, role)
 			got := shellGet[siteBody](t, app, "/api/v1/admin/site", token, http.StatusOK)
-			if got.Name != "Field Notes" || got.SiteURL != "https://example.org" || got.Timezone != "Asia/Jerusalem" {
+			if got.Name != "Field Notes" || got.SiteURL != "https://server.example" || got.Timezone != "Asia/Jerusalem" {
 				t.Errorf("site = %+v", got)
 			}
 			codes := make([]string, 0, len(got.Languages))

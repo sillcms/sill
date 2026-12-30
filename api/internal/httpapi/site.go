@@ -43,13 +43,9 @@ func registerSiteRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		siteURL := s.SiteURL
-		if siteURL == "" {
-			siteURL = d.SiteURL
-		}
 		out := adminSite{
 			Name:      s.Languages[s.DefaultLanguage].SiteName,
-			SiteURL:   siteURL,
+			SiteURL:   d.SiteURL,
 			Timezone:  s.Timezone,
 			Languages: make([]siteLanguage, 0, len(langs)),
 		}

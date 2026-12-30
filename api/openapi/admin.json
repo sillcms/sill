@@ -26038,7 +26038,7 @@
           },
           "site_url": {
             "type": "string",
-            "description": "The stored public address, or the server's configured public address when none is stored"
+            "description": "The server's configured public address, SITE_URL"
           },
           "timezone": {
             "type": "string",
@@ -27046,7 +27046,7 @@
           },
           "site_url": {
             "type": "string",
-            "description": "Site address as an http(s) origin. The admin uses it to link to the live site; when none is stored, reads of the shell summary fall back to the server's configured public address"
+            "description": "Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address"
           },
           "maintenance_mode": {
             "type": "boolean",
@@ -27171,7 +27171,7 @@
           "site_url": {
             "type": "string",
             "maxLength": 2048,
-            "description": "http(s) origin such as https://example.com, without a path. The admin uses it to link to the live site; when none is stored, reads of the shell summary fall back to the server's configured public address"
+            "description": "http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address"
           },
           "maintenance_mode": {
             "type": "boolean",
