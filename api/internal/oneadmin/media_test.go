@@ -21,7 +21,6 @@ import (
 	"gocms/api/internal/storage"
 )
 
-// frontDoor runs the site's front door over one stored file and returns its origin.
 func frontDoor(t *testing.T, key, mime string, body []byte) string {
 	t.Helper()
 	driver, err := storage.NewLocal(t.TempDir())
@@ -31,6 +30,11 @@ func frontDoor(t *testing.T, key, mime string, body []byte) string {
 	if err := driver.Put(context.Background(), key, bytes.NewReader(body), int64(len(body)), mime); err != nil {
 		t.Fatal(err)
 	}
+	return mediaFrontDoor(t, driver)
+}
+
+func mediaFrontDoor(t *testing.T, driver storage.Driver) string {
+	t.Helper()
 	app, err := sitecache.NewApp(sitecache.Config{Origin: "http://renderer.invalid", Media: driver})
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +54,38 @@ func frontDoor(t *testing.T, key, mime string, body []byte) string {
 		}
 	})
 	return "http://" + ln.Addr().String()
+}
+
+func TestAdminMediaPassesPublicRedirectWithoutFollowingIt(t *testing.T) {
+	var calls atomic.Int32
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	defer cdn.Close()
+	driver, err := storage.NewS3(storage.S3Config{
+		Endpoint: cdn.URL, Bucket: "media", AccessKeyID: "test-key", SecretAccessKey: "test-secret", PublicURL: cdn.URL + "/assets",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := oneadmin.NewHandler(oneadmin.Config{SiteOrigin: mediaFrontDoor(t, driver)})
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest(method, "/media/photo.png", nil))
+		if res.Code != http.StatusMovedPermanently || res.Header().Get("Location") != cdn.URL+"/assets/photo.png" {
+			t.Errorf("%s redirect = %d %q", method, res.Code, res.Header().Get("Location"))
+		}
+		if got := res.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+			t.Errorf("redirect CSP = %q", got)
+		}
+		if got := res.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("redirect nosniff = %q", got)
+		}
+	}
+	if got := calls.Load(); got != 0 {
+		t.Errorf("external calls = %d, want no redirect follow or storage reads", got)
+	}
 }
 
 func TestAdminMediaCannotRunAsAnAdminPage(t *testing.T) {
