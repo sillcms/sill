@@ -703,9 +703,11 @@ selectors among them). A typed slug that breaks only the canonical form — uppe
 canonical form instead of refused. A slug derived from a title keeps letters of every script but drops Latin accents
 (`Crème` becomes `creme`) and spells out the Latin letters that have no ASCII base (`Straße` becomes `strasse`,
 `Łódź` becomes `lodz`), since that slug is a suggestion the editor can change. Invisible letters and variation selectors are left out of it. In addresses, redirect answers,
-sitemaps, feeds and webhook payloads a slug is percent-encoded; an address asked for in another spelling of the same
-slug is answered once with a 301 to the canonical spelling, and one that decodes to invalid UTF-8 or breaks the
-grammar is a 404.
+sitemaps, feeds and webhook payloads a slug is percent-encoded. In live mode and in static mode, Sill's own front door
+answers a page address asked for in another spelling of the same slug with one 301 to the canonical spelling. In
+static mode it also does this for the fixed parts of an address (`/BLOG/…`), which are a 404 in live mode, and
+[another static host](../guides/hosting.md#static-mode-on-other-hosts) answers a 404 for every other spelling. An
+address that decodes to invalid UTF-8 or breaks the grammar is a 404.
 
 ### Paging by cursor
 
