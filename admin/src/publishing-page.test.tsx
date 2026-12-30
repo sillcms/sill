@@ -871,3 +871,51 @@ test('every returned project is listed when the host answer is longer than one p
   expect(select?.options.length).toBe(101);
   expect(select?.options[100]?.value).toBe('site-101');
 });
+
+const publishFailureCases = [
+  {
+    name: 'too large',
+    reason: 'The site is too large for Cloudflare Pages.',
+    text: 'The site is too large for Cloudflare Pages. Publish to a different host or make the site smaller. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
+  },
+  {
+    name: 'project missing',
+    reason: 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.',
+    text: 'The Cloudflare Pages project is missing, so nothing was uploaded. Create the project at Cloudflare or disconnect and choose another one, then publish again. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
+  },
+  {
+    name: 'timed out',
+    reason: 'The Cloudflare Pages upload took longer than the upload timeout.',
+    text: 'The upload to Cloudflare Pages took too long, so nothing was uploaded. Publish again. If it keeps happening, check the server’s connection to Cloudflare. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
+  },
+  {
+    name: 'not signed in',
+    reason: 'The Cloudflare Pages upload is not signed in.',
+    text: 'Cloudflare Pages was not signed in, so nothing was uploaded. Replace the key, then publish again. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
+  },
+  {
+    name: 'upload failed',
+    reason: 'The Cloudflare Pages upload failed; the server log has the details.',
+    text: 'The upload to Cloudflare Pages failed, so nothing was uploaded. Publish again. The server log has the details. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
+  },
+];
+
+for (const failure of publishFailureCases) {
+  test(`a publish failed because it was ${failure.name} says the cause and next step`, async () => {
+    fakeApi((url) => {
+      if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+      if (url.pathname.endsWith('/deploys/live')) {
+        return json({ live: run({ id: 1 }), latest_failed: run({ id: 2, status: 'failed', failure_reason: failure.reason }) });
+      }
+      if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'failed' }), run({ id: 1 })]);
+      if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+      return undefined;
+    });
+    const { host } = await mount('administrator', '/publishing');
+    await waitFor(() => host.textContent?.includes(failure.text) === true, 'the publish failure explanation');
+
+    const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+    expect(card?.textContent).toContain('Last publish failed');
+    expect(card?.querySelector('[role="status"]')?.textContent).toBe(failure.text);
+  });
+}

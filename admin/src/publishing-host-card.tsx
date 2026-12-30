@@ -281,6 +281,10 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
 
 const PAGES_TOKEN_REFUSED = 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.';
 const PAGES_TOO_LARGE = 'The site is too large for Cloudflare Pages.';
+const PAGES_NOT_SIGNED_IN = 'The Cloudflare Pages upload is not signed in.';
+const PAGES_PROJECT_MISSING = 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.';
+const PAGES_TIMED_OUT = 'The Cloudflare Pages upload took longer than the upload timeout.';
+const PAGES_FAILED = 'The Cloudflare Pages upload failed; the server log has the details.';
 
 function publishFailureText(reason: string, live: { finished_at: string | null; started_at: string } | null): string {
   const lastGood = live ? ` Visitors still see the version from ${formatDateTime(live.finished_at ?? live.started_at)}.` : ' No version has been uploaded yet.';
@@ -289,6 +293,18 @@ function publishFailureText(reason: string, live: { finished_at: string | null; 
   }
   if (reason === PAGES_TOO_LARGE) {
     return `The site is too large for Cloudflare Pages. Publish to a different host or make the site smaller.${lastGood}`;
+  }
+  if (reason === PAGES_PROJECT_MISSING) {
+    return `The Cloudflare Pages project is missing, so nothing was uploaded. Create the project at Cloudflare or disconnect and choose another one, then publish again.${lastGood}`;
+  }
+  if (reason === PAGES_TIMED_OUT) {
+    return `The upload to Cloudflare Pages took too long, so nothing was uploaded. Publish again. If it keeps happening, check the server’s connection to Cloudflare.${lastGood}`;
+  }
+  if (reason === PAGES_NOT_SIGNED_IN) {
+    return `Cloudflare Pages was not signed in, so nothing was uploaded. Replace the key, then publish again.${lastGood}`;
+  }
+  if (reason === PAGES_FAILED) {
+    return `The upload to Cloudflare Pages failed, so nothing was uploaded. Publish again. The server log has the details.${lastGood}`;
   }
   return `${reason || 'The publish failed.'}${lastGood}`;
 }
