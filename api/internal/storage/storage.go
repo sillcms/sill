@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -177,9 +178,12 @@ func (l *Local) Open(_ context.Context, key string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() ||
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ENAMETOOLONG) ||
+		err == nil && !info.Mode().IsRegular() ||
 		strings.HasPrefix(filepath.Base(path), ".") {
-		return nil, ErrNotFound // directories and unfinished uploads are not objects
+		// Directories and unfinished uploads are not objects, and no object has a
+		// name too long to store or a file as its folder.
+		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err

@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -809,5 +811,79 @@ EOF
 	}
 	if !strings.Contains(string(page), `<img src="/media/pending/2026/12/lower.png">`) {
 		t.Fatalf("page = %q, want the link kept", page)
+	}
+}
+
+func TestStaticPublisherSkipsAddressesThatCannotNameAnUpload(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	local, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := local.Put(t.Context(), "photo.png", strings.NewReader("photo"), 5, "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+cat > "$ASTRO_OUT_DIR/index.html" <<'EOF'
+<img src="/media/photo.png">
+<a href="/media/photo.png/x">a file used as a folder</a>
+<a href="/media/`+strings.Repeat("a", 300)+`">a name too long</a>
+EOF
+`)
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	publisher.Media = local
+
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(currentStaticBuild(t, outputDir), "media", "photo.png"))
+	if err != nil || string(got) != "photo" {
+		t.Fatalf("copied upload = %q, %v, want photo", got, err)
+	}
+}
+
+// staticS3Publish publishes one page from a bucket that answers every request with status.
+func staticS3Publish(t *testing.T, status int, address string) error {
+	t.Helper()
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(server.Close)
+	driver, err := storage.NewS3(storage.S3Config{
+		Endpoint: server.URL, Bucket: "media-test", AccessKeyID: "test", SecretAccessKey: "test", PathStyle: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<a href="`+address+`">file</a>' > "$ASTRO_OUT_DIR/index.html"
+`)
+	publisher := staticTestPublisher(pool, t.TempDir(), webDir, script)
+	publisher.Media = driver
+	return publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+}
+
+func TestStaticPublisherSkipsAnAddressTooLongForABucket(t *testing.T) {
+	address := "/media/" + strings.Repeat("abcdefgh/", 120) + "x.png"
+	if err := staticS3Publish(t, http.StatusNotFound, address); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+}
+
+func TestStaticPublisherNamesTheMissingListPermission(t *testing.T) {
+	err := staticS3Publish(t, http.StatusForbidden, "/media/2026/12/missing.png")
+	if err == nil {
+		t.Fatal("Publish error = nil, want the refused read")
+	}
+	for _, want := range []string{"copy media upload 2026/12/missing.png", "may not list the bucket", "s3:ListBucket"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Publish error = %q, want %q", err.Error(), want)
+		}
 	}
 }
