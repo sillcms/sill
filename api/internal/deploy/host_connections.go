@@ -204,8 +204,8 @@ type storedHostCredentials struct {
 func (s *HostConnectionStore) storedCredentials(ctx context.Context) (storedHostCredentials, error) {
 	var stored storedHostCredentials
 	var id uuid.UUID
-	err := s.pool.QueryRow(ctx, `SELECT id, token_sealed, account_id, project, enabled, restored, auto_publish
-		FROM host_connections ORDER BY created_at, id LIMIT 1`).Scan(&id, &stored.sealed, &stored.creds.AccountID, &stored.creds.Project, &stored.enabled, &stored.restored, &stored.autoPublish)
+	err := s.pool.QueryRow(ctx, `SELECT id, token_sealed, account_id, project, project_id, enabled, restored, auto_publish
+		FROM host_connections ORDER BY created_at, id LIMIT 1`).Scan(&id, &stored.sealed, &stored.creds.AccountID, &stored.creds.Project, &stored.creds.ProjectID, &stored.enabled, &stored.restored, &stored.autoPublish)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return stored, ErrNoHostConnection
 	}
@@ -222,7 +222,8 @@ func (s *HostConnectionStore) openStoredToken(ctx context.Context, stored stored
 	if err == nil {
 		return token, nil
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE host_connections SET enabled = false, auto_publish = false, updated_at = now() WHERE id = $1`, stored.creds.ConnectionID); err != nil {
+	if _, err := s.pool.Exec(ctx, `UPDATE host_connections SET enabled = false, auto_publish = false, updated_at = now()
+		WHERE id = $1 AND token_sealed = $2`, stored.creds.ConnectionID, stored.sealed); err != nil {
 		return "", err
 	}
 	return "", errors.New("host connection token cannot be unsealed")

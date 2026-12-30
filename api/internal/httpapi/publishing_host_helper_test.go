@@ -14,21 +14,21 @@ type testPublishingHost struct{}
 func (testPublishingHost) Kind() string { return "cloudflare" }
 
 func (testPublishingHost) Test(_ context.Context, creds deploy.HostCredentials) (deploy.HostTestResult, error) {
-	if creds.Token != "good-key" && creds.Token != "replacement-key" {
+	if creds.Token != "good-key" && creds.Token != "replacement-key" && creds.Token != "read-key" {
 		return deploy.HostTestResult{}, deploy.ErrHostKeyRefused
 	}
 	return deploy.HostTestResult{ProjectReachable: creds.Project != ""}, nil
 }
 
 func (testPublishingHost) Projects(_ context.Context, creds deploy.HostCredentials) ([]deploy.HostProject, error) {
-	if creds.Token != "good-key" && creds.Token != "replacement-key" {
+	if creds.Token != "good-key" && creds.Token != "replacement-key" && creds.Token != "read-key" {
 		return nil, deploy.ErrHostKeyRefused
 	}
 	return []deploy.HostProject{{ID: "project-id", Name: "site", Address: "https://site.pages.dev", ProductionBranch: "main"}}, nil
 }
 
 func (h testPublishingHost) Project(ctx context.Context, creds deploy.HostCredentials) (deploy.HostProject, error) {
-	if creds.Token != "good-key" && creds.Token != "replacement-key" {
+	if creds.Token != "good-key" && creds.Token != "replacement-key" && creds.Token != "read-key" {
 		return deploy.HostProject{}, deploy.ErrHostKeyRefused
 	}
 	if creds.Project == "missing" {
@@ -38,6 +38,16 @@ func (h testPublishingHost) Project(ctx context.Context, creds deploy.HostCreden
 		return deploy.HostProject{}, errors.New("unknown test project")
 	}
 	return deploy.HostProject{ID: "project-id", Name: "site", Address: "https://site.pages.dev", ProductionBranch: "main"}, nil
+}
+
+func (testPublishingHost) TestPublish(_ context.Context, creds deploy.HostCredentials) error {
+	if creds.Token == "read-key" {
+		return deploy.ErrHostKeyRefused
+	}
+	if creds.Token != "good-key" && creds.Token != "replacement-key" {
+		return deploy.ErrHostKeyRefused
+	}
+	return nil
 }
 
 // publishingHostTestHook runs a test change inside the host call, where a

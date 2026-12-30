@@ -39,6 +39,15 @@ type cloudflareOperation struct {
 	Parameters     []map[string]any
 	Request        map[string]any
 	RequestContent string
+	TokenGroups    []string
+}
+
+// cloudflareStandInKeys gives the write key and the read-only key the token
+// groups Cloudflare's description uses. An operation accepts a key when their
+// groups intersect.
+var cloudflareStandInKeys = map[string][]string{
+	"cf-test-token": {"Pages Write"},
+	"cf-read-token": {"Pages Read"},
 }
 
 // wranglerUploadJWT is only a shape-valid direct-upload token for the stand-in;
@@ -88,7 +97,7 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, `{"success":false,"errors":[],"messages":[],"result":null}`)
 		return
 	}
-	if !assetUpload && r.Header.Get("Authorization") != "Bearer cf-test-token" {
+	if !assetUpload && !s.permitted(r) {
 		w.WriteHeader(http.StatusForbidden)
 		body, err := os.ReadFile("testdata/cloudflare-token-refused.body")
 		if err != nil {
@@ -167,6 +176,37 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 		s.t.Errorf("stand-in has no recorded answer for %s %s", r.Method, r.URL.Path)
 		http.Error(w, "no recorded answer", 590)
 	}
+}
+
+func (s *cloudflareStandIn) permitted(r *http.Request) bool {
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	keyGroups, ok := cloudflareStandInKeys[token]
+	if !ok {
+		return false
+	}
+	ops, err := cloudflareOperations()
+	if err != nil {
+		s.t.Errorf("read Cloudflare operations: %v", err)
+		return false
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/client/v4")
+	for _, op := range ops {
+		if op.Method != r.Method {
+			continue
+		}
+		if _, ok := matchCloudflarePath(op.Path, path); !ok {
+			continue
+		}
+		for _, keyGroup := range keyGroups {
+			for _, operationGroup := range op.TokenGroups {
+				if keyGroup == operationGroup {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return false
 }
 
 func (s *cloudflareStandIn) serveUploadedSite(w http.ResponseWriter, r *http.Request) {
@@ -249,6 +289,7 @@ func cloudflareOperations() ([]cloudflareOperation, error) {
 	var fixture struct {
 		Paths map[string]map[string]struct {
 			Parameters  []map[string]any `json:"parameters"`
+			TokenGroups []string         `json:"x-api-token-group"`
 			RequestBody struct {
 				Required bool `json:"required"`
 				Content  map[string]struct {
@@ -266,7 +307,7 @@ func cloudflareOperations() ([]cloudflareOperation, error) {
 	var ops []cloudflareOperation
 	for path, methods := range fixture.Paths {
 		for method, op := range methods {
-			out := cloudflareOperation{Method: strings.ToUpper(method), Path: path, Parameters: op.Parameters}
+			out := cloudflareOperation{Method: strings.ToUpper(method), Path: path, Parameters: op.Parameters, TokenGroups: op.TokenGroups}
 			if schema, ok := op.RequestBody.Content["application/json"]; ok {
 				out.Request, out.RequestContent = schema.Schema, "application/json"
 			}
@@ -642,6 +683,37 @@ func TestCloudflareHostChecksKeyAndListsProjects(t *testing.T) {
 	}
 	if len(standin.requests) < 2 || standin.requests[0].Header.Get("Authorization") != "Bearer cf-test-token" {
 		t.Errorf("requests did not carry the bearer token")
+	}
+}
+
+func TestCloudflareHostChecksPublishingPermissionWithTheUploadToken(t *testing.T) {
+	standin := newCloudflareStandIn(t)
+	host := deploy.NewCloudflareHost(cloudflareClient(standin.server.URL))
+	writeKey := deploy.HostCredentials{
+		Token:     "cf-test-token",
+		AccountID: "0123456789abcdef0123456789abcdef",
+		Project:   "site-one",
+	}
+	if err := host.TestPublish(t.Context(), writeKey); err != nil {
+		t.Fatalf("TestPublish with the write key: %v", err)
+	}
+
+	readKey := writeKey
+	readKey.Token = "cf-read-token"
+	if _, err := host.Project(t.Context(), readKey); err != nil {
+		t.Fatalf("Project with the read key: %v", err)
+	}
+	if err := host.TestPublish(t.Context(), readKey); !errors.Is(err, deploy.ErrHostKeyRefused) {
+		t.Fatalf("TestPublish with the read key = %v, want ErrHostKeyRefused", err)
+	}
+	var uploadTokens int
+	for _, request := range standin.requests {
+		if request.URL.Path == "/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/upload-token" {
+			uploadTokens++
+		}
+	}
+	if uploadTokens != 2 {
+		t.Fatalf("upload-token requests = %d, want one for each publishing check", uploadTokens)
 	}
 }
 

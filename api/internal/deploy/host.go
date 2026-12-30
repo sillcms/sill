@@ -13,6 +13,7 @@ type HostCredentials struct {
 	Token     string
 	AccountID string
 	Project   string
+	ProjectID string
 	Branch    string
 	// ConnectionID and ConnectionRestored identify the stored connection a
 	// publish read, so its completion record cannot land on a replacement.
@@ -37,6 +38,7 @@ type HostProject struct {
 type Host interface {
 	Kind() string
 	Test(ctx context.Context, creds HostCredentials) (HostTestResult, error)
+	TestPublish(ctx context.Context, creds HostCredentials) error
 	Projects(ctx context.Context, creds HostCredentials) ([]HostProject, error)
 	Project(ctx context.Context, creds HostCredentials) (HostProject, error)
 }
@@ -47,6 +49,9 @@ var ErrHostKeyRefused = errors.New("the host refused the API key")
 
 // ErrHostProjectMissing means the host account has no project of that name.
 var ErrHostProjectMissing = errors.New("the host project does not exist")
+
+// ErrHostProjectReplaced means the project of that name is not the connected one.
+var ErrHostProjectReplaced = errors.New("the host project was replaced and has to be connected again")
 
 // HostEnvironment is the operator-configured publishing connection that wins
 // over a stored one. It carries no token.

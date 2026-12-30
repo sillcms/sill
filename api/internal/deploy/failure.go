@@ -11,18 +11,19 @@ import (
 // never proved complete. The server log gets the failure cause; raw build
 // output is discarded.
 const (
-	ReasonBuildFailed         = "The site build failed."
-	ReasonBuildTimedOut       = "The site build took longer than the build timeout."
-	ReasonHookFailed          = "The deploy hook failed."
-	ReasonHookDisabled        = "The deploy hook was turned off before it ran."
-	ReasonCDNFailed           = "The CDN purge failed."
-	ReasonPagesTooLarge       = "The site is too large for Cloudflare Pages."
-	ReasonPagesNotSignedIn    = "The Cloudflare Pages upload is not signed in."
-	ReasonPagesTokenRefused   = "Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID."
-	ReasonPagesProjectMissing = "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`."
-	ReasonPagesTimedOut       = "The Cloudflare Pages upload took longer than the upload timeout."
-	ReasonPagesFailed         = "The Cloudflare Pages upload failed; the server log has the details."
-	ReasonOther               = "The deploy failed; the server log has the details."
+	ReasonBuildFailed          = "The site build failed."
+	ReasonBuildTimedOut        = "The site build took longer than the build timeout."
+	ReasonHookFailed           = "The deploy hook failed."
+	ReasonHookDisabled         = "The deploy hook was turned off before it ran."
+	ReasonCDNFailed            = "The CDN purge failed."
+	ReasonPagesTooLarge        = "The site is too large for Cloudflare Pages."
+	ReasonPagesNotSignedIn     = "The Cloudflare Pages upload is not signed in."
+	ReasonPagesTokenRefused    = "Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID."
+	ReasonPagesProjectMissing  = "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`."
+	ReasonPagesProjectReplaced = "The Cloudflare Pages project was replaced and has to be connected again."
+	ReasonPagesTimedOut        = "The Cloudflare Pages upload took longer than the upload timeout."
+	ReasonPagesFailed          = "The Cloudflare Pages upload failed; the server log has the details."
+	ReasonOther                = "The deploy failed; the server log has the details."
 )
 
 // BuildError is a static build that ran and failed. Page is the page path the
