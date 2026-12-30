@@ -289,6 +289,7 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
               empty="No site icon."
               help="Shown by browsers beside the site's name and used at /favicon.ico. Choose a square PNG of at least 512 pixels."
               pickerTitle="Choose the site icon"
+              accept={['image/png']}
               value={field.value}
               onChange={field.onChange}
               error={errors.site_icon_id?.message}
@@ -700,6 +701,7 @@ function MediaSettingField({
   empty,
   help,
   pickerTitle,
+  accept,
   value,
   onChange,
   error,
@@ -708,6 +710,7 @@ function MediaSettingField({
   empty: string;
   help: string;
   pickerTitle: string;
+  accept?: readonly string[] | undefined;
   value: string;
   onChange: (value: string) => void;
   error?: string | undefined;
@@ -737,7 +740,7 @@ function MediaSettingField({
           {error}
         </p>
       )}
-      <MediaPicker open={picking} onOpenChange={setPicking} title={pickerTitle} onPick={(m) => onChange(m.id)} />
+      <MediaPicker open={picking} onOpenChange={setPicking} title={pickerTitle} accept={accept} onPick={(m) => onChange(m.id)} />
     </div>
   );
 }

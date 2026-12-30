@@ -56,9 +56,11 @@ async function settle(check: () => boolean, what: string) {
 
 test('the SEO settings show the chosen site icon and save its removal', async () => {
   const sent: unknown[] = [];
+  const requested: string[] = [];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      requested.push(url);
       if (url.endsWith(`/api/v1/admin/media/${iconID}`)) {
         return Response.json({ data: { id: iconID, filename: 'mark.png' } });
       }
@@ -99,6 +101,13 @@ test('the SEO settings show the chosen site icon and save its removal', async ()
   try {
     await settle(() => document.body.textContent?.includes('Site icon') ?? false, 'the site icon field');
     await settle(() => document.body.textContent?.includes('mark.png') ?? false, 'the icon file name');
+    const iconField = [...document.querySelectorAll('.ui-field')].find((field) => field.textContent?.includes('Site icon'));
+    const change = iconField ? [...iconField.querySelectorAll('button')].find((button) => button.textContent === 'Change…') : undefined;
+    if (!change) throw new Error('the site icon Change button is not rendered');
+    await act(async () => change.click());
+    await settle(() => requested.some((url) => url.includes('/api/v1/admin/media?')), 'the icon picker media list');
+    const list = requested.find((url) => url.includes('/api/v1/admin/media?')) ?? '';
+    expect(new URLSearchParams(list.split('?')[1]).get('mime')).toBe('image/png');
     const remove = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Remove');
     if (!remove) throw new Error('the site icon Remove button is not rendered');
     await act(async () => remove.click());
