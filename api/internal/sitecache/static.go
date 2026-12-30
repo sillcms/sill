@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -59,14 +61,24 @@ func (s *staticFiles) siteHeaders(root string) buildHeaders {
 // headerPathRe matches safeHeaderPath in web/src/lib/aipolicy.ts: a page block
 // names one page exactly. A pattern (`*`, `:name`) or any other path is
 // ignored, so no block can reach a page it does not name.
-var headerPathRe = regexp.MustCompile(`^/(?:[A-Za-z0-9_-]+/)*(?:[A-Za-z0-9_-]+\.md)?$`)
+var headerPathRe = regexp.MustCompile(`^/(?:(?:[A-Za-z0-9_-]|%[0-9A-F]{2})+/)*(?:(?:[A-Za-z0-9_-]|%[0-9A-F]{2})+\.md)?$`)
 
-// headerPathFile returns the build file a page block's path serves.
+// headerPathFile returns the build file a page block's path serves. The path
+// is percent-encoded, and no escape may decode to more than a file name's text.
 func headerPathFile(path string) (string, bool) {
 	if !headerPathRe.MatchString(path) {
 		return "", false
 	}
-	rel := strings.TrimPrefix(path, "/")
+	segments := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	for i, segment := range segments {
+		name, err := url.PathUnescape(segment)
+		if err != nil || !utf8.ValidString(name) || strings.ContainsAny(name, `/\%`) ||
+			strings.ContainsFunc(name, unicode.IsControl) || name == "." || name == ".." {
+			return "", false
+		}
+		segments[i] = name
+	}
+	rel := strings.Join(segments, "/")
 	if rel == "" || strings.HasSuffix(rel, "/") {
 		rel += "index.html"
 	}

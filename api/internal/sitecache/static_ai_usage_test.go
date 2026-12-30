@@ -98,3 +98,40 @@ func TestParseSiteHeadersWithoutPageBlocksIsUnchanged(t *testing.T) {
 		t.Fatalf("forFile without page blocks = %v, want the site slice itself", out)
 	}
 }
+
+// A block spells a non-ASCII address percent-encoded, as the build writes it;
+// the front door applies it to the file the decoded path names.
+func TestStaticPageBlockWithAnEncodedPath(t *testing.T) {
+	const hebrew = "/blog/%D7%9C%D7%9C%D7%90-%D7%90%D7%99%D7%9E%D7%95%D7%9F"
+	files := staticFixtureFiles()
+	files["blog/ללא-אימון/index.html"] = "<h1>hebrew</h1>"
+	files["blog/ללא-אימון.md"] = "# Hebrew\n"
+	files["blog/café/index.html"] = "<h1>accented</h1>"
+	files["blog/café.md"] = "# Accented\n"
+	files["_headers"] = "/*\n  Content-Signal: " + siteSignal + "\n\n" +
+		hebrew + "/\n  Content-Signal: " + pageSignal + "\n\n" +
+		hebrew + ".md\n  Content-Signal: " + pageSignal + "\n\n" +
+		"/blog/caf%C3%A9/\n  Content-Signal: " + pageSignal + "\n\n" +
+		"/blog/caf%C3%A9.md\n  Content-Signal: " + pageSignal + "\n"
+	outputDir, _ := staticSite(t, files)
+	app, _ := newStaticTestApp(t, outputDir, nil, nil, nil)
+
+	for _, path := range []string{hebrew + "/", hebrew + ".md", "/blog/caf%C3%A9/", "/blog/caf%C3%A9.md"} {
+		status, header, _ := request(t, app, http.MethodGet, path, nil)
+		if got := header.Values("Content-Signal"); status != http.StatusOK || len(got) != 1 || got[0] != pageSignal {
+			t.Errorf("%s = %d, Content-Signal %q, want 200 and %q", path, status, got, pageSignal)
+		}
+	}
+}
+
+// Decoding must not turn a block's path into anything but one file in the build.
+func TestHeaderPathFileRefusesWhatDecodingCouldSmuggle(t *testing.T) {
+	for _, path := range []string{
+		"/blog/%FF/", "/blog/a%2Fb/", "/blog/a%5Cb/", "/blog/a%25b/", "/blog/%2E/",
+		"/blog/%2E%2E/about/", "/blog/a%0Ab/", "/blog/a%00/", "/blog/a%C2%85/", "/blog/a%/", "/blog/a%C3/",
+	} {
+		if rel, ok := headerPathFile(path); ok {
+			t.Errorf("headerPathFile(%q) = %q, want refused", path, rel)
+		}
+	}
+}
