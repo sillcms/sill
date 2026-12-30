@@ -115,7 +115,7 @@ The container refuses a database written by another PostgreSQL major version. To
 
 Use the admin backup screen or API for the database. The image includes the matching PostgreSQL client tools, and backup files are written under `/data/backups`, which is not served publicly. Download copies off the server. Back up uploaded media under `/data/media` at the same point in time; the database dump does not contain their bytes. Do not treat `/data/site` as a backup: static files can be built again.
 
-A restore into the same database follows [Backups](backups.md). A stopped-container copy of the whole `/data` volume is also a consistent backup, but a copy taken while PostgreSQL is running is not.
+A restore into the same database follows [Backups](backups.md). A stopped-container copy of the whole `/data` volume is also a consistent backup, but a copy taken while PostgreSQL is running is not. A copy of `/data` holds the database, its backups and the keys in `/data/secrets` that open its sealed values: guard it like a password.
 
 ### Move to a new volume
 
