@@ -59,7 +59,7 @@ test('an entry that somebody else deletes keeps its unsaved text on screen, also
   client.setQueryData(sessionQuery.queryKey, profileFor('editor'));
   client.setQueryData(preferencesQuery.queryKey, {});
   client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
-  client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [{ code: 'en', name: 'English', direction: 'ltr' }] });
+  client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }] });
   client.setQueryData(entryQuery('e1').queryKey, entry);
   // The deletion is not known when the editor opens.
   client.setQueryDefaults(entryQuery('e1').queryKey, { refetchOnMount: false });

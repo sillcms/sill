@@ -49,7 +49,7 @@ import { registerShellCommand } from '../shell/commands';
 import { useSessionState } from '../SessionDialogs';
 import { PageSlot } from '../shell/Shell';
 import { followsTitle, slugify, slugTaken, withRandomEnding } from '../slug';
-import { showToast } from '../toast';
+import { ENTRY_WRITE_TOAST, showToast } from '../toast';
 import { markTranslationUpToDate, translationKeys } from '../translations';
 import { Button, IconButton } from '../ui/Button';
 import { Menu, MenuItem, MenuSeparator } from '../ui/Menu';
@@ -530,14 +530,14 @@ export function EntryEditor({
       if (change === 'cancel-schedule') {
         setCancellingSchedule(false);
         setAnnouncement('Schedule cancelled. Your draft is saved and the published version is unchanged.');
-        showToast('Schedule cancelled. Your draft is saved.');
+        showToast('Schedule cancelled. Your draft is saved.', undefined, { id: ENTRY_WRITE_TOAST });
       } else if (change !== 'draft' && change.status === 'scheduled') {
         const notice = saved.status === 'published' ? 'Changes scheduled. The current version stays live.' : 'Entry scheduled.';
         setAnnouncement(notice);
-        showToast(notice);
+        showToast(notice, undefined, { id: ENTRY_WRITE_TOAST });
       } else if (saved.status === 'published') {
         setAnnouncement('Changes published.');
-        showToast('Changes published.');
+        showToast('Changes published.', undefined, { id: ENTRY_WRITE_TOAST });
       }
       if (saved.status === 'trash') showToast(TRASH_NOTICE);
     },
@@ -727,6 +727,9 @@ export function EntryEditor({
 
   const title = watch('title');
   const body = watch('body');
+  const slug = watch('slug');
+  const excerpt = watch('excerpt');
+  const fields = watch('fields');
   const stage = entryStage(entry.status);
   const isPublishing = publish.isPending && (publish.variables === 'draft' || (typeof publish.variables === 'object' && publish.variables.status === 'published'));
   const saveText = saveStateText({ saving, dirty: isDirty, conflict, failed: autosaveFailed, versioned, status: entry.status, hasDraft: !!entry.has_draft, publishing: isPublishing });
@@ -1177,6 +1180,9 @@ export function EntryEditor({
           }}
           title={title}
           body={body}
+          slug={slug}
+          excerpt={excerpt}
+          fields={fields}
           dirty={isDirty}
           outline={outline}
           onOutlineSelect={(heading) => {

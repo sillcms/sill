@@ -98,7 +98,7 @@ async function mount(shown: Entry = entry, role: Parameters<typeof profileFor>[0
   client.setQueryData(sessionQuery.queryKey, profileFor(role));
   client.setQueryData(preferencesQuery.queryKey, {});
   client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
-  client.setQueryData(siteQuery.queryKey, { ...(writing_brief !== undefined && { writing_brief }), name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [{ code: 'en', name: 'English', direction: 'ltr' }] });
+  client.setQueryData(siteQuery.queryKey, { ...(writing_brief !== undefined && { writing_brief }), name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }] });
   const root = createRootRoute();
   const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={shown} openSeo={openSeo} onReload={() => {}} /> });
   const router = createRouter({ routeTree: root.addChildren([page]), history: createMemoryHistory({ initialEntries: ['/'] }), origin: 'http://localhost' });

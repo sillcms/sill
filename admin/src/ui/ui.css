@@ -134,6 +134,13 @@
   cursor: not-allowed;
 }
 
+.ui-btn-primary:disabled {
+  opacity: 1;
+  background: var(--muted);
+  border-color: var(--line);
+  color: var(--mut);
+}
+
 .ui-ib {
   width: 32px;
   height: 32px;

@@ -100,6 +100,48 @@ func TestCommentsClosedIsSavedVersionedAndRestored(t *testing.T) {
 	}
 }
 
+func TestExcerptOnlyChangeIsVersionedAndRestored(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	beforeExcerpt := "The summary readers saw first"
+	original := validInput("excerpt-history", "en")
+	original.Excerpt = &beforeExcerpt
+	entry, err := store.Create(t.Context(), original, editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := store.SetStatus(t.Context(), entry.ID, "published")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	afterExcerpt := "The replacement summary"
+	changed := original
+	changed.Excerpt = &afterExcerpt
+	saved, err := store.Save(t.Context(), live.ID, changed, editor, content.SaveOptions{IfVersion: live.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PublishDraft(t.Context(), live.ID, saved.Version, editor); err != nil {
+		t.Fatal(err)
+	}
+	revisions, err := store.ListRevisions(t.Context(), live.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revisions) != 2 {
+		t.Fatalf("revision count = %d, want the draft save and the replaced live content", len(revisions))
+	}
+	restored, err := store.RestoreRevision(t.Context(), live.ID, revisions[0].ID, editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Excerpt != beforeExcerpt {
+		t.Fatalf("restored excerpt = %q, want %q", restored.Excerpt, beforeExcerpt)
+	}
+}
+
 func TestRevisionLimitAndRestore(t *testing.T) {
 	pool := testdb.Open(t)
 	notifier := &testdb.Notifier{}
