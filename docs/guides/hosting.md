@@ -67,6 +67,9 @@ A static export can also be served by another host: a CI build with `OUTPUT=stat
 | Not-found log | yes, recorded by the front door | through the beacon below | through the beacon below | through the beacon below |
 | Draft previews | no | no | no | no |
 | [Search](#search-in-static-mode) | yes, in the browser | yes, in the browser | yes, in the browser | yes, in the browser |
+| Site icon at `/favicon.ico` | yes, as `image/png` | yes; `_headers` sets `image/png` | yes; `_headers` sets `image/png` | only when the host is configured for `image/png`; it does not read `_headers` |
+
+The site icon is loaded as an image like the rest of the media library. When media lives on another origin, allow that origin in `img-src`; there is no separate icon directive.
 
 Image placeholders (the blurred preview shown while a photo loads) are inline `data:` images. A `Content-Security-Policy` on the host must allow `data:` in `img-src`, or browsers block them and the image space stays empty until the photo arrives.
 
