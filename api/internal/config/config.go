@@ -96,6 +96,8 @@ type Config struct {
 	MCPPublicURL       string
 	SiteURL            string
 	SiteNoindex        bool
+
+	PublicInteractiveOrigin string
 	// SiteName is the renderer's fallback site name (SITE_NAME), used when a
 	// language has none of its own.
 	SiteName      string
@@ -239,6 +241,8 @@ func Load() (Config, error) {
 		SMTPPassword:       logging.Secret(os.Getenv("SMTP_PASSWORD")),
 		SMTPTLS:            getenv("SMTP_TLS", "starttls"),
 		MailFrom:           os.Getenv("MAIL_FROM"),
+
+		PublicInteractiveOrigin: os.Getenv("PUBLIC_INTERACTIVE_ORIGIN"),
 
 		ResendWebhookSecret: logging.Secret(strings.TrimSpace(os.Getenv("RESEND_WEBHOOK_SECRET"))),
 		MailgunWebhookKey:   logging.Secret(strings.TrimSpace(os.Getenv("MAILGUN_WEBHOOK_SIGNING_KEY"))),
@@ -607,6 +611,12 @@ func Load() (Config, error) {
 			*p.dst = false
 		default:
 			return c, fmt.Errorf("%s must be yes or no", p.name)
+		}
+	}
+	if c.PublicInteractiveOrigin != "" {
+		u, err := url.Parse(c.PublicInteractiveOrigin)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || strings.Contains(u.Host, "*") {
+			return c, errors.New("PUBLIC_INTERACTIVE_ORIGIN must be an absolute http(s) origin without credentials, path, query or fragment")
 		}
 	}
 	siteURL, err := url.Parse(c.SiteURL)
