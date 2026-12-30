@@ -11642,9 +11642,10 @@
         "operationId": "revokeOAuthGrant",
         "summary": "Revoke an approved OAuth agent",
         "tags": ["tokens"],
-        "parameters": [{"name": "clientID", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "parameters": [{"name": "clientID", "in": "path", "required": true, "schema": {"type": "string"}, "description": "The app's client id, percent-encoded as one segment (urn:app:x is urn%3Aapp%3Ax)"}],
         "responses": {
           "204": {"description": "Revoked"},
+          "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},

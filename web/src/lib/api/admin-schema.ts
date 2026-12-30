@@ -15488,6 +15488,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The app's client id, percent-encoded as one segment (urn:app:x is urn%3Aapp%3Ax) */
                 clientID: string;
             };
             cookie?: never;
@@ -15501,6 +15502,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

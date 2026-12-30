@@ -226,6 +226,10 @@ rotated refresh token fails with `invalid_grant` and revokes every access and re
 from that code. A failure on the server's side returns `500` with `server_error`; retry the request
 later.
 
+`GET /api/v1/admin/oauth/grants` lists the apps that have access to your account, and
+`DELETE /api/v1/admin/oauth/grants/{clientID}` disconnects one. Send the client id percent-encoded
+as one path segment (`urn:app:x` is `urn%3Aapp%3Ax`); a malformed escape answers `400`.
+
 The supported scopes are the capability names used by the admin API:
 
 | Area | Scopes |
