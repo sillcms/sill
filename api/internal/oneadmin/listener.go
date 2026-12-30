@@ -1,4 +1,5 @@
-// Package oneadmin serves the built admin and passes API calls to the API.
+// Package oneadmin serves the built admin and passes the admin's API calls to
+// the API.
 package oneadmin
 
 import (
@@ -56,12 +57,47 @@ func NewHandler(cfg Config) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		securityHeaders(w.Header())
+		if ambiguousPath(r.URL) {
+			http.NotFound(w, r)
+			return
+		}
 		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+			if !adminCalls(r) {
+				http.NotFound(w, r)
+				return
+			}
 			proxy.ServeHTTP(w, r)
 			return
 		}
 		serveAdminFile(w, r, cfg.Root)
 	})
+}
+
+// ambiguousPath reports a path the API could resolve to another one than
+// adminCalls checked: it has a dot segment, plain or encoded, or an encoded slash.
+func ambiguousPath(u *url.URL) bool {
+	if strings.Contains(strings.ToLower(u.RawPath), "%2f") {
+		return true
+	}
+	for _, segment := range strings.Split(u.Path, "/") {
+		if segment == "." || segment == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// adminCalls lists what the admin app asks the API for. This port is public and
+// the API listener behind it is not, so nothing else goes through.
+func adminCalls(r *http.Request) bool {
+	switch p := r.URL.Path; {
+	case p == "/api/v1/admin", strings.HasPrefix(p, "/api/v1/admin/"):
+		return true
+	case p == "/api/public/v1/settings":
+		return r.Method == http.MethodGet
+	default:
+		return false
+	}
 }
 
 func serveAdminFile(w http.ResponseWriter, r *http.Request, root string) {
