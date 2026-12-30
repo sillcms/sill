@@ -386,10 +386,10 @@ function publishFailureText(reason: string, lastPublishedAt: string | null): str
     return `The site is too large for Cloudflare Pages, which takes at most 20,000 files of up to 25 MiB each. Make the site smaller, then publish again. For another host, create the files under Host it yourself.${lastGood}`;
   }
   if (reason === PAGES_PROJECT_MISSING) {
-    return `The Cloudflare Pages project no longer exists. Create it at Cloudflare, then disconnect and connect again, or disconnect and connect another one.${lastGood}`;
+    return 'The Cloudflare Pages project no longer exists. Create it at Cloudflare, then disconnect and connect again, or disconnect and connect another one.';
   }
   if (reason === PAGES_PROJECT_REPLACED) {
-    return `The project at Cloudflare is not the one that was connected. Disconnect, then connect again.${lastGood}`;
+    return 'The project at Cloudflare is not the one that was connected. Disconnect, then connect again.';
   }
   if (reason === PAGES_TIMED_OUT) {
     return `The upload to Cloudflare Pages took too long, so nothing was uploaded. Publish again. If it keeps happening, check the server’s connection to Cloudflare.${lastGood}`;

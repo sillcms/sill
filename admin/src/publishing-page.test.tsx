@@ -1423,7 +1423,12 @@ const publishFailureCases = [
   {
     name: 'project missing',
     reason: 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin.',
-    text: 'The Cloudflare Pages project no longer exists. Create it at Cloudflare, then disconnect and connect again, or disconnect and connect another one. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
+    text: 'The Cloudflare Pages project no longer exists. Create it at Cloudflare, then disconnect and connect again, or disconnect and connect another one.',
+  },
+  {
+    name: 'project replaced',
+    reason: 'The Cloudflare Pages project was replaced and has to be connected again.',
+    text: 'The project at Cloudflare is not the one that was connected. Disconnect, then connect again.',
   },
   {
     name: 'timed out',
