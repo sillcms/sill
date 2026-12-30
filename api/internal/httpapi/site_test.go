@@ -28,6 +28,19 @@ type siteBody struct {
 	} `json:"languages"`
 }
 
+func TestAdminSiteFallsBackToTheServerAddress(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.SiteURL = "http://127.0.0.1:59072"
+		d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{})
+		d.Languages = languages.NewStore(d.Pool, &testdb.Notifier{})
+	})
+	_, token := shellUser(t, pool, "editor")
+	got := shellGet[siteBody](t, app, "/api/v1/admin/site", token, http.StatusOK)
+	if got.SiteURL != "http://127.0.0.1:59072" {
+		t.Fatalf("site_url = %q, want the server's public address while settings have none", got.SiteURL)
+	}
+}
+
 func TestAdminSiteForEveryRole(t *testing.T) {
 	app, pool := newApp(t, func(d *httpapi.Deps) {
 		d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{})
