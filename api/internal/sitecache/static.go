@@ -21,6 +21,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/slug"
 )
 
 var (
@@ -160,7 +161,8 @@ func newStaticFiles(dir string) (*staticFiles, error) {
 }
 
 // serve answers from the static build in root. When the build has nothing for the
-// path, missing (if set) answers instead of the 404 page.
+// path, another spelling of a page it holds redirects there; otherwise missing
+// (if set) answers instead of the 404 page.
 func (s *staticFiles) serve(c fiber.Ctx, root, requestPath string, head bool, notFound NotFoundRecorder, missing func() error) error {
 	file, err := s.resolve(root, c.OriginalURL())
 	if errors.Is(err, errStaticNeedsSlash) {
@@ -188,6 +190,15 @@ func (s *staticFiles) serve(c fiber.Ctx, root, requestPath string, head bool, no
 		data, readErr := os.ReadFile(file)
 		if readErr == nil {
 			return writeStaticFile(c, fiber.StatusOK, file, data, head, headers.forFile(root, file), strings.HasPrefix(requestPath, "/_astro/"))
+		}
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if target := s.canonicalSpelling(root, c.OriginalURL()); target != "" {
+			if q := string(c.Request().URI().QueryString()); q != "" {
+				target += "?" + q
+			}
+			c.Set(fiber.HeaderLocation, target)
+			return c.SendStatus(fiber.StatusMovedPermanently)
 		}
 	}
 	if missing != nil {
@@ -308,6 +319,41 @@ func (s *staticFiles) resolve(root, originalURL string) (string, error) {
 		return "", errStaticNeedsSlash
 	}
 	return "", os.ErrNotExist
+}
+
+// canonicalSpelling returns the encoded canonical address of the page that
+// originalURL, which no file answers, spells differently, or "" when the build
+// has none.
+func (s *staticFiles) canonicalSpelling(root, originalURL string) string {
+	asked, ok := staticRequestPath(originalURL)
+	// A target that starts "//" names another host.
+	if !ok || strings.Contains(asked, "//") {
+		return ""
+	}
+	segments := strings.Split(asked, "/")
+	changed := false
+	for i, segment := range segments {
+		stem, ext := segment, ""
+		if page, ok := strings.CutSuffix(segment, ".md"); ok && i == len(segments)-1 {
+			stem, ext = page, ".md"
+		}
+		if canonical, err := slug.Canonical(stem); err == nil && canonical != stem {
+			segments[i], changed = canonical+ext, true
+		}
+		segments[i] = slug.Encode(segments[i])
+	}
+	// An address that is already canonical would redirect to itself.
+	if !changed {
+		return ""
+	}
+	target := strings.Join(segments, "/")
+	switch _, err := s.resolve(root, target); {
+	case err == nil:
+		return target
+	case errors.Is(err, errStaticNeedsSlash):
+		return target + "/"
+	}
+	return ""
 }
 
 // buildOnlyFiles are read by the front door itself; live mode does not serve them.
