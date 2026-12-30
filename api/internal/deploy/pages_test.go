@@ -815,6 +815,51 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	}
 }
 
+func TestPagesPublisherKeepsAutomaticPublishingOffWhenTheStateFileIsLost(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	command := writeFakeWrangler(t, logDir, `
+printf '%s
+' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "stored-account", Project: "stored-site", ProjectID: "project-id", Address: "https://stored-site.pages.dev",
+	}, "stored-token"); err != nil {
+		t.Fatal(err)
+	}
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("first manual Publish: %v", err)
+	}
+	if _, err := connections.UpdateSettings(t.Context(), false, true); err != nil {
+		t.Fatalf("turn automatic publishing off: %v", err)
+	}
+	if err := os.Remove(filepath.Join(outputDir, "pages-upload.json")); err != nil {
+		t.Fatalf("remove upload state: %v", err)
+	}
+
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("second manual Publish: %v", err)
+	}
+	connection, err := connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connection.AutoPublish {
+		t.Fatal("automatic publishing turned itself back on after the state file was lost")
+	}
+}
+
 func TestPagesPublisherSkipsAStoredConnectionUntilAutomaticPublishingIsOn(t *testing.T) {
 	pool := testdb.Open(t)
 	outputDir := t.TempDir()

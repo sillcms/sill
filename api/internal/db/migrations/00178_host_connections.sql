@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS host_connections (
     address      text NOT NULL DEFAULT '' CHECK (char_length(address) <= 500),
     team_id      text NOT NULL DEFAULT '' CHECK (char_length(team_id) <= 120),
     auto_publish boolean NOT NULL DEFAULT false,
+    first_publish_done boolean NOT NULL DEFAULT false,
     enabled      boolean NOT NULL DEFAULT true,
     restored     boolean NOT NULL DEFAULT false,
     created_by   uuid REFERENCES users (id) ON DELETE SET NULL,

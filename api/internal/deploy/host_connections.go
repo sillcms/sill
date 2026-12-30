@@ -212,10 +212,12 @@ func (s *HostConnectionStore) ReplaceToken(ctx context.Context, token string) er
 	return nil
 }
 
-// EnableAutoPublish turns on automatic publishing after the first manual
-// publish succeeded. It never re-enables a disabled or restored connection.
-func (s *HostConnectionStore) EnableAutoPublish(ctx context.Context) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET auto_publish = true, updated_at = now()
+// RecordManualPublish records a successful manual publish. The first
+// one turns automatic publishing on; later ones leave the operator's setting
+// unchanged. It never re-enables a disabled or restored connection.
+func (s *HostConnectionStore) RecordManualPublish(ctx context.Context) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET first_publish_done = true,
+		auto_publish = CASE WHEN first_publish_done THEN auto_publish ELSE true END, updated_at = now()
 		WHERE enabled AND NOT restored`)
 	if err != nil {
 		return err

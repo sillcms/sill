@@ -108,16 +108,6 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return withReason(ReasonOther, fmt.Errorf("pages upload: no current static build: %w", err))
 	}
 	buildName := filepath.Base(buildDir)
-	activateAutoPublish := false
-	if storedConnection && event.Reason == "manual" {
-		// A prior successful upload means the first hand-publish already happened;
-		// only the settings toggle turns automatic publishing back on after that.
-		state, err := ReadPagesState(outputDir, creds.project)
-		if err != nil {
-			return fmt.Errorf("pages upload: read upload state: %w", err)
-		}
-		activateAutoPublish = state.UploadedAt == nil
-	}
 	if err := checkPagesBuildLimits(buildDir); err != nil {
 		var tagged *publisherError
 		if errors.As(err, &tagged) {
@@ -201,9 +191,9 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, ReasonPagesFailed,
 			withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
 	}
-	if activateAutoPublish {
-		if err := p.Connections.EnableAutoPublish(ctx); err != nil {
-			return withReason(ReasonOther, fmt.Errorf("turn on automatic pages publishing: %w", err))
+	if storedConnection && event.Reason == "manual" {
+		if err := p.Connections.RecordManualPublish(ctx); err != nil {
+			return withReason(ReasonOther, fmt.Errorf("record the first manual pages publish: %w", err))
 		}
 	}
 	if err := writePagesState(outputDir, pagesState{
