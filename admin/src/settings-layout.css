@@ -121,7 +121,6 @@
 
 .st-form .pg-card-b > .ui-field > :is(.ui-help-row, .ui-error, .pg-note) {
   grid-column: 1;
-  grid-row: 2;
   margin: 0;
 }
 

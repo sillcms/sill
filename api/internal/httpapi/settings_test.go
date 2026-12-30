@@ -86,7 +86,7 @@ func TestSettingsSiteIconAPI(t *testing.T) {
 	}
 
 	badIcons := map[string]uuid.UUID{"unknown": uuid.New()}
-	for name, vals := range map[string][3]any{"jpeg": {"image/jpeg", 512, 512}, "small": {"image/png", 511, 511}, "wide": {"image/png", 512, 513}} {
+	for name, vals := range map[string][3]any{"jpeg": {"image/jpeg", 512, 512}, "small": {"image/png", 511, 511}, "wide": {"image/png", 512, 513}, "dimensions": {"image/png", nil, nil}} {
 		id := uuid.New()
 		if _, err := pool.Exec(ctx, `INSERT INTO media (id, storage_key, filename, mime, size, sha256, status, width, height)
 			VALUES ($1, $2, 'bad.png', $3, 1, 'x', 'live', $4, $5)`, id, id.String()+".png", vals[0], vals[1], vals[2]); err != nil {
@@ -94,11 +94,28 @@ func TestSettingsSiteIconAPI(t *testing.T) {
 		}
 		badIcons[name] = id
 	}
+	wantMessages := map[string]string{
+		"jpeg":       "Site icon must be a PNG; the chosen file is not a PNG",
+		"wide":       "Site icon must be square; the chosen file is 512 × 513 pixels",
+		"small":      "Site icon must be at least 512 × 512 pixels; the chosen file is 511 × 511 pixels",
+		"unknown":    "Site icon is not in the media library",
+		"dimensions": "Site icon dimensions are missing; choose a square PNG of at least 512 × 512 pixels",
+	}
 	for name, wrong := range badIcons {
-		status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": wrong.String()})
-		if status != fiber.StatusUnprocessableEntity || !strings.Contains(string(raw), "site_icon_id") {
-			t.Fatalf("%s icon put = %d %s, want 422 naming site_icon_id", name, status, raw)
-		}
+		t.Run(name, func(t *testing.T) {
+			status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": wrong.String()})
+			var problem problemDetails
+			if err := json.Unmarshal(raw, &problem); err != nil {
+				t.Fatalf("decode icon refusal: %v", err)
+			}
+			want := wantMessages[name]
+			if status != fiber.StatusUnprocessableEntity || problem.Detail != want || len(problem.Errors) != 1 {
+				t.Fatalf("%s icon put = %d %s, want 422 with %q and one field error", name, status, raw, want)
+			}
+			if got := problem.Errors[0]; got.Field != "site_icon_id" || got.Message != want {
+				t.Errorf("%s icon field error = %+v, want site_icon_id with %q", name, got, want)
+			}
+		})
 	}
 
 	status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": icon.String()})
