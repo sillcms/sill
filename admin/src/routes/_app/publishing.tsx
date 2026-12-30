@@ -45,7 +45,7 @@ import {
 import { can, type HasCapabilities } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { durationText, homeKeys, liveDeployQuery, type DeployLiveState } from '../../home';
-import { PublishingHostCard } from '../../publishing-host-card';
+import { isCloudflarePagesFailure, PublishingHostCard } from '../../publishing-host-card';
 import { publishingHostStatusQuery } from '../../publishing-host';
 import { showToast } from '../../toast';
 import { Badge } from '../../ui/Badge';
@@ -113,7 +113,8 @@ function PublishingPage() {
   }
 
   const connection = hostStatus.data?.connection;
-  const hostPublishes = Boolean(hostStatus.data?.environment || (hostStatus.data?.connected && connection?.enabled && !connection.restored));
+  const connectedHostPublishes = Boolean(hostStatus.data?.connected && connection?.enabled && !connection.restored);
+  const hostPublishes = Boolean(hostStatus.data?.environment || connectedHostPublishes);
   return (
     <Page className="pb">
       <PageHeader
@@ -130,7 +131,7 @@ function PublishingPage() {
       {access.history && (
         <>
           <PublishingHostCard />
-          <LiveStatusCard />
+          <LiveStatusCard hostExplainsFailures={connectedHostPublishes} />
           <HistoryCard who={me} watchUntil={watchUntil} onQueued={watch} />
         </>
       )}
@@ -141,7 +142,7 @@ function PublishingPage() {
   );
 }
 
-function LiveStatusCard() {
+function LiveStatusCard({ hostExplainsFailures }: { hostExplainsFailures: boolean }) {
   const query = useQuery(liveDeployQuery);
   if (query.isError) {
     return (
@@ -161,12 +162,13 @@ function LiveStatusCard() {
   const { live, latest_failed: failed, cloudflare_pages: pages } = query.data;
   const failureReason = failed?.failure_reason || 'reason not recorded';
   const failureSentence = failureReason.endsWith('.') ? failureReason : `${failureReason}.`;
+  const hostExplainsFailure = Boolean(failed && hostExplainsFailures && isCloudflarePagesFailure(failed.failure_reason));
   return (
     <Card
       title="Live site"
       actions={live || failed ? failed ? <Badge tone="err">Last publish failed</Badge> : <Badge tone="ok">Live</Badge> : undefined}
     >
-      {failed && (
+      {failed && !hostExplainsFailure && (
         <p className="pg-alert" role="status">
           The publish at <time dateTime={failed.finished_at ?? failed.started_at}>{formatDateTime(failed.finished_at ?? failed.started_at)}</time>{' '}
           failed{failed.failed_page ? ` at ${failed.failed_page}` : ''}: {failureSentence}

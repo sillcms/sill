@@ -316,6 +316,10 @@ const PAGES_PROJECT_MISSING = 'The Cloudflare Pages project does not exist; crea
 const PAGES_TIMED_OUT = 'The Cloudflare Pages upload took longer than the upload timeout.';
 const PAGES_FAILED = 'The Cloudflare Pages upload failed; the server log has the details.';
 
+export function isCloudflarePagesFailure(reason: string): boolean {
+  return [PAGES_TOKEN_REFUSED, PAGES_TOO_LARGE, PAGES_NOT_SIGNED_IN, PAGES_PROJECT_MISSING, PAGES_TIMED_OUT, PAGES_FAILED].includes(reason);
+}
+
 function publishFailureText(reason: string, live: { finished_at: string | null; started_at: string } | null): string {
   const lastGood = live ? ` Visitors still see the version from ${formatDateTime(live.finished_at ?? live.started_at)}.` : ' No version has been uploaded yet.';
   if (reason === PAGES_TOKEN_REFUSED) {

@@ -749,6 +749,28 @@ test('a publish refused by the host key makes Replace key the main action', asyn
   expect(button(card, 'Replace key')?.className).toContain('ui-btn-primary');
 });
 
+test('a host failure is explained once, in the host card', async () => {
+  const reason = 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.';
+  const explanation = 'Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again. Visitors still see the version from 12/17/2026, 10:00:04 AM.';
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: run({ id: 2, status: 'failed', failure_reason: reason }) });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'failed' }), run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes(explanation) === true, 'the host failure explanation');
+
+  const hostCard = cardByTitle(host, 'Cloudflare Pages');
+  const liveCard = cardByTitle(host, 'Live site');
+  expect(hostCard?.textContent).toContain(explanation);
+  expect(liveCard?.textContent).toContain('Last publish failed');
+  expect(liveCard?.textContent).toContain('Visitors still see');
+  expect(liveCard?.textContent).not.toContain(reason);
+  expect(liveCard?.querySelector('.pg-alert')).toBeNull();
+});
+
 test('replace key sends only the new key, closes the dialog and clears it', async () => {
   const posts: unknown[] = [];
   fakeApi((url, init) => {
