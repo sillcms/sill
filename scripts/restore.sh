@@ -58,7 +58,7 @@ if [[ ! -f "$dump_file" ]]; then
   exit 1
 fi
 sql_dir="$script_dir/../api/internal/backups"
-for sql_file in sign_out.sql revoke_tokens.sql purge_site.sql; do
+for sql_file in sign_out.sql revoke_tokens.sql purge_site.sql publishing_off.sql; do
   if [[ ! -f "$sql_dir/$sql_file" ]]; then
     echo "restore: $sql_dir/$sql_file is missing; run the script from a full checkout" >&2
     exit 1
@@ -316,7 +316,8 @@ END
   -c "DELETE FROM trash_restore_marker"
 )
 if [[ "$exact" != true ]]; then
-  finish_args+=(-f "$sql_dir/sign_out.sql" -f "$sql_dir/purge_site.sql")
+  finish_args+=(-f "$sql_dir/sign_out.sql" -f "$sql_dir/purge_site.sql"
+    -f "$sql_dir/publishing_off.sql" -c "SELECT pg_temp.publishing_off()")
   if [[ "$keep_tokens" != true ]]; then
     finish_args+=(-f "$sql_dir/revoke_tokens.sql" -c "SELECT pg_temp.revoke_tokens()")
   fi
@@ -342,6 +343,7 @@ else
   echo "restore: signed everyone out and revoked every API token, app grant, invitation and share link in the dump"
 fi
 if [[ "$exact" != true ]]; then
+  echo "restore: publishing to a connected host is off until an administrator turns it on again under Publishing"
   cat <<'CHECKS'
 restore: the accounts are the ones in the dump. Start the API with MAIL_DRIVER, OIDC_ISSUER_URL, OIDC_PROVIDERS, GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET empty until you have checked the email addresses, because password resets go to them. Check what changed after the dump was taken, because the script cannot know it:
   - email addresses that were changed: the old address is back. Check it before you turn email on

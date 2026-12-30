@@ -206,7 +206,7 @@ docker run -d --name sill-new \
 EOF
 ```
 
-The socket address in `RESTORE_DATABASE_URL` is percent-encoded because PostgreSQL URLs carry the Unix socket directory in their host part. The replacement's first start finds the restored database and the original secrets together, so values sealed with the old volume's generated `SESSION_ENCRYPTION_KEY`, such as webhook signing secrets, remain readable. Keep the stopped `sill` container and old volume until the replacement is checked. To go back, stop and remove `sill-new`, then `docker start sill`.
+The socket address in `RESTORE_DATABASE_URL` is percent-encoded because PostgreSQL URLs carry the Unix socket directory in their host part. The replacement's first start finds the restored database and the original secrets together, so values sealed with the old volume's generated `SESSION_ENCRYPTION_KEY`, such as webhook signing secrets, remain readable. Keep the stopped `sill` container and old volume until the replacement is checked. If a publishing host is connected in the admin, turn publishing on again under **Publishing**: a restore switches it off. To go back, stop and remove `sill-new`, then `docker start sill`.
 
 ## Operating limits
 

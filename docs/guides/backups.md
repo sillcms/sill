@@ -63,10 +63,11 @@ The recovered database also holds the sessions, API tokens and share links of th
 psql -1 -v ON_ERROR_STOP=1 -f api/internal/backups/sign_out.sql \
   -f api/internal/backups/revoke_tokens.sql -c 'SELECT pg_temp.revoke_tokens()' \
   -f api/internal/backups/purge_site.sql \
+  -f api/internal/backups/publishing_off.sql -c 'SELECT pg_temp.publishing_off()' \
   -c "UPDATE backups SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now() WHERE status = 'running'"
 ```
 
-It signs everyone out, ends the trust in every browser, revokes all tokens and links, clears the shared page cache in Redis when the API starts, and keeps the server from deleting that backup's file later. Then go through [what to check](#check-the-accounts-afterwards), as after a restored dump. Do the same for a copy of the database that uses the same `BACKUP_DIR`.
+It signs everyone out, ends the trust in every browser, revokes all tokens and links, clears the shared page cache in Redis when the API starts, switches [publishing to a connected host](publish-to-cloudflare-pages.md) off, and keeps the server from deleting that backup's file later. Then go through [what to check](#check-the-accounts-afterwards), as after a restored dump. Do the same for a copy of the database that uses the same `BACKUP_DIR`.
 
 ## Run a backup
 
@@ -118,6 +119,8 @@ With `--keep-tokens`, revoke by hand every token and link that ended after the d
 If comments were deleted by email after the dump was taken, the restore brings them back. Repeat each deletion with `POST /api/v1/admin/comments/delete-by-email` for that address.
 
 When a step fails, the script prints PostgreSQL's error only up to the part that can quote a table row, because a row can hold a password hash or a private entry. The log of the PostgreSQL server has the full error.
+
+The script switches publishing to a [connected host](publish-to-cloudflare-pages.md) off, also with `--keep-tokens`, so a copy of the database can't publish over the live site. An administrator turns it on again under **Publishing**.
 
 The script also clears the shared page cache in Redis, if you use one: the next API server to start purges every page in it. A dump of a backup from the admin lists that backup as still running. The script marks it failed in the restored database, so that the server does not delete its file after `BACKUP_RETENTION`. `pg_restore` alone does none of this, so use the script.
 

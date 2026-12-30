@@ -2,6 +2,8 @@ package backups
 
 import (
 	"errors"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -116,5 +118,68 @@ func TestRestoreNeverBringsAConnectionVersionBack(t *testing.T) {
 		if err := connections.Disconnect(t.Context(), connection.ID, version, connection.Restored); !errors.Is(err, deploy.ErrHostConnectionChanged) {
 			t.Errorf("disconnect with the version shown %s = %v, want ErrHostConnectionChanged", when, err)
 		}
+	}
+}
+
+// A dump restored with scripts/restore.sh can start as a second server with the
+// same key, so its connection must not upload over the live site.
+func TestRestoreScriptTurnsPublishingToAHostOff(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	const key = "test session encryption key"
+	connections, err := deploy.NewHostConnectionStore(pool, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev", CreatedBy: testdb.User(t, pool, "administrator"),
+	}, "host-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := connections.RecordPublishSuccess(t.Context(), connection.ID, connection.Restored, true); err != nil {
+		t.Fatal(err)
+	}
+	if connection, err = connections.Connection(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_, dump, err := s.fetch(t.Context(), backUp(t, s, pool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(dump) })
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		off  bool
+	}{
+		{"by default", nil, true},
+		{"with --keep-tokens", []string{"--keep-tokens"}, true},
+		{"with --exact", []string{"--exact"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target, out := runRestoreScript(t, scratchTarget(t, pool), append(tc.args, dump)...)
+
+			copied, err := deploy.NewHostConnectionStore(target, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := copied.Connection(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if off := !got.Enabled && !got.AutoPublish && got.Restored; off != tc.off {
+				t.Errorf("restored connection enabled=%v auto_publish=%v restored=%v, want it off = %v", got.Enabled, got.AutoPublish, got.Restored, tc.off)
+			}
+			if changed := got.Version != connection.Version; changed != tc.off {
+				t.Errorf("version changed = %v, want %v", changed, tc.off)
+			}
+			if _, err := copied.CredentialsForPublish(t.Context(), nil); errors.Is(err, deploy.ErrNoHostConnection) != tc.off {
+				t.Errorf("an automatic publish of the copy: %v, want it to get no key = %v", err, tc.off)
+			}
+			if said := strings.Contains(out, "publishing to a connected host is off"); said != tc.off {
+				t.Errorf("output says that publishing is off = %v, want %v:\n%s", said, tc.off, out)
+			}
+		})
 	}
 }
