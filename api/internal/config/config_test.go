@@ -1162,6 +1162,7 @@ func TestLoadReadsPublicInteractiveOrigin(t *testing.T) {
 		t.Fatalf("PublicInteractiveOrigin default = %q, want empty", cfg.PublicInteractiveOrigin)
 	}
 
+	t.Setenv("RENDER_ORIGIN_URL", "http://127.0.0.1:4321")
 	for _, valid := range []string{"https://forms.example.com", "http://localhost:8081", "https://forms.example.com:8443"} {
 		t.Setenv("PUBLIC_INTERACTIVE_ORIGIN", valid)
 		cfg, err = Load()
@@ -1179,5 +1180,18 @@ func TestLoadReadsPublicInteractiveOrigin(t *testing.T) {
 		if _, err := Load(); err == nil {
 			t.Fatalf("Load accepted PUBLIC_INTERACTIVE_ORIGIN %q", bad)
 		}
+	}
+}
+
+func TestLoadRequiresARendererForPublicInteractiveOrigin(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_INTERACTIVE_ORIGIN", "https://forms.example.com")
+	t.Setenv("RENDER_ORIGIN_URL", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load accepted PUBLIC_INTERACTIVE_ORIGIN without RENDER_ORIGIN_URL")
+	}
+	t.Setenv("RENDER_ORIGIN_URL", "http://127.0.0.1:4321")
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load with a renderer: %v", err)
 	}
 }
