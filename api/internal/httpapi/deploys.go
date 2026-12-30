@@ -89,6 +89,14 @@ func summaryCaps(r deploy.Run) []auth.Capability {
 	return caps
 }
 
+// failedPageFor returns page when u may read everything it can name, else "".
+func failedPageFor(u *auth.User, page string) string {
+	if slices.ContainsFunc(runTextCaps, func(c auth.Capability) bool { return !u.Has(c) }) {
+		return ""
+	}
+	return page
+}
+
 // runFor returns r with only the names u may open elsewhere in the admin API:
 // people as in GET /users, hooks as in GET /deploy-hooks, and the text when u
 // may open everything it can name.
@@ -97,9 +105,7 @@ func runFor(u *auth.User, r deploy.Run) deploy.Run {
 	if slices.ContainsFunc(summaryCaps(r), lacks) {
 		r.Summary = ""
 	}
-	if slices.ContainsFunc(runTextCaps, lacks) {
-		r.FailedPage = ""
-	}
+	r.FailedPage = failedPageFor(u, r.FailedPage)
 	if lacks(auth.CapDeploysManage) {
 		r.HookName = ""
 	}

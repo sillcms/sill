@@ -7314,7 +7314,7 @@ export interface components {
             pages_total?: number;
             /** @description The fixed failure sentence deploy history shows; empty unless the newest creation failed. */
             failure_reason?: string;
-            /** @description The page path the failed build was rendering, or empty. */
+            /** @description The page path the failed build was rendering, or empty. Empty too for a caller who may not see it in the deploy history. */
             failed_page?: string;
         };
         /** @description The newest Cloudflare Pages upload state. Present only when the pages publisher is configured. uploaded_at is absent before the first successful upload; failure is the fixed message of the newest failed upload, or empty; after an upload, while the site is not published as static files, it says that the copy at Cloudflare stays online. */

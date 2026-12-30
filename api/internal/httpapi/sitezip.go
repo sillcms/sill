@@ -20,6 +20,8 @@ func registerSiteZipRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		u, _ := auth.UserFromContext(c)
+		st.FailedPage = failedPageFor(u, st.FailedPage)
 		return sendData(c, fiber.StatusOK, st)
 	})
 

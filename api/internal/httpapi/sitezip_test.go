@@ -527,3 +527,29 @@ func TestSiteZipStatusSaysNoAddressForAZipThatRecordedNone(t *testing.T) {
 		t.Fatalf("status = %d %s, want ready with an empty site_url", status, raw)
 	}
 }
+
+func TestSiteZipHidesTheFailedPageLikeTheDeployHistory(t *testing.T) {
+	outputDir := t.TempDir()
+	app, pool, _ := newSiteZipApp(t, t.TempDir(), outputDir)
+	state := `{"token":"t","status":"failed","site_url":"https://site.example","failure_reason":"The site build failed.","failed_page":"/secret-draft/"}`
+	if err := os.WriteFile(filepath.Join(outputDir, ".site-zip.json"), []byte(state), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	admin := testdb.User(t, pool, "administrator")
+	for _, tc := range []struct {
+		name, token string
+		sees        bool
+	}{
+		{"an administrator", adminToken, true},
+		{"a token that may only publish", scopedToken(t, pool, admin, auth.CapDeploysRun), false},
+		{"a token that may only manage deploys", scopedToken(t, pool, admin, auth.CapDeploysManage), false},
+	} {
+		status, raw := request(t, app, http.MethodGet, "/api/v1/admin/site-zip", tc.token, "")
+		if status != http.StatusOK || !bytes.Contains(raw, []byte("The site build failed.")) {
+			t.Fatalf("%s: status = %d %s, want the failure", tc.name, status, raw)
+		}
+		if got := bytes.Contains(raw, []byte("/secret-draft/")); got != tc.sees {
+			t.Errorf("%s sees the failed page = %v, want %v: %s", tc.name, got, tc.sees, raw)
+		}
+	}
+}

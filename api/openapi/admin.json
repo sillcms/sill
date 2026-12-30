@@ -25427,7 +25427,7 @@
           },
           "failed_page": {
             "type": "string",
-            "description": "The page path the failed build was rendering, or empty."
+            "description": "The page path the failed build was rendering, or empty. Empty too for a caller who may not see it in the deploy history."
           }
         },
         "required": [
