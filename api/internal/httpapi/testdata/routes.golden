@@ -253,7 +253,7 @@ POST /api/v1/admin/cache/cdn/test 2
 POST /api/v1/admin/languages 3
 POST /api/v1/admin/entries/:id/translation/up-to-date 2
 POST /api/v1/admin/integrations/publishing/test 5
-POST /api/v1/admin/integrations/publishing/connection/test 4
+POST /api/v1/admin/integrations/publishing/connection/test 5
 POST /api/v1/admin/integrations/publishing/connection/replace-key 5
 POST /api/v1/admin/integrations/email/texts/:key/preview 2
 POST /api/v1/admin/integrations/email/domain/check 3
