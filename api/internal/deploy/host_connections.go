@@ -185,6 +185,9 @@ func (s *HostConnectionStore) storedCredentials(ctx context.Context) (HostCreden
 	}
 	token, err := s.open(id, sealed)
 	if err != nil {
+		if _, err := s.pool.Exec(ctx, `UPDATE host_connections SET enabled = false, auto_publish = false, updated_at = now() WHERE id = $1`, id); err != nil {
+			return creds, false, false, false, err
+		}
 		return creds, false, false, false, errors.New("host connection token cannot be unsealed")
 	}
 	creds.Token = token

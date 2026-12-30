@@ -108,6 +108,40 @@ func TestHostConnectionStoreConcurrentConnectKeepsOneRow(t *testing.T) {
 	}
 }
 
+func TestHostConnectionStoreDisablesATokenItCannotOpen(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatalf("NewHostConnectionStore: %v", err)
+	}
+	if _, err := store.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "0123456789abcdef0123456789abcdef", Project: "site-one",
+	}, "cf-secret-token"); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	if _, err := store.UpdateSettings(t.Context(), true, true); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	other, err := deploy.NewHostConnectionStore(pool, "another session encryption key")
+	if err != nil {
+		t.Fatalf("NewHostConnectionStore with another key: %v", err)
+	}
+
+	if _, err := other.CredentialsForPublish(t.Context(), true); err == nil {
+		t.Fatal("CredentialsForPublish opened a token sealed under another key")
+	}
+	var enabled, autoPublish bool
+	if err := pool.QueryRow(t.Context(), `SELECT enabled, auto_publish FROM host_connections`).Scan(&enabled, &autoPublish); err != nil {
+		t.Fatal(err)
+	}
+	if enabled || autoPublish {
+		t.Fatalf("unreadable connection enabled=%v auto_publish=%v, want both off", enabled, autoPublish)
+	}
+	if _, err := store.CredentialsForPublish(t.Context(), true); !errors.Is(err, deploy.ErrNoHostConnection) {
+		t.Fatalf("publish credentials after disabling = %v, want ErrNoHostConnection", err)
+	}
+}
+
 func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
 	pool := testdb.Open(t)
 	store, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
