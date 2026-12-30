@@ -70,4 +70,18 @@ func TestMigration176KeepsOldSlugsAndReruns(t *testing.T) {
 	if kept != 3 {
 		t.Fatalf("old rows kept = %d, want 3", kept)
 	}
+
+	newID := uuid.New()
+	if _, err := tx.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, title)
+		VALUES ($1, 'post', 'café', 'en', $2, 'Café')`, newID, uuid.New()); err != nil {
+		t.Fatalf("insert non-ASCII entry: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title)
+		VALUES ($1, 'post', 'café', 'en', 'Café draft')`, newID); err != nil {
+		t.Fatalf("insert non-ASCII draft: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group)
+		VALUES ($1, 'tag', 'en', 'café', 'Café', $2)`, uuid.New(), uuid.New()); err != nil {
+		t.Fatalf("insert non-ASCII term: %v", err)
+	}
 }
