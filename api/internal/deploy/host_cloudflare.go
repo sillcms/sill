@@ -42,7 +42,7 @@ func NewCloudflareHost(client *http.Client) *CloudflareHost {
 func (h *CloudflareHost) Kind() string { return "cloudflare" }
 
 func (h *CloudflareHost) Test(ctx context.Context, creds HostCredentials) (HostTestResult, error) {
-	if _, err := h.projectsPage(ctx, creds, 1); err != nil {
+	if _, _, err := h.projectsPage(ctx, creds, 1); err != nil {
 		return HostTestResult{}, err
 	}
 	if creds.Project == "" {
@@ -54,12 +54,23 @@ func (h *CloudflareHost) Test(ctx context.Context, creds HostCredentials) (HostT
 	return HostTestResult{ProjectReachable: true}, nil
 }
 
+// cloudflareProjectListPageLimit bounds the project choice list at 1,000
+// projects while still following the pages Cloudflare reports.
+const cloudflareProjectListPageLimit = 100
+
 func (h *CloudflareHost) Projects(ctx context.Context, creds HostCredentials) ([]HostProject, error) {
-	projects, err := h.projectsPage(ctx, creds, 1)
-	if err != nil {
-		return nil, err
+	var all []HostProject
+	for page := 1; page <= cloudflareProjectListPageLimit; page++ {
+		projects, totalPages, err := h.projectsPage(ctx, creds, page)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, projects...)
+		if page >= totalPages {
+			return all, nil
+		}
 	}
-	return projects, nil
+	return all, nil
 }
 
 var cloudflareIdentifier = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
@@ -77,12 +88,15 @@ func ValidCloudflareProjectName(value string) bool {
 	return cloudflareProjectName.MatchString(value)
 }
 
-func (h *CloudflareHost) projectsPage(ctx context.Context, creds HostCredentials, page int) ([]HostProject, error) {
+func (h *CloudflareHost) projectsPage(ctx context.Context, creds HostCredentials, page int) ([]HostProject, int, error) {
 	if !ValidCloudflareIdentifier(creds.AccountID) {
-		return nil, errors.New("cloudflare account id is not identifier-shaped")
+		return nil, 0, errors.New("cloudflare account id is not identifier-shaped")
 	}
 	query := url.Values{"page": {fmt.Sprint(page)}, "per_page": {"10"}}
 	var answer struct {
+		ResultInfo struct {
+			TotalPages int `json:"total_pages"`
+		} `json:"result_info"`
 		Result []struct {
 			ID               string   `json:"id"`
 			Name             string   `json:"name"`
@@ -92,7 +106,7 @@ func (h *CloudflareHost) projectsPage(ctx context.Context, creds HostCredentials
 		} `json:"result"`
 	}
 	if err := h.get(ctx, creds, "/accounts/"+url.PathEscape(creds.AccountID)+"/pages/projects", query, &answer); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	projects := make([]HostProject, 0, len(answer.Result))
 	for _, project := range answer.Result {
@@ -104,7 +118,7 @@ func (h *CloudflareHost) projectsPage(ctx context.Context, creds HostCredentials
 			ID: project.ID, Name: project.Name, Address: address, ProductionBranch: project.ProductionBranch,
 		})
 	}
-	return projects, nil
+	return projects, answer.ResultInfo.TotalPages, nil
 }
 
 func (h *CloudflareHost) Project(ctx context.Context, creds HostCredentials) (HostProject, error) {

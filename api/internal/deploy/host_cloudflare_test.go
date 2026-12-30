@@ -23,12 +23,13 @@ import (
 )
 
 type cloudflareStandIn struct {
-	t        *testing.T
-	server   *httptest.Server
-	requests []*http.Request
-	bodies   map[*http.Request][]byte
-	assets   map[string][]byte
-	manifest map[string]string
+	t            *testing.T
+	server       *httptest.Server
+	requests     []*http.Request
+	bodies       map[*http.Request][]byte
+	assets       map[string][]byte
+	manifest     map[string]string
+	projectPages map[int]string
 }
 
 type cloudflareOperation struct {
@@ -91,7 +92,18 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects":
-		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":[{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main"}],"result_info":{"page":1,"per_page":10,"count":1,"total_count":1,"total_pages":1}}`)
+		answer := `{"success":true,"errors":[],"messages":[],"result":[{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main"}],"result_info":{"page":1,"per_page":10,"count":1,"total_count":1,"total_pages":1}}`
+		if s.projectPages != nil {
+			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			var ok bool
+			answer, ok = s.projectPages[page]
+			if !ok {
+				s.t.Errorf("stand-in has no project page %d", page)
+				http.Error(w, "no project page", 590)
+				return
+			}
+		}
+		_, _ = fmt.Fprint(w, answer)
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one":
 		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main","deployment_configs":{"production":{},"preview":{}}}}`)
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-two":
@@ -612,6 +624,33 @@ func TestCloudflareHostChecksKeyAndListsProjects(t *testing.T) {
 	}
 	if len(standin.requests) < 2 || standin.requests[0].Header.Get("Authorization") != "Bearer cf-test-token" {
 		t.Errorf("requests did not carry the bearer token")
+	}
+}
+
+func TestCloudflareHostListsEveryProjectPage(t *testing.T) {
+	standin := newCloudflareStandIn(t)
+	standin.projectPages = map[int]string{
+		1: `{"success":true,"errors":[],"messages":[],"result":[{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main"}],"result_info":{"page":1,"per_page":1,"count":1,"total_count":2,"total_pages":2}}`,
+		2: `{"success":true,"errors":[],"messages":[],"result":[{"id":"project-id-two","name":"site-two","subdomain":"site-two.pages.dev","production_branch":"main"}],"result_info":{"page":2,"per_page":1,"count":1,"total_count":2,"total_pages":2}}`,
+	}
+	host := deploy.NewCloudflareHost(cloudflareClient(standin.server.URL))
+	creds := deploy.HostCredentials{Token: "cf-test-token", AccountID: "0123456789abcdef0123456789abcdef"}
+
+	projects, err := host.Projects(t.Context(), creds)
+	if err != nil {
+		t.Fatalf("Projects: %v", err)
+	}
+	if len(projects) != 2 || projects[0].Name != "site-one" || projects[1].Name != "site-two" {
+		t.Fatalf("Projects = %+v, want site-one from page 1 and site-two from page 2", projects)
+	}
+	var pages []string
+	for _, request := range standin.requests {
+		if request.URL.Path == "/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects" {
+			pages = append(pages, request.URL.Query().Get("page"))
+		}
+	}
+	if strings.Join(pages, ",") != "1,2" {
+		t.Fatalf("project list pages = %v, want pages 1 and 2", pages)
 	}
 }
 
