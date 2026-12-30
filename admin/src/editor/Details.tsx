@@ -39,7 +39,7 @@ import { fileName, publishDateText } from './view';
 // prefix. The whole origin is shown because the slug alone is not what a
 // visitor types or copies.
 function publicAddress(
-  site: { site_url: string; languages: readonly { code: string; url_prefix: string; is_default: boolean }[] } | undefined,
+  site: { site_url: string; languages: readonly { code: string; url_prefix: string; is_default: boolean; home?: { type: string; slug: string } }[] } | undefined,
   type: ReturnType<typeof contentType>,
   entryType: string,
   lang: string,
@@ -48,7 +48,8 @@ function publicAddress(
   if (!site?.site_url || !type?.url_pattern || !slug) return '';
   const language = site.languages.find((l) => l.code === lang);
   const prefix = language && !language.is_default ? `${language.url_prefix.replace(/^\/+|\/+$/g, '')}/` : '';
-  const path = entryType === 'page' && slug === 'home' ? `/${prefix}` : `/${prefix}${type.url_pattern.replace(/^\/+/, '').replaceAll('{slug}', slug)}/`;
+  const chosenHome = language?.home?.type === entryType && language.home.slug === slug;
+  const path = chosenHome || (entryType === 'page' && slug === 'home') ? `/${prefix}` : `/${prefix}${type.url_pattern.replace(/^\/+/, '').replaceAll('{slug}', slug)}/`;
   return `${site.site_url.replace(/\/+$/, '')}${path}`;
 }
 

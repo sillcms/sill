@@ -76,7 +76,7 @@ beforeEach(() => {
             site_url: 'https://example.org',
             timezone: 'UTC',
             languages: [
-              { code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true },
+              { code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true, home: { type: 'page', slug: 'front' } },
               { code: 'de', name: 'Deutsch', direction: 'ltr', url_prefix: 'deutsch', is_default: false },
             ],
           },
@@ -169,6 +169,9 @@ test('the slug row shows the whole public address and links it for a live entry'
   await open('post');
   expect(row('Slug').textContent).toContain('https://example.org/posts/s/');
   expect(row('Slug').querySelector('a')).toBeNull();
+
+  await open('page', 'editor', TAXONOMY_MODEL, { ...entryOf('page'), slug: 'front', status: 'published' });
+  expect(row('Slug').querySelector('a')?.textContent).toBe('https://example.org/');
 
   await open('page', 'editor', TAXONOMY_MODEL, { ...entryOf('page'), slug: 'home' });
   expect(row('Slug').textContent).toContain('https://example.org/');

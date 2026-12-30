@@ -21,6 +21,10 @@ type siteBody struct {
 		Name      string `json:"name"`
 		URLPrefix string `json:"url_prefix"`
 		IsDefault bool   `json:"is_default"`
+		Home      *struct {
+			Type string `json:"type"`
+			Slug string `json:"slug"`
+		} `json:"home"`
 	} `json:"languages"`
 }
 
@@ -41,6 +45,10 @@ func TestAdminSiteForEveryRole(t *testing.T) {
 	if status, raw := request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, put); status != http.StatusOK {
 		t.Fatalf("put settings = %d %s", status, raw)
 	}
+	createEntryWithStatus(t, app, `{"type":"page","slug":"site-home","lang":"en","title":"Site home"}`, "published")
+	if _, err := pool.Exec(t.Context(), `UPDATE site_language_settings SET home_entry_id = (SELECT id FROM entries WHERE slug = 'site-home') WHERE lang = 'en'`); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, role := range []string{"contributor", "author", "editor", "administrator"} {
 		t.Run(role, func(t *testing.T) {
@@ -60,6 +68,10 @@ func TestAdminSiteForEveryRole(t *testing.T) {
 			}
 			if prefixes["en"] != "" || prefixes["fr"] != "francais" || !got.Languages[0].IsDefault {
 				t.Errorf("language prefixes = %v, first default = %v; want en without one, fr at francais, en default", prefixes, got.Languages[0].IsDefault)
+			}
+			home := got.Languages[0].Home
+			if home == nil || home.Type != "page" || home.Slug != "site-home" {
+				t.Errorf("home = %+v, want page/site-home", home)
 			}
 		})
 	}

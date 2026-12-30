@@ -7563,6 +7563,11 @@ export interface components {
                 /** @description Empty for the default language */
                 url_prefix: string;
                 is_default: boolean;
+                /** @description The published entry this language serves at its root, when there is one */
+                home?: {
+                    type: string;
+                    slug: string;
+                };
             }[];
         };
         AdminShellSearch: {
