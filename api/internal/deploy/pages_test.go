@@ -132,7 +132,7 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 	if current != buildDir && !strings.HasSuffix(current, buildDir) {
 		t.Fatalf("test setup current = %q, want %q", current, buildDir)
 	}
-	wantArgs := "pages deploy " + current + " --project-name site-one --branch main\n"
+	wantArgs := "pages deploy " + current + " --project-name site-one --branch=main\n"
 	if string(args) != wantArgs {
 		t.Fatalf("wrangler args = %q, want %q", args, wantArgs)
 	}
@@ -1190,7 +1190,7 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	if err != nil {
 		t.Fatalf("wrangler did not run: %v", err)
 	}
-	if !strings.Contains(string(args), "--project-name stored-site --branch main") {
+	if !strings.Contains(string(args), "--project-name stored-site --branch=main") {
 		t.Fatalf("wrangler args = %q, want the stored project", args)
 	}
 	envText, err := os.ReadFile(envLog)

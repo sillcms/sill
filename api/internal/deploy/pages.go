@@ -230,7 +230,9 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	}
 	uploadCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(uploadCtx, command, "pages", "deploy", buildDir, "--project-name", creds.project, "--branch", creds.branch)
+	// The branch name comes from Cloudflare. As its own argument, one that starts
+	// with -- would be read as another option.
+	cmd := exec.CommandContext(uploadCtx, command, "pages", "deploy", buildDir, "--project-name", creds.project, "--branch="+creds.branch)
 	cmd.Dir = webDir
 	cmd.Env = pagesUploadEnviron(os.Environ(), map[string]string{
 		"CLOUDFLARE_ACCOUNT_ID":     creds.accountID,
