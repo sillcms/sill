@@ -124,8 +124,13 @@ describe('focus keyword', () => {
     expect(check({ keyword: 'tea', body: [block(`tea ${words(9)}`)] }, 'keyword-density')?.message).toContain('too often');
   });
 
-  test('a keyword with no Latin letters skips the slug check', () => {
-    expect(check({ keyword: 'קפה', body: [block('קפה טוב')] }, 'keyword-slug')).toBeUndefined();
+  test('a keyword in another script joins the slug check', () => {
+    expect(check({ keyword: 'קפה', slug: 'קפה-טוב', body: [block('קפה טוב')] }, 'keyword-slug')?.status).toBe('good');
+    expect(check({ keyword: 'קפה', slug: 'other', body: [block('קפה טוב')] }, 'keyword-slug')?.status).toBe('warn');
+  });
+
+  test('a keyword with no letters at all skips the slug check', () => {
+    expect(check({ keyword: '!!!', body: [block('!!!')] }, 'keyword-slug')).toBeUndefined();
   });
 });
 

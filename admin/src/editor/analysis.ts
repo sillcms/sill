@@ -112,7 +112,7 @@ function keywordChecks(input: AnalysisInput, seoTitle: string, blocks: TextBlock
       : { id: 'keyword-description', status: 'warn', message: 'Add the focus keyword to the description.' },
   );
   const slugKeyword = slugify(k);
-  // A keyword with no Latin letters has no slug form to look for.
+  // A keyword with no letters has no slug form to look for.
   if (slugKeyword) {
     checks.push(
       `-${input.slug}-`.includes(`-${slugKeyword}-`)
