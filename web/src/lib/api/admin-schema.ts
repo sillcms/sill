@@ -7917,7 +7917,7 @@ export interface components {
             project: string;
             address: string;
         };
-        /** @description The saved publishing host connection. key is only ever "saved" or "unreadable"; the token itself never leaves the server. version is the opaque concurrency token for writes to this connection; every change to it, and a restore from a backup, gives it a new value that never comes back. */
+        /** @description The saved publishing host connection. key is only ever "saved" or "unreadable"; the token itself never leaves the server. version is the opaque concurrency token for writes to this connection; every change to its key or settings, the first publish by hand turning automatic publishing on, and a restore from a backup give it a new value that never comes back. Recording the outcome of an upload keeps it. */
         PublishingHostConnection: {
             /** Format: uuid */
             id: string;
