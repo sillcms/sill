@@ -248,7 +248,7 @@ export interface paths {
         };
         /**
          * Deploy history, newest first
-         * @description A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started by hand are empty. Without entries:read or users:manage, actor and impersonator are null.
+         * @description A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started manually are empty. Without entries:read or users:manage, actor and impersonator are null.
          */
         get: operations["listDeploys"];
         put?: never;
@@ -7848,6 +7848,7 @@ export interface components {
             project_id: string;
             address: string;
             team_id: string;
+            /** @description Automatic publishing after a successful static build. It starts off for a new connection and turns on after the first successful publish started manually. */
             auto_publish: boolean;
             enabled: boolean;
             /** @description True while a restored backup keeps publishing switched off until an administrator turns it on again */
