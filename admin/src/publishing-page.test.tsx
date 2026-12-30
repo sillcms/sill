@@ -434,6 +434,7 @@ test('an accepted key lists the projects and moves focus to the project choice',
   if (!select) throw new Error('no project select');
   expect([...select.options].map((option) => option.value)).toEqual(['site-one', 'site-two']);
   expect(select.value).toBe('site-one');
+  expect(select.getAttribute('aria-label')).toBe('Project');
   expect(dialog().textContent).toContain('The key works. Sill can publish with it.');
   expect(dialog().textContent).toContain('Publishing replaces what is online there now.');
   expect(dialog().textContent).not.toContain('New project');

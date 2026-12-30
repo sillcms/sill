@@ -528,6 +528,7 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
             <h3>Choose the project</h3>
             <Field label="Project" error={errors.project?.message} description="Publishing replaces what is online there now.">
               <select
+                aria-label="Project"
                 className="ui-inp"
                 {...projectRegistration}
                 ref={(node) => {
