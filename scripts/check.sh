@@ -28,7 +28,7 @@ fi
     fi
   fi
   # check.yml sets this for a pull request that changes only the admin.
-  if [ "${SKIP_GO_TESTS:-}" = true ]; then
+  if [ -n "${GITHUB_ACTIONS:-}" ] && [ "${SKIP_GO_TESTS:-}" = true ]; then
     echo "check: Go tests skipped, the merge queue runs them"
   else
     ../scripts/go-test.sh

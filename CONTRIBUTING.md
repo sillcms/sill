@@ -43,7 +43,7 @@ prefixes. Add a body when the why is not obvious.
 - **Checks:** the `check` job (`scripts/check.sh`) must pass. The branch need not be up to date
   with `main`: the merge queue runs `check` and `link-check` again on top of the latest `main`
   before it merges. On a pull request that changes only `admin/` (and documentation), `check` skips the
-  Go tests; the merge queue runs them. A branch that conflicts with `main` needs `main` merged in first. The
+  Go tests, except when it changes `admin/src/pt/fixtures/`, which they read; the merge queue runs them. A branch that conflicts with `main` needs `main` merged in first. The
   `linked-issue` job fails unless the pull request closes an issue and its title ends with
   that issue's number; it skips Dependabot's version-bump pull requests. The `link-check` job (`scripts/link-check.sh`) seeds content in two
   languages, builds the site with `OUTPUT=static` and fails on internal links that 404, redirect or
