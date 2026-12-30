@@ -35,7 +35,7 @@ func TestHostConnectionStoreSealsTheTokenAtRest(t *testing.T) {
 	if sealed == "" || strings.Contains(sealed, "cf-secret-token") {
 		t.Errorf("token_sealed = %q, want ciphertext without the token", sealed)
 	}
-	creds, err := store.CredentialsForPublish(t.Context(), true)
+	creds, err := store.CredentialsForPublish(t.Context(), storedID(t, store))
 	if err != nil {
 		t.Fatalf("Credentials: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestHostConnectionStoreDisablesATokenItCannotOpen(t *testing.T) {
 		t.Fatalf("NewHostConnectionStore with another key: %v", err)
 	}
 
-	if _, err := other.CredentialsForPublish(t.Context(), true); err == nil {
+	if _, err := other.CredentialsForPublish(t.Context(), storedID(t, other)); err == nil {
 		t.Fatal("CredentialsForPublish opened a token sealed under another key")
 	}
 	var enabled, autoPublish bool
@@ -150,7 +150,7 @@ func TestHostConnectionStoreDisablesATokenItCannotOpen(t *testing.T) {
 	if marked.Revision != connection.Revision+2 {
 		t.Fatalf("unreadable mark revision = %d, want %d because the visible state changed", marked.Revision, connection.Revision+2)
 	}
-	if _, err := store.CredentialsForPublish(t.Context(), true); !errors.Is(err, deploy.ErrNoHostConnection) {
+	if _, err := store.CredentialsForPublish(t.Context(), storedID(t, store)); !errors.Is(err, deploy.ErrNoHostConnection) {
 		t.Fatalf("publish credentials after disabling = %v, want ErrNoHostConnection", err)
 	}
 }
@@ -242,7 +242,7 @@ func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
 	if err := store.ReplaceToken(t.Context(), connection.ID, connection.Revision, connection.Restored, "cf-second-token"); err != nil {
 		t.Fatalf("ReplaceToken: %v", err)
 	}
-	creds, err := store.CredentialsForPublish(t.Context(), true)
+	creds, err := store.CredentialsForPublish(t.Context(), storedID(t, store))
 	if err != nil {
 		t.Fatalf("Credentials after replace: %v", err)
 	}
@@ -260,7 +260,7 @@ func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
 	if updated.AutoPublish || updated.Enabled {
 		t.Errorf("settings after disabling = %+v, want auto_publish false and enabled false", updated)
 	}
-	if _, err := store.CredentialsForPublish(t.Context(), true); err == nil {
+	if _, err := store.CredentialsForPublish(t.Context(), storedID(t, store)); err == nil {
 		t.Error("publish credentials of a disabled connection did not fail")
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true`); err != nil {

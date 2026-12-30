@@ -171,7 +171,8 @@ func TestReplacingAnUnreadablePublishingKeyTurnsPublishingOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rotated.CredentialsForPublish(t.Context(), true); err == nil {
+	connectionID := dataOf[deploy.HostConnection](t, body).ID
+	if _, err := rotated.CredentialsForPublish(t.Context(), &connectionID); err == nil {
 		t.Fatal("the rotated store opened the connection key")
 	}
 
@@ -236,7 +237,8 @@ func TestReplacingAnUnreadableKeyDoesNotTurnOnARestoredConnection(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rotated.CredentialsForPublish(t.Context(), true); err == nil {
+	connectionID := dataOf[deploy.HostConnection](t, body).ID
+	if _, err := rotated.CredentialsForPublish(t.Context(), &connectionID); err == nil {
 		t.Fatal("the rotated store opened the connection key")
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true`); err != nil {

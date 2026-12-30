@@ -75,6 +75,22 @@ func (h *pagesHostStub) Project(context.Context, deploy.HostCredentials) (deploy
 	return deploy.HostProject{ID: "project-id", Name: "stored-site", Address: "https://stored-site.pages.dev", ProductionBranch: "main"}, nil
 }
 
+// storedID returns the id of the connection that is stored now.
+func storedID(t *testing.T, connections *deploy.HostConnectionStore) *uuid.UUID {
+	t.Helper()
+	connection, err := connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &connection.ID
+}
+
+// manualPublish is a publish by hand queued for the connection that is stored now.
+func manualPublish(t *testing.T, connections *deploy.HostConnectionStore) deploy.PublishEvent {
+	t.Helper()
+	return deploy.PublishEvent{Reason: "manual", HostConnectionID: storedID(t, connections)}
+}
+
 func pagesTestPublisher(outputDir, webDir, command string) *deploy.PagesPublisher {
 	return &deploy.PagesPublisher{
 		OutputDir: outputDir, WebDir: webDir, Command: command,
@@ -286,7 +302,7 @@ printf '%s
 	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
 	publisher.Connections = connections
 	publisher.Host = &pagesHostStub{err: deploy.ErrHostProjectMissing}
-	err = publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+	err = publisher.Publish(t.Context(), manualPublish(t, connections))
 	if err == nil || !strings.Contains(err.Error(), "the host project does not exist") {
 		t.Fatalf("Publish error = %v, want the plain missing-project reason", err)
 	}
@@ -329,7 +345,7 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	publisher.Host = &pagesHostStub{project: deploy.HostProject{
 		ID: "replacement-project-id", Name: "stored-site", Address: "https://stored-site.pages.dev", ProductionBranch: "main",
 	}}
-	err = publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+	err = publisher.Publish(t.Context(), manualPublish(t, connections))
 	if err == nil || !strings.Contains(err.Error(), "project was replaced and has to be connected again") {
 		t.Fatalf("Publish error = %v, want the plain replaced-project reason", err)
 	}
@@ -393,7 +409,7 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
 	publisher.Connections = connections
 	publisher.Host = deploy.NewCloudflareHost(cloudflareClient(server.URL))
-	err = publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+	err = publisher.Publish(t.Context(), manualPublish(t, connections))
 	if !errors.Is(err, deploy.ErrHostKeyRefused) {
 		t.Fatalf("Publish error = %v, want ErrHostKeyRefused", err)
 	}
@@ -419,7 +435,7 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 	if after != before {
 		t.Fatalf("stored connection after the refused key = %+v, want only the failure added to %+v", after, before)
 	}
-	creds, err := connections.CredentialsForPublish(t.Context(), true)
+	creds, err := connections.CredentialsForPublish(t.Context(), storedID(t, connections))
 	if err != nil {
 		t.Fatalf("CredentialsForPublish after the refused key: %v", err)
 	}
@@ -470,7 +486,7 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 			publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
 			publisher.Connections = connections
 			publisher.Host = host(t)
-			err = publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+			err = publisher.Publish(t.Context(), manualPublish(t, connections))
 			if err == nil {
 				t.Fatal("Publish error = nil, want the temporary project-read failure returned for the job to retry")
 			}
@@ -558,7 +574,7 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	publisher := pagesTestPublisher(outputDir, webDir, command)
 	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
 	publisher.Connections = connections
-	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if err := <-changeErr; err != nil {
@@ -1059,7 +1075,7 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
 	publisher.Connections = connections
 
-	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
 		t.Fatalf("manual Publish: %v", err)
 	}
 	var publishedAt, failedAt *time.Time
@@ -1117,7 +1133,7 @@ exit 1
 	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
 	publisher.Connections = connections
 
-	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err == nil {
 		t.Fatal("failed upload did not return an error")
 	}
 	var publishedAt, failedAt *time.Time
@@ -1166,7 +1182,7 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	publisher := pagesTestPublisher(outputDir, webDir, command)
 	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
 	publisher.Connections = connections
-	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -1250,7 +1266,7 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	publisher := pagesTestPublisher(outputDir, webDir, command)
 	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
 	publisher.Connections = connections
-	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
 		t.Fatalf("manual Publish: %v", err)
 	}
 
@@ -1308,7 +1324,7 @@ printf '%s
 	publisher := pagesTestPublisher(outputDir, webDir, command)
 	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
 	publisher.Connections = connections
-	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
 		t.Fatalf("first manual Publish: %v", err)
 	}
 	connection, err := connections.Connection(t.Context())
@@ -1322,7 +1338,7 @@ printf '%s
 		t.Fatalf("remove upload state: %v", err)
 	}
 
-	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
 		t.Fatalf("second manual Publish: %v", err)
 	}
 	connection, err = connections.Connection(t.Context())
@@ -1472,10 +1488,10 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	publisher := pagesTestPublisher(outputDir, webDir, command)
 	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
 	publisher.Connections = rotated
-	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+	if err := publisher.Publish(t.Context(), manualPublish(t, rotated)); err == nil {
 		t.Fatal("first Publish error = nil, want the unreadable key failure")
 	}
-	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+	if err := publisher.Publish(t.Context(), manualPublish(t, rotated)); err != nil {
 		t.Fatalf("second Publish error = %v, want the disabled connection skipped", err)
 	}
 	if _, err := os.Stat(argsLog); !os.IsNotExist(err) {

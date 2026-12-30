@@ -204,16 +204,21 @@ func (s *HostConnectionStore) Connect(ctx context.Context, in HostConnectionInpu
 	return scanHostConnection(s.pool.QueryRow(ctx, `SELECT `+hostConnectionColumns+` FROM host_connections WHERE id = $1`, id))
 }
 
-// CredentialsForPublish returns the stored token for one publish. Automatic
-// publishes have no credentials until the connection's automatic publishing
-// switch is on; a manual publish does while the connection is enabled and not
-// restored.
-func (s *HostConnectionStore) CredentialsForPublish(ctx context.Context, manual bool) (HostCredentials, error) {
+// CredentialsForPublish returns the stored token for one publish. queuedFor is
+// the connection a publish by hand was queued for; it gets credentials while
+// that connection is enabled and not restored, and ErrHostConnectionChanged when
+// another connection, or none, is stored. A nil queuedFor is an automatic
+// publish, which has no credentials until the connection's automatic publishing
+// switch is on.
+func (s *HostConnectionStore) CredentialsForPublish(ctx context.Context, queuedFor *uuid.UUID) (HostCredentials, error) {
 	stored, err := s.storedCredentials(ctx)
+	if queuedFor != nil && (errors.Is(err, ErrNoHostConnection) || err == nil && stored.creds.ConnectionID != *queuedFor) {
+		return HostCredentials{}, ErrHostConnectionChanged
+	}
 	if err != nil {
 		return HostCredentials{}, err
 	}
-	if !stored.enabled || stored.restored || (!manual && !stored.autoPublish) {
+	if !stored.enabled || stored.restored || (queuedFor == nil && !stored.autoPublish) {
 		return HostCredentials{}, ErrNoHostConnection
 	}
 	token, err := s.openStoredToken(ctx, stored)

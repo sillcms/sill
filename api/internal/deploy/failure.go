@@ -24,6 +24,10 @@ const (
 	ReasonPagesTimedOut        = "The Cloudflare Pages upload took longer than the upload timeout."
 	ReasonPagesFailed          = "The Cloudflare Pages upload failed; the server log has the details."
 	ReasonOther                = "The deploy failed; the server log has the details."
+
+	// ReasonPagesConnectionChanged is the outcome of a publish by hand that found
+	// another connection, or none, in place of the one it was queued for.
+	ReasonPagesConnectionChanged = "The publishing connection was changed or removed after this publish was queued, so nothing was uploaded; check the connection, then publish again."
 )
 
 // BuildError is a static build that ran and failed. Page is the page path the

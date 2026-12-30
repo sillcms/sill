@@ -44,7 +44,7 @@ func TestOpenStoredTokenDoesNotDisableAReplacedKey(t *testing.T) {
 	if !enabled || !autoPublish {
 		t.Fatalf("replaced connection enabled=%v auto_publish=%v, want both still on", enabled, autoPublish)
 	}
-	creds, err := original.CredentialsForPublish(t.Context(), true)
+	creds, err := original.CredentialsForPublish(t.Context(), &connection.ID)
 	if err != nil {
 		t.Fatalf("CredentialsForPublish after the replaced key survived: %v", err)
 	}

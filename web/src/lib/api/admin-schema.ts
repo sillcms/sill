@@ -254,7 +254,7 @@ export interface paths {
         put?: never;
         /**
          * Publish the site now
-         * @description Queues a publish of the site. Requires deploys:run, which editors and administrators have, or deploys:manage, which includes it. Editors are rate-limited to 10 calls a minute per user, counted separately on each API instance.
+         * @description Queues a publish of the site. The run belongs to the publishing connection stored at that moment: when that one has been removed or another one took its place before the upload, nothing is uploaded and the run fails with that failure_reason, without another attempt. Requires deploys:run, which editors and administrators have, or deploys:manage, which includes it. Editors are rate-limited to 10 calls a minute per user, counted separately on each API instance.
          */
         post: operations["triggerDeploy"];
         delete?: never;
@@ -314,7 +314,7 @@ export interface paths {
         put?: never;
         /**
          * Run a past deploy again
-         * @description Accepts a new run of the same kind, credited to the caller with the summary "Retried run N (<original summary>)". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409, and so is a publish or republish run whose earlier retry has not finished; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.
+         * @description Accepts a new run of the same kind, credited to the caller with the summary "Retried run N (<original summary>)". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409, and so is a publish or republish run whose earlier retry has not finished; an unknown id is a 404. A publish or republish retry belongs to the publishing connection stored when it is queued, as for POST /api/v1/admin/deploys. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.
          */
         post: operations["retryDeploy"];
         delete?: never;

@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"gocms/api/internal/config"
 	"gocms/api/internal/deploy"
@@ -154,5 +155,19 @@ func TestNewPublishersWiresTheStoredHostConnection(t *testing.T) {
 	}
 	if pages.Connections == nil {
 		t.Fatal("pages publisher has no stored-connection source")
+	}
+}
+
+func TestAPublishByHandIsForTheEnvironmentConnectionWhenThereIsOne(t *testing.T) {
+	cfg := config.Config{
+		Publishers: []string{"static", "pages"}, DeployDebounce: time.Minute,
+		CloudflareAccountID: "account-1", CloudflareAPIToken: "token-1", CloudflarePagesProject: "site-one",
+	}
+	if got, want := deploySettings(cfg), (deploy.Settings{Debounce: time.Minute, HostFromEnvironment: true}); got != want {
+		t.Errorf("settings with an environment connection = %+v, want %+v", got, want)
+	}
+	cfg.CloudflareAccountID, cfg.CloudflareAPIToken, cfg.CloudflarePagesProject = "", "", ""
+	if got, want := deploySettings(cfg), (deploy.Settings{Debounce: time.Minute}); got != want {
+		t.Errorf("settings without one = %+v, want %+v", got, want)
 	}
 }

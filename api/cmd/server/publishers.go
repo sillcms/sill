@@ -176,6 +176,11 @@ func hostConnectionsFor(cfg config.Config, pool *pgxpool.Pool) *deploy.HostConne
 	return connections
 }
 
+// deploySettings are the settings publishes are queued and run with.
+func deploySettings(cfg config.Config) deploy.Settings {
+	return deploy.Settings{Debounce: cfg.DeployDebounce, HostFromEnvironment: publishingHostEnvironment(cfg) != nil}
+}
+
 // publishingHostEnvironment describes the complete Cloudflare connection in
 // the process environment; a partial one is a configuration error.
 func publishingHostEnvironment(cfg config.Config) *deploy.HostEnvironment {

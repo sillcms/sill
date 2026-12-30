@@ -126,7 +126,7 @@ func main() {
 			fatal("bot auth signer", err)
 		}
 	}
-	settings := deploy.Settings{Debounce: cfg.DeployDebounce}
+	settings := deploySettings(cfg)
 	// The hook store needs the River client so each delivery job and its deploy
 	// row commit together; the deploy worker is registered after both exist.
 	var settingsStore *sitesettings.Store

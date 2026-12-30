@@ -102,6 +102,8 @@ A person whose role has only `integrations:read` can see the connection but cann
 
 The first upload does not run by itself just because the connection exists. Use **Publish now** once and wait for it to finish. After that first successful publish started by hand, automatic publishing is on: later published changes are built and uploaded. Before it, the card explains why the automatic switch is not available.
 
+**Publish now** belongs to the project connected when you press it. If someone disconnects it or connects another project before the upload starts, Sill uploads nothing and the history says why. Press **Publish now** again to publish to the project connected now.
+
 **Replace key** checks a new token before it replaces the saved one. **Disconnect** first asks for confirmation; it deletes the saved token and stops publishing, while the files already on Cloudflare stay online until you remove them there.
 
 After a backup restore, publishing stays off until an administrator turns it on again from the card. This makes sure a restored token is not used before someone checks the connection.

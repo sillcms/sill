@@ -43,7 +43,7 @@ func TestRestoreDisablesAPublishingHostConnection(t *testing.T) {
 	if _, err := deploy.NewHostConnectionStore(pool, "test session encryption key"); err != nil {
 		t.Fatal(err)
 	}
-	credentials, err := connections.CredentialsForPublish(t.Context(), true)
+	credentials, err := connections.CredentialsForPublish(t.Context(), &connection.ID)
 	if !errors.Is(err, deploy.ErrNoHostConnection) {
 		t.Fatalf("restored connection credentials = %+v, %v; want no publishable credentials", credentials, err)
 	}
@@ -55,16 +55,17 @@ func TestRestoreKeepsAnUnreadablePublishingKeyOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+	connection, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
 		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev", CreatedBy: admin,
-	}, "host-token"); err != nil {
+	}, "host-token")
+	if err != nil {
 		t.Fatal(err)
 	}
 	rotated, err := deploy.NewHostConnectionStore(pool, "another session encryption key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rotated.CredentialsForPublish(t.Context(), true); err == nil {
+	if _, err := rotated.CredentialsForPublish(t.Context(), &connection.ID); err == nil {
 		t.Fatal("the rotated store opened the connection key")
 	}
 	backupID := backUp(t, s, pool)

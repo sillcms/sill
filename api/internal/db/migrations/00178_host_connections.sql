@@ -28,5 +28,10 @@ CREATE TABLE IF NOT EXISTS host_connections (
 CREATE INDEX IF NOT EXISTS host_connections_created_by ON host_connections (created_by);
 CREATE UNIQUE INDEX IF NOT EXISTS host_connections_singleton ON host_connections ((true));
 
+-- The connection a publish by hand was queued for. No foreign key: the worker
+-- has to see that the connection is gone.
+ALTER TABLE pending_publish_changes ADD COLUMN IF NOT EXISTS host_connection_id uuid;
+
 -- +goose Down
+ALTER TABLE pending_publish_changes DROP COLUMN IF EXISTS host_connection_id;
 DROP TABLE IF EXISTS host_connections;

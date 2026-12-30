@@ -58,16 +58,20 @@ type pagesCredentials struct {
 
 // publishCredentials chooses the operator's environment connection first. A
 // stored connection is used only when the environment has none; a disabled or
-// restored one is no connection at all.
-func (p *PagesPublisher) publishCredentials(ctx context.Context, manual bool) (pagesCredentials, bool, bool, error) {
+// restored one is no connection at all. A publish queued by hand for a stored
+// connection gets that one or ErrHostConnectionChanged.
+func (p *PagesPublisher) publishCredentials(ctx context.Context, queuedFor *uuid.UUID) (pagesCredentials, bool, bool, error) {
 	branch := staticValueOr(p.Branch, "main")
 	if p.AccountID != "" || p.Token != "" || p.Project != "" {
+		if queuedFor != nil {
+			return pagesCredentials{}, false, false, fmt.Errorf("pages upload: %w", ErrHostConnectionChanged)
+		}
 		return pagesCredentials{accountID: p.AccountID, token: p.Token, project: p.Project, branch: branch}, true, false, nil
 	}
 	if p.Connections == nil {
 		return pagesCredentials{}, false, false, nil
 	}
-	stored, err := p.Connections.CredentialsForPublish(ctx, manual)
+	stored, err := p.Connections.CredentialsForPublish(ctx, queuedFor)
 	if errors.Is(err, ErrNoHostConnection) {
 		return pagesCredentials{}, false, false, nil
 	}
@@ -119,7 +123,10 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			return nil
 		}
 	}
-	creds, ok, storedConnection, err := p.publishCredentials(ctx, event.Reason == "manual")
+	creds, ok, storedConnection, err := p.publishCredentials(ctx, event.HostConnectionID)
+	if errors.Is(err, ErrHostConnectionChanged) {
+		return withReason(ReasonPagesConnectionChanged, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -248,7 +255,7 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return recordFailure(ReasonPagesFailed, withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
 	}
 	if storedConnection {
-		if err := p.Connections.RecordPublishSuccess(ctx, creds.connectionID, creds.connectionRestored, event.Reason == "manual"); err != nil {
+		if err := p.Connections.RecordPublishSuccess(ctx, creds.connectionID, creds.connectionRestored, event.HostConnectionID != nil); err != nil {
 			if errors.Is(err, ErrHostConnectionChanged) {
 				slog.WarnContext(ctx, "pages publish record skipped because the host connection changed", "event", "deploy.pages_publish_conflict")
 			} else {
