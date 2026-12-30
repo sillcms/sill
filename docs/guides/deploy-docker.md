@@ -45,9 +45,12 @@ POSTGRES_PASSWORD=<one-random-hex-value>
 SESSION_ENCRYPTION_KEY=<another-random-hex-value>
 APP_ENV=production
 SITE_URL=https://cms.example.com
+ADMIN_URL=https://admin.example.com
 ```
 
 Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the server will not start.
+
+`ADMIN_URL` is the public origin where you serve the admin app. Set it also without email: invite and password links point there, including links copied from the admin. Replace `admin.example.com` with that origin.
 
 The defaults run live mode with `PAGE_CACHE=memory`, `PUBLISHERS=cache`, local media under `/data/media` in the `api` container, and a ten MiB upload limit. Optional cache lifetime, public API rate, media, logging, webhook and site identity settings are documented in [Configuration](../reference/configuration.md).
 
