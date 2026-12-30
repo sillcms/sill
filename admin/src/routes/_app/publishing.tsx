@@ -46,7 +46,7 @@ import { can, type HasCapabilities } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { durationText, homeKeys, liveDeployQuery, type DeployLiveState } from '../../home';
 import { PublishingHostCard } from '../../publishing-host-card';
-import { isCloudflarePagesFailure, publishingHostKeys, publishingHostStatusQuery } from '../../publishing-host';
+import { connectionFailure, isCloudflarePagesFailure, publishingHostKeys, publishingHostStatusQuery } from '../../publishing-host';
 import { showToast } from '../../toast';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -115,6 +115,8 @@ function PublishingPage() {
   const connection = hostStatus.data?.connection;
   const uploadAvailable = hostStatus.data?.upload_available === true;
   const connectedHostPublishes = Boolean(uploadAvailable && hostStatus.data?.connected && connection?.enabled && !connection.restored);
+  // An environment connection's card explains no failure, whatever is stored.
+  const hostCardFailure = connectedHostPublishes && !hostStatus.data?.environment && connection ? connectionFailure(connection) : null;
   const hostPublishes = Boolean(uploadAvailable && (hostStatus.data?.environment || connectedHostPublishes));
   return (
     <Page className="pb">
@@ -132,7 +134,7 @@ function PublishingPage() {
       {access.history && (
         <>
           <PublishingHostCard />
-          <LiveStatusCard hostExplainsFailures={connectedHostPublishes} />
+          <LiveStatusCard hostCardFailure={hostCardFailure} />
           <HistoryCard who={me} watchUntil={watchUntil} onQueued={watch} />
         </>
       )}
@@ -143,7 +145,7 @@ function PublishingPage() {
   );
 }
 
-function LiveStatusCard({ hostExplainsFailures }: { hostExplainsFailures: boolean }) {
+function LiveStatusCard({ hostCardFailure }: { hostCardFailure: string | null }) {
   const query = useQuery(liveDeployQuery);
   if (query.isError) {
     return (
@@ -163,7 +165,7 @@ function LiveStatusCard({ hostExplainsFailures }: { hostExplainsFailures: boolea
   const { live, latest_failed: failed, cloudflare_pages: pages } = query.data;
   const failureReason = failed?.failure_reason || 'reason not recorded';
   const failureSentence = failureReason.endsWith('.') ? failureReason : `${failureReason}.`;
-  const hostExplainsFailure = Boolean(failed && hostExplainsFailures && isCloudflarePagesFailure(failed.failure_reason));
+  const hostExplainsFailure = Boolean(failed && failed.failure_reason === hostCardFailure && isCloudflarePagesFailure(failed.failure_reason));
   return (
     <Card
       title="Live site"

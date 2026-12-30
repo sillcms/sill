@@ -21,6 +21,14 @@ export function isCloudflarePagesFailure(reason: string): boolean {
   return [PAGES_TOKEN_REFUSED, PAGES_TOO_LARGE, PAGES_NOT_SIGNED_IN, PAGES_PROJECT_MISSING, PAGES_PROJECT_REPLACED, PAGES_TIMED_OUT, PAGES_FAILED].includes(reason);
 }
 
+// The failure a connection's card explains: its newest upload outcome, while
+// publishing through it is on.
+export function connectionFailure(connection: PublishingHostConnection): string | null {
+  if (connection.restored || !connection.enabled || !connection.last_failed_at) return null;
+  if (connection.last_published_at && Date.parse(connection.last_published_at) >= Date.parse(connection.last_failed_at)) return null;
+  return connection.last_failure_reason;
+}
+
 export const publishingHostKeys = {
   all: ['publishing-host'] as const,
   status: () => [...publishingHostKeys.all, 'status'] as const,

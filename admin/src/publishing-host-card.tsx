@@ -10,6 +10,7 @@ import { deployHistoryQuery } from './deploys';
 import { can } from './capabilities';
 import { applyServerErrors } from './form-errors';
 import {
+  connectionFailure,
   connectPublishingHost,
   disconnectPublishingHost,
   publishingHostKeys,
@@ -211,12 +212,10 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
   const off = connection.restored || !connection.enabled || Boolean(uploadUnavailableReason);
   const running = historyQuery.data?.runs.find((entry) => entry.status === 'running' && (entry.kind === 'publish' || entry.kind === 'republish'));
   const publishing = off || !running || (running.kind !== 'republish' && !connection.auto_publish) ? undefined : running;
-  const failureIsNewest = Boolean(
-    connection.last_failed_at && (!connection.last_published_at || Date.parse(connection.last_failed_at) > Date.parse(connection.last_published_at)),
-  );
-  const failed = off || !failureIsNewest ? null : { failure_reason: connection.last_failure_reason };
-  const failureText = failed ? publishFailureText(failed.failure_reason, connection.last_published_at) : '';
-  const keyRefused = failed?.failure_reason === PAGES_TOKEN_REFUSED;
+  const failure = off ? null : connectionFailure(connection);
+  const failed = failure !== null;
+  const failureText = failed ? publishFailureText(failure, connection.last_published_at) : '';
+  const keyRefused = failure === PAGES_TOKEN_REFUSED;
   const keyUnreadable = connection.key === 'unreadable';
   const liveNow = !off && !publishing && !failed && connection.last_published_at !== null;
   const justPublished = liveNow && firstUpload.current?.id === connection.id && connection.last_published_at !== firstUpload.current.at;

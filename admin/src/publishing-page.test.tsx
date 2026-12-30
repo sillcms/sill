@@ -1647,3 +1647,25 @@ test('an answer to a check of a key that was changed meanwhile is ignored', asyn
   expect(dialog().textContent).not.toContain('Cloudflare accepted the key.');
   expect([...dialog().querySelectorAll('button')].some((b) => b.textContent === 'Check key')).toBe(true);
 });
+
+test.each([
+  ['an environment connection is on screen beside a stored one', { kind: 'cloudflare', project: 'env-site', address: '' }, { last_failed_at: '2026-12-18T10:00:00Z', last_failure_reason: 'The Cloudflare Pages upload failed; the server log has the details.' }],
+  ['the connection on screen has no failure of its own', null, {}],
+])('the Live site card keeps its explanation when %s', async (_name, environment, over) => {
+  const reason = 'The Cloudflare Pages upload failed; the server log has the details.';
+  const failed = run({ id: 2, status: 'failed', failure_reason: reason });
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment, connection: hostConnection(over) });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: failed });
+    if (url.pathname.endsWith('/deploys')) return json([failed, run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Project') === true && cardByTitle(host, 'Live site')?.textContent?.includes('Visitors still see') === true, 'the cards');
+  await settle();
+
+  expect(cardByTitle(host, 'Live site')?.textContent).toContain(reason);
+});
