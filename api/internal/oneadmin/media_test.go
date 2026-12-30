@@ -3,6 +3,7 @@ package oneadmin_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -53,7 +55,21 @@ func mediaFrontDoor(t *testing.T, driver storage.Driver) string {
 			t.Error(err)
 		}
 	})
-	return "http://" + ln.Addr().String()
+	origin := "http://" + ln.Addr().String()
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	res, err := client.Head(origin + "/media/readiness.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := res.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return origin
 }
 
 func TestAdminMediaPassesPublicRedirectWithoutFollowingIt(t *testing.T) {
@@ -274,5 +290,47 @@ func TestAdminMediaUnavailableIsSafeBadGateway(t *testing.T) {
 		if got := res.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 			t.Errorf("502 nosniff = %q", got)
 		}
+	}
+}
+
+func TestAdminMediaBoundsAnUnresponsiveFrontDoor(t *testing.T) {
+	oneadmin.SetMediaAnswerTimeout(t, 100*time.Millisecond)
+	stalled := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer stalled.Close()
+	handler := oneadmin.NewHandler(oneadmin.Config{SiteOrigin: stalled.URL})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/media/photo.png", nil).WithContext(ctx))
+	if ctx.Err() != nil {
+		t.Error("an unresponsive front door held the request until the caller gave up")
+	}
+	if res.Code != http.StatusBadGateway || res.Body.String() != "bad gateway\n" {
+		t.Errorf("unresponsive front door = %d %q, want generic 502", res.Code, res.Body.String())
+	}
+}
+
+func TestAdminMediaLetsALongDownloadFinish(t *testing.T) {
+	oneadmin.SetMediaAnswerTimeout(t, 100*time.Millisecond)
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		for _, part := range []string{"one ", "two ", "three"} {
+			_, _ = w.Write([]byte(part))
+			w.(http.Flusher).Flush()
+			time.Sleep(100 * time.Millisecond)
+		}
+	}))
+	defer slow.Close()
+	admin := httptest.NewServer(oneadmin.NewHandler(oneadmin.Config{SiteOrigin: slow.URL}))
+	defer admin.Close()
+	res, err := http.Get(admin.URL + "/media/film.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || string(body) != "one two three" {
+		t.Errorf("a download longer than the answer timeout = %q, %v; want the whole file", body, err)
 	}
 }

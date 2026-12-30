@@ -1,5 +1,5 @@
-// Package oneadmin serves the built admin and passes the admin's API calls to
-// the API.
+// Package oneadmin serves the built admin and passes API calls and public media
+// reads to their internal listeners.
 package oneadmin
 
 import (
@@ -12,9 +12,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
-// Config locates the admin files and the internal API.
+// Config locates the admin files, internal API and site front door.
 type Config struct {
 	Root           string
 	APIOrigin      string
@@ -23,6 +24,10 @@ type Config struct {
 }
 
 const adminCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-src https: http:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+// mediaAnswerTimeout is how long the site's front door may take to start an
+// answer. The download itself has no limit. A variable so that tests can shorten it.
+var mediaAnswerTimeout = 30 * time.Second
 
 // NewHandler serves the admin single-page application from Config.Root.
 func NewHandler(cfg Config) http.Handler {
@@ -61,6 +66,7 @@ func NewHandler(cfg Config) http.Handler {
 		siteTarget = &url.URL{}
 	}
 	mediaProxy := &httputil.ReverseProxy{
+		Transport: &http.Transport{ResponseHeaderTimeout: mediaAnswerTimeout, IdleConnTimeout: 90 * time.Second},
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(siteTarget)
 			r.Out.Header.Del("Cookie")
