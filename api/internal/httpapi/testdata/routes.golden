@@ -119,6 +119,8 @@ GET /api/v1/admin/backups/:id/restore-preview 2
 GET /api/v1/admin/exports 2
 GET /api/v1/admin/exports/:id 2
 GET /api/v1/admin/exports/:id/download 2
+GET /api/v1/admin/site-zip 2
+GET /api/v1/admin/site-zip/download 2
 GET /api/v1/admin/imports/wordpress/runs/:id 2
 GET /api/v1/admin/webhooks 2
 GET /api/v1/admin/webhooks/deliveries 2
@@ -256,6 +258,7 @@ POST /api/v1/admin/backups 3
 POST /api/v1/admin/backups/drills 3
 POST /api/v1/admin/backups/:id/restore 2
 POST /api/v1/admin/exports 3
+POST /api/v1/admin/site-zip 4
 POST /api/v1/admin/imports/wordpress/wxr 4
 POST /api/v1/admin/imports/wordpress/runs/:id/import 3
 POST /api/v1/admin/imports/wordpress/runs/:id/retry 2

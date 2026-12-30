@@ -50,7 +50,7 @@ test("entries without seo.ai_usage leave _headers byte for byte as before", asyn
   served = [entry("plain", {}), entry("empty", { ai_usage: {} })];
   expect(await headersFile()).toBe(staticHeaders(readAIPolicy(env)));
   expect(await headersFile()).toBe(
-    '/*\n  Content-Signal: search=yes, ai-input=yes, ai-train=yes\n  Speculation-Rules: "/speculationrules.json"\n\n/speculationrules.json\n  Content-Type: application/speculationrules+json\n',
+    '/*\n  Content-Signal: search=yes, ai-input=yes, ai-train=yes\n  Speculation-Rules: "/speculationrules.json"\n\n/speculationrules.json\n  Content-Type: application/speculationrules+json\n\n/media/*.pdf\n  Content-Disposition: attachment\n',
   );
 });
 
@@ -59,7 +59,7 @@ test("an entry with ai_train=false gets exact blocks for its page and its Markdo
   const file = await headersFile();
   const blocks = file.split("\n\n");
   expect(blocks[0]).toContain("Content-Signal: search=yes, ai-input=yes, ai-train=yes");
-  expect(blocks.slice(2)).toEqual([
+  expect(blocks.slice(3)).toEqual([
     "/blog/no-training/\n  Content-Signal: search=yes, ai-input=yes, ai-train=no",
     "/blog/no-training.md\n  Content-Signal: search=yes, ai-input=yes, ai-train=no\n",
   ]);
@@ -70,7 +70,7 @@ test("a page with an address in another script gets its blocks, percent-encoded 
   served = [entry("ללא-אימון", { ai_usage: { ai_train: false } }), entry("café", { ai_usage: { ai_train: false } })];
   const signal = "Content-Signal: search=yes, ai-input=yes, ai-train=no";
   const hebrew = "/blog/%D7%9C%D7%9C%D7%90-%D7%90%D7%99%D7%9E%D7%95%D7%9F";
-  expect((await headersFile()).split("\n\n").slice(2)).toEqual([
+  expect((await headersFile()).split("\n\n").slice(3)).toEqual([
     `${hebrew}/\n  ${signal}`,
     `${hebrew}.md\n  ${signal}`,
     `/blog/caf%C3%A9/\n  ${signal}`,

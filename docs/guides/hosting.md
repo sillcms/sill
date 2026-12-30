@@ -24,6 +24,10 @@ With several API replicas, `STATIC_OUTPUT_DIR` must be storage that every replic
 
 Each successful build is written to a new directory under `STATIC_OUTPUT_DIR/builds/`, then `current` switches to it atomically. The newest three builds are kept. A failed or timed-out build removes its partial output, leaves the previous `current` untouched, and is recorded as failed in the deploys list.
 
+Without `MEDIA_PUBLIC_URL`, every build holds its own copy of the uploads its pages use. Leave room for about four copies of the used media: the three builds kept and the one being made.
+
+A deleted upload stays in the older builds until newer ones replace them, and after a switch to live the builds stay on disk until you remove them. A static host may keep earlier deployments reachable at their own addresses, as Cloudflare Pages does, so remove those there when a deleted file must disappear.
+
 With `pages` in `PUBLISHERS`, each successful build is also uploaded to an existing Cloudflare Pages project; see [Publish a static site to Cloudflare Pages](publish-to-cloudflare-pages.md).
 
 Draft previews need the live renderer. In static mode the front door answers `/preview/<token>` as the static build would, with the 404 page, and a static export has no preview route. To preview drafts, switch the site to `live` on a host that runs the renderer.
@@ -104,13 +108,15 @@ A static export can also be served by another host: a CI build with `OUTPUT=stat
 | Redirects 410, 451 | yes | no: `_redirects` lists them as comments | no: `_redirects` lists them as comments | no |
 | Redirect hit counts | yes | no | no | no |
 | Other spellings of an address, such as capital letters ([Slugs](../reference/api.md#slugs)) | one 301 to the canonical spelling | 404 | 404 | 404 |
-| Media (`/media/...`) | served by the front door | page links point at `CMS_MEDIA_URL` or `MEDIA_PUBLIC_URL`, so that origin must be public; resized images are files in the export | same as Netlify | same as Netlify |
+| Media (`/media/...`) | served by the front door; the build also carries copies of the uploads its pages use | uploads the build uses are copied into it at `/media/...`, and resized images are files in the export; with `MEDIA_PUBLIC_URL` media addresses point there instead | same as Netlify | same as Netlify |
 | Not-found log | yes, recorded by the front door | through the beacon below | through the beacon below | through the beacon below |
 | Draft previews | no | no | no | no |
 | [Search](#search-in-static-mode) | yes, in the browser | yes, in the browser | yes, in the browser | yes, in the browser |
 | Site icon at `/favicon.ico` | yes, as `image/png` | yes; `_headers` sets `image/png` | yes; `_headers` sets `image/png` | only when the host is configured for `image/png`; it does not read `_headers` |
 
 The site icon is loaded as an image like the rest of the media library. When media lives on another origin, allow that origin in `img-src`; there is no separate icon directive.
+
+The media copies are written by Sill's static publisher after the Astro build. A hand-run `OUTPUT=static` CI build has no access to object storage; with no `MEDIA_PUBLIC_URL`, that export links uploads at the address the build reads them from, so `CMS_MEDIA_URL` must be an address visitors can reach. A CI job that copies the referenced uploads into the export at `/media/...` sets `STATIC_MEDIA_COPIED=1` for the build, and the pages then link the copies. Sill's publisher sets it itself.
 
 Image placeholders (the blurred preview shown while a photo loads) are inline `data:` images. A `Content-Security-Policy` on the host must allow `data:` in `img-src`, or browsers block them and the image space stays empty until the photo arrives.
 
@@ -123,6 +129,58 @@ To keep the not-found log filling, build the export with `NOT_FOUND_BEACON_URL=h
 - The front door must be reachable from visitors' browsers, and the public API must be on (`PUBLIC_API_RATE` above 0). Each client may send 10 beacons a minute, and the log's usual write budget and filters apply.
 - A `Content-Security-Policy` on the static host must allow the front door's origin in `connect-src`.
 - Leave it unset for the CMS's own static builds: the static publisher does not pass it, because the front door already records the 404s it serves.
+
+## Download the site as files
+
+A user who may run deploys can make the finished static site without putting the site into static mode: open **Publishing**, use **Create files** in **Host it yourself**, and download `site.zip` when it is ready. Creating runs the same static build in a separate output folder and never moves `STATIC_OUTPUT_DIR/current`, so it does not change what visitors are served. One creation runs at a time and shares the static build lock with deploys.
+
+The API host needs the same build prerequisites as static mode even while the site renders live: the `web/` checkout with its installed dependencies and build tool at `WEB_DIR`, and an existing directory at `STATIC_OUTPUT_DIR` for the ZIP and its temporary build. When either directory is missing the card says which one instead of offering a creation that would fail. Leave room for a temporary build and the new ZIP next to the previous one, each about the size of the used media plus the pages. A ZIP made before an upload was deleted still holds it until you create the files again.
+
+The files are made for the site address the build used. Links, canonical addresses and the site map use `SITE_URL`, so change that address and create the files again before uploading them somewhere else. Publishing another change does not change a ZIP that was already made; create and upload it again when visitors should see the change.
+
+Unpack `site.zip` and upload everything inside it, including hidden files and directories, to the folder the web server shows to visitors. Do not upload the ZIP file itself as a page. With a newer ZIP, replace the whole folder, or sync it so that files missing from the ZIP are deleted. Files copied over an older upload leave unpublished pages and deleted media online at their old addresses. The export includes the pages, styles, scripts, search index, media used by the build, `404.html`, `_redirects` and `_headers`.
+
+### Redirects, headers and the 404 page on the web server
+
+After the files are uploaded, Sill's front door is no longer part of a visitor's request. `_redirects` and `_headers` are data files for hosts that support that format; a plain web server does not apply them by itself.
+
+| Host | `_redirects` and `_headers` | Custom 404 |
+| --- | --- | --- |
+| Netlify | Applied by the host; see the [redirects](https://docs.netlify.com/routing/redirects/) and [headers](https://docs.netlify.com/routing/headers/) documentation | `404.html` at the root is used |
+| Cloudflare Pages | Applied by the host; see the [redirects](https://developers.cloudflare.com/pages/configuration/redirects/) and [headers](https://developers.cloudflare.com/pages/configuration/headers/) documentation | `404.html` at the root is used |
+| Apache | Translate the rules into `.htaccess` or the virtual host, for example `RedirectMatch 301 ^/old-about/?$ /about/`; header rules need `mod_headers` (`Header always set ...`), and `speculationrules.json` needs `ForceType application/speculationrules+json`. See [mod_alias](https://httpd.apache.org/docs/2.4/mod/mod_alias.html#redirect), [mod_headers](https://httpd.apache.org/docs/2.4/mod/mod_headers.html) and [ErrorDocument](https://httpd.apache.org/docs/2.4/mod/core.html#errordocument) | `ErrorDocument 404 /404.html` |
+| nginx | Translate the rules into the server configuration, for example `location = /old-about { return 301 /about/; }`; response headers use `add_header ... always` so they also apply to a 404, and `speculationrules.json` needs its content type overridden. See [return](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html#return), [add_header](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header) and [error_page](https://nginx.org/en/docs/http/ngx_http_core_module.html#error_page) | `error_page 404 /404.html;` |
+| Another file host or object store | Check the host's own redirect and header rules; without them the managed redirects and the export's headers do not apply | Check the host's custom error-page setting |
+
+A separate host sends its own headers, not the front door's. The front door makes PDFs download, and `_headers` asks for the same with `Content-Disposition: attachment` for `/media/*.pdf`. Cloudflare Pages reads that rule. On a host that does not apply it, PDFs open in the browser on your site's own address unless you set that header there; check one after uploading.
+
+An Apache redirect with `Redirect` appends the rest of the request path, so an exact redirect uses `RedirectMatch`. A `Files` block gives `speculationrules.json` the type `_headers` asks for:
+
+```apache
+RedirectMatch 301 ^/old-about/?$ /about/
+
+<Files "speculationrules.json">
+  ForceType application/speculationrules+json
+</Files>
+```
+
+An nginx `location` without `=` also matches longer paths, so an exact redirect uses `location =`; the address with a trailing slash is a different exact address. `always` sends the header on error responses too. Copy the header values from the `_headers` file in your own export, because the site's settings decide them:
+
+```nginx
+location = /old-about { return 301 /about/; }
+location = /old-about/ { return 301 /about/; }
+
+location = /speculationrules.json {
+  types { }
+  default_type application/speculationrules+json;
+}
+
+add_header Content-Signal "search=yes, ai-input=yes, ai-train=no" always;
+```
+
+Only 301, 302 and 307 redirects are active lines in `_redirects`; 410 and 451 responses are listed there as comments because the format cannot express them. On Apache, nginx and hosts with another rule syntax, translate pattern redirects by hand rather than copying the file verbatim. Header blocks matter for the AI content signal and for `Speculation-Rules`; a host that does not apply `_headers` can still serve the pages, but without those response headers.
+
+Test an uploaded redirect, a missing page and one page's response headers after uploading. Static hosts differ in whether a directory index, a trailing slash and a custom 404 are automatic.
 
 ## Docker
 

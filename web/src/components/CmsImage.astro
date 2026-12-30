@@ -1,6 +1,6 @@
 ---
 import { getImage } from "astro:assets";
-import { focalClass, imageQuality, responsiveImage, type Focal, type ImageBox } from "../lib/media";
+import { focalClass, imageQuality, mediaOutputHref, responsiveImage, type Focal, type ImageBox } from "../lib/media";
 import type { EditableMark } from "../lib/editable";
 import { placeholderSrc, type Placeholder } from "../lib/placeholder";
 import "./cms-image.css";
@@ -47,6 +47,7 @@ const image = resized
   : undefined;
 const { width: _width, height: _height, ...attributes } = image?.attributes ?? {};
 const placeholderUrl = placeholderSrc(placeholder);
+const outputSrc = mediaOutputHref(src);
 ---
 {placeholderUrl ? (
   <span class="cms-image">
@@ -54,11 +55,11 @@ const placeholderUrl = placeholderSrc(placeholder);
     {image ? (
       <img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} {...mark} />
     ) : (
-      <img src={src} width={plan.width} height={plan.height} alt={alt} class={className} {...mark} loading={loading} decoding="async" fetchpriority={priority ? "high" : undefined} />
+      <img src={outputSrc} width={plan.width} height={plan.height} alt={alt} class={className} {...mark} loading={loading} decoding="async" fetchpriority={priority ? "high" : undefined} />
     )}
   </span>
 ) : image ? (
   <img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} {...mark} />
 ) : (
-  <img src={src} width={plan.width} height={plan.height} alt={alt} class={className} {...mark} loading={loading} decoding="async" fetchpriority={priority ? "high" : undefined} />
+  <img src={outputSrc} width={plan.width} height={plan.height} alt={alt} class={className} {...mark} loading={loading} decoding="async" fetchpriority={priority ? "high" : undefined} />
 )}

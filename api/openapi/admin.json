@@ -842,6 +842,128 @@
         }
       }
     },
+    "/api/v1/admin/site-zip": {
+      "get": {
+        "operationId": "getSiteZip",
+        "summary": "The self-hosted site files",
+        "description": "Reports whether the finished static site can be made into a ZIP on this server, whether creation is running, and the file and failure state of the newest attempt. Requires deploys:run, which editors and administrators have, or deploys:manage.",
+        "tags": [
+          "deploys"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteZipState"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createSiteZip",
+        "summary": "Create the self-hosted site files",
+        "description": "Builds the static site and writes it as site.zip without changing the live static build. One creation runs at a time, and the static build lock keeps it from writing over a deploy. Requires deploys:run, which editors and administrators have, or deploys:manage, which includes it. Editors are rate-limited to 10 calls a minute per user, counted separately on each API instance.",
+        "tags": [
+          "deploys"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Creation queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteZipState"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/site-zip/download": {
+      "get": {
+        "operationId": "downloadSiteZip",
+        "summary": "Download the self-hosted site files",
+        "description": "The newest finished site.zip as a private, uncached attachment. The file holds the finished static build and its public media, with no drafts or server-only files. 409 before the first file is made; while a replacement is running, the newest finished file stays downloadable. Requires deploys:run, which editors and administrators have, or deploys:manage.",
+        "tags": [
+          "deploys"
+        ],
+        "responses": {
+          "200": {
+            "description": "The finished static site as a ZIP file",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/entries": {
       "get": {
         "operationId": "listEntries",
@@ -25240,6 +25362,77 @@
         "required": [
           "live",
           "latest_failed"
+        ]
+      },
+      "SiteZipState": {
+        "type": "object",
+        "description": "The self-hosted site ZIP state. unavailable means this server cannot build static files because a configured directory is missing. created_at is the time the newest good file was made; it stays after a later creation failed or the server can no longer build files. pages_done and pages_total are zero when no count is known.",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "none",
+              "running",
+              "ready",
+              "failed",
+              "unavailable"
+            ]
+          },
+          "site_url": {
+            "type": "string",
+            "description": "The address the newest good file was made for, or SITE_URL before the first one. Empty when the file's address was not recorded."
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "web_dir",
+                "output_dir"
+              ]
+            },
+            "description": "The configured directories that are missing; empty or absent unless status is unavailable."
+          },
+          "files": {
+            "type": "integer",
+            "description": "Files in the newest good ZIP."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pages_done": {
+            "type": "integer",
+            "description": "Pages the current or newest build finished."
+          },
+          "pages_total": {
+            "type": "integer",
+            "description": "Pages the current build expects to write once known."
+          },
+          "failure_reason": {
+            "type": "string",
+            "description": "The fixed failure sentence deploy history shows; empty unless the newest creation failed."
+          },
+          "failed_page": {
+            "type": "string",
+            "description": "The page path the failed build was rendering, or empty. Empty too for a caller who may not see it in the deploy history."
+          }
+        },
+        "required": [
+          "status",
+          "site_url"
         ]
       },
       "CloudflarePagesState": {

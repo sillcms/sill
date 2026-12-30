@@ -15,6 +15,8 @@ const reportPath = output === "static" ? process.env.ASTRO_BUILD_REPORT : undefi
 const siteURL = new URL(process.env.SITE_URL || "http://localhost:4321");
 // Where the renderer reads uploaded media from: the front door, which serves /media/.
 const mediaURL = new URL(process.env.CMS_MEDIA_URL || siteURL);
+const apiURL = new URL(process.env.CMS_API_URL || "http://localhost:8795");
+const rendererURL = new URL(process.env.RENDER_ORIGIN_URL || "http://localhost:4321");
 const mediaPublicValue = process.env.MEDIA_PUBLIC_URL || "";
 const mediaPublicURL = mediaPublicValue ? new URL(mediaPublicValue) : null;
 // The address of storage key "" under MEDIA_PUBLIC_URL, built the way the API's
@@ -90,7 +92,10 @@ export default defineConfig({
       __CMS_MEDIA_ORIGIN__: JSON.stringify(mediaURL.origin),
       __CMS_MEDIA_PUBLIC_ORIGIN__: JSON.stringify(mediaPublicURL ? mediaPublicURL.origin : ""),
       __CMS_MEDIA_PUBLIC_BASE__: JSON.stringify(mediaPublicBase),
-      __SILL_BUILD__: JSON.stringify(sourceHash(fileURLToPath(new URL(".", import.meta.url)), [siteURL.href, mediaURL.origin, mediaPublicBase])),
+      __SILL_SITE_ORIGIN__: JSON.stringify(siteURL.origin),
+      __CMS_API_ORIGIN__: JSON.stringify(apiURL.origin),
+      __CMS_RENDERER_ORIGIN__: JSON.stringify(rendererURL.origin),
+      __SILL_BUILD__: JSON.stringify(sourceHash(fileURLToPath(new URL(".", import.meta.url)), [siteURL.href, mediaURL.origin, mediaPublicBase, apiURL.origin, rendererURL.origin])),
     },
   },
   image: {

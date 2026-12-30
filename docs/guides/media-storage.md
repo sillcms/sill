@@ -104,6 +104,8 @@ The CMS needs object operations and listing only; it does not need bucket deleti
 
 If the prefix is empty, use `arn:aws:s3:::example-media-prod/*` and remove the prefix condition. For R2, use an "Object Read & Write" token scoped to the one bucket. Some tokens cannot call bucket-level APIs; startup only warns when the optional bucket-exists check is not permitted and continues.
 
+`s3:ListBucket` also decides what a missing file looks like. Without it, AWS S3 answers `403 Access Denied` instead of `404`, and a static build cannot tell a deleted upload from a refused read. The build then fails, keeps the last good one and logs that the credentials may not list the bucket.
+
 ## Browser upload CORS
 
 Signed uploads are PUT requests from the admin browser directly to the bucket. Restrict CORS to the admin origin rather than `*`. Allow only `GET`, `HEAD` and `PUT`, and expose `ETag` so browser upload code can read it when needed. For example, with an admin at `https://cms.example.com`:

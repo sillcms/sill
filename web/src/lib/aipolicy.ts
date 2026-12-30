@@ -128,6 +128,8 @@ export function staticHeaders(policy: AIPolicy, noindex = false, pages: readonly
   const lines = ["/*", `  Content-Signal: ${contentSignal(policy)}`, `  Speculation-Rules: "/speculationrules.json"`];
   if (noindex) lines.push("  X-Robots-Tag: noindex, nofollow");
   lines.push("", "/speculationrules.json", "  Content-Type: application/speculationrules+json");
+  // The front door forces PDFs to download; a separate static host only reads this file.
+  lines.push("", "/media/*.pdf", "  Content-Disposition: attachment");
   for (const page of pages) {
     const path = headerPath(page.path);
     if (safeHeaderPath(path)) lines.push("", path, `  Content-Signal: ${contentSignal(page.policy)}`);

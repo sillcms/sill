@@ -17,7 +17,7 @@ import (
 	"gocms/api/internal/storage"
 )
 
-func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.ModeReader, hookStore *deploy.HookStore) []deploy.Publisher {
+func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.ModeReader, hookStore *deploy.HookStore, mediaDriver storage.Driver) []deploy.Publisher {
 	publishers := make([]deploy.Publisher, 0, len(cfg.Publishers)+1)
 	// The redirect cache is invalidated by cache-purge notifications even when
 	// page caching is off or the cache publisher is not configured.
@@ -27,10 +27,13 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.Mo
 	for _, name := range cfg.Publishers {
 		switch name {
 		case "static":
+			if cfg.MediaPublicURL != "" {
+				mediaDriver = nil
+			}
 			staticPublisher = &deploy.StaticPublisher{
 				Pool: pool, OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
 				BuildCmd: cfg.StaticBuildCmd, Timeout: cfg.StaticBuildTimeout,
-				APIURL: cfg.CMSAPIURL, Active: staticActive,
+				APIURL: cfg.CMSAPIURL, RendererOrigin: cfg.RenderOriginURL, Active: staticActive, Media: mediaDriver,
 			}
 		case "pages":
 			pagesPublisher = &deploy.PagesPublisher{

@@ -2,6 +2,7 @@
 // deliberately plain enough for agents to parse without depending on HTML.
 import type { ContentType, Entry, PTBlock, PTSpan } from "./cms";
 import { displayFields } from "./entry-fields";
+import { mediaOutputHref } from "./media";
 import { caveatWord, MAX_LIST_LEVEL, safeHref } from "./portabletext";
 import { markDefinitions, textSpans } from "./pt-spans";
 import { badgeOf, buttons, cardLinkLabel, columnBlocks, comparisonTable, comparisonWords, faqItems, href, installCommands, isObj, isSection, objects, sectionEmpty, sectionHidden, sectionLabel, text, type SectionButton } from "./sections";
@@ -185,7 +186,7 @@ function validImageSrc(src: string, site?: string | URL): boolean {
 }
 
 function imageBlock(block: PTBlock, site?: string | URL): string {
-  const url = typeof block.src === "string" ? block.src : "";
+  const url = typeof block.src === "string" ? mediaOutputHref(block.src) : "";
   if (!validImageSrc(url, site)) return "";
   const alt = escapeText((block.alt ?? "").replace(lineBreak, " "));
   return `![${alt}](${destination(url)})`;

@@ -30,6 +30,21 @@ test("an entry with an image gets a large card and absolute image URLs", () => {
   expect(tags.find((t) => t.key === "og:image")?.attr).toBe("property");
 });
 
+
+test("a static export writes an API media image in social metadata on the site origin", () => {
+  const before = process.env.STATIC_MEDIA_COPIED;
+  process.env.STATIC_MEDIA_COPIED = "1";
+  try {
+    const entry = { ...base, seo: { og_image: "http://localhost:4321/media/hello.jpg" } };
+    const tags = socialTags({ ...input, entry, translationLangs: ["en"] });
+    expect(lookup(tags, "og:image")).toEqual(["https://example.com/media/hello.jpg"]);
+    expect(lookup(tags, "twitter:image")).toEqual(["https://example.com/media/hello.jpg"]);
+  } finally {
+    if (before === undefined) delete process.env.STATIC_MEDIA_COPIED;
+    else process.env.STATIC_MEDIA_COPIED = before;
+  }
+});
+
 test("an entry without an image gets a summary card and no image tags", () => {
   const entry: Entry = { ...base, type: "page", seo: {} };
   const tags = socialTags({ ...input, entry, translationLangs: [] });
