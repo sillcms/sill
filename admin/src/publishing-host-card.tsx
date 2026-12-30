@@ -108,14 +108,29 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
     (entry) => entry.status === 'running' && (entry.kind === 'publish' || entry.kind === 'republish'),
   );
   const failed = liveQuery.data?.latest_failed ?? null;
+  const failureText = failed ? publishFailureText(failed.failure_reason, live) : '';
+  const keyRefused = failed?.failure_reason === PAGES_TOKEN_REFUSED;
   const published = !publishing && !failed && live !== null;
   return (
     <Card
       title="Cloudflare Pages"
       actions={
-        publishing ? <Badge tone="info">Publishing</Badge> : published ? <Badge tone="ok">Live</Badge> : <Badge tone="ok">Connected</Badge>
+        publishing ? (
+          <Badge tone="info">Publishing</Badge>
+        ) : failed ? (
+          <Badge tone="err">Last publish failed</Badge>
+        ) : published ? (
+          <Badge tone="ok">Live</Badge>
+        ) : (
+          <Badge tone="ok">Connected</Badge>
+        )
       }
     >
+      {failed && (
+        <p role="status" className="pg-alert">
+          {failureText}
+        </p>
+      )}
       {published && (
         <p role="status" className="pb-good">
           Published. The new version is online.
@@ -178,12 +193,27 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
       )}
       {mayManage && !publishing && (
         <div className="pg-row">
-          <Button>Replace key</Button>
+          <Button variant={keyRefused ? 'primary' : 'secondary'}>Replace key</Button>
           <Button variant="danger">Disconnect</Button>
         </div>
       )}
     </Card>
   );
+}
+
+
+const PAGES_TOKEN_REFUSED = 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.';
+const PAGES_TOO_LARGE = 'The site is too large for Cloudflare Pages.';
+
+function publishFailureText(reason: string, live: { finished_at: string | null; started_at: string } | null): string {
+  const lastGood = live ? ` Visitors still see the version from ${formatDateTime(live.finished_at ?? live.started_at)}.` : ' No version has been uploaded yet.';
+  if (reason === PAGES_TOKEN_REFUSED) {
+    return `Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again.${lastGood}`;
+  }
+  if (reason === PAGES_TOO_LARGE) {
+    return `The site is too large for Cloudflare Pages. Publish to a different host or make the site smaller.${lastGood}`;
+  }
+  return `${reason || 'The publish failed.'}${lastGood}`;
 }
 
 function safeHostAddress(address: string): string | undefined {

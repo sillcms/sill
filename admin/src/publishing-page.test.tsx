@@ -578,3 +578,26 @@ test('a finished publish is announced live on the host card', async () => {
   expect(card?.querySelector('[role="status"]')?.textContent).toBe('Published. The new version is online.');
   expect(card?.textContent).not.toContain('Last publish failed');
 });
+
+test('a publish refused by the host key makes Replace key the main action', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) {
+      return json({
+        live: run({ id: 1 }),
+        latest_failed: run({ id: 2, status: 'failed', failure_reason: 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.' }),
+      });
+    }
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'failed' }), run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  const text = 'Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again. Visitors still see the version from 12/17/2026, 10:00:04 AM.';
+  await waitFor(() => host.textContent?.includes(text) === true, 'the refused-key publish failure');
+
+  const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  expect(card?.textContent).toContain('Last publish failed');
+  expect(card?.querySelector('[role="status"]')?.textContent).toBe(text);
+  expect(button(card as HTMLElement, 'Replace key')?.className).toContain('ui-btn-primary');
+});
