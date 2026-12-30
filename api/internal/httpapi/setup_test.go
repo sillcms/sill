@@ -89,6 +89,19 @@ func TestSetupChecklist(t *testing.T) {
 	if got := doneKeys(fresh); len(got) != 0 || fresh.Complete || fresh.Dismissed {
 		t.Fatalf("fresh checklist done = %v complete = %v dismissed = %v, want nothing done", got, fresh.Complete, fresh.Dismissed)
 	}
+	if fresh.HasHomepage {
+		t.Fatal("fresh checklist reports a homepage")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, translation_group, type, slug, lang, title, status, published_at)
+		VALUES (gen_random_uuid(), gen_random_uuid(), 'page', 'home', 'en', 'Home', 'published', now())`); err != nil {
+		t.Fatal(err)
+	}
+	if !setupChecklist(t, do, adminToken).HasHomepage {
+		t.Fatal("the checklist does not report the published page with slug home")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE entries SET status = 'draft', published_at = NULL WHERE type = 'page' AND slug = 'home'`); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatal(err)

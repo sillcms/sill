@@ -4,7 +4,7 @@ All settings are environment variables. `.env.example` lists them with safe loca
 
 ## Session encryption key
 
-`APP_ENV` defaults to `production`, and a server whose `APP_ENV` is unset or `production` refuses to start without `SESSION_ENCRYPTION_KEY`. Generate a dedicated key with `openssl rand -hex 32`; the key can be any independent random value of at least 16 characters.
+`APP_ENV` defaults to `production`, and a server whose `APP_ENV` is unset or `production` refuses to start without `SESSION_ENCRYPTION_KEY`. Generate a dedicated key with `openssl rand -hex 32`; the key can be any independent random value of at least 16 characters. A repeated pattern or fewer than four different characters is refused as easy to guess, and so is a character run, keyboard row or common word when that one piece is at least half as long as the key.
 
 Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the server will not start.
 
@@ -73,7 +73,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SMTP_PASSWORD` | empty | SMTP password |
 | `RESEND_WEBHOOK_SECRET` | empty | Signing secret of the Resend webhook that [reports returned mail](../guides/email.md#learn-of-returned-mail). It starts with `whsec_`; the server refuses to start with another form. While it is empty, the webhook answers `404` |
 | `MAILGUN_WEBHOOK_SIGNING_KEY` | empty | HTTP webhook signing key of the Mailgun account, for the same reports from Mailgun, at least 16 characters. While it is empty, the webhook answers `404` |
-| `ADMIN_URL` | `http://localhost:5173`; required when `MAIL_DRIVER` is set and `APP_ENV=production` | Absolute `http(s)` URL of the admin app, used for links in email |
+| `ADMIN_URL` | `http://localhost:5173`; required when `MAIL_DRIVER` is set and `APP_ENV=production` | Absolute `http(s)` URL of the admin app. Invite and password links point here, including links copied from the admin; sign-in redirects and mail webhook URLs are built from it. In production the server warns at startup when it is unset without a mail driver, because those links point to the local default |
 | `WEBHOOK_ALLOW_PRIVATE_ADDRESSES` | `false` | Lets outgoing webhooks use loopback, private, link-local and other non-public addresses, when saving an endpoint and when delivering. For local development only: the server refuses to start when it is `true` and `APP_ENV` is `production` (the default) |
 | `DEPLOY_DEBOUNCE` | `1s` when `PUBLISHERS` is only `cache` and no deploy hook is configured, `30s` otherwise | Wait after a change before it is published, so changes made together publish in one run. The job queue looks for due work every few seconds, so a change can take a few seconds longer |
 | `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |

@@ -54,10 +54,10 @@ function assignments(): MyAssignments {
 // Authors get no numbers.
 const noRequests = { hit_rate: null };
 
-async function renderHome(role: Profile['role'], waiting?: MyAssignments, cache?: Partial<CacheStats>): Promise<string> {
+async function renderHome(role: Profile['role'], waiting?: MyAssignments, cache?: Partial<CacheStats>, hasHomepage = true): Promise<string> {
   const client = new QueryClient();
   client.setQueryData(sessionQuery.queryKey, profile(role));
-  client.setQueryData(homeKeys.setup(), { items: [], complete: true, dismissed: false });
+  client.setQueryData(homeKeys.setup(), { items: [], complete: true, dismissed: false, has_homepage: hasHomepage });
   client.setQueryData(homeKeys.live(), { live: null, latest_failed: null });
   client.setQueryData(homeKeys.assignments(), waiting ?? assignments());
   client.setQueryData(homeKeys.pipeline('en'), {
@@ -164,4 +164,16 @@ test('without a hit rate, Metrics says why there is none', async () => {
   const off = await renderHome('author', undefined, { page_cache: 'off' });
   expect(off).toContain('The page cache is turned off on the server.');
   expect(off).not.toContain('0%');
+});
+
+test('an administrator without a homepage sees the notice and one with a homepage does not', async () => {
+  const html = await renderHome('administrator', undefined, undefined, false);
+  expect(html).toContain('Your site has no homepage yet.');
+  expect(html).toContain('Choose a homepage');
+  expect(html).toContain('href="/settings"');
+  expect(await renderHome('administrator')).not.toContain('Your site has no homepage yet.');
+});
+
+test('an editor does not see the homepage notice', async () => {
+  expect(await renderHome('editor', undefined, undefined, false)).not.toContain('Your site has no homepage yet.');
 });

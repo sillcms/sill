@@ -274,7 +274,13 @@ func (d *frontDoor) writePublicAPIEntry(c fiber.Ctx, entry Entry, head bool) err
 	header := cloneHeader(entry.Header)
 	header.Del(fiber.HeaderXRequestID)
 	copyHeaders(c, header)
-	d.setCacheControl(c, cachelifetime.PublicAPI, 0)
+	if d.cdnPurgesByURL && strings.HasPrefix(c.Path(), publicAPIPrefix+"/comments/") && c.OriginalURL() != c.Path() {
+		// A purge lists only the comment list's own address, without a query
+		// and in one spelling, so the CDN has to ask before it serves this copy.
+		c.Set(fiber.HeaderCacheControl, revalidateCacheControl)
+	} else {
+		d.setCacheControl(c, cachelifetime.PublicAPI, 0)
+	}
 	if entry.Purged {
 		d.keepOutOfCaches(c)
 	}

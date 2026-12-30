@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -358,6 +359,62 @@ func TestSubmitDoesNotQueueBehindABusyEntry(t *testing.T) {
 	var validation comments.ValidationError
 	if _, err := store(pool).Submit(ctx, in); !errors.As(err, &validation) || validation.Field != "name" {
 		t.Fatalf("empty name on a locked entry = %v, want the name refused without waiting", err)
+	}
+}
+
+func TestSubmitAllowsOnlyFourWaitingPerProcess(t *testing.T) {
+	pool := testdb.Open(t)
+	entryID := entry(t, pool, "en", "submit-waiting-cap")
+	openComments(t, pool, []string{"post"})
+	holder, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := holder.Exec(t.Context(), `SELECT 1 FROM entries WHERE id = $1 FOR UPDATE`, entryID); err != nil {
+		t.Fatal(err)
+	}
+
+	outcomes := make(chan error, 5)
+	for i := range 5 {
+		in := submission(entryID, time.Now().Add(-time.Minute))
+		in.Email = fmt.Sprintf("person%d@example.com", i)
+		in.Body = fmt.Sprintf("A comment worth reading %d", i)
+		go func() {
+			_, err := store(pool).Submit(t.Context(), in)
+			outcomes <- err
+		}()
+	}
+	for deadline := time.Now().Add(1500 * time.Millisecond); ; time.Sleep(10 * time.Millisecond) {
+		var waiting int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+			AND query LIKE '%FOR NO KEY UPDATE OF e%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting >= 4 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d submissions wait for the entry, want 4", waiting)
+		}
+	}
+	select {
+	case err := <-outcomes:
+		if !errors.Is(err, db.ErrConflict) {
+			t.Fatalf("fifth Submit while four wait = %v, want busy", err)
+		}
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("no submission answered busy while four comments wait for the entry")
+	}
+	if err := holder.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 4 {
+		if err := <-outcomes; err != nil {
+			t.Fatalf("Submit after the entry unlocks: %v", err)
+		}
 	}
 }
 
