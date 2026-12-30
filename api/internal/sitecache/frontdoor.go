@@ -22,7 +22,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
@@ -634,21 +633,13 @@ func (d *frontDoor) staticOff(c fiber.Ctx) error {
 // when no page can have it. A static build answers the path as it was sent.
 func (d *frontDoor) pagePath(c fiber.Ctx, path string) (string, bool) {
 	page := redirects.PagePath(path)
-	if redirects.EscapedTwice(page) || invalidUTF8Page(page) {
+	if redirects.EscapedTwice(page) {
 		return "", false
 	}
 	if page == path || d.servesStatic(c) {
 		return path, true
 	}
 	return page, true
-}
-
-// invalidUTF8Page reports whether a canonically escaped path decodes to bytes
-// no page, slug or redirect target can hold. A malformed percent escape is left
-// to the renderer and static file checks, exactly as before.
-func invalidUTF8Page(page string) bool {
-	decoded, err := url.PathUnescape(page)
-	return err == nil && !utf8.ValidString(decoded)
 }
 
 // sentPath is a request's path before usePagePath changes it: raw as the

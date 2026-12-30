@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"time"
 
+	"github.com/valyala/fasthttp"
 	"gocms/api/internal/redirects"
 	"strings"
 	"sync"
@@ -92,13 +93,43 @@ func TestUnicodeRedirectLocationIsEncoded(t *testing.T) {
 	}
 }
 
-func TestInvalidUTF8PagePathIsNotRendered(t *testing.T) {
-	origin := &pathOrigin{}
-	app, _ := newTestDoor(t, origin, NewMemoryStore(1<<20), nil)
-	if status, _, body := rawRequest(t, app, http.MethodGet, "/%FF/", nil); status != http.StatusNotFound {
-		t.Fatalf("invalid UTF-8 path = %d %q, want 404", status, body)
+// A path whose percent-decoding is not valid UTF-8 is an opaque page path,
+// not a slug: the front door never decodes it into a database lookup. It is
+// cached, purged and looked up under its escaped ASCII spelling, which is
+// valid UTF-8 text wherever it is stored, so no query can ever reject it.
+// The renderer answers 404 for it (web resolve.test.ts pins that side).
+func TestInvalidUTF8PathIsAnOpaqueEscapedPage(t *testing.T) {
+	origin := &readingOrigin{}
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, origin, cache, nil)
+	for range 2 {
+		if status, _, _ := rawRequest(t, app, http.MethodGet, "/%FF/about/", nil); status != http.StatusOK {
+			t.Fatalf("GET /%%FF/about/ = %d, want the renderer's answer, never a door error", status)
+		}
 	}
-	if got := origin.renders.Load(); got != 0 {
-		t.Fatalf("invalid UTF-8 path reached the renderer %d times, want none", got)
+	if _, stored := cache.entries["/%FF/about/"]; !stored || len(cache.entries) != 1 {
+		t.Fatalf("copies = %d, want one under the escaped spelling /%%FF/about/", len(cache.entries))
+	}
+	if got := origin.renders.Load(); got != 1 {
+		t.Fatalf("renders = %d, want 1: both spellings of the request share one copy", got)
+	}
+
+	rules := &lookupRecorder{}
+	post, err := NewApp(Config{Origin: "http://127.0.0.1:1", Cache: NewMemoryStore(1 << 20), Redirects: rules, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := post.Handler()
+	var req fasthttp.RequestCtx
+	req.Request.Header.SetMethod(http.MethodPost)
+	req.Request.SetRequestURI("http://site.example/%FF/about/")
+	handler(&req)
+	if rules.last != "/%FF/about/" {
+		t.Fatalf("redirect lookup key = %q, want the escaped ASCII spelling /%%FF/about/", rules.last)
+	}
+	for i := range len(rules.last) {
+		if rules.last[i] > 0x7f {
+			t.Fatalf("redirect lookup key %q is not ASCII, so it could fail a text column", rules.last)
+		}
 	}
 }
