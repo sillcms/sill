@@ -327,11 +327,27 @@ test('with nothing connected, the host card offers only Cloudflare Pages', async
   expect(host.textContent).toContain('Sill builds the pages and uploads them to the host. Visitors keep reading them there, even while this server is off.');
   expect(host.textContent).toContain('Cloudflare Pages');
   expect(button(host, 'Connect Cloudflare Pages')).toBeDefined();
+  expect(button(host, 'Republish site')).toBeDefined();
   expect(host.textContent).not.toContain('Netlify');
   expect(host.textContent).not.toContain('Vercel');
   expect(host.textContent).not.toContain('GitHub Pages');
   expect(host.textContent?.toLowerCase()).not.toContain('coming soon');
   expect(calls).toContain('GET /integrations/publishing');
+});
+
+test('the main action is Publish now while an enabled host connection can publish', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Not published yet') === true, 'the connected card');
+
+  expect(button(host, 'Publish now')).toBeDefined();
+  expect(button(host, 'Republish site')).toBeUndefined();
 });
 
 

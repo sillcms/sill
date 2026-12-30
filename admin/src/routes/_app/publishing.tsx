@@ -42,10 +42,11 @@ import {
   runWhat,
   updateDeployHook,
 } from '../../deploys';
-import type { HasCapabilities } from '../../capabilities';
+import { can, type HasCapabilities } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { durationText, homeKeys, liveDeployQuery, type DeployLiveState } from '../../home';
 import { PublishingHostCard } from '../../publishing-host-card';
+import { publishingHostStatusQuery } from '../../publishing-host';
 import { showToast } from '../../toast';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -84,6 +85,7 @@ const WATCH_MS = 60_000;
 function PublishingPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
   const access = publishingAccess(me);
+  const hostStatus = useQuery({ ...publishingHostStatusQuery, enabled: access.history && can(me, 'integrations:read') });
   const queryClient = useQueryClient();
   const [watchUntil, setWatchUntil] = useState(0);
   const watch = () => setWatchUntil(Date.now() + WATCH_MS);
@@ -110,6 +112,8 @@ function PublishingPage() {
     );
   }
 
+  const connection = hostStatus.data?.connection;
+  const hostPublishes = Boolean(hostStatus.data?.environment || (hostStatus.data?.connected && connection?.enabled && !connection.restored));
   return (
     <Page className="pb">
       <PageHeader
@@ -118,7 +122,7 @@ function PublishingPage() {
         actions={
           access.republish && (
             <Button variant="primary" onClick={() => republish.mutate()} busy={republish.isPending}>
-              {republish.isPending ? 'Queuing…' : 'Republish site'}
+              {republish.isPending ? 'Queuing…' : hostPublishes ? 'Publish now' : 'Republish site'}
             </Button>
           )
         }
