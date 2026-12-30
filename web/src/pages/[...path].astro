@@ -13,7 +13,7 @@ import { staticHomeFallbackPages, staticTermPages, staticTypeArchivePages } from
 import { fallbackEntryPaths, fallbackLanguage, findShown, shownIn } from "../lib/fallback";
 import { isStaticOutput } from "../lib/mode";
 import { entryListPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
-import { resolveRequestPath, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
+import { redirectResponse, resolveRequestPath, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
 import { isSearchable } from "../lib/searchable";
 import { archiveAlternates, archiveRobots, archiveVersions, resolveTermSeo, taxonomyEyebrow } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageExists, pageNeighbours, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
@@ -85,10 +85,7 @@ if (isStaticOutput) {
   [langs, settings, model] = await Promise.all([languages(), siteSettings(), contentModel()]);
   resolution = resolveRequestPath(Astro.url.pathname, langs, settings, model);
   if (resolution.kind === "redirect") {
-    return new Response(null, {
-      status: 301,
-      headers: { Location: resolution.location, "X-Cache-Tags": cacheTagsHeader(siteCacheTags()) },
-    });
+    return redirectResponse(resolution);
   }
 }
 

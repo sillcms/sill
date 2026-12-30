@@ -35,3 +35,9 @@ test("a Markdown copy at another spelling redirects to its canonical mirror", as
 test("a term has no Markdown copy, so another spelling of it does not redirect", async () => {
   expect((await askFor("/tag/cafe\u0301.md")).status).toBe(404);
 });
+
+// A tagged 301 is stored by the page cache, and anyone can spell an address a
+// new way, whether or not the page exists.
+test("a spelling redirect carries no cache tags, so the page cache does not store it", async () => {
+  expect((await askFor("/blog/No-Such-Page.md")).headers.get("X-Cache-Tags")).toBeNull();
+});

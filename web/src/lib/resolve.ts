@@ -7,13 +7,15 @@
 import { builtinContentModel, type ContentModel, type ContentType, type Language, type SiteSettings } from "./cms";
 import { entryListPath, entryPath, homePath, isBuiltinTaxonomy, isConfiguredHome, termPath } from "./paths";
 import { canonicalSlug } from "./slug";
+import { cacheTagsHeader, siteCacheTags } from "./cache-tags";
 import { homeFor } from "./site";
 
 export type EntryResolution = { kind: "entry"; type: string; lang: string; slug: string };
 export type ArchiveResolution = { kind: "archive"; type: string; lang: string; page: number };
 export type TermResolution = { kind: "term"; taxonomy: string; lang: string; slug: string; page: number };
 export type SearchResolution = { kind: "search"; lang: string };
-export type RedirectResolution = { kind: "redirect"; location: string };
+// spelling marks a redirect to the canonical spelling of the path asked for.
+export type RedirectResolution = { kind: "redirect"; location: string; spelling?: true };
 export type NotFoundResolution = { kind: "not-found" };
 export type PathResolution = EntryResolution | ArchiveResolution | TermResolution | SearchResolution | RedirectResolution | NotFoundResolution;
 
@@ -93,6 +95,15 @@ function taxonomyAt(segment: string, model: ContentModel): string | undefined {
   return model.taxonomies?.find((taxonomy) => taxonomy.url_pattern === `/${segment}/{slug}`)?.key;
 }
 
+// The page cache stores a tagged redirect. A spelling redirect is not tagged:
+// it is answered without looking the page up, so stored ones could be made
+// without end.
+export function redirectResponse({ spelling, location: to }: RedirectResolution, location = to): Response {
+  const headers = new Headers({ Location: location });
+  if (!spelling) headers.set("X-Cache-Tags", cacheTagsHeader(siteCacheTags()));
+  return new Response(null, { status: 301, headers });
+}
+
 export function resolveRequestPath(pathname: string, langs: Language[], settings?: SiteSettings, model: ContentModel = builtinContentModel): PathResolution {
   const fallback = defaultLanguage(langs);
   if (!fallback) return { kind: "not-found" };
@@ -118,7 +129,7 @@ export function resolveRequestPath(pathname: string, langs: Language[], settings
     if (canonical !== slug || rest.length === 4 && page === 1) {
       const base = termPath({ taxonomy, slug: canonical, lang: activeLang.code }, langs, model);
       const target = page > 1 ? `${base}page/${page}/` : base;
-      return { kind: "redirect", location: encodeURI(target) };
+      return { kind: "redirect", location: encodeURI(target), ...(canonical !== slug && { spelling: true }) };
     }
     return { kind: "term", taxonomy, lang: activeLang.code, slug, page };
   }
@@ -134,7 +145,7 @@ export function resolveRequestPath(pathname: string, langs: Language[], settings
       // The redirect is worked out from the path alone; whether the page
       // exists is the next request's lookup, so an ordinary hit costs nothing.
       const target = entryPath({ type: type.key, slug: match.canonical, lang: activeLang.code }, langs, settings, model);
-      if (target !== "") return { kind: "redirect", location: encodeURI(target) };
+      if (target !== "") return { kind: "redirect", location: encodeURI(target), spelling: true };
     }
     return entry(type.key, match.canonical);
   }

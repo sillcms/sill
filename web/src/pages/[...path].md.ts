@@ -6,7 +6,7 @@ import { entryMarkdown, htmlPathForMirror, markdownMirrorPath } from "../lib/mar
 import { withGlobals } from "../lib/globals";
 import { isStaticOutput } from "../lib/mode";
 import { entryPath, staticEntryPaths } from "../lib/paths";
-import { resolveRequestPath } from "../lib/resolve";
+import { redirectResponse, resolveRequestPath } from "../lib/resolve";
 
 type Props = { entry: Entry; langs: Language[]; settings: SiteSettings; model: ContentModel };
 
@@ -52,10 +52,7 @@ export async function markdownCopyResponse({ locals, props, request, site }: Mar
       const mirror = markdownMirrorPath(resolution.location);
       // Only entries have a Markdown copy.
       if (mirror === "" || resolveRequestPath(resolution.location, langs, settings, model).kind !== "entry") return notFound();
-      return new Response(null, {
-        status: 301,
-        headers: { Location: mirror, "X-Cache-Tags": cacheTagsHeader(siteCacheTags()) },
-      });
+      return redirectResponse(resolution, mirror);
     }
     if (resolution.kind !== "entry") return notFound();
     entry = (await publishedEntry(resolution.type, resolution.lang, resolution.slug))?.entry;
