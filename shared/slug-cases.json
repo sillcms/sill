@@ -1,0 +1,402 @@
+{
+  "canonical": [
+    {
+      "name": "ascii unchanged",
+      "input": "hello-world-2026",
+      "canonical": "hello-world-2026",
+      "encoded": "hello-world-2026",
+      "valid": true
+    },
+    {
+      "name": "hebrew",
+      "input": "שלום-עולם",
+      "canonical": "שלום-עולם",
+      "encoded": "%D7%A9%D7%9C%D7%95%D7%9D-%D7%A2%D7%95%D7%9C%D7%9D",
+      "valid": true
+    },
+    {
+      "name": "arabic",
+      "input": "معلومات-الزوار",
+      "canonical": "معلومات-الزوار",
+      "encoded": "%D9%85%D8%B9%D9%84%D9%88%D9%85%D8%A7%D8%AA-%D8%A7%D9%84%D8%B2%D9%88%D8%A7%D8%B1",
+      "valid": true
+    },
+    {
+      "name": "cyrillic uppercase",
+      "input": "Привет-Мир",
+      "canonical": "привет-мир",
+      "encoded": "%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82-%D0%BC%D0%B8%D1%80",
+      "valid": true
+    },
+    {
+      "name": "greek uppercase",
+      "input": "Καλημέρα",
+      "canonical": "καλημέρα",
+      "encoded": "%CE%BA%CE%B1%CE%BB%CE%B7%CE%BC%CE%AD%CF%81%CE%B1",
+      "valid": true
+    },
+    {
+      "name": "greek final sigma",
+      "input": "ΣΟΣ",
+      "canonical": "σος",
+      "encoded": "%CF%83%CE%BF%CF%82",
+      "valid": true
+    },
+    {
+      "name": "japanese mixed scripts",
+      "input": "こんにちは-世界",
+      "canonical": "こんにちは-世界",
+      "encoded": "%E3%81%93%E3%82%93%E3%81%AB%E3%81%A1%E3%81%AF-%E4%B8%96%E7%95%8C",
+      "valid": true
+    },
+    {
+      "name": "hindi combining marks",
+      "input": "हिन्दी",
+      "canonical": "हिन्दी",
+      "encoded": "%E0%A4%B9%E0%A4%BF%E0%A4%A8%E0%A5%8D%E0%A4%A6%E0%A5%80",
+      "valid": true
+    },
+    {
+      "name": "typed german accent",
+      "input": "café-über",
+      "canonical": "café-über",
+      "encoded": "caf%C3%A9-%C3%BCber",
+      "valid": true
+    },
+    {
+      "name": "decomposed input",
+      "input": "café-über",
+      "canonical": "café-über",
+      "encoded": "caf%C3%A9-%C3%BCber",
+      "valid": true,
+      "decomposed": true
+    },
+    {
+      "name": "unicode digits",
+      "input": "٣-معرض",
+      "canonical": "٣-معرض",
+      "encoded": "%D9%A3-%D9%85%D8%B9%D8%B1%D8%B6",
+      "valid": true
+    },
+    {
+      "name": "two hundred bytes",
+      "input": "شششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششش",
+      "canonical": "شششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششش",
+      "encoded": "%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4%D8%B4",
+      "valid": true
+    },
+    {
+      "name": "eight combining marks",
+      "input": "x́́́́́́́́",
+      "canonical": "x́́́́́́́́",
+      "encoded": "x%CC%81%CC%81%CC%81%CC%81%CC%81%CC%81%CC%81%CC%81",
+      "valid": true
+    },
+    {
+      "name": "eight decomposed combining marks",
+      "input": "é́́́́́́́",
+      "canonical": "é́́́́́́́",
+      "encoded": "%C3%A9%CC%81%CC%81%CC%81%CC%81%CC%81%CC%81%CC%81",
+      "valid": true
+    },
+    {
+      "name": "nine decomposed combining marks",
+      "input": "é́́́́́́́́",
+      "valid": false
+    },
+    {
+      "name": "nine combining marks",
+      "input": "x́́́́́́́́́",
+      "valid": false
+    },
+    {
+      "name": "empty",
+      "input": "",
+      "valid": false
+    },
+    {
+      "name": "leading combining mark",
+      "input": "́abc",
+      "valid": false
+    },
+    {
+      "name": "zwnj",
+      "input": "ab‌cd",
+      "valid": false
+    },
+    {
+      "name": "zwj",
+      "input": "ab‍cd",
+      "valid": false
+    },
+    {
+      "name": "bidi control",
+      "input": "ab‮cd",
+      "valid": false
+    },
+    {
+      "name": "space",
+      "input": "hello world",
+      "valid": false
+    },
+    {
+      "name": "punctuation",
+      "input": "hello_world",
+      "valid": false
+    },
+    {
+      "name": "percent",
+      "input": "hello%20world",
+      "valid": false
+    },
+    {
+      "name": "slash",
+      "input": "hello/world",
+      "valid": false
+    },
+    {
+      "name": "leading dash",
+      "input": "-hello",
+      "valid": false
+    },
+    {
+      "name": "trailing dash",
+      "input": "hello-",
+      "valid": false
+    },
+    {
+      "name": "double dash",
+      "input": "hello--world",
+      "valid": false
+    },
+    {
+      "name": "overlong bytes",
+      "input": "ششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششششش",
+      "valid": false
+    }
+  ],
+  "titles": [
+    { "name": "a variation selector is dropped, not made a dash", "title": "葛\udb40\udd00城", "slug": "葛城" },
+    { "name": "a blank Hangul filler is dropped", "title": "a\u3164b", "slug": "ab" },
+    { "name": "an emoji selector on a word is dropped", "title": "menu\ufe0f today", "slug": "menu-today" },
+    {
+      "name": "a long run takes the accent of a precomposed base with it",
+      "title": "\u03ac\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
+      "slug": "α"
+    },
+    {
+      "name": "nine marks after decomposition, precomposed base",
+      "title": "\u03ac\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
+      "slug": "α"
+    },
+    {
+      "name": "nine marks after decomposition, plain base",
+      "title": "α\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
+      "slug": "α"
+    },
+    {
+      "name": "more than eight marks in a row are dropped whatever their order",
+      "title": "1\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0323 a",
+      "slug": "1-a"
+    },
+    {
+      "name": "eight marks in a row are kept",
+      "title": "1\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
+      "slug": "1\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301"
+    },
+    {
+      "name": "ascii title",
+      "title": "Hello, World!",
+      "slug": "hello-world"
+    },
+    {
+      "name": "latin accents drop",
+      "title": "  Café crème -- 2026 ",
+      "slug": "cafe-creme-2026"
+    },
+    {
+      "name": "german accent drops",
+      "title": "Über uns",
+      "slug": "uber-uns"
+    },
+    {
+      "name": "arabic title",
+      "title": "معلومات الزوار",
+      "slug": "معلومات-الزوار"
+    },
+    {
+      "name": "hebrew title",
+      "title": "שלום עולם",
+      "slug": "שלום-עולם"
+    },
+    {
+      "name": "russian title",
+      "title": "Привет мир",
+      "slug": "привет-мир"
+    },
+    {
+      "name": "greek title",
+      "title": "Καλημέρα κόσμε",
+      "slug": "καλημέρα-κόσμε"
+    },
+    {
+      "name": "japanese title",
+      "title": "こんにちは 世界",
+      "slug": "こんにちは-世界"
+    },
+    {
+      "name": "hindi combining marks",
+      "title": "हिन्दी",
+      "slug": "हिन्दी"
+    },
+    {
+      "name": "mixed scripts",
+      "title": "Café שלום 世界",
+      "slug": "cafe-שלום-世界"
+    },
+    {
+      "name": "no usable characters",
+      "title": "!!! ---",
+      "slug": ""
+    },
+    {
+      "name": "sharp s spells ss",
+      "title": "Straße",
+      "slug": "strasse"
+    },
+    {
+      "name": "polish letters spell ascii bases",
+      "title": "Łódź",
+      "slug": "lodz"
+    },
+    {
+      "name": "o with stroke alone is not empty",
+      "title": "Ø",
+      "slug": "o"
+    },
+    {
+      "name": "ligatures spell out",
+      "title": "Æther œuf",
+      "slug": "aether-oeuf"
+    },
+    {
+      "name": "latin letters without ascii bases spell out",
+      "title": "ĐðÞĦŊı",
+      "slug": "ddthhni"
+    },
+    {
+      "name": "unlisted latin letter is kept",
+      "title": "ƀ",
+      "slug": "ƀ"
+    }
+  ],
+  "latin": [
+    {
+      "letter": "ß",
+      "ascii": "ss"
+    },
+    {
+      "letter": "ẞ",
+      "ascii": "ss"
+    },
+    {
+      "letter": "æ",
+      "ascii": "ae"
+    },
+    {
+      "letter": "Æ",
+      "ascii": "ae"
+    },
+    {
+      "letter": "œ",
+      "ascii": "oe"
+    },
+    {
+      "letter": "Œ",
+      "ascii": "oe"
+    },
+    {
+      "letter": "ø",
+      "ascii": "o"
+    },
+    {
+      "letter": "Ø",
+      "ascii": "o"
+    },
+    {
+      "letter": "ł",
+      "ascii": "l"
+    },
+    {
+      "letter": "Ł",
+      "ascii": "l"
+    },
+    {
+      "letter": "đ",
+      "ascii": "d"
+    },
+    {
+      "letter": "Đ",
+      "ascii": "d"
+    },
+    {
+      "letter": "ð",
+      "ascii": "d"
+    },
+    {
+      "letter": "Ð",
+      "ascii": "d"
+    },
+    {
+      "letter": "þ",
+      "ascii": "th"
+    },
+    {
+      "letter": "Þ",
+      "ascii": "th"
+    },
+    {
+      "letter": "ħ",
+      "ascii": "h"
+    },
+    {
+      "letter": "Ħ",
+      "ascii": "h"
+    },
+    {
+      "letter": "ŋ",
+      "ascii": "n"
+    },
+    {
+      "letter": "Ŋ",
+      "ascii": "n"
+    },
+    {
+      "letter": "ı",
+      "ascii": "i"
+    },
+    {
+      "letter": "I",
+      "ascii": "i"
+    }
+  ],
+  "ignorable": [
+    { "from": "00AD", "to": "00AD" },
+    { "from": "034F", "to": "034F" },
+    { "from": "061C", "to": "061C" },
+    { "from": "115F", "to": "1160" },
+    { "from": "17B4", "to": "17B5" },
+    { "from": "180B", "to": "180F" },
+    { "from": "200B", "to": "200F" },
+    { "from": "202A", "to": "202E" },
+    { "from": "2060", "to": "206F" },
+    { "from": "3164", "to": "3164" },
+    { "from": "FE00", "to": "FE0F" },
+    { "from": "FEFF", "to": "FEFF" },
+    { "from": "FFA0", "to": "FFA0" },
+    { "from": "FFF0", "to": "FFF8" },
+    { "from": "1BCA0", "to": "1BCA3" },
+    { "from": "1D173", "to": "1D17A" },
+    { "from": "E0000", "to": "E0FFF" }
+  ]
+}

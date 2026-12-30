@@ -263,9 +263,14 @@ var buildEnvNames = map[string]bool{
 	"NODE_ENV": true, "NODE_EXTRA_CA_CERTS": true, "BUN_INSTALL": true, "ASTRO_TELEMETRY_DISABLED": true,
 	"CMS_API_URL": true, "ASTRO_OUT_DIR": true,
 	"CMS_MEDIA_URL": true, "MEDIA_PUBLIC_URL": true, "MEDIA_S3_PREFIX": true,
-	"SITE_URL": true, "SITE_NAME": true, "SITE_DESCRIPTION": true, "SITE_LOGO_URL": true,
+	"SITE_URL": true, "PUBLIC_INTERACTIVE_ORIGIN": true, "SITE_NAME": true, "SITE_DESCRIPTION": true, "SITE_LOGO_URL": true,
 	"SITE_NOINDEX": true, "SITE_THEME": true, "SITE_TWITTER": true,
 	"SITE_AI_SEARCH": true, "SITE_AI_INPUT": true, "SITE_AI_TRAIN": true,
+}
+
+// StaticBuildEnviron keeps only the non-secret settings a site build may read.
+func StaticBuildEnviron(environ []string) []string {
+	return staticBuildEnviron(environ)
 }
 
 func staticBuildEnviron(environ []string) []string {

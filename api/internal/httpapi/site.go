@@ -4,6 +4,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/settings"
 )
 
 // adminSite is what the admin shell shows every role: the site's name,
@@ -20,9 +21,12 @@ type adminSite struct {
 }
 
 type siteLanguage struct {
-	Code      string `json:"code"`
-	Name      string `json:"name"`
-	Direction string `json:"direction"`
+	Code      string            `json:"code"`
+	Name      string            `json:"name"`
+	Direction string            `json:"direction"`
+	URLPrefix string            `json:"url_prefix"`
+	IsDefault bool              `json:"is_default"`
+	Home      *settings.HomeRef `json:"home,omitempty"`
 }
 
 func registerSiteRoutes(adm fiber.Router, d Deps) {
@@ -35,9 +39,13 @@ func registerSiteRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		public, err := d.SiteSettings.Public(c.Context())
+		if err != nil {
+			return err
+		}
 		out := adminSite{
 			Name:      s.Languages[s.DefaultLanguage].SiteName,
-			SiteURL:   s.SiteURL,
+			SiteURL:   d.SiteURL,
 			Timezone:  s.Timezone,
 			Languages: make([]siteLanguage, 0, len(langs)),
 		}
@@ -45,7 +53,7 @@ func registerSiteRoutes(adm fiber.Router, d Deps) {
 			out.WritingBrief = s.WritingBrief
 		}
 		for _, l := range langs {
-			out.Languages = append(out.Languages, siteLanguage{Code: l.Code, Name: l.Name, Direction: l.Direction})
+			out.Languages = append(out.Languages, siteLanguage{Code: l.Code, Name: l.Name, Direction: l.Direction, URLPrefix: l.URLPrefix, IsDefault: l.IsDefault, Home: public.Languages[l.Code].Home})
 		}
 		return sendData(c, fiber.StatusOK, out)
 	})

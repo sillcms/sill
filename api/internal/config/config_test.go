@@ -862,7 +862,7 @@ func TestLoadRejectsOnlyDominantGuessableSessionEncryptionKeyPieces(t *testing.T
 		{"a dominant character run", "0123456789abcdef", false},
 		{"a dominant rising letter run", "abcdefghijklmnop", false},
 		{"a dominant falling run", "fedcba9876543210", false},
-		{"a dominant common word and digit run", "password12345678", false},
+		{"a dominant common word and digit run", "password7x2m9k4p", false},
 		{"a dominant keyboard row", "qwertyuiopasdfgh", false},
 		{"a repeated pattern", "abababababababab", false},
 		{"fewer than four different characters", "aaaaaaaaaaaaaaaa", false},
@@ -1148,5 +1148,50 @@ func TestLoadRejectsPagesPublisherWithoutARequiredSetting(t *testing.T) {
 				t.Fatalf("Load error = %v, want %s", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestLoadReadsPublicInteractiveOrigin(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_INTERACTIVE_ORIGIN", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.PublicInteractiveOrigin != "" {
+		t.Fatalf("PublicInteractiveOrigin default = %q, want empty", cfg.PublicInteractiveOrigin)
+	}
+
+	t.Setenv("RENDER_ORIGIN_URL", "http://127.0.0.1:4321")
+	for _, valid := range []string{"https://forms.example.com", "http://localhost:8081", "https://forms.example.com:8443"} {
+		t.Setenv("PUBLIC_INTERACTIVE_ORIGIN", valid)
+		cfg, err = Load()
+		if err != nil || cfg.PublicInteractiveOrigin != valid {
+			t.Fatalf("PUBLIC_INTERACTIVE_ORIGIN %q = %q, %v; want exact value", valid, cfg.PublicInteractiveOrigin, err)
+		}
+	}
+
+	for _, bad := range []string{
+		"forms.example.com", "ftp://forms.example.com", "https://forms.example.com/", "https://forms.example.com/forms",
+		"https://forms.example.com?q=1", "https://forms.example.com#top", "https://forms.example.com?", "https://forms.example.com#", "https://user@forms.example.com",
+		"https://*.example.com", "*",
+	} {
+		t.Setenv("PUBLIC_INTERACTIVE_ORIGIN", bad)
+		if _, err := Load(); err == nil {
+			t.Fatalf("Load accepted PUBLIC_INTERACTIVE_ORIGIN %q", bad)
+		}
+	}
+}
+
+func TestLoadRequiresARendererForPublicInteractiveOrigin(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_INTERACTIVE_ORIGIN", "https://forms.example.com")
+	t.Setenv("RENDER_ORIGIN_URL", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load accepted PUBLIC_INTERACTIVE_ORIGIN without RENDER_ORIGIN_URL")
+	}
+	t.Setenv("RENDER_ORIGIN_URL", "http://127.0.0.1:4321")
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load with a renderer: %v", err)
 	}
 }

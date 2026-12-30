@@ -109,6 +109,8 @@ type Config struct {
 	Cache        Store
 	Redirects    RedirectLookup
 	RedirectHits RedirectHitRecorder
+
+	PublicInteractiveOrigin string
 	// BotSeen, when set, is told about each request whose Web Bot Auth
 	// signature verified.
 	BotSeen    BotRecorder
@@ -223,6 +225,8 @@ type frontDoor struct {
 	noindex             bool
 	devRenderer         bool
 	siteBehavior        func(context.Context) (SiteBehavior, error)
+
+	publicInteractiveOrigin string
 }
 
 // NewApp builds the public Fiber front door. It deliberately has no admin or
@@ -326,6 +330,8 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		siteURL:            cfg.SiteURL,
 		botAuthKey:         cfg.BotAuthKey, botVerifier: botVerifier, botSeen: cfg.BotSeen,
 		metrics: metrics, noindex: cfg.Noindex, devRenderer: cfg.DevRenderer, siteBehavior: cfg.SiteBehavior,
+
+		publicInteractiveOrigin: cfg.PublicInteractiveOrigin,
 	}
 	app := fiber.New(fiber.Config{
 		Immutable:    true,
@@ -793,6 +799,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			// A new build can put a file at path, and every build purges site.
 			missing = func() error { return d.serveFallbackRedirect(c, rule, path, "site") }
 		}
+		if missing == nil && d.publicInteractiveOrigin != "" && commentAssetPath(path) {
+			missing = func() error { return d.serveCommentAsset(c, method) }
+		}
 		return d.static.serve(c, build, path, method == http.MethodHead, d.notFound, missing)
 	}
 
@@ -1251,10 +1260,40 @@ func (d *frontDoor) serveFallbackRedirect(c fiber.Ctx, redirect redirects.Redire
 	return writeRedirect(c, redirect)
 }
 
+// encodeLocationTarget percent-encodes the raw non-ASCII bytes of a redirect
+// target with uppercase hex digits, the canonical network spelling a Location
+// header carries. ASCII targets, and escapes already in one, are unchanged.
+func encodeLocationTarget(target string) string {
+	nonASCII := false
+	for i := 0; i < len(target); i++ {
+		if target[i] >= 0x80 {
+			nonASCII = true
+			break
+		}
+	}
+	if !nonASCII {
+		return target
+	}
+	const digits = "0123456789ABCDEF"
+	var b strings.Builder
+	b.Grow(len(target))
+	for i := 0; i < len(target); i++ {
+		c := target[i]
+		if c < 0x80 {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(digits[c>>4])
+			b.WriteByte(digits[c&15])
+		}
+	}
+	return b.String()
+}
+
 func writeRedirect(c fiber.Ctx, redirect redirects.Redirect) error {
 	switch redirect.Status {
 	case 301, 302, 307:
-		c.Set(fiber.HeaderLocation, redirect.Target)
+		c.Set(fiber.HeaderLocation, encodeLocationTarget(redirect.Target))
 		return c.SendStatus(redirect.Status)
 	case 410, 451:
 		return c.SendStatus(redirect.Status)

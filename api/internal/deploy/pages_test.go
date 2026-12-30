@@ -499,6 +499,33 @@ exit 1
 	}
 }
 
+// The failure lines are what Wrangler 4.175.0 wrote for made-up tokens against Cloudflare's API.
+func TestPagesPublisherRecordsARefusedToken(t *testing.T) {
+	for name, line := range map[string]string{
+		"unknown token":   `{"type":"command-failed","version":1,"code":9109,"message":"A request to the Cloudflare API (/accounts) failed.","timestamp":"2026-12-30T04:33:58.354Z"}`,
+		"malformed token": `{"type":"command-failed","version":1,"code":6003,"message":"A request to the Cloudflare API (/user/tokens/verify) failed.","timestamp":"2026-12-30T04:33:57.763Z"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			outputDir := t.TempDir()
+			writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+			command := writeFakeWrangler(t, t.TempDir(), "printf '%s\\n' '"+line+"' >> \"$WRANGLER_OUTPUT_FILE_PATH\"\nexit 1\n")
+
+			publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+			if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+				t.Fatal("Publish error = nil, want the refused token failure")
+			}
+			state, err := deploy.ReadPagesState(outputDir, "site-one")
+			if err != nil {
+				t.Fatalf("ReadPagesState: %v", err)
+			}
+			want := "Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID."
+			if state.Failure != want {
+				t.Fatalf("state Failure = %q, want %q", state.Failure, want)
+			}
+		})
+	}
+}
+
 func TestPagesPublisherResolvesWranglerBeforeEnteringWebDir(t *testing.T) {
 	root := t.TempDir()
 	webDir := filepath.Join(root, "web")

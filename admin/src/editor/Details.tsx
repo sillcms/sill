@@ -3,8 +3,9 @@ import { Pressable } from '../ui/Button';
 import { AlignLeft, Calendar, ChevronDown, Folder, Image as ImageIcon, Link2, MessageSquare, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
-import { type ContentField, contentModelQuery } from '../content-model';
+import { type ContentField, contentModelQuery, contentType } from '../content-model';
 import type { Entry } from '../entries';
+import { siteQuery } from '../nav';
 import { ReferencedBy } from '../entry-references';
 import { ApiError } from '../api';
 import {
@@ -33,6 +34,7 @@ import { useEntryText } from './entry-text';
 import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
 import { fileName, publishDateText } from './view';
+import { publicAddress } from './public-address';
 
 // The details under the title: slug, excerpt, publish date, author, the terms of each
 // taxonomy that covers the entry's type, and cover. On a phone they fold into
@@ -74,8 +76,12 @@ export function Details({
   );
   const shownCover = coverId ? cover : null;
   const { data: model } = useQuery(contentModelQuery);
+  const site = useQuery(siteQuery);
   const publicComments = useQuery(publicCommentsQuery);
   const takesComments = Boolean(publicComments.data?.enabled && publicComments.data.types.includes(entry.type));
+  const slug = watch('slug');
+  const publicSlug = entry.status === 'published' ? entry.live?.slug ?? entry.slug : slug;
+  const address = publicAddress(site.data, contentType(model, entry.type), entry.type, entry.lang, publicSlug);
 
   return (
     <div className="ed-details" data-open={open || undefined}>
@@ -105,6 +111,13 @@ export function Details({
             <span id="slug-help" className="visually-hidden">
               {slugHelp}
             </span>
+            {address && entry.status === 'published' ? (
+              <a className="ui-help ed-address" href={address} target="_blank" rel="noreferrer">
+                {address}
+              </a>
+            ) : address ? (
+              <span className="ui-help ed-address">{address}</span>
+            ) : null}
           </dd>
 
           <dt>

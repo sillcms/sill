@@ -37,6 +37,7 @@ require (
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.36.0
+	golang.org/x/text v0.44.0
 )
 
 require (
@@ -93,7 +94,6 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/ini.v1 v1.67.2 // indirect

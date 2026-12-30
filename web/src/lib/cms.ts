@@ -110,6 +110,7 @@ export type CommentFormTarget = {
   entry_id: string;
   lang: string;
   title: string;
+  path: string;
   token: string;
   parent?: Pick<PublicComment, "id" | "name" | "body" | "created_at">;
 };

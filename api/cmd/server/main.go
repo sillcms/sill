@@ -434,6 +434,8 @@ func main() {
 		Hits:           cacheHits,
 		BotAuthKey:     signingKey,
 		DevRenderer:    cfg.Environment == "development",
+
+		PublicInteractiveOrigin: cfg.PublicInteractiveOrigin,
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
 			p, err := settingsCache.Public(ctx)
 			icon := sitecache.SiteIcon{}

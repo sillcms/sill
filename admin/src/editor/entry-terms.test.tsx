@@ -69,6 +69,19 @@ beforeEach(() => {
         const data = existing.filter((t) => t.taxonomy === url.searchParams.get('taxonomy'));
         return Response.json({ data, total: data.length });
       }
+      if (path === '/site') {
+        return Response.json({
+          data: {
+            name: 'Site',
+            site_url: 'https://example.org',
+            timezone: 'UTC',
+            languages: [
+              { code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true, home: { type: 'page', slug: 'front' } },
+              { code: 'de', name: 'Deutsch', direction: 'ltr', url_prefix: 'deutsch', is_default: false },
+            ],
+          },
+        });
+      }
       if (path === '/entries/e1/terms') {
         if (method === 'PUT') onEntry = body.term_ids;
         return Response.json({ data: existing.filter((t) => onEntry.includes(t.id)), version: onEntry.join(',') });
@@ -97,7 +110,7 @@ function Editor({ entry, who }: { entry: Entry; who: Profile }) {
 }
 
 // Opens the editor as a fresh page load would: nothing but the model is cached.
-async function open(type: string, role: Profile['role'] = 'editor', model: ContentModel = TAXONOMY_MODEL) {
+async function open(type: string, role: Profile['role'] = 'editor', model: ContentModel = TAXONOMY_MODEL, entry: Entry = entryOf(type)) {
   await close();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(contentModelQuery.queryKey, model);
@@ -110,7 +123,7 @@ async function open(type: string, role: Profile['role'] = 'editor', model: Conte
   await act(async () =>
     mounted.render(
       <QueryClientProvider client={client}>
-        <Editor entry={entryOf(type)} who={profileFor(role)} />
+        <Editor entry={entry} who={profileFor(role)} />
       </QueryClientProvider>,
     ),
   );
@@ -144,6 +157,34 @@ async function find(text: string) {
 }
 
 const BEFORE = ['Slug', 'Excerpt', 'Publish date', 'Author', 'Categories', 'Tags', 'Cover image'];
+
+test('the slug row shows the whole public address and links it for a live entry', async () => {
+  const german = { ...entryOf('post'), lang: 'de', status: 'published' as const };
+  await open('post', 'editor', TAXONOMY_MODEL, german);
+  const address = row('Slug').querySelector('a');
+  expect(address?.textContent).toBe('https://example.org/deutsch/posts/s/');
+  expect(address?.getAttribute('href')).toBe('https://example.org/deutsch/posts/s/');
+  expect(address?.getAttribute('target')).toBe('_blank');
+
+  await open('post');
+  expect(row('Slug').textContent).toContain('https://example.org/posts/s/');
+  expect(row('Slug').querySelector('a')).toBeNull();
+
+  await open('page', 'editor', TAXONOMY_MODEL, { ...entryOf('page'), slug: 'front', status: 'published' });
+  expect(row('Slug').querySelector('a')?.textContent).toBe('https://example.org/');
+
+  await open('page', 'editor', TAXONOMY_MODEL, { ...entryOf('page'), slug: 'home' });
+  expect(row('Slug').querySelector('.ed-address')?.textContent).toBe('https://example.org/pages/home/');
+
+  await open('post', 'editor', TAXONOMY_MODEL, {
+    ...entryOf('post'),
+    slug: 'draft-slug',
+    status: 'published',
+    has_draft: true,
+    live: { title: 't', slug: 'live-slug', body: [], seo: {}, excerpt: '', comments_closed: false },
+  });
+  expect(row('Slug').querySelector('a')?.textContent).toBe('https://example.org/posts/live-slug/');
+});
 
 test('without a declared taxonomy the editor has the rows it always had', async () => {
   for (const model of [BUILT_IN_MODEL, { ...BUILT_IN_MODEL, taxonomies: [] }]) {

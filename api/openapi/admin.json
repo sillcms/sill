@@ -11650,9 +11650,10 @@
         "operationId": "revokeOAuthGrant",
         "summary": "Revoke an approved OAuth agent",
         "tags": ["tokens"],
-        "parameters": [{"name": "clientID", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "parameters": [{"name": "clientID", "in": "path", "required": true, "schema": {"type": "string"}, "description": "The app's client id, percent-encoded as one segment (urn:app:x is urn%3Aapp%3Ax)"}],
         "responses": {
           "204": {"description": "Revoked"},
+          "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
@@ -26051,7 +26052,7 @@
           },
           "site_url": {
             "type": "string",
-            "description": "Empty when the site address is not set"
+            "description": "The server's configured public address, SITE_URL"
           },
           "timezone": {
             "type": "string",
@@ -26069,7 +26070,9 @@
               "required": [
                 "code",
                 "name",
-                "direction"
+                "direction",
+                "url_prefix",
+                "is_default"
               ],
               "properties": {
                 "code": {
@@ -26084,6 +26087,29 @@
                     "ltr",
                     "rtl"
                   ]
+                },
+                "url_prefix": {
+                  "type": "string",
+                  "description": "Empty for the default language"
+                },
+                "is_default": {
+                  "type": "boolean"
+                },
+                "home": {
+                  "type": "object",
+                  "description": "The published entry this language serves at its root, when there is one",
+                  "required": [
+                    "type",
+                    "slug"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "slug": {
+                      "type": "string"
+                    }
+                  }
                 }
               }
             }

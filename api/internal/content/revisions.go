@@ -13,6 +13,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/model"
 )
 
 type Revision struct {
@@ -44,6 +45,10 @@ type Revision struct {
 	// fields is what the revision stored, and fieldsType the entry's type then.
 	fields     json.RawMessage
 	fieldsType string
+	// excerpt is kept in fields under revisionExcerptKey: the table predates
+	// excerpts, and the key cannot collide with a custom field.
+	excerpt    string
+	hasExcerpt bool
 }
 
 // Actor types a revision records.
@@ -77,7 +82,7 @@ func dropEmptyImpersonator(r *Revision) {
 
 func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in Input, editor *auth.User) error {
 	if before.Title == in.Title && before.Slug == in.Slug && jsonEqual(before.Body, in.Body) && jsonEqual(before.SEO, in.SEO) &&
-		before.CommentsClosed == *in.CommentsClosed && fieldsEqual(before.fields, in.fields) {
+		before.Excerpt == *in.Excerpt && before.CommentsClosed == *in.CommentsClosed && fieldsEqual(before.fields, in.fields) {
 		return nil
 	}
 	var authorID *uuid.UUID
@@ -88,6 +93,10 @@ func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in 
 			actorType = ActorAgent
 		}
 	}
+	fields, err := withRevisionExcerpt(before.fields, before.Excerpt)
+	if err != nil {
+		return err
+	}
 	id, err := db.NewID()
 	if err != nil {
 		return err
@@ -96,7 +105,7 @@ func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in 
 		(id, entry_id, title, slug, status, body, seo, author_id, note, actor_type, impersonator_id, fields, fields_type, comments_closed)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`, id, before.ID, before.Title,
 		before.Slug, before.Status, before.Body, before.SEO, authorID, *in.revisionNote(false), actorType,
-		deploy.ImpersonatorFrom(ctx), before.fields, before.Type, before.CommentsClosed); err != nil {
+		deploy.ImpersonatorFrom(ctx), fields, before.Type, before.CommentsClosed); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `DELETE FROM entry_revisions WHERE id IN (
@@ -104,6 +113,38 @@ func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in 
 		ORDER BY created_at DESC, id DESC OFFSET 50
 	)`, before.ID)
 	return err
+}
+
+// revisionExcerptKey is where a revision's stored custom fields hold the
+// excerpt. The model refuses a field key that starts with "_", so no type can
+// declare it, and it never reaches the entry or the public site.
+const revisionExcerptKey = "_excerpt"
+
+func revisionExcerpt(stored json.RawMessage) (string, bool) {
+	values, err := model.ParseValues(stored)
+	if err != nil {
+		return "", false
+	}
+	raw, ok := values[revisionExcerptKey]
+	if !ok {
+		return "", false
+	}
+	var excerpt string
+	if json.Unmarshal(raw, &excerpt) != nil {
+		return "", false
+	}
+	return excerpt, true
+}
+
+func withRevisionExcerpt(stored json.RawMessage, excerpt string) (json.RawMessage, error) {
+	values, err := model.ParseValues(stored)
+	if err != nil {
+		return nil, err
+	}
+	if values[revisionExcerptKey], err = json.Marshal(excerpt); err != nil {
+		return nil, err
+	}
+	return values.JSON()
 }
 
 func jsonEqual(a, b json.RawMessage) bool {
@@ -144,6 +185,7 @@ func (s *Store) GetRevision(ctx context.Context, entryID, revisionID uuid.UUID) 
 	if err != nil {
 		return r, err
 	}
+	r.excerpt, r.hasExcerpt = revisionExcerpt(r.fields)
 	carried, err := s.carryFields(r.fieldsType, typ, r.fields)
 	r.Fields, _ = s.visibleFields(typ, carried)
 	r.FocusKeyword = FocusKeyword(carried)
@@ -167,8 +209,12 @@ func (s *Store) RestoreRevision(ctx context.Context, entryID, revisionID uuid.UU
 	if err != nil {
 		return Entry{}, err
 	}
+	excerpt := current.Excerpt
+	if r.hasExcerpt {
+		excerpt = r.excerpt
+	}
 	group := current.TranslationGroup
 	return s.Update(ctx, entryID, Input{Type: current.Type, Slug: r.Slug, Lang: current.Lang,
-		TranslationGroup: &group, Title: r.Title, Body: r.Body, SEO: r.SEO, Fields: fields,
+		TranslationGroup: &group, Title: r.Title, Body: r.Body, SEO: r.SEO, Fields: fields, Excerpt: &excerpt,
 		FocusKeyword: &r.FocusKeyword, CommentsClosed: &r.CommentsClosed, restore: true}, editor)
 }

@@ -271,8 +271,8 @@ describe('contentLanguage', () => {
     site_url: '',
     timezone: 'UTC',
     languages: [
-      { code: 'en', name: 'English', direction: 'ltr' },
-      { code: 'fr', name: 'Français', direction: 'ltr' },
+      { code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true },
+      { code: 'fr', name: 'Français', direction: 'ltr', url_prefix: 'fr', is_default: false },
     ],
   };
 
