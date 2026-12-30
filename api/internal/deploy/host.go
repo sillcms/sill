@@ -21,10 +21,10 @@ type HostTestResult struct {
 
 // HostProject is one project a publishing host can receive the static site.
 type HostProject struct {
-	ID               string
-	Name             string
-	Address          string
-	ProductionBranch string
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Address          string `json:"address"`
+	ProductionBranch string `json:"production_branch"`
 }
 
 // Host is a publishing target for a built static site.

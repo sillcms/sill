@@ -50,6 +50,9 @@ func TestPublishingHostConnectsOnlyAfterTheHostAcceptsTheKey(t *testing.T) {
 	if !tested.OK || len(tested.Projects) != 1 || tested.Projects[0].Name != "site" {
 		t.Fatalf("key check result = %+v, want the host's site project", tested)
 	}
+	if !strings.Contains(string(body), `"name":"site"`) || !strings.Contains(string(body), `"production_branch":"main"`) {
+		t.Fatalf("key check projects are not snake_case JSON: %s", body)
+	}
 	if countRows(t, pool, `SELECT count(*) FROM host_connections`) != 0 {
 		t.Fatal("checking a key stored it")
 	}
