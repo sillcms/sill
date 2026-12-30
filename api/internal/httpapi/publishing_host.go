@@ -235,8 +235,8 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 			return deploy.ValidationError{Msg: "automatic publishing needs a successful manual publish first", Field: "auto_publish"}
 		}
 		if *in.Enabled && !current.Enabled {
-			if u, _ := auth.UserFromContext(c); current.Restored && u.Scopes != nil {
-				return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot turn on a restored publishing host")
+			if u, _ := auth.UserFromContext(c); u.Scopes != nil {
+				return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot turn on a publishing host")
 			}
 			if err := secondStepMissing(c, d); err != nil {
 				return err

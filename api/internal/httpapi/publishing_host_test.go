@@ -1097,3 +1097,27 @@ func TestPublishingHostLateWritesAreRefusedBeforeAnyCheck(t *testing.T) {
 		t.Errorf("host calls made for stale requests = %d, want 0", hostCalls)
 	}
 }
+
+func TestAScopedTokenCannotTurnOnAnyPublishingHostThatIsOff(t *testing.T) {
+	app, pool := newApp(t)
+	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, body)
+	}
+	version := dataOf[deploy.HostConnection](t, body).Version
+	status, body = requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":false,"enabled":false}`, quotedHostVersion(version))
+	if status != http.StatusOK {
+		t.Fatalf("switch off = %d %s", status, body)
+	}
+	off := dataOf[deploy.HostConnection](t, body)
+	scoped := scopedToken(t, pool, testdb.User(t, pool, "administrator"), auth.CapIntegrationsManage)
+
+	status, body = requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", scoped, `{"auto_publish":false,"enabled":true}`, quotedHostVersion(off.Version))
+	if status != http.StatusForbidden || !strings.Contains(string(body), "scoped tokens") {
+		t.Fatalf("scoped token turning on a switched-off host = %d %s, want a scoped-token refusal", status, body)
+	}
+	if countRows(t, pool, `SELECT count(*) FROM host_connections WHERE enabled`) != 0 {
+		t.Fatal("the scoped token turned publishing on")
+	}
+}
