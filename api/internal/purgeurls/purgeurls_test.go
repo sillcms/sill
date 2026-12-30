@@ -301,3 +301,17 @@ func TestExpandMediaTagsGiveVersionedImageURLs(t *testing.T) {
 		t.Fatalf("Expand gave %d URLs, want 2 files with a file and 16 copies each: %v", n, got)
 	}
 }
+
+func TestExpandEmitsTheEncodedSpellingOfUnicodeAddresses(t *testing.T) {
+	f := setup(t)
+	id := uuid.New()
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, published_at)
+		VALUES ($1, 'post', 'معلومات-الزوار', 'en', $1, 'published', 'Arabic', now())`, id); err != nil {
+		t.Fatal(err)
+	}
+	got := expand(t, f, "entry:"+id.String())
+	encoded := "/blog/%D9%85%D8%B9%D9%84%D9%88%D9%85%D8%A7%D8%AA-%D8%A7%D9%84%D8%B2%D9%88%D8%A7%D8%B1/"
+	checkPaths(t, got,
+		[]string{encoded, "/blog/%D9%85%D8%B9%D9%84%D9%88%D9%85%D8%A7%D8%AA-%D8%A7%D9%84%D8%B2%D9%88%D8%A7%D8%B1.md"},
+		[]string{"/blog/معلومات-الزوار/"})
+}

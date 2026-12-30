@@ -80,6 +80,12 @@ func TestEntryRefForPath(t *testing.T) {
 		{"/de/blog/hallo/", EntryRef{Type: "post", Slug: "hallo", Lang: "de"}, true},
 		{"/a/b/", EntryRef{}, false},
 		{"/blog/", EntryRef{}, false},
+		{"/%D9%85%D8%B9%D9%84%D9%88%D9%85%D8%A7%D8%AA/", EntryRef{Type: "page", Slug: "معلومات", Lang: "en"}, true},
+		{"/blog/%d7%a9%d7%9c%d7%95%d7%9d/", EntryRef{Type: "post", Slug: "שלום", Lang: "en"}, true},
+		{"/de/blog/%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82/", EntryRef{Type: "post", Slug: "привет", Lang: "de"}, true},
+		{"/de/blog/%D0%9F%D1%80%D0%B8%D0%B2%D0%B5%D1%82/", EntryRef{}, false}, // uppercase is another spelling, not the address
+		{"/blog/caf%C3%A9/", EntryRef{Type: "post", Slug: "café", Lang: "en"}, true},
+		{"/blog/%2561/", EntryRef{}, false},
 	}
 	for _, tt := range tests {
 		got, ok := EntryRefAtPath(tt.path, langs)
