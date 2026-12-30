@@ -114,7 +114,7 @@ If the card says the saved key can't be read, as when a copy runs with another `
 
 ### Environment configuration instead
 
-An operator can still put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_PAGES_PROJECT` and `CLOUDFLARE_PAGES_BRANCH` in the server environment. That connection wins over the admin-saved one, and the Publishing card is read-only because only the server's configuration can change it. Do not keep the token in both places.
+An operator can still put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_PAGES_PROJECT` and `CLOUDFLARE_PAGES_BRANCH` in the server environment. While `PUBLISHERS` includes `pages`, that connection wins over the admin-saved one, and the Publishing card is read-only because only the server's configuration can change it. Do not keep the token in both places.
 
 ## Publish a change
 

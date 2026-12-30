@@ -181,10 +181,12 @@ func deploySettings(cfg config.Config) deploy.Settings {
 	return deploy.Settings{Debounce: cfg.DeployDebounce, HostFromEnvironment: publishingHostEnvironment(cfg) != nil}
 }
 
-// publishingHostEnvironment describes the complete Cloudflare connection in
-// the process environment; a partial one is a configuration error.
+// publishingHostEnvironment describes the Cloudflare connection in the process
+// environment. It is nil unless the connection is complete and the pages
+// publisher that uses it is on: configuration loading rejects a partial one
+// only when that publisher is on.
 func publishingHostEnvironment(cfg config.Config) *deploy.HostEnvironment {
-	if cfg.CloudflareAccountID == "" && cfg.CloudflareAPIToken == "" && cfg.CloudflarePagesProject == "" {
+	if cfg.CloudflareAccountID == "" || cfg.CloudflareAPIToken == "" || cfg.CloudflarePagesProject == "" || !slices.Contains(cfg.Publishers, "pages") {
 		return nil
 	}
 	return &deploy.HostEnvironment{Kind: "cloudflare", Project: cfg.CloudflarePagesProject}

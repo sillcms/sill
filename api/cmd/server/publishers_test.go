@@ -171,3 +171,33 @@ func TestAPublishByHandIsForTheEnvironmentConnectionWhenThereIsOne(t *testing.T)
 		t.Errorf("settings without one = %+v, want %+v", got, want)
 	}
 }
+
+func TestOnlyACompleteEnvironmentConnectionWithThePagesPublisherIsShown(t *testing.T) {
+	complete := config.Config{
+		Publishers:          []string{"static", "pages"},
+		CloudflareAccountID: "account-1", CloudflareAPIToken: "token-1", CloudflarePagesProject: "site-one",
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*config.Config)
+		want   *deploy.HostEnvironment
+	}{
+		{"complete", func(*config.Config) {}, &deploy.HostEnvironment{Kind: "cloudflare", Project: "site-one"}},
+		{"no account id", func(c *config.Config) { c.CloudflareAccountID = "" }, nil},
+		{"no token", func(c *config.Config) { c.CloudflareAPIToken = "" }, nil},
+		{"no project", func(c *config.Config) { c.CloudflarePagesProject = "" }, nil},
+		{"without the pages publisher", func(c *config.Config) { c.Publishers = []string{"static"} }, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := complete
+			tc.change(&cfg)
+			got := publishingHostEnvironment(cfg)
+			if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+				t.Errorf("environment connection = %+v, want %+v", got, tc.want)
+			}
+			if on := deploySettings(cfg).HostFromEnvironment; on != (tc.want != nil) {
+				t.Errorf("a publish by hand is for the environment connection = %v, want %v", on, tc.want != nil)
+			}
+		})
+	}
+}

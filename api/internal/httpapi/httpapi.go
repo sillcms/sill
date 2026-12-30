@@ -157,7 +157,8 @@ type Deps struct {
 	// ones, and tests replace them so no credential leaves the machine.
 	PublishingHosts map[string]deploy.Host
 	// PublishingHostEnv describes the operator-configured connection that wins
-	// over the stored one, or nil when the environment has none.
+	// over the stored one, or nil when the environment has no complete one or
+	// the pages publisher is off.
 	PublishingHostEnv *deploy.HostEnvironment
 	// PublishingUploadsConfigured reports that PUBLISHERS includes the static
 	// build and the Pages upload. Without both, connecting another host cannot

@@ -2789,7 +2789,7 @@ export interface paths {
         };
         /**
          * Publishing host connection status
-         * @description The saved publishing host connection, if there is one, whether the process environment already configures publishing, and whether this server can upload now. upload_unavailable_reason is publisher_off when PUBLISHERS lacks static or pages, render_mode when the site is not in static mode, and empty when upload_available is true. environment carries no token. connection.key is always the fixed string "saved"; the sealed token is never returned. A stored token the server can no longer open is switched off with automatic publishing when the server next tries to use it. Needs integrations:read.
+         * @description The saved publishing host connection, if there is one, the connection from the process environment when it is complete and PUBLISHERS includes pages, and whether this server can upload now. upload_unavailable_reason is publisher_off when PUBLISHERS lacks static or pages, render_mode when the site is not in static mode, and empty when upload_available is true. environment carries no token. connection.key is only ever "saved" or "unreadable"; the sealed token is never returned. A stored token the server can no longer open is switched off with automatic publishing when the server next tries to use it. Needs integrations:read.
          */
         get: operations["getPublishingHost"];
         put?: never;
