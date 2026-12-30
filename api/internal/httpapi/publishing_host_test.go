@@ -71,6 +71,11 @@ func TestPublishingHostConnectsOnlyAfterTheHostAcceptsTheKey(t *testing.T) {
 		t.Fatalf("connection = %+v", connected)
 	}
 
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusConflict {
+		t.Fatalf("second connect = %d %s, want 409", status, body)
+	}
+
 	var sealed []byte
 	if err := pool.QueryRow(t.Context(), `SELECT token_sealed FROM host_connections`).Scan(&sealed); err != nil {
 		t.Fatal(err)

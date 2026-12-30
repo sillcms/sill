@@ -1,7 +1,9 @@
 package deploy_test
 
 import (
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"gocms/api/internal/deploy"
@@ -38,6 +40,71 @@ func TestHostConnectionStoreSealsTheTokenAtRest(t *testing.T) {
 	}
 	if creds.Token != "cf-secret-token" || creds.AccountID != connection.AccountID || creds.Project != connection.Project {
 		t.Errorf("Credentials = %+v, want the unsealed token with the stored account and project", creds)
+	}
+}
+
+func TestHostConnectionStoreConcurrentConnectKeepsOneRow(t *testing.T) {
+	pool := testdb.Open(t)
+	if _, err := pool.Exec(t.Context(), `
+		CREATE OR REPLACE FUNCTION host_connections_test_pause() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM pg_sleep(0.3);
+			RETURN NEW;
+		END $$`); err != nil {
+		t.Fatalf("create pause function: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `CREATE TRIGGER host_connections_test_pause BEFORE INSERT ON host_connections
+		FOR EACH ROW EXECUTE FUNCTION host_connections_test_pause()`); err != nil {
+		t.Fatalf("create pause trigger: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(t.Context(), `DROP TRIGGER IF EXISTS host_connections_test_pause ON host_connections`)
+		_, _ = pool.Exec(t.Context(), `DROP FUNCTION IF EXISTS host_connections_test_pause()`)
+	})
+	store, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatalf("NewHostConnectionStore: %v", err)
+	}
+
+	const attempts = 4
+	type outcome struct {
+		err error
+	}
+	start := make(chan struct{})
+	outcomes := make(chan outcome, attempts)
+	var wg sync.WaitGroup
+	for range attempts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := store.Connect(t.Context(), deploy.HostConnectionInput{
+				Kind: "cloudflare", AccountID: "0123456789abcdef0123456789abcdef", Project: "site-one",
+			}, "cf-secret-token")
+			outcomes <- outcome{err: err}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(outcomes)
+
+	successes, conflicts := 0, 0
+	for outcome := range outcomes {
+		switch {
+		case outcome.err == nil:
+			successes++
+		case errors.Is(outcome.err, deploy.ErrHostConnectionExists):
+			conflicts++
+		default:
+			t.Fatalf("concurrent Connect error = %v, want success or ErrHostConnectionExists", outcome.err)
+		}
+	}
+	rows := 0
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM host_connections`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if successes != 1 || conflicts != attempts-1 || rows != 1 {
+		t.Fatalf("concurrent Connect successes=%d conflicts=%d rows=%d, want one success, %d conflicts and one row", successes, conflicts, rows, attempts-1)
 	}
 }
 

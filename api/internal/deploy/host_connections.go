@@ -137,6 +137,9 @@ func (s *HostConnectionStore) Connect(ctx context.Context, in HostConnectionInpu
 		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 		WHERE NOT EXISTS (SELECT 1 FROM host_connections)`,
 		id, in.Kind, in.Label, sealed, in.AccountID, in.Project, in.ProjectID, in.Address, in.TeamID, createdBy)
+	if db.Constraint(err) == "host_connections_singleton" {
+		return HostConnection{}, ErrHostConnectionExists
+	}
 	if err != nil {
 		return HostConnection{}, err
 	}

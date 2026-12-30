@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS host_connections (
     updated_at   timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS host_connections_created_by ON host_connections (created_by);
+CREATE UNIQUE INDEX IF NOT EXISTS host_connections_singleton ON host_connections ((true));
 
 -- +goose Down
 DROP TABLE IF EXISTS host_connections;
