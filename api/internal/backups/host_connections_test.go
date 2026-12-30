@@ -21,7 +21,7 @@ func TestRestoreDisablesAPublishingHostConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := connections.RecordManualPublish(t.Context(), connection.ID, connection.Restored); err != nil {
+	if err := connections.RecordPublishSuccess(t.Context(), connection.ID, connection.Restored, true); err != nil {
 		t.Fatal(err)
 	}
 	backupID := backUp(t, s, pool)

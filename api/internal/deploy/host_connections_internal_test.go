@@ -17,7 +17,7 @@ func TestOpenStoredTokenDoesNotDisableAReplacedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := original.RecordManualPublish(t.Context(), connection.ID, connection.Restored); err != nil {
+	if err := original.RecordPublishSuccess(t.Context(), connection.ID, connection.Restored, true); err != nil {
 		t.Fatal(err)
 	}
 	rotated, err := NewHostConnectionStore(pool, "another session encryption key")

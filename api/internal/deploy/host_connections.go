@@ -323,12 +323,6 @@ func (s *HostConnectionStore) RecordPublishSuccess(ctx context.Context, id uuid.
 	return nil
 }
 
-// RecordManualPublish records a successful manual publish on the connection
-// the upload used.
-func (s *HostConnectionStore) RecordManualPublish(ctx context.Context, id uuid.UUID, restored bool) error {
-	return s.RecordPublishSuccess(ctx, id, restored, true)
-}
-
 // RecordPublishFailure records the fixed reason an upload through this
 // connection failed. A later success does not erase it: the times say which
 // outcome is newer.

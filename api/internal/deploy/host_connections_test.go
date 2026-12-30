@@ -121,8 +121,8 @@ func TestHostConnectionStoreDisablesATokenItCannotOpen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	if err := store.RecordManualPublish(t.Context(), connection.ID, connection.Restored); err != nil {
-		t.Fatalf("RecordManualPublish: %v", err)
+	if err := store.RecordPublishSuccess(t.Context(), connection.ID, connection.Restored, true); err != nil {
+		t.Fatalf("RecordPublishSuccess: %v", err)
 	}
 	other, err := deploy.NewHostConnectionStore(pool, "another session encryption key")
 	if err != nil {
@@ -172,8 +172,8 @@ func TestHostConnectionStoreRecordsAnUploadFinishedAfterPublishingWasTurnedOff(t
 		t.Fatalf("turn publishing off: %v", err)
 	}
 
-	if err := store.RecordManualPublish(t.Context(), connection.ID, connection.Restored); err != nil {
-		t.Fatalf("RecordManualPublish for the finished upload: %v", err)
+	if err := store.RecordPublishSuccess(t.Context(), connection.ID, connection.Restored, true); err != nil {
+		t.Fatalf("RecordPublishSuccess for the finished upload: %v", err)
 	}
 	connection, err = store.Connection(t.Context())
 	if err != nil {
@@ -206,8 +206,8 @@ func TestHostConnectionStoreWritesRefuseAChangedConnection(t *testing.T) {
 	if err := store.ReplaceToken(t.Context(), connection.ID, connection.Revision, connection.Restored, "cf-replacement"); !errors.Is(err, deploy.ErrHostConnectionChanged) {
 		t.Fatalf("ReplaceToken with the old restored state = %v, want ErrHostConnectionChanged", err)
 	}
-	if err := store.RecordManualPublish(t.Context(), connection.ID, connection.Restored); !errors.Is(err, deploy.ErrHostConnectionChanged) {
-		t.Fatalf("RecordManualPublish with the old restored state = %v, want ErrHostConnectionChanged", err)
+	if err := store.RecordPublishSuccess(t.Context(), connection.ID, connection.Restored, true); !errors.Is(err, deploy.ErrHostConnectionChanged) {
+		t.Fatalf("RecordPublishSuccess with the old restored state = %v, want ErrHostConnectionChanged", err)
 	}
 	if _, err := store.UpdateSettings(t.Context(), connection.ID, connection.Revision, connection.Restored, false, false); !errors.Is(err, deploy.ErrHostConnectionChanged) {
 		t.Fatalf("UpdateSettings with the old restored state = %v, want ErrHostConnectionChanged", err)
