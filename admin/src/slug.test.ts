@@ -1,14 +1,27 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { z } from 'zod';
 import { canonicalSlug, encodeSlug, followsTitle, slugify, withRandomEnding } from './slug';
 
-type Cases = {
-  canonical: { name: string; input: string; canonical: string; encoded: string; valid: boolean; decomposed?: boolean }[];
-  titles: { name: string; title: string; slug: string }[];
-};
+const Cases = z.object({
+  canonical: z.array(
+    z.discriminatedUnion('valid', [
+      z.object({
+        name: z.string(),
+        input: z.string(),
+        valid: z.literal(true),
+        canonical: z.string(),
+        encoded: z.string(),
+        decomposed: z.boolean().optional(),
+      }),
+      z.object({ name: z.string(), input: z.string(), valid: z.literal(false), decomposed: z.boolean().optional() }),
+    ]),
+  ),
+  titles: z.array(z.object({ name: z.string(), title: z.string(), slug: z.string() })),
+});
 // The Go validator's tests read the same table, so the two sides cannot drift apart.
-const cases = JSON.parse(readFileSync(new URL('../../shared/slug-cases.json', import.meta.url), 'utf8')) as Cases;
+const cases = Cases.parse(JSON.parse(readFileSync(new URL('../../shared/slug-cases.json', import.meta.url), 'utf8')));
 
 test('canonicalSlug matches the shared table', () => {
   for (const tc of cases.canonical) {
