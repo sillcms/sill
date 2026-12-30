@@ -109,7 +109,10 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		"WRANGLER_OUTPUT_FILE_PATH": outputPath,
 		// Wrangler sends the checkout's last commit with a deployment. A git
 		// directory that does not exist leaves it nothing to read.
-		"GIT_DIR":               filepath.Join(resultDir, "no-git"),
+		"GIT_DIR": filepath.Join(resultDir, "no-git"),
+		// A cache of this upload's own, without the account that a sign-in in
+		// the checkout stored.
+		"WRANGLER_CACHE_DIR":    filepath.Join(resultDir, "cache"),
 		"WRANGLER_SEND_METRICS": "false",
 		"CI":                    "true",
 	})

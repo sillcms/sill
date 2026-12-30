@@ -804,3 +804,32 @@ exit 1
 		}
 	}
 }
+
+func TestPagesPublisherKeepsWranglersCacheInThePrivateDirectory(t *testing.T) {
+	outputDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	cacheLog := filepath.Join(logDir, "cache")
+	resultLog := filepath.Join(logDir, "result")
+	command := writeFakeWrangler(t, logDir, `
+printf '%s' "$WRANGLER_CACHE_DIR" > `+cacheLog+`
+dirname "$WRANGLER_OUTPUT_FILE_PATH" | tr -d '\n' > `+resultLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	cache, err := os.ReadFile(cacheLog)
+	if err != nil {
+		t.Fatalf("read cache directory: %v", err)
+	}
+	result, err := os.ReadFile(resultLog)
+	if err != nil {
+		t.Fatalf("read result directory: %v", err)
+	}
+	if filepath.Dir(string(cache)) != string(result) {
+		t.Fatalf("WRANGLER_CACHE_DIR = %q, want a directory inside %s", cache, result)
+	}
+}
