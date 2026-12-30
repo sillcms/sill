@@ -8,7 +8,10 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -129,5 +132,58 @@ func TestAdminMediaStripsCredentialsAndCookies(t *testing.T) {
 	}
 	if got := res.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Errorf("nosniff = %q", got)
+	}
+}
+
+func TestAdminMediaKeepsThePortBoundary(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("admin shell"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origin, err := url.Parse(frontDoor(t, "pending/private.png", "image/png", []byte("unchecked")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := httputil.NewSingleHostReverseProxy(origin)
+	var calls atomic.Int32
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		peer.ServeHTTP(w, r)
+	}))
+	defer gateway.Close()
+	handler := oneadmin.NewHandler(oneadmin.Config{Root: root, SiteOrigin: gateway.URL})
+	for _, path := range []string{
+		"/media/pending/private.png", "/media/PENDING/private.png", "/media/missing.png",
+		"/media/../api/v1/admin/users", "/media/%2e%2e/api/v1/admin/users",
+		"/media/a%2fb.png", "/media/a%2Fb.png", "/media/./photo.png",
+		"/api/public/v1/entries", "/api/v1/public/entries",
+	} {
+		t.Run(path, func(t *testing.T) {
+			res := httptest.NewRecorder()
+			handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
+			if res.Code != http.StatusNotFound || strings.Contains(res.Body.String(), "admin shell") {
+				t.Errorf("%s = %d %q, want 404 without shell", path, res.Code, res.Body.String())
+			}
+		})
+	}
+	if got := calls.Load(); got != 3 {
+		t.Fatalf("front door calls = %d, want only the 3 unambiguous media reads", got)
+	}
+	for _, path := range []string{"/media", "/media/", "/media-other", "/entries/entry-1"} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
+		if res.Code != http.StatusOK || res.Body.String() != "admin shell" {
+			t.Errorf("%s = %d %q, want unchanged admin shell", path, res.Code, res.Body.String())
+		}
+	}
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions, http.MethodTrace, http.MethodConnect} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest(method, "/media/photo.png", nil))
+		if res.Code != http.StatusNotFound && res.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s = %d, want 404 or 405", method, res.Code)
+		}
+	}
+	if got := calls.Load(); got != 3 {
+		t.Errorf("front door calls = %d, want no additional calls for non-media paths or methods", got)
 	}
 }
