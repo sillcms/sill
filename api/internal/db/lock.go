@@ -28,12 +28,14 @@ func LockSession(ctx context.Context, pool *pgxpool.Pool, key int64) (*pgxpool.C
 	return conn, nil
 }
 
-// CloseSession closes conn instead of returning it to the pool, which drops its
-// session advisory locks even when unlocking would fail.
+// CloseSession frees conn's session advisory locks and closes it instead of
+// returning it to the pool, which drops the locks even when unlocking fails.
+// Closing alone frees them too, but only after PostgreSQL has ended the session.
 func CloseSession(conn *pgxpool.Conn) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = conn.Hijack().Close(ctx) // closing the session is the unlock; nothing else to do on error
+	_, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock_all()`)
+	_ = conn.Hijack().Close(ctx) // nothing else to do on error
 }
 
 // LockTextTx takes the advisory lock of text among the locks of kind until tx

@@ -6,6 +6,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/db"
 )
 
 // ChangeDuring runs op while another transaction holds the change sql makes,
@@ -40,7 +42,33 @@ func LocksInOrder(t *testing.T, pool *pgxpool.Pool, op func() error, first strin
 	}
 }
 
+// LocksAgainstOrder is LocksInOrder for an op that locks the rows the other way
+// round. It reports whether PostgreSQL ended op to break the deadlock. On a
+// slow machine it can end the other transaction instead, and op then succeeds
+// undisturbed, so the test has to set up and try again.
+func LocksAgainstOrder(t *testing.T, pool *pgxpool.Pool, op func() error, first string, firstID any, second string, secondID any) bool {
+	t.Helper()
+	errs, err := overlapThen(t, pool, []func() error{op}, first, []any{firstID}, second, []any{secondID})
+	if err != nil && !db.IsDeadlock(err) {
+		t.Fatalf("the other transaction: %v", err)
+	}
+	if errs[0] != nil {
+		t.Fatalf("the operation: %v", errs[0])
+	}
+	return err == nil
+}
+
 func overlap(t *testing.T, pool *pgxpool.Pool, ops []func() error, sql string, args []any, then string, thenArgs []any) []error {
+	t.Helper()
+	errs, err := overlapThen(t, pool, ops, sql, args, then, thenArgs)
+	if err != nil {
+		t.Fatalf("the other transaction: %v", err)
+	}
+	return errs
+}
+
+// overlapThen returns what each op answered and the error of the statement then.
+func overlapThen(t *testing.T, pool *pgxpool.Pool, ops []func() error, sql string, args []any, then string, thenArgs []any) ([]error, error) {
 	t.Helper()
 	ctx := t.Context()
 	other, err := pool.Begin(ctx)
@@ -73,17 +101,18 @@ func overlap(t *testing.T, pool *pgxpool.Pool, ops []func() error, sql string, a
 			}
 		}
 	}
+	var thenErr error
 	if then != "" {
-		if _, err := other.Exec(ctx, then, thenArgs...); err != nil {
-			t.Fatalf("the other transaction: %v", err)
-		}
+		_, thenErr = other.Exec(ctx, then, thenArgs...)
 	}
-	if err := other.Commit(ctx); err != nil {
+	if thenErr != nil {
+		_ = other.Rollback(ctx)
+	} else if err := other.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	errs := make([]error, len(ops))
 	for i := range done {
 		errs[i] = <-done[i]
 	}
-	return errs
+	return errs, thenErr
 }
