@@ -209,6 +209,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Text in a section's Markdown copy that starts like a quote is escaped, and the copy's images, in sections and out of them, point only to the site's own media.
 - A release comparison names what its comment pin does to comments on the live entry, and the release page marks an update whose pin closes them even when nothing changed after the pin.
 - A public comments API answer asked for with a query or another spelling of its address must be revalidated before a CDN serves it again; a purge by URL lists only the normal address.
+- Comment forms are signed with a key of their own, which the server makes and stores in the database. A form that was opened before the upgrade is refused once and the visitor sends it again; what they typed stays.
 - At most four visitor comments of one API process wait for entries locked by a save or import; another one is asked to be sent again in a moment instead of taking every database connection.
 - Changing or deleting an entry's own share image clears the cached copies of its page and of the lists that can draw it. With CDN purging turned off, it also clears pages whose tag list did not fit the CDN header.
 - Going from three columns to two in a **Columns** section asks first when the third holds content, and typing a label, badge or link label on the live preview no longer counts the spaces around it.

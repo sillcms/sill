@@ -528,6 +528,11 @@ func main() {
 	if slices.Contains(cfg.Publishers, "pages") {
 		pagesProject, pagesOutputDir = cfg.CloudflarePagesProject, cfg.StaticOutputDir
 	}
+	// Read once here, so no visitor request queries for it.
+	commentTokens, err := comments.LoadTokenSigner(ctx, pool, sessionSecret)
+	if err != nil {
+		fatal("comment form key", err)
+	}
 	app := httpapi.New(httpapi.Deps{
 		Pool:                     pool,
 		Store:                    contentStore,
@@ -554,7 +559,7 @@ func main() {
 		TrustedProxies:           trustedProxies,
 		PublicSearchRate:         cfg.PublicSearchRate,
 		SiteKey:                  siteKey,
-		CommentTokens:            comments.NewTokenSigner(sessionSecret),
+		CommentTokens:            commentTokens,
 		AdminSearchRate:          cfg.AdminSearchRate,
 		EntrySaveRate:            cfg.EntrySaveRate,
 		Settings:                 settingsStore,
