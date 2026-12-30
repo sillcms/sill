@@ -1,6 +1,6 @@
 ---
 id: publishing
-sources: [admin/src/routes/_app/publishing.tsx, admin/src/routes/_app/cache.tsx, admin/src/deploys.ts, admin/src/cache.ts, admin/src/publishing.css, api/internal/sitecache/**, api/internal/purgeurls/**, api/internal/deploy/**, api/internal/settings/cache.go, api/internal/httpapi/deploys.go, api/internal/httpapi/cache.go]
+sources: [admin/src/routes/_app/publishing.tsx, admin/src/publishing-host.ts, admin/src/publishing-host-card.tsx, admin/src/routes/_app/cache.tsx, admin/src/deploys.ts, admin/src/cache.ts, admin/src/publishing.css, api/internal/sitecache/**, api/internal/purgeurls/**, api/internal/deploy/**, api/internal/settings/cache.go, api/internal/httpapi/deploys.go, api/internal/httpapi/cache.go]
 last-verified: fb0f0921 2026-12-23
 ---
 # Publishing
@@ -9,6 +9,7 @@ Editors and administrators read the live publish state and publishing history, r
 
 ## Sub-features
 
+- `publishing-host` connects Cloudflare Pages, shows the connection and publish state, replaces the key, turns automatic publishing on after the first manual publish and disconnects.
 - `publishing-live` shows the live site's last successful publish, who started it, its duration and page count, or the newest failure after it. With the `pages` publisher configured it also shows the Cloudflare Pages address, last upload and last fixed failure message.
 - `publishing-history` lists publish, republish, cache clear and hook runs newest first, with paging.
 - `publishing-republish` queues a whole-site republish from `Republish site`.
@@ -34,6 +35,24 @@ Preconditions:
 - **Clear one address.** `vs drive fill --role textbox --name Addresses --value /about`, `vs drive click --role button --name "Clear addresses"`, then `vs drive expect --text "Clearing /about."`. When the run finishes, `vs drive expect --text "Purged the address /about" --timeout 15000` passes and the row names `Verify admin`. Cross-check: `vs drive api GET "/api/v1/admin/deploys?limit=1" --out publishing/deploys.json` has `"status":"succeeded"` and `"summary":"Purged the address /about"`.
 - **Miss, then hit, with the second page still cached.** `vs drive http GET /about/ --out publishing/about-purged-1.json` says `"rendered":true`; `vs drive http GET /about/ --out publishing/about-purged-2.json` says `"rendered":false`. `vs drive http GET /blog/seed-post-one/ --out publishing/post-after-purge.json` still says `"rendered":false`: clearing `/about` left its cached copy alone.
 - **Proof.** `vs drive snapshot --path publishing/after-purge.aria.yml` after the row appears, `vs drive shot --path publishing/after-purge.png`, and `vs drive shot --path publishing/after-purge-mobile.png --mobile` for the stacked history rows.
+
+
+### Publishing host
+
+The verification stack must never contact Cloudflare, and the host key check does not follow `CLOUDFLARE_API_BASE_URL`, so this recipe answers only the publishing-host and deploy API routes in the browser. The rest of the admin uses the real verification API. Use a Playwright script attached to the stack Chromium (`run.json` has `cdp_url`); intercept `**/api/v1/admin/integrations/publishing**`, `**/api/v1/admin/deploys/live**`, `**/api/v1/admin/deploys?**`, `**/api/v1/admin/deploys` and, to prove the polling path, answer `**/api/v1/admin/events` with 503. Keep the returned project, token and account id made up.
+
+- **Empty.** Answer GET `/integrations/publishing` with `connected:false`. Open `/publishing` as admin. **Connect a host** offers only Cloudflare Pages. Capture desktop and mobile screenshots.
+- **Refused key.** Open **Connect Cloudflare Pages**, paste a made-up token and account id, answer POST `/integrations/publishing/test` with 422 on `key`, choose **Check key**, and check that the API's own message appears beside the key while the key stays in the dialog. Capture both sizes.
+- **Choose and connect.** Answer the next key check with two projects. The project choice is a combobox named `Project`, focus moves to it, and the dialog says publishing replaces what is online there now. Choose one and **Connect**; PUT `/connection` carries the key once, the dialog closes and the card says `Saved and hidden` plus why automatic publishing is not available yet. Capture both sizes.
+- **Publish.** Answer POST `/deploys` with 202, then first one running publish row and after a short delay the successful live state. Choose **Republish site** in the UI. With the event stream unanswered, the card changes to **Publishing**, says `Uploading the files`, then changes to **Live** with `Published. The new version is online.` Capture both sizes of both states.
+- **Failed key.** Answer `latest_failed` with the fixed Cloudflare token-refusal reason. The host card says `Last publish failed`, explains that Cloudflare Pages refused the key and what to do next, and makes **Replace key** primary. Capture both sizes.
+- **Replace.** Open **Replace key**, paste a made-up replacement, answer POST `/connection/replace-key` with 204 and check that the dialog closes. The replacement is nowhere in the document afterwards.
+- **Disconnect.** Open **Disconnect** and capture the confirmation. **Keep connected** sends nothing and leaves the card connected. Confirming **Disconnect** sends DELETE `/connection` and returns the card to the empty state. Capture both sizes.
+- **Restored.** Answer the status with `restored:true, enabled:false`. The card says publishing is off because the connection was restored from a backup and offers **Turn publishing on** to a manager. Capture both sizes.
+- **Environment.** Answer the status with an `environment` object. The card shows the project and address, says the server's configuration decides the connection, and offers no switch, replace or disconnect. Capture both sizes.
+- **Read-only.** Repeat the connected state as editor: the state is visible, the switch is disabled, and Connect, Replace key, Disconnect and Turn publishing on are absent.
+
+Cross-check the browser proof by scanning the document and query cache for the made-up keys after closing the dialog and after connecting; neither may appear. Do not call Cloudflare or any other external host.
 
 ### Cloudflare Pages rows
 

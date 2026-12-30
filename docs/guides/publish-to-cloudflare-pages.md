@@ -10,7 +10,7 @@ You need:
 
 - a checkout of this repository on your own computer, with Go and Bun installed;
 - PostgreSQL for Sill;
-- an empty Cloudflare account;
+- a Cloudflare account;
 - a public address for the site. Until you add your own domain this is the `pages.dev` address Cloudflare assigns to the project below.
 
 Install the site dependencies once from the checkout:
@@ -22,20 +22,21 @@ bun install
 
 ## Create the Cloudflare token
 
-Sill signs in to Cloudflare with an API token. Give it no wider access than the upload needs:
+An API token is a password for a program, limited to the access you choose. Sill uses it to upload the finished files. Give it no wider access than the upload needs:
 
-1. In the Cloudflare dashboard, open the API tokens page and create a custom token.
-2. Give it the account permission **Cloudflare Pages: Edit**.
-3. Limit the account resources to your account.
-4. Create the token and copy it. Cloudflare does not show the whole token again.
+1. Sign in to the Cloudflare dashboard and open **My Profile** → **API Tokens**.
+2. Choose **Create Token**, then **Create Custom Token**.
+3. Under **Permissions** pick **Account**, **Cloudflare Pages** and **Edit**. Add nothing else.
+4. Under **Account Resources** pick only your account.
+5. Create the token and copy it. Cloudflare does not show the whole token again.
 
-Also copy the account id from the account overview in the dashboard.
-
-The token and account id stay in the server's environment. They are not settings in the admin and are never returned by the admin API.
+Also copy the account id from the account overview or the dashboard's address bar. Keep the token and account id at hand for the admin step below; do not put them in `.env` for the admin-saved connection.
 
 ## Create the Pages project
 
-Create the project yourself; Sill never creates one. Choose a lowercase project name, for example `example-site`, and run this from the checkout with the token and account id in the environment:
+Create a Direct Upload project yourself; Sill never creates one. Such a project cannot be switched to Git later. Cloudflare's [Direct Upload guide](https://developers.cloudflare.com/pages/get-started/direct-upload/) shows the dashboard steps.
+
+Choose a lowercase project name, for example `example-site`. You can also create it with Wrangler from the checkout, with the token and account id in the command's environment:
 
 ```sh
 cd web
@@ -52,7 +53,7 @@ CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token> \
   ./node_modules/.bin/wrangler pages deploy "$probe" --project-name example-site --branch main
 ```
 
-Wrangler reports a deployment address such as `https://abc123.example-site-x7k.pages.dev`. The project address is that host without its first label, here `https://example-site-x7k.pages.dev`. The branch in `--production-branch` and `CLOUDFLARE_PAGES_BRANCH` below must be the same for uploads to publish to the project address.
+Wrangler reports a deployment address such as `https://abc123.example-site-x7k.pages.dev`. The project address is that host without its first label, here `https://example-site-x7k.pages.dev`.
 
 ## Configure and start Sill
 
@@ -66,13 +67,9 @@ SITE_RENDER_MODE=static
 PUBLISHERS=static,pages
 STATIC_OUTPUT_DIR=./data/site
 WEB_DIR=../web
-CLOUDFLARE_ACCOUNT_ID=<account-id>
-CLOUDFLARE_API_TOKEN=<token>
-CLOUDFLARE_PAGES_PROJECT=example-site
-CLOUDFLARE_PAGES_BRANCH=main
 ```
 
-Replace `<password>`, `<random-key>`, `<project-address>`, `<account-id>` and `<token>`. `<project-address>` is the exact `https://` address copied above, not a localhost address, because the static build writes it into canonical and absolute page URLs. Generate the session key with `openssl rand -hex 32`.
+Replace `<password>`, `<random-key>` and `<project-address>`. `<project-address>` is the exact `https://` address copied above, not a localhost address, because the static build writes it into canonical and absolute page URLs. Generate the session key with `openssl rand -hex 32`. Keep it unchanged: Sill uses it to encrypt the Cloudflare token it saves, and a different key cannot read that token.
 
 Start the API from the checkout:
 
@@ -84,17 +81,39 @@ set +a
 go run ./cmd/server
 ```
 
-For the admin, create an administrator and start the admin development server as described in the [README](../../README.md), sign in, and open **Publishing**. The first publish starts by itself when no build exists. Its upload appears in the **Cloudflare Pages** row after it finishes.
+For the admin, create an administrator and start the admin development server as described in the [README](../../README.md).
+
+## Connect Cloudflare Pages in the admin
+
+Sign in as an administrator and open **Publishing**. On the **Connect a host** card:
+
+1. Choose **Connect Cloudflare Pages**.
+2. Paste the API token and the account id.
+3. Choose **Check key**. Sill asks Cloudflare what the token may use and lists the Pages projects it can publish to. The token stays in the open dialog in your browser; nothing is saved yet.
+4. Choose the project and read the warning: publishing replaces what is online in that project now.
+5. Choose **Connect**. Sill checks the token again and saves it encrypted. It is never shown or returned by the API.
+
+A person whose role has only `integrations:read` can see the connection but cannot change it. Changing, replacing or removing it needs `integrations:manage`.
+
+The first upload does not run by itself just because the connection exists. Use **Republish site** once and wait for it to finish. After that first successful publish started by hand, automatic publishing is on: later published changes are built and uploaded. Before it, the card explains why the automatic switch is not available.
+
+**Replace key** checks a new token before it replaces the saved one. **Disconnect** first asks for confirmation; it deletes the saved token and stops publishing, while the files already on Cloudflare stay online until you remove them there.
+
+After a backup restore, publishing stays off until an administrator turns it on again from the card. This makes sure a restored token is not used before someone checks the connection.
+
+### Environment configuration instead
+
+An operator can still put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_PAGES_PROJECT` and `CLOUDFLARE_PAGES_BRANCH` in the server environment. That connection wins over the admin-saved one, and the Publishing card is read-only because only the server's configuration can change it. Do not keep the token in both places.
 
 ## Publish a change
 
 Publishing works as it does in other static-mode installations:
 
 1. Publish an entry or use **Republish site** in **Publishing**.
-2. Wait for the build to finish and for the Cloudflare Pages row to show the upload time.
+2. Wait for the build and upload to finish. The Cloudflare Pages card shows progress, then the online address.
 3. Open the project address.
 
-A retry of a failed upload uses that run's build while it is still the current build and `CLOUDFLARE_PAGES_PROJECT` and `SITE_URL` are unchanged; it does not build the site again. Retrying a successful publish, or a failure whose build is no longer current or whose project or site address changed, builds again. An upload is refused before it starts when the build has more than 20,000 files or a file larger than 25 MiB.
+A retry of a failed upload uses that run's build while it is still the current build and the project and `SITE_URL` are unchanged; it does not build the site again. Retrying a successful publish, or a failure whose build is no longer current or whose project or site address changed, builds again. An upload is refused before it starts when the build has more than 20,000 files or a file larger than 25 MiB.
 
 ## Use your own domain
 
