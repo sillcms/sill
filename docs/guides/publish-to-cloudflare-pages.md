@@ -89,17 +89,19 @@ Sign in as an administrator and open **Publishing**. On the **Connect a host** c
 
 1. Choose **Connect Cloudflare Pages**.
 2. Paste the API token and the account id.
-3. Choose **Check key**. Sill asks Cloudflare what the token may use and lists the Pages projects it can publish to. The token stays in the open dialog in your browser; nothing is saved yet.
+3. Choose **Check key**. Sill asks Cloudflare whether it accepts the token and lists the account's Pages projects. An account with none has to create one at Cloudflare first; then choose **Check again**. The token stays in the open dialog in your browser; nothing is saved yet.
 4. Choose the project and read the warning: publishing replaces what is online in that project now.
 5. Choose **Connect**. Sill checks the token again and saves it encrypted. It is never shown or returned by the API.
 
 A person whose role has only `integrations:read` can see the connection but cannot change it. Changing, replacing or removing it needs `integrations:manage`.
 
-The first upload does not run by itself just because the connection exists. Use **Republish site** once and wait for it to finish. After that first successful publish started by hand, automatic publishing is on: later published changes are built and uploaded. Before it, the card explains why the automatic switch is not available.
+The first upload does not run by itself just because the connection exists. Use **Publish now** once and wait for it to finish. After that first successful publish started by hand, automatic publishing is on: later published changes are built and uploaded. Before it, the card explains why the automatic switch is not available.
 
 **Replace key** checks a new token before it replaces the saved one. **Disconnect** first asks for confirmation; it deletes the saved token and stops publishing, while the files already on Cloudflare stay online until you remove them there.
 
 After a backup restore, publishing stays off until an administrator turns it on again from the card. This makes sure a restored token is not used before someone checks the connection.
+
+If the card says the saved key can't be read, as when a copy runs with another `SESSION_ENCRYPTION_KEY`, choose **Replace key** and paste a new token. A restored connection then still waits for **Turn publishing on**.
 
 ### Environment configuration instead
 
@@ -109,7 +111,7 @@ An operator can still put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOU
 
 Publishing works as it does in other static-mode installations:
 
-1. Publish an entry or use **Republish site** in **Publishing**.
+1. Publish an entry or use **Publish now** in **Publishing**.
 2. Wait for the build and upload to finish. The Cloudflare Pages card shows progress, then the online address.
 3. Open the project address.
 
@@ -117,7 +119,7 @@ A retry of a failed upload uses that run's build while it is still the current b
 
 ## Use your own domain
 
-Add the domain as a custom domain of the Pages project in the Cloudflare dashboard and follow its DNS instructions. Then change `SITE_URL` in `.env` to the domain's `https://` address and restart Sill. Use **Republish site** in **Publishing** so the next build writes the new address into the pages and uploads them.
+Add the domain as a custom domain of the Pages project in the Cloudflare dashboard and follow its DNS instructions. Then change `SITE_URL` in `.env` to the domain's `https://` address and restart Sill. Use **Publish now** in **Publishing** so the next build writes the new address into the pages and uploads them.
 
 ## What this installation cannot do
 
