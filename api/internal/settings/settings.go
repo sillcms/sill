@@ -73,6 +73,7 @@ type Settings struct {
 	SEOTemplates           SEOTemplates     `json:"seo_templates"`
 	Comments               CommentsSettings `json:"comments"`
 	DefaultShareImageID    *uuid.UUID       `json:"default_share_image_id"`
+	SiteIconID             *uuid.UUID       `json:"site_icon_id"`
 	DefaultLanguage        string           `json:"default_language"`
 	GoogleSiteVerification string           `json:"google_site_verification"`
 	BingSiteVerification   string           `json:"bing_site_verification"`
@@ -198,6 +199,7 @@ type Input struct {
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
 	Comments               *CommentsInput              `json:"comments"`
 	DefaultShareImageID    *uuid.UUID                  `json:"default_share_image_id"`
+	SiteIconID             *uuid.UUID                  `json:"site_icon_id"`
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
 	Timezone               string                      `json:"timezone"`
@@ -235,6 +237,7 @@ type Public struct {
 	Comments               PublicCommentsSettings    `json:"comments"`
 	Analytics              *PublicAnalytics          `json:"analytics"`
 	DefaultShareImage      string                    `json:"default_share_image,omitempty"`
+	SiteIcon               *PublicImage              `json:"site_icon,omitempty"`
 	GoogleSiteVerification string                    `json:"google_site_verification,omitempty"`
 	BingSiteVerification   string                    `json:"bing_site_verification,omitempty"`
 	SiteURL                string                    `json:"site_url,omitempty"`
@@ -520,6 +523,15 @@ type Store struct {
 	CDNTest func(context.Context) error
 }
 
+// PublicImage is a media image the renderer can resize, with the file version
+// that cache-busts a replacement.
+type PublicImage struct {
+	URL     string `json:"url"`
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	Version string `json:"version,omitempty"`
+}
+
 func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
 	return &Store{pool: pool, notify: deploy.RequireNotifier(notify), model: content.DeclaredModel()}
 }
@@ -572,7 +584,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			COALESCE(s.seo_page_title_template, ''), COALESCE(s.seo_page_description_template, ''),
 			COALESCE(s.seo_category_noindex, false), COALESCE(s.seo_tag_noindex, false),
 			COALESCE(s.seo_post_noindex, false), COALESCE(s.seo_page_noindex, false),
-			s.seo_share_image_id,
+			s.seo_share_image_id, s.site_icon_id,
 			COALESCE(s.site_url, ''), COALESCE(s.maintenance_mode, false), COALESCE(s.robots_txt, ''),
 			COALESCE(s.scheduled_publishing, true), COALESCE(s.require_approval, false), COALESCE(s.writing_brief, ''), s.render_mode,
 			COALESCE(s.post_language_fallback, $2), COALESCE(s.page_language_fallback, $2),
@@ -587,7 +599,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			&out.SEOTemplates.Page.Title, &out.SEOTemplates.Page.Description,
 			&out.SEOTemplates.Category.Noindex, &out.SEOTemplates.Tag.Noindex,
 			&out.SEOTemplates.Post.Noindex, &out.SEOTemplates.Page.Noindex,
-			&out.DefaultShareImageID,
+			&out.DefaultShareImageID, &out.SiteIconID,
 			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.RequireApproval, &out.WritingBrief, &out.RenderMode,
 			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &rawAgents, &rawLifetimes, &rawComments, &out.UpdatedAt,
 			&out.Theme.Key, &themeOptions)
@@ -731,6 +743,9 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 		if err := checkShareImage(ctx, tx, in.DefaultShareImageID); err != nil {
 			return Settings{}, err
 		}
+		if err := checkSiteIcon(ctx, tx, in.SiteIconID); err != nil {
+			return Settings{}, err
+		}
 		var agents *string
 		if in.AgentSettings != nil {
 			b, err := json.Marshal(in.AgentSettings)
@@ -760,11 +775,11 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				seo_title_template, seo_description_template, seo_category_title_template, seo_category_description_template,
 				seo_tag_title_template, seo_tag_description_template,
 				seo_post_title_template, seo_post_description_template, seo_page_title_template, seo_page_description_template,
-				seo_category_noindex, seo_tag_noindex, seo_post_noindex, seo_page_noindex, seo_share_image_id,
+				seo_category_noindex, seo_tag_noindex, seo_post_noindex, seo_page_noindex, seo_share_image_id, site_icon_id,
 				site_url, maintenance_mode, robots_txt, scheduled_publishing, render_mode,
 				post_language_fallback, page_language_fallback, require_approval, agent_settings, writing_brief,
 				cache_lifetime_seconds, comments)
-			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
+			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $31, $19, $20, $21, $22, $23, $24, $25,
 				coalesce($26, false), coalesce($27::jsonb, '{}'), coalesce($28, ''), coalesce($29::jsonb, '{}'), coalesce($30::jsonb, '{"enabled": false, "types": [], "blocked_words": []}'))
 			ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
 				bing_site_verification = EXCLUDED.bing_site_verification, timezone = EXCLUDED.timezone,
@@ -779,7 +794,7 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				seo_page_description_template = EXCLUDED.seo_page_description_template,
 				seo_category_noindex = EXCLUDED.seo_category_noindex, seo_tag_noindex = EXCLUDED.seo_tag_noindex,
 				seo_post_noindex = EXCLUDED.seo_post_noindex, seo_page_noindex = EXCLUDED.seo_page_noindex,
-				seo_share_image_id = EXCLUDED.seo_share_image_id,
+				seo_share_image_id = EXCLUDED.seo_share_image_id, site_icon_id = EXCLUDED.site_icon_id,
 				site_url = EXCLUDED.site_url, maintenance_mode = EXCLUDED.maintenance_mode,
 				robots_txt = EXCLUDED.robots_txt, scheduled_publishing = EXCLUDED.scheduled_publishing,
 				render_mode = EXCLUDED.render_mode, post_language_fallback = EXCLUDED.post_language_fallback,
@@ -794,7 +809,7 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 			t.Post.Title, t.Post.Description, t.Page.Title, t.Page.Description,
 			t.Category.Noindex, t.Tag.Noindex, t.Post.Noindex, t.Page.Noindex, in.DefaultShareImageID,
 			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing, in.RenderMode,
-			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents, in.WritingBrief, lifetimes, commentsJSON); err != nil {
+			in.LanguageFallback.Post, in.LanguageFallback.Page, in.RequireApproval, agents, in.WritingBrief, lifetimes, commentsJSON, in.SiteIconID); err != nil {
 			return Settings{}, mapErr(err, "home_entry_id")
 		}
 		if in.Theme != nil {
@@ -939,7 +954,8 @@ func checkUnchanged(ctx context.Context, tx pgx.Tx, read *time.Time) error {
 func (s *Store) Public(ctx context.Context) (Public, error) {
 	out := Public{Languages: map[string]PublicLanguage{}}
 	var google, bing *string
-	var shareKey, renderMode *string
+	var shareKey, renderMode, iconKey, iconSHA *string
+	var iconWidth, iconHeight *int
 	var analyticsProvider, analyticsSiteID, theme *string
 	var themeOptions map[string]any
 	var rawAgents, rawLifetimes, rawComments []byte
@@ -949,15 +965,18 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 			s.seo_tag_title_template, s.seo_tag_description_template,
 			s.seo_post_title_template, s.seo_post_description_template, s.seo_page_title_template, s.seo_page_description_template,
 			s.seo_category_noindex, s.seo_tag_noindex, s.seo_post_noindex, s.seo_page_noindex, m.storage_key,
+			mi.storage_key, mi.width, mi.height, left(mi.sha256, 8),
 			s.site_url, s.maintenance_mode, s.robots_txt, s.render_mode,
 			s.post_language_fallback, s.page_language_fallback,
 			s.analytics_provider, s.analytics_site_id, s.agent_settings, s.cache_lifetime_seconds, s.comments, NOT s.cdn_purge_enabled,
 			s.theme, `+publicThemeOptions+`
 		FROM site_settings s
-		LEFT JOIN media m ON m.id = s.seo_share_image_id AND m.status = 'live'`, themeKeys(), themes.Fallback).Scan(&google, &bing,
+		LEFT JOIN media m ON m.id = s.seo_share_image_id AND m.status = 'live'
+		LEFT JOIN media mi ON mi.id = s.site_icon_id AND mi.status = 'live'`, themeKeys(), themes.Fallback).Scan(&google, &bing,
 		&t.Title, &t.Description, &t.Category.Title, &t.Category.Description, &t.Tag.Title, &t.Tag.Description,
 		&t.Post.Title, &t.Post.Description, &t.Page.Title, &t.Page.Description,
 		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey,
+		&iconKey, &iconWidth, &iconHeight, &iconSHA,
 		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &renderMode,
 		&out.LanguageFallback.Post, &out.LanguageFallback.Page,
 		&analyticsProvider, &analyticsSiteID, &rawAgents, &rawLifetimes, &rawComments, &out.CDNPurgeOff, &theme, &themeOptions)
@@ -995,6 +1014,9 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	out.BingSiteVerification = deref(bing)
 	if shareKey != nil {
 		out.DefaultShareImage = "/media/" + *shareKey
+	}
+	if iconKey != nil && iconWidth != nil && iconHeight != nil {
+		out.SiteIcon = &PublicImage{URL: "/media/" + *iconKey, Width: *iconWidth, Height: *iconHeight, Version: deref(iconSHA)}
 	}
 	if analyticsProvider != nil && analyticsSiteID != nil {
 		out.Analytics = &PublicAnalytics{Provider: *analyticsProvider, SiteID: *analyticsSiteID}
@@ -1041,6 +1063,21 @@ func checkShareImage(ctx context.Context, tx pgx.Tx, id *uuid.UUID) error {
 	err := tx.QueryRow(ctx, `SELECT mime FROM media WHERE id = $1 AND status = 'live' FOR SHARE`, *id).Scan(&mime)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !strings.HasPrefix(mime, "image/") {
 		return ValidationError{Msg: "default_share_image_id must be an image in the media library", Field: "default_share_image_id"}
+	}
+	return err
+}
+
+// checkSiteIcon accepts no icon or a square PNG of at least 512 pixels in the
+// media library. The media library does not accept SVG.
+func checkSiteIcon(ctx context.Context, tx pgx.Tx, id *uuid.UUID) error {
+	if id == nil {
+		return nil
+	}
+	var mime string
+	var width, height *int
+	err := tx.QueryRow(ctx, `SELECT mime,width,height FROM media WHERE id = $1 AND status = 'live' FOR SHARE`, *id).Scan(&mime, &width, &height)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && (mime != "image/png" || width == nil || height == nil || *width != *height || *width < 512) {
+		return ValidationError{Msg: "site_icon_id must be a square PNG of at least 512 pixels in the media library", Field: "site_icon_id"}
 	}
 	return err
 }
