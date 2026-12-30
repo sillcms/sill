@@ -790,3 +790,50 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.page
 		t.Fatalf("wrangler ran without a publishable connection; stat error = %v", err)
 	}
 }
+
+func TestPagesPublisherGivesWranglerAnEmptyHomeAndTheConfiguredAPIBase(t *testing.T) {
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	envLog := filepath.Join(logDir, "env")
+	homeLog := filepath.Join(logDir, "home")
+	homeCountLog := filepath.Join(logDir, "home-count")
+	command := writeFakeWrangler(t, logDir, `
+env | sort > `+envLog+`
+printf '%s' "$HOME" > `+homeLog+`
+find "$HOME" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ' > `+homeCountLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://abc.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	t.Setenv("HOME", "/home/operator")
+	t.Setenv("CLOUDFLARE_API_BASE_URL", "http://cloudflare.test/client/v4")
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	envText, err := os.ReadFile(envLog)
+	if err != nil {
+		t.Fatalf("read env: %v", err)
+	}
+	if !strings.Contains(string(envText), "CLOUDFLARE_API_BASE_URL=http://cloudflare.test/client/v4\n") {
+		t.Errorf("wrangler environment misses CLOUDFLARE_API_BASE_URL:\n%s", envText)
+	}
+	if strings.Contains(string(envText), "HOME=/home/operator\n") {
+		t.Errorf("wrangler received the operator home:\n%s", envText)
+	}
+	home, err := os.ReadFile(homeLog)
+	if err != nil {
+		t.Fatalf("read wrangler home path: %v", err)
+	}
+	if string(home) == "" || string(home) == "/home/operator" {
+		t.Fatalf("wrangler HOME = %q, want its own empty directory", home)
+	}
+	homeCount, err := os.ReadFile(homeCountLog)
+	if err != nil {
+		t.Fatalf("read wrangler home count: %v", err)
+	}
+	if strings.TrimSpace(string(homeCount)) != "0" {
+		t.Fatalf("wrangler home holds %s entries, want an empty directory", strings.TrimSpace(string(homeCount)))
+	}
+}

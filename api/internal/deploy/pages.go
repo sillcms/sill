@@ -143,11 +143,17 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			return fmt.Errorf("pages upload wrangler path: %w", err)
 		}
 	}
+	wranglerHome, err := os.MkdirTemp("", "sill-wrangler-home-")
+	if err != nil {
+		return fmt.Errorf("pages upload wrangler home: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(wranglerHome) }()
 	cmd := exec.CommandContext(uploadCtx, command, "pages", "deploy", buildDir, "--project-name", creds.project, "--branch", creds.branch)
 	cmd.Dir = webDir
 	cmd.Env = pagesUploadEnviron(os.Environ(), map[string]string{
 		"CLOUDFLARE_ACCOUNT_ID":     creds.accountID,
 		"CLOUDFLARE_API_TOKEN":      creds.token,
+		"HOME":                      wranglerHome,
 		"WRANGLER_OUTPUT_FILE_PATH": outputPath,
 		"WRANGLER_SEND_METRICS":     "false",
 		"CI":                        "true",
@@ -229,7 +235,7 @@ func logPagesUploadOutput(ctx context.Context, output, token, accountID string) 
 
 var pagesEnvNames = map[string]bool{
 	"PATH": true, "HOME": true, "TMPDIR": true, "LANG": true, "TZ": true,
-	"NODE_EXTRA_CA_CERTS": true,
+	"NODE_EXTRA_CA_CERTS": true, "CLOUDFLARE_API_BASE_URL": true,
 }
 
 func pagesUploadEnviron(environ []string, values map[string]string) []string {
