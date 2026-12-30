@@ -94,15 +94,23 @@ func migratesWithoutDeadlock(t *testing.T, pool *pgxpool.Pool, first string, fir
 }
 
 // The other transaction locks the entries against the order of the migration,
-// which waits first, so PostgreSQL ends the migration and not the save.
+// which waits first, so PostgreSQL normally ends the migration and not the save.
 func TestMigrateTriesAgainAfterADeadlock(t *testing.T) {
 	pool := testdb.Open(t)
 	low, high := twoPhonePages(t, pool)
-	events := migrationEvents(t)
-	testdb.LocksInOrder(t, pool, func() error { return db.Migrate(t.Context(), pool) }, lockEntry, high, lockEntry, low)
-	if got, want := events(), []string{"db.migration_deadlock", "db.migration_applied"}; !slices.Equal(got, want) {
-		t.Errorf("logged events = %v, want %v", got, want)
+	migrate := func() error { return db.Migrate(t.Context(), pool) }
+	for range 5 {
+		events := migrationEvents(t)
+		if !testdb.LocksAgainstOrder(t, pool, migrate, lockEntry, high, lockEntry, low) {
+			forget(t, pool, 157)
+			continue
+		}
+		if got, want := events(), []string{"db.migration_deadlock", "db.migration_applied"}; !slices.Equal(got, want) {
+			t.Errorf("logged events = %v, want %v", got, want)
+		}
+		return
 	}
+	t.Fatal("PostgreSQL ended the other transaction every time, never the migration")
 }
 
 // An old server may save two entries in one transaction during an upgrade. It
