@@ -37,7 +37,7 @@ func TestRestoreDisablesAPublishingHostConnection(t *testing.T) {
 	if _, err := deploy.NewHostConnectionStore(pool, "test session encryption key"); err != nil {
 		t.Fatal(err)
 	}
-	credentials, err := connections.Credentials(t.Context())
+	credentials, err := connections.CredentialsForPublish(t.Context(), true)
 	if !errors.Is(err, deploy.ErrNoHostConnection) {
 		t.Fatalf("restored connection credentials = %+v, %v; want no publishable credentials", credentials, err)
 	}

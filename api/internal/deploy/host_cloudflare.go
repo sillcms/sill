@@ -1,7 +1,6 @@
 package deploy
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -142,29 +141,18 @@ func (p cloudflareProject) hostProject() HostProject {
 }
 
 func (h *CloudflareHost) get(ctx context.Context, creds HostCredentials, path string, query url.Values, out any) error {
-	req, err := cloudflareRequest(ctx, http.MethodGet, path, query, nil)
-	if err != nil {
-		return err
-	}
-	return h.send(creds, req, out)
-}
-
-func cloudflareRequest(ctx context.Context, method, path string, query url.Values, body []byte) (*http.Request, error) {
 	u, err := url.Parse(cloudflareAPIBase + path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if query != nil {
 		u.RawQuery = query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	return req, nil
+	return h.send(creds, req, out)
 }
 
 func (h *CloudflareHost) send(creds HostCredentials, req *http.Request, out any) error {

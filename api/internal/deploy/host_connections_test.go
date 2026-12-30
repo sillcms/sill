@@ -32,7 +32,7 @@ func TestHostConnectionStoreSealsTheTokenAtRest(t *testing.T) {
 	if sealed == "" || strings.Contains(sealed, "cf-secret-token") {
 		t.Errorf("token_sealed = %q, want ciphertext without the token", sealed)
 	}
-	creds, err := store.Credentials(t.Context())
+	creds, err := store.CredentialsForPublish(t.Context(), true)
 	if err != nil {
 		t.Fatalf("Credentials: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
 	if err := store.ReplaceToken(t.Context(), "cf-second-token"); err != nil {
 		t.Fatalf("ReplaceToken: %v", err)
 	}
-	creds, err := store.Credentials(t.Context())
+	creds, err := store.CredentialsForPublish(t.Context(), true)
 	if err != nil {
 		t.Fatalf("Credentials after replace: %v", err)
 	}
@@ -73,8 +73,8 @@ func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
 	if updated.AutoPublish || updated.Enabled {
 		t.Errorf("settings after disabling = %+v, want auto_publish false and enabled false", updated)
 	}
-	if _, err := store.Credentials(t.Context()); err == nil {
-		t.Error("Credentials of a disabled connection did not fail")
+	if _, err := store.CredentialsForPublish(t.Context(), true); err == nil {
+		t.Error("publish credentials of a disabled connection did not fail")
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true`); err != nil {
 		t.Fatalf("mark restored: %v", err)

@@ -146,19 +146,6 @@ func (s *HostConnectionStore) Connect(ctx context.Context, in HostConnectionInpu
 	return scanHostConnection(s.pool.QueryRow(ctx, `SELECT `+hostConnectionColumns+` FROM host_connections WHERE id = $1`, id))
 }
 
-// Credentials returns the publishable connection's unsealed token for code
-// inside the server. A disabled or restored connection has none.
-func (s *HostConnectionStore) Credentials(ctx context.Context) (HostCredentials, error) {
-	creds, enabled, restored, _, err := s.storedCredentials(ctx)
-	if err != nil {
-		return creds, err
-	}
-	if !enabled || restored {
-		return HostCredentials{}, ErrNoHostConnection
-	}
-	return creds, nil
-}
-
 // CredentialsForPublish returns the stored token for one publish. Automatic
 // publishes have no credentials until the connection's automatic publishing
 // switch is on; a manual publish always does.
