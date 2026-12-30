@@ -281,7 +281,9 @@ test("a static build converts every srcset width to a WebP file and never points
   }
   expect(iconSizes).toEqual(new Map([["icon", 32], ["apple", 180]]));
   expect(walkFiles(join(staticOut, "_astro"), ".png").filter((file) => file.includes("2b8c0d6f-8e3f-4e0a-9c73-5b4d3f2e1a32"))).toHaveLength(2);
-  expect(readFileSync(join(staticOut, "favicon.ico"))).toEqual(files.get(iconKey));
+  const iconFile = files.get(iconKey);
+  if (!iconFile) throw new Error("fixture icon missing");
+  expect(readFileSync(join(staticOut, "favicon.ico")).equals(iconFile)).toBe(true);
   expect(readFileSync(join(staticOut, "_headers"), "utf8")).toContain("/favicon.ico\n  Content-Type: image/png\n");
   expect(readFileSync(join(staticOut, "_redirects"), "utf8")).not.toContain("/favicon.ico /icon-redirect/");
   expectPlainHero(readFileSync(join(staticOut, "index.html"), "utf8"));

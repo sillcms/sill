@@ -48,7 +48,7 @@ export function withSiteHeaders(locals: App.Locals, next: () => Promise<Response
       // A page that signals the environment fallback must not stay cached past the outage.
       if (!resolved.stored) headers.set("Cache-Control", "no-store");
     }
-    let body = response.body;
+    let body: BodyInit | null = response.body;
     if (contentType.includes("text/html")) {
       headers.set("Speculation-Rules", '"/speculationrules.json"');
       const icon = await siteIcon(response);
