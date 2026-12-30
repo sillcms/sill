@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Config locates the admin files, internal API and site front door.
@@ -26,8 +27,14 @@ type Config struct {
 const adminCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-src https: http:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
 // mediaAnswerTimeout is how long the site's front door may take to start an
-// answer. The download itself has no limit. A variable so that tests can shorten it.
+// answer. The front door limits the download itself. A variable so that tests
+// can shorten it.
 var mediaAnswerTimeout = 30 * time.Second
+
+// mediaRequestHeaders are all the front door needs to answer for a file. The
+// session and headers that start other work there, such as a bot signature,
+// stay out.
+var mediaRequestHeaders = []string{"Accept", "If-Modified-Since", "If-None-Match"}
 
 // NewHandler serves the admin single-page application from Config.Root.
 func NewHandler(cfg Config) http.Handler {
@@ -66,11 +73,15 @@ func NewHandler(cfg Config) http.Handler {
 		siteTarget = &url.URL{}
 	}
 	mediaProxy := &httputil.ReverseProxy{
-		Transport: &http.Transport{ResponseHeaderTimeout: mediaAnswerTimeout, IdleConnTimeout: 90 * time.Second},
+		Transport: &http.Transport{ResponseHeaderTimeout: mediaAnswerTimeout, IdleConnTimeout: 90 * time.Second, DisableCompression: true},
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(siteTarget)
-			r.Out.Header.Del("Cookie")
-			r.Out.Header.Del("Authorization")
+			r.Out.Header = http.Header{}
+			for _, name := range mediaRequestHeaders {
+				if values, ok := r.In.Header[name]; ok {
+					r.Out.Header[name] = values
+				}
+			}
 		},
 		ModifyResponse: func(r *http.Response) error {
 			r.Header.Del("Set-Cookie")
@@ -107,9 +118,14 @@ func NewHandler(cfg Config) http.Handler {
 	})
 }
 
-// ambiguousPath reports a path the API could resolve to another one than
-// adminCalls checked: it has a dot segment, plain or encoded, or an encoded slash.
+// ambiguousPath reports a path the listener behind this one could resolve to
+// another one than was checked here: it has a dot segment, plain or encoded, an
+// encoded slash, or a control character. The front door drops tabs and line
+// breaks before it resolves dots, so ".%09." is ".." there.
 func ambiguousPath(u *url.URL) bool {
+	if strings.ContainsFunc(u.Path, unicode.IsControl) {
+		return true
+	}
 	if strings.Contains(strings.ToLower(u.RawPath), "%2f") {
 		return true
 	}

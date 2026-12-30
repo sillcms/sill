@@ -166,15 +166,21 @@ func TestAdminMediaStripsCredentialsAndCookies(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/media/photo.png", nil)
 	req.Header.Set("Cookie", "session=admin")
 	req.Header.Set("Authorization", "Bearer admin")
+	req.Header.Set("Signature-Agent", `"https://bot.example"`)
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	req.Header.Set("Accept", "image/*")
 	res := httptest.NewRecorder()
 	handler.ServeHTTP(res, req)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", res.Code)
 	}
-	for name, values := range <-seen {
-		if name == "Cookie" || name == "Authorization" {
-			t.Errorf("forwarded %s = %q", name, values)
-		}
+	forwarded := <-seen
+	if got := forwarded.Get("Accept"); got != "image/*" {
+		t.Errorf("forwarded Accept = %q, want the browser's", got)
+	}
+	delete(forwarded, "Accept")
+	for name, values := range forwarded {
+		t.Errorf("forwarded %s = %q", name, values)
 	}
 	if got := res.Header().Values("Set-Cookie"); len(got) != 0 {
 		t.Errorf("returned Set-Cookie = %q", got)
@@ -213,6 +219,8 @@ func TestAdminMediaKeepsThePortBoundary(t *testing.T) {
 		"/media/pending/private.png", "/media/PENDING/private.png", "/media/missing.png",
 		"/media/../api/v1/admin/users", "/media/%2e%2e/api/v1/admin/users",
 		"/media/a%2fb.png", "/media/a%2Fb.png", "/media/./photo.png",
+		"/media/.%09./entries", "/media/.%0a./api/public/v1/entries", "/media/.%0D./_astro/app.js", "/media/..%09",
+		"/media/%09../entries", "/media/photo%00.png", "/media/photo%7F.png",
 		"/api/public/v1/entries", "/api/v1/public/entries",
 	} {
 		t.Run(path, func(t *testing.T) {
