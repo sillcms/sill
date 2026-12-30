@@ -75,7 +75,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		project, err := host.EnsureProject(c.Context(), creds, in.Project)
+		project, err := host.Project(c.Context(), creds)
 		if err != nil {
 			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostError(err)

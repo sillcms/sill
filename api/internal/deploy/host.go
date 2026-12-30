@@ -32,7 +32,7 @@ type Host interface {
 	Kind() string
 	Test(ctx context.Context, creds HostCredentials) (HostTestResult, error)
 	Projects(ctx context.Context, creds HostCredentials) ([]HostProject, error)
-	EnsureProject(ctx context.Context, creds HostCredentials, name string) (HostProject, error)
+	Project(ctx context.Context, creds HostCredentials) (HostProject, error)
 }
 
 // ErrHostKeyRefused means the host would not accept the credential. Its text

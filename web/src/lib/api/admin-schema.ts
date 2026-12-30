@@ -2786,7 +2786,7 @@ export interface paths {
         get?: never;
         /**
          * Connect a publishing host
-         * @description Checks the key, chooses or creates the Cloudflare Pages project, seals the token and stores the one publishing host connection. The token is never returned. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Needs integrations:manage.
+         * @description Checks the key and the named existing Cloudflare Pages project, seals the token and stores the one publishing host connection. The token is never returned. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Needs integrations:manage.
          */
         put: operations["connectPublishingHost"];
         post?: never;
@@ -7879,7 +7879,7 @@ export interface components {
             kind: "cloudflare";
             key: string;
             account_id: string;
-            /** @description Existing project name, or the direct-upload project to create; a direct-upload project cannot be switched to Git later */
+            /** @description Existing Cloudflare Pages project name */
             project: string;
         };
         PublishingHostSettingsInput: {

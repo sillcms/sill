@@ -27,14 +27,14 @@ func (testPublishingHost) Projects(_ context.Context, creds deploy.HostCredentia
 	return []deploy.HostProject{{ID: "project-id", Name: "site", Address: "https://site.pages.dev", ProductionBranch: "main"}}, nil
 }
 
-func (h testPublishingHost) EnsureProject(ctx context.Context, creds deploy.HostCredentials, name string) (deploy.HostProject, error) {
+func (h testPublishingHost) Project(ctx context.Context, creds deploy.HostCredentials) (deploy.HostProject, error) {
 	if creds.Token != "good-key" && creds.Token != "replacement-key" {
 		return deploy.HostProject{}, deploy.ErrHostKeyRefused
 	}
-	if name == "missing" {
+	if creds.Project == "missing" {
 		return deploy.HostProject{}, deploy.ErrHostProjectMissing
 	}
-	if name != "site" {
+	if creds.Project != "site" {
 		return deploy.HostProject{}, errors.New("unknown test project")
 	}
 	return deploy.HostProject{ID: "project-id", Name: "site", Address: "https://site.pages.dev", ProductionBranch: "main"}, nil

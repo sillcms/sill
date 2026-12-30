@@ -98,8 +98,6 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 		// No real missing-project answer is recorded; the client keys only on the status.
 		w.WriteHeader(http.StatusNotFound)
 		fmt.Fprint(w, `{"success":false,"errors":[],"messages":[],"result":null}`)
-	case "POST /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects":
-		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"project-id-two","name":"site-two","subdomain":"site-two.pages.dev","production_branch":"main"}}`)
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/upload-token":
 		fmt.Fprintf(w, `{"success":true,"errors":[],"messages":[],"result":{"jwt":%q}}`, wranglerUploadJWT)
 	case "POST /client/v4/pages/assets/check-missing":
@@ -639,8 +637,8 @@ func TestCloudflareStandInRefusesUndocumentedRequests(t *testing.T) {
 	}{
 		{"unknown path", "GET", "/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/unknown", "", "", "unknown path or method"},
 		{"unknown query", "GET", "/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects", "token=x", "", "unknown query parameter"},
-		{"missing required field", "POST", "/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects", "", `{"name":"site-two"}`, "missing required field"},
-		{"unknown field", "POST", "/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects", "", `{"name":"site-two","production_branch":"main","token":"x"}`, "unknown field"},
+		{"missing required field", "POST", "/client/v4/pages/assets/check-missing", "", `{}`, "hashes"},
+		{"unknown field", "POST", "/client/v4/pages/assets/check-missing", "", `{"hashes":["0123456789abcdef0123456789abcdef"],"token":"x"}`, "unknown wrangler hash field"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u := "http://cloudflare.test" + tc.path
@@ -666,23 +664,23 @@ func TestCloudflareStandInRefusesUndocumentedRequests(t *testing.T) {
 	}
 }
 
-func TestCloudflareHostCreatesAMissingProject(t *testing.T) {
+func TestCloudflareHostReportsAMissingProject(t *testing.T) {
 	standin := newCloudflareStandIn(t)
 	host := deploy.NewCloudflareHost(cloudflareClient(standin.server.URL))
 	creds := deploy.HostCredentials{
 		Token:     "cf-test-token",
 		AccountID: "0123456789abcdef0123456789abcdef",
+		Project:   "site-two",
 		Branch:    "main",
 	}
-	project, err := host.EnsureProject(t.Context(), creds, "site-two")
-	if err != nil {
-		t.Fatalf("EnsureProject: %v", err)
+	project, err := host.Project(t.Context(), creds)
+	if !errors.Is(err, deploy.ErrHostProjectMissing) {
+		t.Fatalf("Project error = %v, want ErrHostProjectMissing", err)
 	}
-	want := deploy.HostProject{ID: "project-id-two", Name: "site-two", Address: "https://site-two.pages.dev", ProductionBranch: "main"}
-	if project != want {
-		t.Errorf("EnsureProject = %+v, want %+v", project, want)
+	if project != (deploy.HostProject{}) {
+		t.Errorf("Project project = %+v, want zero", project)
 	}
-	if len(standin.requests) != 2 || standin.requests[0].Method != http.MethodGet || standin.requests[1].Method != http.MethodPost {
-		t.Fatalf("requests = %d, want a project read followed by a create", len(standin.requests))
+	if len(standin.requests) != 1 || standin.requests[0].Method != http.MethodGet {
+		t.Fatalf("requests = %d, want only a project read", len(standin.requests))
 	}
 }

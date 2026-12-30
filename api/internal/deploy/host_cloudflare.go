@@ -49,7 +49,7 @@ func (h *CloudflareHost) Test(ctx context.Context, creds HostCredentials) (HostT
 	if creds.Project == "" {
 		return HostTestResult{}, nil
 	}
-	if _, err := h.project(ctx, creds); err != nil {
+	if _, err := h.Project(ctx, creds); err != nil {
 		return HostTestResult{}, err
 	}
 	return HostTestResult{ProjectReachable: true}, nil
@@ -100,7 +100,7 @@ func (h *CloudflareHost) projectsPage(ctx context.Context, creds HostCredentials
 	return projects, nil
 }
 
-func (h *CloudflareHost) project(ctx context.Context, creds HostCredentials) (HostProject, error) {
+func (h *CloudflareHost) Project(ctx context.Context, creds HostCredentials) (HostProject, error) {
 	if !validCloudflareIdentifier(creds.AccountID) || !cloudflareProjectName.MatchString(creds.Project) {
 		return HostProject{}, errors.New("cloudflare account id or project is not identifier-shaped")
 	}
@@ -112,37 +112,6 @@ func (h *CloudflareHost) project(ctx context.Context, creds HostCredentials) (Ho
 		if status, ok := errors.AsType[cloudflareStatusError](err); ok && status.code == http.StatusNotFound {
 			return HostProject{}, ErrHostProjectMissing
 		}
-		return HostProject{}, err
-	}
-	return answer.Result.hostProject(), nil
-}
-
-func (h *CloudflareHost) EnsureProject(ctx context.Context, creds HostCredentials, name string) (HostProject, error) {
-	if !cloudflareProjectName.MatchString(name) {
-		return HostProject{}, errors.New("cloudflare project is not identifier-shaped")
-	}
-	lookUp := creds
-	lookUp.Project = name
-	project, err := h.project(ctx, lookUp)
-	if err == nil {
-		return project, nil
-	}
-	if !errors.Is(err, ErrHostProjectMissing) {
-		return HostProject{}, err
-	}
-	branch := creds.Branch
-	if branch == "" {
-		branch = "main"
-	}
-	body, err := json.Marshal(map[string]string{"name": name, "production_branch": branch})
-	if err != nil {
-		return HostProject{}, err
-	}
-	var answer struct {
-		Result cloudflareProject `json:"result"`
-	}
-	path := "/accounts/" + url.PathEscape(creds.AccountID) + "/pages/projects"
-	if err := h.post(ctx, creds, path, body, &answer); err != nil {
 		return HostProject{}, err
 	}
 	return answer.Result.hostProject(), nil
@@ -162,14 +131,6 @@ func (p cloudflareProject) hostProject() HostProject {
 		address = "https://" + p.Domains[0]
 	}
 	return HostProject{ID: p.ID, Name: p.Name, Address: address, ProductionBranch: p.ProductionBranch}
-}
-
-func (h *CloudflareHost) post(ctx context.Context, creds HostCredentials, path string, body []byte, out any) error {
-	req, err := cloudflareRequest(ctx, http.MethodPost, path, nil, body)
-	if err != nil {
-		return err
-	}
-	return h.send(creds, req, out)
 }
 
 func (h *CloudflareHost) get(ctx context.Context, creds HostCredentials, path string, query url.Values, out any) error {
