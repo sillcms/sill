@@ -119,27 +119,57 @@ A restore into the same database follows [Backups](backups.md). A stopped-contai
 
 ### Move to a new volume
 
-Moving the database with a dump takes a temporary PostgreSQL-only container, because a backup file copied onto a new volume is not in the replacement admin's backup list. The original `/data/secrets` must be copied before the replacement container's first start: that start would otherwise generate a different `SESSION_ENCRYPTION_KEY`, and copying the file later would not change the key the already running API read at startup.
-
-Take the backup in the old container's admin and note its backup ID. Stop the old container so no write can follow the backup, create the new volume, and copy secrets, media and the backup before starting anything on it. Mount the new volume at `/data` in the copy container: that keeps the volume owned by the image's `cms` user.
+The dump must come after every write has stopped: scheduled jobs write as well as editors, so closing the admin is not enough. Stop the old container first, then open its database only with PostgreSQL in the image that last ran this volume; a new image can carry another PostgreSQL major version. The dump goes straight onto the new volume. `pg_dump -Fc` writes the custom format `scripts/backup.sh` writes, and `scripts/restore.sh` accepts it. In these commands `sill-one:local` is the image the replacement will run. Each block runs in a separate `sh -eu`; the first failed command ends that block without ending your shell.
 
 ```sh
+sh -eu <<'EOF'
 docker stop sill
+old_image=$(docker inspect sill --format '{{.Image}}')
 docker volume create sill-data-new
+docker run -d --name sill-move-db --network none \
+  -v sill-data:/old \
+  -v sill-data-new:/data \
+  --entrypoint /bin/sh "$old_image" -c '
+    mkdir -p /tmp/postgres-run &&
+    chmod 700 /tmp/postgres-run &&
+    exec /usr/lib/postgresql/$PG_MAJOR/bin/postgres -D /old/postgres -k /tmp/postgres-run -c listen_addresses= -c unix_socket_permissions=0700
+  '
+ready=no
+for i in $(seq 1 30); do
+  if docker exec sill-move-db pg_isready -h /tmp/postgres-run -U cms -d postgres >/dev/null 2>&1; then
+    ready=yes
+    break
+  fi
+  sleep 1
+done
+test "$ready" = yes
+docker exec sill-move-db pg_dump -Fc --compress=6 \
+  --exclude-table=trash_restore_marker \
+  -h /tmp/postgres-run -U cms -d cms -f /data/move.dump
+docker stop sill-move-db
+docker rm sill-move-db
+EOF
+```
+
+Copy the original secrets before the replacement container's first start: that start would otherwise generate a different `SESSION_ENCRYPTION_KEY`, and copying the file later would not change the key the already running API read at startup. Mount the new volume at `/data` in the copy container: that keeps the volume owned by the image's `cms` user.
+
+```sh
+sh -eu <<'EOF'
 docker run --rm --name sill-copy --network none \
   -v sill-data:/old:ro \
   -v sill-data-new:/data \
   --entrypoint /bin/sh sill-one:local -c '
-    mkdir -p /data/secrets /data/media /data/backups/backups &&
+    mkdir -p /data/secrets /data/media &&
     cp -a /old/secrets/. /data/secrets/ &&
-    cp -a /old/media/. /data/media/ &&
-    cp -a /old/backups/backups/. /data/backups/backups/
+    cp -a /old/media/. /data/media/
   '
+EOF
 ```
 
-Start a temporary container that runs only PostgreSQL on the new volume. Run the commands from the checkout that built the new image, so `scripts/restore.sh` and its SQL files are available at `/src`.
+Start a temporary container that runs only PostgreSQL on the new volume. Run the block from the checkout that built the replacement image, so `scripts/restore.sh` and its SQL files are available at `/src`. The move uses `--keep-tokens` because the stopped container cannot revoke anything after the dump; API tokens, app grants, invitations and share links keep working, while every browser session still ends. Without that flag the script revokes those tokens, grants, invitations and links. Because the restore and the replacement start are in one block, the replacement starts only after a successful restore.
 
 ```sh
+sh -eu <<'EOF'
 docker run -d --name sill-restore-db --network none \
   -v sill-data-new:/data \
   -v "$PWD:/src:ro" \
@@ -147,33 +177,23 @@ docker run -d --name sill-restore-db --network none \
     if [ ! -f /data/postgres/PG_VERSION ]; then
       mkdir -p /data/postgres /data/postgres-run &&
       chmod 700 /data/postgres /data/postgres-run &&
-      /usr/lib/postgresql/17/bin/initdb -D /data/postgres --username=cms --auth-local=trust --auth-host=scram-sha-256
+      /usr/lib/postgresql/$PG_MAJOR/bin/initdb -D /data/postgres --username=cms --auth-local=trust --auth-host=scram-sha-256
     fi &&
-    exec /usr/lib/postgresql/17/bin/postgres -D /data/postgres -k /data/postgres-run -c listen_addresses= -c unix_socket_permissions=0700
+    exec /usr/lib/postgresql/$PG_MAJOR/bin/postgres -D /data/postgres -k /data/postgres-run -c listen_addresses= -c unix_socket_permissions=0700
   '
-```
-
-Wait for PostgreSQL, create the empty `cms` database, and restore the dump into it. Replace `<backup-id>` with the ID noted in the admin; the backup file keeps that ID in its name.
-
-```sh
 ready=no
 for i in $(seq 1 30); do
-  if docker exec sill-restore-db /usr/lib/postgresql/17/bin/pg_isready -h /data/postgres-run -U cms -d postgres >/dev/null 2>&1; then
+  if docker exec sill-restore-db pg_isready -h /data/postgres-run -U cms -d postgres >/dev/null 2>&1; then
     ready=yes
     break
   fi
   sleep 1
 done
 test "$ready" = yes
-docker exec sill-restore-db /usr/lib/postgresql/17/bin/createdb -h /data/postgres-run -U cms cms
+docker exec sill-restore-db createdb -h /data/postgres-run -U cms cms
 docker exec sill-restore-db \
   env RESTORE_DATABASE_URL='postgres://cms@%2Fdata%2Fpostgres-run/cms?sslmode=disable' \
-  /src/scripts/restore.sh "/data/backups/backups/<backup-id>.dump"
-```
-
-The socket address in `RESTORE_DATABASE_URL` is percent-encoded because PostgreSQL URLs carry the Unix socket directory in their host part. Stop and remove the temporary container, then start the replacement on the new volume:
-
-```sh
+  /src/scripts/restore.sh --keep-tokens /data/move.dump
 docker stop sill-restore-db
 docker rm sill-restore-db
 docker run -d --name sill-new \
@@ -182,9 +202,10 @@ docker run -d --name sill-new \
   --env-file sill-one/sill.env \
   -v sill-data-new:/data \
   sill-one:local
+EOF
 ```
 
-The replacement's first start finds the restored database and the original secrets together. Values sealed with the old volume's generated `SESSION_ENCRYPTION_KEY`, such as webhook signing secrets, remain readable. Check the site and admin before removing the stopped old container or its volume.
+The socket address in `RESTORE_DATABASE_URL` is percent-encoded because PostgreSQL URLs carry the Unix socket directory in their host part. The replacement's first start finds the restored database and the original secrets together, so values sealed with the old volume's generated `SESSION_ENCRYPTION_KEY`, such as webhook signing secrets, remain readable. Keep the stopped `sill` container and old volume until the replacement is checked. To go back, stop and remove `sill-new`, then `docker start sill`.
 
 ## Operating limits
 
