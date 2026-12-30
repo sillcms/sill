@@ -654,6 +654,35 @@ func TestCloudflareHostListsEveryProjectPage(t *testing.T) {
 	}
 }
 
+func TestCloudflareHostProjectPagesStopAtTheUpperBound(t *testing.T) {
+	standin := newCloudflareStandIn(t)
+	standin.projectPages = map[int]string{}
+	for page := 1; page <= 100; page++ {
+		standin.projectPages[page] = fmt.Sprintf(`{"success":true,"errors":[],"messages":[],"result":[],"result_info":{"page":%d,"per_page":10,"count":0,"total_count":2000,"total_pages":200}}`, page)
+	}
+	host := deploy.NewCloudflareHost(cloudflareClient(standin.server.URL))
+	creds := deploy.HostCredentials{Token: "cf-test-token", AccountID: "0123456789abcdef0123456789abcdef"}
+
+	projects, err := host.Projects(t.Context(), creds)
+	if err != nil {
+		t.Fatalf("Projects: %v", err)
+	}
+	if len(projects) != 0 {
+		t.Fatalf("Projects = %+v, want none from the empty pages", projects)
+	}
+	pages := 0
+	last := ""
+	for _, request := range standin.requests {
+		if request.URL.Path == "/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects" {
+			pages++
+			last = request.URL.Query().Get("page")
+		}
+	}
+	if pages != 100 || last != "100" {
+		t.Fatalf("project list stopped after %d pages at %q, want 100 pages ending at page 100", pages, last)
+	}
+}
+
 func TestCloudflareHostRefusedKeyUsesTheRecordedAnswer(t *testing.T) {
 	standin := newCloudflareStandIn(t)
 	host := deploy.NewCloudflareHost(cloudflareClient(standin.server.URL))
