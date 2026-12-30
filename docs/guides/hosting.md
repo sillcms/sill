@@ -114,7 +114,7 @@ RedirectMatch 301 ^/old-about/?$ /about/
 </Files>
 ```
 
-An nginx `location` without `=` also matches longer paths, so an exact redirect uses `location =`; the address with a trailing slash is a different exact address. `always` sends the header on error responses too:
+An nginx `location` without `=` also matches longer paths, so an exact redirect uses `location =`; the address with a trailing slash is a different exact address. `always` sends the header on error responses too. Copy the header values from the `_headers` file in your own export, because the site's settings decide them:
 
 ```nginx
 location = /old-about { return 301 /about/; }
@@ -125,7 +125,7 @@ location = /speculationrules.json {
   default_type application/speculationrules+json;
 }
 
-add_header Content-Signal "search=yes, ai-input=yes, ai-train=yes" always;
+add_header Content-Signal "search=yes, ai-input=yes, ai-train=no" always;
 ```
 
 Only 301, 302 and 307 redirects are active lines in `_redirects`; 410 and 451 responses are listed there as comments because the format cannot express them. On Apache, nginx and hosts with another rule syntax, translate pattern redirects by hand rather than copying the file verbatim. Header blocks matter for the AI content signal and for `Speculation-Rules`; a host that does not apply `_headers` can still serve the pages, but without those response headers.

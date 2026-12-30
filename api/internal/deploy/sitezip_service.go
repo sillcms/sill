@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -35,6 +36,9 @@ const (
 
 	reasonSiteZipFailed = "The files could not be created; the server log has the details."
 	siteZipStateFile    = ".site-zip.json"
+
+	siteZipStatusAttempts = 3
+	siteZipOpenAttempts   = 3
 )
 
 // SiteZipArgs is the River job that builds the static site into a temporary
@@ -87,6 +91,12 @@ type siteZipState struct {
 	SiteZipStatus
 }
 
+type siteZipJobRow struct {
+	id    int64
+	token string
+	state rivertype.JobState
+}
+
 func siteZipFileName(token string) string {
 	return ".site-zip-" + token + ".zip"
 }
@@ -104,16 +114,17 @@ type SiteZipStore struct {
 	publisher *StaticPublisher
 	siteURL   string
 	mu        sync.Mutex
+
+	beforeOpenHook func()
 }
 
 func NewSiteZipStore(pool *pgxpool.Pool, jobs siteZipJobInserter, publisher *StaticPublisher, siteURL string) *SiteZipStore {
 	return &SiteZipStore{pool: pool, jobs: jobs, publisher: publisher, siteURL: strings.TrimRight(siteURL, "/")}
 }
 
-// Create queues the one active creation and returns its state. The state is
-// written after the unique job insert wins; a duplicate insert never replaces
-// the state of the creation already running. A fast worker can already have
-// finished, and then Create returns that outcome instead of replacing it.
+// Create queues the one active creation and answers that it is running. The
+// worker owns the state file, so Create only carries the finished ZIP's fields
+// forward in its answer.
 func (s *SiteZipStore) Create(ctx context.Context) (SiteZipStatus, error) {
 	if missing := s.missingSetup(); len(missing) != 0 {
 		return SiteZipStatus{Status: "unavailable", SiteURL: s.siteURL, Missing: missing}, ErrSiteZipUnavailable
@@ -126,32 +137,13 @@ func (s *SiteZipStore) Create(ctx context.Context) (SiteZipStatus, error) {
 	if res.UniqueSkippedAsDuplicate {
 		return SiteZipStatus{}, ErrSiteZipBusy
 	}
-	now := time.Now().UTC()
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	state, err := s.readState()
 	if err != nil {
 		return SiteZipStatus{}, err
 	}
-	if state.Token == token && (state.Status == "ready" || state.Status == "failed") {
-		return state.SiteZipStatus, nil
-	}
-	next := siteZipState{
-		Token: token,
-		File:  state.File,
-		SiteZipStatus: SiteZipStatus{
-			Status:    "running",
-			SiteURL:   s.siteURL,
-			Files:     state.Files,
-			SizeBytes: state.SizeBytes,
-			CreatedAt: state.CreatedAt,
-			StartedAt: &now,
-		},
-	}
-	if err := s.writeState(next); err != nil {
-		return SiteZipStatus{}, err
-	}
-	return next.SiteZipStatus, nil
+	st := SiteZipStatus{Status: "running", SiteURL: s.siteURL}
+	s.applyFinishedZip(&st, state)
+	return st, nil
 }
 
 func (s *SiteZipStore) Status(ctx context.Context) (SiteZipStatus, error) {
@@ -160,87 +152,163 @@ func (s *SiteZipStore) Status(ctx context.Context) (SiteZipStatus, error) {
 }
 
 func (s *SiteZipStore) status(ctx context.Context) (SiteZipStatus, siteZipState, error) {
-	// River completes a job only after Work returns, and Work writes its outcome
-	// first. Reading the state after this query cannot turn that outcome back
-	// into a failed run.
-	active, err := s.activeToken(ctx)
+	job, hasJob, state, err := s.consistentJobAndState(ctx)
 	if err != nil {
 		return SiteZipStatus{}, siteZipState{}, err
 	}
-	s.mu.Lock()
-	state, err := s.readState()
-	s.mu.Unlock()
-	if err != nil {
-		return SiteZipStatus{}, siteZipState{}, err
+	return s.resolveStatus(job, hasJob, state), state, nil
+}
+
+func (s *SiteZipStore) consistentJobAndState(ctx context.Context) (siteZipJobRow, bool, siteZipState, error) {
+	var lastJob siteZipJobRow
+	var lastHasJob bool
+	var lastState siteZipState
+	for range siteZipStatusAttempts {
+		first, hasFirst, err := s.newestJob(ctx)
+		if err != nil {
+			return siteZipJobRow{}, false, siteZipState{}, err
+		}
+		state, err := s.readState()
+		if err != nil {
+			return siteZipJobRow{}, false, siteZipState{}, err
+		}
+		second, hasSecond, err := s.newestJob(ctx)
+		if err != nil {
+			return siteZipJobRow{}, false, siteZipState{}, err
+		}
+		lastJob, lastHasJob, lastState = second, hasSecond, state
+		if hasFirst == hasSecond && (!hasFirst || first == second) {
+			return second, hasSecond, state, nil
+		}
 	}
-	st := state.SiteZipStatus
-	if st.Status == "" {
-		st = SiteZipStatus{Status: "none", SiteURL: s.siteURL}
-	}
-	if active != "" && (state.Token != active || (st.Status != "ready" && st.Status != "failed")) {
+	return lastJob, lastHasJob, lastState, nil
+}
+
+func (s *SiteZipStore) resolveStatus(job siteZipJobRow, hasJob bool, state siteZipState) SiteZipStatus {
+	st := SiteZipStatus{Status: "none", SiteURL: s.siteURL}
+	outcome := state.SiteZipStatus
+	switch {
+	case hasJob && siteZipActiveState(job.state):
 		st.Status = "running"
+		if state.Token == job.token {
+			st.StartedAt = outcome.StartedAt
+			st.PagesDone = outcome.PagesDone
+			st.PagesTotal = outcome.PagesTotal
+		}
+	case hasJob:
+		if state.Token == job.token && siteZipTerminalState(outcome.Status) {
+			copySiteZipOutcome(&st, outcome)
+		} else {
+			st.Status = "failed"
+			st.FailureReason = reasonSiteZipFailed
+		}
+	default:
+		if siteZipTerminalState(outcome.Status) {
+			copySiteZipOutcome(&st, outcome)
+		} else if outcome.Status == "running" {
+			st.Status = "failed"
+			st.FailureReason = reasonSiteZipFailed
+		}
 	}
-	if active == "" && st.Status == "running" {
-		st.Status = "failed"
-		st.FailureReason = reasonSiteZipFailed
+	zipPresent := s.applyFinishedZip(&st, state)
+	if st.Status == "ready" && !zipPresent {
+		st.Status = "none"
 	}
 	if missing := s.missingSetup(); len(missing) != 0 {
 		st.Status = "unavailable"
 		st.Missing = missing
 	}
-	if st.SiteURL == "" {
-		st.SiteURL = s.siteURL
+	return st
+}
+
+func siteZipActiveState(state rivertype.JobState) bool {
+	switch state {
+	case rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRetryable, rivertype.JobStateRunning, rivertype.JobStateScheduled:
+		return true
 	}
+	return false
+}
+
+func siteZipTerminalState(status string) bool {
+	return status == "ready" || status == "failed"
+}
+
+func copySiteZipOutcome(dst *SiteZipStatus, outcome SiteZipStatus) {
+	dst.Status = outcome.Status
+	dst.StartedAt = outcome.StartedAt
+	dst.FinishedAt = outcome.FinishedAt
+	dst.PagesDone = outcome.PagesDone
+	dst.PagesTotal = outcome.PagesTotal
+	dst.FailureReason = outcome.FailureReason
+	dst.FailedPage = outcome.FailedPage
+}
+
+func (s *SiteZipStore) applyFinishedZip(st *SiteZipStatus, state siteZipState) bool {
 	zipPath := s.zipPath(state.File)
 	if zipPath == "" {
-		st.Files, st.SizeBytes = 0, 0
-		st.CreatedAt = nil
-		if st.Status == "ready" {
-			st.Status = "none"
-		}
-	} else if _, err := os.Stat(zipPath); errors.Is(err, fs.ErrNotExist) {
-		st.Files, st.SizeBytes = 0, 0
-		st.CreatedAt = nil
-		if st.Status == "ready" {
-			st.Status = "none"
-		}
+		return false
 	}
-	return st, state, nil
+	if _, err := os.Stat(zipPath); errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	st.Files = state.Files
+	st.SizeBytes = state.SizeBytes
+	st.CreatedAt = state.CreatedAt
+	return true
 }
 
 // Open returns the last finished ZIP. A later failed or running creation does
 // not remove it, so it stays downloadable until a replacement succeeds. The
 // caller closes the file.
 func (s *SiteZipStore) Open(ctx context.Context) (SiteZipStatus, io.ReadCloser, error) {
-	st, state, err := s.status(ctx)
-	if err != nil {
-		return st, nil, err
+	for attempt := 0; attempt < siteZipOpenAttempts; attempt++ {
+		st, state, err := s.status(ctx)
+		if err != nil {
+			return st, nil, err
+		}
+		if st.CreatedAt == nil {
+			if state.File != "" && attempt+1 < siteZipOpenAttempts {
+				continue
+			}
+			return st, nil, ErrSiteZipNotReady
+		}
+		if s.beforeOpenHook != nil {
+			s.beforeOpenHook()
+		}
+		file, err := os.Open(s.zipPath(state.File))
+		if errors.Is(err, fs.ErrNotExist) {
+			if attempt+1 == siteZipOpenAttempts {
+				return st, nil, ErrSiteZipNotReady
+			}
+			continue
+		}
+		if err != nil {
+			return st, nil, err
+		}
+		info, err := file.Stat()
+		if err != nil {
+			_ = file.Close()
+			return st, nil, err
+		}
+		st.SizeBytes = info.Size()
+		return st, file, nil
 	}
-	if st.CreatedAt == nil {
-		return st, nil, ErrSiteZipNotReady
-	}
-	file, err := os.Open(s.zipPath(state.File))
-	if errors.Is(err, fs.ErrNotExist) {
-		return st, nil, ErrSiteZipNotReady
-	}
-	if err != nil {
-		return st, nil, err
-	}
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return st, nil, err
-	}
-	st.SizeBytes = info.Size()
-	return st, file, nil
+	return SiteZipStatus{}, nil, ErrSiteZipNotReady
 }
 
-func (s *SiteZipStore) activeToken(ctx context.Context) (string, error) {
-	var token string
-	err := s.pool.QueryRow(ctx, `SELECT COALESCE((SELECT args->>'token' FROM river_job
-		WHERE kind = $1 AND state IN ('available', 'pending', 'retryable', 'running', 'scheduled')
-		ORDER BY id DESC LIMIT 1), '')`, SiteZipArgs{}.Kind()).Scan(&token)
-	return token, err
+func (s *SiteZipStore) newestJob(ctx context.Context) (siteZipJobRow, bool, error) {
+	var job siteZipJobRow
+	var state string
+	err := s.pool.QueryRow(ctx, `SELECT id, COALESCE(args->>'token', ''), state FROM river_job
+		WHERE kind = $1 ORDER BY id DESC LIMIT 1`, SiteZipArgs{}.Kind()).Scan(&job.id, &job.token, &state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return siteZipJobRow{}, false, nil
+	}
+	if err != nil {
+		return siteZipJobRow{}, false, err
+	}
+	job.state = rivertype.JobState(state)
+	return job, true, nil
 }
 
 func (s *SiteZipStore) missingSetup() []string {
@@ -339,6 +407,27 @@ func (s *SiteZipStore) noteProgress(token string, done int) {
 	_ = s.writeState(state)
 }
 
+func (s *SiteZipStore) start(token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, err := s.readState()
+	if err != nil {
+		return err
+	}
+	started := time.Now().UTC()
+	return s.writeState(siteZipState{
+		Token: token,
+		File:  state.File,
+		SiteZipStatus: SiteZipStatus{
+			Status:    "running",
+			Files:     state.Files,
+			SizeBytes: state.SizeBytes,
+			CreatedAt: state.CreatedAt,
+			StartedAt: &started,
+		},
+	})
+}
+
 func (s *SiteZipStore) finish(token string, outcome func(*siteZipState)) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -346,11 +435,6 @@ func (s *SiteZipStore) finish(token string, outcome func(*siteZipState)) (string
 	if err != nil {
 		return "", err
 	}
-	if state.Status == "running" && state.Token != token {
-		return "", nil
-	}
-	// A terminal state has no active creation, so this worker's outcome can
-	// replace it even when Create has not written the running state yet.
 	previousFile := state.File
 	state.Token = token
 	outcome(&state)
@@ -446,6 +530,9 @@ func (w *SiteZipWorker) Timeout(*river.Job[SiteZipArgs]) time.Duration {
 }
 
 func (w *SiteZipWorker) Work(ctx context.Context, job *river.Job[SiteZipArgs]) error {
+	if err := w.store.start(job.Args.Token); err != nil {
+		return err
+	}
 	result, err := w.store.build(ctx, job.Args.Token)
 	if err != nil {
 		reason, page := failureOf(err)
