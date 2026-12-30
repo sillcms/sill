@@ -221,6 +221,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - An admin button keeps the keyboard focus while its request runs, and holding Enter or Space no longer presses it again.
 - A mail that the server accepted is no longer sent again because of a slow database or an unusual success code.
 - A webhook delivery that arrived is always shown as **Delivered**, and a failure that reports late no longer replaces its status code.
+- A backup no longer fails when another database connection has a temporary table open, or closes one, while the backup counts its rows.
 - The live preview shows the globals in a section that was just changed.
 - A link with a path of more than 2,048 characters is listed without a target in the links and references lists.
 - With `PAGE_CACHE=off`, a page that was purged while it rendered is not kept by a CDN.
