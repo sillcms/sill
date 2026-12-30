@@ -149,7 +149,7 @@ func (s *HostConnectionStore) Connect(ctx context.Context, in HostConnectionInpu
 // Credentials returns the publishable connection's unsealed token for code
 // inside the server. A disabled or restored connection has none.
 func (s *HostConnectionStore) Credentials(ctx context.Context) (HostCredentials, error) {
-	creds, enabled, restored, err := s.storedCredentials(ctx)
+	creds, enabled, restored, _, err := s.storedCredentials(ctx)
 	if err != nil {
 		return creds, err
 	}
@@ -159,32 +159,46 @@ func (s *HostConnectionStore) Credentials(ctx context.Context) (HostCredentials,
 	return creds, nil
 }
 
+// CredentialsForPublish returns the stored token for one publish. Automatic
+// publishes have no credentials until the connection's automatic publishing
+// switch is on; a manual publish always does.
+func (s *HostConnectionStore) CredentialsForPublish(ctx context.Context, manual bool) (HostCredentials, error) {
+	creds, enabled, restored, autoPublish, err := s.storedCredentials(ctx)
+	if err != nil {
+		return creds, err
+	}
+	if !enabled || restored || (!manual && !autoPublish) {
+		return HostCredentials{}, ErrNoHostConnection
+	}
+	return creds, nil
+}
+
 // CredentialsForCheck returns the stored token for an administrative retest,
 // whether publishing is enabled or not.
 func (s *HostConnectionStore) CredentialsForCheck(ctx context.Context) (HostCredentials, error) {
-	creds, _, _, err := s.storedCredentials(ctx)
+	creds, _, _, _, err := s.storedCredentials(ctx)
 	return creds, err
 }
 
-func (s *HostConnectionStore) storedCredentials(ctx context.Context) (HostCredentials, bool, bool, error) {
+func (s *HostConnectionStore) storedCredentials(ctx context.Context) (HostCredentials, bool, bool, bool, error) {
 	var id uuid.UUID
 	var sealed []byte
 	var creds HostCredentials
-	var enabled, restored bool
-	err := s.pool.QueryRow(ctx, `SELECT id, token_sealed, account_id, project, enabled, restored
-		FROM host_connections ORDER BY created_at, id LIMIT 1`).Scan(&id, &sealed, &creds.AccountID, &creds.Project, &enabled, &restored)
+	var enabled, restored, autoPublish bool
+	err := s.pool.QueryRow(ctx, `SELECT id, token_sealed, account_id, project, enabled, restored, auto_publish
+		FROM host_connections ORDER BY created_at, id LIMIT 1`).Scan(&id, &sealed, &creds.AccountID, &creds.Project, &enabled, &restored, &autoPublish)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return creds, false, false, ErrNoHostConnection
+		return creds, false, false, false, ErrNoHostConnection
 	}
 	if err != nil {
-		return creds, false, false, err
+		return creds, false, false, false, err
 	}
 	token, err := s.open(id, sealed)
 	if err != nil {
-		return creds, false, false, errors.New("host connection token cannot be unsealed")
+		return creds, false, false, false, errors.New("host connection token cannot be unsealed")
 	}
 	creds.Token = token
-	return creds, enabled, restored, nil
+	return creds, enabled, restored, autoPublish, nil
 }
 
 // ReplaceToken seals a replacement token over the stored one. The caller has
@@ -202,6 +216,20 @@ func (s *HostConnectionStore) ReplaceToken(ctx context.Context, token string) er
 		return err
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET token_sealed = $2, updated_at = now() WHERE id = $1`, connection.ID, sealed)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNoHostConnection
+	}
+	return nil
+}
+
+// EnableAutoPublish turns on automatic publishing after the first manual
+// publish succeeded. It never re-enables a disabled or restored connection.
+func (s *HostConnectionStore) EnableAutoPublish(ctx context.Context) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET auto_publish = true, updated_at = now()
+		WHERE enabled AND NOT restored`)
 	if err != nil {
 		return err
 	}

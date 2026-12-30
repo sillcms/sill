@@ -52,22 +52,22 @@ type pagesCredentials struct {
 // publishCredentials chooses the operator's environment connection first. A
 // stored connection is used only when the environment has none; a disabled or
 // restored one is no connection at all.
-func (p *PagesPublisher) publishCredentials(ctx context.Context) (pagesCredentials, bool, error) {
+func (p *PagesPublisher) publishCredentials(ctx context.Context, manual bool) (pagesCredentials, bool, bool, error) {
 	branch := staticValueOr(p.Branch, "main")
 	if p.AccountID != "" || p.Token != "" || p.Project != "" {
-		return pagesCredentials{accountID: p.AccountID, token: p.Token, project: p.Project, branch: branch}, true, nil
+		return pagesCredentials{accountID: p.AccountID, token: p.Token, project: p.Project, branch: branch}, true, false, nil
 	}
 	if p.Connections == nil {
-		return pagesCredentials{}, false, nil
+		return pagesCredentials{}, false, false, nil
 	}
-	stored, err := p.Connections.Credentials(ctx)
+	stored, err := p.Connections.CredentialsForPublish(ctx, manual)
 	if errors.Is(err, ErrNoHostConnection) {
-		return pagesCredentials{}, false, nil
+		return pagesCredentials{}, false, false, nil
 	}
 	if err != nil {
-		return pagesCredentials{}, false, fmt.Errorf("pages upload: read host connection: %w", err)
+		return pagesCredentials{}, false, false, fmt.Errorf("pages upload: read host connection: %w", err)
 	}
-	return pagesCredentials{accountID: stored.AccountID, token: stored.Token, project: stored.Project, branch: branch}, true, nil
+	return pagesCredentials{accountID: stored.AccountID, token: stored.Token, project: stored.Project, branch: branch}, true, true, nil
 }
 
 func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error {
@@ -92,7 +92,7 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			return nil
 		}
 	}
-	creds, ok, err := p.publishCredentials(ctx)
+	creds, ok, storedConnection, err := p.publishCredentials(ctx, event.Reason == "manual")
 	if err != nil {
 		return err
 	}
@@ -108,6 +108,16 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return withReason(ReasonOther, fmt.Errorf("pages upload: no current static build: %w", err))
 	}
 	buildName := filepath.Base(buildDir)
+	activateAutoPublish := false
+	if storedConnection && event.Reason == "manual" {
+		// A prior successful upload means the first hand-publish already happened;
+		// only the settings toggle turns automatic publishing back on after that.
+		state, err := ReadPagesState(outputDir, creds.project)
+		if err != nil {
+			return fmt.Errorf("pages upload: read upload state: %w", err)
+		}
+		activateAutoPublish = state.UploadedAt == nil
+	}
 	if err := checkPagesBuildLimits(buildDir); err != nil {
 		var tagged *publisherError
 		if errors.As(err, &tagged) {
@@ -190,6 +200,11 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if !deployed {
 		return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, ReasonPagesFailed,
 			withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
+	}
+	if activateAutoPublish {
+		if err := p.Connections.EnableAutoPublish(ctx); err != nil {
+			return withReason(ReasonOther, fmt.Errorf("turn on automatic pages publishing: %w", err))
+		}
 	}
 	if err := writePagesState(outputDir, pagesState{
 		Project:    creds.project,

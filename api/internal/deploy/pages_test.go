@@ -765,6 +765,87 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 	}
 }
 
+func TestPagesPublisherTurnsOnAutomaticPublishingAfterTheFirstManualPublish(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	argsLog := filepath.Join(logDir, "args")
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" >> `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "stored-account", Project: "stored-site", ProjectID: "project-id", Address: "https://stored-site.pages.dev",
+	}, "stored-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connection.AutoPublish {
+		t.Fatal("new connection already publishes automatically")
+	}
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("manual Publish: %v", err)
+	}
+
+	connection, err = connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !connection.AutoPublish {
+		t.Fatal("automatic publishing is still off after the first manual publish")
+	}
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "content_changed"}); err != nil {
+		t.Fatalf("automatic Publish: %v", err)
+	}
+	args, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatalf("read wrangler args: %v", err)
+	}
+	if lines := strings.Count(string(args), "\n"); lines != 2 {
+		t.Fatalf("wrangler invocations = %d, want the manual publish and one automatic publish", lines)
+	}
+}
+
+func TestPagesPublisherSkipsAStoredConnectionUntilAutomaticPublishingIsOn(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	argsLog := filepath.Join(logDir, "args")
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "stored-account", Project: "stored-site", ProjectID: "project-id", Address: "https://stored-site.pages.dev",
+	}, "stored-token"); err != nil {
+		t.Fatal(err)
+	}
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "content_changed"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if _, err := os.Stat(argsLog); !os.IsNotExist(err) {
+		t.Fatalf("wrangler ran with automatic publishing off; stat error = %v", err)
+	}
+}
+
 func TestPagesPublisherDoesNothingWithoutAPublishableConnection(t *testing.T) {
 	pool := testdb.Open(t)
 	outputDir := t.TempDir()
