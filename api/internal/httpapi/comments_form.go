@@ -40,6 +40,7 @@ func registerCommentFormRoutes(app *fiber.App, d Deps) {
 			"entry_id": target.EntryID,
 			"lang":     target.Lang,
 			"title":    target.Title,
+			"path":     target.Path,
 			"parent":   target.Parent,
 			"token":    d.CommentTokens.Sign(entryID, parentID),
 		}})

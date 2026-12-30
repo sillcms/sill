@@ -18,3 +18,10 @@ export function visitorCommentFormPath(
   }
   return `/_comments/${entry.id}/new`;
 }
+
+// commentEntryHref is the entry link a form shows only when it is served at
+// the separate interactive origin; siteURL keeps it off that origin.
+export function commentEntryHref(path: string, siteURL: string | undefined): string | undefined {
+  if (!process.env.PUBLIC_INTERACTIVE_ORIGIN || !path || !siteURL) return undefined;
+  return new URL(path, siteURL).href;
+}

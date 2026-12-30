@@ -320,3 +320,41 @@ func TestCommentFormWritesNoPrivateInputToLogsOrResponses(t *testing.T) {
 		}
 	}
 }
+
+func TestCommentFormTargetIncludesTheEntryPublicPath(t *testing.T) {
+	app, pool, _, _ := commentFormApp(t)
+	openCommentForm(t, pool)
+	entryID := commentFormEntry(t, pool, "form-path")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	germanID := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, published_at)
+		VALUES ($1, 'post', 'formular-pfad', 'de', $2, 'published', 'Formularpfad', now())`, germanID, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		entry uuid.UUID
+		want  string
+	}{
+		{entryID, "/blog/form-path/"},
+		{germanID, "/de/blog/formular-pfad/"},
+	} {
+		status, raw, _ := formRequest(t, app, http.MethodGet, "/api/internal/comments/form/"+tc.entry.String(), nil, commentFormSiteKey)
+		if status != http.StatusOK {
+			t.Fatalf("form status = %d body %s, want 200", status, raw)
+		}
+		var decoded struct {
+			Data struct {
+				Path string `json:"path"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatalf("form response %s: %v", raw, err)
+		}
+		if decoded.Data.Path != tc.want {
+			t.Fatalf("form path = %q, want %q", decoded.Data.Path, tc.want)
+		}
+	}
+}

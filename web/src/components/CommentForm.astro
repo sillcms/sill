@@ -1,5 +1,6 @@
 ---
 import type { CommentFormTarget } from "../lib/cms";
+import { commentEntryHref } from "../lib/comment-links";
 
 type Values = { name: string; email: string; body: string; website: string };
 type Problem = { field: string; message: string };
@@ -20,10 +21,11 @@ const sentence = (message: string) => message.charAt(0).toUpperCase() + message.
 const nameLimit = 2 * 80;
 const bodyLimit = 2 * 5000;
 const invalid = (field: string) => (fieldError(field) ? "true" : undefined);
+const entryHref = commentEntryHref(target.path, process.env.SITE_URL || Astro.site?.href);
 ---
 <article class="comment-form-page" lang="en">
   <h1>{target.parent ? "Reply to a comment" : "Leave a comment"}</h1>
-  <p class="comment-form-entry">On <cite dir="auto">{target.title}</cite></p>
+  <p class="comment-form-entry">On <cite dir="auto">{entryHref ? <a href={entryHref}>{target.title}</a> : target.title}</cite></p>
   {target.parent && (
     <blockquote class="comment-form-parent">
       <p dir="auto">{target.parent.body}</p>
