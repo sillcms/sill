@@ -99,9 +99,46 @@ Publishing works as it does in other static-mode installations:
 
 A retry of a failed upload uses that run's build while it is still the current build and `CLOUDFLARE_PAGES_PROJECT` and `SITE_URL` are unchanged; it does not build the site again. Retrying a successful publish, or a failure whose build is no longer current or whose project or site address changed, builds again. An upload is refused before it starts when the build has more than 20,000 files or a file larger than 25 MiB.
 
+## Delete earlier deployments
+
+Each upload makes a new deployment, and Sill deletes none. Every deployment keeps an address of its own, such as `https://abc123.example-site.pages.dev`, with the pages as they were at that upload. Cloudflare keeps a project's 100 most recent deployments and its current production deployment; it deletes other deployments after 30 days.
+
+After you unpublish something that must not stay readable, wait until the next upload has finished, then delete the older deployments. List them from the checkout, with the token and account id in the environment:
+
+```sh
+cd web
+CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token> \
+  ./node_modules/.bin/wrangler pages deployment list --project-name example-site
+```
+
+Delete each deployment made before that upload, by its id:
+
+```sh
+CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token> \
+  ./node_modules/.bin/wrangler pages deployment delete <deployment-id> --project-name example-site
+```
+
+Wrangler asks you to confirm. Add `--force` for a deployment that has a branch alias. Cloudflare does not delete the latest deployment of a branch. A deleted deployment's address stops working.
+
+You can also require a sign-in for the deployment addresses: in the Cloudflare dashboard, open **Workers & Pages**, select the project, then **Settings** > **General** > **Enable access policy**. This protects only the deployment addresses, not the project's `pages.dev` address or your own domain.
+
 ## Use your own domain
 
 Add the domain as a custom domain of the Pages project in the Cloudflare dashboard and follow its DNS instructions. Then change `SITE_URL` in `.env` to the domain's `https://` address and restart Sill. Use **Republish site** in **Publishing** so the next build writes the new address into the pages and uploads them.
+
+## Stop publishing to Cloudflare Pages
+
+When you switch the site to live, Sill uploads nothing more and deletes nothing at Cloudflare. The copy there stays online as last uploaded, including pages you unpublish afterwards, and **Publishing** says so in the Cloudflare Pages rows. Remove the copy or replace it in Cloudflare.
+
+To remove it, delete the Pages project:
+
+1. If the project has a custom domain, delete the domain's CNAME record for the project in the domain's **DNS** records first, then remove the domain under the project's **Custom domains**.
+2. In the Cloudflare dashboard, open **Workers & Pages** and select the project.
+3. Select **Settings** > **General** > **Delete project**.
+
+To keep the project and its domain, replace the copy instead: put the page visitors should see in a folder and upload that folder with `wrangler pages deploy`, as in [Create the Pages project](#create-the-pages-project). Then delete the earlier deployments, as described in [Delete earlier deployments](#delete-earlier-deployments).
+
+After you remove `pages` from `PUBLISHERS`, **Publishing** no longer shows the Cloudflare Pages rows, but the copy stays online until you remove it.
 
 ## Visitor comments
 

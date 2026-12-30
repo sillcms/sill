@@ -342,6 +342,10 @@ func recordPagesFailure(outputDir, project, siteURL, buildName string, runID int
 	return publishErr
 }
 
+// PagesLeftOnline is the failure the admin shows when the site is no longer
+// static but an upload is on record: Sill deletes nothing at Cloudflare.
+const PagesLeftOnline = "The site is no longer published as static files. The copy at Cloudflare Pages stays online as last uploaded; remove or replace it at Cloudflare."
+
 // PagesState is the last Cloudflare Pages upload result the admin may show.
 type PagesState struct {
 	Project    string     `json:"project"`
