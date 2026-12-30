@@ -107,11 +107,20 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
   const publishing = historyQuery.data?.runs.find(
     (entry) => entry.status === 'running' && (entry.kind === 'publish' || entry.kind === 'republish'),
   );
+  const failed = liveQuery.data?.latest_failed ?? null;
+  const published = !publishing && !failed && live !== null;
   return (
     <Card
       title="Cloudflare Pages"
-      actions={publishing ? <Badge tone="info">Publishing</Badge> : <Badge tone="ok">Connected</Badge>}
+      actions={
+        publishing ? <Badge tone="info">Publishing</Badge> : published ? <Badge tone="ok">Live</Badge> : <Badge tone="ok">Connected</Badge>
+      }
     >
+      {published && (
+        <p role="status" className="pb-good">
+          Published. The new version is online.
+        </p>
+      )}
       {publishing && (
         <div role="status" className="pb-progress">
           <div className="pb-progress-line">

@@ -561,3 +561,20 @@ test('a running publish is announced on the host card', async () => {
   expect(host.querySelector('[role="progressbar"][aria-label="Publish progress"]')).not.toBeNull();
   expect(host.querySelector('[role="status"]')?.textContent).toContain('Uploading the files');
 });
+
+test('a finished publish is announced live on the host card', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Published. The new version is online.') === true, 'the published state');
+
+  const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  expect(card?.textContent).toContain('Live');
+  expect(card?.querySelector('[role="status"]')?.textContent).toBe('Published. The new version is online.');
+  expect(card?.textContent).not.toContain('Last publish failed');
+});
