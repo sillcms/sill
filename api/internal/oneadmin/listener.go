@@ -63,8 +63,11 @@ func NewHandler(cfg Config) http.Handler {
 	mediaProxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(siteTarget)
+			r.Out.Header.Del("Cookie")
+			r.Out.Header.Del("Authorization")
 		},
 		ModifyResponse: func(r *http.Response) error {
+			r.Header.Del("Set-Cookie")
 			r.Header.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 			r.Header.Set("X-Content-Type-Options", "nosniff")
 			return nil

@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -84,5 +86,48 @@ func TestAdminPortServesUploadedImages(t *testing.T) {
 		if got := res.Header().Get("Content-Length"); got != "19" {
 			t.Errorf("%s Content-Length = %q, want 19", method, got)
 		}
+	}
+}
+
+func TestAdminMediaStripsCredentialsAndCookies(t *testing.T) {
+	target, err := url.Parse(frontDoor(t, "photo.png", "image/png", []byte("\x89PNG\r\n\x1a\nimage bytes")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := httputil.NewSingleHostReverseProxy(target)
+	peer.ModifyResponse = func(r *http.Response) error {
+		r.Header.Add("Set-Cookie", "session=untrusted; Path=/")
+		r.Header.Set("Content-Security-Policy", "script-src 'unsafe-inline'")
+		r.Header.Set("X-Content-Type-Options", "unsafe")
+		return nil
+	}
+	seen := make(chan http.Header, 1)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Clone()
+		peer.ServeHTTP(w, r)
+	}))
+	defer gateway.Close()
+	handler := oneadmin.NewHandler(oneadmin.Config{SiteOrigin: gateway.URL})
+	req := httptest.NewRequest(http.MethodGet, "/media/photo.png", nil)
+	req.Header.Set("Cookie", "session=admin")
+	req.Header.Set("Authorization", "Bearer admin")
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.Code)
+	}
+	for name, values := range <-seen {
+		if name == "Cookie" || name == "Authorization" {
+			t.Errorf("forwarded %s = %q", name, values)
+		}
+	}
+	if got := res.Header().Values("Set-Cookie"); len(got) != 0 {
+		t.Errorf("returned Set-Cookie = %q", got)
+	}
+	if got := res.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+		t.Errorf("CSP = %q, want sandbox", got)
+	}
+	if got := res.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("nosniff = %q", got)
 	}
 }
