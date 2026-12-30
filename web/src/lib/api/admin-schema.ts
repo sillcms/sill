@@ -1155,7 +1155,7 @@ export interface paths {
         };
         /**
          * List where a file is used
-         * @description Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file. themes lists the theme options that name the file, such as a logo.
+         * @description Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file. themes lists the theme options that name the file, such as a logo, and settings names the site settings that use it.
          */
         get: operations["getMediaUsage"];
         put?: never;
@@ -11402,6 +11402,8 @@ export interface operations {
                             /** @description The option's label */
                             option: string;
                         }[];
+                        /** @description Site settings that use the file, such as the site icon. */
+                        settings: string[];
                     };
                 };
             };

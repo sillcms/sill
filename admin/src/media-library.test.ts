@@ -86,24 +86,27 @@ test('the delete warning never calls unknown usage unused', () => {
   });
   expect(deleteWarning(undefined)).toContain("Couldn't check");
   expect(deleteWarning(undefined)).not.toContain('No entry uses');
-  expect(deleteWarning({ data: [], hidden: 0, themes: [] })).toBe('No entry uses this file. This cannot be undone.');
-  expect(deleteWarning({ data: [], hidden: 2, themes: [] })).toBe(
+  expect(deleteWarning({ data: [], hidden: 0, themes: [], settings: [] })).toBe('No entry uses this file. This cannot be undone.');
+  expect(deleteWarning({ data: [], hidden: 2, themes: [], settings: [] })).toBe(
     "Used in 2 places, 2 of them in entries you can't open. Those entries will show a broken image.",
   );
-  expect(deleteWarning({ data: [use('published'), use('draft')], hidden: 0, themes: [] })).toBe(
+  expect(deleteWarning({ data: [use('published'), use('draft')], hidden: 0, themes: [], settings: [] })).toBe(
     'Used in 2 places, 1 of them published. Those entries will show a broken image.',
   );
   const logo = [{ theme: 'Business', option: 'Logo' }];
-  expect(deleteWarning({ data: [], hidden: 0, themes: logo })).toBe(
+  expect(deleteWarning({ data: [], hidden: 0, themes: logo, settings: [] })).toBe(
     'The theme Business uses it (Logo). The site will show without it. This cannot be undone.',
   );
-  expect(deleteWarning({ data: [use('draft')], hidden: 0, themes: logo })).toBe(
+  expect(deleteWarning({ data: [use('draft')], hidden: 0, themes: logo, settings: [] })).toBe(
     'Used in 1 place. Those entries will show a broken image. The theme Business uses it (Logo).',
+  );
+  expect(deleteWarning({ data: [], hidden: 0, themes: [], settings: ['Site icon'] })).toBe(
+    'Settings use it (Site icon). The site will show without it. This cannot be undone.',
   );
 });
 
 test('cached usage is unknown while it refetches (#283 review)', () => {
-  const cached = { data: [], hidden: 0, themes: [] };
+  const cached = { data: [], hidden: 0, themes: [], settings: [] };
   expect(knownUsage({ data: cached, isFetching: true, isError: false })).toBeUndefined();
   expect(deleteWarning(knownUsage({ data: cached, isFetching: true, isError: false }))).not.toContain('No entry uses');
   expect(knownUsage({ data: cached, isFetching: false, isError: true })).toBeUndefined();
