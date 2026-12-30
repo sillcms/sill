@@ -824,3 +824,26 @@ test('a conflict because someone else changed the connection refreshes the card 
   expect(host.textContent).toContain('site-three');
   expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
 });
+
+test('too many key tries shows the wait message in the dialog and keeps the key there', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return new Response(JSON.stringify({ detail: 'too many publishing host key checks' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/problem+json', 'Retry-After': '42' },
+      });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey('cf-secret-key');
+  await waitFor(() => dialog().textContent?.includes('Too many attempts. Wait a few minutes and try again.') === true, 'the too-many-tries message');
+
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  expect(key?.value).toBe('cf-secret-key');
+  expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('Too many attempts. Wait a few minutes and try again.');
+});
