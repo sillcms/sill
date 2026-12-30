@@ -106,6 +106,8 @@ The first upload does not run by itself just because the connection exists. Use 
 
 The connection is to one Cloudflare project, not to its name. Sill checks the project directly before it starts the upload and again afterwards. A project that was deleted and created again under the same name is refused, or, when that happened during the upload, the publish is recorded as failed. In that second case the new project may already have received the files, because Wrangler finds the project by name.
 
+When the card says that the project no longer exists or is not the one that was connected, creating it at Cloudflare is not enough: the new project has another id. Create it or pick another one, choose **Disconnect**, connect again as described above, and use **Publish now**.
+
 **Replace key** checks a new token before it replaces the saved one. **Disconnect** first asks for confirmation; it deletes the saved token and stops publishing, while the files already on Cloudflare stay online until you remove them there.
 
 After a backup restore, publishing stays off until an administrator turns it on again from the card. This makes sure a restored token is not used before someone checks the connection.

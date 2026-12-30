@@ -79,7 +79,7 @@ func TestAProjectThatChangedDuringTheUploadIsAFailedPublish(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprint(w, `{"success":false,"errors":[{"code":8000007,"message":"Project not found."}],"messages":[],"result":null}`)
-		}, "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`."},
+		}, "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			connection, state, err := uploadOnce(t, tc.after)

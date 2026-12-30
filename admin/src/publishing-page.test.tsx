@@ -324,7 +324,7 @@ test('the live card shows the Cloudflare Pages address, upload time and failure'
           project: 'site-one',
           url: 'https://site-one.pages.dev',
           uploaded_at: '2026-12-17T10:00:04Z',
-          failure: 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.',
+          failure: 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin.',
         },
       });
     }
@@ -336,7 +336,7 @@ test('the live card shows the Cloudflare Pages address, upload time and failure'
 
   expect(host.textContent).toContain('Cloudflare Pages');
   expect(host.textContent).toContain('Last upload');
-  expect(host.textContent).toContain('The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.');
+  expect(host.textContent).toContain('The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin.');
   expect(host.querySelector('a[href="https://site-one.pages.dev"]')).not.toBeNull();
 });
 
@@ -349,7 +349,7 @@ const fixedFailureReasons = [
   'The site is too large for Cloudflare Pages.',
   'The Cloudflare Pages upload is not signed in.',
   'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.',
-  'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.',
+  'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin.',
   'The Cloudflare Pages upload took longer than the upload timeout.',
   'The Cloudflare Pages upload failed; the server log has the details.',
   'The deploy failed; the server log has the details.',
@@ -1418,12 +1418,12 @@ const publishFailureCases = [
   {
     name: 'too large',
     reason: 'The site is too large for Cloudflare Pages.',
-    text: 'The site is too large for Cloudflare Pages. Publish to a different host or make the site smaller. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
+    text: 'The site is too large for Cloudflare Pages, which takes at most 20,000 files of up to 25 MiB each. Make the site smaller, then publish again. For another host, create the files under Host it yourself. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
   },
   {
     name: 'project missing',
-    reason: 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.',
-    text: 'The Cloudflare Pages project is missing, so nothing was uploaded. Create the project at Cloudflare or disconnect and choose another one, then publish again. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
+    reason: 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin.',
+    text: 'The Cloudflare Pages project no longer exists. Create it at Cloudflare, then disconnect and connect again, or disconnect and connect another one. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
   },
   {
     name: 'timed out',

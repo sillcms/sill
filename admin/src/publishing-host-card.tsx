@@ -383,10 +383,10 @@ function publishFailureText(reason: string, lastPublishedAt: string | null): str
     return `Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again.${lastGood}`;
   }
   if (reason === PAGES_TOO_LARGE) {
-    return `The site is too large for Cloudflare Pages. Publish to a different host or make the site smaller.${lastGood}`;
+    return `The site is too large for Cloudflare Pages, which takes at most 20,000 files of up to 25 MiB each. Make the site smaller, then publish again. For another host, create the files under Host it yourself.${lastGood}`;
   }
   if (reason === PAGES_PROJECT_MISSING) {
-    return `The Cloudflare Pages project is missing, so nothing was uploaded. Create the project at Cloudflare or disconnect and choose another one, then publish again.${lastGood}`;
+    return `The Cloudflare Pages project no longer exists. Create it at Cloudflare, then disconnect and connect again, or disconnect and connect another one.${lastGood}`;
   }
   if (reason === PAGES_PROJECT_REPLACED) {
     return `The project at Cloudflare is not the one that was connected. Disconnect, then connect again.${lastGood}`;

@@ -22,7 +22,8 @@ func (t standInTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // cloudflareWithProject is the Cloudflare client against a stand-in whose
-// account accepts every key and holds the project "site" under the given id.
+// account accepts every key and holds the project "site" under the given id, or
+// no project for an empty id.
 func cloudflareWithProject(t *testing.T, id string) deploy.Host {
 	t.Helper()
 	project := fmt.Sprintf(`{"id":%q,"name":"site","subdomain":"site.pages.dev","domains":["site.pages.dev"],"production_branch":"main"}`, id)
@@ -32,8 +33,13 @@ func cloudflareWithProject(t *testing.T, id string) deploy.Host {
 		"/client/v4/accounts/acct-1/pages/projects/site":              project,
 		"/client/v4/accounts/acct-1/pages/projects/site/upload-token": `{"jwt":"upload-token"}`,
 	} {
-		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
+			if id == "" && !strings.HasSuffix(r.URL.Path, "/projects") {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = fmt.Fprint(w, `{"success":false,"errors":[{"code":8000007,"message":"Project not found."}],"messages":[],"result":null}`)
+				return
+			}
 			_, _ = fmt.Fprintf(w, `{"success":true,"errors":[],"messages":[],"result_info":{"total_pages":1},"result":%s}`, result)
 		})
 	}
@@ -46,7 +52,7 @@ func cloudflareWithProject(t *testing.T, id string) deploy.Host {
 	return deploy.NewCloudflareHost(&http.Client{Transport: standInTransport{target: target}})
 }
 
-func TestAStoredConnectionCheckRefusesAReplacedProject(t *testing.T) {
+func TestAStoredConnectionCheckRefusesAReplacedOrDeletedProject(t *testing.T) {
 	const connectionPath = "/api/v1/admin/integrations/publishing/connection"
 	for _, tc := range []struct {
 		name, method, path, body string
@@ -60,7 +66,12 @@ func TestAStoredConnectionCheckRefusesAReplacedProject(t *testing.T) {
 			for _, project := range []struct {
 				id   string
 				want int
-			}{{"project-id", tc.accepted}, {"replacement-project-id", http.StatusUnprocessableEntity}} {
+				says string
+			}{
+				{"project-id", tc.accepted, ""},
+				{"replacement-project-id", http.StatusUnprocessableEntity, "is not the one that was connected; disconnect, then connect again"},
+				{"", http.StatusUnprocessableEntity, "no longer exists; create it at the host, then disconnect and connect again"},
+			} {
 				host := cloudflareWithProject(t, project.id)
 				app, pool := newApp(t, func(d *httpapi.Deps) { d.PublishingHosts = map[string]deploy.Host{"cloudflare": host} })
 				if _, err := pool.Exec(t.Context(), `DELETE FROM host_connections`); err != nil {
@@ -79,20 +90,20 @@ func TestAStoredConnectionCheckRefusesAReplacedProject(t *testing.T) {
 
 				status, body := requestIfMatch(t, app, tc.method, tc.path, adminToken, tc.body, quotedHostVersion(connection.Version))
 				if status != project.want {
-					t.Errorf("%s with project %s at Cloudflare = %d %s, want %d", tc.name, project.id, status, body, project.want)
+					t.Errorf("%s with project %q at Cloudflare = %d %s, want %d", tc.name, project.id, status, body, project.want)
 				}
 				if status != http.StatusUnprocessableEntity {
 					continue
 				}
-				if !strings.Contains(string(body), `"field":"project"`) || !strings.Contains(string(body), "disconnect, then connect again") {
-					t.Errorf("%s for a replaced project = %s, want the project field and the next step", tc.name, body)
+				if !strings.Contains(string(body), `"field":"project"`) || !strings.Contains(string(body), project.says) {
+					t.Errorf("%s with project %q at Cloudflare = %s, want the project field and %q", tc.name, project.id, body, project.says)
 				}
 				after, err := store.Connection(t.Context())
 				if err != nil {
 					t.Fatal(err)
 				}
 				if after.Version != connection.Version {
-					t.Errorf("%s for a replaced project changed the connection: %+v", tc.name, after)
+					t.Errorf("%s with project %q at Cloudflare changed the connection: %+v", tc.name, project.id, after)
 				}
 			}
 		})

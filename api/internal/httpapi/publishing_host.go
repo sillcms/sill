@@ -203,7 +203,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		}
 		if _, err := host.Test(c.Context(), creds); err != nil {
 			countRefusedPublishingKey(c, keyChecks, err)
-			return publishingHostError(err)
+			return storedPublishingHostError(err)
 		}
 		if err := host.TestPublish(c.Context(), creds); err != nil {
 			countRefusedPublishingKey(c, keyChecks, err)
@@ -264,7 +264,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 			}
 			if _, err := host.Test(c.Context(), creds); err != nil {
 				countRefusedPublishingKey(c, keyChecks, err)
-				return publishingHostError(err)
+				return storedPublishingHostError(err)
 			}
 			if err := host.TestPublish(c.Context(), creds); err != nil {
 				countRefusedPublishingKey(c, keyChecks, err)
@@ -318,7 +318,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		creds := deploy.HostCredentials{Token: in.Key, AccountID: connection.AccountID, Project: connection.Project, ProjectID: connection.ProjectID, Branch: "main"}
 		if _, err := host.Test(c.Context(), creds); err != nil {
 			countRefusedPublishingKey(c, keyChecks, err)
-			return publishingHostError(err)
+			return storedPublishingHostError(err)
 		}
 		if err := host.TestPublish(c.Context(), creds); err != nil {
 			countRefusedPublishingKey(c, keyChecks, err)
@@ -367,6 +367,20 @@ func publishingHostPublishError(err error) error {
 	return publishingHostError(err)
 }
 
+// storedPublishingHostError is publishingHostError for a check of the stored
+// connection, where a missing or replaced project needs a new connection: a
+// project created again under the same name has another id.
+func storedPublishingHostError(err error) error {
+	switch {
+	case errors.Is(err, deploy.ErrHostProjectMissing):
+		return deploy.ValidationError{Msg: "the project no longer exists; create it at the host, then disconnect and connect again", Field: "project"}
+	case errors.Is(err, deploy.ErrHostProjectReplaced):
+		return deploy.ValidationError{Msg: "the project at the host is not the one that was connected; disconnect, then connect again", Field: "project"}
+	default:
+		return publishingHostError(err)
+	}
+}
+
 // publishingHostError turns the fixed host failures into field validation
 // without copying a host response body into the answer.
 func publishingHostError(err error) error {
@@ -377,8 +391,6 @@ func publishingHostError(err error) error {
 		return deploy.ValidationError{Msg: "the host refused the API key", Field: "key"}
 	case errors.Is(err, deploy.ErrHostProjectMissing):
 		return deploy.ValidationError{Msg: "the host project does not exist", Field: "project"}
-	case errors.Is(err, deploy.ErrHostProjectReplaced):
-		return deploy.ValidationError{Msg: "the project at the host is not the one that was connected; disconnect, then connect again", Field: "project"}
 	default:
 		return err
 	}

@@ -270,7 +270,7 @@ exit 1
 	if stateErr != nil {
 		t.Fatalf("ReadPagesState: %v", stateErr)
 	}
-	want := "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`."
+	want := "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin."
 	if state.Failure != want {
 		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
 	}
@@ -313,7 +313,7 @@ printf '%s
 	if stateErr != nil {
 		t.Fatalf("ReadPagesState: %v", stateErr)
 	}
-	want := "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`."
+	want := "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin."
 	if state.Failure != want {
 		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
 	}
