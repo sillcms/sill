@@ -3,11 +3,13 @@ package httpapi_test
 import (
 	"bytes"
 	"encoding/json"
+	"gocms/api/internal/auth"
 	"net/http"
 	"strings"
 	"testing"
 
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/testdb"
 )
 
 type publishingStatus struct {
@@ -182,5 +184,106 @@ func TestPublishingHostSettingsReplaceKeyRetestAndDisconnect(t *testing.T) {
 	want := []string{"publishing.host_connect", "publishing.host_retest", "publishing.host_settings", "publishing.host_settings", "publishing.host_replace_key", "publishing.host_retest", "publishing.host_disconnect"}
 	if strings.Join(actions, ",") != strings.Join(want, ",") {
 		t.Fatalf("audit actions = %v, want %v", actions, want)
+	}
+}
+
+func TestPublishingHostKeyChecksAreLimitedAndFailuresCountDouble(t *testing.T) {
+	app, _ := newApp(t)
+	check := `{"kind":"cloudflare","key":"bad-key","account_id":"acct-1"}`
+	for i := 1; i <= 5; i++ {
+		status, body := request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/test", adminToken, check)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("bad key check %d = %d %s, want 422", i, status, body)
+		}
+	}
+	status, body := request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/test", adminToken, check)
+	if status != http.StatusTooManyRequests {
+		t.Fatalf("sixth failed key check = %d %s, want 429 because failures count double", status, body)
+	}
+}
+
+func TestPublishingHostRoutesRefuseRolesAndScopedTokens(t *testing.T) {
+	app, pool := newApp(t)
+	editor := roleToken(t, pool, "editor")
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/integrations/publishing", editor, "")
+	if status != http.StatusOK {
+		t.Fatalf("editor read = %d %s, want 200", status, body)
+	}
+	status, body = request(t, app, http.MethodGet, "/api/v1/admin/integrations/publishing", roleToken(t, pool, "author"), "")
+	if status != http.StatusForbidden {
+		t.Fatalf("author read = %d %s, want 403", status, body)
+	}
+	check := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1"}`
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/test", editor, check)
+	if status != http.StatusForbidden || !strings.Contains(string(body), `"required_capability":"integrations:manage"`) {
+		t.Fatalf("editor key check = %d %s, want 403 naming integrations:manage", status, body)
+	}
+
+	adminID := testdb.User(t, pool, "administrator")
+	scoped := scopedToken(t, pool, adminID, auth.CapIntegrationsManage)
+	for _, route := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/v1/admin/integrations/publishing/test", check},
+		{http.MethodPut, "/api/v1/admin/integrations/publishing/connection", `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`},
+		{http.MethodPost, "/api/v1/admin/integrations/publishing/connection/test", `{}`},
+		{http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", ""},
+		{http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", `{"key":"replacement-key"}`},
+	} {
+		status, body = request(t, app, route.method, route.path, scoped, route.body)
+		if status != http.StatusForbidden || !strings.Contains(string(body), "scoped tokens") {
+			t.Errorf("scoped %s %s = %d %s, want a scoped-token refusal", route.method, route.path, status, body)
+		}
+	}
+	if countRows(t, pool, `SELECT count(*) FROM host_connections`) != 0 {
+		t.Fatal("a scoped token wrote a host connection")
+	}
+}
+
+func TestPublishingHostCredentialWritesNeedSecondStepProof(t *testing.T) {
+	app, pool, store := twoStepApp(t, trustEveryProxy)
+	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
+	cookie, secret, actorID := trustedAdmin(t, app, pool, store)
+	connect := preparedAction{
+		path: "/api/v1/admin/integrations/publishing/connection",
+		body: `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`,
+		unchanged: func() bool {
+			return countRows(t, pool, `SELECT count(*) FROM host_connections`) == 0
+		},
+	}
+	resp, body := sendProtected(t, app, cookie, connect, http.MethodPut)
+	assertSecondStepProblem(t, resp, body)
+	if !connect.unchanged() {
+		t.Fatal("connect wrote without the second-step proof")
+	}
+
+	hostStore := mustHostConnectionStore(t, pool)
+	if _, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev", CreatedBy: actorID,
+	}, "good-key"); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []preparedAction{
+		{path: "/api/v1/admin/integrations/publishing/connection/test", body: `{}`},
+		{path: "/api/v1/admin/integrations/publishing/connection/replace-key", body: `{"key":"replacement-key"}`},
+		{path: "/api/v1/admin/integrations/publishing/connection", body: ``},
+	} {
+		method := http.MethodPost
+		if action.path == "/api/v1/admin/integrations/publishing/connection" {
+			method = http.MethodDelete
+		}
+		resp, body := sendProtected(t, app, cookie, action, method)
+		assertSecondStepProblem(t, resp, body)
+	}
+
+	proofSecondStep(t, app, pool, cookie, secret)
+	if err := hostStore.Disconnect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = sendProtected(t, app, cookie, connect, http.MethodPut)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("connect after proof = %d %s, want 200", resp.StatusCode, body)
 	}
 }

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -28,6 +29,8 @@ type publishingHostTestResult struct {
 }
 
 func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
+	keyChecks := auth.NewRateLimiter(10, time.Minute)
+	limited := limitBy(keyChecks, byUser, "too many publishing host key checks")
 	adm.Get("/integrations/publishing", auth.Require(auth.CapIntegrationsRead), func(c fiber.Ctx) error {
 		status := publishingHostStatus{Environment: d.PublishingHostEnv}
 		if d.HostConnections != nil {
@@ -43,7 +46,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusOK, status)
 	})
 
-	adm.Post("/integrations/publishing/test", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
+	adm.Post("/integrations/publishing/test", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), limited, func(c fiber.Ctx) error {
 		in, err := bindBody[publishingHostKeyInput](c)
 		if err != nil {
 			return err
@@ -54,12 +57,13 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		}
 		projects, err := host.Projects(c.Context(), creds)
 		if err != nil {
+			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostError(err)
 		}
 		return sendData(c, fiber.StatusOK, publishingHostTestResult{OK: true, Projects: projects})
 	})
 
-	adm.Put("/integrations/publishing/connection", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
+	adm.Put("/integrations/publishing/connection", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), limited, func(c fiber.Ctx) error {
 		if d.HostConnections == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
 		}
@@ -73,6 +77,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		}
 		project, err := host.EnsureProject(c.Context(), creds, in.Project)
 		if err != nil {
+			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostError(err)
 		}
 		u, _ := auth.UserFromContext(c)
@@ -150,7 +155,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 
-	adm.Post("/integrations/publishing/connection/replace-key", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
+	adm.Post("/integrations/publishing/connection/replace-key", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), limited, func(c fiber.Ctx) error {
 		if d.HostConnections == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
 		}
@@ -173,6 +178,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		}
 		creds := deploy.HostCredentials{Token: in.Key, AccountID: connection.AccountID, Project: connection.Project, Branch: "main"}
 		if _, err := host.Test(c.Context(), creds); err != nil {
+			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostError(err)
 		}
 		if err := d.HostConnections.ReplaceToken(c.Context(), in.Key); err != nil {
@@ -192,6 +198,14 @@ func publishingHostCredentials(d Deps, in publishingHostKeyInput) (deploy.Host, 
 		return nil, deploy.HostCredentials{}, deploy.ValidationError{Msg: "key is required", Field: "key"}
 	}
 	return host, deploy.HostCredentials{Token: in.Key, AccountID: in.AccountID, Project: in.Project, Branch: "main"}, nil
+}
+
+// countRefusedPublishingKey counts a refused key a second time against the
+// shared limit, so probing keys spends the allowance twice as fast.
+func countRefusedPublishingKey(c fiber.Ctx, limiter *auth.RateLimiter, err error) {
+	if errors.Is(err, deploy.ErrHostKeyRefused) {
+		limiter.Decide(byUser(c))
+	}
 }
 
 // publishingHostError turns the fixed host failures into field validation
