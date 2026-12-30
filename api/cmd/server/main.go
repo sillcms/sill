@@ -529,7 +529,7 @@ func main() {
 		pagesProject, pagesOutputDir = cfg.CloudflarePagesProject, cfg.StaticOutputDir
 	}
 	// Read once here, so no visitor request queries for it.
-	commentTokens, err := comments.LoadTokenSigner(ctx, pool, sessionSecret)
+	commentTokens, err := commentSigner(ctx, pool, sessionSecret)
 	if err != nil {
 		fatal("comment form key", err)
 	}

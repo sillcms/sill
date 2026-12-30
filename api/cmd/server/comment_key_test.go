@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"gocms/api/internal/comments"
 	"gocms/api/internal/config"
 	"gocms/api/internal/testdb"
 )
@@ -20,7 +19,7 @@ func TestCommentTokenIsNotSignedWithTheSessionKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer, err := comments.LoadTokenSigner(t.Context(), pool, secret)
+	signer, err := commentSigner(t.Context(), pool, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
