@@ -47,7 +47,7 @@ func TestTermSlugsCanonicaliseUnicodeOnWrites(t *testing.T) {
 		t.Fatalf("updated slug = %q, want café-term", updated.Slug)
 	}
 
-	bad := validInput("ab‮cd", "en")
+	bad := validInput("ab\u202ecd", "en")
 	if _, err := store.Create(ctx, bad); err == nil {
 		t.Fatal("create with a bidi control succeeded, want validation refusal")
 	} else {

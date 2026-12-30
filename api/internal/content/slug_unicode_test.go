@@ -43,7 +43,7 @@ func TestEntrySlugsCanonicaliseUnicodeOnWrites(t *testing.T) {
 		t.Fatalf("canonical duplicate error = %v, want ErrConflict", err)
 	}
 
-	bad := validInput("ab‌cd", "en")
+	bad := validInput("ab\u200ccd", "en")
 	if _, err := store.Create(ctx, bad, editor); err == nil {
 		t.Fatal("create with ZWNJ succeeded, want validation refusal")
 	} else {

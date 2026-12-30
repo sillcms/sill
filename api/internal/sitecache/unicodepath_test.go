@@ -28,7 +28,7 @@ func (o *pathOrigin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	o.mu.Unlock()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Cache-Tags", "entry:one")
-	fmt.Fprintf(w, "<html>%s</html>", r.URL.Path)
+	_, _ = fmt.Fprintf(w, "<html>%s</html>", r.URL.Path)
 }
 
 func (o *pathOrigin) sentPaths() []string {
