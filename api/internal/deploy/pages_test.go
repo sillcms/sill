@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -742,5 +743,32 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.page
 	}
 	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
 		t.Fatalf("temporary directory after the upload holds %v, %v; want nothing", left, err)
+	}
+}
+
+func TestPagesPublisherKeepsTheCheckoutsCommitFromWrangler(t *testing.T) {
+	outputDir := t.TempDir()
+	logDir := t.TempDir()
+	webDir := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", webDir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	gitLog := filepath.Join(logDir, "git")
+	command := writeFakeWrangler(t, logDir, `
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo checkout; else echo "no checkout"; fi > `+gitLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	got, err := os.ReadFile(gitLog)
+	if err != nil {
+		t.Fatalf("read git result: %v", err)
+	}
+	if string(got) != "no checkout\n" {
+		t.Fatalf("git in the upload saw %q, want no checkout", got)
 	}
 }

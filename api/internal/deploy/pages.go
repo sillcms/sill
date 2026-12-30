@@ -107,8 +107,11 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		"CLOUDFLARE_ACCOUNT_ID":     p.AccountID,
 		"CLOUDFLARE_API_TOKEN":      p.Token,
 		"WRANGLER_OUTPUT_FILE_PATH": outputPath,
-		"WRANGLER_SEND_METRICS":     "false",
-		"CI":                        "true",
+		// Wrangler sends the checkout's last commit with a deployment. A git
+		// directory that does not exist leaves it nothing to read.
+		"GIT_DIR":               filepath.Join(resultDir, "no-git"),
+		"WRANGLER_SEND_METRICS": "false",
+		"CI":                    "true",
 	})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
