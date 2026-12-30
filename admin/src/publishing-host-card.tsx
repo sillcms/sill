@@ -439,7 +439,13 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
       await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
       onClose();
     } catch (err) {
-      applyServerErrors(err, setError, connectFields);
+      if (err instanceof ApiError && err.status === 409) {
+        clearSecret();
+        await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
+        onClose();
+      } else {
+        applyServerErrors(err, setError, connectFields);
+      }
     } finally {
       setConnecting(false);
     }

@@ -919,3 +919,33 @@ for (const failure of publishFailureCases) {
     expect(card?.querySelector('[role="status"]')?.textContent).toBe(failure.text);
   });
 }
+
+test('a connect conflict closes the dialog and shows the connection someone else made', async () => {
+  let status: unknown = { connected: false, environment: null, connection: null };
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
+      status = { connected: true, environment: null, connection: hostConnection({ project: 'site-three', project_id: 'p3', address: 'https://site-three.pages.dev' }) };
+      return Response.json(
+        { detail: 'a publishing host is already connected' },
+        { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey('cf-secret-key');
+  await waitFor(() => dialog().querySelector('select[name="project"]') !== null, 'the project select');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the dialog to close after the conflict');
+
+  await waitFor(() => host.textContent?.includes('site-three') === true, 'the other connection');
+  expect(document.body.innerHTML).not.toContain('cf-secret-key');
+});
