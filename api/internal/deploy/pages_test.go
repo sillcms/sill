@@ -856,3 +856,58 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.page
 		t.Fatalf("WRANGLER_WRITE_LOGS = %q, want false", got)
 	}
 }
+
+func TestPagesPublisherKeepsTheEndOfFullOutputWithoutASecret(t *testing.T) {
+	outputDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	// 65,500 bytes, then 36 more: exactly 64 KiB.
+	command := writeFakeWrangler(t, t.TempDir(), `
+awk 'BEGIN { for (i = 0; i < 655; i++) printf "%099d\n", 0 }' >&2
+printf '%s' 'last error: Authentication error 101' >&2
+exit 1
+`)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	publisher.Token = "QzXv-made-up-token-of-forty-characters-1"
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the upload failure")
+	}
+	text := logs.String()
+	if !strings.Contains(text, "last error: Authentication error 101") {
+		t.Fatalf("server log misses the end of the upload output: %q", text[max(0, len(text)-200):])
+	}
+}
+
+func TestPagesPublisherLeavesNoPartOfTheAccountIDWhereOutputIsCut(t *testing.T) {
+	outputDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	// 65,520 bytes, then the account id over the 64 KiB mark.
+	command := writeFakeWrangler(t, t.TempDir(), `
+awk 'BEGIN { for (i = 0; i < 655; i++) printf "%099d\n", 0 }' >&2
+printf '%020d' 0 >&2
+printf '%s' "$CLOUDFLARE_ACCOUNT_ID" >&2
+exit 1
+`)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	publisher.Token = "QzXv-made-up-token-of-forty-characters-1"
+	publisher.AccountID = "JkWp-made-up-account-id-of-32-ch"
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the upload failure")
+	}
+	text := logs.String()
+	if !strings.Contains(text, "000000") {
+		t.Fatalf("server log misses the upload output:\n%.500s", text)
+	}
+	if strings.Contains(text, "JkWp") {
+		t.Fatalf("server log carries part of the account id: %q", text[strings.Index(text, "JkWp"):])
+	}
+}

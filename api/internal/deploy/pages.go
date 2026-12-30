@@ -136,7 +136,7 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if err := cmd.Run(); err != nil {
 		// Standard output stays unread: after some errors Wrangler reports
 		// the account there, with its email and every account's name and id.
-		logPagesUploadOutput(ctx, stderr.redacted(p.Token), p.Token, p.AccountID)
+		logPagesUploadOutput(ctx, stderr.redacted(p.Token, p.AccountID), p.Token, p.AccountID)
 		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) {
 			return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, ReasonPagesTimedOut,
 				withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))
@@ -180,19 +180,28 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 
 func (b *limitedBuffer) String() string { return b.buf.String() }
 
-// redacted replaces the token and, when the output reached the limit, drops
-// the end, where the cut can have left the first part of a token.
-func (b *limitedBuffer) redacted(token string) string {
+// redacted replaces the secrets and, when the output reached the limit, drops
+// an end that is the first part of one of them, which the cut can have left.
+func (b *limitedBuffer) redacted(secrets ...string) string {
 	out := b.String()
-	if token == "" {
+	full := len(out) == b.limit
+	for _, secret := range secrets {
+		if secret != "" {
+			out = strings.ReplaceAll(out, secret, "[redacted]")
+		}
+	}
+	if !full {
 		return out
 	}
-	full := len(out) == b.limit
-	out = strings.ReplaceAll(out, token, "[redacted]")
-	if full {
-		out = out[:max(0, len(out)-len(token)+1)]
+	cut := 0
+	for _, secret := range secrets {
+		for n := len(secret) - 1; n > cut; n-- {
+			if strings.HasSuffix(out, secret[:n]) {
+				cut = n
+			}
+		}
 	}
-	return out
+	return out[:len(out)-cut]
 }
 
 func logPagesUploadOutput(ctx context.Context, output, token, accountID string) {
