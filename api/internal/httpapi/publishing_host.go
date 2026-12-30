@@ -146,6 +146,17 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 			if err := secondStepMissing(c, d); err != nil {
 				return err
 			}
+			host, ok := d.PublishingHosts[current.Kind]
+			if !ok {
+				return fiber.NewError(fiber.StatusInternalServerError, "unknown publishing host")
+			}
+			creds, err := d.HostConnections.CredentialsForCheck(c.Context())
+			if err != nil {
+				return err
+			}
+			if _, err := host.Test(c.Context(), creds); err != nil {
+				return publishingHostError(err)
+			}
 		}
 		connection, err := d.HostConnections.UpdateSettings(c.Context(), *in.AutoPublish, *in.Enabled)
 		if err != nil {

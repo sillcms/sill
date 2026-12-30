@@ -311,6 +311,35 @@ func TestPublishingHostCredentialWritesNeedSecondStepProof(t *testing.T) {
 	}
 }
 
+func TestReenablingARestoredPublishingHostRetestsTheSavedKey(t *testing.T) {
+	app, pool := newApp(t)
+	hostStore := mustHostConnectionStore(t, pool)
+	connection, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
+	}, "good-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hostStore.ReplaceToken(t.Context(), "bad-key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, enabled = false, auto_publish = false`); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"key"`) {
+		t.Fatalf("enable with a refused saved key = %d %s, want 422 on key", status, body)
+	}
+	var restored, enabled bool
+	if err := pool.QueryRow(t.Context(), `SELECT restored, enabled FROM host_connections WHERE id = $1`, connection.ID).Scan(&restored, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if !restored || enabled {
+		t.Fatalf("connection restored=%v enabled=%v after a refused retest, want restored and off", restored, enabled)
+	}
+}
+
 func TestReenablingARestoredPublishingHostNeedsSecondStepProof(t *testing.T) {
 	app, pool, store := twoStepApp(t, trustEveryProxy)
 	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
