@@ -49,8 +49,10 @@ Cloudflare does not always use `https://example-site.pages.dev`: when that subdo
 probe=$(mktemp -d)
 printf '<h1>example</h1>' > "$probe/index.html"
 CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token> \
-  ./node_modules/.bin/wrangler pages deploy "$probe" --project-name example-site --branch main
+  GIT_DIR="$probe/no-git" ./node_modules/.bin/wrangler pages deploy "$probe" --project-name example-site --branch main
 ```
+
+`GIT_DIR` points at a folder that does not exist, so the checkout's last commit is not sent with the upload.
 
 Wrangler reports a deployment address such as `https://abc123.example-site-x7k.pages.dev`. The project address is that host without its first label, here `https://example-site-x7k.pages.dev`. The branch in `--production-branch` and `CLOUDFLARE_PAGES_BRANCH` below must be the same for uploads to publish to the project address.
 
@@ -111,7 +113,7 @@ CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token> \
   ./node_modules/.bin/wrangler pages deployment list --project-name example-site
 ```
 
-Delete each deployment made before that upload, by its id:
+Delete each deployment made before that upload, by its id. The list shows the newest 25. After deleting, list again until no older deployment is left.
 
 ```sh
 CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token> \
@@ -136,7 +138,9 @@ To remove it, delete the Pages project:
 2. In the Cloudflare dashboard, open **Workers & Pages** and select the project.
 3. Select **Settings** > **General** > **Delete project**.
 
-To keep the project and its domain, replace the copy instead: put the page visitors should see in a folder and upload that folder with `wrangler pages deploy`, as in [Create the Pages project](#create-the-pages-project). Then delete the earlier deployments, as described in [Delete earlier deployments](#delete-earlier-deployments).
+To keep the project and its domain, replace the copy instead: put the page visitors should see in a folder and upload that folder with `wrangler pages deploy`, with `GIT_DIR` in front as in [Create the Pages project](#create-the-pages-project). Then delete the earlier deployments, as described in [Delete earlier deployments](#delete-earlier-deployments).
+
+The notice covers only the project configured now: after `CLOUDFLARE_PAGES_PROJECT` changes, the old project's copy stays online too. An upload that Sill recorded as failed may still have reached Cloudflare.
 
 After you remove `pages` from `PUBLISHERS`, **Publishing** no longer shows the Cloudflare Pages rows, but the copy stays online until you remove it.
 
