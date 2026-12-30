@@ -177,6 +177,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 
 ### Fixed
 
+- A language root without a homepage shows the first page of that language's posts instead of `404`, in live and static mode; a published homepage still wins. The root keeps the blog list's canonical address and stays out of the sitemap. The admin Home dashboard tells a settings manager when no homepage is set and links to the setting.
 - Copied invite links say when they open another origin than the admin in use, their field selects the whole link for copying by hand, and a link-only invite no longer speaks of an emailed link. In production the server warns at startup when `ADMIN_URL` is unset, because invite and password links point to the local default.
 - A page far down a long list is read with one request: for `/blog/page/500/` the site read the list 100 entries at a time, in 50 requests. A list with language fallback is also counted without looking up each missing translation.
 - A redirect that a moved entry left at a language's root goes away when Settings choose a homepage there, and when that entry is deleted for good.

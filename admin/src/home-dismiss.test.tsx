@@ -42,6 +42,7 @@ test('a failed dismiss tells the user and leaves the checklist for another try',
     items: [{ key: 'invite', done: false, link: null }],
     complete: false,
     dismissed: false,
+    has_homepage: true,
   });
   const component = HomeRoute.options.component;
   if (!component) throw new Error('the home route has no component');

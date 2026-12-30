@@ -45,6 +45,7 @@ type expansion struct {
 	langs    []language
 	refs     []redirects.Language
 	homes    map[uuid.UUID]bool
+	homepage map[string]bool
 	fallback map[string]bool
 	model    *model.Model
 	counts   map[[2]string]int
@@ -292,6 +293,11 @@ func (x *expansion) typeArchive(typ, code string) {
 		n += x.counts[[2]string{x.defaultCode(), typ}]
 	}
 	x.archive(base, n)
+	// A language root without a homepage of its own carries the post list. When
+	// language fallback lends a homepage instead, the extra purge is harmless.
+	if typ == "post" && !x.homepage[code] {
+		x.add(redirects.HomePath(code, x.refs))
+	}
 }
 
 func (x *expansion) load(ctx context.Context) error {
@@ -321,6 +327,24 @@ func (x *expansion) load(ctx context.Context) error {
 	x.homes = map[uuid.UUID]bool{}
 	for _, id := range homes {
 		x.homes[id] = true
+	}
+	rows, err = x.q.Query(ctx, `SELECT l.code, EXISTS (SELECT 1 FROM entries e
+		WHERE e.lang = l.code AND e.status = 'published' AND e.type = ANY($1)
+			AND (e.id = (SELECT s.home_entry_id FROM site_language_settings s WHERE s.lang = l.code)
+				OR ($2 AND e.type = 'page' AND e.slug = 'home')))
+		FROM languages l`, x.model.PageTypeKeys(), slices.Contains(x.model.PageTypeKeys(), "page"))
+	if err != nil {
+		return fmt.Errorf("load homepages: %w", err)
+	}
+	x.homepage = map[string]bool{}
+	var code string
+	var hasHomepage bool
+	_, err = pgx.ForEachRow(rows, []any{&code, &hasHomepage}, func() error {
+		x.homepage[code] = hasHomepage
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("load homepages: %w", err)
 	}
 	rows, err = x.q.Query(ctx, `SELECT COALESCE(s.post_language_fallback, 'hide') = 'default', COALESCE(s.page_language_fallback, 'hide') = 'default'
 		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`)
