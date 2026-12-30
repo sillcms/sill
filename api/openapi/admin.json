@@ -10418,7 +10418,7 @@
       "post": {
         "operationId": "retestPublishingHost",
         "summary": "Retest the saved publishing host key",
-        "description": "Checks the sealed token with the publishing host again without exposing it, including its permission to publish to the connected project. A key the host refuses, or a saved key that can no longer be read, is 422 on key. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.",
+        "description": "Checks the sealed token with the publishing host again without exposing it, including its permission to publish to the connected project. A key the host refuses, or a saved key that can no longer be read, is 422 on key. Ten key checks per user per minute, shared with the other key checks; a refused key counts double. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.",
         "tags": [
           "integrations"
         ],
@@ -10452,6 +10452,9 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"

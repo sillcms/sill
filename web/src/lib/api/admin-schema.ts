@@ -2855,7 +2855,7 @@ export interface paths {
         put?: never;
         /**
          * Retest the saved publishing host key
-         * @description Checks the sealed token with the publishing host again without exposing it, including its permission to publish to the connected project. A key the host refuses, or a saved key that can no longer be read, is 422 on key. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.
+         * @description Checks the sealed token with the publishing host again without exposing it, including its permission to publish to the connected project. A key the host refuses, or a saved key that can no longer be read, is 422 on key. Ten key checks per user per minute, shared with the other key checks; a refused key counts double. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.
          */
         post: operations["retestPublishingHost"];
         delete?: never;
@@ -15160,6 +15160,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };

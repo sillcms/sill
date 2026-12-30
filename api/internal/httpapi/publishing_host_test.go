@@ -799,6 +799,41 @@ func TestPublishingHostKeyChecksAreLimitedAndFailuresCountDouble(t *testing.T) {
 	}
 }
 
+func TestPublishingHostRetestSharesTheKeyCheckLimit(t *testing.T) {
+	const retest = "/api/v1/admin/integrations/publishing/connection/test"
+	for _, tc := range []struct {
+		name, savedKey string
+		status, checks int
+	}{
+		{"an accepted key", "good-key", http.StatusOK, 10},
+		{"a refused key counts double", "bad-key", http.StatusUnprocessableEntity, 5},
+		{"a key that cannot publish counts double", "read-key", http.StatusUnprocessableEntity, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, pool := newApp(t)
+			if _, err := mustHostConnectionStore(t, pool).Connect(t.Context(), deploy.HostConnectionInput{
+				Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
+			}, tc.savedKey); err != nil {
+				t.Fatal(err)
+			}
+			for i := 1; i <= tc.checks; i++ {
+				status, body := request(t, app, http.MethodPost, retest, adminToken, `{}`)
+				if status != tc.status {
+					t.Fatalf("retest %d = %d %s, want %d", i, status, body, tc.status)
+				}
+			}
+			status, body := request(t, app, http.MethodPost, retest, adminToken, `{}`)
+			if status != http.StatusTooManyRequests {
+				t.Errorf("retest after %d = %d %s, want 429", tc.checks, status, body)
+			}
+			status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/test", adminToken, `{"kind":"cloudflare","key":"good-key","account_id":"acct-1"}`)
+			if status != http.StatusTooManyRequests {
+				t.Errorf("key check after %d retests = %d %s, want 429 from the shared limit", tc.checks, status, body)
+			}
+		})
+	}
+}
+
 func TestPublishingHostRoutesRefuseRolesAndScopedTokens(t *testing.T) {
 	app, pool := newApp(t)
 	editor := roleToken(t, pool, "editor")

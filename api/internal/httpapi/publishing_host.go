@@ -185,7 +185,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusOK, connection)
 	})
 
-	adm.Post("/integrations/publishing/connection/test", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
+	adm.Post("/integrations/publishing/connection/test", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), limited, func(c fiber.Ctx) error {
 		if d.HostConnections == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
 		}
@@ -202,9 +202,11 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 			return publishingHostError(err)
 		}
 		if _, err := host.Test(c.Context(), creds); err != nil {
+			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostError(err)
 		}
 		if err := host.TestPublish(c.Context(), creds); err != nil {
+			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostPublishError(err)
 		}
 		noteAudit(c, auditNote{ObjectID: creds.ConnectionID.String(), ObjectName: connection.Label})
