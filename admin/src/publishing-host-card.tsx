@@ -111,11 +111,20 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
   const historyQuery = useQuery(deployHistoryQuery(1));
   const [settingsError, setSettingsError] = useState('');
   const [conflictNotice, setConflictNotice] = useState(false);
+  const refreshAfterConflict = async () => {
+    await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
+  };
   const disconnect = useMutation({
     mutationFn: () => disconnectPublishingHost(),
     onSuccess: async () => {
       setDisconnectOpen(false);
       await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
+    },
+    onError: async (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        setDisconnectOpen(false);
+        await refreshAfterConflict();
+      }
     },
   });
   const settings = useMutation({
@@ -314,6 +323,7 @@ const ReplaceKeySchema = z.object({ key: z.string() });
 type ReplaceKeyValues = z.infer<typeof ReplaceKeySchema>;
 
 function ReplaceKeyForm({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const {
     register,
@@ -338,7 +348,13 @@ function ReplaceKeyForm({ open, onClose }: { open: boolean; onClose: () => void 
       reset({ key: '' });
       onClose();
     } catch (err) {
-      applyServerErrors(err, setError, ['key']);
+      if (err instanceof ApiError && err.status === 409) {
+        reset({ key: '' });
+        await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
+        onClose();
+      } else {
+        applyServerErrors(err, setError, ['key']);
+      }
     } finally {
       setBusy(false);
     }

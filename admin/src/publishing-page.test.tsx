@@ -949,3 +949,33 @@ test('a connect conflict closes the dialog and shows the connection someone else
   await waitFor(() => host.textContent?.includes('site-three') === true, 'the other connection');
   expect(document.body.innerHTML).not.toContain('cf-secret-key');
 });
+
+test('a replace-key conflict clears the key and shows the newest connection state', async () => {
+  let status: unknown = { connected: true, environment: null, connection: hostConnection() };
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
+      status = { connected: false, environment: null, connection: null };
+      return Response.json(
+        { detail: 'the publishing host connection changed since it was read' },
+        { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Replace key') !== undefined, 'the replace key button');
+  await act(async () => button(host, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
+  if (!key) throw new Error('no replacement key field');
+  await fill(key, 'cf-replacement-secret');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the replace key dialog to close after the conflict');
+
+  await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card after the conflict');
+  expect(document.body.innerHTML).not.toContain('cf-replacement-secret');
+});
