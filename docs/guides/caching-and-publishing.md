@@ -454,7 +454,8 @@ copy again.
 
 The `public-api`, redirect and `every-publish` tags have no URL form. Public API and redirect
 responses stay cached until their `s-maxage` runs out, which in this mode is
-[one minute at most](#what-a-cdn-keeps) unless `PAGE_CACHE_TTL` is longer. So does the old address
+[one minute at most](#what-a-cdn-keeps) unless `PAGE_CACHE_TTL` is longer. The exception is an entry's
+comment list, whose normal public API address the `comments:<id>` purge lists. So does the old address
 of a deleted entry, and a deleted term's archive and the entry pages that showed it, because the
 URLs are worked out after the term is gone; a term's old archive address after a slug change is not
 purged either.

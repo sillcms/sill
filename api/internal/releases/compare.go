@@ -30,10 +30,11 @@ type Version struct {
 // Comparison puts an entry's pinned version next to its latest one: the
 // working draft of a live entry, or the entry itself before it is live.
 type Comparison struct {
-	EntryID         uuid.UUID `json:"entry_id"`
-	ChangedSincePin bool      `json:"changed_since_pin"`
-	Pinned          Version   `json:"pinned"`
-	Latest          Version   `json:"latest"`
+	EntryID            uuid.UUID `json:"entry_id"`
+	ChangedSincePin    bool      `json:"changed_since_pin"`
+	Pinned             Version   `json:"pinned"`
+	Latest             Version   `json:"latest"`
+	LiveCommentsClosed bool      `json:"live_comments_closed"`
 	// TitleChanged, ExcerptChanged, BodyChanged, FieldsChanged and
 	// CommentsClosedChanged say what differs between the two versions.
 	TitleChanged          bool `json:"title_changed"`
@@ -105,10 +106,10 @@ func (s *Store) Compare(ctx context.Context, releaseID, entryID uuid.UUID, u *au
 	var pinnedFields json.RawMessage
 	var pinnedType string
 	err := s.pool.QueryRow(ctx, `SELECT e.author_id, re.title, re.excerpt, re.body, re.fields, re.type, re.comments_closed,
-			(e.version <> re.pinned_version OR e.terms_version <> re.pinned_terms_version)
+			e.comments_closed, (e.version <> re.pinned_version OR e.terms_version <> re.pinned_terms_version)
 		FROM release_entries re JOIN entries e ON e.id = re.entry_id
 		WHERE re.release_id = $1 AND re.entry_id = $2`, releaseID, entryID).
-		Scan(&authorID, &c.Pinned.Title, &c.Pinned.Excerpt, &c.Pinned.Body, &pinnedFields, &pinnedType, &c.Pinned.CommentsClosed, &c.ChangedSincePin)
+		Scan(&authorID, &c.Pinned.Title, &c.Pinned.Excerpt, &c.Pinned.Body, &pinnedFields, &pinnedType, &c.Pinned.CommentsClosed, &c.LiveCommentsClosed, &c.ChangedSincePin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Access comes first, so a 403 or 404 does not say whether the entry
 		// is in the release.

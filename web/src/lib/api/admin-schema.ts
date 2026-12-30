@@ -8644,6 +8644,8 @@ export interface components {
             changed_since_pin: boolean;
             pinned: components["schemas"]["ReleaseVersion"];
             latest: components["schemas"]["ReleaseVersion"];
+            /** @description Whether comments are closed on the live entry. */
+            live_comments_closed: boolean;
             /** @description The pinned and latest titles differ. */
             title_changed: boolean;
             /** @description The pinned and latest excerpts differ. */
@@ -8729,6 +8731,8 @@ export interface components {
             ready: boolean;
             /** @description True when the entry version moved after the pin. */
             changed_since_pin: boolean;
+            /** @description True in an open, scheduled or failed release when publishing the pin closes comments on the live entry. */
+            closes_comments: boolean;
             pinned_version: number;
             /**
              * Format: uuid

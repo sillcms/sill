@@ -161,6 +161,27 @@ func TestPublicAPICommentsCarryTheEntryCommentTag(t *testing.T) {
 	}
 }
 
+func TestPublicAPICommentsOddAddressRevalidatesWhenCDNPurgesByURL(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) {
+		cfg.CDNPurgesByURL = true
+	})
+	const id = "abcdef00-0000-4000-8000-000000000001"
+	path := "/api/public/v1/comments/" + id
+
+	_, header, _ := rawRequest(t, app, http.MethodGet, path, nil)
+	if got := header.Get("Cache-Control"); got != "public, max-age=60, stale-while-revalidate=300" {
+		t.Fatalf("normal address Cache-Control = %q, want cacheable", got)
+	}
+	for _, odd := range []string{path + "?x=1", strings.Replace(path, "abcdef", "%61bcdef", 1)} {
+		_, header, _ = rawRequest(t, app, http.MethodGet, odd, nil)
+		if got := header.Get("Cache-Control"); got != revalidateCacheControl {
+			t.Errorf("GET %s Cache-Control = %q, want %q", odd, got, revalidateCacheControl)
+		}
+	}
+}
+
 func TestPublicAPIEntriesCanonicalQuerySharesOneCacheEntry(t *testing.T) {
 	var hits atomic.Int64
 	var sawCredentials atomic.Bool

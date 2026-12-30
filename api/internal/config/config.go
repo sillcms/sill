@@ -698,6 +698,9 @@ func Load() (Config, error) {
 	if c.SessionEncryptionKey != "" && len(c.SessionEncryptionKey) < 16 {
 		return c, errors.New("SESSION_ENCRYPTION_KEY must be at least 16 characters")
 	}
+	if c.SessionEncryptionKey != "" && guessableEncryptionKey(string(c.SessionEncryptionKey)) {
+		return c, errors.New("SESSION_ENCRYPTION_KEY is too easy to guess; use a long random value")
+	}
 	if c.TOTPEncryptionKey != "" && len(c.TOTPEncryptionKey) < 16 {
 		return c, errors.New("TOTP_ENCRYPTION_KEY must be at least 16 characters")
 	}
@@ -705,6 +708,59 @@ func Load() (Config, error) {
 		return c, errors.New("DATABASE_URL is required")
 	}
 	return c, nil
+}
+
+// guessableEncryptionKey catches the keys a person types from a row, a repeated
+// pattern or a common password. It cannot measure how random a machine-made key
+// was, so it refuses only these shapes.
+func guessableEncryptionKey(key string) bool {
+	lower := strings.ToLower(key)
+	distinct := map[rune]bool{}
+	for _, r := range lower {
+		distinct[r] = true
+	}
+	if len(distinct) < 4 {
+		return true
+	}
+	for size := 1; size <= len(lower)/2; size++ {
+		if len(lower)%size == 0 && strings.Repeat(lower[:size], len(lower)/size) == lower {
+			return true
+		}
+	}
+	up, down, longestRun := 1, 1, 1
+	for i := 1; i < len(lower); i++ {
+		if lower[i] == lower[i-1]+1 {
+			up++
+		} else {
+			up = 1
+		}
+		if lower[i] == lower[i-1]-1 {
+			down++
+		} else {
+			down = 1
+		}
+		longestRun = max(longestRun, up, down)
+	}
+	if longestRun*2 >= len(lower) {
+		return true
+	}
+	for _, row := range []string{"qwertyuiop", "asdfghjkl", "zxcvbnm", "poiuytrewq", "lkjhgfdsa", "mnbvcxz"} {
+		run := 1
+		for i := 1; i < len(lower); i++ {
+			before, after := strings.IndexByte(row, lower[i-1]), strings.IndexByte(row, lower[i])
+			if before >= 0 && after == before+1 {
+				run++
+			} else {
+				run = 1
+			}
+			if run*2 >= len(lower) {
+				return true
+			}
+		}
+	}
+	return slices.ContainsFunc([]string{"password", "qwerty", "letmein", "changeme", "secret"}, func(word string) bool {
+		return len(word)*2 >= len(lower) && strings.Contains(lower, word)
+	})
 }
 
 // CheckPrivateDirs compares the backup and log archive directories with the
