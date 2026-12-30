@@ -1102,19 +1102,22 @@ func checkSiteIcon(ctx context.Context, tx pgx.Tx, id *uuid.UUID) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ValidationError{Msg: "Site icon is not in the media library", Field: "site_icon_id"}
 	}
-	if err == nil && mime != "image/png" {
+	if err != nil {
+		return err
+	}
+	if mime != "image/png" {
 		return ValidationError{Msg: "Site icon must be a PNG; the chosen file is not a PNG", Field: "site_icon_id"}
 	}
-	if err == nil && width != nil && height != nil && *width != *height {
+	if width == nil || height == nil {
+		return ValidationError{Msg: "Site icon dimensions are missing; choose a square PNG of at least 512 × 512 pixels", Field: "site_icon_id"}
+	}
+	if *width != *height {
 		return ValidationError{Msg: fmt.Sprintf("Site icon must be square; the chosen file is %d × %d pixels", *width, *height), Field: "site_icon_id"}
 	}
-	if err == nil && width != nil && height != nil && *width < 512 {
+	if *width < 512 {
 		return ValidationError{Msg: fmt.Sprintf("Site icon must be at least 512 × 512 pixels; the chosen file is %d × %d pixels", *width, *height), Field: "site_icon_id"}
 	}
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && (mime != "image/png" || width == nil || height == nil || *width != *height || *width < 512) {
-		return ValidationError{Msg: "site_icon_id must be a square PNG of at least 512 pixels in the media library", Field: "site_icon_id"}
-	}
-	return err
+	return nil
 }
 
 // mapErr turns constraint failures into validation errors. homeField names

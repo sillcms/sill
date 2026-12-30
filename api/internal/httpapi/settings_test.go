@@ -86,7 +86,7 @@ func TestSettingsSiteIconAPI(t *testing.T) {
 	}
 
 	badIcons := map[string]uuid.UUID{"unknown": uuid.New()}
-	for name, vals := range map[string][3]any{"jpeg": {"image/jpeg", 512, 512}, "small": {"image/png", 511, 511}, "wide": {"image/png", 512, 513}} {
+	for name, vals := range map[string][3]any{"jpeg": {"image/jpeg", 512, 512}, "small": {"image/png", 511, 511}, "wide": {"image/png", 512, 513}, "dimensions": {"image/png", nil, nil}} {
 		id := uuid.New()
 		if _, err := pool.Exec(ctx, `INSERT INTO media (id, storage_key, filename, mime, size, sha256, status, width, height)
 			VALUES ($1, $2, 'bad.png', $3, 1, 'x', 'live', $4, $5)`, id, id.String()+".png", vals[0], vals[1], vals[2]); err != nil {
@@ -110,6 +110,9 @@ func TestSettingsSiteIconAPI(t *testing.T) {
 		}
 		if name == "unknown" && !strings.Contains(string(raw), "Site icon is not in the media library") {
 			t.Errorf("unknown icon refusal = %s, want Site icon to explain the missing file", raw)
+		}
+		if name == "dimensions" && !strings.Contains(string(raw), "Site icon dimensions are missing; choose a square PNG of at least 512 × 512 pixels") {
+			t.Errorf("dimensions icon refusal = %s, want Site icon to explain the missing dimensions", raw)
 		}
 	}
 
