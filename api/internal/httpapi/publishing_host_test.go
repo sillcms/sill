@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/httpapi"
 	"gocms/api/internal/testdb"
 )
 
@@ -21,6 +22,24 @@ type publishingStatus struct {
 type publishingTestResult struct {
 	OK       bool                 `json:"ok"`
 	Projects []deploy.HostProject `json:"projects"`
+}
+
+func TestPublishingHostDatabaseErrorIsNotNoConnection(t *testing.T) {
+	base := testdb.Open(t)
+	broken := testdb.OpenWithParam(t, base, "pool_max_conns", "1")
+	brokenStore, err := deploy.NewHostConnectionStore(broken, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, base, func(d *httpapi.Deps) {
+		d.HostConnections = brokenStore
+	})
+	broken.Close()
+
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/integrations/publishing", adminToken, "")
+	if status != http.StatusInternalServerError || bytes.Contains(body, []byte(`"connected":false`)) {
+		t.Fatalf("status with a broken host-connection database = %d %s, want 500 rather than an empty connection", status, body)
+	}
 }
 
 func TestPublishingHostConnectsOnlyAfterTheHostAcceptsTheKey(t *testing.T) {
