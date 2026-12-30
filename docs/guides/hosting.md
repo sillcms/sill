@@ -26,6 +26,8 @@ Each successful build is written to a new directory under `STATIC_OUTPUT_DIR/bui
 
 Without `MEDIA_PUBLIC_URL`, every build holds its own copy of the uploads its pages use. Leave room for about four copies of the used media: the three builds kept and the one being made.
 
+A deleted upload stays in the older builds until newer ones replace them, and after a switch to live the builds stay on disk until you remove them. A static host may keep earlier deployments reachable at their own addresses, as Cloudflare Pages does, so remove those there when a deleted file must disappear.
+
 With `pages` in `PUBLISHERS`, each successful build is also uploaded to an existing Cloudflare Pages project; see [Publish a static site to Cloudflare Pages](publish-to-cloudflare-pages.md).
 
 Draft previews need the live renderer. In static mode the front door answers `/preview/<token>` as the static build would, with the 404 page, and a static export has no preview route. To preview drafts, switch the site to `live` on a host that runs the renderer.
@@ -88,7 +90,7 @@ To keep the not-found log filling, build the export with `NOT_FOUND_BEACON_URL=h
 
 A user who may run deploys can make the finished static site without putting the site into static mode: open **Publishing**, use **Create files** in **Host it yourself**, and download `site.zip` when it is ready. Creating runs the same static build in a separate output folder and never moves `STATIC_OUTPUT_DIR/current`, so it does not change what visitors are served. One creation runs at a time and shares the static build lock with deploys.
 
-The API host needs the same build prerequisites as static mode even while the site renders live: the `web/` checkout with its installed dependencies and build tool at `WEB_DIR`, and an existing directory at `STATIC_OUTPUT_DIR` for the ZIP and its temporary build. When either directory is missing the card says which one instead of offering a creation that would fail. Leave room for a temporary build and the new ZIP next to the previous one, each about the size of the used media plus the pages.
+The API host needs the same build prerequisites as static mode even while the site renders live: the `web/` checkout with its installed dependencies and build tool at `WEB_DIR`, and an existing directory at `STATIC_OUTPUT_DIR` for the ZIP and its temporary build. When either directory is missing the card says which one instead of offering a creation that would fail. Leave room for a temporary build and the new ZIP next to the previous one, each about the size of the used media plus the pages. A ZIP made before an upload was deleted still holds it until you create the files again.
 
 The files are made for the site address the build used. Links, canonical addresses and the site map use `SITE_URL`, so change that address and create the files again before uploading them somewhere else. Publishing another change does not change a ZIP that was already made; create and upload it again when visitors should see the change.
 
