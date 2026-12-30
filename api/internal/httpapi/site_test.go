@@ -17,18 +17,46 @@ type siteBody struct {
 	SiteURL   string `json:"site_url"`
 	Timezone  string `json:"timezone"`
 	Languages []struct {
-		Code string `json:"code"`
-		Name string `json:"name"`
+		Code      string `json:"code"`
+		Name      string `json:"name"`
+		URLPrefix string `json:"url_prefix"`
+		IsDefault bool   `json:"is_default"`
+		Home      *struct {
+			Type string `json:"type"`
+			Slug string `json:"slug"`
+		} `json:"home"`
 	} `json:"languages"`
+}
+
+func TestAdminSiteUsesTheServerAddress(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.SiteURL = "http://127.0.0.1:59072"
+		d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{})
+		d.Languages = languages.NewStore(d.Pool, &testdb.Notifier{})
+	})
+	_, token := shellUser(t, pool, "editor")
+	got := shellGet[siteBody](t, app, "/api/v1/admin/site", token, http.StatusOK)
+	if got.SiteURL != "http://127.0.0.1:59072" {
+		t.Fatalf("site_url = %q, want the server's public address while settings have none", got.SiteURL)
+	}
+	put := `{"site_url": "https://stored.example"}`
+	if status, raw := request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, put); status != http.StatusOK {
+		t.Fatalf("put settings = %d %s", status, raw)
+	}
+	got = shellGet[siteBody](t, app, "/api/v1/admin/site", token, http.StatusOK)
+	if got.SiteURL != "http://127.0.0.1:59072" {
+		t.Fatalf("site_url = %q with a stored reference address, want the server's public address", got.SiteURL)
+	}
 }
 
 func TestAdminSiteForEveryRole(t *testing.T) {
 	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.SiteURL = "https://server.example"
 		d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{})
 		d.Languages = languages.NewStore(d.Pool, &testdb.Notifier{})
 	})
 	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "fr", "de") })
-	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, name, url_prefix) VALUES ('fr', 'Français', 'fr'), ('de', 'Deutsch', 'de')
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, name, url_prefix) VALUES ('fr', 'Français', 'francais'), ('de', 'Deutsch', 'de')
 		ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, active = true`); err != nil {
 		t.Fatal(err)
 	}
@@ -39,20 +67,33 @@ func TestAdminSiteForEveryRole(t *testing.T) {
 	if status, raw := request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, put); status != http.StatusOK {
 		t.Fatalf("put settings = %d %s", status, raw)
 	}
+	createEntryWithStatus(t, app, `{"type":"page","slug":"site-home","lang":"en","title":"Site home"}`, "published")
+	if _, err := pool.Exec(t.Context(), `UPDATE site_language_settings SET home_entry_id = (SELECT id FROM entries WHERE slug = 'site-home') WHERE lang = 'en'`); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, role := range []string{"contributor", "author", "editor", "administrator"} {
 		t.Run(role, func(t *testing.T) {
 			_, token := shellUser(t, pool, role)
 			got := shellGet[siteBody](t, app, "/api/v1/admin/site", token, http.StatusOK)
-			if got.Name != "Field Notes" || got.SiteURL != "https://example.org" || got.Timezone != "Asia/Jerusalem" {
+			if got.Name != "Field Notes" || got.SiteURL != "https://server.example" || got.Timezone != "Asia/Jerusalem" {
 				t.Errorf("site = %+v", got)
 			}
 			codes := make([]string, 0, len(got.Languages))
+			prefixes := map[string]string{}
 			for _, l := range got.Languages {
 				codes = append(codes, l.Code)
+				prefixes[l.Code] = l.URLPrefix
 			}
 			if len(codes) == 0 || codes[0] != "en" || !slices.Contains(codes, "fr") || slices.Contains(codes, "de") {
 				t.Errorf("languages = %v, want en first, fr, and not the inactive de", codes)
+			}
+			if prefixes["en"] != "" || prefixes["fr"] != "francais" || !got.Languages[0].IsDefault {
+				t.Errorf("language prefixes = %v, first default = %v; want en without one, fr at francais, en default", prefixes, got.Languages[0].IsDefault)
+			}
+			home := got.Languages[0].Home
+			if home == nil || home.Type != "page" || home.Slug != "site-home" {
+				t.Errorf("home = %+v, want page/site-home", home)
 			}
 		})
 	}

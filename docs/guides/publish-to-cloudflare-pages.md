@@ -8,7 +8,7 @@ The Docker image in this repository cannot run static builds, because it has nei
 
 You need:
 
-- a checkout of this repository on your own computer, with Go and Bun installed;
+- a checkout of the [Sill repository](https://github.com/sillcms/sill) on your own computer, with Go and Bun installed;
 - PostgreSQL for Sill;
 - an empty Cloudflare account;
 - a public address for the site. Until you add your own domain this is the `pages.dev` address Cloudflare assigns to the project below.
@@ -62,6 +62,7 @@ Copy `.env.example` to `.env` when you do not have one yet, then set these value
 DATABASE_URL=postgres://cms:<password>@localhost:5432/cms?sslmode=disable
 SESSION_ENCRYPTION_KEY=<random-key>
 SITE_URL=<project-address>
+CMS_MEDIA_URL=http://localhost:8080
 SITE_RENDER_MODE=static
 PUBLISHERS=static,pages
 STATIC_OUTPUT_DIR=./data/site
@@ -73,6 +74,8 @@ CLOUDFLARE_PAGES_BRANCH=main
 ```
 
 Replace `<password>`, `<random-key>`, `<project-address>`, `<account-id>` and `<token>`. `<project-address>` is the exact `https://` address copied above, not a localhost address, because the static build writes it into canonical and absolute page URLs. Generate the session key with `openssl rand -hex 32`.
+
+`CMS_MEDIA_URL` is the front door's address on your computer. Builds read uploaded images from it. Without it they look at `SITE_URL`, the copy on Cloudflare, which does not have a new image yet, and the build leaves that image out.
 
 Start the API from the checkout:
 
@@ -100,12 +103,18 @@ A retry of a failed upload uses that run's build while it is still the current b
 
 Add the domain as a custom domain of the Pages project in the Cloudflare dashboard and follow its DNS instructions. Then change `SITE_URL` in `.env` to the domain's `https://` address and restart Sill. Use **Republish site** in **Publishing** so the next build writes the new address into the pages and uploads them.
 
+## Visitor comments
+
+Cloudflare Pages itself cannot accept the comment form's POST: it serves only files. A static export can link visitor comments to Sill only when the Sill front door is publicly reachable at a second origin. Configure `PUBLIC_INTERACTIVE_ORIGIN` as in [Comment forms in static mode](hosting.md#comment-forms-in-static-mode), keep the private renderer running, expose only the form endpoints and assets at that origin, restart Sill and republish the site.
+
+The uploaded Pages copy then contains absolute links to the interactive origin. Those links fail while your computer or the front door is offline; the Pages copy itself stays online. Without `PUBLIC_INTERACTIVE_ORIGIN`, static output has no comment-form links.
+
 ## What this installation cannot do
 
 Cloudflare Pages serves only the exported files. On the public Pages address:
 
 - no new publish can run while your computer is off, because the API and the static build run there;
-- visitor comments do not work: the comment form needs the Sill front door, so a static export does not show its form links;
+- visitor comments work only when `PUBLIC_INTERACTIVE_ORIGIN` exposes the Sill front door as described above; otherwise a static export does not show its form links;
 - draft previews do not work, because previews need the live renderer.
 
 The uploaded copy stays online while your computer is off. Editors can keep working when the computer is on, but new or changed pages reach visitors only after a build and upload finish.

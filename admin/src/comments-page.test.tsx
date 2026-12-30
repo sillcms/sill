@@ -148,7 +148,7 @@ async function mountComments({
     name: 'Example site',
     site_url: 'https://example.org',
     timezone: 'UTC',
-    languages: [{ code: 'en', name: 'English', direction: 'ltr' }],
+    languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }],
   });
   const root = createRootRoute();
   const page = createRoute({

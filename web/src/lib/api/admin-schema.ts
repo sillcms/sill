@@ -7621,7 +7621,7 @@ export interface components {
         };
         AdminSite: {
             name: string;
-            /** @description Empty when the site address is not set */
+            /** @description The server's configured public address, SITE_URL */
             site_url: string;
             /** @description The site's scheduling zone, an IANA time zone name */
             timezone: string;
@@ -7633,6 +7633,14 @@ export interface components {
                 name: string;
                 /** @enum {string} */
                 direction: "ltr" | "rtl";
+                /** @description Empty for the default language */
+                url_prefix: string;
+                is_default: boolean;
+                /** @description The published entry this language serves at its root, when there is one */
+                home?: {
+                    type: string;
+                    slug: string;
+                };
             }[];
         };
         AdminShellSearch: {

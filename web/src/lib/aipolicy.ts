@@ -1,5 +1,6 @@
 import { parseAIPolicyEnv } from "../../aipolicy-env.mjs";
 import type { components } from "./api/public-schema";
+import { encodeSlug } from "./slug";
 
 export type AIPolicyPurpose = "search" | "ai-input" | "ai-train";
 
@@ -112,11 +113,16 @@ export type PageAIPolicy = { path: string; policy: AIPolicy };
 
 // Matches headerPathRe in api/internal/sitecache/static.go: a block path is one
 // exact page, never a pattern (`*`, `:name`) or anything that could end the line.
-const headerPathRe = /^\/(?:[A-Za-z0-9_-]+\/)*(?:[A-Za-z0-9_-]+\.md)?$/;
+const headerPathRe = /^\/(?:(?:[A-Za-z0-9_-]|%[0-9A-F]{2})+\/)*(?:(?:[A-Za-z0-9_-]|%[0-9A-F]{2})+\.md)?$/;
 
 export function safeHeaderPath(path: string): boolean {
   return headerPathRe.test(path);
 }
+
+// Only non-ASCII is encoded, spelled as the site's own addresses are, which is
+// what a host applying _headers matches requests against. ASCII stays as it is,
+// so the pattern still sees it, and a raw `%` would be decoded by the front door.
+const headerPath = (path: string) => (path.includes("%") ? "" : path.replace(/\P{ASCII}+/gu, encodeSlug));
 
 export function staticHeaders(policy: AIPolicy, noindex = false, pages: readonly PageAIPolicy[] = []): string {
   const lines = ["/*", `  Content-Signal: ${contentSignal(policy)}`, `  Speculation-Rules: "/speculationrules.json"`];
@@ -125,7 +131,8 @@ export function staticHeaders(policy: AIPolicy, noindex = false, pages: readonly
   // The front door forces PDFs to download; a separate static host only reads this file.
   lines.push("", "/media/*.pdf", "  Content-Disposition: attachment");
   for (const page of pages) {
-    if (safeHeaderPath(page.path)) lines.push("", page.path, `  Content-Signal: ${contentSignal(page.policy)}`);
+    const path = headerPath(page.path);
+    if (safeHeaderPath(path)) lines.push("", path, `  Content-Signal: ${contentSignal(page.policy)}`);
   }
   return `${lines.join("\n")}\n`;
 }

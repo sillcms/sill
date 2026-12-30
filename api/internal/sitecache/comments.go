@@ -59,7 +59,8 @@ func (d *frontDoor) handleComments(c fiber.Ctx) error {
 	if !ok {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
-	if d.staticMode(c) {
+	static := d.staticMode(c)
+	if static && d.publicInteractiveOrigin == "" {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
 	if d.siteBehavior != nil {
@@ -79,7 +80,7 @@ func (d *frontDoor) handleComments(c fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusMethodNotAllowed)
 	}
 	if writes {
-		if !d.commentFormSameSite(c) {
+		if !d.commentFormSameSite(c, static) {
 			return commentFormAnswer(c, fiber.StatusForbidden, "This comment form can only be sent from this site.", 0)
 		}
 		mediaType, _, err := mime.ParseMediaType(c.Get(fiber.HeaderContentType))
@@ -117,6 +118,59 @@ func (d *frontDoor) handleComments(c fiber.Ctx) error {
 	return nil
 }
 
+// serveCommentAsset answers one asset the form page references when the static
+// build has no file at that address. The rest of the renderer stays closed.
+func (d *frontDoor) serveCommentAsset(c fiber.Ctx, method string) error {
+	resp, err := d.fetchPathFrom(d.origin, c, method, c.Path(), false)
+	if err != nil {
+		return badGateway(c)
+	}
+	return writeOriginResponse(c, resp, method == http.MethodHead)
+}
+
+func commentAssetPath(path string) bool {
+	if rest, ok := strings.CutPrefix(path, "/_astro/"); ok {
+		for _, segment := range strings.Split(rest, "/") {
+			if !commentAssetSegment(segment) {
+				return false
+			}
+		}
+		return true
+	}
+	name, ok := strings.CutPrefix(path, "/theme/")
+	if !ok || !strings.HasSuffix(name, ".css") {
+		return false
+	}
+	parts := strings.Split(strings.TrimSuffix(name, ".css"), ".")
+	if len(parts) > 2 || !commentAssetSegment(parts[0]) {
+		return false
+	}
+	if len(parts) == 1 {
+		return true
+	}
+	if len(parts[1]) != 6 {
+		return false
+	}
+	for _, c := range parts[1] {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func commentAssetSegment(segment string) bool {
+	if segment == "" || segment[0] == '.' {
+		return false
+	}
+	for _, c := range segment {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
 func commentFormAnswer(c fiber.Ctx, status int, message string, retryAfter time.Duration) error {
 	if retryAfter > 0 {
 		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(max(1, int(retryAfter.Seconds()+0.5))))
@@ -134,14 +188,20 @@ func commentFormAnswer(c fiber.Ctx, status int, message string, retryAfter time.
 
 // commentFormSameSite is the POST origin check. Origin decides when present;
 // without it a browser's Sec-Fetch-Site or Referer can prove the same site.
-func (d *frontDoor) commentFormSameSite(c fiber.Ctx) bool {
-	if origin := strings.TrimSpace(c.Get(fiber.HeaderOrigin)); origin != "" {
-		return sameCommentOrigin(origin, d.siteURL)
+func (d *frontDoor) commentFormSameSite(c fiber.Ctx, static bool) bool {
+	expected := d.siteURL
+	if static {
+		expected = d.publicInteractiveOrigin
 	}
-	if secFetch := strings.ToLower(strings.TrimSpace(c.Get("Sec-Fetch-Site"))); secFetch == "same-origin" {
+	if origin := strings.TrimSpace(c.Get(fiber.HeaderOrigin)); origin != "" {
+		return sameCommentOrigin(origin, expected)
+	}
+	// A static site can route its own address here too, so there "same origin" does
+	// not say which one.
+	if secFetch := strings.ToLower(strings.TrimSpace(c.Get("Sec-Fetch-Site"))); secFetch == "same-origin" && !static {
 		return true
 	}
-	return sameCommentOrigin(c.Get(fiber.HeaderReferer), d.siteURL)
+	return sameCommentOrigin(c.Get(fiber.HeaderReferer), expected)
 }
 
 func sameCommentOrigin(raw, site string) bool {

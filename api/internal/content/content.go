@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -26,6 +25,7 @@ import (
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/slug"
 )
 
 var (
@@ -1442,8 +1442,6 @@ const ReservedPathReason = "slug would take over a content list or a language ho
 
 var errReservedPath = ValidationError{Msg: ReservedPathReason, Field: "slug"}
 
-var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-
 // Validate checks what does not depend on the content model, and fills empty
 // Body and SEO with their defaults. See ValidateFor.
 func (in *Input) Validate() error {
@@ -1454,8 +1452,8 @@ func (in *Input) validate() error {
 	switch {
 	case in.Type == "":
 		return ValidationError{Msg: "type is required", Field: "type"}
-	case !slugRe.MatchString(in.Slug) || len(in.Slug) > 200:
-		return ValidationError{Msg: "slug must be lowercase letters, digits and single dashes", Field: "slug"}
+	case !utf8.ValidString(in.Slug):
+		return ValidationError{Msg: "slug must be valid UTF-8", Field: "slug"}
 	case in.Lang == "":
 		return ValidationError{Msg: "lang is required", Field: "lang"}
 	case in.Title == "" || len(in.Title) > 500:
@@ -1471,6 +1469,11 @@ func (in *Input) validate() error {
 	case in.RevisionNote != nil && !validText(*in.RevisionNote):
 		return ValidationError{Msg: "revision_note must be valid text", Field: "revision_note"}
 	}
+	canonical, slugErr := slug.Canonical(in.Slug)
+	if slugErr != nil {
+		return ValidationError{Msg: "slug must be lowercase letters, decimal digits, combining marks and single dashes", Field: "slug"}
+	}
+	in.Slug = canonical
 	if in.FocusKeyword != nil {
 		if err := checkFocusKeyword(*in.FocusKeyword); err != nil {
 			return err

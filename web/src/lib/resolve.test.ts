@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Language } from "./cms";
 import { modelWithEvent, modelWithTopic } from "../../test/content-model";
-import { resolveRequestPath } from "./resolve";
+import { redirectResponse, resolveRequestPath } from "./resolve";
 
 const langs: Language[] = [
   { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
@@ -63,7 +63,7 @@ test("resolves posts and pages to exact public API lookups", () => {
 
 test("rejects paths that cannot be entries", () => {
   expect(resolveRequestPath("/blog/a/b/", langs)).toEqual({ kind: "not-found" });
-  expect(resolveRequestPath("/de/blog/Bad/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/de/blog/Bad/", langs)).toEqual({ kind: "redirect", location: "/de/blog/bad/", spelling: true });
   expect(resolveRequestPath("/unknown/deep/path/", langs)).toEqual({ kind: "not-found" });
 });
 
@@ -72,6 +72,7 @@ test("resolves category and tag archives per language", () => {
   expect(resolveRequestPath("/de/tag/go-lang/", langs)).toEqual({ kind: "term", taxonomy: "tag", lang: "de", slug: "go-lang", page: 1 });
   expect(resolveRequestPath("/category/", langs)).toEqual({ kind: "entry", type: "page", lang: "en", slug: "category" });
   expect(resolveRequestPath("/tag/Bad_Slug/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/tag/Bad/", langs)).toEqual({ kind: "redirect", location: "/tag/bad/", spelling: true });
   expect(resolveRequestPath("/category/a/b/", langs)).toEqual({ kind: "not-found" });
 });
 
@@ -101,7 +102,7 @@ test("resolves a declared taxonomy's archives from its URL pattern", () => {
   expect(resolve("/de/topics/klima/page/2/")).toEqual({ kind: "term", taxonomy: "topic", lang: "de", slug: "klima", page: 2 });
   expect(resolve("/de/topics/klima/page/1/")).toEqual({ kind: "redirect", location: "/de/topics/klima/" });
   expect(resolve("/topics/climate/page/01/")).toEqual({ kind: "not-found" });
-  expect(resolve("/topics/Climate/")).toEqual({ kind: "not-found" });
+  expect(resolve("/topics/Climate/")).toEqual({ kind: "redirect", location: "/topics/climate/", spelling: true });
   // The address above the archives belongs to a page.
   expect(resolve("/topics/")).toEqual({ kind: "entry", type: "page", lang: "en", slug: "topics" });
   expect(resolve("/category/news/")).toEqual({ kind: "term", taxonomy: "category", lang: "en", slug: "news", page: 1 });
@@ -110,4 +111,55 @@ test("resolves a declared taxonomy's archives from its URL pattern", () => {
 test("a taxonomy has no archives at its key, without a URL pattern or undeclared", () => {
   for (const path of ["/topic/climate/", "/series/part-one/"]) expect(resolveRequestPath(path, langs, undefined, modelWithTopic())).toEqual({ kind: "not-found" });
   expect(resolveRequestPath("/topics/climate/", langs, undefined, modelWithEvent())).toEqual({ kind: "not-found" });
+});
+
+test("resolves encoded and raw Unicode slugs to the decoded slug", () => {
+  const encoded = "/blog/%D9%85%D8%B9%D9%84%D9%88%D9%85%D8%A7%D8%AA-%D8%A7%D9%84%D8%B2%D9%88%D8%A7%D8%B1/";
+  expect(resolveRequestPath(encoded, langs)).toEqual({ kind: "entry", type: "post", lang: "en", slug: "معلومات-الزوار" });
+  expect(resolveRequestPath("/blog/معلومات-الزوار/", langs)).toEqual({ kind: "entry", type: "post", lang: "en", slug: "معلومات-الزوار" });
+  expect(resolveRequestPath("/he/blog/שלום-עולם/", langs)).toEqual({ kind: "entry", type: "post", lang: "he", slug: "שלום-עולם" });
+  expect(resolveRequestPath("/tag/معلومات/", langs)).toEqual({ kind: "term", taxonomy: "tag", lang: "en", slug: "معلومات", page: 1 });
+});
+
+test("pagination is validated before a slug spelling redirect and kept in it", () => {
+  expect(resolveRequestPath("/tag/CAFÉ/page/2/", langs)).toEqual({ kind: "redirect", location: "/tag/caf%C3%A9/page/2/", spelling: true });
+  expect(resolveRequestPath("/tag/CAFÉ/page/1/", langs)).toEqual({ kind: "redirect", location: "/tag/caf%C3%A9/", spelling: true });
+  for (const path of ["/tag/CAFÉ/page/0/", "/tag/CAFÉ/page/01/", "/tag/CAFÉ/page/x/"]) {
+    expect(resolveRequestPath(path, langs)).toEqual({ kind: "not-found" });
+  }
+});
+
+test("another spelling of a nested entry address keeps its pattern in the redirect", () => {
+  const model = modelWithEvent();
+  const nested = { ...model, types: model.types.map((type) => (type.key === "event" ? { ...type, url_pattern: "/events/guides/{slug}" } : type)) };
+  expect(resolveRequestPath("/events/guides/CAFÉ/", langs, undefined, nested)).toEqual({ kind: "redirect", location: "/events/guides/caf%C3%A9/", spelling: true });
+});
+
+test("another spelling of an address redirects once to its canonical encoded form", () => {
+  // Uppercase, and decomposed Unicode, are spellings of the canonical slug.
+  expect(resolveRequestPath("/blog/معلومات-الزوار%2Fbad/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/de/blog/SHALOM/", langs)).toEqual({ kind: "redirect", location: "/de/blog/shalom/", spelling: true });
+  const decomposed = "/blog/cafe%CC%81/"; // café as "cafe" + combining acute
+  expect(resolveRequestPath(decomposed, langs)).toEqual({ kind: "redirect", location: "/blog/caf%C3%A9/", spelling: true });
+  const upperArabic = "/tag/%D9%85%D8%B9%D9%84%D9%88%D9%85%D8%A7%D8%AA/";
+  expect(resolveRequestPath(upperArabic, langs)).toEqual({ kind: "term", taxonomy: "tag", lang: "en", slug: "معلومات", page: 1 });
+});
+
+test("malformed and doubly escaped paths stay not found", () => {
+  expect(resolveRequestPath("/blog/%E0%A4%/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/%2561bout/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/blog/%61bout/", langs)).toEqual({ kind: "entry", type: "post", lang: "en", slug: "about" });
+});
+
+test("only a redirect to another address is tagged for the page cache, never a spelling redirect", () => {
+  const redirect = (path: string) => {
+    const resolution = resolveRequestPath(path, langs);
+    if (resolution.kind !== "redirect") throw new Error(`${path} is not a redirect`);
+    return redirectResponse(resolution);
+  };
+  for (const [path, location] of [["/No-Such-Page-1/", "/no-such-page-1/"], ["/tag/Bad/page/2/", "/tag/bad/page/2/"]] as const) {
+    const response = redirect(path);
+    expect([response.status, response.headers.get("Location"), response.headers.get("X-Cache-Tags")]).toEqual([301, location, null]);
+  }
+  expect(redirect("/blog/page/1/").headers.get("X-Cache-Tags")).toBe("site");
 });

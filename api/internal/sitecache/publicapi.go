@@ -176,7 +176,9 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 			c.Request().URI().SetQueryString(query)
 		}
 	}
-	cacheKey := c.Path()
+	// The origin is asked for the canonical path too, for the same reason.
+	path := route.CanonicalPath(c.Path())
+	cacheKey := path
 	if query := string(c.Request().URI().QueryString()); query != "" {
 		cacheKey += "?" + query
 	}
@@ -202,7 +204,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 		upstreamMethod = http.MethodGet
 	}
 	resp, err := d.group.Do(http.MethodGet+" "+cacheKey, func() (*originResponse, error) {
-		return d.fetchAPIPath(c, upstreamMethod, c.Path())
+		return d.fetchAPIPath(c, upstreamMethod, path)
 	})
 	if err != nil || (resp != nil && resp.status >= 500) {
 		if entry, ok, lookupErr := d.cache.Get(requestContext(c), cacheKey); lookupErr == nil && ok && !entry.Purged {

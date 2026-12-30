@@ -282,6 +282,11 @@
   outline: none;
 }
 
+.ed-address {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
 .ed-excerpt {
   flex: 1;
   min-width: 0;

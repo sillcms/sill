@@ -124,3 +124,10 @@ test("a feed reads every type with pages but the page type", () => {
   expect(feedTypes(modelWithEvent())).toEqual(["post", "event"]);
   expect(feedTypes(pagelessTypeModel())).toEqual(["post"]);
 });
+
+test("rssXml links and guid use the canonical encoded spelling of a Unicode slug", () => {
+  const xml = rssXml([makeEntry({ slug: "שלום-עולם" })], langs, "https://example.test/", "en", channel);
+  expect(xml).toContain("<link>https://example.test/blog/%D7%A9%D7%9C%D7%95%D7%9D-%D7%A2%D7%95%D7%9C%D7%9D/</link>");
+  expect(xml).toContain("<guid isPermaLink=\"true\">https://example.test/blog/%D7%A9%D7%9C%D7%95%D7%9D-%D7%A2%D7%95%D7%9C%D7%9D/</guid>");
+  expect(xml).not.toContain("שלום");
+});

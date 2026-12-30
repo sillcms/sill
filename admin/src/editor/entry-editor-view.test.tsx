@@ -17,6 +17,8 @@ import { SlotContext } from '../shell/Shell';
 import { capabilitiesFor, editsOwnPublished, withoutPublishing } from '../test-capabilities';
 import { BUILT_IN_MODEL } from '../test-content-model';
 import { SAVE_REFUSED } from '../entry-save';
+import { closeToasts, showToast } from '../toast';
+import { Toasts } from '../Toasts';
 import { EntryEditor } from './EntryEditor';
 import { sessionState } from '../session-expiry';
 import { readDrafts, saveDraft } from './draft-store';
@@ -84,6 +86,12 @@ let saves: unknown[] = [];
 // Who each of those saves says typed it, and whom the browser's session belongs to.
 let typists: (string | null)[] = [];
 let signedInAs = 'u1';
+let revisionDetailRequests: string[] = [];
+const defaultRevisionRows = () => [
+  { id: 'r1', title: 'Old', slug: 'start', status: 'draft', created_at: '2026-12-01T09:00:00Z' },
+  { id: 'r2', title: 'First', slug: 'start', status: 'draft', created_at: '2026-12-01T08:00:00Z' },
+];
+let revisionRows = defaultRevisionRows();
 let next = 0;
 beforeEach(() => {
   next = 0;
@@ -92,6 +100,8 @@ beforeEach(() => {
   saves = [];
   typists = [];
   signedInAs = 'u1';
+  revisionDetailRequests = [];
+  revisionRows = defaultRevisionRows();
   told = [];
   localStorage.clear();
   setSectionKeySource(() => `k${++next}`);
@@ -116,16 +126,23 @@ beforeEach(() => {
       if (url.pathname.endsWith('/entries/e1/terms')) {
         return Response.json({ data: [{ id: 't1', taxonomy: 'tag', name: 'News', slug: 'news', lang: 'en' }], version: 'v1' });
       }
-      if (url.pathname.endsWith('/entries/e1/revisions')) {
-        return Response.json({ data: [{ id: 'r1', title: 'Old', status: 'draft', created_at: '2026-12-01T09:00:00Z' }] });
+      if (init?.method === 'POST' && url.pathname.endsWith('/entries/e1/draft/publish')) {
+        return Response.json({ data: { ...entry, status: 'published', has_draft: false, version: 3 } });
       }
-      if (url.pathname.endsWith('/revisions/r1')) return Response.json({ data: { id: 'r1', title: 'Old', body: [] } });
+      if (url.pathname.endsWith('/entries/e1/revisions')) {
+        return Response.json({ data: revisionRows });
+      }
+      if (url.pathname.includes('/revisions/r')) {
+        revisionDetailRequests.push(url.pathname);
+        return Response.json({ data: { id: 'r1', title: 'Old', body: [] } });
+      }
       return Response.json({ data: [] });
     },
     { preconnect: realFetch.preconnect },
   );
 });
 afterEach(() => {
+  closeToasts();
   globalThis.fetch = realFetch;
   window.matchMedia = realMatchMedia;
   localStorage.clear();
@@ -171,6 +188,7 @@ async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who
       <QueryClientProvider client={client}>
         <SlotContext.Provider value={slots}>
           <RouterProvider router={router} />
+          <Toasts />
         </SlotContext.Provider>
       </QueryClientProvider>,
     ),
@@ -207,6 +225,62 @@ const selectHero = async () => {
   await act(async () => handle.focus());
   await settle();
 };
+
+
+test('a publish message replaces the save message before it', async () => {
+  phone(false);
+  const live = { ...entry, author_id: 'u1', status: 'published' as const, has_draft: true, version: 2 };
+  const page = await mount('form', live);
+  try {
+    showToast('Saved to the working draft. The change is not live yet.', undefined, { id: 'entry-write-result' });
+    await settle();
+    const publish = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Publish changes');
+    if (!publish) throw new Error('no Publish changes button');
+    await click(publish);
+    for (let i = 0; i < 100 && !document.body.textContent?.includes('Changes published.'); i++) await settle();
+    const texts = [...document.querySelectorAll('.ui-toast-text')].map((t) => t.textContent);
+    expect(texts).toEqual(['Changes published.']);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('history rows name the changes their metadata shows without reading each revision', async () => {
+  phone(false);
+  const page = await mount('form');
+  try {
+    await click(need('History'));
+    const rows = [...document.querySelectorAll('.ed-rev')].map((row) => row.textContent);
+    expect(rows[0]).toContain('Title and address changed');
+    expect(rows[1]).toContain('Title changed');
+    expect(revisionDetailRequests).toEqual([]);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('an unsaved title does not rewrite the newest history row', async () => {
+  phone(false);
+  revisionRows = [
+    { id: 'r1', title: 'Home', slug: 'home', status: 'draft', created_at: '2026-12-01T09:00:00Z' },
+    { id: 'r2', title: 'First', slug: 'start', status: 'draft', created_at: '2026-12-01T08:00:00Z' },
+  ];
+  const page = await mount('form');
+  try {
+    await click(need('History'));
+    const labels = () => {
+      const row = document.querySelector('.ed-rev');
+      if (!row) throw new Error('no history row');
+      return [...row.querySelectorAll('.ed-rev-s')].map((span) => span.textContent);
+    };
+    expect(labels()).toEqual(['draft · Home']);
+    await setTitle('Typed but unsaved');
+    await settle();
+    expect(labels()).toEqual(['draft · Home']);
+  } finally {
+    await page.unmount();
+  }
+});
 
 test('the focus bar announces the save state, not the word count', async () => {
   phone(false);

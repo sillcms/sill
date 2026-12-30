@@ -1732,6 +1732,37 @@ func TestALinkedPartIsNotTheArchive(t *testing.T) {
 	}
 }
 
+// controlledDeadline ends as though its deadline passed when end is called, so
+// a test can stop work at a chosen step instead of waiting for the clock.
+// https://github.com/sillcms/sill/issues/1231
+type controlledDeadline struct {
+	context.Context
+	deadline time.Time
+	done     chan struct{}
+}
+
+func (c *controlledDeadline) Deadline() (time.Time, bool) {
+	select {
+	case <-c.done:
+		return time.Now().Add(-time.Second), true
+	default:
+		return c.deadline, true
+	}
+}
+
+func (c *controlledDeadline) Done() <-chan struct{} { return c.done }
+
+func (c *controlledDeadline) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return c.Context.Err()
+	}
+}
+
+func (c *controlledDeadline) end() { close(c.done) }
+
 func TestDeadlineBetweenDaysIsNotAnError(t *testing.T) {
 	ctx := context.Background()
 	store, pool, now := testStore(t, 0)
@@ -1739,13 +1770,12 @@ func TestDeadlineBetweenDaysIsNotAnError(t *testing.T) {
 	second := oldDay(now)
 	insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", first.Add(13*time.Hour))
 	insertAuditRow(t, ctx, pool, uuid.New(), "entries.create", second.Add(13*time.Hour))
-	runCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-	defer cancel()
-	slept := false
+	runCtx := &controlledDeadline{Context: ctx, deadline: time.Now().Add(time.Hour), done: make(chan struct{})}
+	ended := false
 	store.afterDay = func() {
-		if !slept {
-			slept = true
-			time.Sleep(400 * time.Millisecond)
+		if !ended {
+			ended = true
+			runCtx.end()
 		}
 	}
 	if err := store.Run(runCtx); err != nil {

@@ -60,5 +60,5 @@ Preconditions:
 - A reply thread is one level deep; the first comment means the root `parent_id`, not another reply.
 - The sidebar count is a one-row list request whose `total` is the count; do not replace it with a polling loop.
 - Comments settings are off by default. If `Close comments` is missing, first save Settings → Editorial with comments enabled for the entry's type.
-- The form and thank-you page are server-owned under `/_comments/`; an entry cannot take that namespace. They are intentionally absent in static mode.
+- The form and thank-you page are server-owned under `/_comments/`; an entry cannot take that namespace. They are intentionally absent in static mode unless `PUBLIC_INTERACTIVE_ORIGIN` is configured.
 - The same thank-you page is the proof of a send, not of acceptance: spam and a repeated send look exactly the same to the visitor.
