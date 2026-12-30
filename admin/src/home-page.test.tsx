@@ -171,6 +171,7 @@ test('an administrator without a homepage sees the notice and one with a homepag
   expect(html).toContain('Your site has no homepage yet.');
   expect(html).toContain('Choose a homepage');
   expect(html).toContain('href="/settings"');
+  expect(html).not.toContain('Visitors see your latest posts.');
   expect(await renderHome('administrator')).not.toContain('Your site has no homepage yet.');
 });
 
