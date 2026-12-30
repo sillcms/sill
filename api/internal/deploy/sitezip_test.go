@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"gocms/api/internal/deploy"
@@ -97,5 +98,50 @@ func TestWriteSiteZipRefusesALinkOutOfTheBuild(t *testing.T) {
 	}
 	if _, statErr := os.Stat(out); statErr == nil {
 		t.Fatal("a refused link left a ZIP behind")
+	}
+}
+
+func TestWriteSiteZipConcurrentRunsLeaveOneWholeZIP(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "site.zip")
+	builds := make([]string, 2)
+	for i := range builds {
+		builds[i] = t.TempDir()
+		writeBuildFile(t, builds[i], "index.html", string(rune('A'+i)))
+		writeBuildFile(t, builds[i], "_astro/app.css", string(rune('a'+i)))
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, build := range builds {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- deploy.WriteSiteZip(build, out)
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("WriteSiteZip: %v", err)
+		}
+	}
+
+	got := readZip(t, out)
+	first := map[string][]byte{"index.html": []byte("A"), "_astro/app.css": []byte("a")}
+	second := map[string][]byte{"index.html": []byte("B"), "_astro/app.css": []byte("b")}
+	matches := func(want map[string][]byte) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		for name, body := range want {
+			if !bytes.Equal(got[name], body) {
+				return false
+			}
+		}
+		return true
+	}
+	if !matches(first) && !matches(second) {
+		t.Fatalf("zip mixed two runs: %v", got)
 	}
 }
