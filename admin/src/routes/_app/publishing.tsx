@@ -237,7 +237,7 @@ function SiteZipCard() {
             {state.failed_page ? ` The build stopped at ${state.failed_page}.` : ''}
           </p>
         )}
-        {building ? (
+        {building && (
           <div className="pb-zip-building" role="status">
             <div className="pb-zip-build-head">
               <span>Building the pages</span>
@@ -251,7 +251,8 @@ function SiteZipCard() {
               <progress aria-label="Build progress" />
             )}
           </div>
-        ) : hasFile ? (
+        )}
+        {hasFile ? (
           <>
             <div className="pb-zip-file">
               <div className="pb-zip-file-text">
@@ -263,7 +264,7 @@ function SiteZipCard() {
               </div>
               <div className="pb-zip-actions">
                 <SiteZipDownloadLink />
-                {!unavailable && (
+                {!unavailable && !building && (
                   <Button onClick={() => create.mutate()} busy={create.isPending}>
                     {create.isPending ? 'Queuing…' : label}
                   </Button>
@@ -277,7 +278,7 @@ function SiteZipCard() {
             </ol>
             <p className="pg-note">The files don’t change after an edit in Sill. Create and upload them again when you want visitors to see it.</p>
           </>
-        ) : !unavailable ? (
+        ) : !unavailable && !building ? (
           <div>
             <Button onClick={() => create.mutate()} busy={create.isPending}>
               {create.isPending ? 'Queuing…' : label}

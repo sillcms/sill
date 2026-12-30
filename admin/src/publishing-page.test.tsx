@@ -348,6 +348,12 @@ test.each([
     missing: ['Create files', 'Download'],
   },
   {
+    name: 'building with the last file',
+    state: siteZip({ status: 'running', pages_done: 38, pages_total: 61, files: 60, size_bytes: 12345, created_at: new Date().toISOString() }),
+    wants: ['Building the pages', '38 of 61', 'site.zip', '60 files', 'Download'],
+    missing: ['Create files', 'Create again'],
+  },
+  {
     name: 'ready',
     state: siteZip({ status: 'ready', files: 61, size_bytes: 12345, created_at: new Date().toISOString() }),
     wants: ['site.zip', '61 files', 'made just now', 'Download', 'Create again', 'Unpack the ZIP file.', 'The files don’t change after an edit in Sill.'],
