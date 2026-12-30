@@ -79,19 +79,14 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	}
 	branch := staticValueOr(p.Branch, "main")
 	timeout := p.uploadTimeout()
-	outputFile, err := os.CreateTemp("", "wrangler-output-*.ndjson")
+	// Wrangler appends to this file by name, so its directory is one that only
+	// this user can put files in.
+	resultDir, err := os.MkdirTemp("", "wrangler-")
 	if err != nil {
-		return fmt.Errorf("pages upload output file: %w", err)
+		return fmt.Errorf("pages upload output dir: %w", err)
 	}
-	outputPath := outputFile.Name()
-	if err := outputFile.Close(); err != nil {
-		_ = os.Remove(outputPath)
-		return fmt.Errorf("pages upload output file: %w", err)
-	}
-	if err := os.Remove(outputPath); err != nil {
-		return fmt.Errorf("pages upload output file: %w", err)
-	}
-	defer func() { _ = os.Remove(outputPath) }()
+	defer func() { _ = os.RemoveAll(resultDir) }()
+	outputPath := filepath.Join(resultDir, "output.ndjson")
 
 	uploadCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

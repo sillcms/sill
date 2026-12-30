@@ -709,3 +709,38 @@ exit 1
 		t.Fatalf("server log carries part of the token: %q", text[strings.Index(text, "QzXv"):])
 	}
 }
+
+func TestPagesPublisherGivesWranglerItsResultFileInAPrivateDirectory(t *testing.T) {
+	outputDir := t.TempDir()
+	logDir := t.TempDir()
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	dirLog := filepath.Join(logDir, "dir")
+	modeLog := filepath.Join(logDir, "mode")
+	command := writeFakeWrangler(t, logDir, `
+dir=$(dirname "$WRANGLER_OUTPUT_FILE_PATH")
+printf '%s' "$dir" > `+dirLog+`
+ls -ld "$dir" | cut -c1-10 > `+modeLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	mode, err := os.ReadFile(modeLog)
+	if err != nil {
+		t.Fatalf("read mode: %v", err)
+	}
+	dir, err := os.ReadFile(dirLog)
+	if err != nil {
+		t.Fatalf("read dir: %v", err)
+	}
+	if string(mode) != "drwx------\n" || filepath.Clean(string(dir)) == filepath.Clean(tmp) {
+		t.Fatalf("result file directory = %s with mode %q, want a directory of its own with drwx------", dir, mode)
+	}
+	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
+		t.Fatalf("temporary directory after the upload holds %v, %v; want nothing", left, err)
+	}
+}
