@@ -223,3 +223,32 @@ func TestAdminMediaKeepsThePortBoundary(t *testing.T) {
 		t.Errorf("front door calls = %d, want no additional calls for non-media paths or methods", got)
 	}
 }
+
+func TestAdminMediaPreservesRevalidation(t *testing.T) {
+	handler := oneadmin.NewHandler(oneadmin.Config{SiteOrigin: frontDoor(t, "photo.png", "image/png", []byte("\x89PNG\r\n\x1a\nimage bytes"))})
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/media/photo.png?v=2", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.Code)
+	}
+	if got := res.Header().Get("Cache-Control"); got != "public, max-age=0, must-revalidate" {
+		t.Errorf("cache control = %q", got)
+	}
+	etag := res.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag")
+	}
+	req := httptest.NewRequest(http.MethodGet, "/media/photo.png?v=2", nil)
+	req.Header.Set("If-None-Match", etag)
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusNotModified || res.Body.Len() != 0 {
+		t.Errorf("conditional response = %d %q, want empty 304", res.Code, res.Body.String())
+	}
+	if got := res.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+		t.Errorf("304 CSP = %q", got)
+	}
+	if got := res.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("304 nosniff = %q", got)
+	}
+}
