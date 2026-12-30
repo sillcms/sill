@@ -43,6 +43,8 @@ export function PublishingHostCard() {
   const mayRead = can(me, 'integrations:read');
   const mayManage = can(me, 'integrations:manage');
   const [connectOpen, setConnectOpen] = useState(false);
+  // Kept here because the refreshed state can show the other card.
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
   const query = useQuery({ ...publishingHostStatusQuery, enabled: mayRead });
   if (!mayRead) return null;
   if (query.isError) {
@@ -68,6 +70,7 @@ export function PublishingHostCard() {
     return (
       <Card title="Connect a host" description="Sill builds the pages and uploads them to the host. Visitors keep reading them there, even while this server is off.">
         {uploadUnavailableReason && <UploadUnavailableNotice reason={uploadUnavailableReason} />}
+        {changedElsewhere && <ChangedElsewhereNotice />}
         <ul className="pb-hosts">
           <li className="pb-host-row">
             <span className="pb-host-mark" aria-hidden>C</span>
@@ -84,7 +87,7 @@ export function PublishingHostCard() {
                 title="Connect Cloudflare Pages"
                 description="You do this once. After that, publishing is one click."
               >
-                <ConnectCloudflareForm open={connectOpen} onClose={() => setConnectOpen(false)} />
+                <ConnectCloudflareForm open={connectOpen} onClose={() => setConnectOpen(false)} onConflict={() => setChangedElsewhere(true)} />
               </Dialog>
             )}
           </li>
@@ -92,9 +95,24 @@ export function PublishingHostCard() {
       </Card>
     );
   }
-  return <ConnectedHostCard connection={query.data.connection} mayManage={mayManage} uploadUnavailableReason={uploadUnavailableReason} />;
+  return (
+    <ConnectedHostCard
+      connection={query.data.connection}
+      mayManage={mayManage}
+      uploadUnavailableReason={uploadUnavailableReason}
+      changedElsewhere={changedElsewhere}
+      onChangedElsewhere={setChangedElsewhere}
+    />
+  );
 }
 
+function ChangedElsewhereNotice() {
+  return (
+    <p role="alert" className="pg-alert">
+      Someone else changed this connection. The latest state is shown.
+    </p>
+  );
+}
 
 function UploadUnavailableNotice({ reason, published = false }: { reason: string; published?: boolean }) {
   if (reason === 'publisher_off') {
@@ -137,7 +155,19 @@ function EnvironmentHostCard({ environment, uploadUnavailableReason }: { environ
   );
 }
 
-function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: { connection: import('./publishing-host').PublishingHostConnection | null; mayManage: boolean; uploadUnavailableReason: string }) {
+function ConnectedHostCard({
+  connection,
+  mayManage,
+  uploadUnavailableReason,
+  changedElsewhere,
+  onChangedElsewhere,
+}: {
+  connection: import('./publishing-host').PublishingHostConnection | null;
+  mayManage: boolean;
+  uploadUnavailableReason: string;
+  changedElsewhere: boolean;
+  onChangedElsewhere: (changed: boolean) => void;
+}) {
   const queryClient = useQueryClient();
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
@@ -145,22 +175,22 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
   const [disconnectVersion, setDisconnectVersion] = useState('');
   const historyQuery = useQuery(deployHistoryQuery(1));
   const [settingsError, setSettingsError] = useState('');
-  const [conflictNotice, setConflictNotice] = useState(false);
   const settingsBusy = useRef(false);
-  const refreshAfterConflict = async () => {
-    await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
-  };
   const disconnect = useMutation({
-    mutationFn: () => disconnectPublishingHost(disconnectVersion),
-    onSuccess: async () => {
-      setDisconnectOpen(false);
-      await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
-    },
-    onError: async (err) => {
-      if (err instanceof ApiError && err.status === 409) {
-        setDisconnectOpen(false);
-        await refreshAfterConflict();
+    // A conflict is an answer to show on the card, not an error to report.
+    mutationFn: async () => {
+      try {
+        await disconnectPublishingHost(disconnectVersion);
+        return true;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) return false;
+        throw err;
       }
+    },
+    onSuccess: async (disconnected) => {
+      setDisconnectOpen(false);
+      if (!disconnected) onChangedElsewhere(true);
+      await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
     },
   });
   const settings = useMutation({
@@ -178,7 +208,7 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
     },
     onError: (err) => {
       if (err instanceof ApiError && err.status === 409) {
-        setConflictNotice(true);
+        onChangedElsewhere(true);
         void queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
       } else if (err instanceof ApiError) {
         setSettingsError(err.errors.find((entry) => entry.field === 'auto_publish' || entry.field === 'key')?.message ?? err.message);
@@ -334,11 +364,7 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
           <span className="ui-sr">Publish changes automatically</span>
         </Switch>
       </div>
-      {conflictNotice && (
-        <p role="alert" className="pg-alert">
-          Someone else changed this connection. The latest state is shown.
-        </p>
-      )}
+      {changedElsewhere && <ChangedElsewhereNotice />}
       {settingsError && !keyUnreadable && (
         <p role="alert" className="pg-alert">
           {settingsError}
@@ -353,7 +379,7 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
             title="Replace the Cloudflare Pages key"
             description="The new key is checked before it replaces the saved one. It is never shown again."
           >
-            <ReplaceKeyForm open={replaceOpen} version={replaceVersion} onClose={() => setReplaceOpen(false)} />
+            <ReplaceKeyForm open={replaceOpen} version={replaceVersion} onClose={() => setReplaceOpen(false)} onConflict={() => onChangedElsewhere(true)} />
           </Dialog>
           <Dialog
             open={disconnectOpen}
@@ -407,7 +433,7 @@ function publishFailureText(reason: string, lastPublishedAt: string | null): str
 const ReplaceKeySchema = z.object({ key: z.string() });
 type ReplaceKeyValues = z.infer<typeof ReplaceKeySchema>;
 
-function ReplaceKeyForm({ open, version, onClose }: { open: boolean; version: string; onClose: () => void }) {
+function ReplaceKeyForm({ open, version, onClose, onConflict }: { open: boolean; version: string; onClose: () => void; onConflict: () => void }) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const {
@@ -435,6 +461,7 @@ function ReplaceKeyForm({ open, version, onClose }: { open: boolean; version: st
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
+        onConflict();
         reset({ key: '' });
         await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
         onClose();
@@ -479,7 +506,7 @@ const ConnectSchema = z.object({
 type ConnectValues = z.infer<typeof ConnectSchema>;
 const connectFields = ['key', 'account_id', 'project'] as const;
 
-function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () => void }) {
+function ConnectCloudflareForm({ open, onClose, onConflict }: { open: boolean; onClose: () => void; onConflict: () => void }) {
   const queryClient = useQueryClient();
   const [projects, setProjects] = useState<PublishingHostProject[] | null>(null);
   const [checking, setChecking] = useState(false);
@@ -564,6 +591,8 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
       if (err instanceof ApiError && err.status === 409) {
         clearSecret();
         await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
+        // The other reason for a 409 is a server that can't upload, which the card explains itself.
+        if (queryClient.getQueryData(publishingHostStatusQuery.queryKey)?.upload_available !== false) onConflict();
         onClose();
       } else {
         applyServerErrors(err, setError, connectFields);

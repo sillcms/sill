@@ -1328,11 +1328,15 @@ test('a person with only integrations read sees no connect button on an empty ca
   expect(button(host, 'Connect Cloudflare Pages')).toBeUndefined();
 });
 
+function changedElsewhere(host: HTMLElement): boolean {
+  return [...host.querySelectorAll('[role="alert"]')].some((el) => el.textContent?.trim() === 'Someone else changed this connection. The latest state is shown.');
+}
+
 test('a conflict because someone else changed the connection refreshes the card instead of saving over it', async () => {
   let connection = hostConnection({ project: 'site-two' });
   fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
-      connection = hostConnection({ project: 'site-three', project_id: 'p3', address: 'https://site-three.pages.dev' });
+      connection = hostConnection({ first_publish_done: true, project: 'site-three', project_id: 'p3', address: 'https://site-three.pages.dev' });
       return Response.json(
         { detail: 'the publishing host connection changed since it was read' },
         { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
@@ -1411,6 +1415,8 @@ test('a disconnect or a switch for a connection someone else removed shows the e
 
     await waitFor(() => host.textContent?.includes('Connect a host') === true, `the empty host card after the ${press}`);
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(changedElsewhere(host)).toBe(true);
+    expect(document.body.textContent).not.toContain('the publishing host connection changed since it was read');
   }
 });
 
@@ -1544,7 +1550,64 @@ test('a connect conflict closes the dialog and shows the connection someone else
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the dialog to close after the conflict');
 
   await waitFor(() => host.textContent?.includes('site-three') === true, 'the other connection');
+  expect(changedElsewhere(host)).toBe(true);
   expect(document.body.innerHTML).not.toContain('cf-secret-key');
+});
+
+test('connecting on a server that can no longer upload says that, not that someone changed the connection', async () => {
+  let status: unknown = { upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null };
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
+      status = { upload_available: false, upload_unavailable_reason: 'publisher_off', connected: false, environment: null, connection: null };
+      return Response.json(
+        { detail: 'this server is not set up to upload to a publishing host' },
+        { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey('cf-secret-key');
+  await waitFor(projectPickerOpen, 'the project picker');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the dialog to close');
+  await waitFor(() => host.textContent?.includes("This server isn't set up to upload the site.") === true, 'the reason on the card');
+
+  expect(changedElsewhere(host)).toBe(false);
+});
+
+test('a disconnect that fails for another reason keeps its question open', async () => {
+  fakeApi((url) => {
+    if (url.pathname.includes('/integrations/publishing/connection')) {
+      return Response.json(
+        { detail: 'a publish is running; try again when it is done' },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Disconnect') !== undefined, 'the connected card');
+  await act(async () => button(host, 'Disconnect')?.click());
+  await waitFor(() => document.querySelector('[role="alertdialog"]') !== null, 'the disconnect question');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Disconnect')?.click());
+  await settle();
+
+  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+  expect(changedElsewhere(host)).toBe(false);
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Keep connected')?.click());
 });
 
 test('a replace-key conflict clears the key and shows the newest connection state', async () => {
@@ -1574,6 +1637,7 @@ test('a replace-key conflict clears the key and shows the newest connection stat
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the replace key dialog to close after the conflict');
 
   await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card after the conflict');
+  expect(changedElsewhere(host)).toBe(true);
   expect(document.body.innerHTML).not.toContain('cf-replacement-secret');
 });
 
