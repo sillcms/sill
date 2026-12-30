@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { canonicalSlug, encodeSlug, followsTitle, slugify, withRandomEnding } from './slug';
 
 type Cases = {
-  canonical: { name: string; input: string; canonical?: string; encoded?: string; valid: boolean; decomposed?: boolean }[];
+  canonical: { name: string; input: string; canonical: string; encoded: string; valid: boolean; decomposed?: boolean }[];
   titles: { name: string; title: string; slug: string }[];
 };
 // The Go validator's tests read the same table, so the two sides cannot drift apart.
