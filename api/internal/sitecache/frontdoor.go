@@ -518,6 +518,9 @@ func (d *frontDoor) serveFavicon(c fiber.Ctx) error {
 	b, ok := d.behavior(c)
 	key, isMedia := strings.CutPrefix(b.SiteIcon.URL, "/media/")
 	if !ok || !isMedia || key == "" || d.media == nil {
+		if !ok && d.servesStatic(c) {
+			return d.handle(c)
+		}
 		if hasRule {
 			return d.serveFallbackRedirect(c, rule, c.Path())
 		}

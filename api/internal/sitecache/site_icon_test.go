@@ -3,6 +3,7 @@ package sitecache
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,29 @@ import (
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 )
+
+func TestFaviconIcoFallsBackToTheStaticBuildWhenSettingsCannotBeRead(t *testing.T) {
+	files := staticFixtureFiles()
+	files["favicon.ico"] = "built icon"
+	outputDir, _ := staticSite(t, files)
+	app, err := NewApp(Config{
+		Origin: "http://renderer.invalid", Cache: NewMemoryStore(1 << 20), Timeout: time.Second, StaticDir: outputDir,
+		Redirects:    fakeRedirects{byPath: map[string]redirects.Redirect{"/favicon.ico": {Target: "/missing-icon/", Status: 302, OnlyWhenMissing: true}}},
+		SiteBehavior: func(context.Context) (SiteBehavior, error) { return SiteBehavior{}, errors.New("settings unavailable") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != "built icon" {
+		t.Fatalf("/favicon.ico with an unreadable settings snapshot = %d %q, want the built file", resp.StatusCode, body)
+	}
+}
 
 func TestFaviconIcoServesTheSiteIcon(t *testing.T) {
 	driver, err := storage.NewLocal(t.TempDir())
