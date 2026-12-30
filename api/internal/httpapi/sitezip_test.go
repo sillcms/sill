@@ -190,3 +190,73 @@ printf 'body{}\n' > "$ASTRO_OUT_DIR/_astro/app.css"
 		t.Fatalf("site ZIP audit rows = %d, want 1", rows)
 	}
 }
+
+func TestSiteZipBusyAndFailedBuildKeepsLastZip(t *testing.T) {
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	writeSiteZipBuild(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf 'good' > "$ASTRO_OUT_DIR/index.html"
+`)
+	app, pool, store := newSiteZipApp(t, webDir, outputDir)
+
+	status, raw := request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("first create = %d %s, want 202", status, raw)
+	}
+	status, raw = request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusConflict || !bytes.Contains(raw, []byte("already being created")) {
+		t.Fatalf("second create while queued = %d %s, want 409 already being created", status, raw)
+	}
+	runSiteZipJob(t, store, pool)
+	_, goodZip := downloadSiteZip(t, app, adminToken)
+
+	writeSiteZipBuild(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf 'partial' > "$ASTRO_OUT_DIR/index.html"
+exit 7
+`)
+	status, raw = request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("create after success = %d %s, want 202", status, raw)
+	}
+	runSiteZipJob(t, store, pool)
+
+	status, raw = request(t, app, http.MethodGet, "/api/v1/admin/site-zip", adminToken, "")
+	for _, want := range [][]byte{
+		[]byte(`"status":"failed"`),
+		[]byte(`"failure_reason":"The site build failed."`),
+		[]byte(`"files":1`),
+		[]byte(`"created_at"`),
+	} {
+		if status != http.StatusOK || !bytes.Contains(raw, want) {
+			t.Fatalf("failed status = %d %s, want failed reason with the last ZIP details including %s", status, raw, want)
+		}
+	}
+	_, body := downloadSiteZip(t, app, adminToken)
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatalf("last ZIP after failure is not readable: %v", err)
+	}
+	if len(zr.File) != 1 || zr.File[0].Name != "index.html" {
+		t.Fatalf("last ZIP entries = %#v, want index.html", zr.File)
+	}
+	r, err := zr.File[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := io.ReadAll(r)
+	_ = r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(text) != "good" {
+		t.Fatalf("last ZIP content = %q, want the last good build", text)
+	}
+	if !bytes.Equal(body, goodZip) {
+		t.Fatalf("the good ZIP download changed after the failed build")
+	}
+	if _, err := os.Lstat(filepath.Join(outputDir, "current")); !os.IsNotExist(err) {
+		t.Fatalf("the failed ZIP build changed the live current build: %v", err)
+	}
+}
