@@ -365,6 +365,12 @@ test.each([
     wants: ['cannot build static files', 'web directory', 'static output directory'],
     missing: ['Create files', 'Download'],
   },
+  {
+    name: 'not possible with the last file',
+    state: siteZip({ status: 'unavailable', missing: ['web_dir'], files: 61, size_bytes: 12345, created_at: new Date().toISOString() }),
+    wants: ['cannot build static files', 'web directory', 'site.zip', 'Download'],
+    missing: ['Create files', 'Create again'],
+  },
 ])('the Host it yourself card renders $name', async ({ state, wants, missing }) => {
   publishingApi(state);
   const { host } = await mount('administrator', '/publishing');

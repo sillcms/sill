@@ -259,9 +259,11 @@ function SiteZipCard() {
               </div>
               <div className="pb-zip-actions">
                 <SiteZipDownloadLink />
-                <Button onClick={() => create.mutate()} busy={create.isPending}>
-                  {create.isPending ? 'Queuing…' : label}
-                </Button>
+                {!unavailable && (
+                  <Button onClick={() => create.mutate()} busy={create.isPending}>
+                    {create.isPending ? 'Queuing…' : label}
+                  </Button>
+                )}
               </div>
             </div>
             <ol className="pb-zip-steps">
