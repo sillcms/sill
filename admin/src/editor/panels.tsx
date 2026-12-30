@@ -337,6 +337,36 @@ export function LanguagePanel({ entry, readOnly, onBeforeTranslate, onMarkUpToDa
   );
 }
 
+type RevisionSnapshot = {
+  title: string;
+  slug?: string;
+  body?: unknown;
+  excerpt?: string;
+  fields?: Record<string, unknown>;
+};
+
+const sameJSON = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+function revisionChanges(before: RevisionSnapshot, after: RevisionSnapshot): string[] {
+  const changed: string[] = [];
+  if (before.title !== after.title) changed.push('title');
+  if (before.body !== undefined && after.body !== undefined && !sameJSON(before.body, after.body)) changed.push('body');
+  if (before.excerpt !== undefined && after.excerpt !== undefined && before.excerpt !== after.excerpt) changed.push('excerpt');
+  if (before.slug !== undefined && after.slug !== undefined && before.slug !== after.slug) changed.push('address');
+  if (before.fields !== undefined && after.fields !== undefined && !sameJSON(before.fields, after.fields)) changed.push('fields');
+  return changed;
+}
+
+function revisionChangeText(before: RevisionSnapshot, after: RevisionSnapshot): string {
+  const changed = revisionChanges(before, after);
+  if (changed.length === 0) return '';
+  const phrase = changed.reduce((text, part, index) => {
+    if (index === 0) return part;
+    return index === changed.length - 1 ? `${text} and ${part}` : `${text}, ${part}`;
+  }, '');
+  return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} changed`;
+}
+
 export function RevisionsPanel({
   entry,
   readOnly,
@@ -346,7 +376,7 @@ export function RevisionsPanel({
 }: {
   entry: Entry;
   readOnly: boolean;
-  current: { title: string; body: PTObject[] };
+  current: { title: string; body: PTObject[]; slug?: string; excerpt?: string; fields?: Record<string, unknown> };
   dirty: boolean;
   onRestored: (entry: Entry) => void;
 }) {
@@ -384,21 +414,26 @@ export function RevisionsPanel({
         <p>No revisions yet. Saving with Ctrl+S (⌘S) makes one.</p>
       ) : (
         <ol className="timeline ed-revs">
-          {list.data.map((r) => (
-            <li key={r.id}>
-              <button
-                type="button"
-                className="ed-rev"
-                aria-pressed={selected === r.id}
-                onClick={() => setSelected(selected === r.id ? null : r.id)}
-              >
-                <span className="ed-rev-t">{formatDateTime(r.created_at)}</span>
-                <span className="ed-rev-s">
-                  {r.status} · {r.title}
-                </span>
-              </button>
-            </li>
-          ))}
+          {list.data.map((r, index) => {
+            const newer = index === 0 ? entry : list.data[index - 1];
+            const change = newer ? revisionChangeText(r, newer) : '';
+            return (
+              <li key={r.id}>
+                <button
+                  type="button"
+                  className="ed-rev"
+                  aria-pressed={selected === r.id}
+                  onClick={() => setSelected(selected === r.id ? null : r.id)}
+                >
+                  <span className="ed-rev-t">{formatDateTime(r.created_at)}</span>
+                  <span className="ed-rev-s">
+                    {r.status} · {r.title}
+                  </span>
+                  {change && <span className="ed-rev-s">{change}</span>}
+                </button>
+              </li>
+            );
+          })}
         </ol>
       )}
       {selected && (

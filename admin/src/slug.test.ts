@@ -74,6 +74,7 @@ test('only a slug nobody chose follows the title', () => {
   expect(followsTitle('untitled-a1b2c3', 'Untitled')).toBe(true);
   expect(followsTitle('untitled-jsj8kv', 'Untitled')).toBe(true);
 
+  expect(followsTitle('untitled-202612', 'Untitled')).toBe(false);
   expect(followsTitle('untitled-summer', 'Untitled')).toBe(false);
   expect(followsTitle('untitled-jsj8kv', 'Summer menu')).toBe(false);
   expect(followsTitle('summer-menu-autumn', 'Summer menu')).toBe(false);

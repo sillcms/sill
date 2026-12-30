@@ -38,7 +38,7 @@ const dates = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeZone: "UT
             </header>
             <p dir="auto">{comment.body}</p>
             {formPath && (
-              <p class="entry-comment-reply" lang="en"><a rel="nofollow" href={`${formPath}?reply_to=${comment.id}`}>Reply</a></p>
+              <p class="entry-comment-reply" lang="en"><a rel="nofollow" href={`${formPath}?reply_to=${encodeURIComponent(comment.id)}`}>Reply</a></p>
             )}
           </article>
           {(replies.get(comment.id) ?? []).length > 0 && (

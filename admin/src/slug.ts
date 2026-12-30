@@ -137,7 +137,7 @@ export const slugifyKept = (text: string) => slugify(text, { keepLatinAccents: t
 
 const ENDING = /-([a-z][0-9]){3}$/;
 // The placeholder drafts got before endings had that shape.
-const OLD_PLACEHOLDER = /^untitled-(?=[a-z]*[0-9])[0-9a-z]{6}$/;
+const OLD_PLACEHOLDER = /^untitled-(?=[a-z]*[0-9])(?=[0-9]*[a-z])[0-9a-z]{6}$/;
 // A slug is at most 200 bytes, and a cut may not end in a dash.
 const beforeEnding = (slug: string) => truncateSlug(slug, 190);
 

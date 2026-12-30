@@ -94,7 +94,7 @@ test('the editorial settings save the comments switch, types and blocked words',
     name: 'Example site',
     site_url: 'https://example.org',
     timezone: 'UTC',
-    languages: [{ code: 'en', name: 'English', direction: 'ltr' }],
+    languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }],
   });
   client.setQueryData(contentModelQuery.queryKey, BUILT_IN_MODEL);
   const root = createRootRoute();

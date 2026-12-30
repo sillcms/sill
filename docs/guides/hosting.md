@@ -28,6 +28,46 @@ With `pages` in `PUBLISHERS`, each successful build is also uploaded to an exist
 
 Draft previews need the live renderer. In static mode the front door answers `/preview/<token>` as the static build would, with the 404 page, and a static export has no preview route. To preview drafts, switch the site to `live` on a host that runs the renderer.
 
+### Comment forms in static mode
+
+A static export cannot accept a form POST by itself. To keep visitor comments available in static mode, serve the existing comment-form endpoints from Sill at one exact interactive origin:
+
+```sh
+PUBLIC_INTERACTIVE_ORIGIN=https://forms.example.com
+RENDER_ORIGIN_URL=http://127.0.0.1:4321
+```
+
+Set `PUBLIC_INTERACTIVE_ORIGIN` on the API and on the renderer. The static publisher passes the API's value to each build, so changing it takes effect after the API and renderer restart and the site is republished. The repository's compose file passes it to both services. The renderer is still required in static mode for the form, error and thank-you pages; the API refuses to start when the interactive origin is set but `RENDER_ORIGIN_URL` is only its implicit default. Keep the renderer private: visitors should never reach it directly.
+
+The value is an exact origin, not a host pattern: no path, query, fragment, credentials or wildcard. Use `https` in a public deployment. In live mode the setting does not change where the form is served or which origin may post it: the form stays on `SITE_URL`. When the renderer also has it there, the form pages link back to the entry at `SITE_URL`.
+
+Expose only what the linked form needs at that origin. For nginx in front of the front door on the same machine:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name forms.example.com;
+
+    # TLS certificate settings go here.
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+    location /_comments/ { proxy_pass http://127.0.0.1:8080; }
+    location /_astro/    { proxy_pass http://127.0.0.1:8080; }
+    location /theme/     { proxy_pass http://127.0.0.1:8080; }
+    location = /scheme.js { proxy_pass http://127.0.0.1:8080; }
+
+    location / { return 302 https://example.com$request_uri; }
+}
+```
+
+`/_comments/` is the form. `/_astro/`, `/theme/` and `/scheme.js` are only the style and enhancement files its pages use; when a file already exists in the static build the front door serves that copy, and only a missing file under those two asset prefixes is asked of the renderer. Every other renderer route stays closed because the proxy never forwards it. In this example every other path goes to the same path of the site at `SITE_URL` (`https://example.com` here), so the menu links on the form page work. The form and thank-you pages link back to the entry at `SITE_URL`.
+
+When the proxy forwards visitor addresses with `X-Forwarded-For`, list its address in `TRUSTED_PROXIES` (for a local nginx, `127.0.0.1/32`) or all visitors share one rate-limit budget. If the interactive origin is a dedicated host, it needs its own TLS certificate and DNS record; no DNS or hosting account change is made by Sill. When Sill or the renderer is offline, the static pages stay online but these form links fail.
+
+The same `form-action 'self'` rule in a strict Content-Security-Policy covers the form on its own origin. Do not add CORS headers for it: the ordinary navigating form POST does not use CORS.
+
 ### Search in static mode
 
 A static build writes a search index to `pagefind/` next to the pages. The search page of each language, such as `/search/` and `/he/search/`, downloads the parts of the index that a search needs and searches them in the visitor's browser with [Pagefind](https://pagefind.app) 1.5.0 (MIT license). No search reaches the API, so search works on a host that has only the exported files, and while the API is down. The program that writes the index is installed with the other packages in `web/`; the build does not download it.

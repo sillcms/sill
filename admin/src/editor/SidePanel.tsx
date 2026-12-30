@@ -9,6 +9,7 @@ import { TabPanel, Tabs } from '../ui/Tabs';
 import { AnalysisPanel } from './AnalysisPanel';
 import { CommentsPanel } from './CommentsPanel';
 import { OutlinePanel } from './OutlinePanel';
+import type { FieldValues } from './custom-fields';
 import type { OutlineHeading } from './outline';
 import { LanguagePanel, RevisionsPanel, SeoPanel } from './panels';
 
@@ -61,6 +62,9 @@ export function SidePanel({
   onClose,
   title,
   body,
+  slug,
+  excerpt,
+  fields,
   dirty,
   outline,
   onOutlineSelect,
@@ -86,6 +90,9 @@ export function SidePanel({
   onClose: () => void;
   title: string;
   body: PTObject[];
+  slug: string;
+  excerpt: string;
+  fields: FieldValues;
   dirty: boolean;
   outline: OutlineHeading[];
   onOutlineSelect: (heading: OutlineHeading) => void;
@@ -127,7 +134,7 @@ export function SidePanel({
                     </div>
                   </TabPanel>
                   <TabPanel value="history">
-                    <RevisionsPanel entry={entry} readOnly={readOnly} current={{ title, body }} dirty={dirty} onRestored={onRestored} />
+                    <RevisionsPanel entry={entry} readOnly={readOnly} current={{ title, body, slug, excerpt, fields }} dirty={dirty} onRestored={onRestored} />
                   </TabPanel>
                   <TabPanel value="comments">
                     <CommentsPanel entryId={entry.id} readOnly={editReadOnly} active={activeThread} onSelect={onThreadSelect} onAnnounce={onAnnounce} />

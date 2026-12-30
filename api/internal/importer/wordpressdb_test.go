@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"runtime"
+	"runtime/metrics"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -373,22 +374,48 @@ func TestScanDatabaseDocumentResumeDoesNotDoubleCount(t *testing.T) {
 	}
 }
 
+func leaveFinalizerGarbage() {
+	type finalizedGarbage struct{ _ [32 << 20]byte }
+	object := new(finalizedGarbage)
+	runtime.SetFinalizer(object, func(*finalizedGarbage) {})
+}
+
+// heapInUse returns the heap size after finalizers left over by earlier work
+// have run and their objects have been collected. One collection only queues
+// those finalizers, so it can measure that garbage as the test's own heap.
+// https://github.com/sillcms/sill/issues/1233
+func heapInUse(t *testing.T) int64 {
+	t.Helper()
+	samples := []metrics.Sample{
+		{Name: "/gc/finalizers/queued:finalizers"},
+		{Name: "/gc/finalizers/executed:finalizers"},
+	}
+	for range 100 {
+		runtime.GC()
+		runtime.Gosched()
+		metrics.Read(samples)
+		if samples[0].Value.Uint64() == samples[1].Value.Uint64() {
+			runtime.GC()
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			return int64(m.HeapAlloc)
+		}
+	}
+	t.Fatal("finalizers did not finish")
+	return 0
+}
+
 func TestDatabaseSnapshotKeepsCommentsSmall(t *testing.T) {
 	const count = 200_000
 	comments := make([]wordpressCommentRow, count)
 	for i := range comments {
 		comments[i] = wordpressCommentRow{id: int64(10_000_000 + i), postID: 101}
 	}
+	leaveFinalizerGarbage()
 	posts := []wordpressPostRow{{id: 101, postType: "post", status: "publish", name: "hello"}}
-	heap := func() uint64 {
-		runtime.GC()
-		var m runtime.MemStats
-		runtime.ReadMemStats(&m)
-		return m.HeapAlloc
-	}
-	before := heap()
+	before := heapInUse(t)
 	snapshot := buildWordPressDatabaseSnapshot(map[string]string{}, nil, nil, posts, nil, nil, comments)
-	if each := (heap() - before) / count; each > 100 {
+	if each := (heapInUse(t) - before) / count; each > 100 {
 		t.Errorf("a comment takes %d bytes", each)
 	}
 	if got := len(snapshot.document.items[0].comments); got != count {

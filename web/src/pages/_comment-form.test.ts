@@ -12,6 +12,7 @@ const target = {
   entry_id: entryID,
   lang: "en",
   title: "A post",
+  path: "/blog/post/",
   token: "token-one",
   parent: { id: parentID, name: "First reader", body: "The approved comment", created_at: "2026-01-01T10:00:00Z" },
 };
@@ -199,4 +200,24 @@ test("the thank-you page uses the site shell and never says whether the comment 
   expect(html).toContain("<h1>Thank you</h1>");
   expect(html).toContain("A moderator reads every comment");
   expect(html).not.toContain("spam");
+});
+
+test("the form and thank-you pages link back to the entry at SITE_URL", async () => {
+  const savedInteractive = process.env.PUBLIC_INTERACTIVE_ORIGIN;
+  const savedSite = process.env.SITE_URL;
+  process.env.PUBLIC_INTERACTIVE_ORIGIN = "https://forms.example";
+  process.env.SITE_URL = "https://site.example";
+  try {
+    const form = await (await getForm()).text();
+    expect(form).toContain('<a href="https://site.example/blog/post/">A post</a>');
+    const sent = await render(sentRoute, new Request(`https://forms.example/_comments/${entryID}/sent`, { headers: { "x-sill-site-key": siteKey } }));
+    const thanks = await sent.text();
+    expect(thanks).toContain('<a href="https://site.example/blog/post/">Back to A post</a>');
+    expect(thanks).not.toContain("https://forms.example/blog/post/");
+  } finally {
+    if (savedInteractive === undefined) delete process.env.PUBLIC_INTERACTIVE_ORIGIN;
+    else process.env.PUBLIC_INTERACTIVE_ORIGIN = savedInteractive;
+    if (savedSite === undefined) delete process.env.SITE_URL;
+    else process.env.SITE_URL = savedSite;
+  }
 });

@@ -18,6 +18,7 @@ const (
 	ReasonCDNFailed           = "The CDN purge failed."
 	ReasonPagesTooLarge       = "The site is too large for Cloudflare Pages."
 	ReasonPagesNotSignedIn    = "The Cloudflare Pages upload is not signed in."
+	ReasonPagesTokenRefused   = "Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID."
 	ReasonPagesProjectMissing = "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`."
 	ReasonPagesTimedOut       = "The Cloudflare Pages upload took longer than the upload timeout."
 	ReasonPagesFailed         = "The Cloudflare Pages upload failed; the server log has the details."

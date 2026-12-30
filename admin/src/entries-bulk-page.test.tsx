@@ -158,6 +158,22 @@ const authorBulk = (ids: string[], rows: Entry[]) => ({
   rows,
 });
 
+
+test('a published entry with a working draft carries a neutral badge', async () => {
+  const live = { ...entry('e1', 'Winter menu', 'u1', 'published'), has_draft: true };
+  const plain = { ...entry('e2', 'Opening hours', 'u1', 'published'), has_draft: false };
+  backend('administrator', [live, plain]);
+  const page = await mount();
+  try {
+    await until(() => rowBox('Winter menu') !== undefined, 'the list');
+    const row = (title: string) => rowBox(title)?.closest('tr')?.textContent ?? '';
+    expect(row('Winter menu')).toContain('Unpublished changes');
+    expect(row('Opening hours')).not.toContain('Unpublished changes');
+  } finally {
+    await page.unmount();
+  }
+});
+
 test('a refused bulk publish names the entry and the reason, and keeps only it selected', async () => {
   const server = backend('author', [...mine, theirs], authorBulk);
   const page = await mount();
