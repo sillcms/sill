@@ -1493,3 +1493,33 @@ test('a restored connection with an unreadable key asks for the key first and of
 
   expect(cardByTitle(host, 'Cloudflare Pages')?.textContent).toContain('restored from a backup');
 });
+
+test('while uploads are unavailable the host card claims nothing is uploading or live', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({
+        upload_available: false,
+        upload_unavailable_reason: 'publisher_off',
+        connected: true,
+        environment: null,
+        connection: hostConnection({ auto_publish: true, last_failed_at: null }),
+      });
+    }
+    const running = run({ id: 2, kind: 'republish', status: 'running', finished_at: null });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([running, run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('A run is in progress.') === true && host.textContent.includes('site-two'), 'the connected card and the running publish');
+
+  const card = cardByTitle(host, 'Cloudflare Pages');
+  if (!card) throw new Error('no host card');
+  expect(card.querySelector('.ui-badge')?.textContent).toBe('Publishing is off');
+  expect(card.textContent).toContain("This server isn't set up to upload the site.");
+  for (const claim of ['Uploading the files', 'Every change that goes live in Sill is uploaded.', 'press Publish now', 'Turn publishing on']) {
+    expect(card.textContent).not.toContain(claim);
+  }
+  expect(card.querySelector('[role="switch"]')?.getAttribute('aria-disabled')).toBe('true');
+});

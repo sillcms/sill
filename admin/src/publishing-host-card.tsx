@@ -206,7 +206,7 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
   };
   const mayUseAutomatic = connection.first_publish_done;
   const address = safeHostAddress(connection.address);
-  const off = connection.restored || !connection.enabled;
+  const off = connection.restored || !connection.enabled || uploadUnavailableReason !== '';
   const running = historyQuery.data?.runs.find((entry) => entry.status === 'running' && (entry.kind === 'publish' || entry.kind === 'republish'));
   const publishing = off || !running || (running.kind !== 'republish' && !connection.auto_publish) ? undefined : running;
   const failureIsNewest = Boolean(
@@ -308,8 +308,10 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
         <div className="pb-auto-copy">
           <span id="pb-auto-label">Publish changes automatically</span>
           <span className="pg-note">
-            {connection.auto_publish
-              ? 'Every change that goes live in Sill is uploaded.'
+            {uploadUnavailableReason
+              ? 'Nothing is uploaded while publishing is off.'
+              : connection.auto_publish
+                ? 'Every change that goes live in Sill is uploaded.'
               : off
                 ? 'Turn publishing on before choosing automatic publishing.'
                 : mayUseAutomatic
