@@ -108,6 +108,9 @@ func TestSettingsSiteIconAPI(t *testing.T) {
 		if name == "small" && !strings.Contains(string(raw), "Site icon must be at least 512 × 512 pixels; the chosen file is 511 × 511 pixels") {
 			t.Errorf("small icon refusal = %s, want Site icon to explain the 511 × 511 size", raw)
 		}
+		if name == "unknown" && !strings.Contains(string(raw), "Site icon is not in the media library") {
+			t.Errorf("unknown icon refusal = %s, want Site icon to explain the missing file", raw)
+		}
 	}
 
 	status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": icon.String()})
