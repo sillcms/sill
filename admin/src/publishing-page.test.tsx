@@ -87,7 +87,9 @@ function fakeApi(handler: Handler) {
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://admin.test');
       calls.push(`${init?.method ?? 'GET'} ${url.pathname.replace('/api/v1/admin', '')}${url.search}`);
-      return handler(url, init) ?? new Response('{}', { status: 404 });
+      return handler(url, init) ?? (url.pathname.endsWith('/integrations/publishing')
+        ? json({ connected: false, environment: null, connection: null })
+        : new Response('{}', { status: 404 }));
     },
     { preconnect: realFetch.preconnect },
   );
@@ -288,4 +290,26 @@ test('the Cloudflare Pages address is a link only for https', async () => {
 
   expect(host.textContent).toContain('http://site-one.pages.dev');
   expect(host.querySelector('a[href="http://site-one.pages.dev"]')).toBeNull();
+});
+
+
+test('with nothing connected, the host card offers only Cloudflare Pages', async () => {
+  const calls = fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: false, environment: null, connection: null });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card');
+
+  expect(host.textContent).toContain('Sill builds the pages and uploads them to the host. Visitors keep reading them there, even while this server is off.');
+  expect(host.textContent).toContain('Cloudflare Pages');
+  expect(button(host, 'Connect Cloudflare Pages')).toBeDefined();
+  expect(host.textContent).not.toContain('Netlify');
+  expect(host.textContent).not.toContain('Vercel');
+  expect(host.textContent).not.toContain('GitHub Pages');
+  expect(host.textContent?.toLowerCase()).not.toContain('coming soon');
+  expect(calls).toContain('GET /integrations/publishing');
 });

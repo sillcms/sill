@@ -45,6 +45,7 @@ import {
 import type { HasCapabilities } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { durationText, homeKeys, liveDeployQuery, type DeployLiveState } from '../../home';
+import { PublishingHostCard } from '../../publishing-host-card';
 import { showToast } from '../../toast';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -124,6 +125,7 @@ function PublishingPage() {
       />
       {access.history && (
         <>
+          <PublishingHostCard />
           <LiveStatusCard />
           <HistoryCard who={me} watchUntil={watchUntil} onQueued={watch} />
         </>
