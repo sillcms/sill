@@ -933,7 +933,7 @@
       "get": {
         "operationId": "downloadSiteZip",
         "summary": "Download the self-hosted site files",
-        "description": "The newest finished site.zip as a private, uncached attachment. The file holds the finished static build and its public media, with no drafts or server-only files. 409 while creation is running or before the first file is made. Requires deploys:run, which editors and administrators have, or deploys:manage.",
+        "description": "The newest finished site.zip as a private, uncached attachment. The file holds the finished static build and its public media, with no drafts or server-only files. 409 before the first file is made; while a replacement is running, the newest finished file stays downloadable. Requires deploys:run, which editors and administrators have, or deploys:manage.",
         "tags": [
           "deploys"
         ],

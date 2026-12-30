@@ -53,6 +53,7 @@ func TestSiteZipAccessAndMissingSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wrongScope := scopedToken(t, pool, testdb.User(t, pool, "administrator"), auth.CapEntriesRead)
 	for _, methodPath := range [][2]string{
 		{http.MethodGet, "/api/v1/admin/site-zip"},
 		{http.MethodPost, "/api/v1/admin/site-zip"},
@@ -61,6 +62,10 @@ func TestSiteZipAccessAndMissingSetup(t *testing.T) {
 		status, _ := request(t, app, methodPath[0], methodPath[1], authorTok, "")
 		if status != http.StatusForbidden {
 			t.Fatalf("author %s %s = %d, want 403", methodPath[0], methodPath[1], status)
+		}
+		status, _ = request(t, app, methodPath[0], methodPath[1], wrongScope, "")
+		if status != http.StatusForbidden {
+			t.Fatalf("wrong-scope %s %s = %d, want 403", methodPath[0], methodPath[1], status)
 		}
 	}
 
@@ -108,7 +113,7 @@ func downloadSiteZip(t *testing.T, app *fiber.App, token string) (*http.Response
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -126,8 +131,9 @@ printf '/* headers */\n' > "$ASTRO_OUT_DIR/_headers"
 printf 'body{}\n' > "$ASTRO_OUT_DIR/_astro/app.css"
 `)
 	app, pool, store := newSiteZipApp(t, webDir, outputDir)
+	scoped := scopedToken(t, pool, testdb.User(t, pool, "administrator"), auth.CapDeploysRun)
 
-	status, raw := request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
+	status, raw := request(t, app, http.MethodPost, "/api/v1/admin/site-zip", scoped, "")
 	if status != http.StatusAccepted || !bytes.Contains(raw, []byte(`"status":"running"`)) || !bytes.Contains(raw, []byte(`"site_url":"https://site.example"`)) {
 		t.Fatalf("POST /site-zip = %d %s, want 202 running for the site", status, raw)
 	}
@@ -136,12 +142,12 @@ printf 'body{}\n' > "$ASTRO_OUT_DIR/_astro/app.css"
 	if _, err := os.Lstat(filepath.Join(outputDir, "current")); !os.IsNotExist(err) {
 		t.Fatalf("creating the ZIP changed the live current build: %v", err)
 	}
-	status, raw = request(t, app, http.MethodGet, "/api/v1/admin/site-zip", adminToken, "")
+	status, raw = request(t, app, http.MethodGet, "/api/v1/admin/site-zip", scoped, "")
 	if status != http.StatusOK || !bytes.Contains(raw, []byte(`"status":"ready"`)) || !bytes.Contains(raw, []byte(`"files":3`)) || !bytes.Contains(raw, []byte(`"created_at"`)) {
 		t.Fatalf("ready status = %d %s, want ready with 3 files and a creation time", status, raw)
 	}
 
-	resp, body := downloadSiteZip(t, app, adminToken)
+	resp, body := downloadSiteZip(t, app, scoped)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("download = %d %s, want 200", resp.StatusCode, body)
 	}
@@ -199,6 +205,13 @@ mkdir -p "$ASTRO_OUT_DIR"
 printf 'good' > "$ASTRO_OUT_DIR/index.html"
 `)
 	app, pool, store := newSiteZipApp(t, webDir, outputDir)
+	liveBuild := filepath.Join(outputDir, "live-build")
+	if err := os.MkdirAll(liveBuild, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(liveBuild, filepath.Join(outputDir, "current")); err != nil {
+		t.Fatal(err)
+	}
 
 	status, raw := request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
 	if status != http.StatusAccepted {
@@ -219,6 +232,10 @@ exit 7
 	status, raw = request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
 	if status != http.StatusAccepted {
 		t.Fatalf("create after success = %d %s, want 202", status, raw)
+	}
+	resp, runningBody := downloadSiteZip(t, app, adminToken)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(runningBody, goodZip) {
+		t.Fatalf("download while the replacement runs = %d, want the unchanged last good ZIP", resp.StatusCode)
 	}
 	runSiteZipJob(t, store, pool)
 
@@ -256,8 +273,9 @@ exit 7
 	if !bytes.Equal(body, goodZip) {
 		t.Fatalf("the good ZIP download changed after the failed build")
 	}
-	if _, err := os.Lstat(filepath.Join(outputDir, "current")); !os.IsNotExist(err) {
-		t.Fatalf("the failed ZIP build changed the live current build: %v", err)
+	current, err := os.Readlink(filepath.Join(outputDir, "current"))
+	if err != nil || current != liveBuild {
+		t.Fatalf("the ZIP build changed the live current build to %q: %v", current, err)
 	}
 }
 
