@@ -70,9 +70,9 @@ test("static headers announce and type the external speculation rules", () => {
 const beforeRobots =
   "User-agent: *\nAllow: /\nContent-Signal: search=yes, ai-input=yes, ai-train=no\n\nUser-agent: GPTBot\nDisallow: /\n\nUser-agent: ClaudeBot\nDisallow: /\n\nUser-agent: Google-Extended\nDisallow: /\n\nUser-agent: CCBot\nDisallow: /\n\nUser-agent: Applebot-Extended\nDisallow: /\n\nUser-agent: Bytespider\nDisallow: /\n\nUser-agent: Meta-ExternalAgent\nDisallow: /\n\nSitemap: https://example.com/sitemap-index.xml\n";
 const beforeHeaders =
-  '/*\n  Content-Signal: search=yes, ai-input=yes, ai-train=no\n  Speculation-Rules: "/speculationrules.json"\n\n/speculationrules.json\n  Content-Type: application/speculationrules+json\n';
+  '/*\n  Content-Signal: search=yes, ai-input=yes, ai-train=no\n  Speculation-Rules: "/speculationrules.json"\n\n/speculationrules.json\n  Content-Type: application/speculationrules+json\n\n/media/*.pdf\n  Content-Disposition: attachment\n';
 const beforeHeadersNoindex =
-  '/*\n  Content-Signal: search=yes, ai-input=yes, ai-train=no\n  Speculation-Rules: "/speculationrules.json"\n  X-Robots-Tag: noindex, nofollow\n\n/speculationrules.json\n  Content-Type: application/speculationrules+json\n';
+  '/*\n  Content-Signal: search=yes, ai-input=yes, ai-train=no\n  Speculation-Rules: "/speculationrules.json"\n  X-Robots-Tag: noindex, nofollow\n\n/speculationrules.json\n  Content-Type: application/speculationrules+json\n\n/media/*.pdf\n  Content-Disposition: attachment\n';
 const beforeTdmrep = '[\n  {\n    "location": "/",\n    "tdm-reservation": 1\n  }\n]';
 
 for (const [name, stored] of [
@@ -145,4 +145,8 @@ test("static headers add one exact block per page and skip any path that could m
   expect(headers).toBe(`${staticHeaders(site)}\n/en/kept/\n  Content-Signal: search=yes, ai-input=yes, ai-train=no\n`);
   for (const path of crafted) expect(safeHeaderPath(path)).toBe(false);
   for (const path of ["/", "/index.md", "/en/a-b/", "/en/a-b.md", "/blog/x_1/"]) expect(safeHeaderPath(path)).toBe(true);
+});
+
+test("a separate static host is told to download PDFs, as the front door does", () => {
+  expect(staticHeaders(readAIPolicy({}))).toContain("\n\n/media/*.pdf\n  Content-Disposition: attachment\n");
 });

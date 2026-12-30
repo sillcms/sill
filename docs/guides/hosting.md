@@ -108,6 +108,8 @@ After the files are uploaded, Sill's front door is no longer part of a visitor's
 | nginx | Translate the rules into the server configuration, for example `location = /old-about { return 301 /about/; }`; response headers use `add_header ... always` so they also apply to a 404, and `speculationrules.json` needs its content type overridden. See [return](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html#return), [add_header](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header) and [error_page](https://nginx.org/en/docs/http/ngx_http_core_module.html#error_page) | `error_page 404 /404.html;` |
 | Another file host or object store | Check the host's own redirect and header rules; without them the managed redirects and the export's headers do not apply | Check the host's custom error-page setting |
 
+A separate host sends its own headers, not the front door's. The front door makes PDFs download, and `_headers` asks for the same with `Content-Disposition: attachment` for `/media/*.pdf`. Cloudflare Pages reads that rule. On a host that does not apply it, PDFs open in the browser on your site's own address unless you set that header there; check one after uploading.
+
 An Apache redirect with `Redirect` appends the rest of the request path, so an exact redirect uses `RedirectMatch`. A `Files` block gives `speculationrules.json` the type `_headers` asks for:
 
 ```apache
