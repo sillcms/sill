@@ -272,12 +272,27 @@ function SettingsForm({ section, settings, siteLanguages }: { section: SettingsS
           </Field>
         ))}
       </Card>
-      <Card title="Search engines" description="Verification tags, the default share image and robots.txt.">
+      <Card title="Search engines" description="Verification tags, the default share image, the site icon and robots.txt.">
         <Controller
           control={control}
           name="default_share_image_id"
           render={({ field }) => (
             <ShareImageField value={field.value} onChange={field.onChange} error={errors.default_share_image_id?.message} />
+          )}
+        />
+        <Controller
+          control={control}
+          name="site_icon_id"
+          render={({ field }) => (
+            <MediaSettingField
+              label="Site icon"
+              empty="No site icon."
+              help="Shown by browsers beside the site's name and used at /favicon.ico. Choose a square PNG of at least 512 pixels."
+              pickerTitle="Choose the site icon"
+              value={field.value}
+              onChange={field.onChange}
+              error={errors.site_icon_id?.message}
+            />
           )}
         />
         <div className="pg-grid">
@@ -667,16 +682,46 @@ function ShareImageField({
   onChange: (value: string) => void;
   error?: string | undefined;
 }) {
+  return (
+    <MediaSettingField
+      label="Default share image"
+      empty="No default share image."
+      help="Used as og:image for entries without their own share image."
+      pickerTitle="Choose the default share image"
+      value={value}
+      onChange={onChange}
+      error={error}
+    />
+  );
+}
+
+function MediaSettingField({
+  label,
+  empty,
+  help,
+  pickerTitle,
+  value,
+  onChange,
+  error,
+}: {
+  label: string;
+  empty: string;
+  help: string;
+  pickerTitle: string;
+  value: string;
+  onChange: (value: string) => void;
+  error?: string | undefined;
+}) {
   const [picking, setPicking] = useState(false);
   const labelId = useId();
   const media = useQuery({ ...mediaDetailQuery(value), enabled: value !== '' });
-  const label = value === '' ? 'No default share image.' : (media.data?.filename ?? (media.isPending ? 'Loading…' : value));
+  const file = value === '' ? empty : (media.data?.filename ?? (media.isPending ? 'Loading…' : value));
 
   return (
     <div className="ui-field" role="group" aria-labelledby={labelId}>
-      <span id={labelId} className="ui-label">Default share image</span>
+      <span id={labelId} className="ui-label">{label}</span>
       <div className="pg-row">
-        <span className="pg-note">{label}</span>
+        <span className="pg-note">{file}</span>
         <Button size="sm" onClick={() => setPicking(true)}>
           {value ? 'Change…' : 'Choose…'}
         </Button>
@@ -686,13 +731,13 @@ function ShareImageField({
           </Button>
         )}
       </div>
-      <p className="pg-note">Used as og:image for entries without their own share image.</p>
+      <p className="pg-note">{help}</p>
       {error && (
         <p className="ui-error" role="alert">
           {error}
         </p>
       )}
-      <MediaPicker open={picking} onOpenChange={setPicking} title="Choose the default share image" onPick={(m) => onChange(m.id)} />
+      <MediaPicker open={picking} onOpenChange={setPicking} title={pickerTitle} onPick={(m) => onChange(m.id)} />
     </div>
   );
 }

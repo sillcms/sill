@@ -27020,6 +27020,14 @@
             "format": "uuid",
             "description": "Live image in the media library used as og:image for entries without their own; null for none"
           },
+          "site_icon_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Live square PNG of at least 512 pixels in the media library used as the site icon; null for none"
+          },
           "default_language": {
             "type": "string",
             "description": "Language served without a URL prefix; read-only"
@@ -27132,6 +27140,14 @@
             ],
             "format": "uuid",
             "description": "Live image in the media library used as og:image for entries without their own; null for none"
+          },
+          "site_icon_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Live square PNG of at least 512 pixels in the media library used as the site icon; null for none"
           },
           "google_site_verification": {
             "type": "string",
@@ -27547,6 +27563,32 @@
           "default_share_image": {
             "type": "string",
             "description": "Site path of the default share image; absent when none is set or the media item is gone"
+          },
+          "site_icon": {
+            "type": "object",
+            "required": [
+              "url",
+              "width",
+              "height",
+              "version"
+            ],
+            "description": "The square PNG chosen as the site icon; absent when none is set or the media item is gone",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "Site path of the file"
+              },
+              "width": {
+                "type": "integer"
+              },
+              "height": {
+                "type": "integer"
+              },
+              "version": {
+                "type": "string",
+                "description": "First 8 hex characters of the file's sha256, so that a replaced file gets new addresses"
+              }
+            }
           },
           "google_site_verification": {
             "type": "string"

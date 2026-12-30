@@ -7866,6 +7866,11 @@ export interface components {
              * @description Live image in the media library used as og:image for entries without their own; null for none
              */
             default_share_image_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Live square PNG of at least 512 pixels in the media library used as the site icon; null for none
+             */
+            site_icon_id?: string | null;
             /** @description Language served without a URL prefix; read-only */
             default_language: string;
             /** @description Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address */
@@ -7920,6 +7925,11 @@ export interface components {
              * @description Live image in the media library used as og:image for entries without their own; null for none
              */
             default_share_image_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Live square PNG of at least 512 pixels in the media library used as the site icon; null for none
+             */
+            site_icon_id?: string | null;
             /** @description Content of the google-site-verification meta tag; empty clears it */
             google_site_verification?: string;
             /** @description Content of the msvalidate.01 meta tag; empty clears it */
@@ -8052,6 +8062,15 @@ export interface components {
             analytics: components["schemas"]["PublicAnalytics"] | null;
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
             default_share_image?: string;
+            /** @description The square PNG chosen as the site icon; absent when none is set or the media item is gone */
+            site_icon?: {
+                /** @description Site path of the file */
+                url: string;
+                width: number;
+                height: number;
+                /** @description First 8 hex characters of the file's sha256, so that a replaced file gets new addresses */
+                version: string;
+            };
             google_site_verification?: string;
             bing_site_verification?: string;
             languages: {
