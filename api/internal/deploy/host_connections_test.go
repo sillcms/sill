@@ -40,3 +40,56 @@ func TestHostConnectionStoreSealsTheTokenAtRest(t *testing.T) {
 		t.Errorf("Credentials = %+v, want the unsealed token with the stored account and project", creds)
 	}
 }
+
+func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatalf("NewHostConnectionStore: %v", err)
+	}
+	connection, err := store.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "0123456789abcdef0123456789abcdef", Project: "site-one",
+	}, "cf-first-token")
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	if connection.Project != "site-one" {
+		t.Fatalf("connected project = %q, want site-one", connection.Project)
+	}
+	if err := store.ReplaceToken(t.Context(), "cf-second-token"); err != nil {
+		t.Fatalf("ReplaceToken: %v", err)
+	}
+	creds, err := store.Credentials(t.Context())
+	if err != nil {
+		t.Fatalf("Credentials after replace: %v", err)
+	}
+	if creds.Token != "cf-second-token" {
+		t.Errorf("token after replace = %q, want cf-second-token", creds.Token)
+	}
+	updated, err := store.UpdateSettings(t.Context(), true, false)
+	if err != nil {
+		t.Fatalf("UpdateSettings off: %v", err)
+	}
+	if updated.AutoPublish || updated.Enabled {
+		t.Errorf("settings after disabling = %+v, want auto_publish false and enabled false", updated)
+	}
+	if _, err := store.Credentials(t.Context()); err == nil {
+		t.Error("Credentials of a disabled connection did not fail")
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true`); err != nil {
+		t.Fatalf("mark restored: %v", err)
+	}
+	updated, err = store.UpdateSettings(t.Context(), true, true)
+	if err != nil {
+		t.Fatalf("UpdateSettings on: %v", err)
+	}
+	if !updated.AutoPublish || !updated.Enabled || updated.Restored {
+		t.Errorf("settings after enabling = %+v, want publishing on and the restored mark cleared", updated)
+	}
+	if err := store.Disconnect(t.Context()); err != nil {
+		t.Fatalf("Disconnect: %v", err)
+	}
+	if _, err := store.Connection(t.Context()); err == nil {
+		t.Error("Connection after Disconnect did not fail")
+	}
+}

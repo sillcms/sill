@@ -171,3 +171,57 @@ func (s *HostConnectionStore) Credentials(ctx context.Context) (HostCredentials,
 	creds.Token = token
 	return creds, nil
 }
+
+// ReplaceToken seals a replacement token over the stored one. The caller has
+// already checked the replacement with the host.
+func (s *HostConnectionStore) ReplaceToken(ctx context.Context, token string) error {
+	if token == "" {
+		return ValidationError{Msg: "key is required", Field: "key"}
+	}
+	connection, err := s.Connection(ctx)
+	if err != nil {
+		return err
+	}
+	sealed, err := s.seal(connection.ID, token)
+	if err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET token_sealed = $2, updated_at = now() WHERE id = $1`, connection.ID, sealed)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNoHostConnection
+	}
+	return nil
+}
+
+// UpdateSettings changes automatic publishing and the enabled safety switch.
+// Enabling after a restore clears the restored mark; disabling also turns
+// automatic publishing off.
+func (s *HostConnectionStore) UpdateSettings(ctx context.Context, autoPublish, enabled bool) (HostConnection, error) {
+	if !enabled {
+		autoPublish = false
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET auto_publish = $1, enabled = $2,
+		restored = CASE WHEN $2 THEN false ELSE restored END, updated_at = now()`, autoPublish, enabled)
+	if err != nil {
+		return HostConnection{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return HostConnection{}, ErrNoHostConnection
+	}
+	return s.Connection(ctx)
+}
+
+// Disconnect deletes the connection and its sealed token.
+func (s *HostConnectionStore) Disconnect(ctx context.Context) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM host_connections`)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNoHostConnection
+	}
+	return nil
+}
