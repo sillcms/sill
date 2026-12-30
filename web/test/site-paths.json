@@ -1,87 +1,367 @@
 {
   "page_size": 10,
   "languages": [
-    { "code": "en", "url_prefix": "", "is_default": true, "direction": "ltr" },
-    { "code": "de", "url_prefix": "de", "is_default": false, "direction": "ltr" },
-    { "code": "pt-br", "url_prefix": "pt/br", "is_default": false, "direction": "ltr" }
+    {
+      "code": "en",
+      "url_prefix": "",
+      "is_default": true,
+      "direction": "ltr"
+    },
+    {
+      "code": "de",
+      "url_prefix": "de",
+      "is_default": false,
+      "direction": "ltr"
+    },
+    {
+      "code": "pt-br",
+      "url_prefix": "pt/br",
+      "is_default": false,
+      "direction": "ltr"
+    }
   ],
   "taxonomies": [
-    { "key": "topic", "label": "Topics", "singular": "topic", "plural": "topics", "nested": true, "types": ["post"], "url_pattern": "/topics/{slug}" },
-    { "key": "series", "label": "Series", "singular": "series", "plural": "series", "nested": false, "types": ["post"], "url_pattern": "" }
+    {
+      "key": "topic",
+      "label": "Topics",
+      "singular": "topic",
+      "plural": "topics",
+      "nested": true,
+      "types": [
+        "post"
+      ],
+      "url_pattern": "/topics/{slug}"
+    },
+    {
+      "key": "series",
+      "label": "Series",
+      "singular": "series",
+      "plural": "series",
+      "nested": false,
+      "types": [
+        "post"
+      ],
+      "url_pattern": ""
+    }
   ],
   "entries": [
-    { "type": "page", "slug": "home", "lang": "en", "path": "/" },
-    { "type": "page", "slug": "home", "lang": "de", "path": "/de/" },
-    { "type": "page", "slug": "about", "lang": "en", "path": "/about/" },
-    { "type": "page", "slug": "ueber-uns", "lang": "de", "path": "/de/ueber-uns/" },
-    { "type": "post", "slug": "hello", "lang": "en", "path": "/blog/hello/" },
-    { "type": "post", "slug": "ola", "lang": "pt-br", "path": "/pt/br/blog/ola/" },
-    { "type": "page", "slug": "company", "lang": "en", "homepage": true, "path": "/" },
-    { "type": "post", "slug": "willkommen", "lang": "de", "homepage": true, "path": "/de/" }
+    {
+      "type": "page",
+      "slug": "home",
+      "lang": "en",
+      "path": "/"
+    },
+    {
+      "type": "page",
+      "slug": "home",
+      "lang": "de",
+      "path": "/de/"
+    },
+    {
+      "type": "page",
+      "slug": "about",
+      "lang": "en",
+      "path": "/about/"
+    },
+    {
+      "type": "page",
+      "slug": "ueber-uns",
+      "lang": "de",
+      "path": "/de/ueber-uns/"
+    },
+    {
+      "type": "post",
+      "slug": "hello",
+      "lang": "en",
+      "path": "/blog/hello/"
+    },
+    {
+      "type": "post",
+      "slug": "ola",
+      "lang": "pt-br",
+      "path": "/pt/br/blog/ola/"
+    },
+    {
+      "type": "page",
+      "slug": "company",
+      "lang": "en",
+      "homepage": true,
+      "path": "/"
+    },
+    {
+      "type": "post",
+      "slug": "willkommen",
+      "lang": "de",
+      "homepage": true,
+      "path": "/de/"
+    },
+    {
+      "type": "post",
+      "slug": "معلومات-الزوار",
+      "lang": "en",
+      "path": "/blog/معلومات-الزوار/"
+    },
+    {
+      "type": "page",
+      "slug": "שלום-עולם",
+      "lang": "de",
+      "path": "/de/שלום-עולם/"
+    },
+    {
+      "type": "post",
+      "slug": "café",
+      "lang": "en",
+      "path": "/blog/café/"
+    }
   ],
   "terms": [
-    { "taxonomy": "category", "slug": "news", "lang": "en", "path": "/category/news/" },
-    { "taxonomy": "tag", "slug": "go", "lang": "de", "path": "/de/tag/go/" },
-    { "taxonomy": "topic", "slug": "climate", "lang": "en", "path": "/topics/climate/" },
-    { "taxonomy": "topic", "slug": "clima", "lang": "pt-br", "path": "/pt/br/topics/clima/" },
-    { "taxonomy": "series", "slug": "part-one", "lang": "en", "path": "" },
-    { "taxonomy": "undeclared", "slug": "climate", "lang": "en", "path": "" }
+    {
+      "taxonomy": "category",
+      "slug": "news",
+      "lang": "en",
+      "path": "/category/news/"
+    },
+    {
+      "taxonomy": "tag",
+      "slug": "go",
+      "lang": "de",
+      "path": "/de/tag/go/"
+    },
+    {
+      "taxonomy": "topic",
+      "slug": "climate",
+      "lang": "en",
+      "path": "/topics/climate/"
+    },
+    {
+      "taxonomy": "topic",
+      "slug": "clima",
+      "lang": "pt-br",
+      "path": "/pt/br/topics/clima/"
+    },
+    {
+      "taxonomy": "series",
+      "slug": "part-one",
+      "lang": "en",
+      "path": ""
+    },
+    {
+      "taxonomy": "undeclared",
+      "slug": "climate",
+      "lang": "en",
+      "path": ""
+    },
+    {
+      "taxonomy": "tag",
+      "slug": "こんにちは",
+      "lang": "en",
+      "path": "/tag/こんにちは/"
+    }
   ],
   "homes": [
-    { "lang": "en", "path": "/" },
-    { "lang": "pt-br", "path": "/pt/br/" }
+    {
+      "lang": "en",
+      "path": "/"
+    },
+    {
+      "lang": "pt-br",
+      "path": "/pt/br/"
+    }
   ],
   "blogs": [
-    { "lang": "en", "path": "/blog/" },
-    { "lang": "de", "path": "/de/blog/" }
+    {
+      "lang": "en",
+      "path": "/blog/"
+    },
+    {
+      "lang": "de",
+      "path": "/de/blog/"
+    }
   ],
   "paged": [
-    { "base": "/blog/", "page": 1, "path": "/blog/" },
-    { "base": "/de/tag/go/", "page": 3, "path": "/de/tag/go/page/3/" }
+    {
+      "base": "/blog/",
+      "page": 1,
+      "path": "/blog/"
+    },
+    {
+      "base": "/de/tag/go/",
+      "page": 3,
+      "path": "/de/tag/go/page/3/"
+    }
   ],
   "archives": {
     "terms": [
-      { "taxonomy": "category", "slug": "news", "lang": "en" },
-      { "taxonomy": "tag", "slug": "go", "lang": "de" }
+      {
+        "taxonomy": "category",
+        "slug": "news",
+        "lang": "en"
+      },
+      {
+        "taxonomy": "tag",
+        "slug": "go",
+        "lang": "de"
+      }
     ],
     "posts": [
-      { "count": 11, "langs": ["en"], "terms": ["news"] },
-      { "count": 4, "langs": ["en", "de"], "terms": [] },
-      { "count": 1, "langs": ["de"], "terms": ["go"] }
+      {
+        "count": 11,
+        "langs": [
+          "en"
+        ],
+        "terms": [
+          "news"
+        ]
+      },
+      {
+        "count": 4,
+        "langs": [
+          "en",
+          "de"
+        ],
+        "terms": []
+      },
+      {
+        "count": 1,
+        "langs": [
+          "de"
+        ],
+        "terms": [
+          "go"
+        ]
+      }
     ],
     "cases": [
-      { "path": "/blog/", "answer": "list" },
-      { "path": "/blog", "answer": "list" },
-      { "path": "/blog/page/2/", "answer": "list" },
-      { "path": "/blog/page/2", "answer": "list" },
-      { "path": "/blog/page/1/", "answer": "first-page" },
-      { "path": "/blog/page/3/", "answer": "missing" },
-      { "path": "/blog/page/0/", "answer": "missing" },
-      { "path": "/blog/page/02/", "answer": "missing" },
-      { "path": "/blog/page/2/3/", "answer": "missing" },
-      { "path": "/de/blog/", "answer": "list" },
-      { "path": "/de/blog/page/1/", "answer": "first-page" },
-      { "path": "/de/blog/page/2/", "answer": "list", "without_fallback": "missing" },
-      { "path": "/de/blog/page/3/", "answer": "missing" },
-      { "path": "/pt/br/blog/", "answer": "list" },
-      { "path": "/pt/br/blog/page/1/", "answer": "first-page" },
-      { "path": "/pt/br/blog/page/2/", "answer": "list", "without_fallback": "missing" },
-      { "path": "/category/news/", "answer": "list" },
-      { "path": "/category/news", "answer": "list" },
-      { "path": "/category/news/page/1/", "answer": "first-page" },
-      { "path": "/category/news/page/2/", "answer": "list" },
-      { "path": "/category/news/page/3/", "answer": "missing" },
-      { "path": "/category/unknown/", "answer": "missing" },
-      { "path": "/de/category/news/", "answer": "missing" },
-      { "path": "/de/tag/go/", "answer": "list" },
-      { "path": "/de/tag/go/page/1/", "answer": "first-page" },
-      { "path": "/de/tag/go/page/2/", "answer": "missing" }
+      {
+        "path": "/blog/",
+        "answer": "list"
+      },
+      {
+        "path": "/blog",
+        "answer": "list"
+      },
+      {
+        "path": "/blog/page/2/",
+        "answer": "list"
+      },
+      {
+        "path": "/blog/page/2",
+        "answer": "list"
+      },
+      {
+        "path": "/blog/page/1/",
+        "answer": "first-page"
+      },
+      {
+        "path": "/blog/page/3/",
+        "answer": "missing"
+      },
+      {
+        "path": "/blog/page/0/",
+        "answer": "missing"
+      },
+      {
+        "path": "/blog/page/02/",
+        "answer": "missing"
+      },
+      {
+        "path": "/blog/page/2/3/",
+        "answer": "missing"
+      },
+      {
+        "path": "/de/blog/",
+        "answer": "list"
+      },
+      {
+        "path": "/de/blog/page/1/",
+        "answer": "first-page"
+      },
+      {
+        "path": "/de/blog/page/2/",
+        "answer": "list",
+        "without_fallback": "missing"
+      },
+      {
+        "path": "/de/blog/page/3/",
+        "answer": "missing"
+      },
+      {
+        "path": "/pt/br/blog/",
+        "answer": "list"
+      },
+      {
+        "path": "/pt/br/blog/page/1/",
+        "answer": "first-page"
+      },
+      {
+        "path": "/pt/br/blog/page/2/",
+        "answer": "list",
+        "without_fallback": "missing"
+      },
+      {
+        "path": "/category/news/",
+        "answer": "list"
+      },
+      {
+        "path": "/category/news",
+        "answer": "list"
+      },
+      {
+        "path": "/category/news/page/1/",
+        "answer": "first-page"
+      },
+      {
+        "path": "/category/news/page/2/",
+        "answer": "list"
+      },
+      {
+        "path": "/category/news/page/3/",
+        "answer": "missing"
+      },
+      {
+        "path": "/category/unknown/",
+        "answer": "missing"
+      },
+      {
+        "path": "/de/category/news/",
+        "answer": "missing"
+      },
+      {
+        "path": "/de/tag/go/",
+        "answer": "list"
+      },
+      {
+        "path": "/de/tag/go/page/1/",
+        "answer": "first-page"
+      },
+      {
+        "path": "/de/tag/go/page/2/",
+        "answer": "missing"
+      }
     ]
   },
-  "feeds": [{ "lang": "de", "path": "/rss-de.xml" }],
+  "feeds": [
+    {
+      "lang": "de",
+      "path": "/rss-de.xml"
+    }
+  ],
   "mirrors": [
-    { "path": "/", "mirror": "/index.md" },
-    { "path": "/de/blog/hallo/", "mirror": "/de/blog/hallo.md" },
-    { "path": "/index/", "mirror": "" }
+    {
+      "path": "/",
+      "mirror": "/index.md"
+    },
+    {
+      "path": "/de/blog/hallo/",
+      "mirror": "/de/blog/hallo.md"
+    },
+    {
+      "path": "/index/",
+      "mirror": ""
+    },
+    {
+      "path": "/blog/معلومات-الزوار/",
+      "mirror": "/blog/معلومات-الزوار.md"
+    }
   ]
 }

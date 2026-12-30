@@ -522,7 +522,7 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 		AND ($5='' OR m.filename ILIKE $5 OR COALESCE(mt.alt,m.alt) ILIKE $5 OR COALESCE(mt.caption,m.caption) ILIKE $5)
 		AND ($6='' OR ($6='image')=(m.mime LIKE 'image/%'))
 		AND (NOT $7 OR (m.mime LIKE 'image/%' AND COALESCE(mt.alt,m.alt)=''))
-		AND (NOT $8 OR NOT (EXISTS (SELECT 1 FROM media_references r WHERE r.media_id=m.id) OR EXISTS (SELECT 1 FROM theme_options o WHERE o.media_id=m.id)))
+		AND (NOT $8 OR NOT (EXISTS (SELECT 1 FROM media_references r WHERE r.media_id=m.id) OR EXISTS (SELECT 1 FROM theme_options o WHERE o.media_id=m.id) OR EXISTS (SELECT 1 FROM site_settings ss WHERE ss.site_icon_id=m.id OR ss.seo_share_image_id=m.id)))
 		AND (cardinality($9::text[])=0 OR m.mime LIKE ANY($9))`
 	mimes := make([]string, len(f.MIME))
 	for i, m := range f.MIME {
@@ -591,7 +591,9 @@ func (s *Store) withUseCounts(ctx context.Context, items []Item) ([]ListItem, er
 	}
 	rows, err := s.pool.Query(ctx, `SELECT media_id,sum(n)::int FROM (
 			SELECT media_id,count(DISTINCT entry_id) AS n FROM media_references WHERE media_id=ANY($1) GROUP BY media_id
-			UNION ALL SELECT media_id,count(*) FROM theme_options WHERE media_id=ANY($1) GROUP BY media_id) u
+			UNION ALL SELECT media_id,count(*) FROM theme_options WHERE media_id=ANY($1) GROUP BY media_id
+			UNION ALL SELECT seo_share_image_id,count(*) FROM site_settings WHERE seo_share_image_id=ANY($1) GROUP BY seo_share_image_id
+			UNION ALL SELECT site_icon_id,count(*) FROM site_settings WHERE site_icon_id=ANY($1) GROUP BY site_icon_id) u
 		GROUP BY media_id`, ids)
 	if err != nil {
 		return nil, err

@@ -216,6 +216,13 @@ func (s *Store) replace(ctx context.Context, id uuid.UUID, was StoredFile, uploa
 		if now != was {
 			return Item{}, errFileChanged
 		}
+		var siteIcon bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM site_settings WHERE site_icon_id=$1)`, id).Scan(&siteIcon); err != nil {
+			return Item{}, err
+		}
+		if siteIcon && (upload.Width == nil || upload.Height == nil || *upload.Width != *upload.Height || *upload.Width < 512) {
+			return Item{}, ValidationError{Msg: "the site icon must stay a square PNG of at least 512 pixels", Field: "file"}
+		}
 		covered, err := entryIDs(ctx, tx, coveredEntries, id)
 		if err != nil {
 			return Item{}, err

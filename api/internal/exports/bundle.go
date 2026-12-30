@@ -35,9 +35,13 @@ type Manifest struct {
 	SiteURL string `json:"site_url"`
 	// DefaultLang is the language of the alt text and captions that
 	// media.jsonl holds outside translations.
-	DefaultLang string         `json:"default_lang"`
-	Entries     int            `json:"entries"`
-	Files       []ManifestFile `json:"files"`
+	DefaultLang string `json:"default_lang"`
+	// The media settings point at files in the zip; an import follows them to
+	// the id the same file has in the target library.
+	DefaultShareImageID *uuid.UUID     `json:"default_share_image_id,omitempty"`
+	SiteIconID          *uuid.UUID     `json:"site_icon_id,omitempty"`
+	Entries             int            `json:"entries"`
+	Files               []ManifestFile `json:"files"`
 }
 
 type ManifestFile struct {
@@ -62,12 +66,16 @@ func (c *byteCount) Write(p []byte) (int, error) {
 // media files those entries use, and manifest.json. Each file streams from
 // storage into the zip in turn.
 func (w *Worker) writeBundle(ctx context.Context, out io.Writer, format string, f Filters, keep func(content.Entry) bool, progress func(int) error) (int, error) {
-	used, err := w.usedMedia(ctx, keep)
+	shareImage, siteIcon, err := w.mediaSettings(ctx)
+	if err != nil {
+		return 0, err
+	}
+	used, err := w.usedMedia(ctx, keep, shareImage, siteIcon)
 	if err != nil {
 		return 0, err
 	}
 	zw := zip.NewWriter(out)
-	manifest := Manifest{Format: format, CreatedAt: time.Now().UTC(), SiteURL: w.siteURL, Files: []ManifestFile{}}
+	manifest := Manifest{Format: format, CreatedAt: time.Now().UTC(), SiteURL: w.siteURL, DefaultShareImageID: shareImage, SiteIconID: siteIcon, Files: []ManifestFile{}}
 	if err := w.pool.QueryRow(ctx, `SELECT code FROM languages WHERE is_default`).Scan(&manifest.DefaultLang); err != nil {
 		return 0, fmt.Errorf("read the default language: %w", err)
 	}
@@ -150,11 +158,27 @@ func (w *Worker) copyMedia(ctx context.Context, out io.Writer, key string) error
 	return nil
 }
 
-// usedMedia returns the live media the exported entries show: covers, images
-// and galleries in bodies, custom media fields and SEO share images, oldest
-// first.
-func (w *Worker) usedMedia(ctx context.Context, keep func(content.Entry) bool) ([]media.Item, error) {
+// mediaSettings returns the media the site's settings choose, or nil for a
+// setting nobody has set.
+func (w *Worker) mediaSettings(ctx context.Context) (*uuid.UUID, *uuid.UUID, error) {
+	var shareImage, siteIcon *uuid.UUID
+	err := w.pool.QueryRow(ctx, `SELECT seo_share_image_id, site_icon_id FROM site_settings`).Scan(&shareImage, &siteIcon)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil
+	}
+	return shareImage, siteIcon, err
+}
+
+// usedMedia returns the live media the exported entries and the site's media
+// settings show: covers, images and galleries in bodies, custom media fields,
+// SEO share images, the default share image and the site icon, oldest first.
+func (w *Worker) usedMedia(ctx context.Context, keep func(content.Entry) bool, shareImage, siteIcon *uuid.UUID) ([]media.Item, error) {
 	ids := map[uuid.UUID]bool{}
+	for _, id := range []*uuid.UUID{shareImage, siteIcon} {
+		if id != nil {
+			ids[*id] = true
+		}
+	}
 	keys := map[string]bool{}
 	err := w.eachPage(ctx, func(batch []content.Entry) error {
 		for _, e := range batch {

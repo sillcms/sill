@@ -15,6 +15,7 @@ type buildProgress struct {
 	line     []byte
 	overflow bool
 	done     int
+	onDone   func(int)
 	// open is set while a started page has no completion yet.
 	open bool
 }
@@ -92,6 +93,9 @@ func (p *buildProgress) complete(tail []byte) {
 	p.open = false
 	if !bytes.HasSuffix(tail, notWritten) {
 		p.done++
+		if p.onDone != nil {
+			p.onDone(p.done)
+		}
 	}
 }
 

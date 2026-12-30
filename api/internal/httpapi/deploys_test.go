@@ -888,3 +888,54 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 		t.Fatalf("response carries credentials: %s", raw)
 	}
 }
+
+func TestLiveDeploySaysTheCloudflareCopyStaysOnlineOnceTheSiteIsNotStatic(t *testing.T) {
+	pool := testdb.Open(t)
+	authStore := auth.NewStore(pool)
+	admin, err := authStore.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Alice Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create administrator: %v", err)
+	}
+	adminTok, _, err := authStore.CreateToken(t.Context(), admin.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create administrator token: %v", err)
+	}
+	const uploaded = `{"project":"site-one","url":"https://site-one.pages.dev","uploaded_at":"2026-12-29T12:00:00Z","failure":""}`
+	const neverUploaded = `{"project":"site-one","url":"","failure":""}`
+	const leftOnline = "The site is no longer published as static files. The copy at Cloudflare Pages stays online as last uploaded; remove or replace it at Cloudflare."
+	for name, tt := range map[string]struct {
+		mode, state, want string
+	}{
+		"live after an upload":    {mode: "live", state: uploaded, want: leftOnline},
+		"static after an upload":  {mode: "static", state: uploaded, want: ""},
+		"live without any upload": {mode: "live", state: neverUploaded, want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outputDir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(outputDir, "pages-upload.json"), []byte(tt.state), 0o600); err != nil {
+				t.Fatalf("write pages state: %v", err)
+			}
+			store := settings.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx))
+			store.DefaultRenderMode, store.StaticBuilds = tt.mode, true
+			app := New(Deps{
+				Pool: pool, Auth: authStore, Settings: store,
+				CloudflarePagesOutputDir: outputDir, CloudflarePagesProject: "site-one",
+			})
+			status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys/live", adminTok, nil)
+			if status != fiber.StatusOK {
+				t.Fatalf("GET /deploys/live = %d %s, want 200", status, raw)
+			}
+			var response struct {
+				Data struct {
+					CloudflarePages deploy.PagesState `json:"cloudflare_pages"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(raw, &response); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if got := response.Data.CloudflarePages.Failure; got != tt.want {
+				t.Fatalf("cloudflare_pages.failure = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

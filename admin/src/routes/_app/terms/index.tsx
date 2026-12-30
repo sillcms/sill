@@ -13,7 +13,7 @@ import { languageList, languagesQuery } from '../../../languages';
 import { siteQuery, termsLabel } from '../../../nav';
 import { pageOwner } from '../../../session-expiry';
 import { useContentLanguage } from '../../../shell/Shell';
-import { slugify } from '../../../slug';
+import { canonicalSlug, slugify } from '../../../slug';
 import {
   type AdminTerm,
   bulkDeleteTerms,
@@ -439,11 +439,11 @@ function FormFooter({ form, label, busy }: { form: string; label: string; busy: 
   );
 }
 
-const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-
 const TermFormSchema = z.object({
   name: z.string().trim().min(1, 'Enter a name.').max(200, 'Use at most 200 characters.'),
-  slug: z.string().max(200, 'Use at most 200 characters.').regex(SLUG_RE, 'Use lowercase letters, digits and single dashes.'),
+  slug: z
+    .string()
+    .refine((v) => canonicalSlug(v) !== null, 'Use lowercase letters and digits in any script, joined by single dashes, at most 200 bytes.'),
   lang: z.string().trim().min(1, 'Choose a language.'),
   parent_id: z.string(),
   description: z.string(),

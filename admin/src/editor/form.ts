@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Entry, EntryInput } from '../entries';
+import { canonicalSlug } from '../slug';
 import type { PTObject } from '../pt/convert';
 import type { FieldValue } from './custom-fields';
 
@@ -28,8 +29,7 @@ export const EntryFormSchema = z.object({
     .refine((v) => bytes(v) <= 500, 'Titles are at most 500 bytes.'),
   slug: z
     .string()
-    .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'Use lowercase letters, digits and single dashes.')
-    .max(200, 'Slugs are at most 200 characters.'),
+    .refine((v) => canonicalSlug(v) !== null, 'Use lowercase letters and digits in any script, joined by single dashes, at most 200 bytes.'),
   body: z.array(z.custom<PTObject>()),
   seo: z.object({
     title: z.string(),

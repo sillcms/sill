@@ -173,19 +173,14 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return recordFailure(ReasonOther, withReason(ReasonOther, err))
 	}
 	timeout := p.uploadTimeout()
-	outputFile, err := os.CreateTemp("", "wrangler-output-*.ndjson")
+	// Wrangler appends to this file by name, so its directory is one that only
+	// this user can put files in.
+	resultDir, err := os.MkdirTemp("", "wrangler-")
 	if err != nil {
-		return fmt.Errorf("pages upload output file: %w", err)
+		return fmt.Errorf("pages upload output dir: %w", err)
 	}
-	outputPath := outputFile.Name()
-	if err := outputFile.Close(); err != nil {
-		_ = os.Remove(outputPath)
-		return fmt.Errorf("pages upload output file: %w", err)
-	}
-	if err := os.Remove(outputPath); err != nil {
-		return fmt.Errorf("pages upload output file: %w", err)
-	}
-	defer func() { _ = os.Remove(outputPath) }()
+	defer func() { _ = os.RemoveAll(resultDir) }()
+	outputPath := filepath.Join(resultDir, "output.ndjson")
 
 	uploadCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -212,8 +207,15 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		"CLOUDFLARE_API_TOKEN":      creds.token,
 		"HOME":                      wranglerHome,
 		"WRANGLER_OUTPUT_FILE_PATH": outputPath,
-		"WRANGLER_SEND_METRICS":     "false",
-		"CI":                        "true",
+		// Wrangler sends the checkout's last commit with a deployment. A git
+		// directory that does not exist leaves it nothing to read.
+		"GIT_DIR": filepath.Join(resultDir, "no-git"),
+		// A cache of this upload's own, without the account that a sign-in in
+		// the checkout stored.
+		"WRANGLER_CACHE_DIR":    filepath.Join(resultDir, "cache"),
+		"WRANGLER_SEND_METRICS": "false",
+		"WRANGLER_WRITE_LOGS":   "false",
+		"CI":                    "true",
 	})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -229,12 +231,12 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return nil
 	}
 	cmd.WaitDelay = 2 * time.Second
-	stdout := &limitedBuffer{limit: 64 * 1024}
 	stderr := &limitedBuffer{limit: 64 * 1024}
-	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
-		logPagesUploadOutput(ctx, stdout.String()+stderr.String(), creds.token, creds.accountID)
+		// Standard output stays unread: after some errors Wrangler reports
+		// the account there, with its email and every account's name and id.
+		logPagesUploadOutput(ctx, stderr.redacted(creds.token, creds.accountID), creds.token, creds.accountID)
 		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) {
 			return recordFailure(ReasonPagesTimedOut, withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))
 		}
@@ -283,6 +285,30 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (b *limitedBuffer) String() string { return b.buf.String() }
+
+// redacted replaces the secrets and, when the output reached the limit, drops
+// an end that is the first part of one of them, which the cut can have left.
+func (b *limitedBuffer) redacted(secrets ...string) string {
+	out := b.String()
+	full := len(out) == b.limit
+	for _, secret := range secrets {
+		if secret != "" {
+			out = strings.ReplaceAll(out, secret, "[redacted]")
+		}
+	}
+	if !full {
+		return out
+	}
+	cut := 0
+	for _, secret := range secrets {
+		for n := len(secret) - 1; n > cut; n-- {
+			if strings.HasSuffix(out, secret[:n]) {
+				cut = n
+			}
+		}
+	}
+	return out[:len(out)-cut]
+}
 
 func logPagesUploadOutput(ctx context.Context, output, token, accountID string) {
 	if token != "" {
@@ -447,6 +473,10 @@ func recordPagesFailure(outputDir, project, siteURL, buildName string, runID int
 	}
 	return publishErr
 }
+
+// PagesLeftOnline is the failure the admin shows when the site is no longer
+// static but an upload is on record: Sill deletes nothing at Cloudflare.
+const PagesLeftOnline = "The site is no longer published as static files. The copy at Cloudflare Pages stays online as last uploaded; remove or replace it at Cloudflare."
 
 // PagesState is the last Cloudflare Pages upload result the admin may show.
 type PagesState struct {

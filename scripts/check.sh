@@ -27,7 +27,12 @@ fi
       echo "check: changed-line lint skipped: no origin/main (run git fetch origin main)"
     fi
   fi
-  ../scripts/go-test.sh
+  # check.yml sets this for a pull request that changes only the admin.
+  if [ -n "${GITHUB_ACTIONS:-}" ] && [ "${SKIP_GO_TESTS:-}" = true ]; then
+    echo "check: Go tests skipped, the merge queue runs them"
+  else
+    ../scripts/go-test.sh
+  fi
 )
 (
   cd web

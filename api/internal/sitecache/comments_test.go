@@ -379,3 +379,199 @@ func TestCommentFormIsGoneInMaintenanceAndStaticModes(t *testing.T) {
 		t.Fatal("a static-mode form reached the renderer")
 	}
 }
+
+func staticCommentDoor(t *testing.T, seen *commentOriginSeen, renders *atomic.Int64, interactiveOrigin string) (*fiber.App, *MemoryStore) {
+	t.Helper()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		*seen = commentOriginSeen{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, siteKey: r.Header.Get(SiteKeyHeader), body: string(body)}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<html>comment page</html>")
+	}))
+	t.Cleanup(origin.Close)
+	cache := NewMemoryStore(1 << 20)
+	app, err := NewApp(Config{
+		Origin: origin.URL, SiteURL: "https://site.example", PublicInteractiveOrigin: interactiveOrigin,
+		Cache: cache, Timeout: time.Second, SiteKey: "front door test key", StaticDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	return app, cache
+}
+
+func TestStaticCommentFormUsesConfiguredInteractiveOrigin(t *testing.T) {
+	var seen commentOriginSeen
+	var renders atomic.Int64
+	app, cache := staticCommentDoor(t, &seen, &renders, "https://forms.example")
+	path := "/_comments/" + uuid.New().String() + "/new"
+
+	status, header, _ := commentRequest(t, app, http.MethodGet, path, nil, nil)
+	if status != http.StatusOK || header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("static interactive form GET = %d Cache-Control %q, want 200 no-store", status, header.Get("Cache-Control"))
+	}
+	if seen.path != path+"/" || seen.siteKey != "front door test key" {
+		t.Fatalf("renderer saw path %q site key %q", seen.path, seen.siteKey)
+	}
+
+	for _, tc := range []struct {
+		origin string
+		want   int
+	}{
+		{"https://forms.example", http.StatusOK},
+		{"https://forms.example:443", http.StatusOK},
+		{"https://site.example", http.StatusForbidden},
+		{"https://evil.example", http.StatusForbidden},
+		{"https://sub.forms.example", http.StatusForbidden},
+		{"https://forms.example:8443", http.StatusForbidden},
+	} {
+		before := renders.Load()
+		headers := postHeaders()
+		headers["Origin"] = tc.origin
+		status, _, _ := commentRequest(t, app, http.MethodPost, path, strings.NewReader("x=1"), headers)
+		if status != tc.want {
+			t.Fatalf("POST Origin %q = %d, want %d", tc.origin, status, tc.want)
+		}
+		if tc.want == http.StatusOK && renders.Load() != before+1 {
+			t.Fatalf("POST Origin %q did not reach the renderer", tc.origin)
+		}
+		if tc.want != http.StatusOK && renders.Load() != before {
+			t.Fatalf("POST Origin %q reached the renderer", tc.origin)
+		}
+	}
+	// Without Origin only a referer of the interactive origin counts: the static
+	// site can reach this front door too, and its posts are same-origin there.
+	for _, tc := range []struct {
+		referer string
+		want    int
+	}{
+		{"", http.StatusForbidden},
+		{"https://site.example/blog/post/", http.StatusForbidden},
+		{"https://forms.example" + path, http.StatusOK},
+	} {
+		headers := postHeaders()
+		delete(headers, "Origin")
+		headers["Sec-Fetch-Site"] = "same-origin"
+		headers["Referer"] = tc.referer
+		if status, _, _ := commentRequest(t, app, http.MethodPost, path, strings.NewReader("x=1"), headers); status != tc.want {
+			t.Fatalf("POST without Origin, Referer %q = %d, want %d", tc.referer, status, tc.want)
+		}
+	}
+	cache.mu.Lock()
+	entries := len(cache.entries)
+	cache.mu.Unlock()
+	if entries != 0 {
+		t.Fatalf("static comment form left %d page cache entries", entries)
+	}
+}
+
+func TestLiveCommentFormStillUsesTheSiteOriginWhenInteractiveOriginIsSet(t *testing.T) {
+	var seen commentOriginSeen
+	var renders atomic.Int64
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		seen.method = r.Method
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<html>comment page</html>")
+	}))
+	t.Cleanup(origin.Close)
+	app, err := NewApp(Config{
+		Origin: origin.URL, SiteURL: "https://site.example", PublicInteractiveOrigin: "https://forms.example",
+		Cache: &OffStore{}, Timeout: time.Second, SiteKey: "front door test key",
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	path := "/_comments/" + uuid.New().String() + "/new"
+
+	for _, tc := range []struct {
+		origin string
+		want   int
+	}{
+		{"https://site.example", http.StatusOK},
+		{"https://forms.example", http.StatusForbidden},
+	} {
+		before := renders.Load()
+		headers := postHeaders()
+		headers["Origin"] = tc.origin
+		status, _, _ := commentRequest(t, app, http.MethodPost, path, strings.NewReader("x=1"), headers)
+		if status != tc.want {
+			t.Fatalf("live POST Origin %q = %d, want %d", tc.origin, status, tc.want)
+		}
+		if tc.want == http.StatusOK && renders.Load() != before+1 {
+			t.Fatalf("live POST Origin %q did not reach the renderer", tc.origin)
+		}
+		if tc.want != http.StatusOK && renders.Load() != before {
+			t.Fatalf("live POST Origin %q reached the renderer", tc.origin)
+		}
+	}
+	if seen.method != http.MethodPost {
+		t.Fatalf("renderer saw method %q, want POST", seen.method)
+	}
+}
+
+func TestStaticCommentAssetsUseTheRendererOnlyForMissingAssetFiles(t *testing.T) {
+	files := staticFixtureFiles()
+	files["_astro/static.css"] = "static asset"
+	outputDir, _ := staticSite(t, files)
+	var renders atomic.Int64
+	paths := make([]string, 0)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		paths = append(paths, r.URL.Path)
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+			t.Errorf("asset forwarded credentials")
+		}
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		_, _ = io.WriteString(w, "renderer asset")
+	}))
+	t.Cleanup(origin.Close)
+	app, err := NewApp(Config{
+		Origin: origin.URL, SiteURL: "https://site.example", PublicInteractiveOrigin: "https://forms.example",
+		Cache: &OffStore{}, Timeout: time.Second, StaticDir: outputDir,
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	headers := map[string]string{"Cookie": "cms_session=visitor", "Authorization": "Bearer secret"}
+
+	status, _, body := commentRequest(t, app, http.MethodGet, "/_astro/static.css", nil, headers)
+	if status != http.StatusOK || string(body) != "static asset" {
+		t.Fatalf("existing static asset = %d %q, want the build's file", status, body)
+	}
+	if renders.Load() != 0 {
+		t.Fatal("an existing static asset reached the renderer")
+	}
+
+	for _, path := range []string{"/_astro/form.css", "/theme/starter.css"} {
+		status, _, body := commentRequest(t, app, http.MethodGet, path, nil, headers)
+		if status != http.StatusOK || string(body) != "renderer asset" {
+			t.Fatalf("%s = %d %q, want the renderer asset", path, status, body)
+		}
+	}
+	status, header, body := commentRequest(t, app, http.MethodGet, "/_astro/form.css", nil, nil)
+	if status != http.StatusOK || string(body) != "renderer asset" {
+		t.Fatalf("anonymous asset = %d %q, want the renderer asset", status, body)
+	}
+	if got := header.Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Fatalf("anonymous asset Cache-Control = %q", got)
+	}
+	if renders.Load() != 3 {
+		t.Fatalf("asset renders = %d, want 3", renders.Load())
+	}
+	for i, path := range []string{"/_astro/form.css", "/theme/starter.css", "/_astro/form.css"} {
+		if paths[i] != path {
+			t.Fatalf("renderer path %d = %q, want %q", i, paths[i], path)
+		}
+	}
+
+	before := renders.Load()
+	for _, path := range []string{"/", "/blog/", "/search/", "/api/public/v1/settings", "/_astro/../secret.css", "/theme/not-css.js"} {
+		commentRequest(t, app, http.MethodGet, path, nil, nil)
+	}
+	if renders.Load() != before {
+		t.Fatalf("a non-asset path reached the renderer: paths %v", paths)
+	}
+}

@@ -3,6 +3,7 @@ package redirects
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 
 	"gocms/api/internal/db"
 	"gocms/api/internal/model"
+	slugs "gocms/api/internal/slug"
 )
 
 // TestResult is what a visitor to Path gets from the redirect table.
@@ -254,11 +256,21 @@ func EntryRefAtPathForModel(path string, langs []Language, m *model.Model) (Entr
 		default:
 			continue
 		}
-		ref := EntryRef{Type: t.Key, Slug: slug, Lang: lang}
-		if ref.Slug == "" || strings.Contains(ref.Slug, "/") {
+		if slug == "" || strings.Contains(slug, "/") {
 			continue
 		}
-		if EntryPathForModel(ref, langs, m) == path && !EntryPathReservedForModel(ref, langs, m) {
+		// The path is percent-encoded, the store holds the canonical decoded
+		// spelling; a slug that is no valid canonical slug names no entry.
+		decoded, err := url.PathUnescape(slug)
+		if err != nil {
+			continue
+		}
+		canonical, err := slugs.Canonical(decoded)
+		if err != nil {
+			continue
+		}
+		ref := EntryRef{Type: t.Key, Slug: canonical, Lang: lang}
+		if PagePath(EntryPathForModel(ref, langs, m)) == PagePath(path) && !EntryPathReservedForModel(ref, langs, m) {
 			return ref, true
 		}
 	}

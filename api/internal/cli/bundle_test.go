@@ -41,9 +41,14 @@ import (
 
 func testPNG(t *testing.T, c color.RGBA) []byte {
 	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, 3, 2))
-	for y := range 2 {
-		for x := range 3 {
+	return testPNGSize(t, c, 3, 2)
+}
+
+func testPNGSize(t *testing.T, c color.RGBA, width, height int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := range height {
+		for x := range width {
 			img.SetRGBA(x, y, c)
 		}
 	}
@@ -122,6 +127,19 @@ func TestEntriesImportBundleExportRoundTripAndRerun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create logo: %v", err)
 	}
+	share, err := mediaStore.Create(ctx, "share.png", "Default share alt", "", nil,
+		bytes.NewReader(testPNG(t, color.RGBA{R: 20, G: 180, B: 180, A: 255})), 1<<20, nil)
+	if err != nil {
+		t.Fatalf("create share image: %v", err)
+	}
+	icon, err := mediaStore.Create(ctx, "icon.png", "Default icon alt", "", nil,
+		bytes.NewReader(testPNGSize(t, color.RGBA{R: 180, G: 20, B: 180, A: 255}, 512, 512)), 1<<20, nil)
+	if err != nil {
+		t.Fatalf("create site icon: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO site_settings (id, seo_share_image_id, site_icon_id) VALUES (true, $1, $2)`, share.ID, icon.ID); err != nil {
+		t.Fatalf("choose media settings: %v", err)
+	}
 	for _, row := range []struct {
 		id           uuid.UUID
 		alt, caption string
@@ -169,6 +187,14 @@ func TestEntriesImportBundleExportRoundTripAndRerun(t *testing.T) {
 	if manifest := readTestManifest(t, bundle); manifest.SiteURL != "https://source.example" || manifest.DefaultLang != "en" {
 		t.Errorf("manifest names site %q and default language %q, want those of the exporting site", manifest.SiteURL, manifest.DefaultLang)
 	}
+	var mediaSettings struct {
+		DefaultShareImageID *uuid.UUID `json:"default_share_image_id"`
+		SiteIconID          *uuid.UUID `json:"site_icon_id"`
+	}
+	readBundleJSON(t, bundle, "manifest.json", &mediaSettings)
+	if mediaSettings.DefaultShareImageID == nil || *mediaSettings.DefaultShareImageID != share.ID || mediaSettings.SiteIconID == nil || *mediaSettings.SiteIconID != icon.ID {
+		t.Errorf("manifest media settings = %v, %v; want %s, %s", mediaSettings.DefaultShareImageID, mediaSettings.SiteIconID, share.ID, icon.ID)
+	}
 
 	testdb.Reset(t, pool)
 	targetDir := t.TempDir()
@@ -180,7 +206,7 @@ func TestEntriesImportBundleExportRoundTripAndRerun(t *testing.T) {
 	if code := Run([]string{"entries", "import", "--bundle", bundle}, &stdout, &stderr); code != 0 {
 		t.Fatalf("bundle import code = %d, stderr %q", code, stderr.String())
 	}
-	if strings.TrimSpace(stdout.String()) != "imported 1 entries and 4 media files" {
+	if strings.TrimSpace(stdout.String()) != "imported 1 entries and 6 media files" {
 		t.Fatalf("bundle import stdout = %q", stdout.String())
 	}
 	gotEntries := snapshotBundleEntries(t, pool)
@@ -190,6 +216,13 @@ func TestEntriesImportBundleExportRoundTripAndRerun(t *testing.T) {
 	gotMedia := snapshotBundleMedia(t, pool)
 	if !reflect.DeepEqual(gotMedia, wantMedia) {
 		t.Errorf("media after bundle import = %+v, want %+v", gotMedia, wantMedia)
+	}
+	var gotShare, gotIcon *uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT seo_share_image_id, site_icon_id FROM site_settings`).Scan(&gotShare, &gotIcon); err != nil {
+		t.Fatal(err)
+	}
+	if gotShare == nil || *gotShare != share.ID || gotIcon == nil || *gotIcon != icon.ID {
+		t.Errorf("media settings after bundle import = %v, %v; want %s, %s", gotShare, gotIcon, share.ID, icon.ID)
 	}
 	for _, row := range wantMedia {
 		stored, err := storage.NewLocal(targetDir)
@@ -281,21 +314,26 @@ func writeExportBundle(t *testing.T, pool *pgxpool.Pool, contentStore *content.S
 
 func readTestManifest(t *testing.T, bundle string) exports.Manifest {
 	t.Helper()
+	var manifest exports.Manifest
+	readBundleJSON(t, bundle, "manifest.json", &manifest)
+	return manifest
+}
+
+func readBundleJSON(t *testing.T, bundle, name string, out any) {
+	t.Helper()
 	zr, err := zip.OpenReader(bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = zr.Close() }()
-	r, err := zr.Open("manifest.json")
+	r, err := zr.Open(name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = r.Close() }()
-	var manifest exports.Manifest
-	if err := json.NewDecoder(r).Decode(&manifest); err != nil {
+	if err := json.NewDecoder(r).Decode(out); err != nil {
 		t.Fatal(err)
 	}
-	return manifest
 }
 
 func snapshotBundleEntries(t *testing.T, pool *pgxpool.Pool) map[string]bundleEntrySnapshot {
@@ -405,9 +443,18 @@ type testBundleFile struct {
 	data []byte
 }
 
-func writeTestBundle(t *testing.T, dir string, entries string, rows []media.BundleMedia, files []testBundleFile, extra map[string][]byte) {
+type testBundleSettings struct {
+	shareImage *uuid.UUID
+	siteIcon   *uuid.UUID
+}
+
+func writeTestBundle(t *testing.T, dir string, entries string, rows []media.BundleMedia, files []testBundleFile, extra map[string][]byte, chosen ...testBundleSettings) {
 	t.Helper()
 	manifest := exports.Manifest{Format: "json", CreatedAt: time.Now().UTC(), SiteURL: "https://source.example", DefaultLang: "en", Entries: len(bytes.Split(bytes.TrimSpace([]byte(entries)), []byte("\n")))}
+	if len(chosen) != 0 {
+		manifest.DefaultShareImageID = chosen[0].shareImage
+		manifest.SiteIconID = chosen[0].siteIcon
+	}
 	if strings.TrimSpace(entries) == "" {
 		manifest.Entries = 0
 	}
@@ -708,6 +755,24 @@ func TestVerifyBundleUsesFileBytesNotDeclaredMIME(t *testing.T) {
 	}
 }
 
+func TestVerifyBundleRefusesAnIconThatBreaksTheSizeRule(t *testing.T) {
+	id := uuid.New()
+	key := "2026/01/" + id.String() + ".png"
+	row := media.BundleMedia{ID: id, StorageKey: key, Filename: "icon.png", CreatedAt: time.Now().UTC()}
+	dir := t.TempDir()
+	writeTestBundle(t, dir, `{"type":"post","slug":"one","lang":"en","title":"One","body":[],"seo":{}}`+"\n",
+		[]media.BundleMedia{row}, []testBundleFile{{path: "media/" + key, data: testPNG(t, color.RGBA{R: 1, A: 255})}}, nil,
+		testBundleSettings{siteIcon: &id})
+	source, err := openBundleSource(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	if _, err := verifyBundle(source, 1<<20); err == nil || !strings.Contains(err.Error(), "not a square PNG of at least 512 pixels") {
+		t.Fatalf("verify error = %v, want the site icon rule", err)
+	}
+}
+
 // The front door tags cached images with the id in the file name, and the
 // cleanup job deletes what no pending row owns under pending/.
 func TestVerifyBundleRefusesAStorageKeySillWouldNotMake(t *testing.T) {
@@ -762,10 +827,10 @@ type collisionFixture struct {
 	existingCoverKey string
 }
 
-func writeCollisionBundle(t *testing.T) collisionFixture {
+func writeCollisionBundle(t *testing.T, withSettings ...bool) collisionFixture {
 	t.Helper()
 	coverBytes := testPNG(t, color.RGBA{R: 120, A: 255})
-	posterBytes := testPNG(t, color.RGBA{B: 120, A: 255})
+	posterBytes := testPNGSize(t, color.RGBA{B: 120, A: 255}, 512, 512)
 	coverID, posterID := uuid.New(), uuid.New()
 	f := collisionFixture{
 		coverID:          coverID,
@@ -803,10 +868,14 @@ func writeCollisionBundle(t *testing.T) collisionFixture {
 		`,"seo":{"og_image":"` + mediaURL(f.coverKey) + `"},"cover_media_id":"` + f.coverID.String() +
 		`","fields":{"poster":"` + f.posterID.String() + `"}}` + "\n"
 	dir := t.TempDir()
+	settings := []testBundleSettings{}
+	if len(withSettings) != 0 && withSettings[0] {
+		settings = append(settings, testBundleSettings{shareImage: &coverID, siteIcon: &posterID})
+	}
 	writeTestBundle(t, dir, entry, rows, []testBundleFile{
 		{path: "media/" + f.coverKey, data: coverBytes},
 		{path: "media/" + f.posterKey, data: posterBytes},
-	}, nil)
+	}, nil, settings...)
 	f.bundle = zipBundleDir(t, dir)
 	return f
 }
@@ -846,7 +915,7 @@ func TestEntriesImportBundleReusesSameContentAndRewritesReferences(t *testing.T)
 	pool := testdb.Open(t)
 	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
 	useEventMediaModel(t)
-	fixture := writeCollisionBundle(t)
+	fixture := writeCollisionBundle(t, true)
 	targetDir := t.TempDir()
 	t.Setenv("MEDIA_DRIVER", "local")
 	t.Setenv("MEDIA_DIR", targetDir)
@@ -886,6 +955,13 @@ func TestEntriesImportBundleReusesSameContentAndRewritesReferences(t *testing.T)
 	}
 	if fieldValues["poster"] != fixture.posterTargetID.String() {
 		t.Errorf("poster field = %q, want rewritten target id %s", fieldValues["poster"], fixture.posterTargetID)
+	}
+	var shareImage, siteIcon *uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT seo_share_image_id, site_icon_id FROM site_settings`).Scan(&shareImage, &siteIcon); err != nil {
+		t.Fatal(err)
+	}
+	if shareImage == nil || *shareImage != fixture.coverID || siteIcon == nil || *siteIcon != fixture.posterTargetID {
+		t.Errorf("media settings = %v, %v; want %s, %s", shareImage, siteIcon, fixture.coverID, fixture.posterTargetID)
 	}
 	text := string(body) + string(seo)
 	partner := "https://partner.example/media/" + fixture.coverKey
@@ -1419,7 +1495,7 @@ func importVerifiedForTest(t *testing.T, pool *pgxpool.Pool, verified *verifiedB
 	t.Helper()
 	notifier := deploy.NotifierFunc(deploy.RecordTagsTx)
 	return runVerifiedBundleImport(t.Context(), verified, pool, content.NewStore(pool, notifier),
-		media.NewStore(pool, driver, notifier, nil), driver, io.Discard, io.Discard)
+		media.NewStore(pool, driver, notifier, nil), driver, notifier, io.Discard, io.Discard)
 }
 
 func bundleTarget(t *testing.T) (*pgxpool.Pool, storage.Creator) {
@@ -1679,7 +1755,7 @@ func TestEntriesImportBundleNamesTheFilesItMayHaveStored(t *testing.T) {
 			notifier := deploy.NotifierFunc(deploy.RecordTagsTx)
 			second := brokenPut{Creator: driver, key: fixture.posterKey, stores: tc.stores, err: tc.err}
 			if err := runVerifiedBundleImport(t.Context(), verified, pool, content.NewStore(pool, notifier),
-				media.NewStore(pool, driver, notifier, nil), second, io.Discard, &stderr); !errors.Is(err, tc.err) {
+				media.NewStore(pool, driver, notifier, nil), second, notifier, io.Discard, &stderr); !errors.Is(err, tc.err) {
 				t.Fatalf("import = %v, want %v", err, tc.err)
 			}
 			if !strings.Contains(stderr.String(), "/media/"+fixture.coverKey+"\n") {
@@ -2007,12 +2083,12 @@ func TestEntriesImportBundleRunsOnASingleConnectionPool(t *testing.T) {
 	run := func() error {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
-		one, contentStore, mediaStore, driver, err := openBundleStores(ctx, cfg)
+		one, contentStore, mediaStore, driver, notifier, err := openBundleStores(ctx, cfg)
 		if err != nil {
 			return err
 		}
 		defer one.Close()
-		return runVerifiedBundleImport(ctx, verified, one, contentStore, mediaStore, driver, io.Discard, io.Discard)
+		return runVerifiedBundleImport(ctx, verified, one, contentStore, mediaStore, driver, notifier, io.Discard, io.Discard)
 	}
 
 	if err := run(); err != nil {

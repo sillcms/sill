@@ -171,6 +171,11 @@ func TestAdminSearchEntriesMediaAndSettings(t *testing.T) {
 		t.Errorf("settings = %+v, want maintenance_mode", got.Settings)
 	}
 
+	got = search(adminToken, "q=icon")
+	if len(got.Settings) != 1 || got.Settings[0].Key != "site_icon_id" {
+		t.Errorf("icon settings search = %+v, want site_icon_id", got.Settings)
+	}
+
 	got = search(adminToken, "q=wartung&lang=de")
 	if len(got.Media) != 1 || len(got.Entries) != 0 {
 		t.Errorf("german search = %+v, want the media item by its german alt", got)

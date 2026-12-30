@@ -195,6 +195,7 @@ var auditRoutes = map[string]auditRoute{
 	"POST /api/v1/admin/backups/:id/restore":               auditedParam("backups.restore", "backup", "id"),
 	"DELETE /api/v1/admin/backups/:id":                     auditedParam("backups.delete", "backup", "id"),
 	"POST /api/v1/admin/exports":                           audited("exports.create", "export"),
+	"POST /api/v1/admin/site-zip":                          audited("site_zip.create", "site_zip"),
 	"POST /api/v1/admin/imports/wordpress/wxr":             audited("imports.wordpress_upload", "import"),
 	"POST /api/v1/admin/imports/wordpress/runs/:id/import": auditedParam("imports.wordpress", "import", "id"),
 	"POST /api/v1/admin/imports/wordpress/runs/:id/retry":  auditedParam("imports.wordpress_retry", "import", "id"),

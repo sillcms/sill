@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ACTION_WORDS, actionWords } from './audit-actions';
+import { ACTION_WORDS, actionWords, KIND_WORDS } from './audit-actions';
 import { auditLogParams, type AuditLogRow } from './audit-log';
 import { loginHistoryParams } from './account-security';
 import { type Profile, sessionQuery } from './api';
@@ -497,5 +497,6 @@ test('actions recorded dynamically have words, and an unknown action stays raw',
   for (const action of ['entries.private', 'entries.trash', 'entries.bulk_publish', 'entries.bulk_add_tag', 'views.rename', 'views.overwrite', 'tokens.oauth_grant_create']) {
     expect(ACTION_WORDS[action], action).toBeTruthy();
   }
+  expect(KIND_WORDS.site_zip).toBe('Site files');
   expect(actionWords('server.new_action')).toBe('server.new_action');
 });

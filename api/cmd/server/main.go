@@ -235,6 +235,7 @@ func main() {
 			webhooks.ManualQueue: {MaxWorkers: 2},
 			webhooks.TestQueue:   {MaxWorkers: 2},
 			exports.Queue:        {MaxWorkers: 1},
+			deploy.SiteZipQueue:  {MaxWorkers: 1},
 			importer.Queue:       {MaxWorkers: 1},
 			backups.Queue:        {MaxWorkers: 1},
 			logarchive.Queue:     {MaxWorkers: 1},
@@ -250,8 +251,18 @@ func main() {
 		hookConfigs = append(hookConfigs, deploy.HookConfig{Name: hook.Name, URL: hook.URL})
 	}
 	hookStore := deploy.NewHookStore(pool, jobs, hookConfigs)
-	publishers := newPublishers(cfg, pool, staticActive, hookStore)
+	publishers := newPublishers(cfg, pool, staticActive, hookStore, mediaDriver)
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...).WithModel(contentModel.Manifest().ModelHash))
+	zipMedia := mediaDriver
+	if cfg.MediaPublicURL != "" {
+		zipMedia = nil
+	}
+	siteZips := deploy.NewSiteZipStore(pool, jobs, &deploy.StaticPublisher{
+		Pool: pool, OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
+		BuildCmd: cfg.StaticBuildCmd, Timeout: cfg.StaticBuildTimeout,
+		APIURL: cfg.CMSAPIURL, RendererOrigin: cfg.RenderOriginURL, Media: zipMedia,
+	}, cfg.SiteURL)
+	river.AddWorker(workers, deploy.NewSiteZipWorker(siteZips))
 	river.AddWorker(workers, deploy.NewHookWorker(pool, hookConfigs, cfg.DeployHookSecret, signer))
 	if mailer != nil {
 		notificationStore.SetEmailJobs(jobs)
@@ -434,10 +445,16 @@ func main() {
 		Hits:           cacheHits,
 		BotAuthKey:     signingKey,
 		DevRenderer:    cfg.Environment == "development",
+
+		PublicInteractiveOrigin: cfg.PublicInteractiveOrigin,
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
 			p, err := settingsCache.Public(ctx)
+			icon := sitecache.SiteIcon{}
+			if p.SiteIcon != nil {
+				icon = sitecache.SiteIcon{URL: p.SiteIcon.URL, Version: p.SiteIcon.Version}
+			}
 			return sitecache.SiteBehavior{
-				MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt,
+				MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt, SiteIcon: icon,
 				Static:          p.RenderMode == sitesettings.RenderStatic,
 				SearchForAgents: p.AgentSettings != nil && p.AgentSettings.Surfaces.SearchForAgents != nil && *p.AgentSettings.Surfaces.SearchForAgents,
 				CacheLifetimes:  p.CacheLifetimes, LanguageRoots: p.LanguageRoots, CDNPurgeOff: p.CDNPurgeOff,
@@ -564,6 +581,7 @@ func main() {
 		Backups:                     backupStore,
 		Exports:                     exports.NewStore(pool, jobs, exportDriver),
 		Imports:                     importer.NewStore(pool, jobs, exportDriver),
+		SiteZips:                    siteZips,
 		SiteSettings:                publicSettings,
 		SettingsCache:               settingsCache,
 		Notifications:               notificationStore,

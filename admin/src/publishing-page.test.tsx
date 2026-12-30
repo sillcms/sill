@@ -10,6 +10,7 @@ import { type Profile, sessionQuery } from './api';
 import { type DeployHook, type DeployRun, deployKeys } from './deploys';
 import { homeKeys } from './home';
 import { routeTree } from './routeTree.gen';
+import { siteZipKeys } from './sitezip';
 
 // The real route tree mounts the shell, which opens the admin event stream.
 // This one never connects, which is the "event stream down" case.
@@ -115,9 +116,15 @@ function fakeApi(handler: Handler) {
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://admin.test');
       calls.push(`${init?.method ?? 'GET'} ${url.pathname.replace('/api/v1/admin', '')}${url.search}`);
-      return handler(url, init) ?? (url.pathname.endsWith('/integrations/publishing')
-        ? json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null })
-        : new Response('{}', { status: 404 }));
+      const given = handler(url, init);
+      if (given) return given;
+      if (url.pathname.endsWith('/integrations/publishing')) {
+        return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null });
+      }
+      if (url.pathname.endsWith('/site-zip') && init?.method !== 'POST') {
+        return json({ status: 'none', site_url: 'https://site.example' });
+      }
+      return new Response('{}', { status: 404 });
     },
     { preconnect: realFetch.preconnect },
   );
@@ -1668,4 +1675,171 @@ test.each([
   await settle();
 
   expect(cardByTitle(host, 'Live site')?.textContent).toContain(reason);
+});
+
+type SiteZipState = {
+  status: string;
+  site_url: string;
+  missing?: string[];
+  files?: number;
+  size_bytes?: number;
+  created_at?: string;
+  pages_done?: number;
+  pages_total?: number;
+  failure_reason?: string;
+  failed_page?: string;
+};
+
+function siteZip(over: Partial<SiteZipState>): SiteZipState {
+  return { status: 'none', site_url: 'https://site.example', ...over };
+}
+
+function publishingApi(zipState: SiteZipState, onCreate?: () => void) {
+  return fakeApi((url, init) => {
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    if (url.pathname.endsWith('/site-zip') && init?.method === 'POST') {
+      onCreate?.();
+      return json({ ...zipState, status: 'running' }, 202);
+    }
+    if (url.pathname.endsWith('/site-zip')) return json(zipState);
+    if (url.pathname.endsWith('/session/proof')) return new Response(null, { status: 204 });
+    return undefined;
+  });
+}
+
+test.each([
+  {
+    name: 'nothing made',
+    state: siteZip({ status: 'none' }),
+    wants: ['Host it yourself', 'Made for', 'site.example', 'Create files'],
+    missing: ['Download', 'Building the pages'],
+  },
+  {
+    name: 'a file whose address was not recorded',
+    state: siteZip({ status: 'ready', site_url: '', files: 61, size_bytes: 12345, created_at: new Date().toISOString() }),
+    wants: ['site.zip', 'Download'],
+    missing: ['Made for'],
+  },
+  {
+    name: 'building',
+    state: siteZip({ status: 'running', pages_done: 38, pages_total: 61 }),
+    wants: ['Building the pages', '38 of 61'],
+    missing: ['Create files', 'Download'],
+  },
+  {
+    name: 'building with the last file',
+    state: siteZip({ status: 'running', pages_done: 38, pages_total: 61, files: 60, size_bytes: 12345, created_at: new Date().toISOString() }),
+    wants: ['Building the pages', '38 of 61', 'site.zip', '60 files', 'Download'],
+    missing: ['Create files', 'Create again'],
+  },
+  {
+    name: 'ready',
+    state: siteZip({ status: 'ready', files: 61, size_bytes: 12345, created_at: new Date().toISOString() }),
+    wants: ['site.zip', '61 files', 'made just now', 'Download', 'Create again', 'Unpack the ZIP file.', 'The files don’t change after an edit in Sill.'],
+    missing: ['Create files', 'Building the pages'],
+  },
+  {
+    name: 'failed with the last file',
+    state: siteZip({
+      status: 'failed',
+      files: 61,
+      size_bytes: 12345,
+      created_at: new Date().toISOString(),
+      failure_reason: 'The site build failed.',
+      failed_page: '/broken/',
+    }),
+    wants: ['The site build failed.', '/broken/', 'site.zip', 'Download', 'Create again'],
+    missing: ['Building the pages'],
+  },
+  {
+    name: 'not possible on this server',
+    state: siteZip({ status: 'unavailable', missing: ['web_dir', 'output_dir'] }),
+    wants: ['cannot build static files', 'web directory', 'static output directory'],
+    missing: ['Create files', 'Download'],
+  },
+  {
+    name: 'not possible with the last file',
+    state: siteZip({ status: 'unavailable', missing: ['web_dir'], files: 61, size_bytes: 12345, created_at: new Date().toISOString() }),
+    wants: ['cannot build static files', 'web directory', 'site.zip', 'Download'],
+    missing: ['Create files', 'Create again'],
+  },
+])('the Host it yourself card renders $name', async ({ state, wants, missing }) => {
+  publishingApi(state);
+  const { host } = await mount('administrator', '/publishing');
+  const text = host.textContent ?? '';
+  for (const want of wants) expect(text).toContain(want);
+  for (const unwanted of missing) expect(text).not.toContain(unwanted);
+});
+
+test('Create files posts and shows the building state the API returns', async () => {
+  let posts = 0;
+  publishingApi(siteZip({ status: 'none' }), () => {
+    posts++;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  const create = button(host, 'Create files');
+  if (!create) throw new Error('no Create files button');
+  await act(async () => {
+    create.click();
+  });
+  await waitFor(() => (host.textContent ?? '').includes('Building the pages'), 'the building state');
+  expect(posts).toBe(1);
+});
+
+test('a status answer asked for before Create files does not replace the building state', async () => {
+  let asked = 0;
+  let release: (() => void) | undefined;
+  const old = siteZip({ status: 'none' });
+  publishingApi(old);
+  const answer = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/site-zip') && init?.method !== 'POST' && ++asked === 2) {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return json(old);
+      }
+      return answer(input, init);
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  await act(async () => {
+    void queryClient.refetchQueries({ queryKey: siteZipKeys.status() });
+  });
+  await waitFor(() => release !== undefined, 'the held status request');
+  await act(async () => {
+    button(host, 'Create files')?.click();
+  });
+  await waitFor(() => (host.textContent ?? '').includes('Building the pages'), 'the building state');
+  await act(async () => {
+    release?.();
+  });
+  await settle();
+  expect(host.textContent).toContain('Building the pages');
+  // The card polls only while it shows a running creation.
+  await waitFor(() => asked > 2, 'the next status request');
+});
+
+test('Download proves this session before following the ZIP link', async () => {
+  const calls = publishingApi(siteZip({ status: 'ready', files: 61, created_at: new Date().toISOString() }));
+  const went: string[] = [];
+  const realAssign = window.location.assign;
+  Object.defineProperty(window.location, 'assign', { configurable: true, value: (to: string) => went.push(to) });
+  try {
+    const { host } = await mount('administrator', '/publishing');
+    const link = host.querySelector<HTMLAnchorElement>('a[download]');
+    if (!link) throw new Error('no ZIP download link');
+    await act(async () => {
+      link.click();
+    });
+    await waitFor(() => went.length === 1, 'the download navigation');
+    expect(calls).toContain('GET /session/proof');
+    expect(went).toEqual(['/api/v1/admin/site-zip/download']);
+  } finally {
+    Object.defineProperty(window.location, 'assign', { configurable: true, value: realAssign });
+  }
 });

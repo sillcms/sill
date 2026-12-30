@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/storage"
 )
 
 const staticBuildLockKey int64 = 0x676f636d737462
@@ -32,6 +33,12 @@ type StaticPublisher struct {
 	BuildCmd  string
 	Timeout   time.Duration
 	APIURL    string
+	// RendererOrigin is the origin the renderer serves on, for rewriting its media links.
+	RendererOrigin string
+	// Media reads the uploads a finished build uses. Nil leaves media out of the build.
+	Media storage.Driver
+	// BuildProgress receives the count of pages finished while the build runs.
+	BuildProgress func(int)
 	// Active reports whether the site is in static mode; when it is set and
 	// reports false, a publish builds nothing and takes the last build out of
 	// service.
@@ -84,6 +91,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	buildCmd := staticValueOr(p.BuildCmd, "bun run build")
 	timeout := p.buildTimeout()
 	apiURL := staticValueOr(p.APIURL, "http://localhost:8795")
+	rendererOrigin := staticValueOr(p.RendererOrigin, "http://localhost:4321")
 
 	if !event.buildLocked {
 		lock, err := db.LockSession(ctx, p.Pool, staticBuildLockKey)
@@ -117,15 +125,24 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	defer cancel()
 	cmd := exec.CommandContext(buildCtx, "sh", "-c", buildCmd)
 	cmd.Dir = webDir
-	cmd.Env = staticEnvWith(staticBuildEnviron(os.Environ()), map[string]string{
-		"OUTPUT":        "static",
-		"CMS_API_URL":   apiURL,
-		"ASTRO_OUT_DIR": buildDir,
+	mediaCopied := ""
+	if p.Media != nil {
+		mediaCopied = "1"
+	}
+	buildEnv := staticEnvWith(staticBuildEnviron(os.Environ()), map[string]string{
+		"OUTPUT":            "static",
+		"CMS_API_URL":       apiURL,
+		"ASTRO_OUT_DIR":     buildDir,
+		"RENDER_ORIGIN_URL": rendererOrigin,
+		// Lets the pages address uploads in the export, which only this
+		// publisher copies there.
+		"STATIC_MEDIA_COPIED": mediaCopied,
 		// Outside builds/, so the images Astro converted for one build are
 		// reused by the next instead of encoded again.
 		"ASTRO_CACHE_DIR":    imageCache,
 		"ASTRO_BUILD_REPORT": reportPath,
 	})
+	cmd.Env = buildEnv
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -140,7 +157,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		return nil
 	}
 	cmd.WaitDelay = 2 * time.Second
-	progress := &buildProgress{}
+	progress := &buildProgress{onDone: p.BuildProgress}
 	// One writer for both streams, so exec writes from one goroutine.
 	cmd.Stdout = progress
 	cmd.Stderr = progress
@@ -149,6 +166,9 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	progress.finish()
 	if runErr == nil {
 		runErr = checkStaticBuildOutput(buildDir)
+	}
+	if runErr == nil && p.Media != nil {
+		runErr = copyStaticBuildMedia(buildCtx, p.Media, buildDir, staticMediaOrigins(buildEnv, apiURL, rendererOrigin))
 	}
 	if runErr != nil {
 		removeErr := os.RemoveAll(buildDir)
@@ -261,11 +281,16 @@ func pruneImageCache(cacheDir, assetsDir string) error {
 var buildEnvNames = map[string]bool{
 	"PATH": true, "HOME": true, "TMPDIR": true, "LANG": true, "TZ": true,
 	"NODE_ENV": true, "NODE_EXTRA_CA_CERTS": true, "BUN_INSTALL": true, "ASTRO_TELEMETRY_DISABLED": true,
-	"CMS_API_URL": true, "ASTRO_OUT_DIR": true,
+	"CMS_API_URL": true, "ASTRO_OUT_DIR": true, "RENDER_ORIGIN_URL": true,
 	"CMS_MEDIA_URL": true, "MEDIA_PUBLIC_URL": true, "MEDIA_S3_PREFIX": true,
-	"SITE_URL": true, "SITE_NAME": true, "SITE_DESCRIPTION": true, "SITE_LOGO_URL": true,
+	"SITE_URL": true, "PUBLIC_INTERACTIVE_ORIGIN": true, "SITE_NAME": true, "SITE_DESCRIPTION": true, "SITE_LOGO_URL": true,
 	"SITE_NOINDEX": true, "SITE_THEME": true, "SITE_TWITTER": true,
 	"SITE_AI_SEARCH": true, "SITE_AI_INPUT": true, "SITE_AI_TRAIN": true,
+}
+
+// StaticBuildEnviron keeps only the non-secret settings a site build may read.
+func StaticBuildEnviron(environ []string) []string {
+	return staticBuildEnviron(environ)
 }
 
 func staticBuildEnviron(environ []string) []string {
@@ -337,7 +362,7 @@ func staticEnvWith(base []string, values map[string]string) []string {
 			out = append(out, item)
 		}
 	}
-	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR", "ASTRO_CACHE_DIR", "ASTRO_BUILD_REPORT"} {
+	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR", "RENDER_ORIGIN_URL", "STATIC_MEDIA_COPIED", "ASTRO_CACHE_DIR", "ASTRO_BUILD_REPORT"} {
 		out = append(out, key+"="+values[key])
 	}
 	return out

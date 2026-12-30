@@ -124,8 +124,25 @@ describe('focus keyword', () => {
     expect(check({ keyword: 'tea', body: [block(`tea ${words(9)}`)] }, 'keyword-density')?.message).toContain('too often');
   });
 
-  test('a keyword with no Latin letters skips the slug check', () => {
-    expect(check({ keyword: 'קפה', body: [block('קפה טוב')] }, 'keyword-slug')).toBeUndefined();
+  test('an accented keyword matches the kept and accent-free slug forms', () => {
+    expect(check({ keyword: 'café', slug: 'café', body: [block('café')] }, 'keyword-slug')?.status).toBe('good');
+    expect(check({ keyword: 'café', slug: 'cafe', body: [block('café')] }, 'keyword-slug')?.status).toBe('good');
+  });
+
+  test('a slug typed in capitals or decomposed is compared as it will be stored', () => {
+    for (const slug of ['CAF\u00c9', 'cafe\u0301', 'CAFE\u0301']) {
+      expect(check({ keyword: 'caf\u00e9', slug, body: [block('caf\u00e9')] }, 'keyword-slug')?.status).toBe('good');
+    }
+    expect(check({ keyword: 'tea', slug: 'CAF\u00c9', body: [block('tea')] }, 'keyword-slug')?.status).toBe('warn');
+  });
+
+  test('a keyword in another script joins the slug check', () => {
+    expect(check({ keyword: 'קפה', slug: 'קפה-טוב', body: [block('קפה טוב')] }, 'keyword-slug')?.status).toBe('good');
+    expect(check({ keyword: 'קפה', slug: 'other', body: [block('קפה טוב')] }, 'keyword-slug')?.status).toBe('warn');
+  });
+
+  test('a keyword with no letters at all skips the slug check', () => {
+    expect(check({ keyword: '!!!', body: [block('!!!')] }, 'keyword-slug')).toBeUndefined();
   });
 });
 

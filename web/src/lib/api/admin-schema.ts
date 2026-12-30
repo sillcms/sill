@@ -323,6 +323,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/site-zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The self-hosted site files
+         * @description Reports whether the finished static site can be made into a ZIP on this server, whether creation is running, and the file and failure state of the newest attempt. Requires deploys:run, which editors and administrators have, or deploys:manage.
+         */
+        get: operations["getSiteZip"];
+        put?: never;
+        /**
+         * Create the self-hosted site files
+         * @description Builds the static site and writes it as site.zip without changing the live static build. One creation runs at a time, and the static build lock keeps it from writing over a deploy. Requires deploys:run, which editors and administrators have, or deploys:manage, which includes it. Editors are rate-limited to 10 calls a minute per user, counted separately on each API instance.
+         */
+        post: operations["createSiteZip"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/site-zip/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the self-hosted site files
+         * @description The newest finished site.zip as a private, uncached attachment. The file holds the finished static build and its public media, with no drafts or server-only files. 409 before the first file is made; while a replacement is running, the newest finished file stays downloadable. Requires deploys:run, which editors and administrators have, or deploys:manage.
+         */
+        get: operations["downloadSiteZip"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries": {
         parameters: {
             query?: never;
@@ -1136,7 +1180,7 @@ export interface paths {
         get?: never;
         /**
          * Replace a file's bytes
-         * @description Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A delete of the same file waits up to a second for this one. 409 when another replace or an import changed the file while this one was running, and when an entry that goes live later uses the file (as its cover, in its body, as its share image or in a custom field) and the caller may not publish that entry. After an error the old file is still in place, or was put back; a 500 whose detail says that the file may or may not have been replaced means the server could not check; it kept the old file, checks again within about an hour and puts the old file back if the new one was not saved. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.
+         * @description Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. The file chosen as the site icon must stay a square PNG of at least 512 pixels. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A delete of the same file waits up to a second for this one. 409 when another replace or an import changed the file while this one was running, and when an entry that goes live later uses the file (as its cover, in its body, as its share image or in a custom field) and the caller may not publish that entry. After an error the old file is still in place, or was put back; a 500 whose detail says that the file may or may not have been replaced means the server could not check; it kept the old file, checks again within about an hour and puts the old file back if the new one was not saved. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.
          */
         put: operations["replaceMediaFile"];
         post?: never;
@@ -1155,7 +1199,7 @@ export interface paths {
         };
         /**
          * List where a file is used
-         * @description Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file. themes lists the theme options that name the file, such as a logo.
+         * @description Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file. themes lists the theme options that name the file, such as a logo, and settings names the site settings that use it.
          */
         get: operations["getMediaUsage"];
         put?: never;
@@ -2935,7 +2979,7 @@ export interface paths {
         put?: never;
         /**
          * Start a content export
-         * @description Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts and private entries only with include_drafts. json writes JSON lines in the format `sill entries import` reads. wxr writes WordPress eXtended RSS 1.2: entry bodies as HTML, categories and tags as wp:term, authors as wp:author (no email addresses), SEO fields as Yoast post meta, and dates in the site time zone and GMT. include_media makes the file a zip of the entries (export.xml, or entries.jsonl and media.jsonl), the media files those entries use (covers, body images, share images) under media/, and manifest.json with each file's size and SHA-256; in WXR those media are attachment items. 422 when nothing matches. Needs exports:manage (administrators).
+         * @description Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts and private entries only with include_drafts. json writes JSON lines in the format `sill entries import` reads. wxr writes WordPress eXtended RSS 1.2: entry bodies as HTML, categories and tags as wp:term, authors as wp:author (no email addresses), SEO fields as Yoast post meta, and dates in the site time zone and GMT. include_media makes the file a zip of the entries (export.xml, or entries.jsonl and media.jsonl), the media files those entries use (covers, body images, share images) and the files the default share image and site icon settings choose under media/, and manifest.json with each file's size and SHA-256 and those settings' media ids; in WXR those media are attachment items. A JSON bundle import follows the settings to the same files in the target library. 422 when nothing matches. Needs exports:manage (administrators).
          */
         post: operations["startExport"];
         delete?: never;
@@ -7370,7 +7414,34 @@ export interface components {
             latest_failed: components["schemas"]["Deploy"] | null;
             cloudflare_pages?: components["schemas"]["CloudflarePagesState"];
         };
-        /** @description The newest Cloudflare Pages upload state. Present only when the pages publisher is configured. uploaded_at is absent before the first successful upload; failure is the fixed message of the newest failed upload, or empty. */
+        /** @description The self-hosted site ZIP state. unavailable means this server cannot build static files because a configured directory is missing. created_at is the time the newest good file was made; it stays after a later creation failed or the server can no longer build files. pages_done and pages_total are zero when no count is known. */
+        SiteZipState: {
+            /** @enum {string} */
+            status: "none" | "running" | "ready" | "failed" | "unavailable";
+            /** @description The address the newest good file was made for, or SITE_URL before the first one. Empty when the file's address was not recorded. */
+            site_url: string;
+            /** @description The configured directories that are missing; empty or absent unless status is unavailable. */
+            missing?: ("web_dir" | "output_dir")[];
+            /** @description Files in the newest good ZIP. */
+            files?: number;
+            /** Format: int64 */
+            size_bytes?: number;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            /** @description Pages the current or newest build finished. */
+            pages_done?: number;
+            /** @description Pages the current build expects to write once known. */
+            pages_total?: number;
+            /** @description The fixed failure sentence deploy history shows; empty unless the newest creation failed. */
+            failure_reason?: string;
+            /** @description The page path the failed build was rendering, or empty. Empty too for a caller who may not see it in the deploy history. */
+            failed_page?: string;
+        };
+        /** @description The newest Cloudflare Pages upload state. Present only when the pages publisher is configured. uploaded_at is absent before the first successful upload; failure is the fixed message of the newest failed upload, or empty; after an upload, while the site is not published as static files, it says that the copy at Cloudflare stays online. */
         CloudflarePagesState: {
             project: string;
             url: string;
@@ -7674,7 +7745,7 @@ export interface components {
         };
         AdminSite: {
             name: string;
-            /** @description Empty when the site address is not set */
+            /** @description The server's configured public address, SITE_URL */
             site_url: string;
             /** @description The site's scheduling zone, an IANA time zone name */
             timezone: string;
@@ -7686,6 +7757,14 @@ export interface components {
                 name: string;
                 /** @enum {string} */
                 direction: "ltr" | "rtl";
+                /** @description Empty for the default language */
+                url_prefix: string;
+                is_default: boolean;
+                /** @description The published entry this language serves at its root, when there is one */
+                home?: {
+                    type: string;
+                    slug: string;
+                };
             }[];
         };
         AdminShellSearch: {
@@ -8083,6 +8162,11 @@ export interface components {
              * @description Live image in the media library used as og:image for entries without their own; null for none
              */
             default_share_image_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Live square PNG of at least 512 pixels in the media library used as the site icon; null for none
+             */
+            site_icon_id?: string | null;
             /** @description Language served without a URL prefix; read-only */
             default_language: string;
             /** @description Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address */
@@ -8137,6 +8221,11 @@ export interface components {
              * @description Live image in the media library used as og:image for entries without their own; null for none
              */
             default_share_image_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Live square PNG of at least 512 pixels in the media library used as the site icon; left out keeps the stored icon, null clears it. Invalid choices return 422 with field site_icon_id and a Site icon message explaining the missing file, wrong file type, missing dimensions, non-square shape or insufficient size; shape and size errors include the chosen dimensions.
+             */
+            site_icon_id?: string | null;
             /** @description Content of the google-site-verification meta tag; empty clears it */
             google_site_verification?: string;
             /** @description Content of the msvalidate.01 meta tag; empty clears it */
@@ -8269,6 +8358,15 @@ export interface components {
             analytics: components["schemas"]["PublicAnalytics"] | null;
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
             default_share_image?: string;
+            /** @description The square PNG chosen as the site icon; absent when none is set or the media item is gone */
+            site_icon?: {
+                /** @description Site path of the file */
+                url: string;
+                width: number;
+                height: number;
+                /** @description First 8 hex characters of the file's sha256, so that a replaced file gets new addresses */
+                version: string;
+            };
             google_site_verification?: string;
             bing_site_verification?: string;
             languages: {
@@ -9664,6 +9762,85 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getSiteZip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SiteZipState"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createSiteZip: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body or from another credential returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Creation queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SiteZipState"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    downloadSiteZip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The finished static site as a ZIP file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -11600,6 +11777,8 @@ export interface operations {
                             /** @description The option's label */
                             option: string;
                         }[];
+                        /** @description Site settings that use the file, such as the default share image or the site icon. */
+                        settings: string[];
                     };
                 };
             };
@@ -15932,6 +16111,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The app's client id, percent-encoded as one segment (urn:app:x is urn%3Aapp%3Ax) */
                 clientID: string;
             };
             cookie?: never;
@@ -15945,6 +16125,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

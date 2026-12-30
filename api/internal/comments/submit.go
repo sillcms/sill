@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/redirects"
 )
 
 // FormTokenLifetime is how long a rendered form stays sendable. Twelve hours
@@ -237,6 +238,7 @@ type FormTarget struct {
 	EntryID uuid.UUID      `json:"entry_id"`
 	Lang    string         `json:"lang"`
 	Title   string         `json:"title"`
+	Path    string         `json:"path"`
 	Parent  *PublicComment `json:"parent,omitempty"`
 }
 
@@ -245,12 +247,14 @@ type FormTarget struct {
 // same entry.
 func (s *Store) FormTarget(ctx context.Context, entryID uuid.UUID, parentID *uuid.UUID) (FormTarget, error) {
 	var target FormTarget
-	var typ string
+	var typ, slug, urlPrefix string
+	var homepage, isDefault bool
 	var raw []byte
-	err := s.pool.QueryRow(ctx, `SELECT e.type, e.lang, e.title,
+	err := s.pool.QueryRow(ctx, `SELECT entries.type, entries.lang, entries.title, entries.slug, `+redirects.IsHomepage+`, l.url_prefix, l.is_default,
 		COALESCE((SELECT comments FROM site_settings WHERE id = true), '{"enabled": false, "types": [], "blocked_words": []}'::jsonb)
-		FROM entries e JOIN languages l ON l.code = e.lang
-		WHERE e.id = $1 AND e.status = 'published' AND l.active AND NOT e.comments_closed`, entryID).Scan(&typ, &target.Lang, &target.Title, &raw)
+		FROM entries JOIN languages l ON l.code = entries.lang
+		WHERE entries.id = $1 AND entries.status = 'published' AND l.active AND NOT entries.comments_closed`, entryID).
+		Scan(&typ, &target.Lang, &target.Title, &slug, &homepage, &urlPrefix, &isDefault, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return FormTarget{}, ErrNotOpen
 	}
@@ -265,6 +269,7 @@ func (s *Store) FormTarget(ctx context.Context, entryID uuid.UUID, parentID *uui
 		return FormTarget{}, ErrNotOpen
 	}
 	target.EntryID = entryID
+	target.Path = redirects.EntryPath(redirects.EntryRef{Type: typ, Slug: slug, Lang: target.Lang, Homepage: homepage}, []redirects.Language{{Code: target.Lang, URLPrefix: urlPrefix, IsDefault: isDefault}})
 	if parentID == nil {
 		return target, nil
 	}

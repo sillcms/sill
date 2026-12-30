@@ -1,5 +1,6 @@
 ---
 import { commentFormTarget, languages, siteKeyHeader, siteSettings } from "../lib/cms";
+import { commentEntryHref } from "../lib/comment-links";
 import { activeTheme } from "../themes";
 import "../components/comments.css";
 
@@ -16,6 +17,7 @@ Astro.response.headers.set("Cache-Control", "no-store");
 Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
 const theme = activeTheme(settings);
 const ThemeLayout = theme.Layout;
+const entryHref = target ? commentEntryHref(target.path, process.env.SITE_URL || Astro.site?.href) : undefined;
 ---
 <ThemeLayout lang={lang} langs={langs} settings={settings}>
   <title slot="head">Comment sent</title>
@@ -23,5 +25,6 @@ const ThemeLayout = theme.Layout;
   <article class="comment-form-page" lang="en">
     <h1>Thank you</h1>
     <p>Your comment was sent. A moderator reads every comment before it appears.</p>
+    {entryHref && target && <p><a href={entryHref}>Back to {target.title}</a></p>}
   </article>
 </ThemeLayout>

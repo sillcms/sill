@@ -41,6 +41,7 @@ func TestLoadStartupConfigWarnsOnceWhenProductionAdminURLIsUnset(t *testing.T) {
 			t.Setenv("DATABASE_URL", "postgres://example")
 			t.Setenv("APP_ENV", tc.appEnv)
 			t.Setenv("ADMIN_URL", tc.adminURL)
+			t.Setenv("MAIL_DRIVER", "")
 			t.Setenv("MEDIA_DRIVER", "local")
 			t.Setenv("MEDIA_DIR", at("media"))
 			t.Setenv("STATIC_OUTPUT_DIR", at("site"))

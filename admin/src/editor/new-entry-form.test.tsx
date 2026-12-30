@@ -71,8 +71,8 @@ async function mount(fields = EVENT_FIELDS, component?: () => ReactNode) {
     site_url: 'http://site.test',
     timezone: 'UTC',
     languages: [
-      { code: 'en', name: 'English', direction: 'ltr' },
-      { code: 'he', name: 'Hebrew', direction: 'rtl' },
+      { code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true },
+      { code: 'he', name: 'Hebrew', direction: 'rtl', url_prefix: 'he', is_default: false },
     ],
   });
   const root = createRootRoute();

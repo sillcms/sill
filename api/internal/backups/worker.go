@@ -260,10 +260,13 @@ func (s *Store) dump(ctx context.Context, id uuid.UUID) (string, int64, []int64,
 }
 
 // countRows counts the rows of every table outside the system schemas except
-// the trash restore marker, which backups leave out. The table names come from the catalog and are quoted, never from input.
+// the trash restore marker, which backups leave out. PostgreSQL reserves names
+// that start with pg_ for system schemas; those of other sessions' temporary
+// tables can't be read and go away at any time.
+// The table names come from the catalog and are quoted, never from input.
 func countRows(ctx context.Context, q querier) (map[string]int64, error) {
 	rows, err := q.Query(ctx, `SELECT schemaname, tablename FROM pg_tables
-		WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND tablename <> $1 ORDER BY 1, 2`, content.RestoreMarkerTable)
+		WHERE schemaname NOT LIKE 'pg\_%' AND schemaname <> 'information_schema' AND tablename <> $1 ORDER BY 1, 2`, content.RestoreMarkerTable)
 	if err != nil {
 		return nil, err
 	}

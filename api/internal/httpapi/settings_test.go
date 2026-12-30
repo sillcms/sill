@@ -68,6 +68,81 @@ func TestSettingsAPI(t *testing.T) {
 	}
 }
 
+func TestSettingsSiteIconAPI(t *testing.T) {
+	app, pool := testApp(t)
+	ctx := context.Background()
+	u, err := auth.NewStore(pool).CreateUser(ctx, uuid.NewString()+"@example.test", "Settings", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	admin, _, err := auth.NewStore(pool).CreateToken(ctx, u.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	icon := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO media (id, storage_key, filename, mime, size, sha256, status, width, height)
+		VALUES ($1, 'icon.png', 'icon.png', 'image/png', 1, '0123456789abcdef', 'live', 512, 512)`, icon); err != nil {
+		t.Fatalf("insert icon media: %v", err)
+	}
+
+	badIcons := map[string]uuid.UUID{"unknown": uuid.New()}
+	for name, vals := range map[string][3]any{"jpeg": {"image/jpeg", 512, 512}, "small": {"image/png", 511, 511}, "wide": {"image/png", 512, 513}, "dimensions": {"image/png", nil, nil}} {
+		id := uuid.New()
+		if _, err := pool.Exec(ctx, `INSERT INTO media (id, storage_key, filename, mime, size, sha256, status, width, height)
+			VALUES ($1, $2, 'bad.png', $3, 1, 'x', 'live', $4, $5)`, id, id.String()+".png", vals[0], vals[1], vals[2]); err != nil {
+			t.Fatalf("insert %s media: %v", name, err)
+		}
+		badIcons[name] = id
+	}
+	wantMessages := map[string]string{
+		"jpeg":       "Site icon must be a PNG; the chosen file is not a PNG",
+		"wide":       "Site icon must be square; the chosen file is 512 × 513 pixels",
+		"small":      "Site icon must be at least 512 × 512 pixels; the chosen file is 511 × 511 pixels",
+		"unknown":    "Site icon is not in the media library",
+		"dimensions": "Site icon dimensions are missing; choose a square PNG of at least 512 × 512 pixels",
+	}
+	for name, wrong := range badIcons {
+		t.Run(name, func(t *testing.T) {
+			status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": wrong.String()})
+			var problem problemDetails
+			if err := json.Unmarshal(raw, &problem); err != nil {
+				t.Fatalf("decode icon refusal: %v", err)
+			}
+			want := wantMessages[name]
+			if status != fiber.StatusUnprocessableEntity || problem.Detail != want || len(problem.Errors) != 1 {
+				t.Fatalf("%s icon put = %d %s, want 422 with %q and one field error", name, status, raw, want)
+			}
+			if got := problem.Errors[0]; got.Field != "site_icon_id" || got.Message != want {
+				t.Errorf("%s icon field error = %+v, want site_icon_id with %q", name, got, want)
+			}
+		})
+	}
+
+	status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": icon.String()})
+	if status != fiber.StatusOK || !strings.Contains(string(raw), `"site_icon_id":"`+icon.String()+`"`) {
+		t.Fatalf("icon put = %d %s, want 200 with the icon id", status, raw)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/settings", "", nil)
+	want := `"site_icon":{"url":"/media/icon.png","width":512,"height":512,"version":"01234567"}`
+	if status != fiber.StatusOK || !strings.Contains(string(raw), want) {
+		t.Fatalf("public settings = %d %s, want %s", status, raw, want)
+	}
+
+	status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_url": "https://example.org"})
+	if status != fiber.StatusOK || !strings.Contains(string(raw), `"site_icon_id":"`+icon.String()+`"`) {
+		t.Fatalf("put without site_icon_id = %d %s, want the stored icon kept", status, raw)
+	}
+
+	status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": nil})
+	if status != fiber.StatusOK || !strings.Contains(string(raw), `"site_icon_id":null`) {
+		t.Fatalf("clear icon put = %d %s, want 200 with a null icon id", status, raw)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/settings", "", nil)
+	if status != fiber.StatusOK || strings.Contains(string(raw), "site_icon") {
+		t.Fatalf("public settings after clearing = %d %s, want no site icon", status, raw)
+	}
+}
+
 func TestSettingsHomeEntryErrorNamesLanguage(t *testing.T) {
 	app, pool := testApp(t)
 	ctx := context.Background()

@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -28,6 +27,7 @@ import (
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/model"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/slug"
 )
 
 var (
@@ -734,8 +734,6 @@ func (s *Store) validateParentTx(ctx context.Context, tx pgx.Tx, selfID *uuid.UU
 	return nil
 }
 
-var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-
 func checkSEOSize(seo json.RawMessage) error {
 	if content.StoredSize(seo) > content.MaxSEOBytes {
 		return ValidationError{Msg: fmt.Sprintf("seo is too large: at most %d KiB", content.MaxSEOBytes>>10), Field: "seo"}
@@ -747,9 +745,12 @@ func (in *Input) validate(m *model.Model) error {
 	if _, ok := m.Taxonomy(in.Taxonomy); !ok {
 		return errUnknownTaxonomy(m)
 	}
+	canonical, slugErr := slug.Canonical(in.Slug)
+	if slugErr != nil {
+		return ValidationError{Msg: "slug must be lowercase letters, decimal digits, combining marks and single dashes", Field: "slug"}
+	}
+	in.Slug = canonical
 	switch {
-	case !slugRe.MatchString(in.Slug) || len(in.Slug) > 200:
-		return ValidationError{Msg: "slug must be lowercase letters, digits and single dashes", Field: "slug"}
 	case in.Lang == "":
 		return ValidationError{Msg: "lang is required", Field: "lang"}
 	case in.Name == "" || len(in.Name) > 200:

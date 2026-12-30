@@ -89,6 +89,14 @@ func summaryCaps(r deploy.Run) []auth.Capability {
 	return caps
 }
 
+// failedPageFor returns page when u may read everything it can name, else "".
+func failedPageFor(u *auth.User, page string) string {
+	if slices.ContainsFunc(runTextCaps, func(c auth.Capability) bool { return !u.Has(c) }) {
+		return ""
+	}
+	return page
+}
+
 // runFor returns r with only the names u may open elsewhere in the admin API:
 // people as in GET /users, hooks as in GET /deploy-hooks, and the text when u
 // may open everything it can name.
@@ -97,9 +105,7 @@ func runFor(u *auth.User, r deploy.Run) deploy.Run {
 	if slices.ContainsFunc(summaryCaps(r), lacks) {
 		r.Summary = ""
 	}
-	if slices.ContainsFunc(runTextCaps, lacks) {
-		r.FailedPage = ""
-	}
+	r.FailedPage = failedPageFor(u, r.FailedPage)
 	if lacks(auth.CapDeploysManage) {
 		r.HookName = ""
 	}
@@ -138,6 +144,16 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 				return err
 			}
 			pages.Project = d.CloudflarePagesProject
+			// Read here, so it holds from the moment the mode changes, without a deploy run.
+			if d.Settings != nil && pages.UploadedAt != nil {
+				mode, err := d.Settings.RenderMode(c.Context())
+				if err != nil {
+					return err
+				}
+				if mode != settings.RenderStatic {
+					pages.Failure = deploy.PagesLeftOnline
+				}
+			}
 			state.CloudflarePages = &pages
 		}
 		u, _ := auth.UserFromContext(c)
