@@ -155,6 +155,10 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 		if err := checkReusedBundleEntriesTx(ctx, tx, reused); err != nil {
 			return err
 		}
+		currentShareImage, currentSiteIcon, err := lockBundleMediaSettingsTx(ctx, tx, settingsWrite)
+		if err != nil {
+			return err
+		}
 		if err := checkReusedBundleMediaTx(ctx, tx, plan); err != nil {
 			return err
 		}
@@ -163,7 +167,7 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 				return fmt.Errorf("import media: %w", err)
 			}
 		}
-		settingsChanged, err := writeBundleMediaSettingsTx(ctx, tx, shareImage, siteIcon)
+		settingsChanged, err := writeBundleMediaSettingsTx(ctx, tx, shareImage, siteIcon, currentShareImage, currentSiteIcon)
 		if err != nil {
 			return fmt.Errorf("import media settings: %w", err)
 		}
@@ -203,19 +207,29 @@ func bundleSettingTarget(id *uuid.UUID, targets map[uuid.UUID]uuid.UUID, field s
 	return &target, nil
 }
 
+// lockBundleMediaSettingsTx takes the settings row before the media rows, in
+// the order a settings save takes them, and returns the values the import may
+// replace.
+func lockBundleMediaSettingsTx(ctx context.Context, tx pgx.Tx, write bool) (*uuid.UUID, *uuid.UUID, error) {
+	if !write {
+		return nil, nil, nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING`); err != nil {
+		return nil, nil, err
+	}
+	var shareImage, siteIcon *uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT seo_share_image_id, site_icon_id FROM site_settings WHERE id = true FOR UPDATE`).Scan(&shareImage, &siteIcon); err != nil {
+		return nil, nil, err
+	}
+	return shareImage, siteIcon, nil
+}
+
 // writeBundleMediaSettingsTx writes the media settings a bundle carries. An
 // empty one stays as the target has it: the import adds content rather than
 // replacing the site. It reports whether a public value changed.
-func writeBundleMediaSettingsTx(ctx context.Context, tx pgx.Tx, shareImage, siteIcon *uuid.UUID) (bool, error) {
+func writeBundleMediaSettingsTx(ctx context.Context, tx pgx.Tx, shareImage, siteIcon, currentShareImage, currentSiteIcon *uuid.UUID) (bool, error) {
 	if shareImage == nil && siteIcon == nil {
 		return false, nil
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING`); err != nil {
-		return false, err
-	}
-	var currentShareImage, currentSiteIcon *uuid.UUID
-	if err := tx.QueryRow(ctx, `SELECT seo_share_image_id, site_icon_id FROM site_settings WHERE id = true FOR UPDATE`).Scan(&currentShareImage, &currentSiteIcon); err != nil {
-		return false, err
 	}
 	nextShareImage := currentShareImage
 	if shareImage != nil {
