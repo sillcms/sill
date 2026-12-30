@@ -672,3 +672,46 @@ test('disconnect asks first, cancel keeps the connection and confirm removes it'
   expect(deletes).toEqual(['delete']);
   expect(host.textContent).toContain('Connect Cloudflare Pages');
 });
+
+test('the key is nowhere in the document, storage or query cache after closing and after connect', async () => {
+  let status: unknown = { connected: false, environment: null, connection: null };
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
+      status = { connected: true, environment: null, connection: hostConnection({ project: 'site-one', project_id: 'p1', address: 'https://site-one.pages.dev' }) };
+      return json(hostConnection({ project: 'site-one', project_id: 'p1', address: 'https://site-one.pages.dev' }));
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  const secret = 'cf-secret-key';
+  const assertSecretGone = () => {
+    expect(document.documentElement.innerHTML).not.toContain(secret);
+    expect(JSON.stringify(localStorage)).not.toContain(secret);
+    expect(JSON.stringify(sessionStorage)).not.toContain(secret);
+    expect(JSON.stringify(queryClient.getQueryCache().getAll().map((query) => [query.queryKey, query.state.data]))).not.toContain(secret);
+  };
+
+  await openConnectDialog(host);
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  const account = dialog().querySelector<HTMLInputElement>('input[name="account_id"]');
+  if (!key || !account) throw new Error('missing key or account field');
+  await fill(key, secret);
+  await fill(account, 'account-1');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Cancel')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the connect dialog to close');
+  assertSecretGone();
+
+  await openConnectDialog(host);
+  await pasteKey(secret);
+  await waitFor(() => dialog().querySelector('select[name="project"]') !== null, 'the project select');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the connect dialog to close after connect');
+  assertSecretGone();
+});
