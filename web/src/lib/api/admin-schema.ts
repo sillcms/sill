@@ -7548,7 +7548,7 @@ export interface components {
         };
         AdminSite: {
             name: string;
-            /** @description Empty when the site address is not set */
+            /** @description The stored public address, or the server's configured public address when none is stored */
             site_url: string;
             /** @description The site's scheduling zone, an IANA time zone name */
             timezone: string;
@@ -7874,7 +7874,7 @@ export interface components {
             default_share_image_id?: string | null;
             /** @description Language served without a URL prefix; read-only */
             default_language: string;
-            /** @description Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address */
+            /** @description Site address as an http(s) origin. The admin uses it to link to the live site; when none is stored, reads of the shell summary fall back to the server's configured public address */
             site_url: string;
             /** @description When true the front door answers page requests with 503 and Retry-After */
             maintenance_mode: boolean;
@@ -7932,7 +7932,7 @@ export interface components {
             bing_site_verification?: string;
             /** @description IANA time zone name such as Europe/Berlin; empty or missing means UTC */
             timezone?: string;
-            /** @description http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address */
+            /** @description http(s) origin such as https://example.com, without a path. The admin uses it to link to the live site; when none is stored, reads of the shell summary fall back to the server's configured public address */
             site_url?: string;
             /** @description Missing means false */
             maintenance_mode?: boolean;
