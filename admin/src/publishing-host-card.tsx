@@ -96,7 +96,7 @@ export function PublishingHostCard() {
 }
 
 
-function UploadUnavailableNotice({ reason }: { reason: string }) {
+function UploadUnavailableNotice({ reason, published = false }: { reason: string; published?: boolean }) {
   if (reason === 'publisher_off') {
     return (
       <p className="pg-alert" role="status">
@@ -108,6 +108,7 @@ function UploadUnavailableNotice({ reason }: { reason: string }) {
     return (
       <p className="pg-alert" role="status">
         The site isn't published as static files. Change <Link to="/settings/publishing">Render mode</Link> in Settings.
+        {published && ' The copy at Cloudflare Pages stays online as last uploaded; remove or replace it at Cloudflare.'}
       </p>
     );
   }
@@ -251,7 +252,7 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
           <p>The saved key can't be read any more, so publishing is off. Paste a new key to continue.</p>
         </div>
       )}
-      {uploadUnavailableReason && <UploadUnavailableNotice reason={uploadUnavailableReason} />}
+      {uploadUnavailableReason && <UploadUnavailableNotice reason={uploadUnavailableReason} published={connection.last_published_at !== null} />}
       {publishing && (
         <div role="status" className="pb-progress">
           <div className="pb-progress-line">

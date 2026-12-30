@@ -468,6 +468,24 @@ test('a site not published as static files links to the render mode setting inst
   expect(button(host, 'Connect Cloudflare Pages')).toBeUndefined();
 });
 
+test('after a switch away from static files, the card says the copy at the host stays online once something was published', async () => {
+  for (const published of ['2026-12-29T10:00:00Z', null]) {
+    fakeApi((url) => {
+      if (url.pathname.endsWith('/integrations/publishing')) {
+        return json({ connected: true, environment: null, connection: hostConnection({ last_published_at: published }), upload_available: false, upload_unavailable_reason: 'render_mode' });
+      }
+      if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+      if (url.pathname.endsWith('/deploys')) return json([]);
+      if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+      return undefined;
+    });
+    const { host } = await mount('administrator', '/publishing');
+    await waitFor(() => host.textContent?.includes("The site isn't published as static files.") === true, 'the render mode notice');
+    const notice = 'The copy at Cloudflare Pages stays online as last uploaded; remove or replace it at Cloudflare.';
+    expect(host.textContent?.includes(notice)).toBe(published !== null);
+  }
+});
+
 test('an existing connection stays visible without Publish now while uploads cannot run', async () => {
   fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing')) {
