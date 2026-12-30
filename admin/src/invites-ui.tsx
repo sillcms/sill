@@ -4,6 +4,7 @@ import { MoreHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { AdminLinkWarning, linkOriginMismatch } from './admin-link';
 import { applyServerErrors } from './form-errors';
 import { formatDate } from './format';
 import { publishingFor, publishingIsWithdrawable, roleKeys, roleLabel, roleOptions, rolesQuery } from './roles';
@@ -38,31 +39,46 @@ export function invitedBy(invite: Invite, meId: string): string {
   return invite.invited_by_name || 'a removed user';
 }
 
+type ShownLink = { link: string; copied: boolean };
+
 // navigator.clipboard is undefined outside a secure context, so a failed copy
-// shows the link to copy by hand.
-function copyLink(link: string, onFail: (link: string) => void) {
+// shows the link to copy by hand. A copied link on another origin stays visible
+// with its warning.
+function copyLink(link: string, showLink: (shown: ShownLink) => void) {
+  const mismatched = linkOriginMismatch(link, window.location.origin) !== null;
   Promise.resolve()
     .then(() => navigator.clipboard.writeText(link))
     .then(
-      () => showToast('Invite link copied. Send it to the person yourself.'),
-      () => onFail(link),
+      () => {
+        if (mismatched) showLink({ link, copied: true });
+        else showToast('Invite link copied. Send it to the person yourself.');
+      },
+      () => showLink({ link, copied: false }),
     );
 }
 
-function LinkDialog({ link, onClose }: { link: string | null; onClose: () => void }) {
+function LinkDialog({ shown, onClose }: { shown: ShownLink | null; onClose: () => void }) {
   return (
     <Dialog
-      open={link !== null}
+      open={shown !== null}
       onOpenChange={(open) => !open && onClose()}
       title="Copy the invite link"
-      description="The link could not be copied for you. Select it and copy it by hand."
+      description={shown?.copied ? 'The link is copied. Send it to the person yourself.' : 'The link could not be copied for you. Select it and copy it by hand.'}
       footer={
         <DialogClose>
           <Button variant="primary">Done</Button>
         </DialogClose>
       }
     >
-      <input className="ui-inp pg-mono" readOnly value={link ?? ''} aria-label="Invite link" onFocus={(e) => e.currentTarget.select()} />
+      {shown && <AdminLinkWarning link={shown.link} />}
+      <input
+        className="ui-inp pg-mono"
+        readOnly
+        value={shown?.link ?? ''}
+        aria-label="Invite link"
+        onFocus={(e) => e.currentTarget.select()}
+        onClick={(e) => e.currentTarget.select()}
+      />
     </Dialog>
   );
 }
@@ -78,23 +94,23 @@ const InviteSchema = z.object({
 type InviteValues = z.infer<typeof InviteSchema>;
 const inviteFields = ['email', 'role', 'can_publish', 'note', 'expires_in_days'] as const;
 
-// The header button, the invite form and the copy-by-hand fallback, which
-// outlives the form so a link that could not be copied is still shown.
+// The header button, the invite form and the link dialog, which outlives the
+// form so a link that could not be copied is still shown.
 export function InviteButton() {
   const [open, setOpen] = useState(false);
-  const [manualLink, setManualLink] = useState<string | null>(null);
+  const [shownLink, setShownLink] = useState<ShownLink | null>(null);
   return (
     <>
       <Button variant="primary" onClick={() => setOpen(true)}>
         Invite people
       </Button>
-      {open && <InviteForm onDone={() => setOpen(false)} onManualLink={setManualLink} />}
-      <LinkDialog link={manualLink} onClose={() => setManualLink(null)} />
+      {open && <InviteForm onDone={() => setOpen(false)} onShownLink={setShownLink} />}
+      <LinkDialog shown={shownLink} onClose={() => setShownLink(null)} />
     </>
   );
 }
 
-function InviteForm({ onDone, onManualLink }: { onDone: () => void; onManualLink: (link: string) => void }) {
+function InviteForm({ onDone, onShownLink }: { onDone: () => void; onShownLink: (shown: ShownLink) => void }) {
   const queryClient = useQueryClient();
   const {
     register,
@@ -122,7 +138,7 @@ function InviteForm({ onDone, onManualLink }: { onDone: () => void; onManualLink
       void queryClient.invalidateQueries({ queryKey: inviteKeys.lists() });
       void queryClient.invalidateQueries({ queryKey: roleKeys.all });
       if (invite.link) {
-        copyLink(invite.link, onManualLink);
+        copyLink(invite.link, onShownLink);
       } else {
         showToast(`Invite sent to ${invite.email}.`);
       }
@@ -249,7 +265,7 @@ export function InvitesTable({
 }) {
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState<Pending>(null);
-  const [manualLink, setManualLink] = useState<string | null>(null);
+  const [shownLink, setShownLink] = useState<ShownLink | null>(null);
   const now = new Date();
   const roles = useQuery(rolesQuery).data?.data;
   const refresh = () => {
@@ -266,7 +282,7 @@ export function InvitesTable({
   const link = useMutation({
     mutationFn: (invite: Invite) => newInviteLink(invite.id),
     onSuccess: (invite) => {
-      if (invite.link) copyLink(invite.link, setManualLink);
+      if (invite.link) copyLink(invite.link, setShownLink);
       refresh();
     },
     onSettled: () => setConfirm(null),
@@ -351,7 +367,9 @@ export function InvitesTable({
           confirm &&
           (confirm.kind === 'revoke'
             ? `The link sent to ${confirm.invite.email} stops working.`
-            : `This replaces the emailed link: the link already sent to ${confirm.invite.email} stops working.`)
+            : confirm.invite.email_status === 'sent'
+              ? `This replaces the emailed link: the link already sent to ${confirm.invite.email} stops working.`
+              : 'This replaces the earlier link, which stops working.')
         }
         footer={
           <>
@@ -372,7 +390,7 @@ export function InvitesTable({
           </>
         }
       />
-      <LinkDialog link={manualLink} onClose={() => setManualLink(null)} />
+      <LinkDialog shown={shownLink} onClose={() => setShownLink(null)} />
     </>
   );
 }
