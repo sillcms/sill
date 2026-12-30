@@ -1,9 +1,9 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { sessionQuery } from './api';
+import { ApiError, errorText, sessionQuery } from './api';
 import { formatDateTime } from './format';
 import { liveDeployQuery } from './home';
 import { can } from './capabilities';
@@ -11,6 +11,7 @@ import { applyServerErrors } from './form-errors';
 import {
   connectPublishingHost,
   publishingHostKeys,
+  updatePublishingHostSettings,
   publishingHostStatusQuery,
   testPublishingHostKey,
   type PublishingHostProject,
@@ -77,7 +78,26 @@ export function PublishingHostCard() {
 }
 
 function ConnectedHostCard({ connection, mayManage }: { connection: import('./publishing-host').PublishingHostConnection | null; mayManage: boolean }) {
+  const queryClient = useQueryClient();
   const liveQuery = useQuery(liveDeployQuery);
+  const [settingsError, setSettingsError] = useState('');
+  const settings = useMutation({
+    mutationFn: (input: { auto_publish: boolean; enabled: boolean }) => updatePublishingHostSettings(input),
+    meta: { errorToast: false },
+    onSuccess: (saved) => {
+      setSettingsError('');
+      queryClient.setQueryData(publishingHostKeys.status(), (old: import('./publishing-host').PublishingHostStatus | undefined) =>
+        old ? { ...old, connection: saved, connected: true } : old,
+      );
+    },
+    onError: (err) => {
+      if (err instanceof ApiError) {
+        setSettingsError(err.errors.find((entry) => entry.field === 'auto_publish')?.message ?? err.message);
+      } else {
+        setSettingsError(errorText(err));
+      }
+    },
+  });
   if (!connection) return null;
   const live = liveQuery.data?.live ?? null;
   const mayUseAutomatic = live !== null;
@@ -113,10 +133,20 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
                 : 'Automatic publishing turns on after the first successful publish started by hand.'}
           </span>
         </div>
-        <Switch checked={connection.auto_publish} disabled={!mayManage || !mayUseAutomatic} aria-labelledby="pb-auto-label">
+        <Switch
+          checked={connection.auto_publish}
+          disabled={!mayManage || !mayUseAutomatic || settings.isPending}
+          onCheckedChange={(next) => settings.mutate({ auto_publish: next, enabled: connection.enabled })}
+          aria-labelledby="pb-auto-label"
+        >
           <span className="ui-sr">Publish changes automatically</span>
         </Switch>
       </div>
+      {settingsError && (
+        <p role="alert" className="pg-alert">
+          {settingsError}
+        </p>
+      )}
       {mayManage && (
         <div className="pg-row">
           <Button>Replace key</Button>

@@ -517,3 +517,30 @@ test('a new connection shows its details and explains why automatic publishing i
   expect(button(host, 'Replace key')).toBeDefined();
   expect(button(host, 'Disconnect')).toBeDefined();
 });
+
+
+test('a server refusal of automatic publishing is shown on the card without a toast', async () => {
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      return Response.json(
+        { detail: 'validation failed', errors: [{ field: 'auto_publish', message: 'automatic publishing needs a successful manual publish first' }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.querySelector('[role="switch"]') !== null, 'the automatic publishing switch');
+  const toggle = host.querySelector<HTMLElement>('[role="switch"]');
+  if (!toggle) throw new Error('no switch');
+  await act(async () => toggle.click());
+  await waitFor(() => host.textContent?.includes('automatic publishing needs a successful manual publish first') === true, 'the automatic publishing refusal');
+
+  const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Publish changes automatically'));
+  expect(card?.textContent).toContain('automatic publishing needs a successful manual publish first');
+  expect(document.body.textContent).not.toContain('Update Cloudflare Pages');
+});
