@@ -119,13 +119,14 @@ A restore into the same database follows [Backups](backups.md). A stopped-contai
 
 ### Move to a new volume
 
-The dump must come after every write has stopped: scheduled jobs write as well as editors, so closing the admin is not enough. Stop the old container first, then open its database only with PostgreSQL in the image that last ran this volume; a new image can carry another PostgreSQL major version. The dump goes straight onto the new volume. `pg_dump -Fc` writes the custom format `scripts/backup.sh` writes, and `scripts/restore.sh` accepts it. In these commands `sill-one:local` is the image the replacement will run. Each block runs in a separate `sh -eu`; the first failed command ends that block without ending your shell.
+The dump must come after every write has stopped: scheduled jobs write as well as editors, so closing the admin is not enough. Stop the old container first, then open its database only with PostgreSQL in the image that last ran this volume; a new image can carry another PostgreSQL major version. The dump goes straight onto the new volume. `pg_dump -Fc` writes the custom format `scripts/backup.sh` writes, and `scripts/restore.sh` accepts it. In these commands `sill-one:local` is the image the replacement will run. Each block runs in a separate `sh -eu`; the first failed command ends that block without ending your shell, and removes the block's temporary container, so nothing keeps the old database open. After a failure in the first block, `docker start sill` brings the old site back; remove `sill-data-new` before you try again.
 
 ```sh
 sh -eu <<'EOF'
 docker stop sill
 old_image=$(docker inspect sill --format '{{.Image}}')
 docker volume create sill-data-new
+trap 'docker rm -f sill-move-db >/dev/null 2>&1 || true' EXIT
 docker run -d --name sill-move-db --network none \
   -v sill-data:/old \
   -v sill-data-new:/data \
@@ -147,7 +148,6 @@ docker exec sill-move-db pg_dump -Fc --compress=6 \
   --exclude-table=trash_restore_marker \
   -h /tmp/postgres-run -U cms -d cms -f /data/move.dump
 docker stop sill-move-db
-docker rm sill-move-db
 EOF
 ```
 
@@ -170,6 +170,7 @@ Start a temporary container that runs only PostgreSQL on the new volume. Run the
 
 ```sh
 sh -eu <<'EOF'
+trap 'docker rm -f sill-restore-db >/dev/null 2>&1 || true' EXIT
 docker run -d --name sill-restore-db --network none \
   -v sill-data-new:/data \
   -v "$PWD:/src:ro" \
@@ -195,7 +196,6 @@ docker exec sill-restore-db \
   env RESTORE_DATABASE_URL='postgres://cms@%2Fdata%2Fpostgres-run/cms?sslmode=disable' \
   /src/scripts/restore.sh --keep-tokens /data/move.dump
 docker stop sill-restore-db
-docker rm sill-restore-db
 docker run -d --name sill-new \
   -p 127.0.0.1:8080:8080 \
   -p 127.0.0.1:8090:8090 \
