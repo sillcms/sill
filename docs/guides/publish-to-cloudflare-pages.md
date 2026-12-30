@@ -8,7 +8,7 @@ The Docker image in this repository cannot run static builds, because it has nei
 
 You need:
 
-- a checkout of this repository on your own computer, with Go and Bun installed;
+- a checkout of the [Sill repository](https://github.com/sillcms/sill) on your own computer, with Go and Bun installed;
 - PostgreSQL for Sill;
 - an empty Cloudflare account;
 - a public address for the site. Until you add your own domain this is the `pages.dev` address Cloudflare assigns to the project below.
@@ -62,6 +62,7 @@ Copy `.env.example` to `.env` when you do not have one yet, then set these value
 DATABASE_URL=postgres://cms:<password>@localhost:5432/cms?sslmode=disable
 SESSION_ENCRYPTION_KEY=<random-key>
 SITE_URL=<project-address>
+CMS_MEDIA_URL=http://localhost:8080
 SITE_RENDER_MODE=static
 PUBLISHERS=static,pages
 STATIC_OUTPUT_DIR=./data/site
@@ -73,6 +74,8 @@ CLOUDFLARE_PAGES_BRANCH=main
 ```
 
 Replace `<password>`, `<random-key>`, `<project-address>`, `<account-id>` and `<token>`. `<project-address>` is the exact `https://` address copied above, not a localhost address, because the static build writes it into canonical and absolute page URLs. Generate the session key with `openssl rand -hex 32`.
+
+`CMS_MEDIA_URL` is the front door's address on your computer. Builds read uploaded images from it. Without it they look at `SITE_URL`, the copy on Cloudflare, which does not have a new image yet, and the build leaves that image out.
 
 Start the API from the checkout:
 
