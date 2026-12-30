@@ -379,3 +379,109 @@ func TestCommentFormIsGoneInMaintenanceAndStaticModes(t *testing.T) {
 		t.Fatal("a static-mode form reached the renderer")
 	}
 }
+
+func staticCommentDoor(t *testing.T, seen *commentOriginSeen, renders *atomic.Int64, interactiveOrigin string) *fiber.App {
+	t.Helper()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		*seen = commentOriginSeen{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, siteKey: r.Header.Get(SiteKeyHeader), body: string(body)}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<html>comment page</html>")
+	}))
+	t.Cleanup(origin.Close)
+	app, err := NewApp(Config{
+		Origin: origin.URL, SiteURL: "https://site.example", PublicInteractiveOrigin: interactiveOrigin,
+		Cache: &OffStore{}, Timeout: time.Second, SiteKey: "front door test key", StaticDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	return app
+}
+
+func TestStaticCommentFormUsesConfiguredInteractiveOrigin(t *testing.T) {
+	var seen commentOriginSeen
+	var renders atomic.Int64
+	app := staticCommentDoor(t, &seen, &renders, "https://forms.example")
+	path := "/_comments/" + uuid.New().String() + "/new"
+
+	status, header, _ := commentRequest(t, app, http.MethodGet, path, nil, nil)
+	if status != http.StatusOK || header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("static interactive form GET = %d Cache-Control %q, want 200 no-store", status, header.Get("Cache-Control"))
+	}
+	if seen.path != path+"/" || seen.siteKey != "front door test key" {
+		t.Fatalf("renderer saw path %q site key %q", seen.path, seen.siteKey)
+	}
+
+	for _, tc := range []struct {
+		origin string
+		want   int
+	}{
+		{"https://forms.example", http.StatusOK},
+		{"https://forms.example:443", http.StatusOK},
+		{"https://site.example", http.StatusForbidden},
+		{"https://evil.example", http.StatusForbidden},
+		{"https://sub.forms.example", http.StatusForbidden},
+		{"https://forms.example:8443", http.StatusForbidden},
+	} {
+		before := renders.Load()
+		headers := postHeaders()
+		headers["Origin"] = tc.origin
+		status, _, _ := commentRequest(t, app, http.MethodPost, path, strings.NewReader("x=1"), headers)
+		if status != tc.want {
+			t.Fatalf("POST Origin %q = %d, want %d", tc.origin, status, tc.want)
+		}
+		if tc.want == http.StatusOK && renders.Load() != before+1 {
+			t.Fatalf("POST Origin %q did not reach the renderer", tc.origin)
+		}
+		if tc.want != http.StatusOK && renders.Load() != before {
+			t.Fatalf("POST Origin %q reached the renderer", tc.origin)
+		}
+	}
+}
+
+func TestLiveCommentFormStillUsesTheSiteOriginWhenInteractiveOriginIsSet(t *testing.T) {
+	var seen commentOriginSeen
+	var renders atomic.Int64
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		seen.method = r.Method
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<html>comment page</html>")
+	}))
+	t.Cleanup(origin.Close)
+	app, err := NewApp(Config{
+		Origin: origin.URL, SiteURL: "https://site.example", PublicInteractiveOrigin: "https://forms.example",
+		Cache: &OffStore{}, Timeout: time.Second, SiteKey: "front door test key",
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	path := "/_comments/" + uuid.New().String() + "/new"
+
+	for _, tc := range []struct {
+		origin string
+		want   int
+	}{
+		{"https://site.example", http.StatusOK},
+		{"https://forms.example", http.StatusForbidden},
+	} {
+		before := renders.Load()
+		headers := postHeaders()
+		headers["Origin"] = tc.origin
+		status, _, _ := commentRequest(t, app, http.MethodPost, path, strings.NewReader("x=1"), headers)
+		if status != tc.want {
+			t.Fatalf("live POST Origin %q = %d, want %d", tc.origin, status, tc.want)
+		}
+		if tc.want == http.StatusOK && renders.Load() != before+1 {
+			t.Fatalf("live POST Origin %q did not reach the renderer", tc.origin)
+		}
+		if tc.want != http.StatusOK && renders.Load() != before {
+			t.Fatalf("live POST Origin %q reached the renderer", tc.origin)
+		}
+	}
+	if seen.method != http.MethodPost {
+		t.Fatalf("renderer saw method %q, want POST", seen.method)
+	}
+}

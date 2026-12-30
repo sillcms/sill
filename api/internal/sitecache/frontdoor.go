@@ -109,6 +109,8 @@ type Config struct {
 	Cache        Store
 	Redirects    RedirectLookup
 	RedirectHits RedirectHitRecorder
+
+	PublicInteractiveOrigin string
 	// BotSeen, when set, is told about each request whose Web Bot Auth
 	// signature verified.
 	BotSeen    BotRecorder
@@ -215,6 +217,8 @@ type frontDoor struct {
 	noindex             bool
 	devRenderer         bool
 	siteBehavior        func(context.Context) (SiteBehavior, error)
+
+	publicInteractiveOrigin string
 }
 
 // NewApp builds the public Fiber front door. It deliberately has no admin or
@@ -318,6 +322,8 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		siteURL:            cfg.SiteURL,
 		botAuthKey:         cfg.BotAuthKey, botVerifier: botVerifier, botSeen: cfg.BotSeen,
 		metrics: metrics, noindex: cfg.Noindex, devRenderer: cfg.DevRenderer, siteBehavior: cfg.SiteBehavior,
+
+		publicInteractiveOrigin: cfg.PublicInteractiveOrigin,
 	}
 	app := fiber.New(fiber.Config{
 		Immutable:    true,

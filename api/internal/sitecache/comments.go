@@ -59,7 +59,8 @@ func (d *frontDoor) handleComments(c fiber.Ctx) error {
 	if !ok {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
-	if d.staticMode(c) {
+	static := d.staticMode(c)
+	if static && d.publicInteractiveOrigin == "" {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
 	if d.siteBehavior != nil {
@@ -79,7 +80,7 @@ func (d *frontDoor) handleComments(c fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusMethodNotAllowed)
 	}
 	if writes {
-		if !d.commentFormSameSite(c) {
+		if !d.commentFormSameSite(c, static) {
 			return commentFormAnswer(c, fiber.StatusForbidden, "This comment form can only be sent from this site.", 0)
 		}
 		mediaType, _, err := mime.ParseMediaType(c.Get(fiber.HeaderContentType))
@@ -134,14 +135,18 @@ func commentFormAnswer(c fiber.Ctx, status int, message string, retryAfter time.
 
 // commentFormSameSite is the POST origin check. Origin decides when present;
 // without it a browser's Sec-Fetch-Site or Referer can prove the same site.
-func (d *frontDoor) commentFormSameSite(c fiber.Ctx) bool {
+func (d *frontDoor) commentFormSameSite(c fiber.Ctx, static bool) bool {
+	expected := d.siteURL
+	if static {
+		expected = d.publicInteractiveOrigin
+	}
 	if origin := strings.TrimSpace(c.Get(fiber.HeaderOrigin)); origin != "" {
-		return sameCommentOrigin(origin, d.siteURL)
+		return sameCommentOrigin(origin, expected)
 	}
 	if secFetch := strings.ToLower(strings.TrimSpace(c.Get("Sec-Fetch-Site"))); secFetch == "same-origin" {
 		return true
 	}
-	return sameCommentOrigin(c.Get(fiber.HeaderReferer), d.siteURL)
+	return sameCommentOrigin(c.Get(fiber.HeaderReferer), expected)
 }
 
 func sameCommentOrigin(raw, site string) bool {
