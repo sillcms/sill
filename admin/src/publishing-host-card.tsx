@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError, errorText, sessionQuery } from './api';
 import { formatDateTime } from './format';
@@ -24,6 +24,7 @@ import { Button } from './ui/Button';
 import { Switch } from './ui/Choice';
 import { Field, FormAlert, Input } from './ui/Field';
 import { Dialog } from './ui/Overlay';
+import { Select } from './ui/Select';
 import { Card, LoadError } from './ui/Page';
 
 const cloudflareLine = 'Serves the site from Cloudflare’s network. The key can be limited to Pages.';
@@ -406,15 +407,15 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
   const [projects, setProjects] = useState<PublishingHostProject[] | null>(null);
   const [checking, setChecking] = useState(false);
   const [connecting, setConnecting] = useState(false);
-  const projectRef = useRef<HTMLSelectElement | null>(null);
+  const projectStepRef = useRef<HTMLDivElement | null>(null);
   const {
+    control,
     register,
     handleSubmit,
     reset,
     setError,
     clearErrors,
     setValue,
-    getValues,
     formState: { errors },
   } = useForm<ConnectValues>({
     resolver: zodResolver(ConnectSchema),
@@ -433,10 +434,8 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
   }, [open]);
 
   useEffect(() => {
-    if (projects?.length) projectRef.current?.focus();
+    if (projects?.length) projectStepRef.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
   }, [projects]);
-
-  const projectRegistration = register('project');
 
   const check = handleSubmit(async (values) => {
     clearErrors();
@@ -526,25 +525,29 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
           <span className="pb-step-no" aria-hidden>3</span>
           <div className="pb-step-body">
             <h3>Choose the project</h3>
-            <Field label="Project" error={errors.project?.message} description="Publishing replaces what is online there now.">
-              <select
-                aria-label="Project"
-                className="ui-inp"
-                {...projectRegistration}
-                ref={(node) => {
-                  projectRegistration.ref(node);
-                  projectRef.current = node;
-                }}
-              >
-                {projects.map((project) => (
-                  <option key={project.id || project.name} value={project.name}>
-                    {project.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <Controller
+              control={control}
+              name="project"
+              render={({ field }) => (
+                <div ref={projectStepRef}>
+                  <Select
+                    label="Project"
+                    options={projects.map((project) => ({ value: project.name, label: project.name }))}
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    name={field.name}
+                    description="Publishing replaces what is online there now."
+                  />
+                  {errors.project?.message && (
+                    <p role="alert" className="ui-error">
+                      {errors.project.message}
+                    </p>
+                  )}
+                </div>
+              )}
+            />
             <div className="pg-row">
-              <Button variant="primary" onClick={() => void connect()} busy={connecting} disabled={!getValues('project')}>
+              <Button variant="primary" onClick={() => void connect()} busy={connecting} disabled={projects.length === 0}>
                 {connecting ? 'Connecting…' : 'Connect'}
               </Button>
               <Button onClick={onClose}>Cancel</Button>

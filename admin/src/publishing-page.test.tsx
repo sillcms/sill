@@ -430,27 +430,52 @@ test('an accepted key lists the projects and moves focus to the project choice',
   await pasteKey();
   await waitFor(() => dialog().textContent?.includes('Choose the project') === true, 'the project step');
 
-  const select = dialog().querySelector<HTMLSelectElement>('select[name="project"]');
-  if (!select) throw new Error('no project select');
-  expect([...select.options].map((option) => option.value)).toEqual(['site-one', 'site-two']);
-  expect(select.value).toBe('site-one');
-  expect(select.getAttribute('aria-label')).toBe('Project');
+  const trigger = projectTrigger();
+  expect(trigger.textContent).toContain('site-one');
+  expect(document.activeElement).toBe(trigger);
+  const labelId = trigger.getAttribute('aria-labelledby');
+  expect(labelId && document.getElementById(labelId)?.textContent).toBe('Project');
+  await openProjectPicker();
+  expect(projectOptions().map((option) => option.textContent?.trim())).toEqual(['site-one', 'site-two']);
+  await act(async () => projectOptions()[1]?.click());
+  await settle();
   expect(dialog().textContent).toContain('The key works. Sill can publish with it.');
   expect(dialog().textContent).toContain('Publishing replaces what is online there now.');
   expect(dialog().textContent).not.toContain('New project');
   expect(dialog().textContent).not.toContain('Create a new project');
-  expect(document.activeElement).toBe(select);
   expect(dialog().querySelector('[role="status"]')?.textContent).toContain('The key works.');
 });
 
 
+function projectField(): HTMLElement {
+  const field = [...dialog().querySelectorAll<HTMLElement>('.ui-field')].find((f) => f.querySelector('.ui-label')?.textContent === 'Project');
+  if (!field) throw new Error('no Project field');
+  return field;
+}
+
+function projectTrigger(): HTMLElement {
+  const trigger = projectField().querySelector<HTMLElement>('[role="combobox"]');
+  if (!trigger) throw new Error('no project picker');
+  return trigger;
+}
+
+const projectPickerOpen = () => dialog().querySelector('[role="combobox"]') !== null;
+
+async function openProjectPicker() {
+  await act(async () => projectTrigger().click());
+  await settle();
+}
+
+function projectOptions(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+}
+
 async function chooseProject(name: string) {
-  const select = dialog().querySelector<HTMLSelectElement>('select[name="project"]');
-  if (!select) throw new Error('no project select');
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(select, name);
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  await openProjectPicker();
+  const option = projectOptions().find((o) => o.textContent?.trim() === name);
+  if (!option) throw new Error(`no project option ${name}`);
+  await act(async () => option.click());
+  await settle();
 }
 
 test('connect stores the checked key with the chosen project and closes the dialog', async () => {
@@ -482,7 +507,7 @@ test('connect stores the checked key with the chosen project and closes the dial
   const { host } = await mount('administrator', '/publishing');
   await openConnectDialog(host);
   await pasteKey();
-  await waitFor(() => dialog().querySelector('select[name="project"]') !== null, 'the project select');
+  await waitFor(projectPickerOpen, 'the project picker');
   await chooseProject('site-two');
   const connectButton = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect');
   if (!connectButton) throw new Error('no Connect button');
@@ -561,7 +586,8 @@ test('a running publish is announced on the host card', async () => {
   expect(host.textContent).toContain('Visitors keep seeing the last version until the new one is ready. You can leave this page.');
   expect(host.querySelector('[role="progressbar"][aria-label="Publish progress"]')).not.toBeNull();
   expect(host.querySelector('[role="status"]')?.textContent).toContain('Uploading the files');
-  const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
   expect(card?.textContent).not.toContain('38 of 61 pages');
 });
 
@@ -576,7 +602,8 @@ test('a finished publish is announced live on the host card', async () => {
   const { host } = await mount('administrator', '/publishing');
   await waitFor(() => host.textContent?.includes('Published. The new version is online.') === true, 'the published state');
 
-  const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
   expect(card?.textContent).toContain('Live');
   expect(card?.querySelector('[role="status"]')?.textContent).toBe('Published. The new version is online.');
   expect(card?.textContent).not.toContain('Last publish failed');
@@ -599,10 +626,11 @@ test('a publish refused by the host key makes Replace key the main action', asyn
   const text = 'Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again. Visitors still see the version from 12/17/2026, 10:00:04 AM.';
   await waitFor(() => host.textContent?.includes(text) === true, 'the refused-key publish failure');
 
-  const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
   expect(card?.textContent).toContain('Last publish failed');
   expect(card?.querySelector('[role="status"]')?.textContent).toBe(text);
-  expect(button(card as HTMLElement, 'Replace key')?.className).toContain('ui-btn-primary');
+  expect(button(card, 'Replace key')?.className).toContain('ui-btn-primary');
 });
 
 test('replace key sends only the new key, closes the dialog and clears it', async () => {
@@ -714,7 +742,7 @@ test('the key is nowhere in the document, storage or query cache after closing a
 
   await openConnectDialog(host);
   await pasteKey(secret);
-  await waitFor(() => dialog().querySelector('select[name="project"]') !== null, 'the project select');
+  await waitFor(projectPickerOpen, 'the project picker');
   await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the connect dialog to close after connect');
   assertSecretGone();
@@ -733,13 +761,14 @@ test('an environment-configured connection is read-only and says the server conf
   const { host } = await mount('administrator', '/publishing');
   await waitFor(() => host.textContent?.includes('The server’s configuration decides this connection.') === true, 'the environment connection card');
 
-  const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
   expect(card?.textContent).toContain('env-site');
   expect(card?.querySelector('a[href="https://env-site.pages.dev"]')).not.toBeNull();
   expect(card?.textContent).toContain('Connected');
   expect(card?.textContent).not.toContain('Publish changes automatically');
-  expect(button(card as HTMLElement, 'Replace key')).toBeUndefined();
-  expect(button(card as HTMLElement, 'Disconnect')).toBeUndefined();
+  expect(button(card, 'Replace key')).toBeUndefined();
+  expect(button(card, 'Disconnect')).toBeUndefined();
 });
 
 test('a restored connection says publishing is off and can be turned on again', async () => {
@@ -781,12 +810,13 @@ test('a person with only integrations read sees the state and no change controls
   const { host } = await mount('editor', '/publishing');
   await waitFor(() => host.textContent?.includes('Saved and hidden') === true, 'the read-only host state');
 
-  const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
   expect(card?.textContent).toContain('Publish changes automatically');
   expect(card?.querySelector('[role="switch"]')?.getAttribute('aria-disabled')).toBe('true');
-  expect(button(card as HTMLElement, 'Replace key')).toBeUndefined();
-  expect(button(card as HTMLElement, 'Disconnect')).toBeUndefined();
-  expect(button(card as HTMLElement, 'Turn publishing on')).toBeUndefined();
+  expect(button(card, 'Replace key')).toBeUndefined();
+  expect(button(card, 'Disconnect')).toBeUndefined();
+  expect(button(card, 'Turn publishing on')).toBeUndefined();
 });
 
 test('a person with only integrations read sees no connect button on an empty card', async () => {
@@ -824,8 +854,8 @@ test('a conflict because someone else changed the connection refreshes the card 
   await waitFor(() => host.querySelector('[role="switch"]') !== null, 'the automatic publishing switch');
   await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
   await waitFor(() => host.textContent?.includes('Someone else changed this connection. The latest state is shown.') === true, 'the conflict notice');
+  await waitFor(() => host.textContent?.includes('site-three') === true, 'the refreshed connection');
 
-  expect(host.textContent).toContain('site-three');
   expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
 });
 
@@ -869,11 +899,11 @@ test('every returned project is listed when the host answer is longer than one p
   const { host } = await mount('administrator', '/publishing');
   await openConnectDialog(host);
   await pasteKey();
-  await waitFor(() => dialog().querySelector('select[name="project"]') !== null, 'the project select');
+  await waitFor(projectPickerOpen, 'the project picker');
 
-  const select = dialog().querySelector<HTMLSelectElement>('select[name="project"]');
-  expect(select?.options.length).toBe(101);
-  expect(select?.options[100]?.value).toBe('site-101');
+  await openProjectPicker();
+  expect(projectOptions().length).toBe(101);
+  expect(projectOptions()[100]?.textContent?.trim()).toBe('site-101');
 });
 
 const publishFailureCases = [
@@ -918,7 +948,8 @@ for (const failure of publishFailureCases) {
     const { host } = await mount('administrator', '/publishing');
     await waitFor(() => host.textContent?.includes(failure.text) === true, 'the publish failure explanation');
 
-    const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+    const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
     expect(card?.textContent).toContain('Last publish failed');
     expect(card?.querySelector('[role="status"]')?.textContent).toBe(failure.text);
   });
@@ -946,7 +977,7 @@ test('a connect conflict closes the dialog and shows the connection someone else
   const { host } = await mount('administrator', '/publishing');
   await openConnectDialog(host);
   await pasteKey('cf-secret-key');
-  await waitFor(() => dialog().querySelector('select[name="project"]') !== null, 'the project select');
+  await waitFor(projectPickerOpen, 'the project picker');
   await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the dialog to close after the conflict');
 
