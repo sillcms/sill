@@ -60,7 +60,7 @@ func TestRealWranglerProductionBranchUpdatesTheLiveAddress(t *testing.T) {
 	publisher.Connections = connections
 	publisher.Host = host
 	publisher.Timeout = 30 * 1e9
-	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
 		t.Fatalf("Publish with the real Wrangler: %v", err)
 	}
 

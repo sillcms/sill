@@ -104,6 +104,8 @@ The first upload does not run by itself just because the connection exists. Use 
 
 **Publish now** belongs to the project connected when you press it. If someone disconnects it or connects another project before the upload starts, Sill uploads nothing and the history says why. Press **Publish now** again to publish to the project connected now.
 
+The connection is to one Cloudflare project, not to its name. Sill checks the project directly before it starts the upload and again afterwards. A project that was deleted and created again under the same name is refused, or, when that happened during the upload, the publish is recorded as failed. In that second case the new project may already have received the files, because Wrangler finds the project by name.
+
 **Replace key** checks a new token before it replaces the saved one. **Disconnect** first asks for confirmation; it deletes the saved token and stops publishing, while the files already on Cloudflare stay online until you remove them there.
 
 After a backup restore, publishing stays off until an administrator turns it on again from the card. This makes sure a restored token is not used before someone checks the connection.

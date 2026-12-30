@@ -33,7 +33,8 @@ type PagesPublisher struct {
 	// Connections is the admin-saved publishing connection used when the
 	// environment sets no Cloudflare credentials. Environment credentials win.
 	Connections *HostConnectionStore
-	// Host reads the stored connection's current project before each upload.
+	// Host reads the stored connection's current project directly before each
+	// upload and once more after it.
 	Host Host
 	// Active reports whether the site is in static mode.
 	Active ModeReader
@@ -101,6 +102,20 @@ func (p *PagesPublisher) currentStoredProject(ctx context.Context, creds pagesCr
 	return project, nil
 }
 
+// storedProjectFailure is the recorded reason for an error of currentStoredProject.
+func storedProjectFailure(err error) string {
+	switch {
+	case errors.Is(err, ErrHostKeyRefused):
+		return ReasonPagesTokenRefused
+	case errors.Is(err, ErrHostProjectMissing):
+		return ReasonPagesProjectMissing
+	case errors.Is(err, ErrHostProjectReplaced):
+		return ReasonPagesProjectReplaced
+	default:
+		return ReasonOther
+	}
+}
+
 func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error {
 	if event.PathsOnly() {
 		return nil
@@ -155,23 +170,6 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		}
 		return out
 	}
-	if storedConnection {
-		project, err := p.currentStoredProject(ctx, creds)
-		if err != nil {
-			reason := ReasonOther
-			if errors.Is(err, ErrHostKeyRefused) {
-				reason = ReasonPagesTokenRefused
-			}
-			if errors.Is(err, ErrHostProjectMissing) {
-				reason = ReasonPagesProjectMissing
-			}
-			if errors.Is(err, ErrHostProjectReplaced) {
-				reason = ReasonPagesProjectReplaced
-			}
-			return recordFailure(reason, withReason(reason, fmt.Errorf("pages upload: read the stored host project: %w", err)))
-		}
-		creds.branch = project.ProductionBranch
-	}
 	if err := checkPagesBuildLimits(buildDir); err != nil {
 		var tagged *publisherError
 		if errors.As(err, &tagged) {
@@ -189,8 +187,6 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	defer func() { _ = os.RemoveAll(resultDir) }()
 	outputPath := filepath.Join(resultDir, "output.ndjson")
 
-	uploadCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	webDir := staticValueOr(p.WebDir, "../web")
 	command := p.Command
 	if command == "" {
@@ -207,6 +203,19 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return fmt.Errorf("pages upload wrangler home: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(wranglerHome) }()
+	if storedConnection {
+		// Wrangler takes a project name, not an id, so a project replaced after
+		// this read still gets the upload. Keep the read directly before Wrangler
+		// starts; the read after the upload reports what this one missed.
+		project, err := p.currentStoredProject(ctx, creds)
+		if err != nil {
+			reason := storedProjectFailure(err)
+			return recordFailure(reason, withReason(reason, fmt.Errorf("pages upload: read the stored host project: %w", err)))
+		}
+		creds.branch = project.ProductionBranch
+	}
+	uploadCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	cmd := exec.CommandContext(uploadCtx, command, "pages", "deploy", buildDir, "--project-name", creds.project, "--branch", creds.branch)
 	cmd.Dir = webDir
 	cmd.Env = pagesUploadEnviron(os.Environ(), map[string]string{
@@ -255,6 +264,14 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return recordFailure(ReasonPagesFailed, withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
 	}
 	if storedConnection {
+		if _, err := p.currentStoredProject(ctx, creds); errors.Is(err, ErrHostProjectReplaced) || errors.Is(err, ErrHostProjectMissing) {
+			reason := storedProjectFailure(err)
+			return recordFailure(reason, withReason(reason, fmt.Errorf("pages upload: read the stored host project after the upload: %w", err)))
+		} else if err != nil {
+			// The upload itself finished; a host that can't be reached now says
+			// nothing against it.
+			slog.WarnContext(ctx, "pages project not confirmed after the upload", "event", "deploy.pages_project_unconfirmed", "err", err)
+		}
 		if err := p.Connections.RecordPublishSuccess(ctx, creds.connectionID, creds.connectionRestored, event.HostConnectionID != nil); err != nil {
 			if errors.Is(err, ErrHostConnectionChanged) {
 				slog.WarnContext(ctx, "pages publish record skipped because the host connection changed", "event", "deploy.pages_publish_conflict")
