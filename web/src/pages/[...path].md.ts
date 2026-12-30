@@ -50,7 +50,8 @@ export async function markdownCopyResponse({ locals, props, request, site }: Mar
     const resolution = htmlPath ? resolveRequestPath(htmlPath, langs, settings, model) : { kind: "not-found" as const };
     if (resolution.kind === "redirect") {
       const mirror = markdownMirrorPath(resolution.location);
-      if (mirror === "") return notFound();
+      // Only entries have a Markdown copy.
+      if (mirror === "" || resolveRequestPath(resolution.location, langs, settings, model).kind !== "entry") return notFound();
       return new Response(null, {
         status: 301,
         headers: { Location: mirror, "X-Cache-Tags": cacheTagsHeader(siteCacheTags()) },

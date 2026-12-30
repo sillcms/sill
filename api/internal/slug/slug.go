@@ -3,6 +3,8 @@ package slug
 
 import (
 	"errors"
+	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -157,6 +159,10 @@ var latinASCII = map[rune]string{
 	'ı': "i",
 }
 
+// overlongMarks is dropped from a title before it is normalised: past 30 marks
+// Go and JavaScript put them in a different order.
+var overlongMarks = regexp.MustCompile(fmt.Sprintf(`\p{M}{%d,}`, maxCombiningRun+1))
+
 // FromTitle derives a slug from a title. Latin accents are dropped with their
 // combining marks, Latin letters without an ASCII base are spelled out or kept,
 // and letters of other scripts and their combining marks are kept. Everything
@@ -168,7 +174,7 @@ func FromTitle(title string) string {
 	var out []rune
 	keepMark := false
 	markRun := 0
-	for _, r := range norm.NFD.String(title) {
+	for _, r := range norm.NFD.String(overlongMarks.ReplaceAllString(title, "")) {
 		if spelling, ok := latinASCII[r]; ok {
 			for _, spelled := range spelling {
 				out = append(out, spelled)

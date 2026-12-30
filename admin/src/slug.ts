@@ -87,6 +87,10 @@ const LATIN_ASCII = new Map<string, string>([
   ['ı', 'i'],
 ]);
 
+// Dropped before normalising: past 30 marks Go and JavaScript put them in a
+// different order.
+const OVERLONG_MARKS = new RegExp(`\\p{M}{${MAX_COMBINING_RUN + 1},}`, 'gu');
+
 type SlugifyOptions = { keepLatinAccents?: boolean };
 
 // slugify derives a slug from a title: Latin accents drop with their combining
@@ -97,7 +101,7 @@ export function slugify(title: string, options: SlugifyOptions = {}): string {
   let out = '';
   let keepMark = false;
   let markRun = 0;
-  for (const rune of title.normalize('NFD')) {
+  for (const rune of title.replace(OVERLONG_MARKS, '').normalize('NFD')) {
     const spelling = LATIN_ASCII.get(rune);
     if (!options.keepLatinAccents && spelling !== undefined) {
       out += spelling;
