@@ -369,6 +369,39 @@ printf good > "$ASTRO_OUT_DIR/index.html"
 	}
 }
 
+// A database made new beside an old output folder numbers its jobs from 1 again.
+func TestSiteZipStatusAnswersRunningForAQueuedJobNumberedBelowTheFinishedOne(t *testing.T) {
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	writeSiteZipServiceBuild(t, webDir, `mkdir -p "$ASTRO_OUT_DIR"
+printf good > "$ASTRO_OUT_DIR/index.html"
+`)
+	pool, jobs, store := newScriptedSiteZipStore(t, webDir, outputDir)
+	jobs.finishImmediately = false
+
+	if _, err := store.Create(t.Context()); err != nil {
+		t.Fatalf("first create: %v", err)
+	}
+	finishedID := runSiteZipJob(t, pool, store)
+	if _, err := pool.Exec(t.Context(), `DELETE FROM river_job WHERE id = $1`, finishedID); err != nil {
+		t.Fatalf("remove the finished job: %v", err)
+	}
+	if _, err := store.Create(t.Context()); err != nil {
+		t.Fatalf("second create: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE river_job SET id = $1 WHERE kind = 'site_zip'`, finishedID-1); err != nil {
+		t.Fatalf("number the queued job below the finished one: %v", err)
+	}
+
+	st, err := store.Status(t.Context())
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if st.Status != "running" {
+		t.Fatalf("status with a queued job = %q, want running", st.Status)
+	}
+}
+
 func TestSiteZipOpenAnswersRunningWhileJobAndStateKeepChanging(t *testing.T) {
 	webDir := t.TempDir()
 	outputDir := t.TempDir()

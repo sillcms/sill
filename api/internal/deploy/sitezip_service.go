@@ -188,7 +188,7 @@ func (s *SiteZipStore) consistentJobAndState(ctx context.Context) (siteZipJobRow
 func (s *SiteZipStore) resolveStatus(job siteZipJobRow, hasJob bool, state siteZipState, changing bool) SiteZipStatus {
 	st := SiteZipStatus{Status: "none", SiteURL: s.siteURL}
 	outcome := state.SiteZipStatus
-	if hasJob && job.id < state.JobID {
+	if hasJob && !siteZipActiveState(job.state) && job.id < state.JobID {
 		hasJob = false
 	}
 	switch {
