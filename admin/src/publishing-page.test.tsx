@@ -1080,6 +1080,25 @@ test('an environment-configured connection is read-only and says the server conf
   expect(button(card, 'Disconnect')).toBeUndefined();
 });
 
+test('an environment-configured connection without an address leaves the Address row out', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: { kind: 'cloudflare', project: 'env-site', address: '' }, connection: null });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('The server’s configuration decides this connection.') === true, 'the environment connection card');
+
+  const card = cardByTitle(host, 'Cloudflare Pages');
+  const labels = [...(card?.querySelectorAll('dt') ?? [])].map((el) => el.textContent);
+  expect(labels).not.toContain('Address');
+  expect(labels).toContain('Project');
+});
+
 test('an environment-configured connection does not promise uploads while the server cannot upload', async () => {
   fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing')) {

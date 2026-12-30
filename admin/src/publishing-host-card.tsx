@@ -119,10 +119,12 @@ function EnvironmentHostCard({ environment, uploadUnavailableReason }: { environ
     <Card title="Cloudflare Pages" actions={<Badge tone="ok">Connected</Badge>}>
       {uploadUnavailableReason && <UploadUnavailableNotice reason={uploadUnavailableReason} />}
       <dl className="pg-dl">
-        <div className="pg-dl-row">
-          <dt>Address</dt>
-          <dd>{address ? <a href={address} target="_blank" rel="noreferrer">{environment.address}</a> : environment.address}</dd>
-        </div>
+        {environment.address && (
+          <div className="pg-dl-row">
+            <dt>Address</dt>
+            <dd>{address ? <a href={address} target="_blank" rel="noreferrer">{environment.address}</a> : environment.address}</dd>
+          </div>
+        )}
         <div className="pg-dl-row">
           <dt>Project</dt>
           <dd>{environment.project}</dd>
