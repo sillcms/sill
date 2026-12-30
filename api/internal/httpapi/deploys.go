@@ -138,6 +138,16 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 				return err
 			}
 			pages.Project = d.CloudflarePagesProject
+			// Read here, so it holds from the moment the mode changes, without a deploy run.
+			if d.Settings != nil && pages.UploadedAt != nil {
+				mode, err := d.Settings.RenderMode(c.Context())
+				if err != nil {
+					return err
+				}
+				if mode != settings.RenderStatic {
+					pages.Failure = deploy.PagesLeftOnline
+				}
+			}
 			state.CloudflarePages = &pages
 		}
 		u, _ := auth.UserFromContext(c)

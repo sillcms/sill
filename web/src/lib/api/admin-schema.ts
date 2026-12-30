@@ -7246,7 +7246,7 @@ export interface components {
             latest_failed: components["schemas"]["Deploy"] | null;
             cloudflare_pages?: components["schemas"]["CloudflarePagesState"];
         };
-        /** @description The newest Cloudflare Pages upload state. Present only when the pages publisher is configured. uploaded_at is absent before the first successful upload; failure is the fixed message of the newest failed upload, or empty. */
+        /** @description The newest Cloudflare Pages upload state. Present only when the pages publisher is configured. uploaded_at is absent before the first successful upload; failure is the fixed message of the newest failed upload, or empty; after an upload, while the site is not published as static files, it says that the copy at Cloudflare stays online. */
         CloudflarePagesState: {
             project: string;
             url: string;

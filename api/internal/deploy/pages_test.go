@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -679,5 +680,234 @@ exit 1
 	}
 	if lines := strings.Count(string(args), "\n"); lines != 3 {
 		t.Fatalf("wrangler invocations = %d, want the first failure and both retries", lines)
+	}
+}
+
+func TestPagesPublisherLeavesNoPartOfTheTokenWhereOutputIsCut(t *testing.T) {
+	outputDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	// 65,500 bytes, then the token over the 64 KiB mark.
+	command := writeFakeWrangler(t, t.TempDir(), `
+awk 'BEGIN { for (i = 0; i < 655; i++) printf "%099d\n", 0 }' >&2
+printf '%s' "$CLOUDFLARE_API_TOKEN" >&2
+exit 1
+`)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	publisher.Token = "QzXv-made-up-token-of-forty-characters-1"
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the upload failure")
+	}
+	text := logs.String()
+	if !strings.Contains(text, "000000") {
+		t.Fatalf("server log misses the upload output:\n%.500s", text)
+	}
+	if strings.Contains(text, "QzXv") {
+		t.Fatalf("server log carries part of the token: %q", text[strings.Index(text, "QzXv"):])
+	}
+}
+
+func TestPagesPublisherGivesWranglerItsResultFileInAPrivateDirectory(t *testing.T) {
+	outputDir := t.TempDir()
+	logDir := t.TempDir()
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	dirLog := filepath.Join(logDir, "dir")
+	modeLog := filepath.Join(logDir, "mode")
+	command := writeFakeWrangler(t, logDir, `
+dir=$(dirname "$WRANGLER_OUTPUT_FILE_PATH")
+printf '%s' "$dir" > `+dirLog+`
+ls -ld "$dir" | cut -c1-10 > `+modeLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	mode, err := os.ReadFile(modeLog)
+	if err != nil {
+		t.Fatalf("read mode: %v", err)
+	}
+	dir, err := os.ReadFile(dirLog)
+	if err != nil {
+		t.Fatalf("read dir: %v", err)
+	}
+	if string(mode) != "drwx------\n" || filepath.Clean(string(dir)) == filepath.Clean(tmp) {
+		t.Fatalf("result file directory = %s with mode %q, want a directory of its own with drwx------", dir, mode)
+	}
+	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
+		t.Fatalf("temporary directory after the upload holds %v, %v; want nothing", left, err)
+	}
+}
+
+func TestPagesPublisherKeepsTheCheckoutsCommitFromWrangler(t *testing.T) {
+	outputDir := t.TempDir()
+	logDir := t.TempDir()
+	webDir := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", webDir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	gitLog := filepath.Join(logDir, "git")
+	command := writeFakeWrangler(t, logDir, `
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo checkout; else echo "no checkout"; fi > `+gitLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	got, err := os.ReadFile(gitLog)
+	if err != nil {
+		t.Fatalf("read git result: %v", err)
+	}
+	if string(got) != "no checkout\n" {
+		t.Fatalf("git in the upload saw %q, want no checkout", got)
+	}
+}
+
+// Wrangler 4.175.0 writes errors to standard error and, after some of them,
+// a report of the signed-in account to standard output.
+func TestPagesPublisherLogsOnlyTheErrorsOfAFailedUpload(t *testing.T) {
+	outputDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	command := writeFakeWrangler(t, t.TempDir(), `
+printf '%s\n' 'A request to the Cloudflare API failed. Authentication error [code: 10000]' >&2
+printf '%s\n' 'Getting User settings...'
+printf '%s\n' 'You are logged in with an User API Token, associated with the email owner@example.test.'
+printf '%s\n' '| Other Company | 0123456789abcdef |'
+exit 1
+`)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the upload failure")
+	}
+	text := logs.String()
+	if !strings.Contains(text, "Authentication error [code: 10000]") {
+		t.Fatalf("server log misses the error:\n%s", text)
+	}
+	for _, private := range []string{"owner@example.test", "Other Company", "0123456789abcdef"} {
+		if strings.Contains(text, private) {
+			t.Fatalf("server log carries the account report (%q):\n%s", private, text)
+		}
+	}
+}
+
+func TestPagesPublisherKeepsWranglersCacheInThePrivateDirectory(t *testing.T) {
+	outputDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	cacheLog := filepath.Join(logDir, "cache")
+	resultLog := filepath.Join(logDir, "result")
+	command := writeFakeWrangler(t, logDir, `
+printf '%s' "$WRANGLER_CACHE_DIR" > `+cacheLog+`
+dirname "$WRANGLER_OUTPUT_FILE_PATH" | tr -d '\n' > `+resultLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	cache, err := os.ReadFile(cacheLog)
+	if err != nil {
+		t.Fatalf("read cache directory: %v", err)
+	}
+	result, err := os.ReadFile(resultLog)
+	if err != nil {
+		t.Fatalf("read result directory: %v", err)
+	}
+	if filepath.Dir(string(cache)) != string(result) {
+		t.Fatalf("WRANGLER_CACHE_DIR = %q, want a directory inside %s", cache, result)
+	}
+}
+
+func TestPagesPublisherTellsWranglerToWriteNoLogFile(t *testing.T) {
+	outputDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	settingLog := filepath.Join(logDir, "write-logs")
+	command := writeFakeWrangler(t, logDir, `
+printf '%s' "$WRANGLER_WRITE_LOGS" > `+settingLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	got, err := os.ReadFile(settingLog)
+	if err != nil {
+		t.Fatalf("read setting: %v", err)
+	}
+	if string(got) != "false" {
+		t.Fatalf("WRANGLER_WRITE_LOGS = %q, want false", got)
+	}
+}
+
+func TestPagesPublisherKeepsTheEndOfFullOutputWithoutASecret(t *testing.T) {
+	outputDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	// 65,500 bytes, then 36 more: exactly 64 KiB.
+	command := writeFakeWrangler(t, t.TempDir(), `
+awk 'BEGIN { for (i = 0; i < 655; i++) printf "%099d\n", 0 }' >&2
+printf '%s' 'last error: Authentication error 101' >&2
+exit 1
+`)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	publisher.Token = "QzXv-made-up-token-of-forty-characters-1"
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the upload failure")
+	}
+	text := logs.String()
+	if !strings.Contains(text, "last error: Authentication error 101") {
+		t.Fatalf("server log misses the end of the upload output: %q", text[max(0, len(text)-200):])
+	}
+}
+
+func TestPagesPublisherLeavesNoPartOfTheAccountIDWhereOutputIsCut(t *testing.T) {
+	outputDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	// 65,520 bytes, then the account id over the 64 KiB mark.
+	command := writeFakeWrangler(t, t.TempDir(), `
+awk 'BEGIN { for (i = 0; i < 655; i++) printf "%099d\n", 0 }' >&2
+printf '%020d' 0 >&2
+printf '%s' "$CLOUDFLARE_ACCOUNT_ID" >&2
+exit 1
+`)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	publisher.Token = "QzXv-made-up-token-of-forty-characters-1"
+	publisher.AccountID = "JkWp-made-up-account-id-of-32-ch"
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the upload failure")
+	}
+	text := logs.String()
+	if !strings.Contains(text, "000000") {
+		t.Fatalf("server log misses the upload output:\n%.500s", text)
+	}
+	if strings.Contains(text, "JkWp") {
+		t.Fatalf("server log carries part of the account id: %q", text[strings.Index(text, "JkWp"):])
 	}
 }
