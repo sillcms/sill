@@ -202,11 +202,15 @@ func staticMediaOrigin(raw string) string {
 // scanStaticMediaKeys reads text once as address tokens. A token ends at
 // whitespace, quotes, parentheses, angle brackets, or an HTML quote entity;
 // bytes such as = and , stay inside the token so a /media/ later in another
-// address is not mistaken for an address of this site.
+// address is not mistaken for an address of this site. A quote entity inside
+// an address that a real quote or space opened belongs to that address.
 func scanStaticMediaKeys(ctx context.Context, r io.Reader, found map[string]bool, origins []string) error {
 	reader := bufio.NewReader(r)
 	token := make([]byte, 0, 256)
 	overlong := false
+	// inEntityQuotes: the current attribute value or text writes its strings
+	// with quote entities, as JSON in an attribute does.
+	inEntityQuotes := false
 	flush := func() {
 		if len(token) > 0 && !overlong {
 			if key, ok := staticMediaTokenKey(string(token), origins); ok {
@@ -215,6 +219,13 @@ func scanStaticMediaKeys(ctx context.Context, r io.Reader, found map[string]bool
 		}
 		token = token[:0]
 		overlong = false
+	}
+	add := func(b byte) {
+		if len(token) < staticMediaAddressLimit {
+			token = append(token, b)
+		} else {
+			overlong = true
+		}
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -229,19 +240,29 @@ func scanStaticMediaKeys(ctx context.Context, r io.Reader, found map[string]bool
 			return err
 		}
 		if b == '&' && staticMediaQuoteEntity(reader) {
+			if !inEntityQuotes && staticMediaAddressBegins(string(token)) {
+				add('"')
+				continue
+			}
+			inEntityQuotes = true
 			flush()
 			continue
 		}
 		if staticMediaTokenDelimiter(b) {
+			switch b {
+			case '\'', '"', '<', '>':
+				inEntityQuotes = false
+			}
 			flush()
 			continue
 		}
-		if len(token) < staticMediaAddressLimit {
-			token = append(token, b)
-		} else {
-			overlong = true
-		}
+		add(b)
 	}
+}
+
+func staticMediaAddressBegins(token string) bool {
+	address := strings.ToLower(token[staticMediaAddressPrefix(token):])
+	return strings.HasPrefix(address, "/") || strings.HasPrefix(address, "http://") || strings.HasPrefix(address, "https://")
 }
 
 func staticMediaQuoteEntity(reader *bufio.Reader) bool {
@@ -273,6 +294,8 @@ func staticMediaTokenKey(token string, origins []string) (string, bool) {
 	if prefix := staticMediaAddressPrefix(token); prefix > 0 {
 		address = token[prefix:]
 	}
+	// A srcset candidate without a descriptor ends in the list's comma.
+	address = strings.TrimRight(address, ",")
 	if address == "" {
 		return "", false
 	}

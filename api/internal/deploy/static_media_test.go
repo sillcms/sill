@@ -53,6 +53,7 @@ func TestCopyStaticBuildMediaRejectsMediaInsideAnotherAddress(t *testing.T) {
 		{"zero width descriptor", `<p>0w,/media/private.pdf</p>`},
 		{"relative query", `<a href="/download?file=/media/private.pdf">x</a>`},
 		{"own origin query", `<a href="https://site.example/download?file=/media/private.pdf">x</a>`},
+		{"quote entities in an external query", `<a href="https://external.example/download?file=&quot;/media/private.pdf&quot;">x</a>`},
 		{"own origin fragment", `<a href="https://site.example/download#/media/private.pdf">x</a>`},
 	}
 	for _, test := range tests {
@@ -105,6 +106,18 @@ func TestCopyStaticBuildMediaAcceptsAddressTokenFormats(t *testing.T) {
 			"index.html",
 			`<img srcset="/media/first.png 1x, /media/second.png 2x,/media/third.png 300w,/media/fourth.png 3x">`,
 			[]string{"first.png", "fourth.png", "second.png", "third.png"},
+		},
+		{
+			"srcset candidate without a descriptor",
+			"index.html",
+			`<img srcset="/media/first.png, /media/second.png 2x">`,
+			[]string{"first.png", "second.png"},
+		},
+		{
+			"json attribute with an external address before an image",
+			"index.html",
+			`<div data-json="{&quot;text&quot;:&quot;see https://external.example/a&quot;,&quot;src&quot;:&quot;/media/json.png&quot;}"></div>`,
+			[]string{"json.png"},
 		},
 		{
 			"comma-only srcset prefix",
