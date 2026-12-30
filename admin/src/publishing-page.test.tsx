@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
 import { type DeployHook, type DeployRun, deployKeys } from './deploys';
 import { routeTree } from './routeTree.gen';
+import { siteZipKeys } from './sitezip';
 
 // The real route tree mounts the shell, which opens the admin event stream.
 // This one never connects, which is the "event stream down" case.
@@ -398,6 +399,42 @@ test('Create files posts and shows the building state the API returns', async ()
   });
   await waitFor(() => (host.textContent ?? '').includes('Building the pages'), 'the building state');
   expect(posts).toBe(1);
+});
+
+test('a status answer asked for before Create files does not replace the building state', async () => {
+  let asked = 0;
+  let release: (() => void) | undefined;
+  const old = siteZip({ status: 'none' });
+  publishingApi(old);
+  const answer = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/site-zip') && init?.method !== 'POST' && ++asked === 2) {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return json(old);
+      }
+      return answer(input, init);
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  await act(async () => {
+    void queryClient.refetchQueries({ queryKey: siteZipKeys.status() });
+  });
+  await waitFor(() => release !== undefined, 'the held status request');
+  await act(async () => {
+    button(host, 'Create files')?.click();
+  });
+  await waitFor(() => (host.textContent ?? '').includes('Building the pages'), 'the building state');
+  await act(async () => {
+    release?.();
+  });
+  await settle();
+  expect(host.textContent).toContain('Building the pages');
+  // The card polls only while it shows a running creation.
+  await waitFor(() => asked > 2, 'the next status request');
 });
 
 test('Download proves this session before following the ZIP link', async () => {

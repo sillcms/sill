@@ -180,7 +180,9 @@ function SiteZipCard() {
   const create = useMutation({
     mutationFn: () => createSiteZip(),
     meta: { errorMessage: (err) => publishingErrorMessage(err, 'Create files') },
-    onSuccess: (state) => {
+    onSuccess: async (state) => {
+      // A status asked for before this answer would overwrite it and end the polling.
+      await queryClient.cancelQueries({ queryKey: siteZipKeys.status() });
       showToast('File creation queued.');
       queryClient.setQueryData(siteZipKeys.status(), state);
     },
