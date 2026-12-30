@@ -118,4 +118,22 @@ func TestFaviconIcoServesTheSiteIcon(t *testing.T) {
 	if redirectResp.StatusCode != http.StatusFound || redirectResp.Header.Get("Location") != "/ico/" {
 		t.Fatalf("/favicon.ico with an editor redirect = %d %q, want the redirect", redirectResp.StatusCode, redirectResp.Header.Get("Location"))
 	}
+
+	fallbackApp, err := NewApp(Config{
+		Origin: "http://renderer.invalid", Cache: NewMemoryStore(1 << 20), Media: driver, Timeout: time.Second,
+		Redirects:    fakeRedirects{byPath: map[string]redirects.Redirect{"/favicon.ico": {Target: "/ico/", Status: 302, OnlyWhenMissing: true}}},
+		SiteBehavior: func(context.Context) (SiteBehavior, error) { return *behavior, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallbackResp, err := fallbackApp.Test(httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallbackBody, _ := io.ReadAll(fallbackResp.Body)
+	_ = fallbackResp.Body.Close()
+	if fallbackResp.StatusCode != http.StatusOK || !bytes.Equal(fallbackBody, png) {
+		t.Fatalf("/favicon.ico with a when-missing redirect and an icon = %d %q, want the icon", fallbackResp.StatusCode, fallbackBody)
+	}
 }

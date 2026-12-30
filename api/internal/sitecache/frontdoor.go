@@ -513,12 +513,16 @@ func serveMaintenance(c fiber.Ctx, head bool) error {
 // serveFavicon answers the browser's fixed icon address from the settings
 // snapshot. A redirect an editor added for the address still wins.
 func (d *frontDoor) serveFavicon(c fiber.Ctx) error {
-	if rule, found := d.findRedirect(c, c.Path(), c.Path()); found {
+	rule, hasRule := d.findRedirect(c, c.Path(), c.Path())
+	if hasRule && !rule.OnlyWhenMissing {
 		return d.serveRedirect(c, rule)
 	}
 	b, ok := d.behavior(c)
 	key, isMedia := strings.CutPrefix(b.SiteIcon.URL, "/media/")
 	if !ok || !isMedia || key == "" || d.media == nil {
+		if hasRule {
+			return d.serveFallbackRedirect(c, rule, c.Path())
+		}
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
 	}
