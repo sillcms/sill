@@ -524,24 +524,23 @@ func (d *frontDoor) serveFavicon(c fiber.Ctx) error {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
 	}
-	// Changing the setting purges site; the file's own tag covers its replacement.
-	d.setCDNTags(c, []string{"site"})
-	return d.serveMediaKey(c, key)
+	return d.serveMediaKey(c, key, "site")
 }
 
 func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 	return d.serveMediaKey(c, c.Params("*"))
 }
 
-func (d *frontDoor) serveMediaKey(c fiber.Ctx, key string) error {
+func (d *frontDoor) serveMediaKey(c fiber.Ctx, key string, extraTags ...string) error {
 	logging.SetCacheStatus(c, "bypass")
 	// Browser uploads land under pending/ before they are checked.
 	if hasPendingSegment(key) {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
 	if tag := mediaTag("/media/" + key); tag != "" {
-		d.setCDNTags(c, []string{tag})
+		extraTags = append(extraTags, tag)
 	}
+	d.setCDNTags(c, extraTags)
 	if public, ok := d.media.(mediaPublicURLer); ok {
 		if target := public.PublicURL(key); target != "" {
 			c.Set(fiber.HeaderLocation, target)

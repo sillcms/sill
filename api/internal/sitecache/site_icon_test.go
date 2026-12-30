@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,12 +20,12 @@ func TestFaviconIcoServesTheSiteIcon(t *testing.T) {
 		t.Fatal(err)
 	}
 	png := append([]byte("\x89PNG\r\n\x1a\n"), []byte("site icon bytes")...)
-	if err := driver.Put(context.Background(), "icon.png", bytes.NewReader(png), int64(len(png)), "image/png"); err != nil {
+	if err := driver.Put(context.Background(), "0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png", bytes.NewReader(png), int64(len(png)), "image/png"); err != nil {
 		t.Fatal(err)
 	}
 	behavior := &SiteBehavior{}
 	app, err := NewApp(Config{
-		Origin: "http://renderer.invalid", Cache: NewMemoryStore(1 << 20), Media: driver, Timeout: time.Second,
+		Origin: "http://renderer.invalid", Cache: NewMemoryStore(1 << 20), Media: driver, Timeout: time.Second, CDNTagHeader: "Cache-Tag",
 		SiteBehavior: func(context.Context) (SiteBehavior, error) { return *behavior, nil },
 	})
 	if err != nil {
@@ -44,10 +45,13 @@ func TestFaviconIcoServesTheSiteIcon(t *testing.T) {
 	if resp, _ := get(); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("/favicon.ico without a site icon = %d, want 404", resp.StatusCode)
 	}
-	behavior.SiteIcon = SiteIcon{URL: "/media/icon.png", Version: "01234567"}
+	behavior.SiteIcon = SiteIcon{URL: "/media/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png", Version: "01234567"}
 	resp, body := get()
 	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, png) || resp.Header.Get("Content-Type") != "image/png" {
 		t.Fatalf("/favicon.ico = %d %q %q, want the PNG bytes as image/png", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+	}
+	if tags := resp.Header.Get("Cache-Tag"); !strings.Contains(tags, "site") || !strings.Contains(tags, "media:0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10") {
+		t.Fatalf("/favicon.ico cache tags = %q, want site and the icon's media tag", tags)
 	}
 
 	redirectApp, err := NewApp(Config{

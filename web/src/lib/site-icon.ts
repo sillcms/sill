@@ -22,7 +22,7 @@ function iconLinks(hrefs: SiteIconHrefs): string {
 export function htmlWithSiteIcon(page: string, hrefs: SiteIconHrefs): string {
   const close = headClose.exec(page);
   if (!close) return page;
-  const without = page.replace(linkTag, (tag) => {
+  const head = page.slice(0, close.index).replace(linkTag, (tag) => {
     const match = linkRel.exec(tag);
     if (!match) return tag;
     const rel = match[1] ?? match[2] ?? match[3] ?? "";
@@ -33,7 +33,5 @@ export function htmlWithSiteIcon(page: string, hrefs: SiteIconHrefs): string {
       ? ""
       : tag;
   });
-  const end = headClose.exec(without);
-  if (!end) return without;
-  return without.slice(0, end.index) + iconLinks(hrefs) + without.slice(end.index);
+  return head + iconLinks(hrefs) + page.slice(close.index);
 }
