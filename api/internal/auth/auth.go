@@ -46,33 +46,34 @@ const (
 type Capability string
 
 const (
-	CapEntriesRead       Capability = "entries:read"
-	CapEntriesCreate     Capability = "entries:create"
-	CapEntriesEditOwn    Capability = "entries:edit_own"
-	CapEntriesPublishOwn Capability = "entries:publish_own"
-	CapEntriesDeleteOwn  Capability = "entries:delete_own"
-	CapEntriesEditAny    Capability = "entries:edit_any"
-	CapEntriesPublishAny Capability = "entries:publish_any"
-	CapEntriesDeleteAny  Capability = "entries:delete_any"
-	CapUsersManage       Capability = "users:manage"
-	CapTokensManageOwn   Capability = "tokens:manage_own"
-	CapTokensManageAny   Capability = "tokens:manage_any"
-	CapDeploysManage     Capability = "deploys:manage"
-	CapDeploysRun        Capability = "deploys:run"
-	CapCachePurgePaths   Capability = "cache:purge_paths"
-	CapRedirectsManage   Capability = "redirects:manage"
-	CapMediaUpload       Capability = "media:upload"
-	CapMediaManageAny    Capability = "media:manage_any"
-	CapMenusManage       Capability = "menus:manage"
-	CapTermsManage       Capability = "terms:manage"
-	CapSettingsManage    Capability = "settings:manage"
-	CapWebhooksManage    Capability = "webhooks:manage"
-	CapIntegrationsRead  Capability = "integrations:read"
-	CapBackupsManage     Capability = "backups:manage"
-	CapExportsManage     Capability = "exports:manage"
-	CapImportsManage     Capability = "imports:manage"
-	CapAuditRead         Capability = "audit:read"
-	CapCommentsModerate  Capability = "comments:moderate"
+	CapEntriesRead        Capability = "entries:read"
+	CapEntriesCreate      Capability = "entries:create"
+	CapEntriesEditOwn     Capability = "entries:edit_own"
+	CapEntriesPublishOwn  Capability = "entries:publish_own"
+	CapEntriesDeleteOwn   Capability = "entries:delete_own"
+	CapEntriesEditAny     Capability = "entries:edit_any"
+	CapEntriesPublishAny  Capability = "entries:publish_any"
+	CapEntriesDeleteAny   Capability = "entries:delete_any"
+	CapUsersManage        Capability = "users:manage"
+	CapTokensManageOwn    Capability = "tokens:manage_own"
+	CapTokensManageAny    Capability = "tokens:manage_any"
+	CapDeploysManage      Capability = "deploys:manage"
+	CapDeploysRun         Capability = "deploys:run"
+	CapCachePurgePaths    Capability = "cache:purge_paths"
+	CapRedirectsManage    Capability = "redirects:manage"
+	CapMediaUpload        Capability = "media:upload"
+	CapMediaManageAny     Capability = "media:manage_any"
+	CapMenusManage        Capability = "menus:manage"
+	CapTermsManage        Capability = "terms:manage"
+	CapSettingsManage     Capability = "settings:manage"
+	CapWebhooksManage     Capability = "webhooks:manage"
+	CapIntegrationsRead   Capability = "integrations:read"
+	CapIntegrationsManage Capability = "integrations:manage"
+	CapBackupsManage      Capability = "backups:manage"
+	CapExportsManage      Capability = "exports:manage"
+	CapImportsManage      Capability = "imports:manage"
+	CapAuditRead          Capability = "audit:read"
+	CapCommentsModerate   Capability = "comments:moderate"
 )
 
 // RoleCapabilities follows WordPress' roles: contributors write drafts,
@@ -143,6 +144,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapSettingsManage,
 		CapWebhooksManage,
 		CapIntegrationsRead,
+		CapIntegrationsManage,
 		CapBackupsManage,
 		CapExportsManage,
 		CapImportsManage,

@@ -10,8 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/sealing"
 )
 
 // ErrNoHostConnection is returned when no publishing host is connected.
@@ -55,7 +55,7 @@ type HostConnectionInput struct {
 // HostConnectionStore keeps the one host connection and seals its token.
 type HostConnectionStore struct {
 	pool   *pgxpool.Pool
-	sealer *auth.Sealer
+	sealer *sealing.Sealer
 }
 
 // NewHostConnectionStore derives the token sealing key from the session
@@ -65,7 +65,7 @@ func NewHostConnectionStore(pool *pgxpool.Pool, key string) (*HostConnectionStor
 		return nil, errors.New("empty host connection encryption key")
 	}
 	sum := sha256.Sum256([]byte("sill/host-connection-token/v1\x00" + key))
-	sealer, err := auth.NewSealer(sum[:])
+	sealer, err := sealing.New(sum[:])
 	if err != nil {
 		return nil, err
 	}
