@@ -1,10 +1,14 @@
 package deploy_test
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,32 +26,60 @@ type cloudflareStandIn struct {
 	t        *testing.T
 	server   *httptest.Server
 	requests []*http.Request
+	bodies   map[*http.Request][]byte
+	assets   map[string][]byte
+	manifest map[string]string
 }
 
 type cloudflareOperation struct {
-	Method     string
-	Path       string
-	Parameters []map[string]any
-	Request    map[string]any
+	Method         string
+	Path           string
+	Parameters     []map[string]any
+	Request        map[string]any
+	RequestContent string
 }
+
+// wranglerUploadJWT is only a shape-valid direct-upload token for the stand-in;
+// its payload allows 20,000 files and never expires in a test run.
+const wranglerUploadJWT = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJtYXhfZmlsZV9jb3VudF9hbGxvd2VkIjoyMDAwMCwiZXhwIjo0MTAyNDQ0ODAwfQ.x"
 
 func newCloudflareStandIn(t *testing.T) *cloudflareStandIn {
 	t.Helper()
-	s := &cloudflareStandIn{t: t}
+	s := &cloudflareStandIn{t: t, bodies: map[*http.Request][]byte{}, assets: map[string][]byte{}, manifest: map[string]string{}}
 	s.server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.server.Close)
 	return s
 }
 
 func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/site/") {
+		s.serveUploadedSite(w, r)
+		return
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		s.t.Errorf("read request body: %v", err)
+		http.Error(w, "bad test request", 591)
+		return
+	}
+	_ = r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
 	s.requests = append(s.requests, r)
+	s.bodies[r] = body
 	if err := s.check(r); err != nil {
 		s.t.Errorf("stand-in refused undocumented Cloudflare request: %v", err)
 		http.Error(w, "undocumented request", 592)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if r.Header.Get("Authorization") != "Bearer cf-test-token" {
+	assetUpload := strings.HasPrefix(r.URL.Path, "/client/v4/pages/assets/")
+	if assetUpload && r.Header.Get("Authorization") != "Bearer "+wranglerUploadJWT {
+		s.t.Errorf("asset upload authorization = %q, want the upload JWT", r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"success":false,"errors":[],"messages":[],"result":null}`)
+		return
+	}
+	if !assetUpload && r.Header.Get("Authorization") != "Bearer cf-test-token" {
 		w.WriteHeader(http.StatusForbidden)
 		body, err := os.ReadFile("testdata/cloudflare-token-refused.body")
 		if err != nil {
@@ -61,20 +93,105 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects":
 		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":[{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main"}],"result_info":{"page":1,"per_page":10,"count":1,"total_count":1,"total_pages":1}}`)
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one":
-		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main"}}`)
+		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main","deployment_configs":{"production":{},"preview":{}}}}`)
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-two":
 		// No real missing-project answer is recorded; the client keys only on the status.
 		w.WriteHeader(http.StatusNotFound)
 		fmt.Fprint(w, `{"success":false,"errors":[],"messages":[],"result":null}`)
 	case "POST /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects":
 		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"project-id-two","name":"site-two","subdomain":"site-two.pages.dev","production_branch":"main"}}`)
+	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/upload-token":
+		fmt.Fprintf(w, `{"success":true,"errors":[],"messages":[],"result":{"jwt":%q}}`, wranglerUploadJWT)
+	case "POST /client/v4/pages/assets/check-missing":
+		var request struct {
+			Hashes []string `json:"hashes"`
+		}
+		if err := json.Unmarshal(body, &request); err != nil {
+			s.t.Errorf("decode check-missing body: %v", err)
+		}
+		answer, _ := json.Marshal(map[string]any{"success": true, "errors": []any{}, "messages": []any{}, "result": request.Hashes})
+		_, _ = w.Write(answer)
+	case "POST /client/v4/pages/assets/upload":
+		var files []struct {
+			Key   string `json:"key"`
+			Value string `json:"value"`
+		}
+		if err := json.Unmarshal(body, &files); err != nil {
+			s.t.Errorf("decode asset upload body: %v", err)
+		}
+		for _, file := range files {
+			contents, err := base64.StdEncoding.DecodeString(file.Value)
+			if err != nil {
+				s.t.Errorf("asset %s is not base64: %v", file.Key, err)
+				continue
+			}
+			s.assets[file.Key] = contents
+		}
+		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":null}`)
+	case "POST /client/v4/pages/assets/upsert-hashes":
+		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":null}`)
+	case "POST /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/deployments":
+		manifest, err := wranglerDeploymentManifest(body, r.Header.Get("Content-Type"))
+		if err != nil {
+			s.t.Errorf("read deployment manifest: %v", err)
+		} else {
+			s.manifest = manifest
+		}
+		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"deployment-one","project_name":"site-one","url":"https://abc.site-one.pages.dev","environment":"production","production_branch":"main","aliases":["https://abc.site-one.pages.dev"]}}`)
+	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/deployments/deployment-one":
+		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"deployment-one","url":"https://abc.site-one.pages.dev","aliases":["https://abc.site-one.pages.dev"],"latest_stage":{"name":"deploy","status":"success"}}}`)
 	default:
 		s.t.Errorf("stand-in has no recorded answer for %s %s", r.Method, r.URL.Path)
 		http.Error(w, "no recorded answer", 590)
 	}
 }
 
+func (s *cloudflareStandIn) serveUploadedSite(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/site")
+	if name == "/" {
+		name = "/index.html"
+	}
+	contents, ok := s.assets[s.manifest[name]]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	_, _ = w.Write(contents)
+}
+
+func wranglerDeploymentManifest(body []byte, contentType string) (map[string]string, error) {
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return nil, err
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("multipart body has no manifest field")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if part.FormName() != "manifest" {
+			continue
+		}
+		data, err := io.ReadAll(part)
+		if err != nil {
+			return nil, err
+		}
+		var manifest map[string]string
+		if err := json.Unmarshal(data, &manifest); err != nil {
+			return nil, err
+		}
+		return manifest, nil
+	}
+}
+
 func (s *cloudflareStandIn) check(r *http.Request) error {
+	if strings.HasPrefix(r.URL.Path, "/client/v4/pages/assets/") {
+		return validateWranglerAssetRequest(r)
+	}
 	ops, err := cloudflareOperations()
 	if err != nil {
 		return err
@@ -123,7 +240,10 @@ func cloudflareOperations() ([]cloudflareOperation, error) {
 		for method, op := range methods {
 			out := cloudflareOperation{Method: strings.ToUpper(method), Path: path, Parameters: op.Parameters}
 			if schema, ok := op.RequestBody.Content["application/json"]; ok {
-				out.Request = schema.Schema
+				out.Request, out.RequestContent = schema.Schema, "application/json"
+			}
+			if schema, ok := op.RequestBody.Content["multipart/form-data"]; ok {
+				out.Request, out.RequestContent = schema.Schema, "multipart/form-data"
 			}
 			ops = append(ops, out)
 		}
@@ -201,14 +321,147 @@ func (op cloudflareOperation) validate(r *http.Request, pathValues map[string]st
 		}
 		return nil
 	}
-	if ct := r.Header.Get("Content-Type"); ct != "application/json" {
-		return fmt.Errorf("content type %q, want application/json", ct)
+	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != op.RequestContent {
+		return fmt.Errorf("content type %q, want %s", r.Header.Get("Content-Type"), op.RequestContent)
+	}
+	if mediaType == "multipart/form-data" {
+		return validateCloudflareMultipart(r.Body, params["boundary"], op.Request)
 	}
 	var body map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		return fmt.Errorf("request body is not a JSON object: %w", err)
 	}
 	return validateCloudflareObject("body", body, op.Request)
+}
+
+func validateCloudflareMultipart(body io.Reader, boundary string, schema map[string]any) error {
+	if boundary == "" {
+		return errors.New("multipart body has no boundary")
+	}
+	props, _ := schema["properties"].(map[string]any)
+	reader := multipart.NewReader(body, boundary)
+	seen := map[string]bool{}
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("multipart body: %w", err)
+		}
+		name := part.FormName()
+		field, ok := props[name]
+		if !ok {
+			return fmt.Errorf("unknown multipart field %s", name)
+		}
+		seen[name] = true
+		data, err := io.ReadAll(part)
+		if err != nil {
+			return fmt.Errorf("read multipart field %s: %w", name, err)
+		}
+		fieldSchema, _ := field.(map[string]any)
+		if fieldSchema["type"] != "string" {
+			return fmt.Errorf("multipart field %s schema is %v, want string", name, fieldSchema["type"])
+		}
+		if name == "manifest" {
+			var manifest map[string]string
+			if err := json.Unmarshal(data, &manifest); err != nil {
+				return fmt.Errorf("manifest is not a JSON object: %w", err)
+			}
+			for path, hash := range manifest {
+				if !strings.HasPrefix(path, "/") {
+					return fmt.Errorf("manifest path %q does not start with /", path)
+				}
+				if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(hash) {
+					return fmt.Errorf("manifest hash for %s is not 32 lowercase hex characters", path)
+				}
+			}
+		}
+	}
+	requiredList, _ := schema["required"].([]any)
+	for _, required := range requiredList {
+		field, _ := required.(string)
+		if !seen[field] {
+			return fmt.Errorf("missing required multipart field %s", field)
+		}
+	}
+	return nil
+}
+
+// validateWranglerAssetRequest checks the three upload paths Wrangler owns;
+// they are absent from Cloudflare's published OpenAPI description. The shapes
+// are the ones recorded in testdata/wrangler-pages-upload-requests.json.
+func validateWranglerAssetRequest(r *http.Request) error {
+	if r.Method != http.MethodPost {
+		return fmt.Errorf("wrangler asset path %s uses %s, want POST", r.URL.Path, r.Method)
+	}
+	if r.URL.RawQuery != "" {
+		return fmt.Errorf("wrangler asset path %s carries a query", r.URL.Path)
+	}
+	if ct := r.Header.Get("Content-Type"); ct != "application/json" {
+		return fmt.Errorf("wrangler asset content type %q, want application/json", ct)
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return err
+	}
+	switch strings.TrimPrefix(r.URL.Path, "/client/v4") {
+	case "/pages/assets/check-missing", "/pages/assets/upsert-hashes":
+		var request struct {
+			Hashes []string `json:"hashes"`
+		}
+		if err := json.Unmarshal(body, &request); err != nil || len(request.Hashes) == 0 {
+			return fmt.Errorf("wrangler hash request is not an object with hashes: %v", err)
+		}
+		var object map[string]any
+		if err := json.Unmarshal(body, &object); err != nil {
+			return err
+		}
+		for field := range object {
+			if field != "hashes" {
+				return fmt.Errorf("unknown wrangler hash field %s", field)
+			}
+		}
+		for _, hash := range request.Hashes {
+			if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(hash) {
+				return fmt.Errorf("wrangler asset hash %q is not 32 lowercase hex characters", hash)
+			}
+		}
+		return nil
+	case "/pages/assets/upload":
+		var files []map[string]any
+		if err := json.Unmarshal(body, &files); err != nil || len(files) == 0 {
+			return fmt.Errorf("wrangler asset upload is not a non-empty array: %v", err)
+		}
+		for i, file := range files {
+			for field := range file {
+				if field != "key" && field != "value" && field != "metadata" && field != "base64" {
+					return fmt.Errorf("unknown wrangler asset field %d.%s", i, field)
+				}
+			}
+			key, keyOK := file["key"].(string)
+			value, valueOK := file["value"].(string)
+			base64Flag, flagOK := file["base64"].(bool)
+			metadata, metadataOK := file["metadata"].(map[string]any)
+			contentType, typeOK := metadata["contentType"].(string)
+			if !keyOK || !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(key) {
+				return fmt.Errorf("wrangler asset %d key is not 32 lowercase hex characters", i)
+			}
+			if !valueOK {
+				return fmt.Errorf("wrangler asset %d value is not a string", i)
+			}
+			if _, err := base64.StdEncoding.DecodeString(value); err != nil {
+				return fmt.Errorf("wrangler asset %d value is not base64: %w", i, err)
+			}
+			if !flagOK || !base64Flag || !metadataOK || !typeOK || contentType == "" || len(metadata) != 1 {
+				return fmt.Errorf("wrangler asset %d metadata or base64 flag has the wrong shape", i)
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown wrangler asset path %s", r.URL.Path)
+	}
 }
 
 func validateCloudflareScalar(name, value string, schema map[string]any) error {

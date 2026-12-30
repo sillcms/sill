@@ -396,6 +396,384 @@
           "page.write"
         ]
       }
+    },
+    "/accounts/{account_id}/pages/projects/{project_name}/upload-token": {
+      "get": {
+        "operationId": "pages-project-get-upload-token",
+        "summary": "Get upload token",
+        "description": "Get a short-lived JWT for Pages Direct Upload asset operations. Use it to authenticate\n`POST /pages/assets/check-missing`, `POST /pages/assets/upload`, and `POST /pages/assets/upsert-hashes`.\nUse the same asset IDs in these requests and in the deployment `manifest`.\n",
+        "parameters": [
+          {
+            "name": "project_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/pages_project_name"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/pages_identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Upload token response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/pages_api-response-common"
+                    },
+                    {
+                      "properties": {
+                        "result": {
+                          "$ref": "#/components/schemas/pages_pages_upload_token_response"
+                        }
+                      },
+                      "required": [
+                        "result"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Upload token failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/pages_api-response-common-failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_token": []
+          },
+          {
+            "api_email": [],
+            "api_key": []
+          }
+        ],
+        "tags": [
+          "Pages Project"
+        ],
+        "x-api-token-group": [
+          "Pages Write"
+        ],
+        "x-fern-availability": "generally-available",
+        "x-fern-ignore": true,
+        "x-fern-sdk-group-name": "pages.upload-token",
+        "x-fern-sdk-method-name": "get",
+        "x-forge-availability": "generally-available",
+        "x-forge-group-name": "pages.upload-token",
+        "x-forge-method-name": "get",
+        "x-forge-oauth-scopes": [
+          "page.write"
+        ],
+        "x-forge-skip": true
+      }
+    },
+    "/accounts/{account_id}/pages/projects/{project_name}/deployments": {
+      "post": {
+        "operationId": "pages-deployment-create-deployment",
+        "summary": "Create a Pages deployment",
+        "description": "Create a Cloudflare Pages deployment from a Git branch or Direct Upload manifest. Git repositories must already be authorized in Cloudflare Pages.",
+        "parameters": [
+          {
+            "name": "project_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/pages_project_name"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/pages_identifier"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "encoding": {
+                "_headers": {
+                  "contentType": "text/plain"
+                },
+                "_redirects": {
+                  "contentType": "text/plain"
+                },
+                "_routes.json": {
+                  "contentType": "application/json"
+                },
+                "_worker.bundle": {
+                  "contentType": "multipart/form-data"
+                },
+                "_worker.js": {
+                  "contentType": "application/javascript+module, text/javascript+module, application/javascript, text/javascript"
+                },
+                "functions-filepath-routing-config.json": {
+                  "contentType": "application/json"
+                },
+                "manifest": {
+                  "contentType": "application/json"
+                }
+              },
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "_headers": {
+                    "description": "Headers configuration file for the deployment.",
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "_redirects": {
+                    "description": "Redirects configuration file for the deployment.",
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "_routes.json": {
+                    "description": "Routes configuration file defining routing rules.",
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "_worker.bundle": {
+                    "description": "Worker bundle file in multipart/form-data format. Mutually exclusive with `_worker.js`.\nCannot specify both `_worker.js` and `_worker.bundle` in the same request.\nMaximum size: 25 MiB.\n",
+                    "type": "string",
+                    "format": "binary",
+                    "x-auditable": false
+                  },
+                  "_worker.js": {
+                    "description": "Worker JavaScript file. Mutually exclusive with `_worker.bundle`.\nCannot specify both `_worker.js` and `_worker.bundle` in the same request.\n",
+                    "type": "string",
+                    "format": "binary",
+                    "x-auditable": false
+                  },
+                  "branch": {
+                    "description": "Git branch to deploy. Uses the branch's `HEAD`; defaults to the project's production branch.",
+                    "type": "string",
+                    "example": "staging",
+                    "x-auditable": true
+                  },
+                  "commit_dirty": {
+                    "description": "Whether the associated Git working tree has uncommitted changes. Provide `true` or `false`.",
+                    "type": "string",
+                    "example": "false",
+                    "enum": [
+                      "true",
+                      "false"
+                    ]
+                  },
+                  "commit_hash": {
+                    "description": "Git commit SHA associated with the deployment.",
+                    "type": "string",
+                    "example": "a1b2c3d4e5f6"
+                  },
+                  "commit_message": {
+                    "description": "Git commit message associated with the deployment.",
+                    "type": "string",
+                    "example": "Update homepage"
+                  },
+                  "functions-filepath-routing-config.json": {
+                    "description": "Functions routing configuration file.",
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "manifest": {
+                    "description": "JSON-encoded object mapping paths relative to the deployment root, each starting with `/`, to the corresponding asset upload `key`.\nEach asset ID is the first 32 lowercase hex characters of `BLAKE3(base64(file bytes) + extension)`, where `extension` is the file extension without the leading dot (or the empty string if none).\nFor example, the asset ID for `hello.txt` containing `Hello, World!` with no trailing newline is `7d210d8a1c7bde2e87e5d0e0a8d701ba`.\nRequired for Direct Upload deployments. Maximum 20,000 entries.\n",
+                    "type": "string",
+                    "example": "{\"/hello.txt\": \"7d210d8a1c7bde2e87e5d0e0a8d701ba\"}"
+                  },
+                  "pages_build_output_dir": {
+                    "description": "The build output directory path.",
+                    "type": "string",
+                    "example": "dist"
+                  },
+                  "wrangler_config_hash": {
+                    "description": "Hash of the Wrangler configuration file used for this deployment.",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Create deployment response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/pages_api-response-common"
+                    },
+                    {
+                      "properties": {
+                        "result": {
+                          "$ref": "#/components/schemas/pages_deployment"
+                        }
+                      },
+                      "required": [
+                        "result"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Create deployment response failure. An invalid Direct Upload manifest returns HTTP 400.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/pages_api-response-common-failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_token": []
+          },
+          {
+            "api_email": [],
+            "api_key": []
+          }
+        ],
+        "tags": [
+          "Pages Deployment"
+        ],
+        "x-api-token-group": [
+          "Pages Write"
+        ],
+        "x-fern-availability": "generally-available",
+        "x-fern-sdk-group-name": "pages.deployments",
+        "x-fern-sdk-method-name": "create",
+        "x-forge-availability": "generally-available",
+        "x-forge-group-name": "pages.deployments",
+        "x-forge-method-name": "create",
+        "x-forge-oauth-scopes": [
+          "page.write"
+        ]
+      }
+    },
+    "/accounts/{account_id}/pages/projects/{project_name}/deployments/{deployment_id}": {
+      "get": {
+        "operationId": "pages-deployment-get-deployment-info",
+        "summary": "Get a Pages deployment",
+        "description": "Retrieve the status and details of a Cloudflare Pages deployment.",
+        "parameters": [
+          {
+            "name": "deployment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/pages_deployment_id"
+            }
+          },
+          {
+            "name": "project_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/pages_project_name"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/pages_identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Get deployment info response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/pages_api-response-common"
+                    },
+                    {
+                      "properties": {
+                        "result": {
+                          "$ref": "#/components/schemas/pages_deployment"
+                        }
+                      },
+                      "required": [
+                        "result"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Get deployment info response failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/pages_api-response-common-failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_token": []
+          },
+          {
+            "api_email": [],
+            "api_key": []
+          }
+        ],
+        "tags": [
+          "Pages Deployment"
+        ],
+        "x-api-token-group": [
+          "Pages Metadata Read",
+          "Pages Read",
+          "Pages Write"
+        ],
+        "x-fern-availability": "generally-available",
+        "x-fern-sdk-group-name": "pages.deployments",
+        "x-fern-sdk-method-name": "get",
+        "x-forge-availability": "generally-available",
+        "x-forge-group-name": "pages.deployments",
+        "x-forge-method-name": "get",
+        "x-forge-oauth-scopes": [
+          "pages.metadata_read",
+          "page.read",
+          "page.write"
+        ]
+      }
     }
   },
   "components": {
@@ -553,6 +931,13 @@
           "uniqueItems": true
         },
         "example": []
+      },
+      "pages_deployment_id": {
+        "description": "UUID of the Pages deployment, as returned by deployment list or create operations.",
+        "type": "string",
+        "format": "uuid",
+        "example": "f64788e9-fccd-4d4a-a28a-cb84f88f6e12",
+        "x-auditable": true
       }
     }
   },
