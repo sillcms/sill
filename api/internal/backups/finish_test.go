@@ -335,3 +335,18 @@ func TestRestoreLeavesPurgeGenerationsAlone(t *testing.T) {
 		t.Errorf("purges after the restore = %+v, want entry:after-backup still at %d", purges, before)
 	}
 }
+
+func TestABackupLeavesOutTemporaryTablesOfOtherSessions(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	other, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Release()
+	if _, err := other.Exec(t.Context(), `CREATE TEMP TABLE test_other_session AS SELECT 1 AS n`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = other.Exec(context.Background(), `DROP TABLE pg_temp.test_other_session`) }()
+
+	backUp(t, s, pool)
+}
