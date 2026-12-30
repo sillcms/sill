@@ -618,7 +618,7 @@ func Load() (Config, error) {
 			return c, errors.New("RENDER_ORIGIN_URL must be set when PUBLIC_INTERACTIVE_ORIGIN is set: the comment form is rendered by the Astro renderer")
 		}
 		u, err := url.Parse(c.PublicInteractiveOrigin)
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || strings.Contains(u.Host, "*") {
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || strings.ContainsAny(c.PublicInteractiveOrigin, "?#*") {
 			return c, errors.New("PUBLIC_INTERACTIVE_ORIGIN must be an absolute http(s) origin without credentials, path, query or fragment")
 		}
 	}

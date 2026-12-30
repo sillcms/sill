@@ -440,6 +440,24 @@ func TestStaticCommentFormUsesConfiguredInteractiveOrigin(t *testing.T) {
 			t.Fatalf("POST Origin %q reached the renderer", tc.origin)
 		}
 	}
+	// Without Origin only a referer of the interactive origin counts: the static
+	// site can reach this front door too, and its posts are same-origin there.
+	for _, tc := range []struct {
+		referer string
+		want    int
+	}{
+		{"", http.StatusForbidden},
+		{"https://site.example/blog/post/", http.StatusForbidden},
+		{"https://forms.example" + path, http.StatusOK},
+	} {
+		headers := postHeaders()
+		delete(headers, "Origin")
+		headers["Sec-Fetch-Site"] = "same-origin"
+		headers["Referer"] = tc.referer
+		if status, _, _ := commentRequest(t, app, http.MethodPost, path, strings.NewReader("x=1"), headers); status != tc.want {
+			t.Fatalf("POST without Origin, Referer %q = %d, want %d", tc.referer, status, tc.want)
+		}
+	}
 	cache.mu.Lock()
 	entries := len(cache.entries)
 	cache.mu.Unlock()

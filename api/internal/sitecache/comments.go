@@ -196,7 +196,9 @@ func (d *frontDoor) commentFormSameSite(c fiber.Ctx, static bool) bool {
 	if origin := strings.TrimSpace(c.Get(fiber.HeaderOrigin)); origin != "" {
 		return sameCommentOrigin(origin, expected)
 	}
-	if secFetch := strings.ToLower(strings.TrimSpace(c.Get("Sec-Fetch-Site"))); secFetch == "same-origin" {
+	// A static site can route its own address here too, so there "same origin" does
+	// not say which one.
+	if secFetch := strings.ToLower(strings.TrimSpace(c.Get("Sec-Fetch-Site"))); secFetch == "same-origin" && !static {
 		return true
 	}
 	return sameCommentOrigin(c.Get(fiber.HeaderReferer), expected)

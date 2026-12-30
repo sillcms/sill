@@ -1173,7 +1173,7 @@ func TestLoadReadsPublicInteractiveOrigin(t *testing.T) {
 
 	for _, bad := range []string{
 		"forms.example.com", "ftp://forms.example.com", "https://forms.example.com/", "https://forms.example.com/forms",
-		"https://forms.example.com?q=1", "https://forms.example.com#top", "https://user@forms.example.com",
+		"https://forms.example.com?q=1", "https://forms.example.com#top", "https://forms.example.com?", "https://forms.example.com#", "https://user@forms.example.com",
 		"https://*.example.com", "*",
 	} {
 		t.Setenv("PUBLIC_INTERACTIVE_ORIGIN", bad)

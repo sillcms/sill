@@ -58,11 +58,11 @@ server {
     location /theme/     { proxy_pass http://127.0.0.1:8080; }
     location = /scheme.js { proxy_pass http://127.0.0.1:8080; }
 
-    location / { return 404; }
+    location / { return 302 https://example.com$request_uri; }
 }
 ```
 
-`/_comments/` is the form. `/_astro/`, `/theme/` and `/scheme.js` are only the style and enhancement files its pages use; when a file already exists in the static build the front door serves that copy, and only a missing file under those two asset prefixes is asked of the renderer. Every other renderer route stays closed because the proxy never forwards it. In this example a visitor who opens `https://forms.example.com/` or another path receives the proxy's 404, not the static home page. The form and thank-you pages link back to the entry at `SITE_URL`.
+`/_comments/` is the form. `/_astro/`, `/theme/` and `/scheme.js` are only the style and enhancement files its pages use; when a file already exists in the static build the front door serves that copy, and only a missing file under those two asset prefixes is asked of the renderer. Every other renderer route stays closed because the proxy never forwards it. In this example every other path goes to the same path of the site at `SITE_URL` (`https://example.com` here), so the menu links on the form page work. The form and thank-you pages link back to the entry at `SITE_URL`.
 
 When the proxy forwards visitor addresses with `X-Forwarded-For`, list its address in `TRUSTED_PROXIES` (for a local nginx, `127.0.0.1/32`) or all visitors share one rate-limit budget. If the interactive origin is a dedicated host, it needs its own TLS certificate and DNS record; no DNS or hosting account change is made by Sill. When Sill or the renderer is offline, the static pages stay online but these form links fail.
 
