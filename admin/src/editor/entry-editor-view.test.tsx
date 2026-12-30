@@ -86,6 +86,7 @@ let saves: unknown[] = [];
 // Who each of those saves says typed it, and whom the browser's session belongs to.
 let typists: (string | null)[] = [];
 let signedInAs = 'u1';
+let revisionDetailRequests: string[] = [];
 let next = 0;
 beforeEach(() => {
   next = 0;
@@ -94,6 +95,7 @@ beforeEach(() => {
   saves = [];
   typists = [];
   signedInAs = 'u1';
+  revisionDetailRequests = [];
   told = [];
   localStorage.clear();
   setSectionKeySource(() => `k${++next}`);
@@ -122,9 +124,17 @@ beforeEach(() => {
         return Response.json({ data: { ...entry, status: 'published', has_draft: false, version: 3 } });
       }
       if (url.pathname.endsWith('/entries/e1/revisions')) {
-        return Response.json({ data: [{ id: 'r1', title: 'Old', status: 'draft', created_at: '2026-12-01T09:00:00Z' }] });
+        return Response.json({
+          data: [
+            { id: 'r1', title: 'Old', slug: 'start', status: 'draft', created_at: '2026-12-01T09:00:00Z' },
+            { id: 'r2', title: 'First', slug: 'start', status: 'draft', created_at: '2026-12-01T08:00:00Z' },
+          ],
+        });
       }
-      if (url.pathname.endsWith('/revisions/r1')) return Response.json({ data: { id: 'r1', title: 'Old', body: [] } });
+      if (url.pathname.includes('/revisions/r')) {
+        revisionDetailRequests.push(url.pathname);
+        return Response.json({ data: { id: 'r1', title: 'Old', body: [] } });
+      }
       return Response.json({ data: [] });
     },
     { preconnect: realFetch.preconnect },
@@ -229,6 +239,20 @@ test('a publish message replaces the save message before it', async () => {
     for (let i = 0; i < 100 && !document.body.textContent?.includes('Changes published.'); i++) await settle();
     const texts = [...document.querySelectorAll('.ui-toast-text')].map((t) => t.textContent);
     expect(texts).toEqual(['Changes published.']);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('history rows name the changes their metadata shows without reading each revision', async () => {
+  phone(false);
+  const page = await mount('form');
+  try {
+    await click(need('History'));
+    const rows = [...document.querySelectorAll('.ed-rev')].map((row) => row.textContent);
+    expect(rows[0]).toContain('Title and address changed');
+    expect(rows[1]).toContain('Title changed');
+    expect(revisionDetailRequests).toEqual([]);
   } finally {
     await page.unmount();
   }

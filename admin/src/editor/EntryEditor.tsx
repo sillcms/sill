@@ -727,6 +727,9 @@ export function EntryEditor({
 
   const title = watch('title');
   const body = watch('body');
+  const slug = watch('slug');
+  const excerpt = watch('excerpt');
+  const fields = watch('fields');
   const stage = entryStage(entry.status);
   const isPublishing = publish.isPending && (publish.variables === 'draft' || (typeof publish.variables === 'object' && publish.variables.status === 'published'));
   const saveText = saveStateText({ saving, dirty: isDirty, conflict, failed: autosaveFailed, versioned, status: entry.status, hasDraft: !!entry.has_draft, publishing: isPublishing });
@@ -1177,6 +1180,9 @@ export function EntryEditor({
           }}
           title={title}
           body={body}
+          slug={slug}
+          excerpt={excerpt}
+          fields={fields}
           dirty={isDirty}
           outline={outline}
           onOutlineSelect={(heading) => {
