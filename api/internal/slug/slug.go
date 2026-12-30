@@ -16,6 +16,9 @@ const (
 	MaxScalarValues = 200
 	MaxBytes        = 200
 	MaxEncodedBytes = 600
+	// maxCombiningRun stays well below the 30 non-starters after which Go's
+	// stream-safe normaliser inserts U+034F, which JavaScript does not do.
+	maxCombiningRun = 8
 )
 
 var ErrInvalid = errors.New("invalid slug")
@@ -39,12 +42,12 @@ func Canonical(s string) (string, error) {
 
 // Valid reports whether s is already a canonical slug.
 func Valid(s string) bool {
-	_, err := Canonical(s)
-	return err == nil
+	canonical, err := Canonical(s)
+	return err == nil && canonical == s
 }
 
 func valid(s string) bool {
-	if s == "" || utf8.RuneCountInString(s) > MaxScalarValues || len(s) > MaxBytes || len(Encode(s)) > MaxEncodedBytes {
+	if s == "" || utf8.RuneCountInString(s) > MaxScalarValues || len(s) > MaxBytes || len(Encode(s)) > MaxEncodedBytes || !combiningRunValid(s) {
 		return false
 	}
 	for _, part := range strings.Split(s, "-") {
@@ -56,6 +59,23 @@ func valid(s string) bool {
 			if !allowed {
 				return false
 			}
+		}
+	}
+	return true
+}
+
+// combiningRunValid counts consecutive marks in the fully decomposed form, so
+// a precomposed base cannot hide the length of the run that follows it.
+func combiningRunValid(s string) bool {
+	run := 0
+	for _, r := range norm.NFD.String(s) {
+		if unicode.Is(unicode.M, r) {
+			run++
+			if run > maxCombiningRun {
+				return false
+			}
+		} else {
+			run = 0
 		}
 	}
 	return true
@@ -121,35 +141,62 @@ func truncate(s string, maxBytes, maxScalars int) string {
 	return strings.TrimRight(s[:end], "-")
 }
 
+// latinASCII spells the Latin letters that have no ASCII base letter of
+// their own. shared/slug-cases.json pins this table for Go and TypeScript.
+var latinASCII = map[rune]string{
+	'ß': "ss", 'ẞ': "ss",
+	'æ': "ae", 'Æ': "ae",
+	'œ': "oe", 'Œ': "oe",
+	'ø': "o", 'Ø': "o",
+	'ł': "l", 'Ł': "l",
+	'đ': "d", 'Đ': "d",
+	'ð': "d", 'Ð': "d",
+	'þ': "th", 'Þ': "th",
+	'ħ': "h", 'Ħ': "h",
+	'ŋ': "n", 'Ŋ': "n",
+	'ı': "i",
+}
+
 // FromTitle derives a slug from a title. Latin accents are dropped with their
-// combining marks; letters of other scripts and their combining marks are
-// kept. Everything outside the slug grammar becomes a dash.
+// combining marks, Latin letters without an ASCII base are spelled out or kept,
+// and letters of other scripts and their combining marks are kept. Everything
+// outside the slug grammar becomes a dash.
 func FromTitle(title string) string {
 	if !utf8.ValidString(title) {
 		return ""
 	}
 	var out []rune
 	keepMark := false
+	markRun := 0
 	for _, r := range norm.NFD.String(title) {
+		if spelling, ok := latinASCII[r]; ok {
+			for _, spelled := range spelling {
+				out = append(out, spelled)
+			}
+			keepMark = false
+			markRun = 0
+			continue
+		}
 		switch {
 		case unicode.IsLetter(r):
-			keep := r <= 'z' && r >= 'a' || r <= 'Z' && r >= 'A' || !unicode.Is(unicode.Latin, r)
-			if keep {
-				out = append(out, r)
-			}
-			keepMark = keep && !unicode.Is(unicode.Latin, r)
+			out = append(out, r)
+			keepMark = !unicode.Is(unicode.Latin, r)
+			markRun = 0
 		case unicode.Is(unicode.Nd, r):
 			out = append(out, r)
 			keepMark = true
+			markRun = 0
 		case unicode.Is(unicode.M, r):
-			if keepMark {
+			if keepMark && markRun < maxCombiningRun {
 				out = append(out, r)
 			}
+			markRun++
 		default:
 			if len(out) > 0 && out[len(out)-1] != '-' {
 				out = append(out, '-')
 			}
 			keepMark = false
+			markRun = 0
 		}
 	}
 	slug := strings.Trim(string(out), "-")

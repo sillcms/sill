@@ -5,11 +5,15 @@
 const MAX_SCALAR_VALUES = 200;
 const MAX_BYTES = 200;
 const MAX_ENCODED_BYTES = 600;
+// Well below the 30 non-starters after which Go's stream-safe normaliser
+// inserts U+034F, which JavaScript does not do.
+const MAX_COMBINING_RUN = 8;
 
 // A part starts with a Unicode letter or decimal digit; letters, decimal
 // digits and combining marks follow. That refuses leading marks, invisible
 // format characters, bidi controls, spaces and punctuation.
 const PART = /^[\p{L}\p{Nd}][\p{L}\p{Nd}\p{M}]*$/u;
+const MARK = /^\p{M}$/u;
 
 const utf8Bytes = (rune: string) => {
   const code = rune.codePointAt(0) ?? 0;
@@ -21,8 +25,21 @@ const utf8Bytes = (rune: string) => {
 // marks and dashes, so encodeURIComponent encodes exactly those bytes.
 export const encodeSlug = (slug: string) => encodeURIComponent(slug);
 
+function combiningRunValid(s: string): boolean {
+  let run = 0;
+  for (const rune of s.normalize("NFD")) {
+    if (MARK.test(rune)) {
+      run += 1;
+      if (run > MAX_COMBINING_RUN) return false;
+    } else {
+      run = 0;
+    }
+  }
+  return true;
+}
+
 function grammarValid(s: string): boolean {
-  if (s === "" || [...s].length > MAX_SCALAR_VALUES) return false;
+  if (s === "" || [...s].length > MAX_SCALAR_VALUES || !combiningRunValid(s)) return false;
   let bytes = 0;
   for (const rune of s) bytes += utf8Bytes(rune);
   if (bytes > MAX_BYTES || encodeSlug(s).length > MAX_ENCODED_BYTES) return false;

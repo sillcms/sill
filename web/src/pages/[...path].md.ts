@@ -48,6 +48,14 @@ export async function markdownCopyResponse({ locals, props, request, site }: Mar
     if (!surfaceOn(settings, "markdown_copies")) return notFound();
     const htmlPath = htmlPathForMirror(new URL(request.url).pathname);
     const resolution = htmlPath ? resolveRequestPath(htmlPath, langs, settings, model) : { kind: "not-found" as const };
+    if (resolution.kind === "redirect") {
+      const mirror = markdownMirrorPath(resolution.location);
+      if (mirror === "") return notFound();
+      return new Response(null, {
+        status: 301,
+        headers: { Location: mirror, "X-Cache-Tags": cacheTagsHeader(siteCacheTags()) },
+      });
+    }
     if (resolution.kind !== "entry") return notFound();
     entry = (await publishedEntry(resolution.type, resolution.lang, resolution.slug))?.entry;
   }

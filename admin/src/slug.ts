@@ -7,6 +7,9 @@ import { randomEnding } from './entry-list';
 const MAX_SCALAR_VALUES = 200;
 const MAX_BYTES = 200;
 const MAX_ENCODED_BYTES = 600;
+// Well below the 30 non-starters after which Go's stream-safe normaliser
+// inserts U+034F, which JavaScript does not do.
+const MAX_COMBINING_RUN = 8;
 
 // A part starts with a Unicode letter or decimal digit; letters, decimal
 // digits and combining marks follow. That refuses leading marks, invisible
@@ -27,8 +30,21 @@ const utf8Bytes = (rune: string) => {
 // marks and dashes, so encodeURIComponent encodes exactly those bytes.
 export const encodeSlug = (slug: string) => encodeURIComponent(slug);
 
+function combiningRunValid(s: string): boolean {
+  let run = 0;
+  for (const rune of s.normalize('NFD')) {
+    if (MARK.test(rune)) {
+      run += 1;
+      if (run > MAX_COMBINING_RUN) return false;
+    } else {
+      run = 0;
+    }
+  }
+  return true;
+}
+
 function grammarValid(s: string): boolean {
-  if (s === '' || [...s].length > MAX_SCALAR_VALUES) return false;
+  if (s === '' || [...s].length > MAX_SCALAR_VALUES || !combiningRunValid(s)) return false;
   let bytes = 0;
   for (const rune of s) bytes += utf8Bytes(rune);
   if (bytes > MAX_BYTES || encodeSlug(s).length > MAX_ENCODED_BYTES) return false;
@@ -57,32 +73,60 @@ export function truncateSlug(s: string, maxBytes = MAX_BYTES): string {
   return out.replace(/-+$/, '');
 }
 
+const LATIN_ASCII = new Map<string, string>([
+  ['ß', 'ss'], ['ẞ', 'ss'],
+  ['æ', 'ae'], ['Æ', 'ae'],
+  ['œ', 'oe'], ['Œ', 'oe'],
+  ['ø', 'o'], ['Ø', 'o'],
+  ['ł', 'l'], ['Ł', 'l'],
+  ['đ', 'd'], ['Đ', 'd'],
+  ['ð', 'd'], ['Ð', 'd'],
+  ['þ', 'th'], ['Þ', 'th'],
+  ['ħ', 'h'], ['Ħ', 'h'],
+  ['ŋ', 'n'], ['Ŋ', 'n'],
+  ['ı', 'i'],
+]);
+
+type SlugifyOptions = { keepLatinAccents?: boolean };
+
 // slugify derives a slug from a title: Latin accents drop with their combining
-// marks ("Café" -> "cafe"), letters of other scripts and their marks are kept,
-// everything outside the grammar becomes a dash. A title with no usable
-// characters gives "".
-export function slugify(title: string): string {
+// marks ("Café" -> "cafe"), Latin letters without an ASCII base are spelled out
+// or kept, letters of other scripts and their marks are kept, and everything
+// outside the grammar becomes a dash. A title with no usable characters gives "".
+export function slugify(title: string, options: SlugifyOptions = {}): string {
   let out = '';
   let keepMark = false;
+  let markRun = 0;
   for (const rune of title.normalize('NFD')) {
-    if (LETTER.test(rune)) {
-      const latin = LATIN.test(rune);
-      const ascii = /^[a-zA-Z]$/.test(rune);
-      if (ascii || !latin) out += rune;
-      keepMark = (ascii || !latin) && !latin;
+    const spelling = LATIN_ASCII.get(rune);
+    if (!options.keepLatinAccents && spelling !== undefined) {
+      out += spelling;
+      keepMark = false;
+      markRun = 0;
+    } else if (LETTER.test(rune)) {
+      out += rune;
+      keepMark = options.keepLatinAccents === true || !LATIN.test(rune);
+      markRun = 0;
     } else if (DIGIT.test(rune)) {
       out += rune;
       keepMark = true;
+      markRun = 0;
     } else if (MARK.test(rune)) {
-      if (keepMark) out += rune;
+      if (keepMark && markRun < MAX_COMBINING_RUN) out += rune;
+      markRun += 1;
     } else {
       if (out !== '' && !out.endsWith('-')) out += '-';
       keepMark = false;
+      markRun = 0;
     }
   }
   const trimmed = truncateSlug(out.replace(/^-+|-+$/g, '').normalize('NFC').toLowerCase().normalize('NFC'));
   return canonicalSlug(trimmed) ?? '';
 }
+
+// slugifyKept is the keyword comparison's kept form: accents stay, while the
+// accent-free title suggestion form stays available through slugify.
+export const slugifyKept = (text: string) => slugify(text, { keepLatinAccents: true });
 
 const ENDING = /-([a-z][0-9]){3}$/;
 // The placeholder drafts got before endings had that shape.

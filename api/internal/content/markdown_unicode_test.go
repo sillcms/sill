@@ -35,12 +35,14 @@ func TestMarkdownAndCopyUnicodeSlugs(t *testing.T) {
 		t.Fatalf("zip names = %q, want the raw UTF-8 file name", names)
 	}
 
-	imported, _, err := f.ImportMarkdown(t.Context(), "file.md", []byte("---\ntitle: שלום חברים\n---\n"), f.editor)
+	// The title cannot make a slug, so this import proves the Unicode file
+	// name fallback itself rather than passing through title derivation.
+	imported, _, err := f.ImportMarkdown(t.Context(), "קובץ-מדויק.md", []byte("---\ntitle: '!!!'\n---\n"), f.editor)
 	if err != nil {
-		t.Fatalf("import Hebrew title: %v", err)
+		t.Fatalf("import Unicode file name: %v", err)
 	}
-	if imported.Slug != "שלום-חברים" {
-		t.Fatalf("imported slug = %q, want שלום-חברים", imported.Slug)
+	if imported.Slug != "קובץ-מדויק" {
+		t.Fatalf("imported slug = %q, want קובץ-מדויק", imported.Slug)
 	}
 
 	long := validInput(strings.Repeat("日", 64), "en")

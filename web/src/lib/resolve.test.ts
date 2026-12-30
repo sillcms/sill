@@ -121,6 +121,20 @@ test("resolves encoded and raw Unicode slugs to the decoded slug", () => {
   expect(resolveRequestPath("/tag/معلومات/", langs)).toEqual({ kind: "term", taxonomy: "tag", lang: "en", slug: "معلومات", page: 1 });
 });
 
+test("pagination is validated before a slug spelling redirect and kept in it", () => {
+  expect(resolveRequestPath("/tag/CAFÉ/page/2/", langs)).toEqual({ kind: "redirect", location: "/tag/caf%C3%A9/page/2/" });
+  expect(resolveRequestPath("/tag/CAFÉ/page/1/", langs)).toEqual({ kind: "redirect", location: "/tag/caf%C3%A9/" });
+  for (const path of ["/tag/CAFÉ/page/0/", "/tag/CAFÉ/page/01/", "/tag/CAFÉ/page/x/"]) {
+    expect(resolveRequestPath(path, langs)).toEqual({ kind: "not-found" });
+  }
+});
+
+test("another spelling of a nested entry address keeps its pattern in the redirect", () => {
+  const model = modelWithEvent();
+  const nested = { ...model, types: model.types.map((type) => (type.key === "event" ? { ...type, url_pattern: "/events/guides/{slug}" } : type)) };
+  expect(resolveRequestPath("/events/guides/CAFÉ/", langs, undefined, nested)).toEqual({ kind: "redirect", location: "/events/guides/caf%C3%A9/" });
+});
+
 test("another spelling of an address redirects once to its canonical encoded form", () => {
   // Uppercase, and decomposed Unicode, are spellings of the canonical slug.
   expect(resolveRequestPath("/blog/معلومات-الزوار%2Fbad/", langs)).toEqual({ kind: "not-found" });

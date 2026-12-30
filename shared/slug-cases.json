@@ -86,6 +86,30 @@
       "valid": true
     },
     {
+      "name": "eight combining marks",
+      "input": "x́́́́́́́́",
+      "canonical": "x́́́́́́́́",
+      "encoded": "x%CC%81%CC%81%CC%81%CC%81%CC%81%CC%81%CC%81%CC%81",
+      "valid": true
+    },
+    {
+      "name": "eight decomposed combining marks",
+      "input": "é́́́́́́́",
+      "canonical": "é́́́́́́́",
+      "encoded": "%C3%A9%CC%81%CC%81%CC%81%CC%81%CC%81%CC%81%CC%81",
+      "valid": true
+    },
+    {
+      "name": "nine decomposed combining marks",
+      "input": "é́́́́́́́́",
+      "valid": false
+    },
+    {
+      "name": "nine combining marks",
+      "input": "x́́́́́́́́́",
+      "valid": false
+    },
+    {
       "name": "empty",
       "input": "",
       "valid": false
@@ -206,6 +230,126 @@
       "name": "no usable characters",
       "title": "!!! ---",
       "slug": ""
+    },
+    {
+      "name": "sharp s spells ss",
+      "title": "Straße",
+      "slug": "strasse"
+    },
+    {
+      "name": "polish letters spell ascii bases",
+      "title": "Łódź",
+      "slug": "lodz"
+    },
+    {
+      "name": "o with stroke alone is not empty",
+      "title": "Ø",
+      "slug": "o"
+    },
+    {
+      "name": "ligatures spell out",
+      "title": "Æther œuf",
+      "slug": "aether-oeuf"
+    },
+    {
+      "name": "latin letters without ascii bases spell out",
+      "title": "ĐðÞĦŊı",
+      "slug": "ddthhni"
+    },
+    {
+      "name": "unlisted latin letter is kept",
+      "title": "ƀ",
+      "slug": "ƀ"
+    }
+  ],
+  "latin": [
+    {
+      "letter": "ß",
+      "ascii": "ss"
+    },
+    {
+      "letter": "ẞ",
+      "ascii": "ss"
+    },
+    {
+      "letter": "æ",
+      "ascii": "ae"
+    },
+    {
+      "letter": "Æ",
+      "ascii": "ae"
+    },
+    {
+      "letter": "œ",
+      "ascii": "oe"
+    },
+    {
+      "letter": "Œ",
+      "ascii": "oe"
+    },
+    {
+      "letter": "ø",
+      "ascii": "o"
+    },
+    {
+      "letter": "Ø",
+      "ascii": "o"
+    },
+    {
+      "letter": "ł",
+      "ascii": "l"
+    },
+    {
+      "letter": "Ł",
+      "ascii": "l"
+    },
+    {
+      "letter": "đ",
+      "ascii": "d"
+    },
+    {
+      "letter": "Đ",
+      "ascii": "d"
+    },
+    {
+      "letter": "ð",
+      "ascii": "d"
+    },
+    {
+      "letter": "Ð",
+      "ascii": "d"
+    },
+    {
+      "letter": "þ",
+      "ascii": "th"
+    },
+    {
+      "letter": "Þ",
+      "ascii": "th"
+    },
+    {
+      "letter": "ħ",
+      "ascii": "h"
+    },
+    {
+      "letter": "Ħ",
+      "ascii": "h"
+    },
+    {
+      "letter": "ŋ",
+      "ascii": "n"
+    },
+    {
+      "letter": "Ŋ",
+      "ascii": "n"
+    },
+    {
+      "letter": "ı",
+      "ascii": "i"
+    },
+    {
+      "letter": "I",
+      "ascii": "i"
     }
   ]
 }

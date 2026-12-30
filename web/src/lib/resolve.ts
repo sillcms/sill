@@ -113,14 +113,14 @@ export function resolveRequestPath(pathname: string, langs: Language[], settings
     const slug = rest[1];
     const canonical = slug === undefined ? null : canonicalSlug(slug);
     if (slug === undefined || canonical === null) return { kind: "not-found" };
-    if (canonical !== slug) {
-      return { kind: "redirect", location: encodeURI(termPath({ taxonomy, slug: canonical, lang: activeLang.code }, langs, model)) };
+    const page = rest.length === 2 ? 1 : pageNumber(rest.slice(2));
+    if (page === 0) return { kind: "not-found" };
+    if (canonical !== slug || rest.length === 4 && page === 1) {
+      const base = termPath({ taxonomy, slug: canonical, lang: activeLang.code }, langs, model);
+      const target = page > 1 ? `${base}page/${page}/` : base;
+      return { kind: "redirect", location: encodeURI(target) };
     }
-    if (rest.length === 2) return { kind: "term", taxonomy, lang: activeLang.code, slug, page: 1 };
-    const page = pageNumber(rest.slice(2));
-    if (page === 1) return { kind: "redirect", location: termPath({ taxonomy, slug, lang: activeLang.code }, langs, model) };
-    if (page > 1) return { kind: "term", taxonomy, lang: activeLang.code, slug, page };
-    return { kind: "not-found" };
+    return { kind: "term", taxonomy, lang: activeLang.code, slug, page };
   }
 
   for (const type of model.types) {

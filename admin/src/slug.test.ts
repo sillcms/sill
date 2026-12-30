@@ -19,6 +19,7 @@ const Cases = z.object({
     ]),
   ),
   titles: z.array(z.object({ name: z.string(), title: z.string(), slug: z.string() })),
+  latin: z.array(z.object({ letter: z.string(), ascii: z.string() })),
 });
 // The Go validator's tests read the same table, so the two sides cannot drift apart.
 const cases = Cases.parse(JSON.parse(readFileSync(new URL('../../shared/slug-cases.json', import.meta.url), 'utf8')));
@@ -39,6 +40,12 @@ test('canonicalSlug matches the shared table', () => {
 test('slugify matches the shared title table', () => {
   for (const tc of cases.titles) {
     expect(slugify(tc.title), tc.name).toBe(tc.slug);
+  }
+});
+
+test('slugify spells the shared Latin letters', () => {
+  for (const tc of cases.latin) {
+    expect(slugify(tc.letter), tc.letter).toBe(tc.ascii);
   }
 });
 

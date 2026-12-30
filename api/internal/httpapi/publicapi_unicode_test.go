@@ -3,8 +3,13 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"os"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestPublicAPIUnicodeSlug(t *testing.T) {
@@ -51,5 +56,49 @@ func TestPublicAPIUnicodeSlug(t *testing.T) {
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/terms/tag/"+lang+"/%D7%A9%D7%9C%D7%95%D7%9D", "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("term: status = %d, body %s", status, raw)
+	}
+}
+
+type publicAPIQueryCounter struct {
+	queries atomic.Int64
+}
+
+func (c *publicAPIQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	c.queries.Add(1)
+	return ctx
+}
+
+func (c *publicAPIQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestPublicAPIInvalidSlugDoesNotQuery(t *testing.T) {
+	// Migrate through the usual test pool, then watch every query the app pool
+	// makes. An invalid UTF-8 slug is refused before even the language read.
+	_, pool := testApp(t)
+	_ = pool
+	cfg, err := pgxpool.ParseConfig(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatalf("parse test database URL: %v", err)
+	}
+	counter := &publicAPIQueryCounter{}
+	cfg.ConnConfig.Tracer = counter
+	traced, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("open traced pool: %v", err)
+	}
+	t.Cleanup(traced.Close)
+	app := appOn(traced)
+
+	for _, route := range []string{
+		"/api/public/v1/entries/post/en/%FF",
+		"/api/public/v1/terms/tag/en/%FF",
+		"/api/public/v1/terms/tag/en/%FF/entries",
+	} {
+		status, raw := apiRequest(t, app, http.MethodGet, route, "", nil)
+		if status != http.StatusNotFound {
+			t.Fatalf("%s: status = %d, body %s; want 404", route, status, raw)
+		}
+	}
+	if got := counter.queries.Load(); got != 0 {
+		t.Fatalf("invalid slugs ran %d database queries, want none", got)
 	}
 }

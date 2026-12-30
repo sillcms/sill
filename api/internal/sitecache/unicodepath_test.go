@@ -91,3 +91,14 @@ func TestUnicodeRedirectLocationIsEncoded(t *testing.T) {
 		t.Fatalf("Location is encoded twice: %q", header.Get("Location"))
 	}
 }
+
+func TestInvalidUTF8PagePathIsNotRendered(t *testing.T) {
+	origin := &pathOrigin{}
+	app, _ := newTestDoor(t, origin, NewMemoryStore(1<<20), nil)
+	if status, _, body := rawRequest(t, app, http.MethodGet, "/%FF/", nil); status != http.StatusNotFound {
+		t.Fatalf("invalid UTF-8 path = %d %q, want 404", status, body)
+	}
+	if got := origin.renders.Load(); got != 0 {
+		t.Fatalf("invalid UTF-8 path reached the renderer %d times, want none", got)
+	}
+}

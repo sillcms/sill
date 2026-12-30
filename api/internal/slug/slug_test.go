@@ -20,6 +20,10 @@ type sharedCases struct {
 		Title string `json:"title"`
 		Slug  string `json:"slug"`
 	} `json:"titles"`
+	Latin []struct {
+		Letter string `json:"letter"`
+		ASCII  string `json:"ascii"`
+	} `json:"latin"`
 }
 
 func readSharedCases(t *testing.T) sharedCases {
@@ -67,5 +71,22 @@ func TestFromTitleSharedCases(t *testing.T) {
 				t.Errorf("FromTitle(%q) = %q, want %q", tc.Title, got, tc.Slug)
 			}
 		})
+	}
+}
+
+func TestFromTitleSpellsSharedLatinLetters(t *testing.T) {
+	for _, tc := range readSharedCases(t).Latin {
+		if got := FromTitle(tc.Letter); got != tc.ASCII {
+			t.Errorf("FromTitle(%q) = %q, want %q", tc.Letter, got, tc.ASCII)
+		}
+	}
+}
+
+func TestValidMeansCanonical(t *testing.T) {
+	if Valid("CAFÉ") {
+		t.Error("Valid(CAFÉ) = true, want false for a noncanonical spelling")
+	}
+	if !Valid("café") {
+		t.Error("Valid(café) = false, want true for its canonical spelling")
 	}
 }

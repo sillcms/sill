@@ -270,6 +270,10 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		return c.JSON(fiber.Map{"data": list, "more": more})
 	})
 	get(publicapi.EntryRoute, func(c fiber.Ctx) error {
+		entrySlug, validSlug := canonicalSlugParam(c)
+		if !validSlug {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
 		langs, err := d.Store.Languages(c.Context())
 		if err != nil {
 			return err
@@ -284,7 +288,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		entry, translations, termList, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), canonicalSlugParam(c), fallback)
+		entry, translations, termList, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), entrySlug, fallback)
 		if err != nil {
 			return err
 		}
@@ -334,6 +338,10 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		return c.JSON(fiber.Map{"data": list, "next_cursor": nextTermCursor(list, more)})
 	})
 	get(publicapi.TermEntriesRoute, func(c fiber.Ctx) error {
+		termSlug, validSlug := canonicalSlugParam(c)
+		if !validSlug {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
 		limit, err := publicAPILimit(c, publicapi.TermEntriesRoute)
 		if err != nil {
 			return err
@@ -349,7 +357,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, c.Params("lang")) {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
-		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), canonicalSlugParam(c))
+		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), termSlug)
 		if err != nil {
 			return err
 		}
@@ -384,6 +392,10 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		})
 	})
 	get(publicapi.TermRoute, func(c fiber.Ctx) error {
+		termSlug, validSlug := canonicalSlugParam(c)
+		if !validSlug {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
 		langs, err := d.Store.Languages(c.Context())
 		if err != nil {
 			return err
@@ -391,7 +403,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, c.Params("lang")) {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
-		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), canonicalSlugParam(c))
+		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), termSlug)
 		if err != nil {
 			return err
 		}
@@ -602,18 +614,18 @@ func publicFallback(ctx context.Context, d Deps, langs []content.Language) (cont
 }
 
 // canonicalSlugParam reads a slug parameter as writes store it: percent-decoded
-// and canonicalised. A spelling that decodes or canonicalises to nothing valid
-// is left as it came, so its lookup misses as before.
-func canonicalSlugParam(c fiber.Ctx) string {
-	raw := c.Params("slug")
-	decoded, err := url.PathUnescape(raw)
+// and canonicalised. False is a slug the grammar refuses; no lookup may run for
+// it, since PostgreSQL text cannot even hold invalid UTF-8.
+func canonicalSlugParam(c fiber.Ctx) (string, bool) {
+	decoded, err := url.PathUnescape(c.Params("slug"))
 	if err != nil {
-		decoded = raw
+		return "", false
 	}
-	if canonical, err := slug.Canonical(decoded); err == nil {
-		return canonical
+	canonical, err := slug.Canonical(decoded)
+	if err != nil {
+		return "", false
 	}
-	return decoded
+	return canonical, true
 }
 
 // entryURLs builds the absolute addresses of published entries.
