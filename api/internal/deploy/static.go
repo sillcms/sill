@@ -37,6 +37,8 @@ type StaticPublisher struct {
 	RendererOrigin string
 	// Media reads the uploads a finished build uses. Nil leaves media out of the build.
 	Media storage.Driver
+	// BuildProgress receives the count of pages finished while the build runs.
+	BuildProgress func(int)
 	// Active reports whether the site is in static mode; when it is set and
 	// reports false, a publish builds nothing and takes the last build out of
 	// service.
@@ -148,7 +150,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		return nil
 	}
 	cmd.WaitDelay = 2 * time.Second
-	progress := &buildProgress{}
+	progress := &buildProgress{onDone: p.BuildProgress}
 	// One writer for both streams, so exec writes from one goroutine.
 	cmd.Stdout = progress
 	cmd.Stderr = progress

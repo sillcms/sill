@@ -55,7 +55,6 @@ func registerSiteZipRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		defer func() { _ = file.Close() }()
 		c.Set(fiber.HeaderContentType, "application/zip")
 		c.Set(fiber.HeaderContentDisposition, `attachment; filename="site.zip"`)
 		c.Set(fiber.HeaderCacheControl, "no-store")
