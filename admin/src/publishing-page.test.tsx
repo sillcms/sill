@@ -847,3 +847,27 @@ test('too many key tries shows the wait message in the dialog and keeps the key 
   expect(key?.value).toBe('cf-secret-key');
   expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('Too many attempts. Wait a few minutes and try again.');
 });
+
+test('every returned project is listed when the host answer is longer than one page at the host', async () => {
+  const projects = Array.from({ length: 101 }, (_, index) => ({
+    id: `p${index + 1}`,
+    name: `site-${String(index + 1).padStart(3, '0')}`,
+    address: `https://site-${String(index + 1).padStart(3, '0')}.pages.dev`,
+    production_branch: 'main',
+  }));
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) return json({ ok: true, projects });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey();
+  await waitFor(() => dialog().querySelector('select[name="project"]') !== null, 'the project select');
+
+  const select = dialog().querySelector<HTMLSelectElement>('select[name="project"]');
+  expect(select?.options.length).toBe(101);
+  expect(select?.options[100]?.value).toBe('site-101');
+});
