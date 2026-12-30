@@ -6,6 +6,7 @@ import { entryKeys } from './entries';
 import { homeKeys } from './home';
 import { shellKeys } from './nav';
 import { notificationKeys } from './notifications';
+import { publishingHostKeys } from './publishing-host';
 import { toolKeys } from './tools';
 import { translationKeys } from './translations';
 
@@ -81,6 +82,7 @@ function invalidate(queryClient: QueryClient, event: AdminEvent) {
       if (event.kind === 'deploy') {
         void queryClient.invalidateQueries({ queryKey: homeKeys.live() });
         void queryClient.invalidateQueries({ queryKey: deployKeys.all });
+        void queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
       }
       break;
   }
@@ -96,6 +98,7 @@ function reconcile(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: toolKeys.all });
   void queryClient.invalidateQueries({ queryKey: translationKeys.all });
   void queryClient.invalidateQueries({ queryKey: deployKeys.all });
+  void queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
 }
 
 const HANDLED_TYPES = ['notification', 'entry.changed', 'review.changed', 'job.changed'] as const;

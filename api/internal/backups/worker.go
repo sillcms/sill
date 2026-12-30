@@ -551,6 +551,9 @@ var signOutSQL string
 //go:embed revoke_tokens.sql
 var revokeTokensSQL string
 
+//go:embed publishing_off.sql
+var publishingOffSQL string
+
 //go:embed keep_accounts.sql
 var keepAccountsSQL string
 
@@ -604,6 +607,7 @@ BEGIN
 	PERFORM pg_catalog.set_config('search_path', NEW.path, true);
 	PERFORM pg_temp.revoke_tokens();
 	PERFORM pg_temp.keep_accounts();
+	PERFORM pg_temp.publishing_off();
 	IF NOT EXISTS (SELECT FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.granted AND l.pid = NEW.pid
 		AND l.objsubid = 1 AND (l.classid::bigint << 32) | l.objid::bigint = NEW.key) THEN
 		RAISE EXCEPTION 'the restore lost its lock on the database';
@@ -756,7 +760,7 @@ func (s *Store) replaceDatabase(ctx context.Context, lock opsLock, id uuid.UUID,
 	dump.Stderr = &dumpErr
 	script, err := dump.StdoutPipe()
 	if err == nil {
-		_, err = io.WriteString(in, holdRun+lockTables+builtInCapabilities()+keepAccountsSQL+revokeTokensSQL+keepValidTokens)
+		_, err = io.WriteString(in, holdRun+lockTables+builtInCapabilities()+keepAccountsSQL+publishingOffSQL+revokeTokensSQL+keepValidTokens)
 	}
 	if err == nil {
 		err = dump.Start()

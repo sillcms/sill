@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { useAdminEventsLive } from '../../admin-events';
+import { checkSecondStep } from '../../account-security';
 import { ApiError, sessionQuery } from '../../api';
 import {
   cacheKeys,
@@ -42,9 +43,21 @@ import {
   runWhat,
   updateDeployHook,
 } from '../../deploys';
-import type { HasCapabilities } from '../../capabilities';
+import {
+  createSiteZip,
+  siteZipAddress,
+  siteZipFileCount,
+  siteZipKeys,
+  siteZipMadeAt,
+  siteZipMissingText,
+  siteZipQuery,
+  siteZipDownloadURL,
+} from '../../sitezip';
+import { can, type HasCapabilities } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { durationText, homeKeys, liveDeployQuery, type DeployLiveState } from '../../home';
+import { PublishingHostCard } from '../../publishing-host-card';
+import { connectionFailure, isCloudflarePagesFailure, publishingHostKeys, publishingHostStatusQuery } from '../../publishing-host';
 import { showToast } from '../../toast';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -83,6 +96,7 @@ const WATCH_MS = 60_000;
 function PublishingPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
   const access = publishingAccess(me);
+  const hostStatus = useQuery({ ...publishingHostStatusQuery, enabled: access.history && can(me, 'integrations:read') });
   const queryClient = useQueryClient();
   const [watchUntil, setWatchUntil] = useState(0);
   const watch = () => setWatchUntil(Date.now() + WATCH_MS);
@@ -109,6 +123,12 @@ function PublishingPage() {
     );
   }
 
+  const connection = hostStatus.data?.connection;
+  const uploadAvailable = hostStatus.data?.upload_available === true;
+  const connectedHostPublishes = Boolean(uploadAvailable && hostStatus.data?.connected && connection?.enabled && !connection.restored);
+  // An environment connection's card explains no failure, whatever is stored.
+  const hostCardFailure = connectedHostPublishes && !hostStatus.data?.environment && connection ? connectionFailure(connection) : null;
+  const hostPublishes = Boolean(uploadAvailable && (hostStatus.data?.environment || connectedHostPublishes));
   return (
     <Page className="pb">
       <PageHeader
@@ -117,17 +137,19 @@ function PublishingPage() {
         actions={
           access.republish && (
             <Button variant="primary" onClick={() => republish.mutate()} busy={republish.isPending}>
-              {republish.isPending ? 'Queuing…' : 'Republish site'}
+              {republish.isPending ? 'Queuing…' : hostPublishes ? 'Publish now' : 'Republish site'}
             </Button>
           )
         }
       />
       {access.history && (
         <>
-          <LiveStatusCard />
+          <PublishingHostCard />
+          <LiveStatusCard hostCardFailure={hostCardFailure} />
           <HistoryCard who={me} watchUntil={watchUntil} onQueued={watch} />
         </>
       )}
+      {access.siteZip && <SiteZipCard />}
       {(access.purge || access.clearAll) && <ClearCacheCard purge={access.purge} clearAll={access.clearAll} onQueued={watch} />}
       {access.hooks && <HooksCard onQueued={watch} />}
       {access.clearAll && <CDNCard />}
@@ -135,7 +157,150 @@ function PublishingPage() {
   );
 }
 
-function LiveStatusCard() {
+
+// A browser that skipped the second step at sign-in proves it before the
+// download: a refused link would save the error as the ZIP.
+function SiteZipDownloadLink() {
+  const check = useMutation({
+    mutationFn: checkSecondStep,
+    onSuccess: () => window.location.assign(siteZipDownloadURL),
+    meta: { errorMessage: 'Could not start the download. Try again.' },
+  });
+  return (
+    <a
+      className="ui-btn ui-btn-primary"
+      href={siteZipDownloadURL}
+      download
+      onClick={(event) => {
+        event.preventDefault();
+        if (!check.isPending) check.mutate();
+      }}
+    >
+      Download
+    </a>
+  );
+}
+
+function SiteZipCard() {
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    ...siteZipQuery,
+    refetchInterval: (q) => (q.state.data?.status === 'running' ? POLL_MS : false),
+  });
+  const create = useMutation({
+    mutationFn: () => createSiteZip(),
+    meta: { errorMessage: (err) => publishingErrorMessage(err, 'Create files') },
+    onSuccess: async (state) => {
+      // A status asked for before this answer would overwrite it and end the polling.
+      await queryClient.cancelQueries({ queryKey: siteZipKeys.status() });
+      showToast('File creation queued.');
+      queryClient.setQueryData(siteZipKeys.status(), state);
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) void queryClient.invalidateQueries({ queryKey: siteZipKeys.status() });
+    },
+  });
+
+  if (query.isError) {
+    return (
+      <Card title="Host it yourself" description="Get the finished site as plain files and upload them to any web server or web space.">
+        <LoadError what="the self-hosted files" onRetry={() => void query.refetch()} />
+      </Card>
+    );
+  }
+  if (!query.data) {
+    return (
+      <Card title="Host it yourself" description="Get the finished site as plain files and upload them to any web server or web space.">
+        <span className="pg-skel" aria-hidden />
+        <span className="pg-skel" aria-hidden />
+      </Card>
+    );
+  }
+
+  const state = query.data;
+  const hasFile = state.created_at !== undefined && state.created_at !== '';
+  const unavailable = state.status === 'unavailable';
+  const building = state.status === 'running';
+  const label = state.status === 'none' && !hasFile ? 'Create files' : 'Create again';
+  return (
+    <Card title="Host it yourself" description="Get the finished site as plain files and upload them to any web server or web space.">
+      <div className="pb-zip">
+        {state.site_url && (
+          <dl className="pg-dl">
+            <div className="pg-dl-row">
+              <dt>Made for</dt>
+              <dd>
+                <bdi>{siteZipAddress(state.site_url)}</bdi>. Links and the site map use this address, so change it first if the site will live
+                elsewhere.
+              </dd>
+            </div>
+          </dl>
+        )}
+        {unavailable && (
+          <p className="pg-alert" role="status">
+            {siteZipMissingText(state.missing)}
+          </p>
+        )}
+        {state.status === 'failed' && (
+          <p className="pg-alert" role="status">
+            {state.failure_reason || 'The file creation failed.'}
+            {state.failed_page ? ` The build stopped at ${state.failed_page}.` : ''}
+          </p>
+        )}
+        {building && (
+          <div className="pb-zip-building" role="status">
+            <div className="pb-zip-build-head">
+              <span>Building the pages</span>
+              <span className="ui-num">
+                {state.pages_total ? `${state.pages_done ?? 0} of ${state.pages_total}` : `${state.pages_done ?? 0} pages`}
+              </span>
+            </div>
+            {state.pages_total ? (
+              <progress value={state.pages_done ?? 0} max={state.pages_total} aria-label="Build progress" />
+            ) : (
+              <progress aria-label="Build progress" />
+            )}
+          </div>
+        )}
+        {hasFile ? (
+          <>
+            <div className="pb-zip-file">
+              <div className="pb-zip-file-text">
+                <span className="pb-zip-name">site.zip</span>
+                <span className="pb-zip-meta">
+                  {siteZipFileCount(state.files)}, made{' '}
+                  <time dateTime={state.created_at}>{siteZipMadeAt(state.created_at ?? '', new Date())}</time>
+                </span>
+              </div>
+              <div className="pb-zip-actions">
+                <SiteZipDownloadLink />
+                {!unavailable && !building && (
+                  <Button onClick={() => create.mutate()} busy={create.isPending}>
+                    {create.isPending ? 'Queuing…' : label}
+                  </Button>
+                )}
+              </div>
+            </div>
+            <ol className="pb-zip-steps">
+              <li>Unpack the ZIP file.</li>
+              <li>Upload everything in it to the folder your web server shows to visitors.</li>
+              <li>Open your site and check a few pages.</li>
+            </ol>
+            <p className="pg-note">The files don’t change after an edit in Sill. Create and upload them again when you want visitors to see it.</p>
+          </>
+        ) : !unavailable && !building ? (
+          <div>
+            <Button onClick={() => create.mutate()} busy={create.isPending}>
+              {create.isPending ? 'Queuing…' : label}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+function LiveStatusCard({ hostCardFailure }: { hostCardFailure: string | null }) {
   const query = useQuery(liveDeployQuery);
   if (query.isError) {
     return (
@@ -153,15 +318,18 @@ function LiveStatusCard() {
     );
   }
   const { live, latest_failed: failed, cloudflare_pages: pages } = query.data;
+  const failureReason = failed?.failure_reason || 'reason not recorded';
+  const failureSentence = failureReason.endsWith('.') ? failureReason : `${failureReason}.`;
+  const hostExplainsFailure = Boolean(failed && failed.failure_reason === hostCardFailure && isCloudflarePagesFailure(failed.failure_reason));
   return (
     <Card
       title="Live site"
       actions={live || failed ? failed ? <Badge tone="err">Last publish failed</Badge> : <Badge tone="ok">Live</Badge> : undefined}
     >
-      {failed && (
+      {failed && !hostExplainsFailure && (
         <p className="pg-alert" role="status">
           The publish at <time dateTime={failed.finished_at ?? failed.started_at}>{formatDateTime(failed.finished_at ?? failed.started_at)}</time>{' '}
-          failed{failed.failed_page ? ` at ${failed.failed_page}` : ''}: {failed.failure_reason || 'reason not recorded'}.
+          failed{failed.failed_page ? ` at ${failed.failed_page}` : ''}: {failureSentence}
         </p>
       )}
       {live ? (
@@ -283,6 +451,7 @@ function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watc
     } else if (newestFinished !== lastFinished.current && !eventsLive) {
       void queryClient.invalidateQueries({ queryKey: homeKeys.live() });
       void queryClient.invalidateQueries({ queryKey: deployKeys.hooks() });
+      void queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
     }
     lastFinished.current = newestFinished;
   }, [runs, newestFinished, eventsLive, queryClient]);

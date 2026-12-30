@@ -221,6 +221,12 @@ func (s *S3) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	}
 	info, err := s.client.StatObject(ctx, s.bucket, object, minio.StatObjectOptions{})
 	if err != nil {
+		switch response := minio.ToErrorResponse(err); {
+		case response.Code == minio.XMinioInvalidObjectName:
+			return nil, ErrNotFound // no object can have this name
+		case response.StatusCode == http.StatusForbidden:
+			return nil, fmt.Errorf("the bucket refused the read; if the object is missing, the credentials may not list the bucket (s3:ListBucket): %w", err)
+		}
 		return nil, s3Error(err)
 	}
 	r, err := s.client.GetObject(ctx, s.bucket, object, minio.GetObjectOptions{})

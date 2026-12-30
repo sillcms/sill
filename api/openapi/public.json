@@ -1597,6 +1597,32 @@
             "type": "string",
             "description": "Site path of the default share image; absent when none is set or the media item is gone"
           },
+          "site_icon": {
+            "type": "object",
+            "required": [
+              "url",
+              "width",
+              "height",
+              "version"
+            ],
+            "description": "The square PNG chosen as the site icon; absent when none is set or the media item is gone",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "Site path of the file"
+              },
+              "width": {
+                "type": "integer"
+              },
+              "height": {
+                "type": "integer"
+              },
+              "version": {
+                "type": "string",
+                "description": "First 8 hex characters of the file's sha256, so that a replaced file gets new addresses"
+              }
+            }
+          },
           "google_site_verification": {
             "type": "string"
           },

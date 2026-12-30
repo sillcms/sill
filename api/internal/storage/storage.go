@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -19,6 +20,19 @@ var (
 	ErrNotFound = errors.New("storage object not found")
 	ErrExists   = errors.New("storage object already exists")
 )
+
+// HasPendingSegment reports whether any segment of a decoded key or path is
+// "pending" in any letter case. Such an object has not been checked, or is the
+// old version of a replaced file, so nothing may serve or publish it. A store
+// or gateway that folds case would otherwise serve it under another spelling.
+func HasPendingSegment(key string) bool {
+	for segment := range strings.SplitSeq(key, "/") {
+		if strings.EqualFold(segment, "pending") {
+			return true
+		}
+	}
+	return false
+}
 
 type Driver interface {
 	Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error
@@ -164,9 +178,12 @@ func (l *Local) Open(_ context.Context, key string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() ||
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ENAMETOOLONG) ||
+		err == nil && !info.Mode().IsRegular() ||
 		strings.HasPrefix(filepath.Base(path), ".") {
-		return nil, ErrNotFound // directories and unfinished uploads are not objects
+		// Directories and unfinished uploads are not objects, and no object has a
+		// name too long to store or a file as its folder.
+		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err

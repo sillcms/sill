@@ -63,10 +63,11 @@ The recovered database also holds the sessions, API tokens and share links of th
 psql -1 -v ON_ERROR_STOP=1 -f api/internal/backups/sign_out.sql \
   -f api/internal/backups/revoke_tokens.sql -c 'SELECT pg_temp.revoke_tokens()' \
   -f api/internal/backups/purge_site.sql \
+  -f api/internal/backups/publishing_off.sql -c 'SELECT pg_temp.publishing_off()' \
   -c "UPDATE backups SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now() WHERE status = 'running'"
 ```
 
-It signs everyone out, ends the trust in every browser, revokes all tokens and links, clears the shared page cache in Redis when the API starts, and keeps the server from deleting that backup's file later. Then go through [what to check](#check-the-accounts-afterwards), as after a restored dump. Do the same for a copy of the database that uses the same `BACKUP_DIR`.
+It signs everyone out, ends the trust in every browser, revokes all tokens and links, clears the shared page cache in Redis when the API starts, switches [publishing to a connected host](publish-to-cloudflare-pages.md) off, and keeps the server from deleting that backup's file later. Then go through [what to check](#check-the-accounts-afterwards), as after a restored dump. Do the same for a copy of the database that uses the same `BACKUP_DIR`.
 
 ## Run a backup
 
@@ -119,6 +120,8 @@ If comments were deleted by email after the dump was taken, the restore brings t
 
 When a step fails, the script prints PostgreSQL's error only up to the part that can quote a table row, because a row can hold a password hash or a private entry. The log of the PostgreSQL server has the full error.
 
+The script switches publishing to a [connected host](publish-to-cloudflare-pages.md) off, also with `--keep-tokens`, so a copy of the database can't publish over the live site. An administrator turns it on again under **Publishing**.
+
 The script also clears the shared page cache in Redis, if you use one: the next API server to start purges every page in it. A dump of a backup from the admin lists that backup as still running. The script marks it failed in the restored database, so that the server does not delete its file after `BACKUP_RETENTION`. `pg_restore` alone does none of this, so use the script.
 
 After you overwrite a live database, the admin lists only the backups that the dump knows. The files of later backups stay in `BACKUP_DIR` and no server deletes them. Each one is a full copy of the database, so delete the `backups/<id>.dump` files that you no longer need by hand.
@@ -146,7 +149,7 @@ The script doesn't print one more thing to check before you turn email on: the s
 
 ## Move content with an export bundle
 
-A JSON export made with `include_media` is not a full backup: it holds entries and the media they reference, not users, settings, terms, menus or the rest of the database. It is useful for moving content to another Sill site. Download the export zip, or extract it into a directory, then run:
+A JSON export made with `include_media` is not a full backup: it holds entries, the media they reference, and the default share image and site icon settings, not users, terms, menus, other settings or the rest of the database. It is useful for moving content to another Sill site. Download the export zip, or extract it into a directory, then run:
 
 ```sh
 cd api
@@ -154,7 +157,7 @@ go run ./cmd/sill entries import --dry-run --bundle /path/to/export.zip
 go run ./cmd/sill entries import --bundle /path/to/export.zip
 ```
 
-The import verifies the bundle before writing, including every file's size and SHA-256 from `manifest.json`, and applies the normal upload checks to each media file. It accepts at most 10,000 files and 4 GiB, with `entries.jsonl` up to 256 MiB and up to 200 translations of a media file's texts. A media file whose storage key is not one Sill would give it is refused. When a media ID or storage key in the bundle belongs to the same file already in the target library, the import uses the existing media item rather than duplicating it; a different file under the same media ID or storage key stops the import. When the media have alt text or captions, both sites need the same default language. Running the same import again writes nothing. When an import stops with an error, media files it already stored stay in storage, where anyone who knows their address can open them, and the error lists those addresses. Entries and media items are added all together or not at all. After an error in the last step, such as a lost connection, they can already be there. In every case, run the import again: it adds what is missing. This does not replace database dumps and media storage backups, which the rest of this guide covers.
+The import verifies the bundle before writing, including every file's size and SHA-256 from `manifest.json`, and applies the normal upload checks to each media file. It accepts at most 10,000 files and 4 GiB, with `entries.jsonl` up to 256 MiB and up to 200 translations of a media file's texts. A media file whose storage key is not one Sill would give it is refused. When a media ID or storage key in the bundle belongs to the same file already in the target library, the import uses the existing media item rather than duplicating it, and the default share image and site icon settings follow that item; a different file under the same media ID or storage key stops the import. A setting the export does not name leaves the target site's choice as it is. When the media have alt text or captions, both sites need the same default language. Running the same import again writes nothing. When an import stops with an error, media files it already stored stay in storage, where anyone who knows their address can open them, and the error lists those addresses. Entries and media items are added all together or not at all. After an error in the last step, such as a lost connection, they can already be there. In every case, run the import again: it adds what is missing. This does not replace database dumps and media storage backups, which the rest of this guide covers.
 
 ## Run the restore drill
 

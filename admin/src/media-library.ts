@@ -97,6 +97,11 @@ export function themeUses(usage: MediaUsage): string {
   return usage.themes.map(({ theme, option }) => `The theme ${theme} uses it (${option}).`).join(' ');
 }
 
+// "Settings use it (Site icon)." for a file a site setting names, else "".
+export function settingsUses(usage: MediaUsage): string {
+  return usage.settings.map((setting) => `Settings use it (${setting}).`).join(' ');
+}
+
 // A list row's usage from its use count: "Used in 2 places" / "Not used".
 export function usedInLabel(count: number): string {
   return count === 0 ? 'Not used' : usageSummary(count);
@@ -114,12 +119,12 @@ export function knownUsage(q: { data: MediaUsage | undefined; isFetching: boolea
 // may not open still count.
 export function deleteWarning(usage: MediaUsage | undefined): string {
   if (!usage) return "Couldn't check which entries use this file. Any that do will show a broken image. This cannot be undone.";
-  const themes = themeUses(usage);
+  const outside = [themeUses(usage), settingsUses(usage)].filter(Boolean).join(' ');
   const count = usage.data.length + usage.hidden;
-  if (count === 0) return themes ? `${themes} The site will show without it. This cannot be undone.` : 'No entry uses this file. This cannot be undone.';
+  if (count === 0) return outside ? `${outside} The site will show without it. This cannot be undone.` : 'No entry uses this file. This cannot be undone.';
   const live = usage.data.filter((u) => u.status === 'published').length;
   const hidden = usage.hidden ? `, ${usage.hidden} of them in entries you can't open` : '';
-  return `${usageSummary(count)}${live ? `, ${live} of them published` : ''}${hidden}. Those entries will show a broken image.${themes && ` ${themes}`}`;
+  return `${usageSummary(count)}${live ? `, ${live} of them published` : ''}${hidden}. Those entries will show a broken image.${outside && ` ${outside}`}`;
 }
 
 export type UploadState = { name: string; status: 'waiting' | 'uploading' | 'done' | 'failed'; error?: string };

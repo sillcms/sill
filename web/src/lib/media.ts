@@ -14,10 +14,64 @@ export const mediaPublicOrigin: string =
 declare const __CMS_MEDIA_PUBLIC_BASE__: string | undefined;
 export const mediaPublicBase: string =
   typeof __CMS_MEDIA_PUBLIC_BASE__ === "string" ? __CMS_MEDIA_PUBLIC_BASE__ : "";
+// The public site, API and renderer origins, for recognizing media addresses a
+// static export must not keep pointing at any of these services.
+declare const __SILL_SITE_ORIGIN__: string | undefined;
+declare const __CMS_API_ORIGIN__: string | undefined;
+declare const __CMS_RENDERER_ORIGIN__: string | undefined;
+const siteOrigin = typeof __SILL_SITE_ORIGIN__ === "string" ? __SILL_SITE_ORIGIN__ : "";
+const apiOrigin = typeof __CMS_API_ORIGIN__ === "string" ? __CMS_API_ORIGIN__ : "http://localhost:8795";
+const rendererOrigin = typeof __CMS_RENDERER_ORIGIN__ === "string" ? __CMS_RENDERER_ORIGIN__ : "";
+
+export type MediaOutputOptions = {
+  mediaCopied?: boolean;
+  publicBase?: string;
+  origins?: string[];
+};
+
+function mediaOutputOptions(options: MediaOutputOptions): Required<MediaOutputOptions> {
+  return {
+    mediaCopied: options.mediaCopied ?? process.env.STATIC_MEDIA_COPIED === "1",
+    publicBase: options.publicBase ?? mediaPublicBase,
+    origins: options.origins ?? [mediaOrigin, siteOrigin, apiOrigin, rendererOrigin].filter(Boolean),
+  };
+}
+
+function rootMediaHref(href: string, origins: string[]): string {
+  if (href.startsWith("/media/")) return href;
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return href;
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.pathname.startsWith("/media/") || !origins.includes(url.origin)) return href;
+  return url.pathname + url.search + url.hash;
+}
+
+// Sill's static publisher copies the uploads a build uses into the export and
+// says so with STATIC_MEDIA_COPIED. Only then can an upload addressed through
+// the API, renderer or site origin be served from the export itself.
+export function mediaOutputHref(href: string, options: MediaOutputOptions = {}): string {
+  const resolved = mediaOutputOptions(options);
+  if (!resolved.mediaCopied || resolved.publicBase) return href;
+  return rootMediaHref(href, resolved.origins);
+}
+
+// Metadata formats that require an absolute address use SITE_URL for the same
+// upload, so they never name the API or renderer in a static export.
+export function absoluteMediaHref(href: string, site: string | URL, options: MediaOutputOptions = {}): string {
+  const resolved = mediaOutputOptions(options);
+  if (!resolved.mediaCopied || resolved.publicBase) return href;
+  const root = rootMediaHref(href, resolved.origins);
+  return root.startsWith("/") ? new URL(root, site).href : href;
+}
 
 // The only widths the front door lets the image endpoint make, so each image
 // has a fixed set of copies.
 export const imageWidths = [640, 750, 828, 960, 1080, 1280, 1600, 1920];
+// The site icon's two fixed copies; png because apple-touch-icon does not take WebP.
+export const iconWidths = [32, 180];
 export const imageQuality = 85;
 
 export type ImageBox = { width: number; height: number };

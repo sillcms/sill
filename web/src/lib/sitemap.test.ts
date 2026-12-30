@@ -247,3 +247,10 @@ test("languageSitemapXml lists a declared taxonomy's archives under the rules fo
   expect(tags).toContain("term:climate-de");
   expect(tags).not.toContain("term:part-one");
 });
+
+test("sitemap URLs use the canonical encoded spelling of a Unicode slug", () => {
+  const entry = makeEntry({ slug: "معلومات-الزوار" });
+  const xml = languageSitemapXml([entry], langs, "https://example.test", "en");
+  expect(xml).toContain("<loc>https://example.test/blog/%D9%85%D8%B9%D9%84%D9%88%D9%85%D8%A7%D8%AA-%D8%A7%D9%84%D8%B2%D9%88%D8%A7%D8%B1/</loc>");
+  expect(xml).not.toContain("معلومات");
+});

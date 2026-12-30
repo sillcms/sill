@@ -215,7 +215,7 @@ func TestSaveChecksFollowEverySpellingAsAVisitorDoes(t *testing.T) {
 		}
 		same := len(visited) == len(hops) || loop && len(visited) > len(hops)
 		for i := 0; same && i < len(hops); i++ {
-			same = hops[i].Target == visited[i]
+			same = encodeLocationTarget(hops[i].Target) == visited[i]
 		}
 		if !same {
 			t.Fatalf("rules\n%sa visitor to %s goes to %q, the save check to %+v, loop %v", saved, start, visited, hops, loop)

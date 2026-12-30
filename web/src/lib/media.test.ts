@@ -1,6 +1,43 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { focalClass, heroImageSrc, imageWidths, mediaAvailable, mediaSrc, responsiveImage } from "./media";
+import { absoluteMediaHref, focalClass, heroImageSrc, imageWidths, mediaAvailable, mediaOutputHref, mediaSrc, responsiveImage } from "./media";
+
+
+test("a static export writes media on the API, renderer or site origin as root-relative", () => {
+  const origins = ["http://api:8080", "http://renderer:4321", "https://site.example"];
+  for (const origin of origins) {
+    expect(mediaOutputHref(`${origin}/media/2026/12/a.png`, { mediaCopied: true, publicBase: "", origins })).toBe("/media/2026/12/a.png");
+    expect(mediaOutputHref(`${origin}/media/a.pdf?download=1#x`, { mediaCopied: true, publicBase: "", origins })).toBe("/media/a.pdf?download=1#x");
+  }
+  expect(mediaOutputHref("https://cdn.example/media/a.png", { mediaCopied: true, publicBase: "", origins })).toBe("https://cdn.example/media/a.png");
+  expect(mediaOutputHref("http://api:8080/media/a.png", { mediaCopied: false, publicBase: "", origins })).toBe("http://api:8080/media/a.png");
+  expect(mediaOutputHref("http://api:8080/media/a.png", { mediaCopied: true, publicBase: "https://objects.example/base/", origins })).toBe("http://api:8080/media/a.png");
+});
+
+test("an absolute media address needed in static metadata uses the site origin", () => {
+  const origins = ["http://api:8080", "http://renderer:4321", "https://site.example"];
+  for (const origin of origins) {
+    expect(absoluteMediaHref(`${origin}/media/a.png`, "https://site.example", { mediaCopied: true, publicBase: "", origins })).toBe("https://site.example/media/a.png");
+  }
+  expect(absoluteMediaHref("/media/a.png", "https://site.example", { mediaCopied: true, publicBase: "", origins })).toBe("https://site.example/media/a.png");
+  expect(absoluteMediaHref("https://cdn.example/media/a.png", "https://site.example", { mediaCopied: true, publicBase: "", origins })).toBe("https://cdn.example/media/a.png");
+  expect(absoluteMediaHref("http://api:8080/media/a.png", "https://site.example", { mediaCopied: true, publicBase: "https://objects.example/base/", origins })).toBe("http://api:8080/media/a.png");
+});
+
+test("a static export made without Sill's publisher keeps its media addresses, because nothing copies the files", () => {
+  const before = { output: process.env.OUTPUT, copied: process.env.STATIC_MEDIA_COPIED };
+  process.env.OUTPUT = "static";
+  delete process.env.STATIC_MEDIA_COPIED;
+  try {
+    const file = "http://localhost:4321/media/2026/12/file.pdf?download=1";
+    expect(mediaOutputHref(file)).toBe(file);
+    expect(absoluteMediaHref(file, "https://site.example")).toBe(file);
+  } finally {
+    if (before.output === undefined) delete process.env.OUTPUT;
+    else process.env.OUTPUT = before.output;
+    if (before.copied !== undefined) process.env.STATIC_MEDIA_COPIED = before.copied;
+  }
+});
 
 test("media paths resolve against the media origin", () => {
   expect(mediaSrc("/media/2026/12/a.png", "http://api:8080")).toBe("http://api:8080/media/2026/12/a.png");

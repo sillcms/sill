@@ -10,6 +10,7 @@ DELETE /api/v1/admin/globals/:id none=401 administrator=passed author=403 contri
 DELETE /api/v1/admin/impersonation none=401 administrator=403 author=403 contributor=403 editor=403
 DELETE /api/v1/admin/integrations/email/marks/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/integrations/email/texts/:key none=401 administrator=passed author=403 contributor=403 editor=403
+DELETE /api/v1/admin/integrations/publishing/connection none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/invites/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 DELETE /api/v1/admin/media/folders/:id none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -100,6 +101,7 @@ GET /api/v1/admin/integrations/email/failures none=401 administrator=passed auth
 GET /api/v1/admin/integrations/email/marks none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/integrations/email/previews none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/integrations/email/texts none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/integrations/publishing none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/invites none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/login-history none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -158,6 +160,8 @@ GET /api/v1/admin/settings none=401 administrator=passed author=403 contributor=
 GET /api/v1/admin/setup none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/signed-bots none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/site none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/site-zip none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/site-zip/download none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/sitemap none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/terms/:id none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -224,6 +228,9 @@ POST /api/v1/admin/integrations/email/domain/check none=401 administrator=passed
 POST /api/v1/admin/integrations/email/test none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/integrations/email/texts/:key/preview none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/integrations/email/webhooks/:provider none=passed administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/integrations/publishing/connection/replace-key none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/integrations/publishing/connection/test none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/integrations/publishing/test none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/invite/accept none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/invite/lookup none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/invite/request none=403 administrator=403 author=403 contributor=403 editor=403
@@ -271,6 +278,7 @@ POST /api/v1/admin/session/passkey/finish none=403 administrator=403 author=403 
 POST /api/v1/admin/session/proof none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/session/two-factor none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/setup/dismiss none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/site-zip none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/terms/:id/merge none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/terms/bulk-delete none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -303,6 +311,8 @@ PUT /api/v1/admin/integrations/analytics none=401 administrator=passed author=40
 PUT /api/v1/admin/integrations/email none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/integrations/email/events none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/integrations/email/texts/:key none=401 administrator=passed author=403 contributor=403 editor=403
+PUT /api/v1/admin/integrations/publishing/connection none=401 administrator=passed author=403 contributor=403 editor=403
+PUT /api/v1/admin/integrations/publishing/connection/settings none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/me/notification-preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/media/:id/file none=401 administrator=passed author=passed contributor=403 editor=passed

@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 2
     outputs:
       code: ${{ steps.scope.outputs.code }}
+      go: ${{ steps.scope.outputs.go }}
     steps:
       - name: Scope
         id: scope
@@ -29,17 +30,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           code=true
+          go=true
           if [ "${{ github.event_name }}" = pull_request ]; then
             listed=$(gh api --paginate "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --jq '.[] | "\(.filename)\t\(.previous_filename // "")"')
             files=$(cut -f1,2 --output-delimiter=$'\n' <<<"$listed" | sed '/^$/d')
             # The files API stops at 3000; an incomplete list runs everything.
-            if [ "$(grep -c . <<<"$listed")" = "${{ github.event.pull_request.changed_files }}" ] \
-              && ! grep -v -E '(\.md$|^docs/|^skills/|^LICENSE$|(^|/)NOTICE$)' <<<"$files" >/dev/null; then
-              code=false
-              echo "only docs changed: skipping the build and tests"
+            if [ -n "$listed" ] && [ "$(grep -c . <<<"$listed")" = "${{ github.event.pull_request.changed_files }}" ]; then
+              rest=$(grep -v -E '(\.md$|^docs/|^skills/|^LICENSE$|(^|/)NOTICE$)' <<<"$files") || [ $? = 1 ]
+              if [ -z "$rest" ]; then
+                code=false
+                echo "only docs changed: skipping the build and tests"
+              # Go tests read the fixtures. The merge queue runs the Go tests
+              # for every pull request.
+              elif ! grep -v '^admin/' <<<"$rest" >/dev/null && ! grep '^admin/src/pt/fixtures/' <<<"$rest" >/dev/null; then
+                go=false
+                echo "only the admin changed: skipping the Go tests until the merge queue"
+              fi
             fi
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "go=$go" >> "$GITHUB_OUTPUT"
 
   check:
     needs: scope
@@ -99,6 +109,8 @@ jobs:
           bun-version: "1.5"
       - run: scripts/check.sh
         if: needs.scope.outputs.code != 'false'
+        env:
+          SKIP_GO_TESTS: ${{ needs.scope.outputs.go == 'false' }}
       - name: govulncheck
         if: needs.scope.outputs.code != 'false'
         working-directory: api

@@ -126,7 +126,7 @@ func main() {
 			fatal("bot auth signer", err)
 		}
 	}
-	settings := deploy.Settings{Debounce: cfg.DeployDebounce}
+	settings := deploySettings(cfg)
 	// The hook store needs the River client so each delivery job and its deploy
 	// row commit together; the deploy worker is registered after both exist.
 	var settingsStore *sitesettings.Store
@@ -235,6 +235,7 @@ func main() {
 			webhooks.ManualQueue: {MaxWorkers: 2},
 			webhooks.TestQueue:   {MaxWorkers: 2},
 			exports.Queue:        {MaxWorkers: 1},
+			deploy.SiteZipQueue:  {MaxWorkers: 1},
 			importer.Queue:       {MaxWorkers: 1},
 			backups.Queue:        {MaxWorkers: 1},
 			logarchive.Queue:     {MaxWorkers: 1},
@@ -250,8 +251,18 @@ func main() {
 		hookConfigs = append(hookConfigs, deploy.HookConfig{Name: hook.Name, URL: hook.URL})
 	}
 	hookStore := deploy.NewHookStore(pool, jobs, hookConfigs)
-	publishers := newPublishers(cfg, pool, staticActive, hookStore)
+	publishers := newPublishers(cfg, pool, staticActive, hookStore, mediaDriver)
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...).WithModel(contentModel.Manifest().ModelHash))
+	zipMedia := mediaDriver
+	if cfg.MediaPublicURL != "" {
+		zipMedia = nil
+	}
+	siteZips := deploy.NewSiteZipStore(pool, jobs, &deploy.StaticPublisher{
+		Pool: pool, OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
+		BuildCmd: cfg.StaticBuildCmd, Timeout: cfg.StaticBuildTimeout,
+		APIURL: cfg.CMSAPIURL, RendererOrigin: cfg.RenderOriginURL, Media: zipMedia,
+	}, cfg.SiteURL)
+	river.AddWorker(workers, deploy.NewSiteZipWorker(siteZips))
 	river.AddWorker(workers, deploy.NewHookWorker(pool, hookConfigs, cfg.DeployHookSecret, signer))
 	if mailer != nil {
 		notificationStore.SetEmailJobs(jobs)
@@ -434,10 +445,16 @@ func main() {
 		Hits:           cacheHits,
 		BotAuthKey:     signingKey,
 		DevRenderer:    cfg.Environment == "development",
+
+		PublicInteractiveOrigin: cfg.PublicInteractiveOrigin,
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
 			p, err := settingsCache.Public(ctx)
+			icon := sitecache.SiteIcon{}
+			if p.SiteIcon != nil {
+				icon = sitecache.SiteIcon{URL: p.SiteIcon.URL, Version: p.SiteIcon.Version}
+			}
 			return sitecache.SiteBehavior{
-				MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt,
+				MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt, SiteIcon: icon,
 				Static:          p.RenderMode == sitesettings.RenderStatic,
 				SearchForAgents: p.AgentSettings != nil && p.AgentSettings.Surfaces.SearchForAgents != nil && *p.AgentSettings.Surfaces.SearchForAgents,
 				CacheLifetimes:  p.CacheLifetimes, LanguageRoots: p.LanguageRoots, CDNPurgeOff: p.CDNPurgeOff,
@@ -533,56 +550,63 @@ func main() {
 	if err != nil {
 		fatal("comment form key", err)
 	}
-	app := httpapi.New(httpapi.Deps{
-		Pool:                     pool,
-		Store:                    contentStore,
-		ContentModel:             contentModel,
-		Releases:                 releases.NewStore(pool, contentStore),
-		Redirects:                redirectStore,
-		Auth:                     authStore,
-		TwoFactorEnabled:         cfg.TwoFactorEnabled,
-		PasskeysEnabled:          cfg.PasskeysEnabled,
-		Deploys:                  notifier,
-		DeployHooks:              hookStore,
-		SiteURL:                  cfg.SiteURL,
-		RenderOrigin:             cfg.RenderOriginURL,
-		SectionStyles:            sectionStyles,
-		SiteName:                 cfg.SiteName,
-		Media:                    mediaStore,
-		MediaMaxBytes:            int64(cfg.MediaMaxMB) << 20,
-		LogRequests:              cfg.LogRequests,
-		Menus:                    menuStore,
-		Globals:                  globals.NewStore(pool, notifier),
-		Terms:                    termStore,
-		Webhooks:                 webhooks.NewStore(pool, jobs, webhookSecrets, cfg.WebhookAllowPrivate),
-		Previews:                 previewStore,
-		TrustedProxies:           trustedProxies,
-		PublicSearchRate:         cfg.PublicSearchRate,
-		SiteKey:                  siteKey,
-		CommentTokens:            commentTokens,
-		AdminSearchRate:          cfg.AdminSearchRate,
-		EntrySaveRate:            cfg.EntrySaveRate,
-		Settings:                 settingsStore,
-		Languages:                languages.NewStore(pool, notifier),
-		Integrations:             integrations.NewStore(pool),
-		Email:                    emailStore,
-		Backups:                  backupStore,
-		Exports:                  exports.NewStore(pool, jobs, exportDriver),
-		Imports:                  importer.NewStore(pool, jobs, exportDriver),
-		SiteSettings:             publicSettings,
-		SettingsCache:            settingsCache,
-		Notifications:            notificationStore,
-		Events:                   adminEventsHub,
-		CachePing:                cachePing,
-		CacheOff:                 cfg.PageCache == "off",
-		AnalyticsAPIKeySet:       cfg.AnalyticsAPIKey != "",
-		Analytics:                analyticsStore,
-		ReadinessLocal:           cfg.Environment != "production",
-		SignedBots:               signedBots,
-		CacheHits:                cacheHits,
-		CloudflarePagesProject:   pagesProject,
-		CloudflarePagesOutputDir: pagesOutputDir,
-	})
+	apiDeps := httpapi.Deps{
+		Pool:                        pool,
+		Store:                       contentStore,
+		ContentModel:                contentModel,
+		Releases:                    releases.NewStore(pool, contentStore),
+		Redirects:                   redirectStore,
+		Auth:                        authStore,
+		TwoFactorEnabled:            cfg.TwoFactorEnabled,
+		PasskeysEnabled:             cfg.PasskeysEnabled,
+		Deploys:                     notifier,
+		DeployHooks:                 hookStore,
+		SiteURL:                     cfg.SiteURL,
+		RenderOrigin:                cfg.RenderOriginURL,
+		SectionStyles:               sectionStyles,
+		SiteName:                    cfg.SiteName,
+		Media:                       mediaStore,
+		MediaMaxBytes:               int64(cfg.MediaMaxMB) << 20,
+		LogRequests:                 cfg.LogRequests,
+		Menus:                       menuStore,
+		Globals:                     globals.NewStore(pool, notifier),
+		Terms:                       termStore,
+		Webhooks:                    webhooks.NewStore(pool, jobs, webhookSecrets, cfg.WebhookAllowPrivate),
+		Previews:                    previewStore,
+		TrustedProxies:              trustedProxies,
+		PublicSearchRate:            cfg.PublicSearchRate,
+		SiteKey:                     siteKey,
+		CommentTokens:               commentTokens,
+		AdminSearchRate:             cfg.AdminSearchRate,
+		EntrySaveRate:               cfg.EntrySaveRate,
+		Settings:                    settingsStore,
+		Languages:                   languages.NewStore(pool, notifier),
+		Integrations:                integrations.NewStore(pool),
+		Email:                       emailStore,
+		Backups:                     backupStore,
+		Exports:                     exports.NewStore(pool, jobs, exportDriver),
+		Imports:                     importer.NewStore(pool, jobs, exportDriver),
+		SiteZips:                    siteZips,
+		SiteSettings:                publicSettings,
+		SettingsCache:               settingsCache,
+		Notifications:               notificationStore,
+		Events:                      adminEventsHub,
+		CachePing:                   cachePing,
+		CacheOff:                    cfg.PageCache == "off",
+		AnalyticsAPIKeySet:          cfg.AnalyticsAPIKey != "",
+		Analytics:                   analyticsStore,
+		ReadinessLocal:              cfg.Environment != "production",
+		SignedBots:                  signedBots,
+		CacheHits:                   cacheHits,
+		CloudflarePagesProject:      pagesProject,
+		CloudflarePagesOutputDir:    pagesOutputDir,
+		PublishingHostEnv:           publishingHostEnvironment(cfg),
+		PublishingUploadsConfigured: slices.Contains(cfg.Publishers, "static") && slices.Contains(cfg.Publishers, "pages"),
+	}
+	if hostConnections := hostConnectionsFor(cfg, pool); hostConnections != nil {
+		apiDeps.HostConnections = hostConnections
+	}
+	app := httpapi.New(apiDeps)
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)
 	if err != nil {

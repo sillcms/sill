@@ -6,7 +6,7 @@ import { entryMarkdown, htmlPathForMirror, markdownMirrorPath } from "../lib/mar
 import { withGlobals } from "../lib/globals";
 import { isStaticOutput } from "../lib/mode";
 import { entryPath, staticEntryPaths } from "../lib/paths";
-import { resolveRequestPath } from "../lib/resolve";
+import { redirectResponse, resolveRequestPath } from "../lib/resolve";
 
 type Props = { entry: Entry; langs: Language[]; settings: SiteSettings; model: ContentModel };
 
@@ -48,6 +48,12 @@ export async function markdownCopyResponse({ locals, props, request, site }: Mar
     if (!surfaceOn(settings, "markdown_copies")) return notFound();
     const htmlPath = htmlPathForMirror(new URL(request.url).pathname);
     const resolution = htmlPath ? resolveRequestPath(htmlPath, langs, settings, model) : { kind: "not-found" as const };
+    if (resolution.kind === "redirect") {
+      const mirror = markdownMirrorPath(resolution.location);
+      // Only entries have a Markdown copy.
+      if (mirror === "" || resolveRequestPath(resolution.location, langs, settings, model).kind !== "entry") return notFound();
+      return redirectResponse(resolution, mirror);
+    }
     if (resolution.kind !== "entry") return notFound();
     entry = (await publishedEntry(resolution.type, resolution.lang, resolution.slug))?.entry;
   }

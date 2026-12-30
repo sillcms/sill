@@ -218,14 +218,27 @@ func (s *countingSource) Public(ctx context.Context) (settings.Public, error) {
 	return s.inner.Public(ctx)
 }
 
-type statementCounter struct{ n atomic.Int64 }
+type statementCounter struct {
+	n atomic.Int64
+	// purgeChecks counts the purge listener's finished checks for missed purges.
+	purgeChecks atomic.Int64
+}
 
-func (c *statementCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+type purgeCheckKey struct{}
+
+func (c *statementCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	c.n.Add(1)
+	if strings.Contains(data.SQL, "FROM purge_generations") {
+		return context.WithValue(ctx, purgeCheckKey{}, true)
+	}
 	return ctx
 }
 
-func (c *statementCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+func (c *statementCounter) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	if ctx.Value(purgeCheckKey{}) != nil {
+		c.purgeChecks.Add(1)
+	}
+}
 
 // With the page cache on, the public settings carry the analytics script
 // settings from the in-memory snapshot, so visitor requests add no query.
@@ -286,18 +299,12 @@ func TestPublicAnalyticsServedFromSettingsCache(t *testing.T) {
 		Pool: traced, Store: sitecache.NewMemoryStore(1 << 20), Channel: channel, Settings: cache,
 	}
 	go func() { _ = listener.Run(listenerCtx) }()
-	listenQuery := `LISTEN "` + channel + `"`
+	// The listener first listens and then checks for missed purges. A purge sent
+	// between the two is found by both and reloads the settings twice.
 	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var n int
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query = $1`, listenQuery).Scan(&n); err != nil {
-			t.Fatalf("find settings listener: %v", err)
-		}
-		if n == 1 {
-			break
-		}
+	for counter.purgeChecks.Load() == 0 {
 		if time.Now().After(deadline) {
-			t.Fatal("settings listener did not start listening")
+			t.Fatal("settings listener did not check for missed purges")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

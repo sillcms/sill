@@ -227,12 +227,14 @@ type verifiedMedia struct {
 }
 
 type verifiedBundle struct {
-	source      bundleSource
-	entries     []content.ImportEntry
-	media       []verifiedMedia
-	maxUpload   int64
-	siteURL     string
-	defaultLang string
+	source              bundleSource
+	entries             []content.ImportEntry
+	media               []verifiedMedia
+	maxUpload           int64
+	siteURL             string
+	defaultLang         string
+	defaultShareImageID *uuid.UUID
+	siteIconID          *uuid.UUID
 }
 
 func verifyBundle(source bundleSource, maxUpload int64) (*verifiedBundle, error) {
@@ -338,10 +340,43 @@ func verifyBundle(source bundleSource, maxUpload int64) (*verifiedBundle, error)
 	if err != nil {
 		return nil, err
 	}
+	if err := checkBundleMediaSettings(manifest.DefaultShareImageID, manifest.SiteIconID, mediaFiles); err != nil {
+		return nil, err
+	}
 	return &verifiedBundle{
 		source: source, entries: entries, media: mediaFiles, maxUpload: maxUpload,
 		siteURL: manifest.SiteURL, defaultLang: manifest.DefaultLang,
+		defaultShareImageID: manifest.DefaultShareImageID, siteIconID: manifest.SiteIconID,
 	}, nil
+}
+
+// checkBundleMediaSettings applies the settings form's media rules to the
+// files a bundle says those settings choose.
+func checkBundleMediaSettings(shareImage, siteIcon *uuid.UUID, files []verifiedMedia) error {
+	byID := make(map[uuid.UUID]verifiedMedia, len(files))
+	for _, file := range files {
+		byID[file.item.ID] = file
+	}
+	if shareImage != nil {
+		file, ok := byID[*shareImage]
+		if !ok {
+			return fmt.Errorf("manifest default_share_image_id names media %s that is not in the bundle", *shareImage)
+		}
+		if !strings.HasPrefix(file.item.Upload.MIME, "image/") {
+			return fmt.Errorf("manifest default_share_image_id names media %s, which is not an image", *shareImage)
+		}
+	}
+	if siteIcon != nil {
+		file, ok := byID[*siteIcon]
+		if !ok {
+			return fmt.Errorf("manifest site_icon_id names media %s that is not in the bundle", *siteIcon)
+		}
+		upload := file.item.Upload
+		if upload.MIME != "image/png" || upload.Width == nil || upload.Height == nil || *upload.Width != *upload.Height || *upload.Width < 512 {
+			return fmt.Errorf("manifest site_icon_id names media %s, which is not a square PNG of at least 512 pixels", *siteIcon)
+		}
+	}
+	return nil
 }
 
 func readBundleManifest(source bundleSource) (exports.Manifest, error) {
@@ -533,33 +568,33 @@ func importBundleCommand(opts entriesImportOptions, stdout, stderr io.Writer) er
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	pool, contentStore, mediaStore, driver, err := openBundleStores(ctx, cfg)
+	pool, contentStore, mediaStore, driver, notifier, err := openBundleStores(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-	return runVerifiedBundleImport(ctx, verified, pool, contentStore, mediaStore, driver, stdout, stderr)
+	return runVerifiedBundleImport(ctx, verified, pool, contentStore, mediaStore, driver, notifier, stdout, stderr)
 }
 
-func openBundleStores(ctx context.Context, cfg config.Config) (*pgxpool.Pool, *content.Store, *media.Store, storage.Creator, error) {
+func openBundleStores(ctx context.Context, cfg config.Config) (*pgxpool.Pool, *content.Store, *media.Store, storage.Creator, deploy.PublicChangeNotifier, error) {
 	pool, err := openPool(ctx)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
 	if err != nil {
 		pool.Close()
-		return nil, nil, nil, nil, fmt.Errorf("river: %w", err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("river: %w", err)
 	}
 	driver, err := newCLIMediaDriver(cfg)
 	if err != nil {
 		pool.Close()
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	notifier := deploy.NewNotifier(jobs, deploy.Settings{Debounce: 30 * time.Second})
 	contentStore := content.NewStore(pool, notifier).WithEntryEvents(webhooks.NewNotifier(jobs, cfg.SiteURL))
 	mediaStore := media.NewStore(pool, driver, notifier, nil)
-	return pool, contentStore, mediaStore, driver, nil
+	return pool, contentStore, mediaStore, driver, notifier, nil
 }
 
 func newCLIMediaDriver(cfg config.Config) (storage.Creator, error) {

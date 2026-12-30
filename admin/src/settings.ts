@@ -104,6 +104,7 @@ export function lifetimeHelp(help: string, typed: string, defaultSeconds: number
 export const SettingsFormSchema = z.object({
   site_url: z.string().trim().max(2048, 'Use at most 2048 characters.'),
   default_share_image_id: uuidOrEmpty,
+  site_icon_id: uuidOrEmpty,
   google_site_verification: z
     .string()
     .trim()
@@ -200,6 +201,7 @@ export function settingsFormValues(settings: SiteSettings, activeLanguages: read
   return {
     site_url: settings.site_url,
     default_share_image_id: settings.default_share_image_id ?? '',
+    site_icon_id: settings.site_icon_id ?? '',
     google_site_verification: settings.google_site_verification,
     bing_site_verification: settings.bing_site_verification,
     timezone: settings.timezone,
@@ -231,6 +233,7 @@ export function settingsFormValues(settings: SiteSettings, activeLanguages: read
 const settingsServerKeys = [
   'site_url',
   'default_share_image_id',
+  'site_icon_id',
   'google_site_verification',
   'bing_site_verification',
   'timezone',
@@ -283,6 +286,7 @@ export function settingsInput(values: SettingsFormValues, updatedAt: string | un
   return {
     updated_at: updatedAt ?? NEVER_SAVED,
     default_share_image_id: values.default_share_image_id || null,
+    site_icon_id: values.site_icon_id || null,
     google_site_verification: values.google_site_verification,
     bing_site_verification: values.bing_site_verification,
     timezone: values.timezone,

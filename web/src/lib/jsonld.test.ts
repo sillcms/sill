@@ -45,6 +45,44 @@ test("jsonLdGraph builds one connected graph for a post", () => {
   expect(result["@graph"][3]).toMatchObject({ itemListElement: [{ position: 1 }, { position: 2 }, { position: 3 }] });
 });
 
+
+test("a static export writes an API media image in JSON-LD on the site origin", () => {
+  const before = process.env.STATIC_MEDIA_COPIED;
+  process.env.STATIC_MEDIA_COPIED = "1";
+  try {
+    const result = jsonLdGraph({
+      entry: { ...entry, seo: { og_image: "http://localhost:4321/media/hello.jpg" } },
+      langs,
+      site: "https://example.test",
+      canonical: "https://example.test/blog/hello/",
+      siteName: "Example Site",
+    });
+    expect(result["@graph"][2]).toMatchObject({ image: "https://example.test/media/hello.jpg" });
+  } finally {
+    if (before === undefined) delete process.env.STATIC_MEDIA_COPIED;
+    else process.env.STATIC_MEDIA_COPIED = before;
+  }
+});
+
+test("a static export writes an API media logo in JSON-LD on the site origin", () => {
+  const before = process.env.STATIC_MEDIA_COPIED;
+  process.env.STATIC_MEDIA_COPIED = "1";
+  try {
+    const result = jsonLdGraph({
+      entry,
+      langs,
+      site: "https://example.test",
+      canonical: "https://example.test/blog/hello/",
+      siteName: "Example Site",
+      logoUrl: "http://localhost:8795/media/logo.png",
+    });
+    expect(result["@graph"][1]).toMatchObject({ logo: "https://example.test/media/logo.png" });
+  } finally {
+    if (before === undefined) delete process.env.STATIC_MEDIA_COPIED;
+    else process.env.STATIC_MEDIA_COPIED = before;
+  }
+});
+
 test("jsonLdGraph omits optional logo and image", () => {
   const result = jsonLdGraph({
     entry: { ...entry, type: "page", slug: "about", seo: {} },

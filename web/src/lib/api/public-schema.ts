@@ -493,6 +493,15 @@ export interface components {
             agent_settings_unreadable?: boolean;
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
             default_share_image?: string;
+            /** @description The square PNG chosen as the site icon; absent when none is set or the media item is gone */
+            site_icon?: {
+                /** @description Site path of the file */
+                url: string;
+                width: number;
+                height: number;
+                /** @description First 8 hex characters of the file's sha256, so that a replaced file gets new addresses */
+                version: string;
+            };
             google_site_verification?: string;
             bing_site_verification?: string;
             languages: {

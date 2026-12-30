@@ -17,7 +17,8 @@ import (
 	"gocms/api/internal/storage"
 )
 
-func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.ModeReader, hookStore *deploy.HookStore) []deploy.Publisher {
+func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.ModeReader, hookStore *deploy.HookStore, mediaDriver storage.Driver) []deploy.Publisher {
+	hostConnections := hostConnectionsFor(cfg, pool)
 	publishers := make([]deploy.Publisher, 0, len(cfg.Publishers)+1)
 	// The redirect cache is invalidated by cache-purge notifications even when
 	// page caching is off or the cache publisher is not configured.
@@ -27,17 +28,21 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.Mo
 	for _, name := range cfg.Publishers {
 		switch name {
 		case "static":
+			if cfg.MediaPublicURL != "" {
+				mediaDriver = nil
+			}
 			staticPublisher = &deploy.StaticPublisher{
 				Pool: pool, OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
 				BuildCmd: cfg.StaticBuildCmd, Timeout: cfg.StaticBuildTimeout,
-				APIURL: cfg.CMSAPIURL, Active: staticActive,
+				APIURL: cfg.CMSAPIURL, RendererOrigin: cfg.RenderOriginURL, Active: staticActive, Media: mediaDriver,
 			}
 		case "pages":
 			pagesPublisher = &deploy.PagesPublisher{
 				OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
 				AccountID: cfg.CloudflareAccountID, Token: string(cfg.CloudflareAPIToken),
 				Project: cfg.CloudflarePagesProject, Branch: cfg.CloudflarePagesBranch,
-				SiteURL: cfg.SiteURL, Active: staticActive,
+				SiteURL: cfg.SiteURL, Active: staticActive, Connections: hostConnections,
+				Host: deploy.NewCloudflareHost(nil),
 			}
 		}
 	}
@@ -156,4 +161,33 @@ func cdnTagHeader(cfg config.Config) string {
 // media-file-version:<version>:<key>), which only a URL purge can use.
 func isMediaFileTag(tag string) bool {
 	return strings.HasPrefix(tag, media.FileTagPrefix) || strings.HasPrefix(tag, media.FileVersionTagPrefix)
+}
+
+// hostConnectionsFor opens the admin-saved host connection store. The derived
+// key cannot fail once the configured secret is non-empty.
+func hostConnectionsFor(cfg config.Config, pool *pgxpool.Pool) *deploy.HostConnectionStore {
+	if pool == nil || cfg.SessionEncryptionKey == "" {
+		return nil
+	}
+	connections, err := deploy.NewHostConnectionStore(pool, string(cfg.SessionEncryptionKey))
+	if err != nil {
+		panic("host connection sealing key: " + err.Error())
+	}
+	return connections
+}
+
+// deploySettings are the settings publishes are queued and run with.
+func deploySettings(cfg config.Config) deploy.Settings {
+	return deploy.Settings{Debounce: cfg.DeployDebounce, HostFromEnvironment: publishingHostEnvironment(cfg) != nil}
+}
+
+// publishingHostEnvironment describes the Cloudflare connection in the process
+// environment. It is nil unless the connection is complete and the pages
+// publisher that uses it is on: configuration loading rejects a partial one
+// only when that publisher is on.
+func publishingHostEnvironment(cfg config.Config) *deploy.HostEnvironment {
+	if cfg.CloudflareAccountID == "" || cfg.CloudflareAPIToken == "" || cfg.CloudflarePagesProject == "" || !slices.Contains(cfg.Publishers, "pages") {
+		return nil
+	}
+	return &deploy.HostEnvironment{Kind: "cloudflare", Project: cfg.CloudflarePagesProject}
 }

@@ -58,6 +58,8 @@ type RetryRun struct {
 	// ImpersonatorID is the administrator who asked for the retry while
 	// viewing as ActorID.
 	ImpersonatorID *uuid.UUID `json:"impersonator_id,omitempty"`
+	// HostConnectionID is the stored publishing connection at the time of the retry.
+	HostConnectionID *uuid.UUID `json:"host_connection_id,omitempty"`
 }
 
 func (StaticDeployArgs) Kind() string { return "static_deploy" }
@@ -81,6 +83,9 @@ func (StaticDeployArgs) InsertOpts() river.InsertOpts {
 
 type Settings struct {
 	Debounce time.Duration
+	// HostFromEnvironment says the server's configuration names the publishing
+	// host, so a publish by hand is not queued for a stored connection.
+	HostFromEnvironment bool
 }
 
 // PurgeGeneration is the durable generation at which a tag was last purged.
@@ -103,6 +108,10 @@ type PublishEvent struct {
 	// batch that did not come from a named change.
 	ActorID *uuid.UUID
 	Summary string
+	// HostConnectionID is the stored publishing connection that the newest
+	// publish by hand in the batch was queued for. It is nil for a batch that
+	// holds none.
+	HostConnectionID *uuid.UUID
 	// jobID is the River job that runs the batch and lastChange the id of the
 	// newest pending change in it, so a publisher can tell a retried batch from
 	// a new one. jobID is zero outside a job.
@@ -202,6 +211,9 @@ type Change struct {
 	// ImpersonatorID is the administrator who made the write while viewing
 	// the admin as ActorID; nil otherwise.
 	ImpersonatorID *uuid.UUID
+	// HostConnectionID is the stored publishing connection a publish by hand is
+	// for. TriggerTx and RetryTx set it.
+	HostConnectionID *uuid.UUID
 }
 
 // PublicChangeNotifier is told, inside the writing transaction, which publish
@@ -307,8 +319,8 @@ func RecordChangeTx(ctx context.Context, tx pgx.Tx, change Change) error {
 	if change.ImpersonatorID == nil {
 		change.ImpersonatorID = ImpersonatorFrom(ctx)
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary, impersonator_id)
-		VALUES ($1, $2, $3, $4)`, change.Kind, change.ActorID, change.Summary, change.ImpersonatorID)
+	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary, impersonator_id, host_connection_id)
+		VALUES ($1, $2, $3, $4, $5)`, change.Kind, change.ActorID, change.Summary, change.ImpersonatorID, change.HostConnectionID)
 	return err
 }
 
@@ -426,15 +438,37 @@ func (n *Notifier) Trigger(ctx context.Context) error {
 	return err
 }
 
-// TriggerTx records a manual publish and queues it in the same transaction.
+// hostConnectionTx returns the stored publishing connection that a publish by
+// hand queued in tx is for, or nil when there is none.
+func (n *Notifier) hostConnectionTx(ctx context.Context, tx pgx.Tx) (*uuid.UUID, error) {
+	if n.settings.HostFromEnvironment {
+		return nil, nil
+	}
+	var id uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT id FROM host_connections`).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the publishing connection: %w", err)
+	}
+	return &id, nil
+}
+
+// TriggerTx records a manual publish and queues it in the same transaction. The
+// publish reaches only the publishing connection that exists now.
 func (n *Notifier) TriggerTx(ctx context.Context, tx pgx.Tx, change Change) error {
 	if change.Kind == "" {
 		change.Kind = KindRepublish
 	}
+	var err error
+	if change.HostConnectionID, err = n.hostConnectionTx(ctx, tx); err != nil {
+		return err
+	}
 	if err := RecordChangeTx(ctx, tx, change); err != nil {
 		return err
 	}
-	_, err := n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "manual"}, nil)
+	_, err = n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "manual"}, nil)
 	return err
 }
 
@@ -463,8 +497,12 @@ func (n *Notifier) RetryTx(ctx context.Context, tx pgx.Tx, runID int64, change C
 	if queued {
 		return ErrRetryQueued
 	}
-	retry := &RetryRun{ID: uuid.New(), Of: runID, Kind: change.Kind, ActorID: change.ActorID, Summary: change.Summary, ImpersonatorID: change.ImpersonatorID}
-	_, err := n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "manual", Retry: retry}, nil)
+	connectionID, err := n.hostConnectionTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	retry := &RetryRun{ID: uuid.New(), Of: runID, Kind: change.Kind, ActorID: change.ActorID, Summary: change.Summary, ImpersonatorID: change.ImpersonatorID, HostConnectionID: connectionID}
+	_, err = n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "manual", Retry: retry}, nil)
 	return err
 }
 
@@ -575,7 +613,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	}
 	event := PublishEvent{
 		Reason: job.Args.Reason, Tags: uniqueTags(tags), ChangedAt: changedAt, AddressPurge: run.addressPurge,
-		ActorID: run.actorID, Summary: run.summary, static: mode, buildLocked: buildsStatic, report: report,
+		ActorID: run.actorID, Summary: run.summary, HostConnectionID: run.hostConnectionID, static: mode, buildLocked: buildsStatic, report: report,
 		runID: run.id, pagesConfigured: pagesConfigured, pagesProject: pagesProject, pagesSiteURL: pagesSiteURL,
 	}
 	if job.Args.Retry != nil {
@@ -589,7 +627,9 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	}
 	notifyDeploy(ctx, w.pool, run.id, "running")
 
-	publishErr := w.publish(ctx, event)
+	errs := w.publish(ctx, event)
+	publishErr := errors.Join(errs...)
+	run.connectionGone = len(errs) == 1 && errors.Is(errs[0], ErrHostConnectionChanged)
 	// The job context may have expired with the build; the outcome is still recorded.
 	if err := w.finishRun(context.WithoutCancel(ctx), run, publishErr, report); err != nil {
 		return errors.Join(publishErr, err)
@@ -601,12 +641,15 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	notifyDeploy(context.WithoutCancel(ctx), w.pool, run.id, status)
 	if publishErr != nil {
 		slog.ErrorContext(ctx, "deploy failed", "event", "deploy.failed", "deploy_id", run.id, "err", publishErr)
-		return publishErr
+		if !run.connectionGone {
+			return publishErr
+		}
+	} else {
+		slog.InfoContext(ctx, "deploy succeeded", "event", "deploy.succeeded", "deploy_id", run.id)
 	}
-	slog.InfoContext(ctx, "deploy succeeded", "event", "deploy.succeeded", "deploy_id", run.id)
 	if job.Args.Retry != nil {
 		// Pending work runs in a job of its own; snoozing would run the retry
-		// twice. The retry has succeeded, so a failure here must not fail it.
+		// twice. The retry is over, so a failure here must not fail it.
 		if err := w.queuePending(ctx); err != nil {
 			slog.ErrorContext(ctx, "queue pending publish work after a retry", "event", "deploy.pending_queue_failed", "deploy_id", run.id, "err", err)
 		}
@@ -671,6 +714,12 @@ type startedRun struct {
 	impersonatorID *uuid.UUID
 	summary        string
 	addressPurge   bool
+	// hostConnectionID is PublishEvent.HostConnectionID.
+	hostConnectionID *uuid.UUID
+	// connectionGone says that all that failed was a publish by hand whose
+	// connection no longer exists. No other attempt can help it, so the run
+	// stays failed and puts no work back: the next upload holds the whole site.
+	connectionGone bool
 }
 
 // payloadTag is one drained tag with the values a retry restores.
@@ -697,12 +746,13 @@ type runPayload struct {
 }
 
 type payloadChange struct {
-	ID             int64      `json:"id"`
-	Kind           string     `json:"kind"`
-	ActorID        *uuid.UUID `json:"actor_id"`
-	ImpersonatorID *uuid.UUID `json:"impersonator_id,omitempty"`
-	Summary        string     `json:"summary"`
-	At             time.Time  `json:"at"`
+	ID               int64      `json:"id"`
+	Kind             string     `json:"kind"`
+	ActorID          *uuid.UUID `json:"actor_id"`
+	ImpersonatorID   *uuid.UUID `json:"impersonator_id,omitempty"`
+	Summary          string     `json:"summary"`
+	At               time.Time  `json:"at"`
+	HostConnectionID *uuid.UUID `json:"host_connection_id,omitempty"`
 }
 
 // interruptedReason is the failure_reason of a run whose worker stopped
@@ -789,7 +839,7 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 			recoveredTags = append(recoveredTags, payload.Tags...)
 			for _, c := range payload.Changes {
 				recoveredChanges = append(recoveredChanges, pendingChange{
-					Change: Change{Kind: c.Kind, ActorID: c.ActorID, Summary: c.Summary, ImpersonatorID: c.ImpersonatorID},
+					Change: Change{Kind: c.Kind, ActorID: c.ActorID, Summary: c.Summary, ImpersonatorID: c.ImpersonatorID, HostConnectionID: c.HostConnectionID},
 					id:     c.ID,
 					at:     c.At,
 				})
@@ -798,6 +848,14 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 		r.tags = mergePayloadTags(recoveredTags, drainedTags)
 		r.changes = append(recoveredChanges, drainedChanges...)
 		sort.Slice(r.changes, func(i, j int) bool { return r.changes[i].id < r.changes[j].id })
+		for _, c := range r.changes {
+			if c.HostConnectionID != nil {
+				r.hostConnectionID = c.HostConnectionID
+			}
+		}
+		// An address purge uploads nothing, so one that took a publish by hand
+		// with it runs as that publish.
+		r.addressPurge = r.addressPurge && r.hostConnectionID == nil
 		for _, tag := range r.tags {
 			if tag.ChangedAt.After(r.changedAt) {
 				r.changedAt = tag.ChangedAt
@@ -842,7 +900,7 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 // work, which stays with the jobs that queued it. The payload lets a later run
 // mark this one failed if its worker dies; it holds no work to take over.
 func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int64, buildsStatic bool) (startedRun, error) {
-	r := startedRun{actorID: retry.ActorID, impersonatorID: retry.ImpersonatorID, summary: retry.Summary}
+	r := startedRun{actorID: retry.ActorID, impersonatorID: retry.ImpersonatorID, summary: retry.Summary, hostConnectionID: retry.HostConnectionID}
 	payload, err := json.Marshal(newRunPayload(r))
 	if err != nil {
 		return startedRun{}, fmt.Errorf("start retried deploy run: %w", err)
@@ -901,7 +959,7 @@ func newRunPayload(r startedRun) runPayload {
 	p := runPayload{Tags: append([]payloadTag(nil), r.tags...), Changes: []payloadChange{}, ActorID: r.actorID, AddressPurge: r.addressPurge}
 	for _, c := range r.changes {
 		p.Changes = append(p.Changes, payloadChange{
-			ID: c.id, Kind: c.Kind, ActorID: c.ActorID, ImpersonatorID: c.ImpersonatorID, Summary: c.Summary, At: c.at,
+			ID: c.id, Kind: c.Kind, ActorID: c.ActorID, ImpersonatorID: c.ImpersonatorID, Summary: c.Summary, At: c.at, HostConnectionID: c.HostConnectionID,
 		})
 	}
 	return p
@@ -984,13 +1042,13 @@ func drainPendingTagsTx(ctx context.Context, tx pgx.Tx) ([]payloadTag, error) {
 
 // drainPendingChangesTx takes every pending change in the order it was written.
 func drainPendingChangesTx(ctx context.Context, tx pgx.Tx) ([]pendingChange, error) {
-	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_changes RETURNING id, kind, actor_id, summary, created_at, impersonator_id`)
+	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_changes RETURNING id, kind, actor_id, summary, created_at, impersonator_id, host_connection_id`)
 	if err != nil {
 		return nil, fmt.Errorf("drain publish changes: %w", err)
 	}
 	changes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pendingChange, error) {
 		var c pendingChange
-		err := row.Scan(&c.id, &c.Kind, &c.ActorID, &c.Summary, &c.at, &c.ImpersonatorID)
+		err := row.Scan(&c.id, &c.Kind, &c.ActorID, &c.Summary, &c.at, &c.ImpersonatorID, &c.HostConnectionID)
 		return c, err
 	})
 	if err != nil {
@@ -1100,9 +1158,9 @@ func countSummary(n int) string {
 	return fmt.Sprintf("%d changes", n)
 }
 
-// finishRun records the run's outcome. A failed run puts its drained work back
-// in the same transaction, for River's retry: tags written by newer publishes
-// already exist and are kept.
+// finishRun records the run's outcome. A failed run that River tries again puts
+// its drained work back in the same transaction: tags written by newer
+// publishes already exist and are kept.
 func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, report *runReport) error {
 	status, detail, reason, page := "succeeded", "", "", ""
 	if publishErr != nil {
@@ -1113,7 +1171,7 @@ func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, 
 		if err := setLockTimeoutTx(ctx, tx); err != nil {
 			return fmt.Errorf("finish deploy run: %w", err)
 		}
-		if publishErr != nil {
+		if publishErr != nil && !r.connectionGone {
 			if err := lockPendingTx(ctx, tx); err != nil {
 				return err
 			}
@@ -1171,8 +1229,8 @@ func restoreChangesTx(ctx context.Context, tx pgx.Tx, changes []pendingChange) e
 				actorID = nil
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (id, kind, actor_id, summary, created_at, impersonator_id)
-			VALUES ($1, $2, $3, $4, $5, $6)`, c.id, c.Kind, actorID, c.Summary, c.at, c.ImpersonatorID); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (id, kind, actor_id, summary, created_at, impersonator_id, host_connection_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`, c.id, c.Kind, actorID, c.Summary, c.at, c.ImpersonatorID, c.HostConnectionID); err != nil {
 			return err
 		}
 	}
@@ -1214,14 +1272,15 @@ func (w *Worker) readStaticMode(ctx context.Context, q RowQuerier) (*staticMode,
 	return mode, builds
 }
 
-func (w *Worker) publish(ctx context.Context, event PublishEvent) error {
+// publish runs every publisher and returns the errors of those that failed.
+func (w *Worker) publish(ctx context.Context, event PublishEvent) []error {
 	var errs []error
 	for _, publisher := range w.publishers {
 		if err := publisher.Publish(ctx, event); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	return errors.Join(errs...)
+	return errs
 }
 
 // drainPendingTags atomically takes every currently pending tag. Each row can

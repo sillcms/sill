@@ -53,6 +53,18 @@ The logo is shown at most 40 pixels high and 200 pixels wide, on light and on da
 is readable on both. An image used as a logo counts as used in the media library. Deleting it warns first and names
 the theme; the header then goes back to the site name.
 
+## Site icon
+
+A theme may ship its own `<link rel="icon">` for a site that has chosen none. The icon an administrator chooses in
+**Settings → SEO defaults** wins over it: the renderer leaves the theme's `icon`, `shortcut icon` and
+`apple-touch-icon` links out and adds the site icon's PNG links, whatever order the theme wrote their attributes
+in. With no site icon, the theme's links are sent unchanged.
+
+This is central renderer behaviour, so a theme from outside the repository needs no change. The setting accepts a
+square PNG of at least 512 pixels; the renderer uses the existing image pipeline for the 32-pixel browser icon and
+the 180-pixel Apple touch icon, and `/favicon.ico` answers the image. Deleting the file from the media library clears
+the setting.
+
 ## Preview
 
 The preview in Settings → Theme draws the site's own published pages with the theme and options on screen, saved or

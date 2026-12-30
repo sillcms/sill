@@ -52,7 +52,7 @@ Only the page and its Markdown copy change. `robots.txt`, `tdmrep.json` and ever
   Content-Signal: search=yes, ai-input=yes, ai-train=no
 ```
 
-The front door applies such a block only to the one file its path names, and reads nothing from it but `Content-Signal`. A path with a pattern (`*`, `:name`) or any character outside letters, digits, `-` and `_` is ignored. With no entry setting `ai_usage`, `_headers` is the same as before.
+The front door applies such a block only to the one file its path names, and reads nothing from it but `Content-Signal`. A block spells an address in another script percent-encoded, in UTF-8 with uppercase hex, as the site's canonical addresses do: the page at `/blog/café/` has the block `/blog/caf%C3%A9/`. The front door decodes it to the file name. It ignores a path with a pattern (`*`, `:name`), with any character other than ASCII letters, digits, `-`, `_` and `%XX` escapes (and the `.md` ending), or with an escape that decodes to invalid UTF-8, `/`, `\`, `%`, a dot segment or a control character. With no entry setting `ai_usage`, `_headers` is the same as before.
 
 A host that applies `_headers` itself (rather than the front door) adds a page block's headers to the `/*` block's, and may join the two `Content-Signal` values; check how your host merges headers before relying on per-entry values there.
 

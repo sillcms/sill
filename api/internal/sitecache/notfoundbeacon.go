@@ -83,7 +83,7 @@ func (d *frontDoor) beaconPathMissing(c fiber.Ctx, path string) bool {
 	if d.staticMode(c) {
 		if build, err := d.static.currentRoot(); err == nil {
 			_, err := d.static.resolve(build, path)
-			return errors.Is(err, os.ErrNotExist)
+			return errors.Is(err, os.ErrNotExist) && d.static.canonicalSpelling(build, path) == ""
 		}
 	}
 	if entry, ok, err := d.cache.Get(ctx, path); err == nil && ok && d.fresh(entry) {
