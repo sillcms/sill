@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -58,8 +59,9 @@ func requestIfMatch(t *testing.T, app *fiber.App, method, path, token, body, ifM
 	return resp.StatusCode, out
 }
 
-func quotedHostVersion(version string) string {
-	return `"` + version + `"`
+// quotedHostVersion takes a decoded connection's version or the bare JSON text.
+func quotedHostVersion(version any) string {
+	return fmt.Sprintf(`"%v"`, version)
 }
 
 func TestPublishingHostStatusReportsWhetherUploadsCanRun(t *testing.T) {
@@ -112,10 +114,9 @@ func TestPublishingHostConnectionVersionsGuardWrites(t *testing.T) {
 		t.Fatalf("connect = %d %s", status, body)
 	}
 	created := dataMap(t, body)
-	id, _ := created["id"].(string)
 	version, _ := created["version"].(string)
-	if id == "" || version != id+":1" {
-		t.Fatalf("connected version = %q for id %q, want the opaque id:1 version", version, id)
+	if version == "" {
+		t.Fatalf("connected version is empty: %s", body)
 	}
 
 	settings := `{"auto_publish":false,"enabled":true}`
@@ -133,8 +134,8 @@ func TestPublishingHostConnectionVersionsGuardWrites(t *testing.T) {
 	}
 	saved := dataMap(t, body)
 	nextVersion, _ := saved["version"].(string)
-	if nextVersion != id+":2" {
-		t.Fatalf("settings answer version = %q, want %s:2", nextVersion, id)
+	if nextVersion == "" || nextVersion == version {
+		t.Fatalf("settings answer version = %q, want a new one after %q", nextVersion, version)
 	}
 	status, body = requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, settings, quotedHostVersion(version))
 	if status != http.StatusConflict || !strings.Contains(string(body), "changed since it was read") {
@@ -154,7 +155,12 @@ func TestPublishingHostConnectionVersionsGuardWrites(t *testing.T) {
 	if status != http.StatusConflict {
 		t.Fatalf("disconnect with the pre-replacement version = %d %s, want 409", status, body)
 	}
-	status, body = requestIfMatch(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "", quotedHostVersion(id+":3"))
+	status, body = request(t, app, http.MethodGet, "/api/v1/admin/integrations/publishing", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("status after replacing the key = %d %s, want 200", status, body)
+	}
+	shown := dataMap(t, body)["connection"].(map[string]any)
+	status, body = requestIfMatch(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "", quotedHostVersion(shown["version"]))
 	if status != http.StatusNoContent {
 		t.Fatalf("disconnect with the current version = %d %s, want 204", status, body)
 	}
@@ -871,7 +877,7 @@ func TestPublishingHostCredentialWritesNeedSecondStepProof(t *testing.T) {
 	}
 
 	proofSecondStep(t, app, pool, cookie, secret)
-	if err := hostStore.Disconnect(t.Context(), connection.ID, connection.Revision, connection.Restored); err != nil {
+	if err := hostStore.Disconnect(t.Context(), connection.ID, connection.Version, connection.Restored); err != nil {
 		t.Fatal(err)
 	}
 	resp, body = sendProtected(t, app, cookie, connect, http.MethodPut)
@@ -891,7 +897,7 @@ func TestTurningOnADisabledPublishingHostNeedsSecondStepProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	connection, err = hostStore.UpdateSettings(t.Context(), connection.ID, connection.Revision, connection.Restored, false, false)
+	connection, err = hostStore.UpdateSettings(t.Context(), connection.ID, connection.Version, connection.Restored, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -932,7 +938,7 @@ func TestReenablingARestoredPublishingHostRetestsTheSavedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := hostStore.ReplaceToken(t.Context(), connection.ID, connection.Revision, connection.Restored, "bad-key"); err != nil {
+	if err := hostStore.ReplaceToken(t.Context(), connection.ID, connection.Version, connection.Restored, "bad-key"); err != nil {
 		t.Fatal(err)
 	}
 	connection, err = hostStore.Connection(t.Context())
@@ -1174,7 +1180,7 @@ func TestTurningOnAutomaticPublishingNeedsSecondStepProof(t *testing.T) {
 	app, pool, store := twoStepApp(t, trustEveryProxy)
 	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
 	cookie, secret, _ := trustedAdmin(t, app, pool, store)
-	settings := func(body, version string) preparedAction {
+	settings := func(body string, version uuid.UUID) preparedAction {
 		return preparedAction{
 			path:    "/api/v1/admin/integrations/publishing/connection/settings",
 			body:    body,

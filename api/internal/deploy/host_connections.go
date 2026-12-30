@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,11 +31,14 @@ var ErrHostKeyUnreadable = errors.New("host connection token cannot be unsealed"
 // HostConnection is the admin view of a publishing-host connection. Key is
 // only ever "saved" or "unreadable"; the token itself never leaves the store.
 type HostConnection struct {
-	ID        uuid.UUID `json:"id"`
-	Kind      string    `json:"kind"`
-	Label     string    `json:"label"`
-	Key       string    `json:"key"`
-	Version   string    `json:"version"`
+	ID    uuid.UUID `json:"id"`
+	Kind  string    `json:"kind"`
+	Label string    `json:"label"`
+	Key   string    `json:"key"`
+	// Version is a random value written at every change an administrator can see
+	// and at a restore. A counter would repeat: a restore brings back the
+	// backup's number, and counting on from it reaches versions already shown.
+	Version   uuid.UUID `json:"version"`
 	AccountID string    `json:"account_id"`
 	Project   string    `json:"project"`
 	// ProductionBranch and FirstPublishDone are publish bookkeeping; the branch
@@ -54,7 +55,6 @@ type HostConnection struct {
 	LastPublishedAt   *time.Time `json:"last_published_at"`
 	LastFailedAt      *time.Time `json:"last_failed_at"`
 	LastFailureReason string     `json:"last_failure_reason"`
-	Revision          int        `json:"-"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
 }
@@ -103,42 +103,12 @@ func (s *HostConnectionStore) open(id uuid.UUID, sealed []byte) (string, error) 
 }
 
 const hostConnectionColumns = `id, kind, label, account_id, project, production_branch, project_id, address, team_id,
-	auto_publish, first_publish_done, enabled, restored, key_unreadable, last_published_at, last_failed_at, last_failure_reason, revision, created_at, updated_at`
-
-// hostConnectionVersion makes the opaque API version from the row identity and
-// revision. ParseHostConnectionVersion is the only reader of its shape.
-func hostConnectionVersion(id uuid.UUID, revision int) string {
-	return id.String() + ":" + strconv.Itoa(revision)
-}
-
-// ParseHostConnectionVersion reads one version previously returned on a
-// connection. It reports false for every other shape; callers treat the value
-// as opaque.
-func ParseHostConnectionVersion(version string) (uuid.UUID, int, bool) {
-	idText, revisionText, found := strings.Cut(version, ":")
-	if !found || strings.Contains(revisionText, ":") || len(revisionText) == 0 || revisionText[0] == '0' {
-		return uuid.Nil, 0, false
-	}
-	id, err := uuid.Parse(idText)
-	if err != nil {
-		return uuid.Nil, 0, false
-	}
-	for i := range len(revisionText) {
-		if revisionText[i] < '0' || revisionText[i] > '9' {
-			return uuid.Nil, 0, false
-		}
-	}
-	revision, err := strconv.Atoi(revisionText)
-	if err != nil {
-		return uuid.Nil, 0, false
-	}
-	return id, revision, true
-}
+	auto_publish, first_publish_done, enabled, restored, key_unreadable, last_published_at, last_failed_at, last_failure_reason, version, created_at, updated_at`
 
 func scanHostConnection(row pgx.Row) (HostConnection, error) {
 	var c HostConnection
 	err := row.Scan(&c.ID, &c.Kind, &c.Label, &c.AccountID, &c.Project, &c.ProductionBranch, &c.ProjectID, &c.Address, &c.TeamID,
-		&c.AutoPublish, &c.FirstPublishDone, &c.Enabled, &c.Restored, &c.KeyUnreadable, &c.LastPublishedAt, &c.LastFailedAt, &c.LastFailureReason, &c.Revision, &c.CreatedAt, &c.UpdatedAt)
+		&c.AutoPublish, &c.FirstPublishDone, &c.Enabled, &c.Restored, &c.KeyUnreadable, &c.LastPublishedAt, &c.LastFailedAt, &c.LastFailureReason, &c.Version, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNoHostConnection
 	}
@@ -147,7 +117,6 @@ func scanHostConnection(row pgx.Row) (HostConnection, error) {
 		if c.KeyUnreadable {
 			c.Key = "unreadable"
 		}
-		c.Version = hostConnectionVersion(c.ID, c.Revision)
 	}
 	return c, err
 }
@@ -274,7 +243,7 @@ func (s *HostConnectionStore) openStoredToken(ctx context.Context, stored stored
 		return token, nil
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE host_connections SET enabled = false, auto_publish = false, key_unreadable = true,
-		revision = revision + 1, updated_at = now()
+		version = gen_random_uuid(), updated_at = now()
 		WHERE id = $1 AND token_sealed = $2 AND NOT key_unreadable`, stored.creds.ConnectionID, stored.sealed); err != nil {
 		return "", err
 	}
@@ -284,7 +253,7 @@ func (s *HostConnectionStore) openStoredToken(ctx context.Context, stored stored
 // ReplaceToken seals a replacement token over the stored one. The caller has
 // already checked the replacement with the host. id and restored must be the
 // connection that check belonged to.
-func (s *HostConnectionStore) ReplaceToken(ctx context.Context, id uuid.UUID, revision int, restored bool, token string) error {
+func (s *HostConnectionStore) ReplaceToken(ctx context.Context, id, version uuid.UUID, restored bool, token string) error {
 	if token == "" {
 		return ValidationError{Msg: "key is required", Field: "key"}
 	}
@@ -295,8 +264,8 @@ func (s *HostConnectionStore) ReplaceToken(ctx context.Context, id uuid.UUID, re
 	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET token_sealed = $1, key_unreadable = false,
 		enabled = CASE WHEN key_unreadable AND NOT restored THEN true ELSE enabled END,
 		auto_publish = CASE WHEN key_unreadable THEN false ELSE auto_publish END,
-		revision = revision + 1, updated_at = now()
-		WHERE id = $2 AND revision = $3 AND restored = $4`, sealed, id, revision, restored)
+		version = gen_random_uuid(), updated_at = now()
+		WHERE id = $2 AND version = $3 AND restored = $4`, sealed, id, version, restored)
 	if err != nil {
 		return err
 	}
@@ -316,7 +285,7 @@ func (s *HostConnectionStore) RecordPublishSuccess(ctx context.Context, id uuid.
 	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET last_published_at = now(),
 		first_publish_done = true,
 		auto_publish = CASE WHEN $3 AND NOT first_publish_done AND enabled AND NOT restored THEN true ELSE auto_publish END,
-		revision = revision + CASE WHEN $3 AND NOT first_publish_done AND enabled AND NOT restored AND NOT auto_publish THEN 1 ELSE 0 END,
+		version = CASE WHEN $3 AND NOT first_publish_done AND enabled AND NOT restored AND NOT auto_publish THEN gen_random_uuid() ELSE version END,
 		updated_at = now()
 		WHERE id = $1 AND restored = $2`, id, restored, manual)
 	if err != nil {
@@ -346,19 +315,19 @@ func (s *HostConnectionStore) RecordPublishFailure(ctx context.Context, id uuid.
 // UpdateSettings changes automatic publishing and the enabled safety switch on
 // the connection the caller checked. Enabling after a restore clears the
 // restored mark; disabling also turns automatic publishing off.
-func (s *HostConnectionStore) UpdateSettings(ctx context.Context, id uuid.UUID, revision int, restored bool, autoPublish, enabled bool) (HostConnection, error) {
+func (s *HostConnectionStore) UpdateSettings(ctx context.Context, id, version uuid.UUID, restored bool, autoPublish, enabled bool) (HostConnection, error) {
 	if !enabled {
 		autoPublish = false
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET auto_publish = $1, enabled = $2,
-		restored = CASE WHEN $2 THEN false ELSE restored END, revision = revision + 1, updated_at = now()
-		WHERE id = $3 AND revision = $4 AND restored = $5 AND (NOT $1 OR first_publish_done)`, autoPublish, enabled, id, revision, restored)
+		restored = CASE WHEN $2 THEN false ELSE restored END, version = gen_random_uuid(), updated_at = now()
+		WHERE id = $3 AND version = $4 AND restored = $5 AND (NOT $1 OR first_publish_done)`, autoPublish, enabled, id, version, restored)
 	if err != nil {
 		return HostConnection{}, err
 	}
 	if tag.RowsAffected() == 0 {
 		var sameConnection bool
-		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM host_connections WHERE id = $1 AND revision = $2 AND restored = $3)`, id, revision, restored).Scan(&sameConnection); err != nil {
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM host_connections WHERE id = $1 AND version = $2 AND restored = $3)`, id, version, restored).Scan(&sameConnection); err != nil {
 			return HostConnection{}, err
 		}
 		if sameConnection && autoPublish {
@@ -371,8 +340,8 @@ func (s *HostConnectionStore) UpdateSettings(ctx context.Context, id uuid.UUID, 
 
 // Disconnect deletes the connection and its sealed token. id and restored must
 // be the connection the caller decided to delete.
-func (s *HostConnectionStore) Disconnect(ctx context.Context, id uuid.UUID, revision int, restored bool) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM host_connections WHERE id = $1 AND revision = $2 AND restored = $3`, id, revision, restored)
+func (s *HostConnectionStore) Disconnect(ctx context.Context, id, version uuid.UUID, restored bool) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM host_connections WHERE id = $1 AND version = $2 AND restored = $3`, id, version, restored)
 	if err != nil {
 		return err
 	}

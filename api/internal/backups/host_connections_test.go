@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
@@ -29,16 +31,11 @@ func TestRestoreDisablesAPublishingHostConnection(t *testing.T) {
 	restoreAs(t, s, pool, admin, backupID)
 
 	var enabled, autoPublish, restored bool
-	var revision int
-	if err := pool.QueryRow(t.Context(), `SELECT enabled, auto_publish, restored, revision FROM host_connections`).Scan(&enabled, &autoPublish, &restored, &revision); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT enabled, auto_publish, restored FROM host_connections`).Scan(&enabled, &autoPublish, &restored); err != nil {
 		t.Fatal(err)
 	}
 	if enabled || autoPublish || !restored {
 		t.Fatalf("restored connection enabled=%v auto_publish=%v restored=%v, want off, off, true", enabled, autoPublish, restored)
-	}
-	// One for the first publish turning automatic publishing on, one for the restore.
-	if revision != connection.Revision+2 {
-		t.Fatalf("restored connection revision = %d, want %d because the restored-off state is a visible write", revision, connection.Revision+2)
 	}
 	if _, err := deploy.NewHostConnectionStore(pool, "test session encryption key"); err != nil {
 		t.Fatal(err)
@@ -78,5 +75,46 @@ func TestRestoreKeepsAnUnreadablePublishingKeyOff(t *testing.T) {
 	}
 	if enabled || autoPublish || !restored || !keyUnreadable {
 		t.Fatalf("restored unreadable connection enabled=%v auto_publish=%v restored=%v key_unreadable=%v, want off, off, true, true", enabled, autoPublish, restored, keyUnreadable)
+	}
+}
+
+func TestRestoreNeverBringsAConnectionVersionBack(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	admin := testdb.User(t, pool, "administrator")
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev", CreatedBy: admin,
+	}, "host-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupID := backUp(t, s, pool)
+	shown := map[uuid.UUID]string{connection.Version: "before the key was replaced"}
+	if err := connections.ReplaceToken(t.Context(), connection.ID, connection.Version, connection.Restored, "replacement-token"); err != nil {
+		t.Fatal(err)
+	}
+	if connection, err = connections.Connection(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	shown[connection.Version] = "after the key was replaced"
+
+	for _, restore := range []string{"first", "second"} {
+		restoreAs(t, s, pool, admin, backupID)
+		if connection, err = connections.Connection(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if when, seen := shown[connection.Version]; seen {
+			t.Errorf("version after the %s restore = %q, the one shown %s", restore, connection.Version, when)
+		}
+		shown[connection.Version] = "after the " + restore + " restore"
+	}
+	delete(shown, connection.Version)
+	for version, when := range shown {
+		if err := connections.Disconnect(t.Context(), connection.ID, version, connection.Restored); !errors.Is(err, deploy.ErrHostConnectionChanged) {
+			t.Errorf("disconnect with the version shown %s = %v, want ErrHostConnectionChanged", when, err)
+		}
 	}
 }

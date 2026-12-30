@@ -1080,8 +1080,8 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	}
 	var publishedAt, failedAt *time.Time
 	var failureReason string
-	var revision int
-	if err := pool.QueryRow(t.Context(), `SELECT last_published_at, last_failed_at, last_failure_reason, revision FROM host_connections`).Scan(&publishedAt, &failedAt, &failureReason, &revision); err != nil {
+	var version uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT last_published_at, last_failed_at, last_failure_reason, version FROM host_connections`).Scan(&publishedAt, &failedAt, &failureReason, &version); err != nil {
 		t.Fatal(err)
 	}
 	if publishedAt == nil {
@@ -1091,8 +1091,8 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 		t.Fatalf("successful publish failure state = %v %q, want none", failedAt, failureReason)
 	}
 	// The first manual publish also turns automatic publishing on.
-	if revision != connection.Revision+1 {
-		t.Fatalf("revision after the first manual publish = %d, want %d", revision, connection.Revision+1)
+	if version == connection.Version {
+		t.Fatalf("version after the first manual publish = %s, want a new one", version)
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET last_published_at = '2000-01-01T00:00:00Z'`); err != nil {
 		t.Fatal(err)
@@ -1138,8 +1138,8 @@ exit 1
 	}
 	var publishedAt, failedAt *time.Time
 	var failureReason string
-	var revision int
-	if err := pool.QueryRow(t.Context(), `SELECT last_published_at, last_failed_at, last_failure_reason, revision FROM host_connections`).Scan(&publishedAt, &failedAt, &failureReason, &revision); err != nil {
+	var version uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT last_published_at, last_failed_at, last_failure_reason, version FROM host_connections`).Scan(&publishedAt, &failedAt, &failureReason, &version); err != nil {
 		t.Fatal(err)
 	}
 	if failedAt == nil {
@@ -1151,8 +1151,8 @@ exit 1
 	if publishedAt != nil {
 		t.Fatalf("failed upload last_published_at = %v, want none", publishedAt)
 	}
-	if revision != connection.Revision {
-		t.Fatalf("failure bookkeeping revision = %d, want the shown version %d unchanged", revision, connection.Revision)
+	if version != connection.Version {
+		t.Fatalf("version after failure bookkeeping = %s, want the shown one %s unchanged", version, connection.Version)
 	}
 }
 
@@ -1262,6 +1262,7 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	if connection.AutoPublish {
 		t.Fatal("new connection already publishes automatically")
 	}
+	versionBefore := connection.Version
 
 	publisher := pagesTestPublisher(outputDir, webDir, command)
 	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
@@ -1279,8 +1280,9 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	}
 	// The switch is something an administrator sees, so a screen showing it
 	// off is now stale.
-	if want := connection.ID.String() + ":2"; connection.Version != want {
-		t.Fatalf("version after the first manual publish = %q, want %q", connection.Version, want)
+	versionOn := connection.Version
+	if versionOn == versionBefore {
+		t.Fatalf("version after the first manual publish = %s, want a new one", versionOn)
 	}
 	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "content_changed"}); err != nil {
 		t.Fatalf("automatic Publish: %v", err)
@@ -1289,8 +1291,8 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := connection.ID.String() + ":2"; connection.Version != want {
-		t.Fatalf("version after a later upload = %q, want it unchanged at %q", connection.Version, want)
+	if connection.Version != versionOn {
+		t.Fatalf("version after a later upload = %s, want it unchanged at %s", connection.Version, versionOn)
 	}
 	args, err := os.ReadFile(argsLog)
 	if err != nil {
@@ -1331,7 +1333,7 @@ printf '%s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := connections.UpdateSettings(t.Context(), connection.ID, connection.Revision, connection.Restored, false, true); err != nil {
+	if _, err := connections.UpdateSettings(t.Context(), connection.ID, connection.Version, connection.Restored, false, true); err != nil {
 		t.Fatalf("turn automatic publishing off: %v", err)
 	}
 	if err := os.Remove(filepath.Join(outputDir, "pages-upload.json")); err != nil {

@@ -86,7 +86,7 @@ function hostConnection(over: Record<string, unknown> = {}) {
     kind: 'cloudflare',
     label: 'Cloudflare Pages',
     key: 'saved',
-    version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:1',
+    version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001',
     account_id: 'account-1',
     project: 'site-two',
     project_id: 'p2',
@@ -948,7 +948,7 @@ test('replace key sends only the new key with the version shown when the dialog 
   if (!opener) throw new Error('no replace key button');
   await act(async () => opener.click());
   await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
-  status = { upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:2', project: 'site-three' }) };
+  status = { upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0002', project: 'site-three' }) };
   await act(async () => {
     await queryClient.invalidateQueries({ queryKey: ['publishing-host'] });
   });
@@ -963,7 +963,7 @@ test('replace key sends only the new key with the version shown when the dialog 
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the replace key dialog to close');
 
   expect(posts).toEqual([{ key: 'cf-replacement-secret' }]);
-  expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:1"']);
+  expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"']);
   expect(document.querySelector('input[type="password"]')).toBeNull();
   expect(document.body.innerHTML).not.toContain('cf-replacement-secret');
   expect(document.activeElement).toBe(opener);
@@ -1035,7 +1035,7 @@ test('disconnect asks first, cancel keeps the connection and confirm removes it'
   });
   await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card after disconnect');
   expect(deletes).toEqual(['delete']);
-  expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:1"']);
+  expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"']);
   expect(host.textContent).toContain('Connect Cloudflare Pages');
 });
 
@@ -1185,7 +1185,7 @@ test('an unreadable saved key asks for a replacement and a checked replacement t
   fakeApi((url, init) => {
     if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
       posts.push(JSON.parse(String(init?.body)));
-      connection = hostConnection({ key: 'saved', enabled: true, auto_publish: false, version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3' });
+      connection = hostConnection({ key: 'saved', enabled: true, auto_publish: false, version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0003' });
       return new Response(null, { status: 204 });
     }
     if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
@@ -1224,7 +1224,7 @@ test('a connection switched off offers Turn publishing on and keeps automatic pu
     if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
       const body = JSON.parse(String(init?.body));
       puts.push(body);
-      connection = hostConnection({ enabled: Boolean(body.enabled), auto_publish: Boolean(body.auto_publish), version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:2' });
+      connection = hostConnection({ enabled: Boolean(body.enabled), auto_publish: Boolean(body.auto_publish), version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0002' });
       return json(connection);
     }
     if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
@@ -1488,7 +1488,7 @@ test('automatic publishing can be switched on after a successful publish', async
   await waitFor(() => host.textContent?.includes('Every change that goes live in Sill is uploaded.') === true, 'automatic publishing on');
 
   expect(puts).toEqual([{ auto_publish: true, enabled: true }]);
-  expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:1"']);
+  expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"']);
   expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
 });
 
@@ -1525,7 +1525,7 @@ test('switching automatic publishing on asks for the second step and is on after
   await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Continue')?.click());
   await waitFor(() => host.querySelector('[role="switch"]')?.getAttribute('aria-checked') === 'true', 'automatic publishing on after the proof');
 
-  const write = '{"auto_publish":true,"enabled":true} "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:1"';
+  const write = '{"auto_publish":true,"enabled":true} "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"';
   expect(sent).toEqual([write, write]);
 });
 
@@ -1536,14 +1536,14 @@ test('a restored connection with an unreadable key asks for the key first and of
   let connection = hostConnection({ restored: true, enabled: false });
   fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
-      connection = hostConnection({ restored: true, enabled: false, key: 'unreadable', version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:2' });
+      connection = hostConnection({ restored: true, enabled: false, key: 'unreadable', version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0002' });
       return Response.json(
         { detail: 'validation failed', errors: [{ field: 'key', message }] },
         { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
       );
     }
     if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
-      connection = hostConnection({ restored: true, enabled: false, version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3' });
+      connection = hostConnection({ restored: true, enabled: false, version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0003' });
       return new Response(null, { status: 204 });
     }
     if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });

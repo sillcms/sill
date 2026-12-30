@@ -78,7 +78,7 @@ func (b *byHand) queue(t *testing.T) {
 
 func (b *byHand) disconnect(t *testing.T) {
 	t.Helper()
-	if err := b.connections.Disconnect(t.Context(), b.connection.ID, b.connection.Revision, b.connection.Restored); err != nil {
+	if err := b.connections.Disconnect(t.Context(), b.connection.ID, b.connection.Version, b.connection.Restored); err != nil {
 		t.Fatalf("disconnect: %v", err)
 	}
 }

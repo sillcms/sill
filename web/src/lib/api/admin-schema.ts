@@ -7917,7 +7917,7 @@ export interface components {
             project: string;
             address: string;
         };
-        /** @description The saved publishing host connection. key is only ever "saved" or "unreadable"; the token itself never leaves the server. version is the opaque concurrency token for writes to this connection. */
+        /** @description The saved publishing host connection. key is only ever "saved" or "unreadable"; the token itself never leaves the server. version is the opaque concurrency token for writes to this connection; every change to it, and a restore from a backup, gives it a new value that never comes back. */
         PublishingHostConnection: {
             /** Format: uuid */
             id: string;
@@ -15107,7 +15107,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409. */
+                /** @description The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409. */
                 "If-Match": string;
             };
             path?: never;
@@ -15168,7 +15168,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409. */
+                /** @description The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409. */
                 "If-Match": string;
             };
             path?: never;
@@ -15212,7 +15212,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409. */
+                /** @description The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409. */
                 "If-Match": string;
             };
             path?: never;

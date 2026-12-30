@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS host_connections (
     last_published_at timestamptz,
     last_failed_at timestamptz,
     last_failure_reason text NOT NULL DEFAULT '',
-    revision     integer NOT NULL DEFAULT 1,
+    version      uuid NOT NULL DEFAULT gen_random_uuid(),
     created_by   uuid REFERENCES users (id) ON DELETE SET NULL,
     created_at   timestamptz NOT NULL DEFAULT now(),
     updated_at   timestamptz NOT NULL DEFAULT now()

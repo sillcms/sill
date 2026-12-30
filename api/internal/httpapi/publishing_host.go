@@ -17,9 +17,9 @@ type hostConnectionStore interface {
 	Connection(context.Context) (deploy.HostConnection, error)
 	Connect(context.Context, deploy.HostConnectionInput, string) (deploy.HostConnection, error)
 	CredentialsForCheck(context.Context) (deploy.HostCredentials, error)
-	ReplaceToken(context.Context, uuid.UUID, int, bool, string) error
-	UpdateSettings(context.Context, uuid.UUID, int, bool, bool, bool) (deploy.HostConnection, error)
-	Disconnect(context.Context, uuid.UUID, int, bool) error
+	ReplaceToken(context.Context, uuid.UUID, uuid.UUID, bool, string) error
+	UpdateSettings(context.Context, uuid.UUID, uuid.UUID, bool, bool, bool) (deploy.HostConnection, error)
+	Disconnect(context.Context, uuid.UUID, uuid.UUID, bool) error
 }
 
 type publishingHostStatus struct {
@@ -62,27 +62,27 @@ type publishingHostTestResult struct {
 // ifMatchHostConnectionVersion reads the connection version a write was made
 // against. It is one strong quoted entity tag holding the opaque version the
 // status or a write answer returned.
-func ifMatchHostConnectionVersion(c fiber.Ctx) (uuid.UUID, int, error) {
+func ifMatchHostConnectionVersion(c fiber.Ctx) (uuid.UUID, error) {
 	ifMatch := c.Get(fiber.HeaderIfMatch)
-	example := `"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3"`
+	example := `"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"`
 	if ifMatch == "" {
-		return uuid.Nil, 0, fiber.NewError(fiber.StatusPreconditionRequired, `If-Match header with the publishing host connection version is required, e.g. If-Match: `+example)
+		return uuid.Nil, fiber.NewError(fiber.StatusPreconditionRequired, `If-Match header with the publishing host connection version is required, e.g. If-Match: `+example)
 	}
 	if len(ifMatch) < 3 || ifMatch[0] != '"' || ifMatch[len(ifMatch)-1] != '"' {
-		return uuid.Nil, 0, fiber.NewError(fiber.StatusBadRequest, `If-Match must be one quoted publishing host connection version, e.g. If-Match: `+example)
+		return uuid.Nil, fiber.NewError(fiber.StatusBadRequest, `If-Match must be one quoted publishing host connection version, e.g. If-Match: `+example)
 	}
-	id, revision, ok := deploy.ParseHostConnectionVersion(ifMatch[1 : len(ifMatch)-1])
-	if !ok {
-		return uuid.Nil, 0, fiber.NewError(fiber.StatusBadRequest, `If-Match must be one quoted publishing host connection version, e.g. If-Match: `+example)
+	version, err := uuid.Parse(ifMatch[1 : len(ifMatch)-1])
+	if err != nil {
+		return uuid.Nil, fiber.NewError(fiber.StatusBadRequest, `If-Match must be one quoted publishing host connection version, e.g. If-Match: `+example)
 	}
-	return id, revision, nil
+	return version, nil
 }
 
 // shownHostConnection returns the stored connection the request's If-Match
 // names. A write made against any other one is refused here, before it is
 // judged by that connection's state or sends a key to its account.
 func shownHostConnection(c fiber.Ctx, d Deps) (deploy.HostConnection, error) {
-	id, revision, err := ifMatchHostConnectionVersion(c)
+	version, err := ifMatchHostConnectionVersion(c)
 	if err != nil {
 		return deploy.HostConnection{}, err
 	}
@@ -90,7 +90,7 @@ func shownHostConnection(c fiber.Ctx, d Deps) (deploy.HostConnection, error) {
 	if err != nil {
 		return deploy.HostConnection{}, err
 	}
-	if connection.ID != id || connection.Revision != revision {
+	if connection.Version != version {
 		return deploy.HostConnection{}, deploy.ErrHostConnectionChanged
 	}
 	return connection, nil
@@ -265,7 +265,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 				return publishingHostPublishError(err)
 			}
 		}
-		connection, err := d.HostConnections.UpdateSettings(c.Context(), current.ID, current.Revision, current.Restored, *in.AutoPublish, *in.Enabled)
+		connection, err := d.HostConnections.UpdateSettings(c.Context(), current.ID, current.Version, current.Restored, *in.AutoPublish, *in.Enabled)
 		if err != nil {
 			return err
 		}
@@ -281,7 +281,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.HostConnections.Disconnect(c.Context(), connection.ID, connection.Revision, connection.Restored); err != nil {
+		if err := d.HostConnections.Disconnect(c.Context(), connection.ID, connection.Version, connection.Restored); err != nil {
 			return err
 		}
 		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
@@ -318,7 +318,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostPublishError(err)
 		}
-		if err := d.HostConnections.ReplaceToken(c.Context(), connection.ID, connection.Revision, connection.Restored, in.Key); err != nil {
+		if err := d.HostConnections.ReplaceToken(c.Context(), connection.ID, connection.Version, connection.Restored, in.Key); err != nil {
 			return err
 		}
 		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
