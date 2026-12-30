@@ -70,7 +70,7 @@ test("a page with an address in another script gets its blocks, percent-encoded 
   served = [entry("ללא-אימון", { ai_usage: { ai_train: false } }), entry("café", { ai_usage: { ai_train: false } })];
   const signal = "Content-Signal: search=yes, ai-input=yes, ai-train=no";
   const hebrew = "/blog/%D7%9C%D7%9C%D7%90-%D7%90%D7%99%D7%9E%D7%95%D7%9F";
-  expect((await headersFile()).split("\n\n").slice(2)).toEqual([
+  expect((await headersFile()).split("\n\n").slice(3)).toEqual([
     `${hebrew}/\n  ${signal}`,
     `${hebrew}.md\n  ${signal}`,
     `/blog/caf%C3%A9/\n  ${signal}`,
