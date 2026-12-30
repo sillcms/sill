@@ -260,3 +260,27 @@ exit 7
 		t.Fatalf("the failed ZIP build changed the live current build: %v", err)
 	}
 }
+
+func TestSiteZipCreateIsRateLimitedLikeADeploy(t *testing.T) {
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	writeSiteZipBuild(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf 'good' > "$ASTRO_OUT_DIR/index.html"
+`)
+	app, pool, _ := newSiteZipApp(t, webDir, outputDir)
+	editorID := testdb.User(t, pool, "editor")
+	editorTok, _, err := auth.NewStore(pool).CreateToken(t.Context(), editorID, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var lastStatus int
+	var lastBody []byte
+	for i := 0; i < 11; i++ {
+		lastStatus, lastBody = request(t, app, http.MethodPost, "/api/v1/admin/site-zip", editorTok, "")
+	}
+	if lastStatus != http.StatusTooManyRequests {
+		t.Fatalf("eleventh editor create = %d %s, want 429", lastStatus, lastBody)
+	}
+}
