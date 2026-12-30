@@ -166,18 +166,37 @@ func TestWriteSiteZipRefusesADirectoryLinkCycle(t *testing.T) {
 	}
 }
 
+// cancelOncePackaging cancels itself when the packaging run has made its
+// temporary file, so the cancel lands after the run started.
+type cancelOncePackaging struct {
+	context.Context
+	cancel context.CancelFunc
+	outDir string
+}
+
+func (c cancelOncePackaging) Err() error {
+	if started, _ := filepath.Glob(filepath.Join(c.outDir, ".sitezip-*")); len(started) != 0 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
 func TestWriteSiteZipStopsWhenCanceled(t *testing.T) {
 	build := t.TempDir()
 	writeBuildFile(t, build, "index.html", "<h1>home</h1>")
-	out := filepath.Join(t.TempDir(), "site.zip")
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	outDir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
-	err := deploy.WriteSiteZip(ctx, build, out)
+	err := deploy.WriteSiteZip(cancelOncePackaging{ctx, cancel, outDir}, build, filepath.Join(outDir, "site.zip"))
 	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("WriteSiteZip with a canceled context = %v, want context.Canceled", err)
+		t.Fatalf("WriteSiteZip canceled while packaging = %v, want context.Canceled", err)
 	}
-	if _, statErr := os.Stat(out); statErr == nil {
-		t.Fatal("a canceled packaging run left a ZIP behind")
+	left, err := os.ReadDir(outDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Fatalf("a canceled packaging run left %v behind", left)
 	}
 }

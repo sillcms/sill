@@ -331,7 +331,7 @@ exit 7
 	}
 }
 
-func TestSiteZipStateWriteFailureKeepsTheLastZip(t *testing.T) {
+func TestSiteZipRetryOfAFinishedJobKeepsItsZip(t *testing.T) {
 	webDir := t.TempDir()
 	outputDir := t.TempDir()
 	writeSiteZipBuild(t, webDir, `
@@ -342,39 +342,23 @@ printf 'good' > "$ASTRO_OUT_DIR/index.html"
 
 	status, raw := request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
 	if status != http.StatusAccepted {
-		t.Fatalf("first create = %d %s, want 202", status, raw)
+		t.Fatalf("create = %d %s, want 202", status, raw)
 	}
 	runSiteZipJob(t, store, pool)
 	_, goodZip := downloadSiteZip(t, app, adminToken)
-	goodState, err := os.ReadFile(filepath.Join(outputDir, ".site-zip.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	writeSiteZipBuild(t, webDir, `
-mkdir -p "$ASTRO_OUT_DIR"
-printf 'replacement' > "$ASTRO_OUT_DIR/index.html"
-rm -f "`+outputDir+`/.site-zip.json"
-mkdir "`+outputDir+`/.site-zip.json"
-`)
-	status, raw = request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
-	if status != http.StatusAccepted {
-		t.Fatalf("replacement create = %d %s, want 202", status, raw)
-	}
-	_, workErr := runSiteZipJobResult(t, store, pool)
-	if workErr == nil {
-		t.Fatal("site ZIP worker wrote the replacement state over a directory")
-	}
-	if err := os.RemoveAll(filepath.Join(outputDir, ".site-zip.json")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(outputDir, ".site-zip.json"), goodState, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// The queue runs the job again when the process ended before it recorded
+	// the completion.
+	writeSiteZipBuild(t, webDir, "exit 7\n")
+	runSiteZipJob(t, store, pool)
 
+	status, raw = request(t, app, http.MethodGet, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusOK || !bytes.Contains(raw, []byte(`"status":"ready"`)) {
+		t.Fatalf("status after the retry = %d %s, want ready", status, raw)
+	}
 	resp, body := downloadSiteZip(t, app, adminToken)
 	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, goodZip) {
-		t.Fatalf("download after the state write failure = %d and changed bytes, want the unchanged last good ZIP", resp.StatusCode)
+		t.Fatalf("download after the retry = %d, want the unchanged ZIP", resp.StatusCode)
 	}
 }
 

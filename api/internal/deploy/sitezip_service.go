@@ -123,7 +123,8 @@ type SiteZipStore struct {
 	siteURL   string
 	mu        sync.Mutex
 
-	beforeOpenHook func()
+	beforeOpenHook        func()
+	beforeFinishWriteHook func()
 }
 
 func NewSiteZipStore(pool *pgxpool.Pool, jobs siteZipJobInserter, publisher *StaticPublisher, siteURL string) *SiteZipStore {
@@ -410,6 +411,19 @@ func (s *SiteZipStore) writeState(state siteZipState) error {
 	return nil
 }
 
+// published reports whether the run with this token already finished its ZIP.
+func (s *SiteZipStore) published(token string) (bool, error) {
+	state, err := s.readState()
+	if err != nil || state.Token != token || state.Status != "ready" {
+		return false, err
+	}
+	_, err = os.Stat(s.zipPath(state.File))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *SiteZipStore) noteProgress(token string, done int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -454,6 +468,9 @@ func (s *SiteZipStore) finish(token string, outcome func(*siteZipState)) (string
 	previousFile := state.File
 	state.Token = token
 	outcome(&state)
+	if s.beforeFinishWriteHook != nil {
+		s.beforeFinishWriteHook()
+	}
 	if err := s.writeState(state); err != nil {
 		return "", err
 	}
@@ -546,6 +563,11 @@ func (w *SiteZipWorker) Timeout(*river.Job[SiteZipArgs]) time.Duration {
 }
 
 func (w *SiteZipWorker) Work(ctx context.Context, job *river.Job[SiteZipArgs]) error {
+	// The queue runs a job again when the process ended before it recorded the
+	// completion. Building again could lose the ZIP already published.
+	if done, err := w.store.published(job.Args.Token); err != nil || done {
+		return err
+	}
 	if err := w.store.start(job.Args.Token, job.CreatedAt); err != nil {
 		return err
 	}
