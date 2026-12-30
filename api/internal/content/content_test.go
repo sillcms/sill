@@ -175,13 +175,19 @@ func TestSlugValidation(t *testing.T) {
 	pool := testdb.Open(t)
 	store := content.NewStore(pool, &testdb.Notifier{})
 
-	badSlugs := []string{"", "Bad", "-bad", "bad-", "bad--slug", "bad_slug", "bad slug", "bad/slug"}
+	badSlugs := []string{"", "-bad", "bad-", "bad--slug", "bad_slug", "bad slug", "bad/slug"}
 	for _, slug := range badSlugs {
 		_, err := store.Create(t.Context(), validInput(slug, "en"), &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor})
 		var ve content.ValidationError
 		if !errors.As(err, &ve) {
 			t.Errorf("slug %q error = %T %v, want ValidationError", slug, err, err)
 		}
+	}
+
+	// A typed slug is canonicalised, not rejected: uppercase lowercases.
+	created, err := store.Create(t.Context(), validInput("Bad", "en"), &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor})
+	if err != nil || created.Slug != "bad" {
+		t.Errorf("typed uppercase slug = %q, %v; want it stored as bad", created.Slug, err)
 	}
 }
 
