@@ -105,7 +105,7 @@ BEGIN
 			'analytics_sync', 'backups', 'restore_drills', 'oidc_policy', 'oidc_sign_in_states',
 			'cache_clear_state', 'cache_hit_hours', 'trash_restore_marker', 'deleted_entries',
 			'entry_link_index', 'media_field_keys', 'wordpress_import_runs',
-			'wordpress_import_checkpoints', 'wordpress_import_map'
+			'wordpress_import_checkpoints', 'wordpress_import_map', 'host_connections'
 		]::regclass[])::oid
 		UNION
 		SELECT c.conrelid FROM pg_constraint c JOIN reached r ON c.confrelid = r.id WHERE c.contype = 'f'

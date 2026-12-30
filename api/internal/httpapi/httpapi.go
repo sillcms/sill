@@ -149,6 +149,15 @@ type Deps struct {
 	// upload state on /deploys/live when the pages publisher is configured.
 	CloudflarePagesProject   string
 	CloudflarePagesOutputDir string
+	// HostConnections stores the one host connection the admin manages. Nil
+	// keeps only the routes' guards; production wires it with the session key.
+	HostConnections *deploy.HostConnectionStore
+	// PublishingHosts are the host implementations by kind; nil uses the real
+	// ones, and tests replace them so no credential leaves the machine.
+	PublishingHosts map[string]deploy.Host
+	// PublishingHostEnv describes the operator-configured connection that wins
+	// over the stored one, or nil when the environment has none.
+	PublishingHostEnv *deploy.HostEnvironment
 }
 
 func New(d Deps) *fiber.App {
@@ -173,6 +182,9 @@ func New(d Deps) *fiber.App {
 	}
 	if d.SectionStyles == nil {
 		d.SectionStyles = &SectionStylesCache{}
+	}
+	if d.PublishingHosts == nil {
+		d.PublishingHosts = deploy.DefaultPublishingHosts()
 	}
 	d.entrySaves = newRateLimiter(d.EntrySaveRate)
 	app := fiber.New(fiber.Config{
@@ -269,6 +281,7 @@ func New(d Deps) *fiber.App {
 	registerLanguageRoutes(adm, d)
 	registerTranslationRoutes(adm, d)
 	registerIntegrationRoutes(adm, d)
+	registerPublishingHostRoutes(adm, d)
 	registerEmailRoutes(adm, d)
 	registerAnalyticsReportRoutes(adm, d)
 	registerSeoCheckRoutes(adm, d)

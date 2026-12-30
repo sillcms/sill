@@ -171,6 +171,14 @@ var auditRoutes = map[string]auditRoute{
 	"PATCH /api/v1/admin/languages/:code":    auditedParam("languages.save", "language", "code"),
 
 	// Integrations and email settings.
+	// Publishing host credentials and settings.
+	"POST /api/v1/admin/integrations/publishing/test":                   audited("publishing.host_test", "publishing_host"),
+	"PUT /api/v1/admin/integrations/publishing/connection":              audited("publishing.host_connect", "publishing_host"),
+	"POST /api/v1/admin/integrations/publishing/connection/test":        audited("publishing.host_retest", "publishing_host"),
+	"PUT /api/v1/admin/integrations/publishing/connection/settings":     audited("publishing.host_settings", "publishing_host"),
+	"DELETE /api/v1/admin/integrations/publishing/connection":           audited("publishing.host_disconnect", "publishing_host"),
+	"POST /api/v1/admin/integrations/publishing/connection/replace-key": audited("publishing.host_replace_key", "publishing_host"),
+
 	"POST /api/v1/admin/integrations/email/texts/:key/preview": unaudited("email preview only; no durable change"),
 	"POST /api/v1/admin/integrations/email/domain/check":       audited("integrations.email_domain_check", "integration"),
 	"POST /api/v1/admin/integrations/email/test":               unaudited("test mail only; no durable change"),

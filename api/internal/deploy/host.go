@@ -41,3 +41,16 @@ var ErrHostKeyRefused = errors.New("the host refused the API key")
 
 // ErrHostProjectMissing means the host account has no project of that name.
 var ErrHostProjectMissing = errors.New("the host project does not exist")
+
+// HostEnvironment is the operator-configured publishing connection that wins
+// over a stored one. It carries no token.
+type HostEnvironment struct {
+	Kind    string `json:"kind"`
+	Project string `json:"project"`
+	Address string `json:"address"`
+}
+
+// DefaultPublishingHosts are the host implementations the server can connect.
+func DefaultPublishingHosts() map[string]Host {
+	return map[string]Host{"cloudflare": NewCloudflareHost(nil)}
+}

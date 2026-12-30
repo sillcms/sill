@@ -40,6 +40,15 @@ const publicToken = "cms_public_token_for_tests"
 // adminToken is an administrator's API token, created per app in newApp.
 var adminToken string
 
+func mustHostConnectionStore(t *testing.T, pool *pgxpool.Pool) *deploy.HostConnectionStore {
+	t.Helper()
+	store, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
 func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Pool) {
 	t.Helper()
 	return newAppWithPool(t, testdb.Open(t), opts...)
@@ -70,26 +79,28 @@ func newAppWithPool(t *testing.T, pool *pgxpool.Pool, opts ...func(*httpapi.Deps
 		t.Fatalf("content model: %v", err)
 	}
 	deps := httpapi.Deps{
-		ContentModel: contentModel,
-		Pool:         pool,
-		Store:        store,
-		Releases:     releases.NewStore(pool, store),
-		Deploys:      deploys,
-		DeployHooks:  deploy.NewHookStore(pool, jobs, nil),
-		Auth:         authStore,
-		Redirects:    redirects.NewStore(pool, &testdb.Notifier{}),
-		Menus:        menus.NewStore(pool, &testdb.Notifier{}),
-		Globals:      globals.NewStore(pool, &testdb.Notifier{}),
-		Terms:        terms.NewStore(pool, &testdb.Notifier{}),
-		Webhooks:     webhooks.NewStore(pool, jobs, webhookSecrets, false),
-		Previews:     previews.NewStore(pool),
-		Integrations: integrations.NewStore(pool),
-		Email:        emailsettings.NewStore(pool, emailsettings.Config{}, nil),
-		Settings:     settingsStore,
-		Analytics:    analytics.NewStore(pool),
-		SiteSettings: settingsStore,
-		SignedBots:   botauth.NewSeenStore(pool),
-		CacheHits:    sitecache.NewHitCounter(pool),
+		ContentModel:    contentModel,
+		Pool:            pool,
+		Store:           store,
+		Releases:        releases.NewStore(pool, store),
+		Deploys:         deploys,
+		DeployHooks:     deploy.NewHookStore(pool, jobs, nil),
+		Auth:            authStore,
+		Redirects:       redirects.NewStore(pool, &testdb.Notifier{}),
+		Menus:           menus.NewStore(pool, &testdb.Notifier{}),
+		Globals:         globals.NewStore(pool, &testdb.Notifier{}),
+		Terms:           terms.NewStore(pool, &testdb.Notifier{}),
+		Webhooks:        webhooks.NewStore(pool, jobs, webhookSecrets, false),
+		Previews:        previews.NewStore(pool),
+		Integrations:    integrations.NewStore(pool),
+		Email:           emailsettings.NewStore(pool, emailsettings.Config{}, nil),
+		Settings:        settingsStore,
+		Analytics:       analytics.NewStore(pool),
+		HostConnections: mustHostConnectionStore(t, pool),
+		PublishingHosts: map[string]deploy.Host{"cloudflare": testPublishingHost{}},
+		SiteSettings:    settingsStore,
+		SignedBots:      botauth.NewSeenStore(pool),
+		CacheHits:       sitecache.NewHitCounter(pool),
 	}
 	for _, opt := range opts {
 		opt(&deps)
