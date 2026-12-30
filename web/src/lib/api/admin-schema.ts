@@ -2745,7 +2745,7 @@ export interface paths {
         };
         /**
          * Publishing host connection status
-         * @description The saved publishing host connection, if there is one, and whether the process environment already configures publishing. environment carries no token. connection.key is always the fixed string "saved"; the sealed token is never returned. Needs integrations:read.
+         * @description The saved publishing host connection, if there is one, and whether the process environment already configures publishing. environment carries no token. connection.key is always the fixed string "saved"; the sealed token is never returned. A stored token the server can no longer open is switched off with automatic publishing when the server next tries to use it. Needs integrations:read.
          */
         get: operations["getPublishingHost"];
         put?: never;
@@ -2830,7 +2830,7 @@ export interface paths {
         get?: never;
         /**
          * Change publishing host settings
-         * @description Replaces auto_publish and enabled. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection marked restored clears that mark; that write needs an unscoped browser session with a fresh second-step proof. Needs integrations:manage.
+         * @description Replaces auto_publish and enabled. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection marked restored checks the saved key with the host and clears that mark; that write needs an unscoped browser session with a fresh second-step proof and shares the ten key checks per user per minute. Needs integrations:manage.
          */
         put: operations["putPublishingHostSettings"];
         post?: never;
@@ -14978,6 +14978,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };
