@@ -112,6 +112,9 @@ A static export can also be served by another host: a CI build with `OUTPUT=stat
 | Not-found log | yes, recorded by the front door | through the beacon below | through the beacon below | through the beacon below |
 | Draft previews | no | no | no | no |
 | [Search](#search-in-static-mode) | yes, in the browser | yes, in the browser | yes, in the browser | yes, in the browser |
+| Site icon at `/favicon.ico` | yes, as `image/png` | yes; `_headers` sets `image/png` | yes; `_headers` sets `image/png` | only when the host is configured for `image/png`; it does not read `_headers` |
+
+The site icon is loaded as an image like the rest of the media library. When media lives on another origin, allow that origin in `img-src`; there is no separate icon directive.
 
 The media copies are written by Sill's static publisher after the Astro build. A hand-run `OUTPUT=static` CI build has no access to object storage; with no `MEDIA_PUBLIC_URL`, that CI job must copy the referenced uploads into the export itself, as the publisher does.
 

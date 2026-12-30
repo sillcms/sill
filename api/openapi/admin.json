@@ -4309,7 +4309,7 @@
         "tags": [
           "media"
         ],
-        "description": "Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A delete of the same file waits up to a second for this one. 409 when another replace or an import changed the file while this one was running, and when an entry that goes live later uses the file (as its cover, in its body, as its share image or in a custom field) and the caller may not publish that entry. After an error the old file is still in place, or was put back; a 500 whose detail says that the file may or may not have been replaced means the server could not check; it kept the old file, checks again within about an hour and puts the old file back if the new one was not saved. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.",
+        "description": "Overwrites the file under its own storage key, so its id, url, filename, alt text and captions in every language, folder and uploader stay. The new file must be the same type as the current one, sniffed from its bytes; another type is a 422 that names the expected type. The file chosen as the site icon must stay a square PNG of at least 512 pixels. Size, width, height, sha256 and the placeholder follow the new file and the focal point is cleared. Takes the upload size limit and sanitizing of POST /api/v1/admin/media. Needs media:manage_any, or media:upload for the caller's own upload. A delete of the same file waits up to a second for this one. 409 when another replace or an import changed the file while this one was running, and when an entry that goes live later uses the file (as its cover, in its body, as its share image or in a custom field) and the caller may not publish that entry. After an error the old file is still in place, or was put back; a 500 whose detail says that the file may or may not have been replaced means the server could not check; it kept the old file, checks again within about an hour and puts the old file back if the new one was not saved. The replace purges media:<id> and the file's URLs, so pages show the new file once their caches refresh; no publish is needed.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -4387,7 +4387,7 @@
         "tags": [
           "media"
         ],
-        "description": "Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file. themes lists the theme options that name the file, such as a logo.",
+        "description": "Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file. themes lists the theme options that name the file, such as a logo, and settings names the site settings that use it.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -4403,7 +4403,8 @@
                   "required": [
                     "data",
                     "hidden",
-                    "themes"
+                    "themes",
+                    "settings"
                   ],
                   "properties": {
                     "data": {
@@ -4436,6 +4437,13 @@
                             "description": "The option's label"
                           }
                         }
+                      }
+                    },
+                    "settings": {
+                      "type": "array",
+                      "description": "Site settings that use the file, such as the default share image or the site icon.",
+                      "items": {
+                        "type": "string"
                       }
                     }
                   }
@@ -10497,7 +10505,7 @@
       "post": {
         "operationId": "startExport",
         "summary": "Start a content export",
-        "description": "Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts and private entries only with include_drafts. json writes JSON lines in the format `sill entries import` reads. wxr writes WordPress eXtended RSS 1.2: entry bodies as HTML, categories and tags as wp:term, authors as wp:author (no email addresses), SEO fields as Yoast post meta, and dates in the site time zone and GMT. include_media makes the file a zip of the entries (export.xml, or entries.jsonl and media.jsonl), the media files those entries use (covers, body images, share images) under media/, and manifest.json with each file's size and SHA-256; in WXR those media are attachment items. 422 when nothing matches. Needs exports:manage (administrators).",
+        "description": "Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts and private entries only with include_drafts. json writes JSON lines in the format `sill entries import` reads. wxr writes WordPress eXtended RSS 1.2: entry bodies as HTML, categories and tags as wp:term, authors as wp:author (no email addresses), SEO fields as Yoast post meta, and dates in the site time zone and GMT. include_media makes the file a zip of the entries (export.xml, or entries.jsonl and media.jsonl), the media files those entries use (covers, body images, share images) and the files the default share image and site icon settings choose under media/, and manifest.json with each file's size and SHA-256 and those settings' media ids; in WXR those media are attachment items. A JSON bundle import follows the settings to the same files in the target library. 422 when nothing matches. Needs exports:manage (administrators).",
         "tags": [
           "exports"
         ],
@@ -11764,9 +11772,10 @@
         "operationId": "revokeOAuthGrant",
         "summary": "Revoke an approved OAuth agent",
         "tags": ["tokens"],
-        "parameters": [{"name": "clientID", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "parameters": [{"name": "clientID", "in": "path", "required": true, "schema": {"type": "string"}, "description": "The app's client id, percent-encoded as one segment (urn:app:x is urn%3Aapp%3Ax)"}],
         "responses": {
           "204": {"description": "Revoked"},
+          "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
@@ -25428,7 +25437,7 @@
       },
       "CloudflarePagesState": {
         "type": "object",
-        "description": "The newest Cloudflare Pages upload state. Present only when the pages publisher is configured. uploaded_at is absent before the first successful upload; failure is the fixed message of the newest failed upload, or empty.",
+        "description": "The newest Cloudflare Pages upload state. Present only when the pages publisher is configured. uploaded_at is absent before the first successful upload; failure is the fixed message of the newest failed upload, or empty; after an upload, while the site is not published as static files, it says that the copy at Cloudflare stays online.",
         "properties": {
           "project": {
             "type": "string"
@@ -27238,6 +27247,14 @@
             "format": "uuid",
             "description": "Live image in the media library used as og:image for entries without their own; null for none"
           },
+          "site_icon_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Live square PNG of at least 512 pixels in the media library used as the site icon; null for none"
+          },
           "default_language": {
             "type": "string",
             "description": "Language served without a URL prefix; read-only"
@@ -27350,6 +27367,14 @@
             ],
             "format": "uuid",
             "description": "Live image in the media library used as og:image for entries without their own; null for none"
+          },
+          "site_icon_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Live square PNG of at least 512 pixels in the media library used as the site icon; left out keeps the stored icon, null clears it"
           },
           "google_site_verification": {
             "type": "string",
@@ -27765,6 +27790,32 @@
           "default_share_image": {
             "type": "string",
             "description": "Site path of the default share image; absent when none is set or the media item is gone"
+          },
+          "site_icon": {
+            "type": "object",
+            "required": [
+              "url",
+              "width",
+              "height",
+              "version"
+            ],
+            "description": "The square PNG chosen as the site icon; absent when none is set or the media item is gone",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "Site path of the file"
+              },
+              "width": {
+                "type": "integer"
+              },
+              "height": {
+                "type": "integer"
+              },
+              "version": {
+                "type": "string",
+                "description": "First 8 hex characters of the file's sha256, so that a replaced file gets new addresses"
+              }
+            }
           },
           "google_site_verification": {
             "type": "string"

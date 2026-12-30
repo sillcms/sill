@@ -8,6 +8,7 @@ test('search and server field errors target the section that owns the setting', 
   expect(settingDestination('default_language')).toBe('/settings/languages');
   expect(settingDestination('theme')).toBe('/settings/theme');
   expect(settingDestination('robots_txt')).toBe('/settings/seo');
+  expect(settingDestination('site_icon_id')).toBe('/settings/seo');
   expect(settingDestination('seo_templates.post.title')).toBe('/settings/seo');
   expect(settingDestination('require_approval')).toBe('/settings/editorial');
   expect(settingDestination('writing_brief')).toBe('/settings/editorial');

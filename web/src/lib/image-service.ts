@@ -1,6 +1,6 @@
 import type { LocalImageService } from "astro";
 import sharp from "astro/assets/services/sharp";
-import { imageQuality, imageWidths, mediaOrigin, mediaPublicBase } from "./media";
+import { iconWidths, imageQuality, imageWidths, mediaOrigin, mediaPublicBase } from "./media";
 
 // mediaHref accepts an uploaded file the way the front door's imageHref does:
 // a /media/ path or a URL under the public media base, written plainly (no
@@ -35,12 +35,10 @@ export function allowedTransform(params: URLSearchParams, publicBase = mediaPubl
   if (names.length !== expected || new Set(names).size !== expected) return false;
   if (version !== null && !versionPattern.test(version)) return false;
   const width = params.get("w") ?? "";
-  return (
-    mediaHref(params.get("href") ?? "", publicBase) &&
-    imageWidths.map(String).includes(width) &&
-    params.get("f") === "webp" &&
-    params.get("q") === String(imageQuality)
-  );
+  const format = params.get("f");
+  const image = format === "webp" && imageWidths.map(String).includes(width);
+  const icon = format === "png" && iconWidths.map(String).includes(width);
+  return mediaHref(params.get("href") ?? "", publicBase) && (image || icon) && params.get("q") === String(imageQuality);
 }
 
 // Astro's sharp service with the /_image URL the front door expects: no height

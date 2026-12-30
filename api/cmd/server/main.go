@@ -449,8 +449,12 @@ func main() {
 		PublicInteractiveOrigin: cfg.PublicInteractiveOrigin,
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
 			p, err := settingsCache.Public(ctx)
+			icon := sitecache.SiteIcon{}
+			if p.SiteIcon != nil {
+				icon = sitecache.SiteIcon{URL: p.SiteIcon.URL, Version: p.SiteIcon.Version}
+			}
 			return sitecache.SiteBehavior{
-				MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt,
+				MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt, SiteIcon: icon,
 				Static:          p.RenderMode == sitesettings.RenderStatic,
 				SearchForAgents: p.AgentSettings != nil && p.AgentSettings.Surfaces.SearchForAgents != nil && *p.AgentSettings.Surfaces.SearchForAgents,
 				CacheLifetimes:  p.CacheLifetimes, LanguageRoots: p.LanguageRoots, CDNPurgeOff: p.CDNPurgeOff,

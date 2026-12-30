@@ -5,6 +5,7 @@ import { buildReport } from "./src/lib/build-report.ts";
 import { pruneBuildFallbacks } from "./src/lib/redirect-fallbacks.ts";
 import { sourceHash } from "./src/lib/renderer-build.ts";
 import { searchIndex } from "./src/lib/search-index.ts";
+import { writeStaticFavicon } from "./src/lib/static-favicon.ts";
 
 const output = process.env.OUTPUT === "static" ? "static" : "server";
 const outDir = process.env.ASTRO_OUT_DIR ?? "./dist";
@@ -59,8 +60,11 @@ function policyFiles() {
         // Rendered per request in server mode so it follows the runtime SITE_AI_TRAIN, like robots.txt.
         injectRoute({ pattern: "/.well-known/tdmrep.json", entrypoint: "./src/pages/_tdmrep.ts", prerender: output === "static" });
       },
-      "astro:build:done": ({ dir }) => {
-        if (output === "static") pruneBuildFallbacks(fileURLToPath(dir));
+      "astro:build:done": async ({ dir }) => {
+        if (output !== "static") return;
+        const out = fileURLToPath(dir);
+        await writeStaticFavicon(out, mediaURL.origin);
+        pruneBuildFallbacks(out);
       },
     },
   };

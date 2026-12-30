@@ -25,7 +25,7 @@ export function MediaPicker({
   onOpenChange: (open: boolean) => void;
   title: string;
   // Full types or families, as in a media field's allowed_mime_types; empty takes any file.
-  accept?: readonly string[];
+  accept?: readonly string[] | undefined;
   onPick: (media: Media) => void;
 }) {
   const [q, setQ] = useState('');

@@ -111,6 +111,7 @@ describe('settingsInput', () => {
     expect(input).toEqual({
       updated_at: '2026-01-02T03:04:05Z',
       default_share_image_id: null,
+      site_icon_id: null,
       google_site_verification: 'google-token-1234567890',
       bing_site_verification: '0123456789abcdef0123456789ABCDEF',
       timezone: 'Europe/Berlin',
@@ -144,6 +145,7 @@ describe('settingsInput', () => {
     expect(input.updated_at).toBe('0001-01-01T00:00:00Z');
     expect(input.render_mode).toBeNull();
     expect(input.default_share_image_id).toBeNull();
+    expect(input.site_icon_id).toBeNull();
   });
 });
 
