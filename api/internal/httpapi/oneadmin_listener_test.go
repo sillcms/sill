@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -33,7 +34,21 @@ func adminPort(t *testing.T, app *fiber.App) http.Handler {
 			t.Error(err)
 		}
 	})
-	return oneadmin.NewHandler(oneadmin.Config{Root: t.TempDir(), APIOrigin: "http://" + ln.Addr().String()})
+	origin := "http://" + ln.Addr().String()
+	awaitServing(t, origin)
+	return oneadmin.NewHandler(oneadmin.Config{Root: t.TempDir(), APIOrigin: origin})
+}
+
+// awaitServing returns once the API answers. Shutdown before Fiber serves does
+// nothing, and the cleanup would then wait for ever.
+func awaitServing(t *testing.T, origin string) {
+	t.Helper()
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	res, err := client.Get(origin + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
 }
 
 func throughAdminPort(h http.Handler, method, target, body string, header http.Header) (*http.Response, string) {
