@@ -380,7 +380,7 @@ func TestCommentFormIsGoneInMaintenanceAndStaticModes(t *testing.T) {
 	}
 }
 
-func staticCommentDoor(t *testing.T, seen *commentOriginSeen, renders *atomic.Int64, interactiveOrigin string) *fiber.App {
+func staticCommentDoor(t *testing.T, seen *commentOriginSeen, renders *atomic.Int64, interactiveOrigin string) (*fiber.App, *MemoryStore) {
 	t.Helper()
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		renders.Add(1)
@@ -390,20 +390,21 @@ func staticCommentDoor(t *testing.T, seen *commentOriginSeen, renders *atomic.In
 		_, _ = io.WriteString(w, "<html>comment page</html>")
 	}))
 	t.Cleanup(origin.Close)
+	cache := NewMemoryStore(1 << 20)
 	app, err := NewApp(Config{
 		Origin: origin.URL, SiteURL: "https://site.example", PublicInteractiveOrigin: interactiveOrigin,
-		Cache: &OffStore{}, Timeout: time.Second, SiteKey: "front door test key", StaticDir: t.TempDir(),
+		Cache: cache, Timeout: time.Second, SiteKey: "front door test key", StaticDir: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
-	return app
+	return app, cache
 }
 
 func TestStaticCommentFormUsesConfiguredInteractiveOrigin(t *testing.T) {
 	var seen commentOriginSeen
 	var renders atomic.Int64
-	app := staticCommentDoor(t, &seen, &renders, "https://forms.example")
+	app, cache := staticCommentDoor(t, &seen, &renders, "https://forms.example")
 	path := "/_comments/" + uuid.New().String() + "/new"
 
 	status, header, _ := commentRequest(t, app, http.MethodGet, path, nil, nil)
@@ -438,6 +439,12 @@ func TestStaticCommentFormUsesConfiguredInteractiveOrigin(t *testing.T) {
 		if tc.want != http.StatusOK && renders.Load() != before {
 			t.Fatalf("POST Origin %q reached the renderer", tc.origin)
 		}
+	}
+	cache.mu.Lock()
+	entries := len(cache.entries)
+	cache.mu.Unlock()
+	if entries != 0 {
+		t.Fatalf("static comment form left %d page cache entries", entries)
 	}
 }
 
