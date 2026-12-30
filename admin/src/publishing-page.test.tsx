@@ -18,6 +18,7 @@ class SilentEventSource {
 }
 const realEventSource = globalThis.EventSource;
 const realFetch = globalThis.fetch;
+const realScrollIntoView = Element.prototype.scrollIntoView;
 const mountedPages: { root: Root; queryClient: QueryClient }[] = [];
 
 beforeEach(() => {
@@ -26,6 +27,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   globalThis.fetch = realFetch;
+  Element.prototype.scrollIntoView = realScrollIntoView;
   for (const page of mountedPages.splice(0).reverse()) {
     await act(async () => page.root.unmount());
     page.queryClient.clear();
@@ -455,11 +457,11 @@ test('an accepted key lists the projects and moves focus to the project choice',
   expect(projectOptions().map((option) => option.textContent?.trim())).toEqual(['site-one', 'site-two']);
   await act(async () => projectOptions()[1]?.click());
   await settle();
-  expect(dialog().textContent).toContain('The key works. Sill can publish with it.');
+  expect(dialog().textContent).toContain('Cloudflare accepted the key. Choose the project.');
   expect(dialog().textContent).toContain('Publishing replaces what is online there now.');
   expect(dialog().textContent).not.toContain('New project');
   expect(dialog().textContent).not.toContain('Create a new project');
-  expect(dialog().querySelector('[role="status"]')?.textContent).toContain('The key works.');
+  expect(dialog().querySelector('[role="status"]')?.textContent).toContain('Cloudflare accepted the key.');
 });
 
 
@@ -534,6 +536,41 @@ test('connect stores the checked key with the chosen project and closes the dial
   expect(puts).toEqual([{ kind: 'cloudflare', key: 'cf-secret-key', account_id: 'account-1', project: 'site-two' }]);
   await waitFor(() => host.textContent?.includes('site-two') === true, 'the connected project');
   expect(document.querySelector('input[name="key"]')).toBeNull();
+});
+
+test('a key refused when the project is chosen is shown at the key, scrolled to and focused', async () => {
+  const scrolled: Element[] = [];
+  Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
+    scrolled.push(this);
+  };
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
+      return Response.json(
+        { detail: 'validation failed', errors: [{ field: 'key', message: 'the key can read the project but cannot publish to it' }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey();
+  await waitFor(projectPickerOpen, 'the project picker');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
+  await waitFor(() => dialog().textContent?.includes('the key can read the project but cannot publish to it') === true, 'the refused project key message');
+
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('missing key field');
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(key.closest('.ui-field')?.textContent).toContain('the key can read the project but cannot publish to it');
+  expect(document.activeElement).toBe(key);
+  expect(scrolled).toContain(key);
 });
 
 

@@ -408,6 +408,7 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
   const [checking, setChecking] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const projectStepRef = useRef<HTMLDivElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const {
     control,
     register,
@@ -436,6 +437,14 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
   useEffect(() => {
     if (projects?.length) projectStepRef.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
   }, [projects]);
+
+  const keyError = errors.key?.message;
+  useEffect(() => {
+    if (!keyError) return;
+    const input = formRef.current?.querySelector<HTMLInputElement>('input[name="key"]');
+    input?.scrollIntoView({ block: 'center' });
+    input?.focus();
+  }, [keyError]);
 
   const check = handleSubmit(async (values) => {
     clearErrors();
@@ -475,7 +484,7 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
   });
 
   return (
-    <form className="pb-connect" noValidate onSubmit={(event) => event.preventDefault()}>
+    <form ref={formRef} className="pb-connect" noValidate onSubmit={(event) => event.preventDefault()}>
       <FormAlert errors={errors} />
       <section className="pb-step">
         <span className="pb-step-no" aria-hidden>1</span>
@@ -509,7 +518,7 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
           </Field>
           {projects ? (
             <p role="status" className="pb-good">
-              The key works. Sill can publish with it.
+              Cloudflare accepted the key. Choose the project.
             </p>
           ) : (
             <div className="pg-row">
