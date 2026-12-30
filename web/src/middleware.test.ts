@@ -9,7 +9,34 @@ import { markdownCopyResponse } from "./pages/[...path].md";
 import { astroDevServerReady } from "../test/astro-dev-server";
 
 mock.module("astro:middleware", () => ({ defineMiddleware: <T>(fn: T) => fn }));
+mock.module("astro:assets", () => ({
+  getImage: async (options: { width?: number; version?: string }) => ({
+    src: `/_image/?w=${options.width ?? 0}&f=png${options.version ? `&v=${options.version}` : ""}`,
+    srcSet: { values: [], attribute: "" },
+    attributes: {},
+  }),
+}));
 const { withSiteHeaders } = await import("./middleware");
+
+
+test("a finished HTML page carries only the site icon's links and its media tag", async () => {
+  iconSettings = {
+    site_icon: {
+      url: "/media/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png",
+      width: 512,
+      height: 512,
+      version: "0123abcd",
+    },
+  };
+  const page = `<!doctype html><html><head><link href="/theme.ico" rel="shortcut icon"><link sizes="180x180" href="/apple.png" rel="apple-touch-icon"><link rel=icon href="/plain.ico"><link rel="stylesheet" href="/site.css"></head><body>Page</body></html>`;
+  const response = await withSiteHeaders({}, async () => new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "x-cache-tags": "site" } }));
+  const html = await response.text();
+  for (const unwanted of ["/theme.ico", "/apple.png", "/plain.ico"]) expect(html).not.toContain(unwanted);
+  expect(html).toContain(`<link rel="icon" type="image/png" sizes="32x32" href="/_image/?w=32&amp;f=png&amp;v=0123abcd">`);
+  expect(html).toContain(`<link rel="apple-touch-icon" type="image/png" sizes="180x180" href="/_image/?w=180&amp;f=png&amp;v=0123abcd">`);
+  expect(html).toContain(`<link rel="stylesheet" href="/site.css">`);
+  expect(response.headers.get("X-Cache-Tags")?.split(",").map((tag) => tag.trim())).toContain("media:0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10");
+});
 
 test("every response names the renderer build, so the front door can drop pages of an older one", async () => {
   for (const contentType of ["text/html; charset=utf-8", "text/markdown; charset=utf-8", "application/rss+xml"]) {
@@ -25,9 +52,11 @@ let restore: () => void;
 let served: Entry;
 let commentsAnswer: () => Response;
 let publicComments: PublicCommentsSettings | undefined;
+let iconSettings: object | undefined;
 beforeEach(() => {
   commentsAnswer = () => Response.json({ data: [], more: false });
   publicComments = undefined;
+  iconSettings = undefined;
   const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
   const fetch = spyOn(globalThis, "fetch").mockImplementation(
@@ -38,7 +67,14 @@ beforeEach(() => {
         if (path.endsWith("/languages")) return Response.json({ data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] });
         if (path.includes("/entries/post/en/")) return Response.json({ data: served });
         if (path.includes("/comments/")) return commentsAnswer();
-        return Response.json({ data: { languages: {}, agent_settings: { ai_policy: {} }, ...(publicComments ? { comments: publicComments } : {}) } });
+        return Response.json({
+          data: {
+            languages: {},
+            agent_settings: { ai_policy: {} },
+            ...(publicComments ? { comments: publicComments } : {}),
+            ...(iconSettings ?? {}),
+          },
+        });
       },
       { preconnect: globalThis.fetch.preconnect },
     ),

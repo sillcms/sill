@@ -31,7 +31,9 @@ export async function headersResponse(): Promise<Response> {
     const mirror = mirrors && !fallback ? markdownMirrorPath(path) : "";
     if (mirror) pages.push({ path: mirror, policy });
   }
-  return new Response(staticHeaders(site.policy, noindex, pages), {
+  let body = staticHeaders(site.policy, noindex, pages);
+  if (settings.site_icon) body += "\n/favicon.ico\n  Content-Type: image/png\n";
+  return new Response(body, {
     headers: { "content-type": "text/plain; charset=utf-8" },
   });
 }

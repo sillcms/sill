@@ -12,6 +12,7 @@ const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
 const coverKey = "/media/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png";
 const bodyKey = "/media/2026/12/1c7a9b5f-7e2d-4d9f-8b62-4a3b2e8d0f21.png";
+const iconKey = "/media/2026/12/2b8c0d6f-8e3f-4e0a-9c73-5b4d3f2e1a32.png";
 
 function crc32(data: Uint8Array): number {
   let crc = 0xffffffff;
@@ -52,6 +53,7 @@ function png(width: number, height: number): Buffer {
 const files = new Map([
   [coverKey, png(2400, 1200)],
   [bodyKey, png(900, 600)],
+  [iconKey, png(512, 512)],
 ]);
 
 const entry = {
@@ -89,7 +91,14 @@ function mockCMS(): Server {
     }
     if (path === `${apiPrefix}/content-model`) return json(res, { data: builtinContentModel });
     if (path === `${apiPrefix}/languages`) return json(res, { data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] });
-    if (path === `${apiPrefix}/settings`) return json(res, { data: { languages: { en: { site_name: "Fixture", home: { type: "page", slug: "home" } } } } });
+    if (path === `${apiPrefix}/settings`) {
+      return json(res, {
+        data: {
+          languages: { en: { site_name: "Fixture", home: { type: "page", slug: "home" } } },
+          site_icon: { url: iconKey, width: 512, height: 512, version: "89abcdef" },
+        },
+      });
+    }
     if (path === `${apiPrefix}/entries`) {
       const type = url.searchParams.get("type") ?? "";
       // Like the real API, the list fills body images from the media library
@@ -107,7 +116,21 @@ function mockCMS(): Server {
     }
     if (path.startsWith(`${apiPrefix}/comments/`)) return json(res, { data: [], more: false });
     if (path === `${apiPrefix}/terms`) return json(res, { data: [], next_cursor: null });
-    if (path === `${apiPrefix}/redirects`) return json(res, { data: [] });
+    if (path === `${apiPrefix}/redirects`) {
+      return json(res, {
+        data: [
+          {
+            id: "00000000-0000-4000-8000-000000000020",
+            source_path: "/favicon.ico",
+            target: "/icon-redirect/",
+            status: 302,
+            only_when_missing: true,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+      });
+    }
     return json(res, { error: "not found" }, 404);
   });
 }
@@ -167,13 +190,22 @@ function webpSize(data: Uint8Array): [number, number] {
   return [view.getUint16(26, true) & 0x3fff, view.getUint16(28, true) & 0x3fff];
 }
 
+function pngSize(data: Uint8Array): [number, number] {
+  const view = new DataView(data.buffer, data.byteOffset);
+  return [view.getUint32(16), view.getUint32(20)];
+}
+
+function iconLinks(html: string): string[] {
+  return [...html.matchAll(/<link\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map((match) => match[0]).filter((tag) => /rel=/.test(tag) && /icon/.test(tag));
+}
+
 // The starter home without a cover shows the site's own /hero.svg as it is.
 function expectPlainHero(html: string) {
   const hero = html.match(/<img[^>]*class="hero-image"[^>]*>/)?.[0] ?? "";
   expect(attribute(hero, "src")).toBe("/hero.svg");
   expect([attribute(hero, "width"), attribute(hero, "height")]).toEqual(["1200", "630"]);
   expect(hero).not.toContain("srcset");
-  expect(html).not.toContain("/_image");
+  expect(html.replace(/<link rel="(?:icon|apple-touch-icon)"[^>]*>/g, "")).not.toContain("/_image");
 }
 
 function srcset(tag: string): { url: string; width: number }[] {
@@ -235,6 +267,23 @@ test("a static build converts every srcset width to a WebP file and never points
     ["cms-image-placeholder", "900", "Body photo"],
   ]);
   expect(post).toMatch(/<span class="cms-picture">\s*<span class="cms-image">/);
+  const icons = iconLinks(post);
+  expect(icons).toHaveLength(2);
+  const iconSizes = new Map<string, number>();
+  for (const tag of icons) {
+    const href = attribute(tag, "href");
+    expect(href).toMatch(/^\/_astro\/.+\.png$/);
+    const file = join(staticOut, href);
+    expect(existsSync(file)).toBe(true);
+    const [width, height] = pngSize(readFileSync(file));
+    expect(width).toBe(height);
+    iconSizes.set(tag.includes("apple-touch-icon") ? "apple" : "icon", width);
+  }
+  expect(iconSizes).toEqual(new Map([["icon", 32], ["apple", 180]]));
+  expect(walkFiles(join(staticOut, "_astro"), ".png").filter((file) => file.includes("2b8c0d6f-8e3f-4e0a-9c73-5b4d3f2e1a32"))).toHaveLength(2);
+  expect(readFileSync(join(staticOut, "favicon.ico"))).toEqual(files.get(iconKey));
+  expect(readFileSync(join(staticOut, "_headers"), "utf8")).toContain("/favicon.ico\n  Content-Type: image/png\n");
+  expect(readFileSync(join(staticOut, "_redirects"), "utf8")).not.toContain("/favicon.ico /icon-redirect/");
   expectPlainHero(readFileSync(join(staticOut, "index.html"), "utf8"));
 }, 240_000);
 
@@ -281,6 +330,17 @@ test("a server build asks the image endpoint only for listed widths at quality 8
   }
   for (const { url } of srcset(imageTag(html, "Body photo"))) {
     expect(new URL(url, "https://images.test").searchParams.get("v")).toBe("e5f60718");
+  }
+  const serverIcons = iconLinks(html);
+  expect(serverIcons).toHaveLength(2);
+  for (const tag of serverIcons) {
+    const query = new URL(attribute(tag, "href"), "https://images.test").searchParams;
+    expect(query.get("href")).toBe(iconKey);
+    expect(query.get("w")).toBe(tag.includes("apple-touch-icon") ? "180" : "32");
+    expect(query.get("q")).toBe("85");
+    expect(query.get("f")).toBe("png");
+    expect(query.get("v")).toBe("89abcdef");
+    expect(query.has("h")).toBe(false);
   }
   expectPlainHero(homeHTML);
 }, 240_000);

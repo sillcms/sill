@@ -18,6 +18,8 @@ export const mediaPublicBase: string =
 // The only widths the front door lets the image endpoint make, so each image
 // has a fixed set of copies.
 export const imageWidths = [640, 750, 828, 960, 1080, 1280, 1600, 1920];
+// The site icon's two fixed copies; png because apple-touch-icon does not take WebP.
+export const iconWidths = [32, 180];
 export const imageQuality = 85;
 
 export type ImageBox = { width: number; height: number };

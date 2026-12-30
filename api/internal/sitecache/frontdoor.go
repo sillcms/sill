@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"math"
 	"mime"
@@ -366,7 +365,6 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		}
 		return err
 	})
-	app.Use(door.addSiteIcon)
 	if !door.publicAPIOff {
 		app.Use(func(c fiber.Ctx) error {
 			err := c.Next()
@@ -529,62 +527,6 @@ func (d *frontDoor) serveFavicon(c fiber.Ctx) error {
 	// Changing the setting purges site; the file's own tag covers its replacement.
 	d.setCDNTags(c, []string{"site"})
 	return d.serveMediaKey(c, key)
-}
-
-var iconLinkTag = regexp.MustCompile(`(?i)<link\b(?:[^>"']|"[^"]*"|'[^']*')*>`)
-var iconLinkRel = regexp.MustCompile(`(?i)\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^ \t\n\f\r>]+))`)
-var headClose = regexp.MustCompile(`(?i)</head\s*>`)
-
-// addSiteIcon rewrites a finished HTML page, however its theme wrote its head.
-func (d *frontDoor) addSiteIcon(c fiber.Ctx) error {
-	err := c.Next()
-	b, ok := d.behavior(c)
-	if !ok || b.SiteIcon.URL == "" || c.Method() == http.MethodHead || !isHTML(string(c.Response().Header.ContentType())) {
-		return err
-	}
-	body := c.Response().Body()
-	if len(body) == 0 {
-		return err
-	}
-	changed := siteIconHTML(string(body), b.SiteIcon)
-	if changed == string(body) {
-		return err
-	}
-	// The upstream validator belongs to the body before the links changed.
-	c.Response().Header.Del(fiber.HeaderETag)
-	c.Response().SetBodyString(changed)
-	return err
-}
-
-func siteIconHTML(page string, icon SiteIcon) string {
-	without := iconLinkTag.ReplaceAllStringFunc(page, func(tag string) string {
-		parts := iconLinkRel.FindStringSubmatch(tag)
-		if parts == nil {
-			return tag
-		}
-		rel := parts[1] + parts[2] + parts[3]
-		for token := range strings.FieldsSeq(strings.ToLower(rel)) {
-			if token == "icon" || token == "apple-touch-icon" {
-				return ""
-			}
-		}
-		return tag
-	})
-	end := headClose.FindStringIndex(without)
-	if end == nil {
-		return without
-	}
-	links := `<link rel="icon" type="image/png" sizes="32x32" href="` + html.EscapeString(iconImageURL(icon, 32)) + `">` +
-		`<link rel="apple-touch-icon" type="image/png" sizes="180x180" href="` + html.EscapeString(iconImageURL(icon, 180)) + `">`
-	return without[:end[0]] + links + without[end[0]:]
-}
-
-func iconImageURL(icon SiteIcon, width int) string {
-	out := "/_image/?href=" + url.QueryEscape(icon.URL) + "&w=" + strconv.Itoa(width) + "&q=" + imageQuality + "&f=png"
-	if imageVersion.MatchString(icon.Version) {
-		out += "&v=" + icon.Version
-	}
-	return out
 }
 
 func (d *frontDoor) serveMedia(c fiber.Ctx) error {
@@ -1109,8 +1051,8 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 
 // Each transform costs the renderer a full decode of the original, so only
 // the exact URLs the site's images use are passed on: one of the srcset
-// widths in web/src/lib/media.ts, as WebP at quality 85. That leaves a fixed
-// set of copies per image for the cache to hold.
+// widths in web/src/lib/media.ts: WebP for pages, PNG for the site icon,
+// at quality 85. That leaves a fixed set of copies per image for the cache to hold.
 var imageWidths = []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"}
 var iconWidths = []string{"32", "180"}
 
@@ -1135,7 +1077,7 @@ var errImageRendersBusy = errors.New("image renders busy")
 // a version of any other shape is skipped.
 func ImagePaths(href string, versions ...string) []string {
 	href = url.QueryEscape(href)
-	paths := make([]string, 0, len(imageWidths)*(1+len(versions)))
+	paths := make([]string, 0, (len(imageWidths)+len(iconWidths))*(1+len(versions)))
 	for _, width := range imageWidths {
 		paths = append(paths, "/_image/?href="+href+"&w="+width+"&q="+imageQuality+"&f="+imageFormat)
 	}
@@ -1187,7 +1129,7 @@ func canonicalImageQuery(raw, publicBase string) (query string, purgeable, ok bo
 	}
 	width := values.Get("w")
 	format := values.Get("f")
-	validFormat := slices.Contains(imageWidths, width) && format == imageFormat || slices.Contains(iconWidths, width) && format == "png"
+	validFormat := (slices.Contains(imageWidths, width) && format == imageFormat) || (slices.Contains(iconWidths, width) && format == "png")
 	if !imageHref(values.Get("href"), publicBase) || !validFormat || values.Get("q") != imageQuality {
 		return "", false, false
 	}
