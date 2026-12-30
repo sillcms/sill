@@ -1,6 +1,9 @@
 package deploy
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // HostCredentials are the unsealed secrets and identifiers a publishing host
 // needs. They never cross an API boundary.
@@ -30,3 +33,7 @@ type Host interface {
 	Test(ctx context.Context, creds HostCredentials) (HostTestResult, error)
 	Projects(ctx context.Context, creds HostCredentials) ([]HostProject, error)
 }
+
+// ErrHostKeyRefused means the host would not accept the credential. Its text
+// is safe to show; host error bodies are never copied into it.
+var ErrHostKeyRefused = errors.New("the host refused the API key")

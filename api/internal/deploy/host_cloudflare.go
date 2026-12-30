@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -143,10 +144,28 @@ func (h *CloudflareHost) get(ctx context.Context, creds HostCredentials, path st
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("cloudflare answered %d", resp.StatusCode)
+		return cloudflareFailure(resp.StatusCode, resp.Body)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return fmt.Errorf("cloudflare answer is not JSON: %w", err)
 	}
 	return nil
+}
+
+func cloudflareFailure(status int, body io.Reader) error {
+	var answer struct {
+		Errors []struct {
+			Code int `json:"code"`
+		} `json:"errors"`
+	}
+	_ = json.NewDecoder(io.LimitReader(body, 16*1024)).Decode(&answer)
+	for _, failure := range answer.Errors {
+		if failure.Code == 6003 || failure.Code == 9109 {
+			return ErrHostKeyRefused
+		}
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return ErrHostKeyRefused
+	}
+	return fmt.Errorf("cloudflare answered %d", status)
 }

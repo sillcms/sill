@@ -2,6 +2,7 @@ package deploy_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -350,5 +351,60 @@ func TestCloudflareHostChecksKeyAndListsProjects(t *testing.T) {
 	}
 	if len(standin.requests) < 2 || standin.requests[0].Header.Get("Authorization") != "Bearer cf-test-token" {
 		t.Errorf("requests did not carry the bearer token")
+	}
+}
+
+func TestCloudflareHostRefusedKeyUsesTheRecordedAnswer(t *testing.T) {
+	standin := newCloudflareStandIn(t)
+	host := deploy.NewCloudflareHost(cloudflareClient(standin.server.URL))
+	creds := deploy.HostCredentials{
+		Token:     "cf-wrong-token",
+		AccountID: "0123456789abcdef0123456789abcdef",
+	}
+	_, err := host.Test(t.Context(), creds)
+	if !errors.Is(err, deploy.ErrHostKeyRefused) {
+		t.Fatalf("Test error = %v, want ErrHostKeyRefused", err)
+	}
+	if strings.Contains(err.Error(), "cf-wrong-token") || strings.Contains(err.Error(), "Invalid format") {
+		t.Errorf("error leaks the token or the raw host answer: %q", err.Error())
+	}
+}
+
+func TestCloudflareStandInRefusesUndocumentedRequests(t *testing.T) {
+	standin := newCloudflareStandIn(t)
+	for _, tc := range []struct {
+		name    string
+		method  string
+		path    string
+		query   string
+		body    string
+		wantErr string
+	}{
+		{"unknown path", "GET", "/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/unknown", "", "", "unknown path or method"},
+		{"unknown query", "GET", "/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects", "token=x", "", "unknown query parameter"},
+		{"missing required field", "POST", "/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects", "", `{"name":"site-two"}`, "missing required field"},
+		{"unknown field", "POST", "/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects", "", `{"name":"site-two","production_branch":"main","token":"x"}`, "unknown field"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := "http://cloudflare.test" + tc.path
+			if tc.query != "" {
+				u += "?" + tc.query
+			}
+			var body io.Reader
+			if tc.body != "" {
+				body = strings.NewReader(tc.body)
+			}
+			req, err := http.NewRequest(tc.method, u, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			err = standin.check(req)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("check error = %v, want one containing %q", err, tc.wantErr)
+			}
+		})
 	}
 }
