@@ -370,11 +370,14 @@ func TestRestoreKeepsTheApprovalRuleAndTheWebhooks(t *testing.T) {
 	}
 	admin := db.user("administrator")
 	addWebhook("https://removed.example")
-	db.exec(`INSERT INTO site_settings (robots_txt) VALUES ('in the backup')`)
+	icon := uuid.New()
+	db.exec(`INSERT INTO media (id, storage_key, filename, mime, size, width, height, sha256)
+		VALUES ($1, '2026/12/icon.png', 'icon.png', 'image/png', 1, 512, 512, '')`, icon)
+	db.exec(`INSERT INTO site_settings (robots_txt, site_icon_id) VALUES ('in the backup', $1)`, icon)
 	backupID := backUp(t, s, pool)
 	db.exec(`DELETE FROM webhook_endpoints`)
 	addWebhook("https://added.example")
-	db.exec(`UPDATE site_settings SET require_approval = true, robots_txt = 'changed since'`)
+	db.exec(`UPDATE site_settings SET require_approval = true, robots_txt = 'changed since', site_icon_id = NULL`)
 	restoreAs(t, s, pool, admin, backupID)
 
 	if got, want := db.texts(`SELECT url FROM webhook_endpoints`), []string{"https://added.example"}; !slices.Equal(got, want) {
@@ -383,7 +386,7 @@ func TestRestoreKeepsTheApprovalRuleAndTheWebhooks(t *testing.T) {
 	if got, want := db.texts(`SELECT event FROM webhook_deliveries`), []string{"to https://added.example"}; !slices.Equal(got, want) {
 		t.Errorf("webhook deliveries after the restore = %v, want the ones from just before it, %v", got, want)
 	}
-	if got, want := db.texts(`SELECT robots_txt || ', approval ' || require_approval FROM site_settings`), []string{"in the backup, approval true"}; !slices.Equal(got, want) {
+	if got, want := db.texts(`SELECT robots_txt || ', approval ' || require_approval || ', icon ' || site_icon_id FROM site_settings`), []string{"in the backup, approval true, icon " + icon.String()}; !slices.Equal(got, want) {
 		t.Errorf("settings after the restore = %v, want %v", got, want)
 	}
 }

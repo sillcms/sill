@@ -21,6 +21,7 @@ import (
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/exports"
 	"gocms/api/internal/media"
 	"gocms/api/internal/model"
@@ -42,7 +43,7 @@ type plannedMedia struct {
 	write     bool
 }
 
-func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool *pgxpool.Pool, contentStore *content.Store, mediaStore *media.Store, driver storage.Creator, stdout, stderr io.Writer) error {
+func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool *pgxpool.Pool, contentStore *content.Store, mediaStore *media.Store, driver storage.Creator, notifier deploy.PublicChangeNotifier, stdout, stderr io.Writer) error {
 	// One import at a time, so that two never write the same file. All the
 	// import's queries run on the lock's session: a pool of one connection has no
 	// second one to give, and an import that lost its lock cannot commit.
@@ -73,6 +74,15 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 	if err != nil {
 		return err
 	}
+	mediaIDs := plannedMediaIDs(plan)
+	shareImage, err := bundleSettingTarget(verified.defaultShareImageID, mediaIDs, "default_share_image_id")
+	if err != nil {
+		return err
+	}
+	siteIcon, err := bundleSettingTarget(verified.siteIconID, mediaIDs, "site_icon_id")
+	if err != nil {
+		return err
+	}
 	entries := append([]content.ImportEntry(nil), verified.entries...)
 	if err := rewriteBundleEntryMedia(entries, plan, verified.siteURL); err != nil {
 		return err
@@ -94,7 +104,8 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 	if err != nil {
 		return err
 	}
-	if len(creates) == 0 && len(missing) == 0 {
+	settingsWrite := shareImage != nil || siteIcon != nil
+	if len(creates) == 0 && len(missing) == 0 && !settingsWrite {
 		return writef(stdout, "imported 0 entries and 0 media files\n")
 	}
 
@@ -152,6 +163,15 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 				return fmt.Errorf("import media: %w", err)
 			}
 		}
+		settingsChanged, err := writeBundleMediaSettingsTx(ctx, tx, shareImage, siteIcon)
+		if err != nil {
+			return fmt.Errorf("import media settings: %w", err)
+		}
+		if settingsChanged {
+			if err := notifier.PublicContentChangedTx(ctx, tx, []string{"site"}, deploy.ChangeFor(ctx, "Imported site media settings")); err != nil {
+				return fmt.Errorf("queue publish: %w", err)
+			}
+		}
 		if len(missing) != 0 {
 			var err error
 			_, dropped, err = contentStore.ImportEntriesTx(ctx, tx, missing)
@@ -168,6 +188,57 @@ func runVerifiedBundleImport(ctx context.Context, verified *verifiedBundle, pool
 		return err
 	}
 	return writef(stdout, "imported %d entries and %d media files\n", len(missing), len(creates))
+}
+
+// bundleSettingTarget follows a media setting to the id the file has in this
+// library. The bundle's check has already ruled out a missing one.
+func bundleSettingTarget(id *uuid.UUID, targets map[uuid.UUID]uuid.UUID, field string) (*uuid.UUID, error) {
+	if id == nil {
+		return nil, nil
+	}
+	target, ok := targets[*id]
+	if !ok {
+		return nil, fmt.Errorf("manifest %s names media %s that is not in the bundle", field, *id)
+	}
+	return &target, nil
+}
+
+// writeBundleMediaSettingsTx writes the media settings a bundle carries. An
+// empty one stays as the target has it: the import adds content rather than
+// replacing the site. It reports whether a public value changed.
+func writeBundleMediaSettingsTx(ctx context.Context, tx pgx.Tx, shareImage, siteIcon *uuid.UUID) (bool, error) {
+	if shareImage == nil && siteIcon == nil {
+		return false, nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING`); err != nil {
+		return false, err
+	}
+	var currentShareImage, currentSiteIcon *uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT seo_share_image_id, site_icon_id FROM site_settings WHERE id = true FOR UPDATE`).Scan(&currentShareImage, &currentSiteIcon); err != nil {
+		return false, err
+	}
+	nextShareImage := currentShareImage
+	if shareImage != nil {
+		nextShareImage = shareImage
+	}
+	nextSiteIcon := currentSiteIcon
+	if siteIcon != nil {
+		nextSiteIcon = siteIcon
+	}
+	if sameUUID(nextShareImage, currentShareImage) && sameUUID(nextSiteIcon, currentSiteIcon) {
+		return false, nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE site_settings SET seo_share_image_id = $1, site_icon_id = $2, updated_at = now() WHERE id = true`, nextShareImage, nextSiteIcon); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func sameUUID(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func checkReusedBundleEntriesTx(ctx context.Context, tx pgx.Tx, reused []existingBundleEntry) error {
@@ -395,11 +466,18 @@ func storageObjectExistsAndMatches(ctx context.Context, driver storage.Driver, k
 	return true, matches, nil
 }
 
-func rewriteBundleEntryMedia(entries []content.ImportEntry, plan []plannedMedia, site string) error {
-	ids := map[uuid.UUID]uuid.UUID{}
-	keys := map[string]string{}
+func plannedMediaIDs(plan []plannedMedia) map[uuid.UUID]uuid.UUID {
+	ids := make(map[uuid.UUID]uuid.UUID, len(plan))
 	for _, planned := range plan {
 		ids[planned.item.ID] = planned.targetID
+	}
+	return ids
+}
+
+func rewriteBundleEntryMedia(entries []content.ImportEntry, plan []plannedMedia, site string) error {
+	ids := plannedMediaIDs(plan)
+	keys := map[string]string{}
+	for _, planned := range plan {
 		keys[planned.item.StorageKey] = planned.targetKey
 	}
 	for i := range entries {
