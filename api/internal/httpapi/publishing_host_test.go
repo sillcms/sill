@@ -90,3 +90,97 @@ func TestPublishingHostConnectsOnlyAfterTheHostAcceptsTheKey(t *testing.T) {
 		t.Fatalf("status answer exposes the token: %s", encoded)
 	}
 }
+
+func TestPublishingHostSettingsReplaceKeyRetestAndDisconnect(t *testing.T) {
+	app, pool := newApp(t)
+	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, body)
+	}
+
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/test", adminToken, `{}`)
+	if status != http.StatusOK || bytes.Contains(body, []byte("good-key")) {
+		t.Fatalf("retest = %d %s", status, body)
+	}
+
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":false}`)
+	if status != http.StatusOK {
+		t.Fatalf("disable = %d %s", status, body)
+	}
+	disabled := dataOf[deploy.HostConnection](t, body)
+	if disabled.Enabled || disabled.AutoPublish {
+		t.Fatalf("disabled connection = %+v, want off and no automatic publishing", disabled)
+	}
+
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`)
+	if status != http.StatusOK {
+		t.Fatalf("enable = %d %s", status, body)
+	}
+	enabled := dataOf[deploy.HostConnection](t, body)
+	if !enabled.Enabled || !enabled.AutoPublish {
+		t.Fatalf("enabled connection = %+v", enabled)
+	}
+
+	var before []byte
+	if err := pool.QueryRow(t.Context(), `SELECT token_sealed FROM host_connections`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"bad-key"}`)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"key"`) {
+		t.Fatalf("replace with a bad key = %d %s, want 422 on key", status, body)
+	}
+	var afterBad []byte
+	if err := pool.QueryRow(t.Context(), `SELECT token_sealed FROM host_connections`).Scan(&afterBad); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, afterBad) {
+		t.Fatal("a refused replacement key changed the stored key")
+	}
+
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"replacement-key"}`)
+	if status != http.StatusNoContent || bytes.Contains(body, []byte("replacement-key")) {
+		t.Fatalf("replace key = %d %s, want 204 without the key", status, body)
+	}
+	var after []byte
+	if err := pool.QueryRow(t.Context(), `SELECT token_sealed FROM host_connections`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(before, after) || bytes.Contains(after, []byte("replacement-key")) {
+		t.Fatal("the replacement key was not sealed over the old one")
+	}
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/test", adminToken, `{}`)
+	if status != http.StatusOK {
+		t.Fatalf("retest after replacement = %d %s", status, body)
+	}
+
+	status, body = request(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "")
+	if status != http.StatusNoContent {
+		t.Fatalf("disconnect = %d %s", status, body)
+	}
+	if countRows(t, pool, `SELECT count(*) FROM host_connections`) != 0 {
+		t.Fatal("disconnect left the connection row")
+	}
+	status, _ = request(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "")
+	if status != http.StatusNotFound {
+		t.Fatalf("second disconnect = %d, want 404", status)
+	}
+
+	rows, err := pool.Query(t.Context(), `SELECT action FROM audit_log WHERE object_kind = 'publishing_host' ORDER BY created_at, id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var actions []string
+	for rows.Next() {
+		var action string
+		if err := rows.Scan(&action); err != nil {
+			t.Fatal(err)
+		}
+		actions = append(actions, action)
+	}
+	want := []string{"publishing.host_connect", "publishing.host_retest", "publishing.host_settings", "publishing.host_settings", "publishing.host_replace_key", "publishing.host_retest", "publishing.host_disconnect"}
+	if strings.Join(actions, ",") != strings.Join(want, ",") {
+		t.Fatalf("audit actions = %v, want %v", actions, want)
+	}
+}

@@ -86,6 +86,101 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
 		return sendData(c, fiber.StatusOK, connection)
 	})
+
+	adm.Post("/integrations/publishing/connection/test", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
+		if d.HostConnections == nil {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
+		}
+		connection, err := d.HostConnections.Connection(c.Context())
+		if err != nil {
+			return err
+		}
+		host, ok := d.PublishingHosts[connection.Kind]
+		if !ok {
+			return fiber.NewError(fiber.StatusInternalServerError, "unknown publishing host")
+		}
+		creds, err := d.HostConnections.CredentialsForCheck(c.Context())
+		if err != nil {
+			return err
+		}
+		if _, err := host.Test(c.Context(), creds); err != nil {
+			return publishingHostError(err)
+		}
+		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
+		return sendData(c, fiber.StatusOK, publishingHostTestResult{OK: true})
+	})
+
+	adm.Put("/integrations/publishing/connection/settings", auth.Require(auth.CapIntegrationsManage), func(c fiber.Ctx) error {
+		if d.HostConnections == nil {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
+		}
+		in, err := bindBody[struct {
+			AutoPublish *bool `json:"auto_publish"`
+			Enabled     *bool `json:"enabled"`
+		}](c)
+		if err != nil {
+			return err
+		}
+		if in.AutoPublish == nil {
+			return deploy.ValidationError{Msg: "auto_publish is required", Field: "auto_publish"}
+		}
+		if in.Enabled == nil {
+			return deploy.ValidationError{Msg: "enabled is required", Field: "enabled"}
+		}
+		connection, err := d.HostConnections.UpdateSettings(c.Context(), *in.AutoPublish, *in.Enabled)
+		if err != nil {
+			return err
+		}
+		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
+		return sendData(c, fiber.StatusOK, connection)
+	})
+
+	adm.Delete("/integrations/publishing/connection", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
+		if d.HostConnections == nil {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
+		}
+		connection, err := d.HostConnections.Connection(c.Context())
+		if err != nil {
+			return err
+		}
+		if err := d.HostConnections.Disconnect(c.Context()); err != nil {
+			return err
+		}
+		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+
+	adm.Post("/integrations/publishing/connection/replace-key", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
+		if d.HostConnections == nil {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
+		}
+		in, err := bindBody[struct {
+			Key string `json:"key"`
+		}](c)
+		if err != nil {
+			return err
+		}
+		if in.Key == "" {
+			return deploy.ValidationError{Msg: "key is required", Field: "key"}
+		}
+		connection, err := d.HostConnections.Connection(c.Context())
+		if err != nil {
+			return err
+		}
+		host, ok := d.PublishingHosts[connection.Kind]
+		if !ok {
+			return fiber.NewError(fiber.StatusInternalServerError, "unknown publishing host")
+		}
+		creds := deploy.HostCredentials{Token: in.Key, AccountID: connection.AccountID, Project: connection.Project, Branch: "main"}
+		if _, err := host.Test(c.Context(), creds); err != nil {
+			return publishingHostError(err)
+		}
+		if err := d.HostConnections.ReplaceToken(c.Context(), in.Key); err != nil {
+			return err
+		}
+		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
+		return c.SendStatus(fiber.StatusNoContent)
+	})
 }
 
 func publishingHostCredentials(d Deps, in publishingHostKeyInput) (deploy.Host, deploy.HostCredentials, error) {

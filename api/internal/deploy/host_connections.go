@@ -149,6 +149,24 @@ func (s *HostConnectionStore) Connect(ctx context.Context, in HostConnectionInpu
 // Credentials returns the publishable connection's unsealed token for code
 // inside the server. A disabled or restored connection has none.
 func (s *HostConnectionStore) Credentials(ctx context.Context) (HostCredentials, error) {
+	creds, enabled, restored, err := s.storedCredentials(ctx)
+	if err != nil {
+		return creds, err
+	}
+	if !enabled || restored {
+		return HostCredentials{}, ErrNoHostConnection
+	}
+	return creds, nil
+}
+
+// CredentialsForCheck returns the stored token for an administrative retest,
+// whether publishing is enabled or not.
+func (s *HostConnectionStore) CredentialsForCheck(ctx context.Context) (HostCredentials, error) {
+	creds, _, _, err := s.storedCredentials(ctx)
+	return creds, err
+}
+
+func (s *HostConnectionStore) storedCredentials(ctx context.Context) (HostCredentials, bool, bool, error) {
 	var id uuid.UUID
 	var sealed []byte
 	var creds HostCredentials
@@ -156,20 +174,17 @@ func (s *HostConnectionStore) Credentials(ctx context.Context) (HostCredentials,
 	err := s.pool.QueryRow(ctx, `SELECT id, token_sealed, account_id, project, enabled, restored
 		FROM host_connections ORDER BY created_at, id LIMIT 1`).Scan(&id, &sealed, &creds.AccountID, &creds.Project, &enabled, &restored)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return creds, ErrNoHostConnection
+		return creds, false, false, ErrNoHostConnection
 	}
 	if err != nil {
-		return creds, err
-	}
-	if !enabled || restored {
-		return creds, ErrNoHostConnection
+		return creds, false, false, err
 	}
 	token, err := s.open(id, sealed)
 	if err != nil {
-		return creds, errors.New("host connection token cannot be unsealed")
+		return creds, false, false, errors.New("host connection token cannot be unsealed")
 	}
 	creds.Token = token
-	return creds, nil
+	return creds, enabled, restored, nil
 }
 
 // ReplaceToken seals a replacement token over the stored one. The caller has
