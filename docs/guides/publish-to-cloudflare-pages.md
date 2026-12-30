@@ -100,7 +100,7 @@ Sign in as an administrator and open **Publishing**. On the **Connect a host** c
 
 A person whose role has only `integrations:read` can see the connection but cannot change it. Changing, replacing or removing it needs `integrations:manage`.
 
-The first upload does not run by itself just because the connection exists. Use **Publish now** once and wait for it to finish. After that first successful publish started by hand, automatic publishing is on: later published changes are built and uploaded. Before it, the card explains why the automatic switch is not available.
+The first upload does not run by itself just because the connection exists. Use **Publish now** once and wait for it to finish. After that first successful publish started by hand, automatic publishing is on: later published changes are built and uploaded. Anyone who may publish the site can make that first publish, an editor included. Before it, the card explains why the automatic switch is not available.
 
 **Publish now** belongs to the project connected when you press it. If someone disconnects it or connects another project before the upload starts, Sill uploads nothing and the history says why. Press **Publish now** again to publish to the project connected now.
 
@@ -110,7 +110,7 @@ When the card says that the project no longer exists or is not the one that was 
 
 **Replace key** checks a new token before it replaces the saved one. **Disconnect** first asks for confirmation; it deletes the saved token and stops publishing, while the files already on Cloudflare stay online until you remove them there.
 
-After a backup restore, publishing stays off until an administrator turns it on again from the card. This makes sure a restored token is not used before someone checks the connection.
+After a backup restore, from the admin or with `scripts/restore.sh`, publishing stays off until an administrator turns it on again from the card. This makes sure a restored token is not used before someone checks the connection.
 
 If the card says the saved key can't be read, as when a copy runs with another `SESSION_ENCRYPTION_KEY`, choose **Replace key** and paste a new token. A restored connection then still waits for **Turn publishing on**.
 
