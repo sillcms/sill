@@ -325,3 +325,20 @@
   color: var(--rev-fg);
   font-weight: 700;
 }
+
+
+@keyframes pb-progress-indeterminate {
+  from {
+    translate: -100% 0;
+  }
+
+  to {
+    translate: 250% 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pb-progressbar span {
+    animation: pb-progress-indeterminate 1.4s linear infinite;
+  }
+}

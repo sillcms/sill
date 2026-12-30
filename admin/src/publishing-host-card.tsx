@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { ApiError, errorText, sessionQuery } from './api';
 import { formatDateTime } from './format';
 import { liveDeployQuery } from './home';
-import { deployHistoryQuery, pageCount } from './deploys';
+import { deployHistoryQuery } from './deploys';
 import { can } from './capabilities';
 import { applyServerErrors } from './form-errors';
 import {
@@ -192,7 +192,6 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
         <div role="status" className="pb-progress">
           <div className="pb-progress-line">
             <span>Uploading the files</span>
-            <span>{pageCount(publishing.pages_done, publishing.pages_total) ?? ''}</span>
           </div>
           <div role="progressbar" aria-label="Publish progress" className="pb-progressbar">
             <span />

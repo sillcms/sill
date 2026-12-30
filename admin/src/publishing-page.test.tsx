@@ -561,6 +561,8 @@ test('a running publish is announced on the host card', async () => {
   expect(host.textContent).toContain('Visitors keep seeing the last version until the new one is ready. You can leave this page.');
   expect(host.querySelector('[role="progressbar"][aria-label="Publish progress"]')).not.toBeNull();
   expect(host.querySelector('[role="status"]')?.textContent).toContain('Uploading the files');
+  const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  expect(card?.textContent).not.toContain('38 of 61 pages');
 });
 
 test('a finished publish is announced live on the host card', async () => {
