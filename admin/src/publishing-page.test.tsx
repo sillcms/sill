@@ -1492,6 +1492,43 @@ test('automatic publishing can be switched on after a successful publish', async
   expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
 });
 
+test('switching automatic publishing on asks for the second step and is on after it', async () => {
+  let proved = false;
+  let connection = hostConnection();
+  const sent: string[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/session/proof')) {
+      proved = true;
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      sent.push(`${String(init?.body)} ${new Headers(init?.headers).get('if-match')}`);
+      if (!proved) return Response.json({ detail: 'second step proof is required', code: 'second_step_required' }, { status: 403 });
+      connection = hostConnection({ auto_publish: true });
+      return json(connection);
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.querySelector('[role="switch"]') !== null, 'the automatic publishing switch');
+  await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
+  await waitFor(() => document.body.textContent?.includes("Confirm it's you") === true, 'the second-step dialog');
+  expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+
+  const password = document.querySelector<HTMLInputElement>('input[type="password"]');
+  if (!password) throw new Error('no password field');
+  await fill(password, 'pw');
+  await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Continue')?.click());
+  await waitFor(() => host.querySelector('[role="switch"]')?.getAttribute('aria-checked') === 'true', 'automatic publishing on after the proof');
+
+  const write = '{"auto_publish":true,"enabled":true} "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:1"';
+  expect(sent).toEqual([write, write]);
+});
+
 test('a restored connection with an unreadable key asks for the key first and offers turning on after it', async () => {
   const message = "the saved key can't be read any more; replace it";
   const warning = "The saved key can't be read any more, so publishing is off. Paste a new key to continue.";

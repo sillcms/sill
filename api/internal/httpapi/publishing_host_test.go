@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
@@ -1119,5 +1120,85 @@ func TestAScopedTokenCannotTurnOnAnyPublishingHostThatIsOff(t *testing.T) {
 	}
 	if countRows(t, pool, `SELECT count(*) FROM host_connections WHERE enabled`) != 0 {
 		t.Fatal("the scoped token turned publishing on")
+	}
+}
+
+// publishedHost connects a host that already had its first publish by hand and
+// whose automatic publishing is off.
+func publishedHost(t *testing.T, pool *pgxpool.Pool) deploy.HostConnection {
+	t.Helper()
+	hostStore := mustHostConnectionStore(t, pool)
+	if _, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
+	}, "good-key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET first_publish_done = true`); err != nil {
+		t.Fatal(err)
+	}
+	connection, err := hostStore.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return connection
+}
+
+func TestAScopedTokenCannotTurnOnAutomaticPublishing(t *testing.T) {
+	app, pool := newApp(t)
+	connection := publishedHost(t, pool)
+	scoped := scopedToken(t, pool, testdb.User(t, pool, "administrator"), auth.CapIntegrationsManage)
+	const path = "/api/v1/admin/integrations/publishing/connection/settings"
+
+	status, body := requestIfMatch(t, app, http.MethodPut, path, scoped, `{"auto_publish":true,"enabled":true}`, quotedHostVersion(connection.Version))
+	if status != http.StatusForbidden || !strings.Contains(string(body), "scoped tokens") {
+		t.Fatalf("scoped token turning on automatic publishing = %d %s, want a scoped-token refusal", status, body)
+	}
+	if countRows(t, pool, `SELECT count(*) FROM host_connections WHERE auto_publish`) != 0 {
+		t.Fatal("the scoped token turned automatic publishing on")
+	}
+
+	status, body = requestIfMatch(t, app, http.MethodPut, path, adminToken, `{"auto_publish":true,"enabled":true}`, quotedHostVersion(connection.Version))
+	if status != http.StatusOK {
+		t.Fatalf("unscoped caller turning on automatic publishing = %d %s, want 200", status, body)
+	}
+	version := dataOf[deploy.HostConnection](t, body).Version
+	status, body = requestIfMatch(t, app, http.MethodPut, path, scoped, `{"auto_publish":false,"enabled":true}`, quotedHostVersion(version))
+	if status != http.StatusOK {
+		t.Fatalf("scoped token turning off automatic publishing = %d %s, want 200", status, body)
+	}
+}
+
+func TestTurningOnAutomaticPublishingNeedsSecondStepProof(t *testing.T) {
+	app, pool, store := twoStepApp(t, trustEveryProxy)
+	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
+	cookie, secret, _ := trustedAdmin(t, app, pool, store)
+	settings := func(body, version string) preparedAction {
+		return preparedAction{
+			path:    "/api/v1/admin/integrations/publishing/connection/settings",
+			body:    body,
+			headers: map[string]string{"If-Match": quotedHostVersion(version)},
+		}
+	}
+	on := settings(`{"auto_publish":true,"enabled":true}`, publishedHost(t, pool).Version)
+
+	resp, body := sendProtected(t, app, cookie, on, http.MethodPut)
+	assertSecondStepProblem(t, resp, body)
+	if countRows(t, pool, `SELECT count(*) FROM host_connections WHERE auto_publish`) != 0 {
+		t.Fatal("automatic publishing was turned on without the second-step proof")
+	}
+
+	proofSecondStep(t, app, pool, cookie, secret)
+	resp, body = sendProtected(t, app, cookie, on, http.MethodPut)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("automatic publishing on after proof = %d %s, want 200", resp.StatusCode, body)
+	}
+	version := dataOf[deploy.HostConnection](t, []byte(body)).Version
+
+	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET second_step_at = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = sendProtected(t, app, cookie, settings(`{"auto_publish":false,"enabled":true}`, version), http.MethodPut)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("automatic publishing off without a fresh proof = %d %s, want 200", resp.StatusCode, body)
 	}
 }

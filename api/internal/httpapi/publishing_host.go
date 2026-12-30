@@ -234,13 +234,15 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if *in.Enabled && *in.AutoPublish && !current.FirstPublishDone {
 			return deploy.ValidationError{Msg: "automatic publishing needs a successful manual publish first", Field: "auto_publish"}
 		}
-		if *in.Enabled && !current.Enabled {
+		if *in.Enabled && (!current.Enabled || *in.AutoPublish && !current.AutoPublish) {
 			if u, _ := auth.UserFromContext(c); u.Scopes != nil {
-				return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot turn on a publishing host")
+				return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot turn on a publishing host or its automatic publishing")
 			}
 			if err := secondStepMissing(c, d); err != nil {
 				return err
 			}
+		}
+		if *in.Enabled && !current.Enabled {
 			host, ok := d.PublishingHosts[current.Kind]
 			if !ok {
 				return fiber.NewError(fiber.StatusInternalServerError, "unknown publishing host")

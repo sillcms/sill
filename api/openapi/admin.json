@@ -10466,7 +10466,7 @@
       "put": {
         "operationId": "putPublishingHostSettings",
         "summary": "Change publishing host settings",
-        "description": "Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection that is off checks the saved key with the host, including its publishing permission, and clears the restored mark; that write needs an unscoped browser session with a fresh second-step proof and shares the ten key checks per user per minute. A key the host refuses, or a saved key that can no longer be read, is 422 on key. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read. Needs integrations:manage.",
+        "description": "Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning either on needs an unscoped caller and, in a browser session, a fresh second-step proof; turning either off needs neither. Turning publishing on for a connection that is off checks the saved key with the host, including its publishing permission, and clears the restored mark; that check shares the ten key checks per user per minute. A key the host refuses, or a saved key that can no longer be read, is 422 on key. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read. Needs integrations:manage.",
         "tags": [
           "integrations"
         ],
