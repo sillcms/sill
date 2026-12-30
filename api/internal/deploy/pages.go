@@ -135,6 +135,9 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		project, err := p.currentStoredProject(ctx, creds)
 		if err != nil {
 			reason := ReasonOther
+			if errors.Is(err, ErrHostKeyRefused) {
+				reason = ReasonPagesTokenRefused
+			}
 			if errors.Is(err, ErrHostProjectMissing) {
 				reason = ReasonPagesProjectMissing
 			}

@@ -3,8 +3,11 @@ package deploy_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -297,6 +300,141 @@ printf '%s
 	}
 }
 
+func TestPagesPublisherRecordsARefusedStoredKeyBeforeUploading(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	argsLog := filepath.Join(logDir, "args")
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "0123456789abcdef0123456789abcdef", Project: "site-one", ProjectID: "project-id-one", Address: "https://site-one.pages.dev",
+	}, "cf-stored-token"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one" {
+			t.Errorf("host request = %s %s, want the stored project read", r.Method, r.URL.Path)
+		}
+		if got, want := r.Header.Get("Authorization"), "Bearer cf-stored-token"; got != want {
+			t.Errorf("host authorization = %q, want the stored key", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = fmt.Fprint(w, `{"success":false,"errors":[{"code":9109,"message":"Invalid API Token"}],"messages":[],"result":null}`)
+	}))
+	t.Cleanup(server.Close)
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+	publisher.Host = deploy.NewCloudflareHost(cloudflareClient(server.URL))
+	err = publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+	if !errors.Is(err, deploy.ErrHostKeyRefused) {
+		t.Fatalf("Publish error = %v, want ErrHostKeyRefused", err)
+	}
+	if _, statErr := os.Stat(argsLog); !os.IsNotExist(statErr) {
+		t.Fatalf("wrangler ran for a refused stored key; stat error = %v", statErr)
+	}
+	state, stateErr := deploy.ReadPagesState(outputDir, "site-one")
+	if stateErr != nil {
+		t.Fatalf("ReadPagesState: %v", stateErr)
+	}
+	want := "Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID."
+	if state.Failure != want {
+		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
+	}
+	after, err := connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatalf("stored connection after the refused key = %+v, want unchanged %+v", after, before)
+	}
+	creds, err := connections.CredentialsForPublish(t.Context(), true)
+	if err != nil {
+		t.Fatalf("CredentialsForPublish after the refused key: %v", err)
+	}
+	if creds.Token != "cf-stored-token" {
+		t.Fatalf("stored token after the refused key = %q, want unchanged", creds.Token)
+	}
+}
+
+func TestPagesPublisherReturnsATemporaryStoredProjectReadFailure(t *testing.T) {
+	for name, host := range map[string]func(t *testing.T) deploy.Host{
+		"server error": func(t *testing.T) deploy.Host {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = fmt.Fprint(w, `{"success":false,"errors":[],"messages":[],"result":null}`)
+			}))
+			t.Cleanup(server.Close)
+			return deploy.NewCloudflareHost(cloudflareClient(server.URL))
+		},
+		"connection error": func(t *testing.T) deploy.Host {
+			server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			address := server.URL
+			server.Close()
+			return deploy.NewCloudflareHost(cloudflareClient(address))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := testdb.Open(t)
+			outputDir := t.TempDir()
+			webDir := t.TempDir()
+			logDir := t.TempDir()
+			writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+			argsLog := filepath.Join(logDir, "args")
+			command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+			connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+				Kind: "cloudflare", AccountID: "0123456789abcdef0123456789abcdef", Project: "site-one", ProjectID: "project-id-one", Address: "https://site-one.pages.dev",
+			}, "cf-stored-token"); err != nil {
+				t.Fatal(err)
+			}
+
+			publisher := pagesTestPublisher(outputDir, webDir, command)
+			publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+			publisher.Connections = connections
+			publisher.Host = host(t)
+			err = publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+			if err == nil {
+				t.Fatal("Publish error = nil, want the temporary project-read failure returned for the job to retry")
+			}
+			if errors.Is(err, deploy.ErrHostKeyRefused) {
+				t.Fatalf("Publish error = %v, want a temporary failure, not ErrHostKeyRefused", err)
+			}
+			if _, statErr := os.Stat(argsLog); !os.IsNotExist(statErr) {
+				t.Fatalf("wrangler ran after a temporary project-read failure; stat error = %v", statErr)
+			}
+			state, stateErr := deploy.ReadPagesState(outputDir, "site-one")
+			if stateErr != nil {
+				t.Fatalf("ReadPagesState: %v", stateErr)
+			}
+			want := "The deploy failed; the server log has the details."
+			if state.Failure != want {
+				t.Fatalf("state Failure = %q, want %q", state.Failure, want)
+			}
+		})
+	}
+}
+
 func TestPagesPublisherDoesNotRecordTheFirstPublishOnAReplacementConnection(t *testing.T) {
 	pool := testdb.Open(t)
 	outputDir := t.TempDir()
@@ -307,10 +445,14 @@ func TestPagesPublisherDoesNotRecordTheFirstPublishOnAReplacementConnection(t *t
 	changed := filepath.Join(logDir, "connection-changed")
 	command := writeFakeWrangler(t, logDir, `printf started > `+started+`
 n=0
-while [ ! -f `+changed+` ] && [ "$n" -lt 100 ]; do
+while [ ! -f `+changed+` ] && [ "$n" -lt 400 ]; do
 	n=$((n + 1))
 	sleep 0.01
 done
+if [ ! -f `+changed+` ]; then
+	echo 'connection replacement release marker missing' >&2
+	exit 1
+fi
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")

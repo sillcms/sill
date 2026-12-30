@@ -2792,7 +2792,7 @@ export interface paths {
         post?: never;
         /**
          * Disconnect the publishing host
-         * @description Deletes the saved connection and its sealed token. The already uploaded site stays on the host. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. 409 when the connection changed since it was read. Needs integrations:manage.
+         * @description Deletes the saved connection and its sealed token. The already uploaded site stays on the host. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.
          */
         delete: operations["disconnectPublishingHost"];
         options?: never;
@@ -2830,7 +2830,7 @@ export interface paths {
         get?: never;
         /**
          * Change publishing host settings
-         * @description Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection marked restored checks the saved key with the host and clears that mark; that write needs an unscoped browser session with a fresh second-step proof and shares the ten key checks per user per minute. 409 when the connection changed since it was read. Needs integrations:manage.
+         * @description Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning publishing on for a connection marked restored checks the saved key with the host and clears that mark; that write needs an unscoped browser session with a fresh second-step proof and shares the ten key checks per user per minute. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.
          */
         put: operations["putPublishingHostSettings"];
         post?: never;
@@ -2851,7 +2851,7 @@ export interface paths {
         put?: never;
         /**
          * Replace the saved publishing host key
-         * @description Checks the replacement key with the host and only then seals it over the stored token. The old token and the replacement never appear in the response. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. 409 when the connection changed since it was read. Needs integrations:manage.
+         * @description Checks the replacement key with the host and only then seals it over the stored token. The old token and the replacement never appear in the response. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. 409 when the connection itself was replaced or removed, or its restored state changed, since it was read. Needs integrations:manage.
          */
         post: operations["replacePublishingHostKey"];
         delete?: never;
