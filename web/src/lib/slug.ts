@@ -14,6 +14,9 @@ const MAX_COMBINING_RUN = 8;
 // format characters, bidi controls, spaces and punctuation.
 const PART = /^[\p{L}\p{Nd}][\p{L}\p{Nd}\p{M}]*$/u;
 const MARK = /^\p{M}$/u;
+// Characters that draw nothing, variation selectors included; some of them are
+// letters or marks.
+const IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
 
 const utf8Bytes = (rune: string) => {
   const code = rune.codePointAt(0) ?? 0;
@@ -42,7 +45,7 @@ function grammarValid(s: string): boolean {
   if (s === "" || [...s].length > MAX_SCALAR_VALUES || !combiningRunValid(s)) return false;
   let bytes = 0;
   for (const rune of s) bytes += utf8Bytes(rune);
-  if (bytes > MAX_BYTES || encodeSlug(s).length > MAX_ENCODED_BYTES) return false;
+  if (bytes > MAX_BYTES || encodeSlug(s).length > MAX_ENCODED_BYTES || IGNORABLE.test(s)) return false;
   return s.split("-").every((part) => PART.test(part));
 }
 

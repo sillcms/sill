@@ -2,7 +2,9 @@ package slug
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"strconv"
 	"testing"
 )
 
@@ -24,6 +26,10 @@ type sharedCases struct {
 		Letter string `json:"letter"`
 		ASCII  string `json:"ascii"`
 	} `json:"latin"`
+	Ignorable []struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	} `json:"ignorable"`
 }
 
 func readSharedCases(t *testing.T) sharedCases {
@@ -79,6 +85,29 @@ func TestFromTitleSpellsSharedLatinLetters(t *testing.T) {
 		if got := FromTitle(tc.Letter); got != tc.ASCII {
 			t.Errorf("FromTitle(%q) = %q, want %q", tc.Letter, got, tc.ASCII)
 		}
+	}
+}
+
+// The shared list is Unicode's default-ignorable code points: each draws
+// nothing, so an address holding one looks like another or like none.
+func TestCanonicalRefusesSharedIgnorables(t *testing.T) {
+	var accepted []string
+	for _, span := range readSharedCases(t).Ignorable {
+		from, errFrom := strconv.ParseInt(span.From, 16, 32)
+		to, errTo := strconv.ParseInt(span.To, 16, 32)
+		if errFrom != nil || errTo != nil {
+			t.Fatalf("bad range %q-%q", span.From, span.To)
+		}
+		for r := rune(from); r <= rune(to); r++ {
+			for _, input := range []string{string(r), "a" + string(r) + "b", "ab" + string(r)} {
+				if got, err := Canonical(input); err == nil {
+					accepted = append(accepted, fmt.Sprintf("%+q", got))
+				}
+			}
+		}
+	}
+	if len(accepted) != 0 {
+		t.Errorf("Canonical accepted %d spellings holding an ignorable, first %s", len(accepted), accepted[0])
 	}
 }
 

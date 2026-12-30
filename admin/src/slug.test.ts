@@ -20,6 +20,7 @@ const Cases = z.object({
   ),
   titles: z.array(z.object({ name: z.string(), title: z.string(), slug: z.string() })),
   latin: z.array(z.object({ letter: z.string(), ascii: z.string() })),
+  ignorable: z.array(z.object({ from: z.string(), to: z.string() })),
 });
 // The Go validator's tests read the same table, so the two sides cannot drift apart.
 const cases = Cases.parse(JSON.parse(readFileSync(new URL('../../shared/slug-cases.json', import.meta.url), 'utf8')));
@@ -77,4 +78,15 @@ test('only a slug nobody chose follows the title', () => {
   expect(followsTitle('untitled-jsj8kv', 'Summer menu')).toBe(false);
   expect(followsTitle('summer-menu-autumn', 'Summer menu')).toBe(false);
   expect(followsTitle('menu-a1b2c3', 'Summer menu')).toBe(false);
+});
+
+test('canonicalSlug refuses the shared invisible characters', () => {
+  const accepted: string[] = [];
+  for (const { from, to } of cases.ignorable) {
+    for (let code = parseInt(from, 16); code <= parseInt(to, 16); code++) {
+      const rune = String.fromCodePoint(code);
+      if ([rune, `a${rune}b`, `ab${rune}`].some((input) => canonicalSlug(input) !== null)) accepted.push(code.toString(16));
+    }
+  }
+  expect(accepted).toEqual([]);
 });

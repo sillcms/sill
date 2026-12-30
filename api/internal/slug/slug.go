@@ -29,8 +29,8 @@ var lower = cases.Lower(language.Und)
 
 // Canonical returns the stored spelling of s: NFC, Unicode default lowercase,
 // NFC. It reports ErrInvalid when the result is not parts of Unicode letters,
-// decimal digits and combining marks joined by single dashes, or is over one
-// of the length limits.
+// decimal digits and combining marks joined by single dashes, holds a
+// character that draws nothing, or is over one of the length limits.
 func Canonical(s string) (string, error) {
 	if !utf8.ValidString(s) {
 		return "", ErrInvalid
@@ -58,12 +58,18 @@ func valid(s string) bool {
 		}
 		for i, r := range part {
 			allowed := unicode.IsLetter(r) || unicode.Is(unicode.Nd, r) || i > 0 && unicode.Is(unicode.M, r)
-			if !allowed {
+			if !allowed || ignorable(r) {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+// ignorable reports Unicode's default-ignorable code points and variation
+// selectors, some of which are letters or marks.
+func ignorable(r rune) bool {
+	return unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 // combiningRunValid counts consecutive marks in the fully decomposed form, so
@@ -176,6 +182,11 @@ func FromTitle(title string) string {
 	keepMark := false
 	var decomposed strings.Builder
 	for _, r := range title {
+		// An invisible letter or mark goes without a trace; a format character
+		// such as a joiner stays a break between words.
+		if ignorable(r) && (unicode.IsLetter(r) || unicode.Is(unicode.M, r)) {
+			continue
+		}
 		decomposed.WriteString(norm.NFD.String(string(r)))
 	}
 	for _, r := range norm.NFD.String(overlongMarks.ReplaceAllString(decomposed.String(), "")) {

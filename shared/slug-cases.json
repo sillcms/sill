@@ -176,6 +176,9 @@
     }
   ],
   "titles": [
+    { "name": "a variation selector is dropped, not made a dash", "title": "葛\udb40\udd00城", "slug": "葛城" },
+    { "name": "a blank Hangul filler is dropped", "title": "a\u3164b", "slug": "ab" },
+    { "name": "an emoji selector on a word is dropped", "title": "menu\ufe0f today", "slug": "menu-today" },
     {
       "name": "a long run takes the accent of a precomposed base with it",
       "title": "\u03ac\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
@@ -376,5 +379,24 @@
       "letter": "I",
       "ascii": "i"
     }
+  ],
+  "ignorable": [
+    { "from": "00AD", "to": "00AD" },
+    { "from": "034F", "to": "034F" },
+    { "from": "061C", "to": "061C" },
+    { "from": "115F", "to": "1160" },
+    { "from": "17B4", "to": "17B5" },
+    { "from": "180B", "to": "180F" },
+    { "from": "200B", "to": "200F" },
+    { "from": "202A", "to": "202E" },
+    { "from": "2060", "to": "206F" },
+    { "from": "3164", "to": "3164" },
+    { "from": "FE00", "to": "FE0F" },
+    { "from": "FEFF", "to": "FEFF" },
+    { "from": "FFA0", "to": "FFA0" },
+    { "from": "FFF0", "to": "FFF8" },
+    { "from": "1BCA0", "to": "1BCA3" },
+    { "from": "1D173", "to": "1D17A" },
+    { "from": "E0000", "to": "E0FFF" }
   ]
 }

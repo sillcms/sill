@@ -5,6 +5,7 @@ import { canonicalSlug, encodeSlug } from "./slug";
 type Cases = {
   canonical: ({ name: string; input: string; valid: true; canonical: string; encoded: string; decomposed?: boolean } | { name: string; input: string; valid: false; decomposed?: boolean })[];
   latin: { letter: string; ascii: string }[];
+  ignorable: { from: string; to: string }[];
 };
 
 // The server and admin tests read this same table, so the three slug rules
@@ -22,4 +23,15 @@ test("canonicalSlug matches the shared table", () => {
       expect(got, tc.name).toBeNull();
     }
   }
+});
+
+test("canonicalSlug refuses the shared invisible characters", () => {
+  const accepted: string[] = [];
+  for (const { from, to } of cases.ignorable) {
+    for (let code = parseInt(from, 16); code <= parseInt(to, 16); code++) {
+      const rune = String.fromCodePoint(code);
+      if ([rune, `a${rune}b`, `ab${rune}`].some((input) => canonicalSlug(input) !== null)) accepted.push(code.toString(16));
+    }
+  }
+  expect(accepted).toEqual([]);
 });
