@@ -520,7 +520,7 @@ test('a new connection shows its details and explains why automatic publishing i
 
 
 test('a server refusal of automatic publishing is shown on the card without a toast', async () => {
-  fakeApi((url, init) => {
+  fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
     if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
       return Response.json(
@@ -618,7 +618,8 @@ test('replace key sends only the new key, closes the dialog and clears it', asyn
   const { host } = await mount('administrator', '/publishing');
   await waitFor(() => button(host, 'Replace key') !== undefined, 'the replace key button');
   const opener = button(host, 'Replace key');
-  await act(async () => opener?.click());
+  if (!opener) throw new Error('no replace key button');
+  await act(async () => opener.click());
   await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
 
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
@@ -802,7 +803,7 @@ test('a person with only integrations read sees no connect button on an empty ca
 
 test('a conflict because someone else changed the connection refreshes the card instead of saving over it', async () => {
   let connection = hostConnection({ project: 'site-two' });
-  fakeApi((url, init) => {
+  fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
       connection = hostConnection({ project: 'site-three', project_id: 'p3', address: 'https://site-three.pages.dev' });
       return Response.json(
@@ -952,7 +953,7 @@ test('a connect conflict closes the dialog and shows the connection someone else
 
 test('a replace-key conflict clears the key and shows the newest connection state', async () => {
   let status: unknown = { connected: true, environment: null, connection: hostConnection() };
-  fakeApi((url, init) => {
+  fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
       status = { connected: false, environment: null, connection: null };
       return Response.json(
