@@ -118,6 +118,8 @@ If the card says the saved key can't be read, as when a copy runs with another `
 
 An operator can still put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_PAGES_PROJECT` and `CLOUDFLARE_PAGES_BRANCH` in the server environment. While `PUBLISHERS` includes `pages`, that connection wins over the admin-saved one, and the Publishing card is read-only because only the server's configuration can change it. Do not keep the token in both places.
 
+A publish that is still waiting when the server restarts with another project in its environment goes to the project configured then. If that is not what you want, wait until the history shows no running publish before you restart.
+
 ## Publish a change
 
 Publishing works as it does in other static-mode installations:
