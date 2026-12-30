@@ -87,6 +87,7 @@ type SiteZipStatus struct {
 
 type siteZipState struct {
 	Token string `json:"token,omitempty"`
+	JobID int64  `json:"job_id,omitempty"`
 	File  string `json:"file,omitempty"`
 	SiteZipStatus
 }
@@ -152,42 +153,47 @@ func (s *SiteZipStore) Status(ctx context.Context) (SiteZipStatus, error) {
 }
 
 func (s *SiteZipStore) status(ctx context.Context) (SiteZipStatus, siteZipState, error) {
-	job, hasJob, state, err := s.consistentJobAndState(ctx)
+	job, hasJob, state, changing, err := s.consistentJobAndState(ctx)
 	if err != nil {
 		return SiteZipStatus{}, siteZipState{}, err
 	}
-	return s.resolveStatus(job, hasJob, state), state, nil
+	return s.resolveStatus(job, hasJob, state, changing), state, nil
 }
 
-func (s *SiteZipStore) consistentJobAndState(ctx context.Context) (siteZipJobRow, bool, siteZipState, error) {
+func (s *SiteZipStore) consistentJobAndState(ctx context.Context) (siteZipJobRow, bool, siteZipState, bool, error) {
 	var lastJob siteZipJobRow
 	var lastHasJob bool
 	var lastState siteZipState
 	for range siteZipStatusAttempts {
 		first, hasFirst, err := s.newestJob(ctx)
 		if err != nil {
-			return siteZipJobRow{}, false, siteZipState{}, err
+			return siteZipJobRow{}, false, siteZipState{}, false, err
 		}
 		state, err := s.readState()
 		if err != nil {
-			return siteZipJobRow{}, false, siteZipState{}, err
+			return siteZipJobRow{}, false, siteZipState{}, false, err
 		}
 		second, hasSecond, err := s.newestJob(ctx)
 		if err != nil {
-			return siteZipJobRow{}, false, siteZipState{}, err
+			return siteZipJobRow{}, false, siteZipState{}, false, err
 		}
 		lastJob, lastHasJob, lastState = second, hasSecond, state
 		if hasFirst == hasSecond && (!hasFirst || first == second) {
-			return second, hasSecond, state, nil
+			return second, hasSecond, state, false, nil
 		}
 	}
-	return lastJob, lastHasJob, lastState, nil
+	return lastJob, lastHasJob, lastState, true, nil
 }
 
-func (s *SiteZipStore) resolveStatus(job siteZipJobRow, hasJob bool, state siteZipState) SiteZipStatus {
+func (s *SiteZipStore) resolveStatus(job siteZipJobRow, hasJob bool, state siteZipState, changing bool) SiteZipStatus {
 	st := SiteZipStatus{Status: "none", SiteURL: s.siteURL}
 	outcome := state.SiteZipStatus
+	if hasJob && job.id < state.JobID {
+		hasJob = false
+	}
 	switch {
+	case changing:
+		st.Status = "running"
 	case hasJob && siteZipActiveState(job.state):
 		st.Status = "running"
 		if state.Token == job.token {
@@ -407,7 +413,7 @@ func (s *SiteZipStore) noteProgress(token string, done int) {
 	_ = s.writeState(state)
 }
 
-func (s *SiteZipStore) start(token string) error {
+func (s *SiteZipStore) start(token string, jobID int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, err := s.readState()
@@ -417,6 +423,7 @@ func (s *SiteZipStore) start(token string) error {
 	started := time.Now().UTC()
 	return s.writeState(siteZipState{
 		Token: token,
+		JobID: jobID,
 		File:  state.File,
 		SiteZipStatus: SiteZipStatus{
 			Status:    "running",
@@ -530,7 +537,7 @@ func (w *SiteZipWorker) Timeout(*river.Job[SiteZipArgs]) time.Duration {
 }
 
 func (w *SiteZipWorker) Work(ctx context.Context, job *river.Job[SiteZipArgs]) error {
-	if err := w.store.start(job.Args.Token); err != nil {
+	if err := w.store.start(job.Args.Token, job.ID); err != nil {
 		return err
 	}
 	result, err := w.store.build(ctx, job.Args.Token)

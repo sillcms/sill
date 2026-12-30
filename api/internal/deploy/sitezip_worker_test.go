@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
@@ -40,8 +41,9 @@ printf started > "`+webDir+`/started"
 	if _, err := store.Create(ctx); err != nil {
 		t.Fatalf("create site ZIP job: %v", err)
 	}
+	var id int64
 	var token string
-	if err := pool.QueryRow(ctx, `SELECT args->>'token' FROM river_job WHERE kind = 'site_zip'`).Scan(&token); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT id, args->>'token' FROM river_job WHERE kind = 'site_zip'`).Scan(&id, &token); err != nil {
 		t.Fatal(err)
 	}
 
@@ -54,7 +56,10 @@ printf started > "`+webDir+`/started"
 	done := make(chan error, 1)
 	go func() {
 		worker := deploy.NewSiteZipWorker(store)
-		done <- worker.Work(ctx, &river.Job[deploy.SiteZipArgs]{Args: deploy.SiteZipArgs{Token: token}})
+		done <- worker.Work(ctx, &river.Job[deploy.SiteZipArgs]{
+			JobRow: &rivertype.JobRow{ID: id, Attempt: 1, MaxAttempts: 3},
+			Args:   deploy.SiteZipArgs{Token: token},
+		})
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {

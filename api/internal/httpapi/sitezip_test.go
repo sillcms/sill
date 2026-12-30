@@ -89,13 +89,14 @@ func writeSiteZipBuild(t *testing.T, webDir, body string) {
 
 func runSiteZipJobResult(t *testing.T, store *deploy.SiteZipStore, pool *pgxpool.Pool) (string, error) {
 	t.Helper()
+	var id int64
 	var token string
-	if err := pool.QueryRow(t.Context(), `SELECT args->>'token' FROM river_job WHERE kind = 'site_zip' ORDER BY id DESC`).Scan(&token); err != nil {
-		t.Fatalf("read site ZIP job token: %v", err)
+	if err := pool.QueryRow(t.Context(), `SELECT id, args->>'token' FROM river_job WHERE kind = 'site_zip' ORDER BY id DESC`).Scan(&id, &token); err != nil {
+		t.Fatalf("read site ZIP job: %v", err)
 	}
 	worker := deploy.NewSiteZipWorker(store)
 	workErr := worker.Work(t.Context(), &river.Job[deploy.SiteZipArgs]{
-		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 3},
+		JobRow: &rivertype.JobRow{ID: id, Attempt: 1, MaxAttempts: 3},
 		Args:   deploy.SiteZipArgs{Token: token},
 	})
 	if _, err := pool.Exec(t.Context(), `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE kind = 'site_zip'`); err != nil {

@@ -1,9 +1,11 @@
 package deploy_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -43,7 +45,7 @@ func (j *scriptedSiteZipJobs) Insert(ctx context.Context, args river.JobArgs, op
 	}
 	worker := deploy.NewSiteZipWorker(j.store)
 	j.workErr = worker.Work(ctx, &river.Job[deploy.SiteZipArgs]{
-		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 3},
+		JobRow: &rivertype.JobRow{ID: res.Job.ID, Attempt: 1, MaxAttempts: 3},
 		Args:   siteArgs,
 	})
 	if j.workErr != nil {
@@ -104,15 +106,16 @@ func writeSiteZipState(t *testing.T, outputDir string, state map[string]any) {
 	}
 }
 
-func runSiteZipJob(t *testing.T, pool *pgxpool.Pool, store *deploy.SiteZipStore) string {
+func runSiteZipJob(t *testing.T, pool *pgxpool.Pool, store *deploy.SiteZipStore) int64 {
 	t.Helper()
+	var id int64
 	var token string
-	if err := pool.QueryRow(t.Context(), `SELECT args->>'token' FROM river_job WHERE kind = 'site_zip' ORDER BY id DESC`).Scan(&token); err != nil {
-		t.Fatalf("read site ZIP job token: %v", err)
+	if err := pool.QueryRow(t.Context(), `SELECT id, args->>'token' FROM river_job WHERE kind = 'site_zip' ORDER BY id DESC`).Scan(&id, &token); err != nil {
+		t.Fatalf("read site ZIP job: %v", err)
 	}
 	worker := deploy.NewSiteZipWorker(store)
 	if err := worker.Work(t.Context(), &river.Job[deploy.SiteZipArgs]{
-		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 3},
+		JobRow: &rivertype.JobRow{ID: id, Attempt: 1, MaxAttempts: 3},
 		Args:   deploy.SiteZipArgs{Token: token},
 	}); err != nil {
 		t.Fatalf("site ZIP worker: %v", err)
@@ -120,7 +123,7 @@ func runSiteZipJob(t *testing.T, pool *pgxpool.Pool, store *deploy.SiteZipStore)
 	if err := completeSiteZipJob(t.Context(), pool, token); err != nil {
 		t.Fatal(err)
 	}
-	return token
+	return id
 }
 
 func TestSiteZipInterruptedStateDoesNotLoseAFastWorkerOutcome(t *testing.T) {
@@ -308,5 +311,191 @@ printf '12:00:00   ├─ /b/index.html (+1ms) \n'
 	}
 	if st.PagesDone != 0 || st.PagesTotal != 0 {
 		t.Fatalf("replacement failure progress = %d/%d, want no page numbers from the first run", st.PagesDone, st.PagesTotal)
+	}
+}
+
+func TestSiteZipStatusIgnoresARetainedJobOlderThanTheState(t *testing.T) {
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	writeSiteZipServiceBuild(t, webDir, `mkdir -p "$ASTRO_OUT_DIR"
+printf good > "$ASTRO_OUT_DIR/index.html"
+`)
+	pool, jobs, store := newScriptedSiteZipStore(t, webDir, outputDir)
+	jobs.finishImmediately = false
+
+	if _, err := store.Create(t.Context()); err != nil {
+		t.Fatalf("discarded create: %v", err)
+	}
+	var discardedID int64
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM river_job WHERE kind = 'site_zip'`).Scan(&discardedID); err != nil {
+		t.Fatalf("read discarded job: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE river_job SET state = 'discarded', finalized_at = now() WHERE id = $1`, discardedID); err != nil {
+		t.Fatalf("discard the first creation: %v", err)
+	}
+	if _, err := store.Create(t.Context()); err != nil {
+		t.Fatalf("replacement create: %v", err)
+	}
+	finishedID := runSiteZipJob(t, pool, store)
+	if finishedID <= discardedID {
+		t.Fatalf("finished job id = %d, want newer than discarded job id %d", finishedID, discardedID)
+	}
+	if _, err := pool.Exec(t.Context(), `DELETE FROM river_job WHERE id = $1`, finishedID); err != nil {
+		t.Fatalf("remove the finished job as River's cleaner would: %v", err)
+	}
+
+	st, err := store.Status(t.Context())
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if st.Status != "ready" || st.FailureReason != "" {
+		t.Fatalf("status = %q with reason %q, want ready with no failure reason", st.Status, st.FailureReason)
+	}
+	if st.Files != 1 || st.SizeBytes == 0 || st.CreatedAt == nil {
+		t.Fatalf("ready ZIP metadata = files %d, size %d, created %v, want the finished build", st.Files, st.SizeBytes, st.CreatedAt)
+	}
+	var state struct {
+		JobID int64 `json:"job_id"`
+	}
+	body, err := os.ReadFile(filepath.Join(outputDir, ".site-zip.json"))
+	if err != nil {
+		t.Fatalf("read state file: %v", err)
+	}
+	if err := json.Unmarshal(body, &state); err != nil {
+		t.Fatalf("decode state file: %v", err)
+	}
+	if state.JobID != finishedID {
+		t.Fatalf("state job id = %d, want finished River job id %d", state.JobID, finishedID)
+	}
+}
+
+func TestSiteZipOpenAnswersRunningWhileJobAndStateKeepChanging(t *testing.T) {
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	writeSiteZipServiceBuild(t, webDir, `mkdir -p "$ASTRO_OUT_DIR"
+printf good > "$ASTRO_OUT_DIR/index.html"
+`)
+	pool, jobs, store := newScriptedSiteZipStore(t, webDir, outputDir)
+	jobs.finishImmediately = false
+
+	if _, err := store.Create(t.Context()); err != nil {
+		t.Fatalf("first create: %v", err)
+	}
+	runSiteZipJob(t, pool, store)
+	statePath := filepath.Join(outputDir, ".site-zip.json")
+	readyBody, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read the finished state: %v", err)
+	}
+	var finishedState struct {
+		File string `json:"file"`
+	}
+	if err := json.Unmarshal(readyBody, &finishedState); err != nil {
+		t.Fatalf("decode the finished state: %v", err)
+	}
+	wantZip, err := os.ReadFile(filepath.Join(outputDir, finishedState.File))
+	if err != nil {
+		t.Fatalf("read the finished ZIP: %v", err)
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatalf("replace the state file with a pipe: %v", err)
+	}
+	if err := syscall.Mkfifo(statePath, 0o644); err != nil {
+		t.Fatalf("make the first state pipe: %v", err)
+	}
+
+	type openResult struct {
+		status deploy.SiteZipStatus
+		body   []byte
+		err    error
+	}
+	answered := make(chan openResult, 1)
+	go func() {
+		st, file, err := store.Open(t.Context())
+		if err != nil {
+			answered <- openResult{status: st, err: err}
+			return
+		}
+		body, readErr := io.ReadAll(file)
+		closeErr := file.Close()
+		if readErr != nil {
+			err = readErr
+		} else if closeErr != nil {
+			err = closeErr
+		}
+		answered <- openResult{status: st, body: body, err: err}
+	}()
+
+	pipeNumber := 0
+	writeRound := func(change func(), replace bool) {
+		t.Helper()
+		writer := openSiteZipStateWriter(t, statePath)
+		change()
+		if _, err := writer.Write(readyBody); err != nil {
+			t.Fatalf("write the state pipe: %v", err)
+		}
+		if replace {
+			pipeNumber++
+			next := filepath.Join(outputDir, fmt.Sprintf(".site-zip-state-pipe-%d", pipeNumber))
+			if err := syscall.Mkfifo(next, 0o644); err != nil {
+				t.Fatalf("make the next state pipe: %v", err)
+			}
+			if err := os.Rename(next, statePath); err != nil {
+				t.Fatalf("move the next state pipe into place: %v", err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatalf("close the state pipe writer: %v", err)
+		}
+	}
+	completeJob := func(id int64) {
+		t.Helper()
+		tag, err := pool.Exec(t.Context(), `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE id = $1`, id)
+		if err != nil {
+			t.Fatalf("complete job %d: %v", id, err)
+		}
+		if tag.RowsAffected() != 1 {
+			t.Fatalf("completed %d rows for job %d, want 1", tag.RowsAffected(), id)
+		}
+	}
+	insertJob := func(token string) int64 {
+		t.Helper()
+		res, err := jobs.inner.Insert(t.Context(), deploy.SiteZipArgs{Token: token}, nil)
+		if err != nil {
+			t.Fatalf("insert %s: %v", token, err)
+		}
+		if res.UniqueSkippedAsDuplicate {
+			t.Fatalf("insert %s was skipped as a duplicate", token)
+		}
+		return res.Job.ID
+	}
+
+	writeRound(func() {
+		completeJob(insertJob("second-run"))
+	}, true)
+	writeRound(func() {
+		completeJob(insertJob("third-run"))
+	}, true)
+	writeRound(func() {
+		completeJob(insertJob("replacement-run"))
+	}, false)
+
+	var res openResult
+	select {
+	case res = <-answered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("open never answered while the job and state kept changing")
+	}
+	if res.err != nil {
+		t.Fatalf("open while the job and state kept changing: %v", res.err)
+	}
+	if res.status.Status != "running" {
+		t.Fatalf("open status = %q, want running while the job and state keep changing", res.status.Status)
+	}
+	if res.status.Files != 1 || res.status.SizeBytes != int64(len(wantZip)) || res.status.CreatedAt == nil {
+		t.Fatalf("running ZIP metadata = files %d, size %d, created %v, want the finished ZIP", res.status.Files, res.status.SizeBytes, res.status.CreatedAt)
+	}
+	if !bytes.Equal(res.body, wantZip) {
+		t.Fatalf("open served %d bytes, want the finished %d-byte ZIP", len(res.body), len(wantZip))
 	}
 }
