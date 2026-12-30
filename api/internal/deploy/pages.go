@@ -248,6 +248,7 @@ func checkPagesBuildLimits(buildDir string) error {
 
 type wranglerOutputEntry struct {
 	Type         string `json:"type"`
+	Code         int    `json:"code"`
 	PagesProject string `json:"pages_project"`
 	URL          string `json:"url"`
 	Message      string `json:"message"`
@@ -298,10 +299,19 @@ func pagesProjectURL(raw string) string {
 	return "https://" + strings.Join(labels[1:], ".")
 }
 
+// Wrangler's message names only the failed request, so a refused token shows in
+// Cloudflare's error code alone.
+var pagesTokenRefusedCodes = map[int]bool{
+	1000: true, 6003: true, 9106: true, 9109: true, 10000: true,
+}
+
 func classifyPagesFailure(entries []wranglerOutputEntry) string {
 	message := ""
 	for _, entry := range entries {
 		if entry.Type == "command-failed" {
+			if pagesTokenRefusedCodes[entry.Code] {
+				return ReasonPagesTokenRefused
+			}
 			message += "\n" + entry.Message
 		}
 	}
