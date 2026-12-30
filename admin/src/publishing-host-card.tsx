@@ -59,6 +59,7 @@ export function PublishingHostCard() {
       <Card title="Connect a host" description="Sill builds the pages and uploads them to the host. Visitors keep reading them there, even while this server is off.">
         <ul className="pb-hosts">
           <li className="pb-host-row">
+            <span className="pb-host-mark" aria-hidden>C</span>
             <div className="pb-host-copy">
               <h3>Cloudflare Pages</h3>
               <p>{cloudflareLine}</p>
