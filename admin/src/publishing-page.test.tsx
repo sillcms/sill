@@ -1306,6 +1306,38 @@ test('a conflict because someone else changed the connection refreshes the card 
   expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
 });
 
+test('a disconnect or a switch for a connection someone else removed shows the empty card', async () => {
+  for (const press of ['disconnect', 'switch']) {
+    let status: unknown = { upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ first_publish_done: true, auto_publish: true }) };
+    fakeApi((url) => {
+      if (url.pathname.includes('/integrations/publishing/connection')) {
+        status = { upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null };
+        return Response.json(
+          { detail: 'the publishing host connection changed since it was read' },
+          { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+        );
+      }
+      if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+      if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+      if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+      if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+      return undefined;
+    });
+    const { host } = await mount('administrator', '/publishing');
+    await waitFor(() => button(host, 'Disconnect') !== undefined, 'the connected card');
+    if (press === 'disconnect') {
+      await act(async () => button(host, 'Disconnect')?.click());
+      await waitFor(() => document.querySelector('[role="alertdialog"]') !== null, 'the disconnect question');
+      await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Disconnect')?.click());
+    } else {
+      await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
+    }
+
+    await waitFor(() => host.textContent?.includes('Connect a host') === true, `the empty host card after the ${press}`);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  }
+});
+
 test('too many key tries shows the wait message in the dialog and keeps the key there', async () => {
   fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing/test')) {

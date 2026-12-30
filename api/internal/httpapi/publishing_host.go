@@ -79,19 +79,20 @@ func ifMatchHostConnectionVersion(c fiber.Ctx) (uuid.UUID, error) {
 }
 
 // shownHostConnection returns the stored connection the request's If-Match
-// names. A write made against any other one is refused here, before it is
-// judged by that connection's state or sends a key to its account.
+// names. A write made against any other one, or one that is gone, is refused
+// here, before it is judged by that connection's state or sends a key to its
+// account.
 func shownHostConnection(c fiber.Ctx, d Deps) (deploy.HostConnection, error) {
 	version, err := ifMatchHostConnectionVersion(c)
 	if err != nil {
 		return deploy.HostConnection{}, err
 	}
 	connection, err := d.HostConnections.Connection(c.Context())
+	if errors.Is(err, deploy.ErrNoHostConnection) || err == nil && connection.Version != version {
+		return deploy.HostConnection{}, deploy.ErrHostConnectionChanged
+	}
 	if err != nil {
 		return deploy.HostConnection{}, err
-	}
-	if connection.Version != version {
-		return deploy.HostConnection{}, deploy.ErrHostConnectionChanged
 	}
 	return connection, nil
 }
@@ -248,6 +249,9 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 				return fiber.NewError(fiber.StatusInternalServerError, "unknown publishing host")
 			}
 			creds, err := d.HostConnections.CredentialsForCheck(c.Context())
+			if errors.Is(err, deploy.ErrNoHostConnection) {
+				return deploy.ErrHostConnectionChanged
+			}
 			if err != nil {
 				return publishingHostError(err)
 			}

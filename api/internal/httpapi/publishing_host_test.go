@@ -761,8 +761,8 @@ func TestPublishingHostSettingsReplaceKeyRetestAndDisconnect(t *testing.T) {
 		t.Fatal("disconnect left the connection row")
 	}
 	status, _ = requestIfMatch(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "", quotedHostVersion(version))
-	if status != http.StatusNotFound {
-		t.Fatalf("second disconnect = %d, want 404", status)
+	if status != http.StatusConflict {
+		t.Fatalf("second disconnect = %d, want 409", status)
 	}
 
 	rows, err := pool.Query(t.Context(), `SELECT action FROM audit_log WHERE object_kind = 'publishing_host' ORDER BY created_at, id`)
@@ -1104,6 +1104,55 @@ func TestPublishingHostLateWritesAreRefusedBeforeAnyCheck(t *testing.T) {
 	}
 	if hostCalls != 0 {
 		t.Errorf("host calls made for stale requests = %d, want 0", hostCalls)
+	}
+}
+
+func TestAWriteForAConnectionThatIsGoneIsAConflict(t *testing.T) {
+	app, pool := newApp(t)
+	version := publishedHost(t, pool).Version
+	const connection = "/api/v1/admin/integrations/publishing/connection"
+	status, body := requestIfMatch(t, app, http.MethodDelete, connection, adminToken, "", quotedHostVersion(version))
+	if status != http.StatusNoContent {
+		t.Fatalf("disconnect = %d %s", status, body)
+	}
+	for _, tc := range []struct{ name, method, path, body string }{
+		{"replace key", http.MethodPost, connection + "/replace-key", `{"key":"replacement-key"}`},
+		{"automatic off", http.MethodPut, connection + "/settings", `{"auto_publish":false,"enabled":true}`},
+		{"disconnect", http.MethodDelete, connection, ""},
+	} {
+		status, body = requestIfMatch(t, app, tc.method, tc.path, adminToken, tc.body, quotedHostVersion(version))
+		if status != http.StatusConflict || !strings.Contains(string(body), "changed since it was read") {
+			t.Errorf("%s for a connection that is gone = %d %s, want 409 changed", tc.name, status, body)
+		}
+		status, body = request(t, app, tc.method, tc.path, adminToken, tc.body)
+		if status != http.StatusPreconditionRequired {
+			t.Errorf("%s without a version = %d %s, want 428", tc.name, status, body)
+		}
+	}
+}
+
+func TestTurningOnAConnectionRemovedDuringTheRequestIsAConflict(t *testing.T) {
+	pool := testdb.Open(t)
+	hostStore := mustHostConnectionStore(t, pool)
+	connection, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
+	}, "good-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connection, err = hostStore.UpdateSettings(t.Context(), connection.ID, connection.Version, connection.Restored, false, false); err != nil {
+		t.Fatal(err)
+	}
+	removing := &replacingHostConnectionStore{HostConnectionStore: hostStore, afterConnection: func() {
+		if err := hostStore.Disconnect(t.Context(), connection.ID, connection.Version, connection.Restored); err != nil {
+			t.Errorf("disconnect during the request: %v", err)
+		}
+	}}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) { d.HostConnections = removing })
+
+	status, body := requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":false,"enabled":true}`, quotedHostVersion(connection.Version))
+	if status != http.StatusConflict || !strings.Contains(string(body), "changed since it was read") {
+		t.Fatalf("turning on a connection removed during the request = %d %s, want 409 changed", status, body)
 	}
 }
 
