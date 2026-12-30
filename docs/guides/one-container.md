@@ -77,7 +77,7 @@ The command prints a `cms_...` API token once; only its hash is stored. For brow
 docker exec -it sill sill user reset-link you@example.com
 ```
 
-Open the link, choose a password and sign in at `ADMIN_URL`. Store the API token as a secret if you use the API; it is not the browser password.
+Open the link, choose a password and sign in at `ADMIN_URL`. Setting a password through a reset link revokes every API token of the account, the one printed above included. If you use the API, create a token under **API tokens** in the admin after you have signed in, and store it as a secret.
 
 ## Settings and secrets
 

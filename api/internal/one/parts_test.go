@@ -85,6 +85,19 @@ func TestBuildPartsStartsDatabaseRendererAPIAndAdminInOrder(t *testing.T) {
 	}
 }
 
+func TestBuildPartsGivesAdminTheInternalFrontDoor(t *testing.T) {
+	parts := BuildParts([]string{"SITE_URL=https://site.example", "ONE_SITE_ORIGIN=https://untrusted.example"}, ContainerLayout{})
+	for _, part := range parts {
+		if part.Name == "admin" {
+			if got := envValue(part.Env, "ONE_SITE_ORIGIN"); got != "http://127.0.0.1:8080" {
+				t.Fatalf("admin front door = %q, want http://127.0.0.1:8080", got)
+			}
+			return
+		}
+	}
+	t.Fatal("admin part missing")
+}
+
 func TestPostgreSQLReadinessCreatesTheDatabaseOnFirstStart(t *testing.T) {
 	root := t.TempDir()
 	binDir := filepath.Join(root, "bin")
