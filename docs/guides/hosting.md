@@ -4,7 +4,7 @@ Sill is self-hosted: you run it on infrastructure you control, and there is no h
 
 ## Static mode
 
-Static mode serves the public site as files instead of proxying page requests to a running Astro renderer. The API still runs for editors and for builds; visitors reach only the Go front door, which applies managed redirects, serves `/media/*`, and then serves files from `STATIC_OUTPUT_DIR/current`.
+Static mode serves the public site as files instead of proxying page requests to a running Astro renderer. The API still runs for editors and for builds; visitors reach only the Go front door, which applies managed redirects, serves `/media/*`, and then serves files from `STATIC_OUTPUT_DIR/current`. When no file answers a page address and the build holds the page under its canonical spelling, the front door answers one 301 there, as the live site does (see [Slugs](../reference/api.md#slugs)). On a disk that ignores letter case, such as a Mac's, the file is served under the other spelling instead.
 
 To enable it, make the `web/` checkout, its installed dependencies and the build tool available to the API process, then configure the API:
 
@@ -103,6 +103,7 @@ A static export can also be served by another host: a CI build with `OUTPUT=stat
 | Redirects 301, 302, 307 | yes, read from the database, no rebuild | yes, from `_redirects` at build time | yes, from `_redirects` at build time | no, unless you translate `_redirects` into the host's own rules |
 | Redirects 410, 451 | yes | no: `_redirects` lists them as comments | no: `_redirects` lists them as comments | no |
 | Redirect hit counts | yes | no | no | no |
+| Other spellings of an address, such as capital letters ([Slugs](../reference/api.md#slugs)) | one 301 to the canonical spelling | 404 | 404 | 404 |
 | Media (`/media/...`) | served by the front door | page links point at `CMS_MEDIA_URL` or `MEDIA_PUBLIC_URL`, so that origin must be public; resized images are files in the export | same as Netlify | same as Netlify |
 | Not-found log | yes, recorded by the front door | through the beacon below | through the beacon below | through the beacon below |
 | Draft previews | no | no | no | no |

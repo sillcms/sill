@@ -212,7 +212,9 @@ func expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 	}
 	urls := make([]string, len(x.paths))
 	for i, p := range x.paths {
-		urls[i] = base + p
+		// The CDN files a page under the canonical encoded spelling of its
+		// address, so the purge must name that spelling, not the stored raw one.
+		urls[i] = base + redirects.PagePath(p)
 	}
 	return urls, nil
 }

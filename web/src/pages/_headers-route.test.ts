@@ -66,6 +66,18 @@ test("an entry with ai_train=false gets exact blocks for its page and its Markdo
   expect(file).not.toContain("plain");
 });
 
+test("a page with an address in another script gets its blocks, percent-encoded as the site spells it", async () => {
+  served = [entry("ללא-אימון", { ai_usage: { ai_train: false } }), entry("café", { ai_usage: { ai_train: false } })];
+  const signal = "Content-Signal: search=yes, ai-input=yes, ai-train=no";
+  const hebrew = "/blog/%D7%9C%D7%9C%D7%90-%D7%90%D7%99%D7%9E%D7%95%D7%9F";
+  expect((await headersFile()).split("\n\n").slice(2)).toEqual([
+    `${hebrew}/\n  ${signal}`,
+    `${hebrew}.md\n  ${signal}`,
+    `/blog/caf%C3%A9/\n  ${signal}`,
+    `/blog/caf%C3%A9.md\n  ${signal}\n`,
+  ]);
+});
+
 test("a page a language shows by fallback gets the entry's block, as server mode applies it", async () => {
   servedLangs = [...langs, { code: "de", url_prefix: "de", is_default: false, direction: "ltr" }];
   servedSettings = { languages: {}, language_fallback: { post: "default" } };

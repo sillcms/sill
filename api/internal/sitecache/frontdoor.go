@@ -1211,10 +1211,40 @@ func (d *frontDoor) serveFallbackRedirect(c fiber.Ctx, redirect redirects.Redire
 	return writeRedirect(c, redirect)
 }
 
+// encodeLocationTarget percent-encodes the raw non-ASCII bytes of a redirect
+// target with uppercase hex digits, the canonical network spelling a Location
+// header carries. ASCII targets, and escapes already in one, are unchanged.
+func encodeLocationTarget(target string) string {
+	nonASCII := false
+	for i := 0; i < len(target); i++ {
+		if target[i] >= 0x80 {
+			nonASCII = true
+			break
+		}
+	}
+	if !nonASCII {
+		return target
+	}
+	const digits = "0123456789ABCDEF"
+	var b strings.Builder
+	b.Grow(len(target))
+	for i := 0; i < len(target); i++ {
+		c := target[i]
+		if c < 0x80 {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(digits[c>>4])
+			b.WriteByte(digits[c&15])
+		}
+	}
+	return b.String()
+}
+
 func writeRedirect(c fiber.Ctx, redirect redirects.Redirect) error {
 	switch redirect.Status {
 	case 301, 302, 307:
-		c.Set(fiber.HeaderLocation, redirect.Target)
+		c.Set(fiber.HeaderLocation, encodeLocationTarget(redirect.Target))
 		return c.SendStatus(redirect.Status)
 	case 410, 451:
 		return c.SendStatus(redirect.Status)
