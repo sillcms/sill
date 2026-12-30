@@ -114,6 +114,7 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		// the checkout stored.
 		"WRANGLER_CACHE_DIR":    filepath.Join(resultDir, "cache"),
 		"WRANGLER_SEND_METRICS": "false",
+		"WRANGLER_WRITE_LOGS":   "false",
 		"CI":                    "true",
 	})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

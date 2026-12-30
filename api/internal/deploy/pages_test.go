@@ -833,3 +833,26 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.page
 		t.Fatalf("WRANGLER_CACHE_DIR = %q, want a directory inside %s", cache, result)
 	}
 }
+
+func TestPagesPublisherTellsWranglerToWriteNoLogFile(t *testing.T) {
+	outputDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	settingLog := filepath.Join(logDir, "write-logs")
+	command := writeFakeWrangler(t, logDir, `
+printf '%s' "$WRANGLER_WRITE_LOGS" > `+settingLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	got, err := os.ReadFile(settingLog)
+	if err != nil {
+		t.Fatalf("read setting: %v", err)
+	}
+	if string(got) != "false" {
+		t.Fatalf("WRANGLER_WRITE_LOGS = %q, want false", got)
+	}
+}
