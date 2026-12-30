@@ -7294,7 +7294,7 @@ export interface components {
         SiteZipState: {
             /** @enum {string} */
             status: "none" | "running" | "ready" | "failed" | "unavailable";
-            /** Format: uri */
+            /** @description The address the newest good file was made for, or SITE_URL before the first one. Empty when the file's address was not recorded. */
             site_url: string;
             /** @description The configured directories that are missing; empty or absent unless status is unavailable. */
             missing?: ("web_dir" | "output_dir")[];

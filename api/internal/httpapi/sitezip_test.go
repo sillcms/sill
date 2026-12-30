@@ -26,8 +26,15 @@ import (
 
 func newSiteZipApp(t *testing.T, webDir, outputDir string) (*fiber.App, *pgxpool.Pool, *deploy.SiteZipStore) {
 	t.Helper()
-	var store *deploy.SiteZipStore
 	pool := testdb.Open(t)
+	app, store := newSiteZipAppAt(t, pool, webDir, outputDir, "https://site.example")
+	return app, pool, store
+}
+
+// newSiteZipAppAt is a server start over an existing database and output folder.
+func newSiteZipAppAt(t *testing.T, pool *pgxpool.Pool, webDir, outputDir, siteURL string) (*fiber.App, *deploy.SiteZipStore) {
+	t.Helper()
+	var store *deploy.SiteZipStore
 	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
 		jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
 		if err != nil {
@@ -37,10 +44,10 @@ func newSiteZipApp(t *testing.T, webDir, outputDir string) (*fiber.App, *pgxpool
 			Pool: pool, OutputDir: outputDir, WebDir: webDir,
 			BuildCmd: "./build.sh", Timeout: 5 * time.Second, APIURL: "http://api.test",
 		}
-		store = deploy.NewSiteZipStore(pool, jobs, publisher, "https://site.example")
+		store = deploy.NewSiteZipStore(pool, jobs, publisher, siteURL)
 		d.SiteZips = store
 	})
-	return app, pool, store
+	return app, store
 }
 
 func TestSiteZipAccessAndMissingSetup(t *testing.T) {
@@ -471,5 +478,68 @@ printf 'good' > "$ASTRO_OUT_DIR/index.html"
 	}
 	if lastStatus != http.StatusTooManyRequests {
 		t.Fatalf("eleventh editor create = %d %s, want 429", lastStatus, lastBody)
+	}
+}
+
+func TestSiteZipStatusKeepsTheAddressTheZipWasMadeFor(t *testing.T) {
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	good := `
+mkdir -p "$ASTRO_OUT_DIR"
+printf 'good' > "$ASTRO_OUT_DIR/index.html"
+`
+	writeSiteZipBuild(t, webDir, good)
+	app, pool, store := newSiteZipApp(t, webDir, outputDir)
+
+	wantAddress := func(app *fiber.App, when, address string) {
+		t.Helper()
+		status, raw := request(t, app, http.MethodGet, "/api/v1/admin/site-zip", adminToken, "")
+		if status != http.StatusOK || !bytes.Contains(raw, []byte(`"site_url":"`+address+`"`)) {
+			t.Fatalf("%s = %d %s, want site_url %q", when, status, raw, address)
+		}
+	}
+	create := func(app *fiber.App, address string) {
+		t.Helper()
+		status, raw := request(t, app, http.MethodPost, "/api/v1/admin/site-zip", adminToken, "")
+		if status != http.StatusAccepted || !bytes.Contains(raw, []byte(`"site_url":"`+address+`"`)) {
+			t.Fatalf("create = %d %s, want 202 with site_url %q", status, raw, address)
+		}
+	}
+
+	create(app, "https://site.example")
+	runSiteZipJob(t, store, pool)
+
+	moved, movedStore := newSiteZipAppAt(t, pool, webDir, outputDir, "https://moved.example")
+	wantAddress(moved, "after a restart", "https://site.example")
+
+	writeSiteZipBuild(t, webDir, "exit 7\n")
+	create(moved, "https://site.example")
+	runSiteZipJob(t, movedStore, pool)
+	wantAddress(moved, "after a failed creation", "https://site.example")
+
+	again, againStore := newSiteZipAppAt(t, pool, webDir, outputDir, "https://moved.example")
+	wantAddress(again, "after a failed creation and a restart", "https://site.example")
+
+	writeSiteZipBuild(t, webDir, good)
+	create(again, "https://site.example")
+	runSiteZipJob(t, againStore, pool)
+	wantAddress(again, "after a new ZIP", "https://moved.example")
+}
+
+func TestSiteZipStatusSaysNoAddressForAZipThatRecordedNone(t *testing.T) {
+	outputDir := t.TempDir()
+	app, _, _ := newSiteZipApp(t, t.TempDir(), outputDir)
+	for name, body := range map[string]string{
+		".site-zip-old.zip": "zip",
+		".site-zip.json":    `{"token":"old","file":".site-zip-old.zip","status":"ready","site_url":"https://site.example","files":1,"size_bytes":3,"created_at":"2026-01-02T03:04:05Z"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(outputDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	status, raw := request(t, app, http.MethodGet, "/api/v1/admin/site-zip", adminToken, "")
+	if status != http.StatusOK || !bytes.Contains(raw, []byte(`"status":"ready"`)) || !bytes.Contains(raw, []byte(`"site_url":""`)) {
+		t.Fatalf("status = %d %s, want ready with an empty site_url", status, raw)
 	}
 }

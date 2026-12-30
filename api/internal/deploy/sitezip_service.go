@@ -69,7 +69,8 @@ func (SiteZipArgs) InsertOpts() river.InsertOpts {
 
 // SiteZipStatus is what the admin needs to offer or explain the self-hosted
 // site files. Files, SizeBytes and CreatedAt describe the last finished ZIP;
-// they stay filled while a replacement is built or fails.
+// they stay filled while a replacement is built or fails. SiteURL is the
+// address that ZIP was made for, or the server's own before there is one.
 type SiteZipStatus struct {
 	Status        string     `json:"status"`
 	SiteURL       string     `json:"site_url"`
@@ -91,6 +92,9 @@ type siteZipState struct {
 	// a database made new beside an old output folder counts from 1 again.
 	JobCreatedAt time.Time `json:"job_created_at,omitzero"`
 	File         string    `json:"file,omitempty"`
+	// ZipSiteURL is apart from site_url, which every write stamps with the
+	// writing server's address.
+	ZipSiteURL string `json:"zip_site_url,omitempty"`
 	SiteZipStatus
 }
 
@@ -260,6 +264,7 @@ func (s *SiteZipStore) applyFinishedZip(st *SiteZipStatus, state siteZipState) b
 	if _, err := os.Stat(zipPath); errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
+	st.SiteURL = state.ZipSiteURL
 	st.Files = state.Files
 	st.SizeBytes = state.SizeBytes
 	st.CreatedAt = state.CreatedAt
@@ -428,6 +433,7 @@ func (s *SiteZipStore) start(token string, jobCreatedAt time.Time) error {
 		Token:        token,
 		JobCreatedAt: jobCreatedAt.UTC(),
 		File:         state.File,
+		ZipSiteURL:   state.ZipSiteURL,
 		SiteZipStatus: SiteZipStatus{
 			Status:    "running",
 			Files:     state.Files,
@@ -565,6 +571,7 @@ func (w *SiteZipWorker) Work(ctx context.Context, job *river.Job[SiteZipArgs]) e
 	replaced, err := w.store.finish(job.Args.Token, func(state *siteZipState) {
 		state.Status = "ready"
 		state.File = result.file
+		state.ZipSiteURL = w.store.siteURL
 		state.Files = result.files
 		state.SizeBytes = result.sizeBytes
 		state.CreatedAt = &finished

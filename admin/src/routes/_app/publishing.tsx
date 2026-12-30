@@ -213,15 +213,17 @@ function SiteZipCard() {
   return (
     <Card title="Host it yourself" description="Get the finished site as plain files and upload them to any web server or web space.">
       <div className="pb-zip">
-        <dl className="pg-dl">
-          <div className="pg-dl-row">
-            <dt>Made for</dt>
-            <dd>
-              <bdi>{siteZipAddress(state.site_url)}</bdi>. Links and the site map use this address, so change it first if the site will live
-              elsewhere.
-            </dd>
-          </div>
-        </dl>
+        {state.site_url && (
+          <dl className="pg-dl">
+            <div className="pg-dl-row">
+              <dt>Made for</dt>
+              <dd>
+                <bdi>{siteZipAddress(state.site_url)}</bdi>. Links and the site map use this address, so change it first if the site will live
+                elsewhere.
+              </dd>
+            </div>
+          </dl>
+        )}
         {unavailable && (
           <p className="pg-alert" role="status">
             {siteZipMissingText(state.missing)}

@@ -25371,7 +25371,7 @@
           },
           "site_url": {
             "type": "string",
-            "format": "uri"
+            "description": "The address the newest good file was made for, or SITE_URL before the first one. Empty when the file's address was not recorded."
           },
           "missing": {
             "type": "array",

@@ -335,6 +335,12 @@ test.each([
     missing: ['Download', 'Building the pages'],
   },
   {
+    name: 'a file whose address was not recorded',
+    state: siteZip({ status: 'ready', site_url: '', files: 61, size_bytes: 12345, created_at: new Date().toISOString() }),
+    wants: ['site.zip', 'Download'],
+    missing: ['Made for'],
+  },
+  {
     name: 'building',
     state: siteZip({ status: 'running', pages_done: 38, pages_total: 61 }),
     wants: ['Building the pages', '38 of 61'],
