@@ -303,6 +303,7 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		if err := d.Auth.RevokeOAuthGrant(c.Context(), u.ID, clientID); err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: clientID})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Get("/tokens", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {

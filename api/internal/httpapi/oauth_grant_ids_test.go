@@ -64,6 +64,9 @@ func TestRevokingAnAppWithAnEncodedClientID(t *testing.T) {
 			if got, want := connectedClientIDs(t, pool), []string{"kept"}; !slices.Equal(got, want) {
 				t.Fatalf("connected = %q, want %q", got, want)
 			}
+			if row := auditRows(t, pool)[0]; row.Action != "tokens.oauth_grant_revoke" || row.ObjectID != tc.id {
+				t.Fatalf("audit row = %s of %q, want tokens.oauth_grant_revoke of %q", row.Action, row.ObjectID, tc.id)
+			}
 		})
 	}
 }
