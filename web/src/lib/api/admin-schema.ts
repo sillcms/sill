@@ -7935,7 +7935,7 @@ export interface components {
             default_share_image_id?: string | null;
             /**
              * Format: uuid
-             * @description Live square PNG of at least 512 pixels in the media library used as the site icon; left out keeps the stored icon, null clears it
+             * @description Live square PNG of at least 512 pixels in the media library used as the site icon; left out keeps the stored icon, null clears it. Invalid choices return 422 with field site_icon_id and a Site icon message explaining the missing file, wrong file type, missing dimensions, non-square shape or insufficient size; shape and size errors include the chosen dimensions.
              */
             site_icon_id?: string | null;
             /** @description Content of the google-site-verification meta tag; empty clears it */

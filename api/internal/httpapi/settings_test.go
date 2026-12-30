@@ -94,26 +94,28 @@ func TestSettingsSiteIconAPI(t *testing.T) {
 		}
 		badIcons[name] = id
 	}
+	wantMessages := map[string]string{
+		"jpeg":       "Site icon must be a PNG; the chosen file is not a PNG",
+		"wide":       "Site icon must be square; the chosen file is 512 × 513 pixels",
+		"small":      "Site icon must be at least 512 × 512 pixels; the chosen file is 511 × 511 pixels",
+		"unknown":    "Site icon is not in the media library",
+		"dimensions": "Site icon dimensions are missing; choose a square PNG of at least 512 × 512 pixels",
+	}
 	for name, wrong := range badIcons {
-		status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": wrong.String()})
-		if status != fiber.StatusUnprocessableEntity || !strings.Contains(string(raw), "site_icon_id") {
-			t.Fatalf("%s icon put = %d %s, want 422 naming site_icon_id", name, status, raw)
-		}
-		if name == "jpeg" && !strings.Contains(string(raw), "Site icon must be a PNG; the chosen file is not a PNG") {
-			t.Errorf("jpeg icon refusal = %s, want Site icon to explain the file is not a PNG", raw)
-		}
-		if name == "wide" && !strings.Contains(string(raw), "Site icon must be square; the chosen file is 512 × 513 pixels") {
-			t.Errorf("wide icon refusal = %s, want Site icon to explain the 512 × 513 shape", raw)
-		}
-		if name == "small" && !strings.Contains(string(raw), "Site icon must be at least 512 × 512 pixels; the chosen file is 511 × 511 pixels") {
-			t.Errorf("small icon refusal = %s, want Site icon to explain the 511 × 511 size", raw)
-		}
-		if name == "unknown" && !strings.Contains(string(raw), "Site icon is not in the media library") {
-			t.Errorf("unknown icon refusal = %s, want Site icon to explain the missing file", raw)
-		}
-		if name == "dimensions" && !strings.Contains(string(raw), "Site icon dimensions are missing; choose a square PNG of at least 512 × 512 pixels") {
-			t.Errorf("dimensions icon refusal = %s, want Site icon to explain the missing dimensions", raw)
-		}
+		t.Run(name, func(t *testing.T) {
+			status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": wrong.String()})
+			var problem problemDetails
+			if err := json.Unmarshal(raw, &problem); err != nil {
+				t.Fatalf("decode icon refusal: %v", err)
+			}
+			want := wantMessages[name]
+			if status != fiber.StatusUnprocessableEntity || problem.Detail != want || len(problem.Errors) != 1 {
+				t.Fatalf("%s icon put = %d %s, want 422 with %q and one field error", name, status, raw, want)
+			}
+			if got := problem.Errors[0]; got.Field != "site_icon_id" || got.Message != want {
+				t.Errorf("%s icon field error = %+v, want site_icon_id with %q", name, got, want)
+			}
+		})
 	}
 
 	status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", admin, map[string]any{"site_icon_id": icon.String()})

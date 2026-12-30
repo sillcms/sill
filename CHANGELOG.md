@@ -200,6 +200,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - The link and media pickers reach every match with **Load more**, not only the first page.
 - Between 768 and 1200 px the entry editor's side panel sits beside the content instead of over it. On a phone the account menu opens above the sidebar.
 - A refused bulk publish names each entry and the reason.
+- Settings errors appear below their help text, and a refused Site icon explains the chosen file's type, shape, size or absence from the media library.
 - When Cloudflare refuses the API token, Publishing says so instead of only "upload failed".
 - Publishing a release whose entries block each other is faster: 0.2 s instead of 2.6 s for 201 entries in a test.
 - Text that is not valid UTF-8 is a `422` instead of a `500`.
