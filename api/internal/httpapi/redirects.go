@@ -209,6 +209,7 @@ func registerRedirectRoutes(adm fiber.Router, d Deps) {
 		if err := d.Redirects.IgnoreNotFound(c.Context(), path); err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: path})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 }
