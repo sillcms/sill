@@ -158,6 +158,8 @@ GET /api/v1/admin/settings none=401 administrator=passed author=403 contributor=
 GET /api/v1/admin/setup none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/signed-bots none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/site none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/site-zip none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/site-zip/download none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/sitemap none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/terms/:id none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -271,6 +273,7 @@ POST /api/v1/admin/session/passkey/finish none=403 administrator=403 author=403 
 POST /api/v1/admin/session/proof none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/session/two-factor none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/setup/dismiss none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/site-zip none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/terms/:id/merge none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/terms/bulk-delete none=401 administrator=passed author=403 contributor=403 editor=passed

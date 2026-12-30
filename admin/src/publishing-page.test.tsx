@@ -87,7 +87,12 @@ function fakeApi(handler: Handler) {
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://admin.test');
       calls.push(`${init?.method ?? 'GET'} ${url.pathname.replace('/api/v1/admin', '')}${url.search}`);
-      return handler(url, init) ?? new Response('{}', { status: 404 });
+      return (
+        handler(url, init) ??
+        (url.pathname.endsWith('/site-zip') && init?.method !== 'POST'
+          ? json({ status: 'none', site_url: 'https://site.example' })
+          : new Response('{}', { status: 404 }))
+      );
     },
     { preconnect: realFetch.preconnect },
   );
@@ -288,4 +293,96 @@ test('the Cloudflare Pages address is a link only for https', async () => {
 
   expect(host.textContent).toContain('http://site-one.pages.dev');
   expect(host.querySelector('a[href="http://site-one.pages.dev"]')).toBeNull();
+});
+
+type SiteZipState = {
+  status: string;
+  site_url: string;
+  missing?: string[];
+  files?: number;
+  size_bytes?: number;
+  created_at?: string;
+  pages_done?: number;
+  pages_total?: number;
+  failure_reason?: string;
+  failed_page?: string;
+};
+
+function siteZip(over: Partial<SiteZipState>): SiteZipState {
+  return { status: 'none', site_url: 'https://site.example', ...over };
+}
+
+function publishingApi(zipState: SiteZipState, onCreate?: () => void) {
+  return fakeApi((url, init) => {
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    if (url.pathname.endsWith('/site-zip') && init?.method === 'POST') {
+      onCreate?.();
+      return json({ ...zipState, status: 'running' }, 202);
+    }
+    if (url.pathname.endsWith('/site-zip')) return json(zipState);
+    return undefined;
+  });
+}
+
+test.each([
+  {
+    name: 'nothing made',
+    state: siteZip({ status: 'none' }),
+    wants: ['Host it yourself', 'Made for', 'site.example', 'Create files'],
+    missing: ['Download', 'Building the pages'],
+  },
+  {
+    name: 'building',
+    state: siteZip({ status: 'running', pages_done: 38, pages_total: 61 }),
+    wants: ['Building the pages', '38 of 61'],
+    missing: ['Create files', 'Download'],
+  },
+  {
+    name: 'ready',
+    state: siteZip({ status: 'ready', files: 61, size_bytes: 12345, created_at: new Date().toISOString() }),
+    wants: ['site.zip', '61 files', 'made just now', 'Download', 'Create again', 'Unpack the ZIP file.', 'The files don’t change after an edit in Sill.'],
+    missing: ['Create files', 'Building the pages'],
+  },
+  {
+    name: 'failed with the last file',
+    state: siteZip({
+      status: 'failed',
+      files: 61,
+      size_bytes: 12345,
+      created_at: new Date().toISOString(),
+      failure_reason: 'The site build failed.',
+      failed_page: '/broken/',
+    }),
+    wants: ['The site build failed.', '/broken/', 'site.zip', 'Download', 'Create again'],
+    missing: ['Building the pages'],
+  },
+  {
+    name: 'not possible on this server',
+    state: siteZip({ status: 'unavailable', missing: ['web_dir', 'output_dir'] }),
+    wants: ['cannot build static files', 'web directory', 'static output directory'],
+    missing: ['Create files', 'Download'],
+  },
+])('the Host it yourself card renders $name', async ({ state, wants, missing }) => {
+  publishingApi(state);
+  const { host } = await mount('administrator', '/publishing');
+  const text = host.textContent ?? '';
+  for (const want of wants) expect(text).toContain(want);
+  for (const unwanted of missing) expect(text).not.toContain(unwanted);
+});
+
+test('Create files posts and shows the building state the API returns', async () => {
+  let posts = 0;
+  publishingApi(siteZip({ status: 'none' }), () => {
+    posts++;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  const create = button(host, 'Create files');
+  if (!create) throw new Error('no Create files button');
+  await act(async () => {
+    create.click();
+  });
+  await waitFor(() => (host.textContent ?? '').includes('Building the pages'), 'the building state');
+  expect(posts).toBe(1);
 });

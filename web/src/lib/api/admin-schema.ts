@@ -323,6 +323,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/site-zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The self-hosted site files
+         * @description Reports whether the finished static site can be made into a ZIP on this server, whether creation is running, and the file and failure state of the newest attempt. Requires deploys:run, which editors and administrators have, or deploys:manage.
+         */
+        get: operations["getSiteZip"];
+        put?: never;
+        /**
+         * Create the self-hosted site files
+         * @description Builds the static site and writes it as site.zip without changing the live static build. One creation runs at a time, and the static build lock keeps it from writing over a deploy. Requires deploys:run, which editors and administrators have, or deploys:manage, which includes it. Editors are rate-limited to 10 calls a minute per user, counted separately on each API instance.
+         */
+        post: operations["createSiteZip"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/site-zip/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the self-hosted site files
+         * @description The newest finished site.zip as a private, uncached attachment. The file holds the finished static build and its public media, with no drafts or server-only files. 409 while creation is running and 404 before the first file is made. Requires deploys:run, which editors and administrators have, or deploys:manage.
+         */
+        get: operations["downloadSiteZip"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries": {
         parameters: {
             query?: never;
@@ -7244,6 +7288,29 @@ export interface components {
             latest_failed: components["schemas"]["Deploy"] | null;
             cloudflare_pages?: components["schemas"]["CloudflarePagesState"];
         };
+        /** @description The self-hosted site ZIP state. unavailable means this server cannot build static files because a configured directory is missing. created_at is the time the newest good file was made; it stays after a later creation failed. pages_done and pages_total are zero when no count is known. */
+        SiteZipState: {
+            /** @enum {string} */
+            status: "none" | "running" | "ready" | "failed" | "unavailable";
+            /** Format: uri */
+            site_url: string;
+            /** @description The configured directories that are missing; empty or absent unless status is unavailable. */
+            missing?: ("web_dir" | "output_dir")[];
+            /** @description Files in the newest good ZIP. */
+            files?: number;
+            /** Format: int64 */
+            size_bytes?: number;
+            /** Format: date-time */
+            created_at?: string;
+            /** @description Pages the current or newest build finished. */
+            pages_done?: number;
+            /** @description Pages the current build expects to write once known. */
+            pages_total?: number;
+            /** @description The fixed failure sentence deploy history shows; empty unless the newest creation failed. */
+            failure_reason?: string;
+            /** @description The page path the failed build was rendering, or empty. */
+            failed_page?: string;
+        };
         /** @description The newest Cloudflare Pages upload state. Present only when the pages publisher is configured. uploaded_at is absent before the first successful upload; failure is the fixed message of the newest failed upload, or empty. */
         CloudflarePagesState: {
             project: string;
@@ -9441,6 +9508,86 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getSiteZip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SiteZipState"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createSiteZip: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body or from another credential returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Creation queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SiteZipState"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    downloadSiteZip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The finished static site as a ZIP file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
         };
     };

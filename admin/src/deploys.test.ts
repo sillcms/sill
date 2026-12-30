@@ -52,16 +52,17 @@ describe('publishingAccess', () => {
       republish: true,
       purge: true,
       history: true,
+      siteZip: true,
       hooks: false,
       clearAll: false,
     });
   });
 
   test.each([
-    ['deploys:run', { page: true, republish: true, purge: false, history: true, hooks: false, clearAll: false }],
-    ['deploys:manage', { page: true, republish: true, purge: false, history: true, hooks: true, clearAll: false }],
-    ['cache:purge_paths', { page: true, republish: false, purge: true, history: false, hooks: false, clearAll: false }],
-    ['settings:manage', { page: true, republish: false, purge: false, history: false, hooks: false, clearAll: true }],
+    ['deploys:run', { page: true, republish: true, purge: false, history: true, siteZip: true, hooks: false, clearAll: false }],
+    ['deploys:manage', { page: true, republish: true, purge: false, history: true, siteZip: true, hooks: true, clearAll: false }],
+    ['cache:purge_paths', { page: true, republish: false, purge: true, history: false, siteZip: false, hooks: false, clearAll: false }],
+    ['settings:manage', { page: true, republish: false, purge: false, history: false, siteZip: false, hooks: false, clearAll: true }],
   ])('a token with only %s gets just the sections its routes allow', (capability, want) => {
     expect(publishingAccess({ capabilities: [capability] })).toEqual(want);
   });
