@@ -571,14 +571,22 @@ async function openConnectDialog(host: HTMLElement) {
 }
 
 async function pasteKey(keyText = 'cf-secret-key', account = 'account-1') {
+  await fillKey(keyText, account);
+  await act(async () => pressCheckKey());
+}
+
+function pressCheckKey() {
+  const check = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Check key');
+  check?.focus();
+  check?.click();
+}
+
+async function fillKey(keyText = 'cf-secret-key', account = 'account-1') {
   const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
   const accountField = dialog().querySelector<HTMLInputElement>('input[name="account_id"]');
   if (!key || !accountField) throw new Error('missing key or account field');
   await fill(key, keyText);
   await fill(accountField, account);
-  await act(async () => {
-    [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Check key')?.click();
-  });
 }
 
 test('an accepted key lists the projects and moves focus to the project choice', async () => {
@@ -618,6 +626,45 @@ test('an accepted key lists the projects and moves focus to the project choice',
   expect(dialog().querySelector('[role="status"]')?.textContent).toContain('Cloudflare accepted the key.');
 });
 
+
+test('the project choice has the focus as soon as Check key is gone, so the dialog does not take it', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      const answer = json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] });
+      return new Promise((done) => setTimeout(() => done(answer), 20));
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await fillKey();
+
+  // The dialog looks for lost focus in a microtask after the removal, as this does.
+  // The real order needs a late answer and no act: both would run every effect before that.
+  let focusedAfterRemoval: Element | null | undefined;
+  const removeChild = Node.prototype.removeChild;
+  Node.prototype.removeChild = function <T extends Node>(this: Node, child: T): T {
+    if (child.contains(document.activeElement) && document.activeElement?.textContent !== '') {
+      queueMicrotask(() => {
+        focusedAfterRemoval = document.activeElement;
+      });
+    }
+    removeChild.call(this, child);
+    return child;
+  };
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+  try {
+    pressCheckKey();
+    for (let n = 0; n < 200 && focusedAfterRemoval === undefined; n++) await new Promise((done) => setTimeout(done, 5));
+  } finally {
+    Node.prototype.removeChild = removeChild;
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  }
+  expect(focusedAfterRemoval?.getAttribute('role')).toBe('combobox');
+});
 
 function projectField(): HTMLElement {
   const field = [...dialog().querySelectorAll<HTMLElement>('.ui-field')].find((f) => f.querySelector('.ui-label')?.textContent === 'Project');
