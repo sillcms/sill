@@ -64,6 +64,11 @@ func NewHandler(cfg Config) http.Handler {
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(siteTarget)
 		},
+		ModifyResponse: func(r *http.Response) error {
+			r.Header.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+			r.Header.Set("X-Content-Type-Options", "nosniff")
+			return nil
+		},
 		ErrorHandler: proxy.ErrorHandler,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +78,7 @@ func NewHandler(cfg Config) http.Handler {
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/media/") && len(r.URL.Path) > len("/media/") {
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				http.NotFound(w, r)
 				return

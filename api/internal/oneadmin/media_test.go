@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -44,6 +45,23 @@ func frontDoor(t *testing.T, key, mime string, body []byte) string {
 		}
 	})
 	return "http://" + ln.Addr().String()
+}
+
+func TestAdminMediaCannotRunAsAnAdminPage(t *testing.T) {
+	handler := oneadmin.NewHandler(oneadmin.Config{Root: t.TempDir(), SiteOrigin: frontDoor(t, "file.pdf", "application/pdf", []byte("%PDF-1.4\nmedia"))})
+	for _, path := range []string{"/media/file.pdf", "/media/missing.pdf"} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
+		if got := res.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+			t.Errorf("%s CSP = %q, want script-free sandbox", path, got)
+		}
+		if got := res.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s nosniff = %q", path, got)
+		}
+		if strings.HasSuffix(path, "/file.pdf") && res.Header().Get("Content-Disposition") != "attachment" {
+			t.Errorf("PDF disposition = %q, want attachment", res.Header().Get("Content-Disposition"))
+		}
+	}
 }
 
 func TestAdminPortServesUploadedImages(t *testing.T) {
