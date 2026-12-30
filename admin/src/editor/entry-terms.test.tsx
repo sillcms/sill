@@ -176,6 +176,15 @@ test('the slug row shows the whole public address and links it for a live entry'
   await open('page', 'editor', TAXONOMY_MODEL, { ...entryOf('page'), slug: 'home' });
   expect(row('Slug').textContent).toContain('https://example.org/');
   expect(row('Slug').textContent).not.toContain('https://example.org/home/');
+
+  await open('post', 'editor', TAXONOMY_MODEL, {
+    ...entryOf('post'),
+    slug: 'draft-slug',
+    status: 'published',
+    has_draft: true,
+    live: { title: 't', slug: 'live-slug', body: [], seo: {}, excerpt: '', comments_closed: false },
+  });
+  expect(row('Slug').querySelector('a')?.textContent).toBe('https://example.org/posts/live-slug/');
 });
 
 test('without a declared taxonomy the editor has the rows it always had', async () => {
