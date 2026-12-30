@@ -1,5 +1,5 @@
-// Package oneadmin serves the built admin and passes the admin's API calls to
-// the API.
+// Package oneadmin serves the built admin and passes API calls and public media
+// reads to their internal listeners.
 package oneadmin
 
 import (
@@ -12,16 +12,29 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
+	"unicode"
 )
 
-// Config locates the admin files and the internal API.
+// Config locates the admin files, internal API and site front door.
 type Config struct {
 	Root           string
 	APIOrigin      string
+	SiteOrigin     string
 	TrustedProxies []*net.IPNet
 }
 
 const adminCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-src https: http:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+// mediaAnswerTimeout is how long the site's front door may take to start an
+// answer. The front door limits the download itself. A variable so that tests
+// can shorten it.
+var mediaAnswerTimeout = 30 * time.Second
+
+// mediaRequestHeaders are all the front door needs to answer for a file. The
+// session and headers that start other work there, such as a bot signature,
+// stay out.
+var mediaRequestHeaders = []string{"Accept", "If-Modified-Since", "If-None-Match"}
 
 // NewHandler serves the admin single-page application from Config.Root.
 func NewHandler(cfg Config) http.Handler {
@@ -55,10 +68,42 @@ func NewHandler(cfg Config) http.Handler {
 	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
 	}
+	siteTarget, err := url.Parse(cfg.SiteOrigin)
+	if err != nil {
+		siteTarget = &url.URL{}
+	}
+	mediaProxy := &httputil.ReverseProxy{
+		Transport: &http.Transport{ResponseHeaderTimeout: mediaAnswerTimeout, IdleConnTimeout: 90 * time.Second, DisableCompression: true},
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(siteTarget)
+			r.Out.Header = http.Header{}
+			for _, name := range mediaRequestHeaders {
+				if values, ok := r.In.Header[name]; ok {
+					r.Out.Header[name] = values
+				}
+			}
+		},
+		ModifyResponse: func(r *http.Response) error {
+			r.Header.Del("Set-Cookie")
+			r.Header.Del("Content-Security-Policy")
+			r.Header.Del("X-Content-Type-Options")
+			return nil
+		},
+		ErrorHandler: proxy.ErrorHandler,
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		securityHeaders(w.Header())
 		if ambiguousPath(r.URL) {
 			http.NotFound(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/media/") && len(r.URL.Path) > len("/media/") {
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				http.NotFound(w, r)
+				return
+			}
+			mediaProxy.ServeHTTP(w, r)
 			return
 		}
 		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
@@ -73,9 +118,14 @@ func NewHandler(cfg Config) http.Handler {
 	})
 }
 
-// ambiguousPath reports a path the API could resolve to another one than
-// adminCalls checked: it has a dot segment, plain or encoded, or an encoded slash.
+// ambiguousPath reports a path the listener behind this one could resolve to
+// another one than was checked here: it has a dot segment, plain or encoded, an
+// encoded slash, or a control character. The front door drops tabs and line
+// breaks before it resolves dots, so ".%09." is ".." there.
 func ambiguousPath(u *url.URL) bool {
+	if strings.ContainsFunc(u.Path, unicode.IsControl) {
+		return true
+	}
 	if strings.Contains(strings.ToLower(u.RawPath), "%2f") {
 		return true
 	}

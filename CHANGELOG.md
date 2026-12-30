@@ -191,6 +191,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - On a phone, **Preview** and **Publish** stay in front of the text toolbar, and the media library's file sheet opens above the top bar.
 - The Terms screen suggests the right language for the first term, shows long names in full and keeps the focus after a move.
 - The business theme styles its search results.
+- Uploaded pictures load in the one-container admin through the public site's media rules, with sandboxed responses on the admin address.
 - An entry in a right-to-left language is typed in its own direction in the editor and in Quick edit. List items in the body editor show their indent, in every language.
 - A list page past the last one, and a sitemap for a language the site doesn't have, answer `404` without reading the whole list or site first.
 - When a language's URL prefix changes, the later pages of its lists redirect too, also when they show entries of the default language.
