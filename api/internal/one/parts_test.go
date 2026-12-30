@@ -48,8 +48,8 @@ func TestBuildPartsStartsDatabaseRendererAPIAndAdminInOrder(t *testing.T) {
 	if postgres.StopSignal != syscall.SIGINT {
 		t.Errorf("postgres stop signal = %v, want SIGINT for a clean fast shutdown", postgres.StopSignal)
 	}
-	if postgres.ReadyTimeout < 10*time.Second {
-		t.Errorf("postgres readiness timeout = %s, want at least 10s", postgres.ReadyTimeout)
+	if postgres.ReadyTimeout != 0 {
+		t.Errorf("postgres readiness timeout = %s, want no timeout so readiness lasts while the process does", postgres.ReadyTimeout)
 	}
 	if postgres.ShutdownReserve < 4*time.Second {
 		t.Errorf("postgres shutdown reserve = %s, want at least 4s", postgres.ShutdownReserve)
@@ -110,10 +110,9 @@ printf '%s\n' "$@" > '` + createdbArgs + `'
 		t.Fatalf("postgres readiness: %v", err)
 	}
 	got := readFile(t, createdbArgs)
-	for _, want := range []string{"-h\n" + filepath.Join(layout.DataDir, "postgres-run") + "\n", "-U\ncms\n", "cms\n"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("createdb args =\n%s\nwant %q", got, want)
-		}
+	want := "-h\n" + filepath.Join(layout.DataDir, "postgres-run") + "\n-U\ncms\ncms\n"
+	if got != want {
+		t.Errorf("createdb args =\n%s\nwant:\n%s", got, want)
 	}
 }
 
@@ -144,7 +143,9 @@ func TestPostgreSQLReadinessCreatesAMissingDatabaseOnEveryStart(t *testing.T) {
 	if err := parts[0].Ready(context.Background()); err != nil {
 		t.Fatalf("postgres readiness on a subsequent start: %v", err)
 	}
-	if got := readFile(t, createdbArgs); !strings.Contains(got, "cms\n") {
-		t.Fatalf("createdb args on a subsequent start =\n%s\nwant the cms database", got)
+	got := readFile(t, createdbArgs)
+	want := "-h\n" + filepath.Join(layout.DataDir, "postgres-run") + "\n-U\ncms\ncms\n"
+	if got != want {
+		t.Fatalf("createdb args on a subsequent start =\n%s\nwant:\n%s", got, want)
 	}
 }

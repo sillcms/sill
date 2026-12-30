@@ -47,7 +47,6 @@ func BuildParts(environ []string, layout ContainerLayout) []Part {
 				}
 				return createCMSDatabase(ctx, layout.PostgreSQLBinDir, postgresRun)
 			},
-			ReadyTimeout:    20 * time.Second,
 			StopSignal:      syscall.SIGINT,
 			ShutdownReserve: 4 * time.Second,
 		},

@@ -109,13 +109,82 @@ docker run -d --name sill \
 
 Startup applies new database migrations. Static output and the runtime renderer are rebuilt; content, users, media and backups stay in `/data`.
 
-The container refuses a database written by another PostgreSQL major version. To cross such an upgrade, take a database backup with the old image, start the new image with an empty volume, restore the backup and restore the matching media files and secrets. Never let the new server open the old PostgreSQL data directory.
+The container refuses a database written by another PostgreSQL major version. To cross such an upgrade, take a database backup with the old image and follow [Move to a new volume](#move-to-a-new-volume) with the new image. Never let the new server open the old PostgreSQL data directory.
 
 ## Backup and restore
 
 Use the admin backup screen or API for the database. The image includes the matching PostgreSQL client tools, and backup files are written under `/data/backups`, which is not served publicly. Download copies off the server. Back up uploaded media under `/data/media` at the same point in time; the database dump does not contain their bytes. Do not treat `/data/site` as a backup: static files can be built again.
 
-A restore follows [Backups](backups.md). Restore the database through the admin, restore the matching media files, and copy `/data/secrets` when moving to a new volume. A stopped-container copy of the whole `/data` volume is also a consistent backup, but a copy taken while PostgreSQL is running is not.
+A restore into the same database follows [Backups](backups.md). A stopped-container copy of the whole `/data` volume is also a consistent backup, but a copy taken while PostgreSQL is running is not.
+
+### Move to a new volume
+
+Moving the database with a dump takes a temporary PostgreSQL-only container, because a backup file copied onto a new volume is not in the replacement admin's backup list. The original `/data/secrets` must be copied before the replacement container's first start: that start would otherwise generate a different `SESSION_ENCRYPTION_KEY`, and copying the file later would not change the key the already running API read at startup.
+
+Take the backup in the old container's admin and note its backup ID. Stop the old container so no write can follow the backup, create the new volume, and copy secrets, media and the backup before starting anything on it. Mount the new volume at `/data` in the copy container: that keeps the volume owned by the image's `cms` user.
+
+```sh
+docker stop sill
+docker volume create sill-data-new
+docker run --rm --name sill-copy --network none \
+  -v sill-data:/old:ro \
+  -v sill-data-new:/data \
+  --entrypoint /bin/sh sill-one:local -c '
+    mkdir -p /data/secrets /data/media /data/backups/backups &&
+    cp -a /old/secrets/. /data/secrets/ &&
+    cp -a /old/media/. /data/media/ &&
+    cp -a /old/backups/backups/. /data/backups/backups/
+  '
+```
+
+Start a temporary container that runs only PostgreSQL on the new volume. Run the commands from the checkout that built the new image, so `scripts/restore.sh` and its SQL files are available at `/src`.
+
+```sh
+docker run -d --name sill-restore-db --network none \
+  -v sill-data-new:/data \
+  -v "$PWD:/src:ro" \
+  --entrypoint /bin/sh sill-one:local -c '
+    if [ ! -f /data/postgres/PG_VERSION ]; then
+      mkdir -p /data/postgres /data/postgres-run &&
+      chmod 700 /data/postgres /data/postgres-run &&
+      /usr/lib/postgresql/17/bin/initdb -D /data/postgres --username=cms --auth-local=trust --auth-host=scram-sha-256
+    fi &&
+    exec /usr/lib/postgresql/17/bin/postgres -D /data/postgres -k /data/postgres-run -c listen_addresses= -c unix_socket_permissions=0700
+  '
+```
+
+Wait for PostgreSQL, create the empty `cms` database, and restore the dump into it. Replace `<backup-id>` with the ID noted in the admin; the backup file keeps that ID in its name.
+
+```sh
+ready=no
+for i in $(seq 1 30); do
+  if docker exec sill-restore-db /usr/lib/postgresql/17/bin/pg_isready -h /data/postgres-run -U cms -d postgres >/dev/null 2>&1; then
+    ready=yes
+    break
+  fi
+  sleep 1
+done
+test "$ready" = yes
+docker exec sill-restore-db /usr/lib/postgresql/17/bin/createdb -h /data/postgres-run -U cms cms
+docker exec sill-restore-db \
+  env RESTORE_DATABASE_URL='postgres://cms@%2Fdata%2Fpostgres-run/cms?sslmode=disable' \
+  /src/scripts/restore.sh "/data/backups/backups/<backup-id>.dump"
+```
+
+The socket address in `RESTORE_DATABASE_URL` is percent-encoded because PostgreSQL URLs carry the Unix socket directory in their host part. Stop and remove the temporary container, then start the replacement on the new volume:
+
+```sh
+docker stop sill-restore-db
+docker rm sill-restore-db
+docker run -d --name sill-new \
+  -p 127.0.0.1:8080:8080 \
+  -p 127.0.0.1:8090:8090 \
+  --env-file sill-one/sill.env \
+  -v sill-data-new:/data \
+  sill-one:local
+```
+
+The replacement's first start finds the restored database and the original secrets together. Values sealed with the old volume's generated `SESSION_ENCRYPTION_KEY`, such as webhook signing secrets, remain readable. Check the site and admin before removing the stopped old container or its volume.
 
 ## Operating limits
 
@@ -124,3 +193,4 @@ A restore follows [Backups](backups.md). Restore the database through the admin,
 - Static builds need temporary disk space in the container filesystem as well as the final output in `/data`.
 - The renderer is rebuilt at every container start so canonical URLs and media settings match the runtime environment. Nothing is downloaded during that build.
 - PostgreSQL listens only on a Unix socket inside the container. External database tools are not part of this layout.
+- Plain `docker stop` gives the container Docker's ten-second shutdown grace period. The supervisor's shared shutdown deadline is eight seconds, so the stop commands in this guide fit without `--time`.

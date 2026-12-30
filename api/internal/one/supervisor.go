@@ -3,6 +3,7 @@ package one
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -21,7 +22,9 @@ type Part struct {
 	Env  []string
 	Dir  string
 
-	Ready        func(context.Context) error
+	Ready func(context.Context) error
+	// ReadyTimeout bounds readiness. Zero waits until the context ends or the
+	// process exits.
 	ReadyTimeout time.Duration
 	StopSignal   os.Signal
 	// ShutdownReserve is the part of the shared shutdown deadline kept for
@@ -35,6 +38,8 @@ type Supervisor struct {
 	ShutdownTimeout time.Duration
 	Stdout          io.Writer
 	Stderr          io.Writer
+
+	readyLogInterval time.Duration
 }
 
 type runningPart struct {
@@ -83,32 +88,57 @@ func (s *Supervisor) Run(ctx context.Context) int {
 		}()
 		running = append(running, r)
 		if part.Ready != nil {
-			limit := part.ReadyTimeout
-			if limit == 0 {
-				limit = 10 * time.Second
+			var readyCtx context.Context
+			var cancel context.CancelFunc
+			if part.ReadyTimeout > 0 {
+				readyCtx, cancel = context.WithTimeout(ctx, part.ReadyTimeout)
+			} else {
+				readyCtx, cancel = context.WithCancel(ctx)
 			}
-			readyCtx, cancel := context.WithTimeout(ctx, limit)
 			ready := make(chan error, 1)
 			go func() {
 				ready <- part.Ready(readyCtx)
 			}()
-			select {
-			case err := <-ready:
-				cancel()
-				if err != nil {
-					select {
-					case event := <-events:
+			logInterval := s.readyLogInterval
+			if logInterval <= 0 {
+				logInterval = 10 * time.Second
+			}
+			ticker := time.NewTicker(logInterval)
+		waiting:
+			for {
+				select {
+				case err := <-ready:
+					cancel()
+					ticker.Stop()
+					if err != nil {
+						select {
+						case event := <-events:
+							s.stopAll(running)
+							return processExitCode(event.err)
+						default:
+						}
+						if ctx.Err() != nil {
+							if !s.stopAll(running) {
+								return 1
+							}
+							return 0
+						}
 						s.stopAll(running)
-						return processExitCode(event.err)
-					default:
+						return 1
 					}
+					break waiting
+				case event := <-events:
+					cancel()
+					ticker.Stop()
 					s.stopAll(running)
-					return 1
+					return processExitCode(event.err)
+				case <-ticker.C:
+					stderr := s.Stderr
+					if stderr == nil {
+						stderr = io.Discard
+					}
+					_, _ = fmt.Fprintf(stderr, "sill-one: waiting for %s to become ready\n", part.Name)
 				}
-			case event := <-events:
-				cancel()
-				s.stopAll(running)
-				return processExitCode(event.err)
 			}
 		}
 	}
