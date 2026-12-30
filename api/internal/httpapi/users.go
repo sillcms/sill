@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -294,9 +295,15 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 	})
 	adm.Delete("/oauth/grants/:clientID", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
-		if err := d.Auth.RevokeOAuthGrant(c.Context(), u.ID, c.Params("clientID")); err != nil {
+		// A client id is any text, so the admin sends it percent-encoded.
+		clientID, err := url.PathUnescape(c.Params("clientID"))
+		if err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid client id")
+		}
+		if err := d.Auth.RevokeOAuthGrant(c.Context(), u.ID, clientID); err != nil {
 			return err
 		}
+		noteAudit(c, auditNote{ObjectID: clientID})
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Get("/tokens", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
