@@ -78,6 +78,24 @@ func ifMatchHostConnectionVersion(c fiber.Ctx) (uuid.UUID, int, error) {
 	return id, revision, nil
 }
 
+// shownHostConnection returns the stored connection the request's If-Match
+// names. A write made against any other one is refused here, before it is
+// judged by that connection's state or sends a key to its account.
+func shownHostConnection(c fiber.Ctx, d Deps) (deploy.HostConnection, error) {
+	id, revision, err := ifMatchHostConnectionVersion(c)
+	if err != nil {
+		return deploy.HostConnection{}, err
+	}
+	connection, err := d.HostConnections.Connection(c.Context())
+	if err != nil {
+		return deploy.HostConnection{}, err
+	}
+	if connection.ID != id || connection.Revision != revision {
+		return deploy.HostConnection{}, deploy.ErrHostConnectionChanged
+	}
+	return connection, nil
+}
+
 func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 	keyChecks := auth.NewRateLimiter(10, time.Minute)
 	limited := limitBy(keyChecks, byUser, "too many publishing host key checks")
@@ -196,7 +214,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if d.HostConnections == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
 		}
-		expectedID, expectedRevision, err := ifMatchHostConnectionVersion(c)
+		current, err := shownHostConnection(c, d)
 		if err != nil {
 			return err
 		}
@@ -212,10 +230,6 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		}
 		if in.Enabled == nil {
 			return deploy.ValidationError{Msg: "enabled is required", Field: "enabled"}
-		}
-		current, err := d.HostConnections.Connection(c.Context())
-		if err != nil {
-			return err
 		}
 		if *in.Enabled && *in.AutoPublish && !current.FirstPublishDone {
 			return deploy.ValidationError{Msg: "automatic publishing needs a successful manual publish first", Field: "auto_publish"}
@@ -249,7 +263,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 				return publishingHostPublishError(err)
 			}
 		}
-		connection, err := d.HostConnections.UpdateSettings(c.Context(), expectedID, expectedRevision, current.Restored, *in.AutoPublish, *in.Enabled)
+		connection, err := d.HostConnections.UpdateSettings(c.Context(), current.ID, current.Revision, current.Restored, *in.AutoPublish, *in.Enabled)
 		if err != nil {
 			return err
 		}
@@ -261,15 +275,11 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if d.HostConnections == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
 		}
-		expectedID, expectedRevision, err := ifMatchHostConnectionVersion(c)
+		connection, err := shownHostConnection(c, d)
 		if err != nil {
 			return err
 		}
-		connection, err := d.HostConnections.Connection(c.Context())
-		if err != nil {
-			return err
-		}
-		if err := d.HostConnections.Disconnect(c.Context(), expectedID, expectedRevision, connection.Restored); err != nil {
+		if err := d.HostConnections.Disconnect(c.Context(), connection.ID, connection.Revision, connection.Restored); err != nil {
 			return err
 		}
 		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
@@ -280,7 +290,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if d.HostConnections == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "host connections are not configured")
 		}
-		expectedID, expectedRevision, err := ifMatchHostConnectionVersion(c)
+		connection, err := shownHostConnection(c, d)
 		if err != nil {
 			return err
 		}
@@ -292,10 +302,6 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		}
 		if in.Key == "" {
 			return deploy.ValidationError{Msg: "key is required", Field: "key"}
-		}
-		connection, err := d.HostConnections.Connection(c.Context())
-		if err != nil {
-			return err
 		}
 		host, ok := d.PublishingHosts[connection.Kind]
 		if !ok {
@@ -310,7 +316,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostPublishError(err)
 		}
-		if err := d.HostConnections.ReplaceToken(c.Context(), expectedID, expectedRevision, connection.Restored, in.Key); err != nil {
+		if err := d.HostConnections.ReplaceToken(c.Context(), connection.ID, connection.Revision, connection.Restored, in.Key); err != nil {
 			return err
 		}
 		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})

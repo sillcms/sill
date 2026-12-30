@@ -1055,3 +1055,45 @@ func TestARestoredConnectionWithAnUnreadableKeyAsksForANewKey(t *testing.T) {
 		t.Fatalf("test the unreadable stored key = %d %s, want 422 on key", status, body)
 	}
 }
+
+// A late request for connection A must not be judged against connection B: no
+// call to the host with A's key, and the answer says the connection changed.
+func TestPublishingHostLateWritesAreRefusedBeforeAnyCheck(t *testing.T) {
+	var hostCalls int
+	host := publishingHostTestHook{Host: testPublishingHost{}, beforeTest: func() { hostCalls++ }}
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.PublishingHosts = map[string]deploy.Host{"cloudflare": host}
+	})
+	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect A = %d %s", status, body)
+	}
+	versionA := dataOf[deploy.HostConnection](t, body).Version
+	status, body = requestIfMatch(t, app, http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", adminToken, "", quotedHostVersion(versionA))
+	if status != http.StatusNoContent {
+		t.Fatalf("disconnect A = %d %s", status, body)
+	}
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect B = %d %s", status, body)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET enabled = false`); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct{ name, method, path, body string }{
+		{"replace key", http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", `{"key":"bad-key"}`},
+		{"automatic on", http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", `{"auto_publish":true,"enabled":true}`},
+		{"turn on", http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", `{"auto_publish":false,"enabled":true}`},
+		{"disconnect", http.MethodDelete, "/api/v1/admin/integrations/publishing/connection", ""},
+	} {
+		status, body = requestIfMatch(t, app, tc.method, tc.path, adminToken, tc.body, quotedHostVersion(versionA))
+		if status != http.StatusConflict || !strings.Contains(string(body), "changed since it was read") {
+			t.Errorf("late %s with A's version = %d %s, want 409 changed", tc.name, status, body)
+		}
+	}
+	if hostCalls != 0 {
+		t.Errorf("host calls made for stale requests = %d, want 0", hostCalls)
+	}
+}
