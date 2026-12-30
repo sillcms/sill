@@ -19,6 +19,7 @@ import {
   PAGES_FAILED,
   PAGES_NOT_SIGNED_IN,
   PAGES_PROJECT_MISSING,
+  PAGES_PROJECT_REPLACED,
   PAGES_TIMED_OUT,
   PAGES_TOKEN_REFUSED,
   PAGES_TOO_LARGE,
@@ -325,6 +326,9 @@ function publishFailureText(reason: string, live: { finished_at: string | null; 
   }
   if (reason === PAGES_PROJECT_MISSING) {
     return `The Cloudflare Pages project is missing, so nothing was uploaded. Create the project at Cloudflare or disconnect and choose another one, then publish again.${lastGood}`;
+  }
+  if (reason === PAGES_PROJECT_REPLACED) {
+    return `The project at Cloudflare is not the one that was connected. Disconnect, then connect again.${lastGood}`;
   }
   if (reason === PAGES_TIMED_OUT) {
     return `The upload to Cloudflare Pages took too long, so nothing was uploaded. Publish again. If it keeps happening, check the server’s connection to Cloudflare.${lastGood}`;

@@ -586,7 +586,7 @@ test('a key refused when the project is chosen is shown at the key, scrolled to 
     }
     if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
       return Response.json(
-        { detail: 'validation failed', errors: [{ field: 'key', message: 'the key can read the project but cannot publish to it' }] },
+        { detail: 'validation failed', errors: [{ field: 'key', message: "the key can read the project but can't publish to it; it needs the permission Account, Cloudflare Pages, Edit" }] },
         { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
       );
     }
@@ -600,16 +600,36 @@ test('a key refused when the project is chosen is shown at the key, scrolled to 
   await pasteKey();
   await waitFor(projectPickerOpen, 'the project picker');
   await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
-  await waitFor(() => dialog().textContent?.includes('the key can read the project but cannot publish to it') === true, 'the refused project key message');
+  await waitFor(() => dialog().textContent?.includes("the key can read the project but can't publish to it; it needs the permission Account, Cloudflare Pages, Edit") === true, 'the refused project key message');
 
   const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
   if (!key) throw new Error('missing key field');
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-  expect(key.closest('.ui-field')?.textContent).toContain('the key can read the project but cannot publish to it');
+  expect(key.closest('.ui-field')?.textContent).toContain("the key can read the project but can't publish to it; it needs the permission Account, Cloudflare Pages, Edit");
   expect(document.activeElement).toBe(key);
   expect(scrolled).toContain(key);
 });
 
+
+test('a publish failure for a replaced project tells the administrator to connect again', async () => {
+  const reason = 'The Cloudflare Pages project was replaced and has to be connected again.';
+  const text = 'The project at Cloudflare is not the one that was connected. Disconnect, then connect again.';
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) {
+      return json({ live: run({ id: 1 }), latest_failed: run({ id: 2, status: 'failed', failure_reason: reason }) });
+    }
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'failed' }), run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes(text) === true, 'the replaced-project failure');
+
+  const card = cardByTitle(host, 'Cloudflare Pages');
+  expect(card?.textContent).toContain('Last publish failed');
+  expect(card?.querySelector('[role="status"]')?.textContent).toContain(text);
+});
 
 test('a new connection shows its details and explains why automatic publishing is not available yet', async () => {
   fakeApi((url) => {
@@ -803,6 +823,35 @@ test('replace key sends only the new key, closes the dialog and clears it', asyn
   expect(document.querySelector('input[type="password"]')).toBeNull();
   expect(document.body.innerHTML).not.toContain('cf-replacement-secret');
   expect(document.activeElement).toBe(opener);
+});
+
+test('a replacement key refusal is shown on the key field', async () => {
+  const message = "the key can read the project but can't publish to it; it needs the permission Account, Cloudflare Pages, Edit";
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
+      return Response.json(
+        { detail: 'validation failed', errors: [{ field: 'key', message }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Replace key') !== undefined, 'the replace key button');
+  await act(async () => button(host, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
+  if (!key) throw new Error('no replacement key field');
+  await fill(key, 'cf-read-only-secret');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await waitFor(() => dialog().textContent?.includes(message) === true, 'the replacement key refusal');
+
+  expect(key.closest('.ui-field')?.textContent).toContain(message);
+  expect(document.activeElement).toBe(key);
 });
 
 test('disconnect asks first, cancel keeps the connection and confirm removes it', async () => {
