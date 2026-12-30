@@ -1,0 +1,24 @@
+-- +goose Up
+-- One publishing-host connection. token_sealed is write-only ciphertext; the
+-- API reports only that a key is saved.
+CREATE TABLE IF NOT EXISTS host_connections (
+    id           uuid PRIMARY KEY,
+    kind         text NOT NULL CHECK (char_length(kind) BETWEEN 1 AND 40),
+    label        text NOT NULL DEFAULT '' CHECK (char_length(label) <= 120),
+    token_sealed bytea NOT NULL,
+    account_id   text NOT NULL DEFAULT '' CHECK (char_length(account_id) <= 120),
+    project      text NOT NULL DEFAULT '' CHECK (char_length(project) <= 120),
+    project_id   text NOT NULL DEFAULT '' CHECK (char_length(project_id) <= 120),
+    address      text NOT NULL DEFAULT '' CHECK (char_length(address) <= 500),
+    team_id      text NOT NULL DEFAULT '' CHECK (char_length(team_id) <= 120),
+    auto_publish boolean NOT NULL DEFAULT false,
+    enabled      boolean NOT NULL DEFAULT true,
+    restored     boolean NOT NULL DEFAULT false,
+    created_by   uuid REFERENCES users (id) ON DELETE SET NULL,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    updated_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS host_connections_created_by ON host_connections (created_by);
+
+-- +goose Down
+DROP TABLE IF EXISTS host_connections;
