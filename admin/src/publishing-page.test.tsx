@@ -1523,3 +1523,26 @@ test('while uploads are unavailable the host card claims nothing is uploading or
   }
   expect(card.querySelector('[role="switch"]')?.getAttribute('aria-disabled')).toBe('true');
 });
+
+test('a refusal to turn publishing on because of the key says what the key field says', async () => {
+  const message = 'the host refused the API key';
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      return Response.json(
+        { detail: 'validation failed', errors: [{ field: 'key', message }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ enabled: false }) });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Turn publishing on') !== undefined, 'the turn on button');
+  await act(async () => button(host, 'Turn publishing on')?.click());
+  await waitFor(() => cardByTitle(host, 'Cloudflare Pages')?.querySelector('[role="alert"]') != null, 'the refusal');
+
+  expect(cardByTitle(host, 'Cloudflare Pages')?.querySelector('[role="alert"]')?.textContent).toBe(message);
+});

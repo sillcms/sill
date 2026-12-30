@@ -177,7 +177,7 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
         setConflictNotice(true);
         void queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
       } else if (err instanceof ApiError) {
-        setSettingsError(err.errors.find((entry) => entry.field === 'auto_publish')?.message ?? err.message);
+        setSettingsError(err.errors.find((entry) => entry.field === 'auto_publish' || entry.field === 'key')?.message ?? err.message);
         // Trying the saved key is how the server finds it can't be read.
         if (err.status === 422) void queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
       } else {
