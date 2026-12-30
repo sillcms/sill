@@ -81,6 +81,7 @@ func BuildParts(environ []string, layout ContainerLayout) []Part {
 			Env: []string{
 				"ONE_ADMIN_ROOT=" + layout.AdminDir,
 				"ONE_API_ORIGIN=http://127.0.0.1:8795",
+				"ONE_SITE_ORIGIN=http://127.0.0.1:8080",
 				"ONE_OPERATOR_TRUSTED_PROXIES=" + envValue(environ, "ONE_OPERATOR_TRUSTED_PROXIES"),
 			},
 			Ready: func(ctx context.Context) error {

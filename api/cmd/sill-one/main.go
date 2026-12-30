@@ -54,7 +54,7 @@ func runAdminListener() int {
 	}
 	server := &http.Server{
 		Addr:              ":8090",
-		Handler:           oneadmin.NewHandler(oneadmin.Config{Root: root, APIOrigin: apiOrigin, TrustedProxies: trustedProxies}),
+		Handler:           oneadmin.NewHandler(oneadmin.Config{Root: root, APIOrigin: apiOrigin, SiteOrigin: os.Getenv("ONE_SITE_ORIGIN"), TrustedProxies: trustedProxies}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
