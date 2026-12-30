@@ -17,6 +17,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/net/idna"
+
 	"gocms/api/internal/storage"
 )
 
@@ -188,6 +190,10 @@ func staticMediaOrigin(raw string) string {
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
 		return ""
+	}
+	// The renderer writes an international host name in its ASCII form.
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
 	}
 	port := u.Port()
 	defaultPort := scheme == "http" && port == "80" || scheme == "https" && port == "443"

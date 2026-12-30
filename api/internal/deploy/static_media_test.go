@@ -81,6 +81,16 @@ func TestCopyStaticBuildMediaNormalizesScannedAddressOrigins(t *testing.T) {
 			[]string{"SITE_URL=http://site.example"},
 			`<a href="http://SITE.example:80/media/photo.png">photo</a>`,
 		},
+		{
+			"international host in the setting",
+			[]string{"SITE_URL=https://bücher.example"},
+			`<meta property="og:image" content="https://xn--bcher-kva.example/media/photo.png">`,
+		},
+		{
+			"international host in the page",
+			[]string{"SITE_URL=https://xn--bcher-kva.example"},
+			`<a href="https://BÜCHER.example/media/photo.png">photo</a>`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
