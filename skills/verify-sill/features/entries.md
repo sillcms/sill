@@ -73,7 +73,7 @@ Preconditions:
 
 ## Gotchas
 
-- Search applies on Enter or blur, not while typing.
+- Search applies after a short typing pause, at once on Enter, and on blur.
 - Posts are served at `/blog/<slug>/`; pages at `/<slug>/`; the page with slug `home` is `/`.
 - `Publish changes` stays disabled until the draft differs from the published version. `expect` passes on a disabled button (it only checks visibility); the `click` is what waits for it to be enabled.
 - Publishing purges the page's cache entry after the publish debounce (`DEPLOY_DEBOUNCE`, 1 second under `vs`). Wait 2 to 3 seconds after `Publish changes` before the `http GET`, or it can return the cached old title.
