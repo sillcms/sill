@@ -11,6 +11,7 @@ import { can } from './capabilities';
 import { applyServerErrors } from './form-errors';
 import {
   connectPublishingHost,
+  disconnectPublishingHost,
   publishingHostKeys,
   replacePublishingHostKey,
   updatePublishingHostSettings,
@@ -82,9 +83,17 @@ export function PublishingHostCard() {
 function ConnectedHostCard({ connection, mayManage }: { connection: import('./publishing-host').PublishingHostConnection | null; mayManage: boolean }) {
   const queryClient = useQueryClient();
   const [replaceOpen, setReplaceOpen] = useState(false);
+  const [disconnectOpen, setDisconnectOpen] = useState(false);
   const liveQuery = useQuery(liveDeployQuery);
   const historyQuery = useQuery(deployHistoryQuery(1));
   const [settingsError, setSettingsError] = useState('');
+  const disconnect = useMutation({
+    mutationFn: () => disconnectPublishingHost(),
+    onSuccess: async () => {
+      setDisconnectOpen(false);
+      await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
+    },
+  });
   const settings = useMutation({
     mutationFn: (input: { auto_publish: boolean; enabled: boolean }) => updatePublishingHostSettings(input),
     meta: { errorToast: false },
@@ -204,7 +213,21 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
           >
             <ReplaceKeyForm open={replaceOpen} onClose={() => setReplaceOpen(false)} />
           </Dialog>
-          <Button variant="danger">Disconnect</Button>
+          <Dialog
+            open={disconnectOpen}
+            onOpenChange={setDisconnectOpen}
+            trigger={<Button variant="danger">Disconnect</Button>}
+            role="alertdialog"
+            title="Disconnect Cloudflare Pages?"
+            description={`Sill deletes the key and stops publishing there. The site stays online at ${connection.address} until you remove it at Cloudflare Pages.`}
+          >
+            <div className="pg-row pg-end">
+              <Button onClick={() => setDisconnectOpen(false)}>Keep connected</Button>
+              <Button variant="danger" onClick={() => disconnect.mutate()} busy={disconnect.isPending}>
+                {disconnect.isPending ? 'Disconnecting…' : 'Disconnect'}
+              </Button>
+            </div>
+          </Dialog>
         </div>
       )}
     </Card>

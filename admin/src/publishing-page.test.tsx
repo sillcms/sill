@@ -343,7 +343,7 @@ async function fill(field: HTMLInputElement, value: string) {
 }
 
 function dialog(): HTMLElement {
-  const found = document.querySelector<HTMLElement>('[role="dialog"]');
+  const found = document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]');
   if (!found) throw new Error('no dialog');
   return found;
 }
@@ -633,4 +633,42 @@ test('replace key sends only the new key, closes the dialog and clears it', asyn
   expect(document.querySelector('input[type="password"]')).toBeNull();
   expect(document.body.innerHTML).not.toContain('cf-replacement-secret');
   expect(document.activeElement).toBe(opener);
+});
+
+test('disconnect asks first, cancel keeps the connection and confirm removes it', async () => {
+  let status: unknown = { connected: true, environment: null, connection: hostConnection() };
+  const deletes: string[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'DELETE') {
+      deletes.push('delete');
+      status = { connected: false, environment: null, connection: null };
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Disconnect') !== undefined, 'the disconnect button');
+  await act(async () => button(host, 'Disconnect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null, 'the disconnect question');
+
+  expect(dialog().textContent).toContain('Sill deletes the key and stops publishing there. The site stays online at https://site-two.pages.dev until you remove it at Cloudflare Pages.');
+  expect([...dialog().querySelectorAll('button')].some((b) => b.textContent === 'Keep connected')).toBe(true);
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Keep connected')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"], [role="alertdialog"]') === null, 'the disconnect question to close');
+  expect(deletes).toEqual([]);
+  expect(host.textContent).toContain('Saved and hidden');
+
+  await act(async () => button(host, 'Disconnect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null, 'the disconnect question again');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Disconnect')?.click());
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['publishing-host'] });
+  });
+  await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card after disconnect');
+  expect(deletes).toEqual(['delete']);
+  expect(host.textContent).toContain('Connect Cloudflare Pages');
 });
