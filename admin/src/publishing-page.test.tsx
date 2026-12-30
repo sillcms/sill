@@ -765,3 +765,37 @@ test('a restored connection says publishing is off and can be turned on again', 
 
   expect(puts).toEqual([{ auto_publish: false, enabled: true }]);
 });
+
+test('a person with only integrations read sees the state and no change controls', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('editor', '/publishing');
+  await waitFor(() => host.textContent?.includes('Saved and hidden') === true, 'the read-only host state');
+
+  const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  expect(card?.textContent).toContain('Publish changes automatically');
+  expect(card?.querySelector('[role="switch"]')?.getAttribute('aria-disabled')).toBe('true');
+  expect(button(card as HTMLElement, 'Replace key')).toBeUndefined();
+  expect(button(card as HTMLElement, 'Disconnect')).toBeUndefined();
+  expect(button(card as HTMLElement, 'Turn publishing on')).toBeUndefined();
+});
+
+test('a person with only integrations read sees no connect button on an empty card', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: false, environment: null, connection: null });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('editor', '/publishing');
+  await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the read-only empty host card');
+
+  expect(host.textContent).toContain('Cloudflare Pages');
+  expect(button(host, 'Connect Cloudflare Pages')).toBeUndefined();
+});
