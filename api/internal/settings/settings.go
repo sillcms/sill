@@ -1105,6 +1105,9 @@ func checkSiteIcon(ctx context.Context, tx pgx.Tx, id *uuid.UUID) error {
 	if err == nil && width != nil && height != nil && *width != *height {
 		return ValidationError{Msg: fmt.Sprintf("Site icon must be square; the chosen file is %d × %d pixels", *width, *height), Field: "site_icon_id"}
 	}
+	if err == nil && width != nil && height != nil && *width < 512 {
+		return ValidationError{Msg: fmt.Sprintf("Site icon must be at least 512 × 512 pixels; the chosen file is %d × %d pixels", *width, *height), Field: "site_icon_id"}
+	}
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (mime != "image/png" || width == nil || height == nil || *width != *height || *width < 512) {
 		return ValidationError{Msg: "site_icon_id must be a square PNG of at least 512 pixels in the media library", Field: "site_icon_id"}
 	}
