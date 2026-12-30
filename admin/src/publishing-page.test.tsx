@@ -94,6 +94,10 @@ function hostConnection(over: Record<string, unknown> = {}) {
     auto_publish: false,
     enabled: true,
     restored: false,
+    first_publish_done: true,
+    last_published_at: '2026-12-17T10:00:04Z',
+    last_failed_at: null,
+    last_failure_reason: '',
     created_at: '2026-12-17T09:00:00Z',
     updated_at: '2026-12-17T09:00:00Z',
     ...over,
@@ -377,7 +381,9 @@ test('with nothing connected, the host card offers only Cloudflare Pages', async
 
 test('the main action is Publish now while an enabled host connection can publish', async () => {
   fakeApi((url) => {
-    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ connected: true, environment: null, connection: hostConnection({ first_publish_done: false, last_published_at: null }) });
+    }
     if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
     if (url.pathname.endsWith('/deploys')) return json([]);
     if (url.pathname.endsWith('/deploy-hooks')) return json([]);
@@ -616,7 +622,9 @@ test('a publish failure for a replaced project tells the administrator to connec
   const reason = 'The Cloudflare Pages project was replaced and has to be connected again.';
   const text = 'The project at Cloudflare is not the one that was connected. Disconnect, then connect again.';
   fakeApi((url) => {
-    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ connected: true, environment: null, connection: hostConnection({ last_failed_at: '2026-12-17T10:02:00Z', last_failure_reason: reason }) });
+    }
     if (url.pathname.endsWith('/deploys/live')) {
       return json({ live: run({ id: 1 }), latest_failed: run({ id: 2, status: 'failed', failure_reason: reason }) });
     }
@@ -634,15 +642,22 @@ test('a publish failure for a replaced project tells the administrator to connec
 
 test('a new connection shows its details and explains why automatic publishing is not available yet', async () => {
   fakeApi((url) => {
-    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
-    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
-    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({
+        connected: true,
+        environment: null,
+        connection: hostConnection({ first_publish_done: false, last_published_at: null, last_failed_at: null, last_failure_reason: '' }),
+      });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
     if (url.pathname.endsWith('/deploy-hooks')) return json([]);
     return undefined;
   });
   const { host } = await mount('administrator', '/publishing');
-  await waitFor(() => host.textContent?.includes('Not published yet') === true, 'the connected card');
+  await waitFor(() => host.textContent?.includes('Saved and hidden') === true, 'the connected card');
 
+  expect(host.textContent).toContain('Not published yet');
   expect(host.textContent).toContain('Connected');
   expect(host.textContent).toContain('site-two');
   expect(host.querySelector('a[href="https://site-two.pages.dev"]')).not.toBeNull();
@@ -686,7 +701,7 @@ test('a running publish is announced on the host card', async () => {
   fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
     if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
-    if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'running', finished_at: null, duration_ms: null, pages_total: 61, pages_done: 38 })]);
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, kind: 'republish', status: 'running', finished_at: null, duration_ms: null, pages_total: 61, pages_done: 38 })]);
     if (url.pathname.endsWith('/deploy-hooks')) return json([]);
     return undefined;
   });
@@ -704,8 +719,9 @@ test('a running publish is announced on the host card', async () => {
 
 test('a finished publish is announced live on the host card', async () => {
   let live: DeployRun | null = null;
+  let connection = hostConnection({ first_publish_done: false, last_published_at: null });
   fakeApi((url) => {
-    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection });
     if (url.pathname.endsWith('/deploys/live')) return json({ live, latest_failed: null });
     if (url.pathname.endsWith('/deploys')) return json(live ? [live] : []);
     if (url.pathname.endsWith('/deploy-hooks')) return json([]);
@@ -716,8 +732,10 @@ test('a finished publish is announced live on the host card', async () => {
   expect(host.textContent).not.toContain('Published. The new version is online.');
 
   live = run({ id: 1 });
+  connection = hostConnection({ first_publish_done: true, last_published_at: '2026-12-17T10:00:04Z' });
   await act(async () => {
     await queryClient.invalidateQueries({ queryKey: homeKeys.live() });
+    await queryClient.invalidateQueries({ queryKey: ['publishing-host'] });
   });
   await waitFor(() => host.textContent?.includes('Published. The new version is online.') === true, 'the published state');
 
@@ -748,25 +766,29 @@ test('a live publish already present when the page opens is not announced as new
 
 test('a publish refused by the host key makes Replace key the main action', async () => {
   fakeApi((url) => {
-    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
-    if (url.pathname.endsWith('/deploys/live')) {
+    if (url.pathname.endsWith('/integrations/publishing')) {
       return json({
-        live: run({ id: 1 }),
-        latest_failed: run({ id: 2, status: 'failed', failure_reason: 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.' }),
+        connected: true,
+        environment: null,
+        connection: hostConnection({
+          last_failed_at: '2026-12-17T10:02:00Z',
+          last_failure_reason: 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.',
+        }),
       });
     }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
     if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'failed' }), run({ id: 1 })]);
     if (url.pathname.endsWith('/deploy-hooks')) return json([]);
     return undefined;
   });
   const { host } = await mount('administrator', '/publishing');
   const text = 'Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again. Visitors still see the version from 12/17/2026, 10:00:04 AM.';
-  await waitFor(() => host.textContent?.includes(text) === true, 'the refused-key publish failure');
+  await waitFor(() => host.textContent?.includes('Saved and hidden') === true, 'the connected card');
 
   const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
   if (!card) throw new Error('no Cloudflare Pages card');
   expect(card?.textContent).toContain('Last publish failed');
-  expect(card?.querySelector('[role="status"]')?.textContent).toBe(text);
+  expect(card?.textContent).toContain(text);
   expect(button(card, 'Replace key')?.className).toContain('ui-btn-primary');
 });
 
@@ -774,7 +796,9 @@ test('a host failure is explained once, in the host card', async () => {
   const reason = 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.';
   const explanation = 'Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again. Visitors still see the version from 12/17/2026, 10:00:04 AM.';
   fakeApi((url) => {
-    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ connected: true, environment: null, connection: hostConnection({ last_failed_at: '2026-12-17T10:02:00Z', last_failure_reason: reason }) });
+    }
     if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: run({ id: 2, status: 'failed', failure_reason: reason }) });
     if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'failed' }), run({ id: 1 })]);
     if (url.pathname.endsWith('/deploy-hooks')) return json([]);
@@ -1146,7 +1170,9 @@ const publishFailureCases = [
 for (const failure of publishFailureCases) {
   test(`a publish failed because it was ${failure.name} says the cause and next step`, async () => {
     fakeApi((url) => {
-      if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+      if (url.pathname.endsWith('/integrations/publishing')) {
+        return json({ connected: true, environment: null, connection: hostConnection({ last_failed_at: '2026-12-17T10:02:00Z', last_failure_reason: failure.reason }) });
+      }
       if (url.pathname.endsWith('/deploys/live')) {
         return json({ live: run({ id: 1 }), latest_failed: run({ id: 2, status: 'failed', failure_reason: failure.reason }) });
       }

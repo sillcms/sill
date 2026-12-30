@@ -135,6 +135,19 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return withReason(ReasonOther, fmt.Errorf("pages upload: no current static build: %w", err))
 	}
 	buildName := filepath.Base(buildDir)
+	recordFailure := func(reason string, publishErr error) error {
+		out := recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, reason, publishErr)
+		if storedConnection {
+			if err := p.Connections.RecordPublishFailure(ctx, creds.connectionID, creds.connectionRestored, reason); err != nil {
+				if errors.Is(err, ErrHostConnectionChanged) {
+					slog.WarnContext(ctx, "pages failure record skipped because the host connection changed", "event", "deploy.pages_failure_conflict")
+				} else {
+					out = errors.Join(out, fmt.Errorf("record the pages failure on the host connection: %w", err))
+				}
+			}
+		}
+		return out
+	}
 	if storedConnection {
 		project, err := p.currentStoredProject(ctx, creds)
 		if err != nil {
@@ -148,17 +161,16 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			if errors.Is(err, ErrHostProjectReplaced) {
 				reason = ReasonPagesProjectReplaced
 			}
-			return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, reason,
-				withReason(reason, fmt.Errorf("pages upload: read the stored host project: %w", err)))
+			return recordFailure(reason, withReason(reason, fmt.Errorf("pages upload: read the stored host project: %w", err)))
 		}
 		creds.branch = project.ProductionBranch
 	}
 	if err := checkPagesBuildLimits(buildDir); err != nil {
 		var tagged *publisherError
 		if errors.As(err, &tagged) {
-			return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, tagged.reason, err)
+			return recordFailure(tagged.reason, err)
 		}
-		return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, ReasonOther, withReason(ReasonOther, err))
+		return recordFailure(ReasonOther, withReason(ReasonOther, err))
 	}
 	timeout := p.uploadTimeout()
 	outputFile, err := os.CreateTemp("", "wrangler-output-*.ndjson")
@@ -224,24 +236,21 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if err := cmd.Run(); err != nil {
 		logPagesUploadOutput(ctx, stdout.String()+stderr.String(), creds.token, creds.accountID)
 		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) {
-			return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, ReasonPagesTimedOut,
-				withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))
+			return recordFailure(ReasonPagesTimedOut, withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))
 		}
 		reason := classifyPagesFailure(readWranglerOutput(outputPath))
-		return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, reason,
-			withReason(reason, fmt.Errorf("pages upload failed: %w", err)))
+		return recordFailure(reason, withReason(reason, fmt.Errorf("pages upload failed: %w", err)))
 	}
 	projectURL, deployed := pagesDeployResult(outputPath)
 	if !deployed {
-		return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, ReasonPagesFailed,
-			withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
+		return recordFailure(ReasonPagesFailed, withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
 	}
-	if storedConnection && event.Reason == "manual" {
-		if err := p.Connections.RecordManualPublish(ctx, creds.connectionID, creds.connectionRestored); err != nil {
+	if storedConnection {
+		if err := p.Connections.RecordPublishSuccess(ctx, creds.connectionID, creds.connectionRestored, event.Reason == "manual"); err != nil {
 			if errors.Is(err, ErrHostConnectionChanged) {
-				slog.WarnContext(ctx, "pages first-publish record skipped because the host connection changed", "event", "deploy.pages_first_publish_conflict")
+				slog.WarnContext(ctx, "pages publish record skipped because the host connection changed", "event", "deploy.pages_publish_conflict")
 			} else {
-				return withReason(ReasonOther, fmt.Errorf("record the first manual pages publish: %w", err))
+				return withReason(ReasonOther, fmt.Errorf("record the pages publish on the host connection: %w", err))
 			}
 		}
 	}

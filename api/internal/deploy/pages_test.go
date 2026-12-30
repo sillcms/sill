@@ -343,6 +343,13 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	if state.Failure != want {
 		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
 	}
+	connection, err := connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connection.LastFailedAt == nil || connection.LastFailureReason != want {
+		t.Fatalf("connection failure state = %v %q, want %q", connection.LastFailedAt, connection.LastFailureReason, want)
+	}
 }
 
 func TestPagesPublisherRecordsARefusedStoredKeyBeforeUploading(t *testing.T) {
@@ -1023,6 +1030,110 @@ exit 1
 	}
 }
 
+func TestPagesPublisherRecordsSuccessfulUploadsOnTheStoredConnection(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	argsLog := filepath.Join(logDir, "args")
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" >> `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "stored-account", Project: "stored-site", ProjectID: "project-id", Address: "https://stored-site.pages.dev",
+	}, "stored-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("manual Publish: %v", err)
+	}
+	var publishedAt, failedAt *time.Time
+	var failureReason string
+	var revision int
+	if err := pool.QueryRow(t.Context(), `SELECT last_published_at, last_failed_at, last_failure_reason, revision FROM host_connections`).Scan(&publishedAt, &failedAt, &failureReason, &revision); err != nil {
+		t.Fatal(err)
+	}
+	if publishedAt == nil {
+		t.Fatal("manual publish left last_published_at empty on the connection it used")
+	}
+	if failedAt != nil || failureReason != "" {
+		t.Fatalf("successful publish failure state = %v %q, want none", failedAt, failureReason)
+	}
+	if revision != connection.Revision {
+		t.Fatalf("upload bookkeeping revision = %d, want the shown version %d unchanged", revision, connection.Revision)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET last_published_at = '2000-01-01T00:00:00Z'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "content_changed"}); err != nil {
+		t.Fatalf("automatic Publish: %v", err)
+	}
+	var newer bool
+	if err := pool.QueryRow(t.Context(), `SELECT last_published_at > '2000-01-01T00:00:00Z' FROM host_connections`).Scan(&newer); err != nil {
+		t.Fatal(err)
+	}
+	if !newer {
+		t.Fatal("automatic publish did not renew last_published_at on the connection it used")
+	}
+}
+
+func TestPagesPublisherRecordsAFailedUploadOnTheStoredConnection(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	command := writeFakeWrangler(t, logDir, `
+printf '%s\n' '{"type":"command-failed","code":1000,"message":"Authentication error"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+exit 1
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "stored-account", Project: "stored-site", ProjectID: "project-id", Address: "https://stored-site.pages.dev",
+	}, "stored-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("failed upload did not return an error")
+	}
+	var publishedAt, failedAt *time.Time
+	var failureReason string
+	var revision int
+	if err := pool.QueryRow(t.Context(), `SELECT last_published_at, last_failed_at, last_failure_reason, revision FROM host_connections`).Scan(&publishedAt, &failedAt, &failureReason, &revision); err != nil {
+		t.Fatal(err)
+	}
+	if failedAt == nil {
+		t.Fatal("failed upload left last_failed_at empty on the connection it used")
+	}
+	if failureReason != deploy.ReasonPagesTokenRefused {
+		t.Fatalf("last_failure_reason = %q, want %q", failureReason, deploy.ReasonPagesTokenRefused)
+	}
+	if publishedAt != nil {
+		t.Fatalf("failed upload last_published_at = %v, want none", publishedAt)
+	}
+	if revision != connection.Revision {
+		t.Fatalf("failure bookkeeping revision = %d, want the shown version %d unchanged", revision, connection.Revision)
+	}
+}
+
 func TestPagesPublisherUsesTheStoredConnectionWhenTheEnvironmentHasNone(t *testing.T) {
 	pool := testdb.Open(t)
 	outputDir := t.TempDir()
@@ -1233,6 +1344,13 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site",
 	}
 	if _, err := os.Stat(argsLog); !os.IsNotExist(err) {
 		t.Fatalf("wrangler ran with automatic publishing off; stat error = %v", err)
+	}
+	connection, err := connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connection.LastPublishedAt != nil || connection.FirstPublishDone {
+		t.Fatalf("skipped upload state last_published_at=%v first_publish_done=%v, want none", connection.LastPublishedAt, connection.FirstPublishDone)
 	}
 }
 

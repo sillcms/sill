@@ -38,17 +38,20 @@ type HostConnection struct {
 	Project   string    `json:"project"`
 	// ProductionBranch and FirstPublishDone are publish bookkeeping; the branch
 	// is read again from the host before an upload because it can change there.
-	ProductionBranch string    `json:"-"`
-	FirstPublishDone bool      `json:"-"`
-	ProjectID        string    `json:"project_id"`
-	Address          string    `json:"address"`
-	TeamID           string    `json:"team_id"`
-	AutoPublish      bool      `json:"auto_publish"`
-	Enabled          bool      `json:"enabled"`
-	Restored         bool      `json:"restored"`
-	Revision         int       `json:"-"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	ProductionBranch  string     `json:"-"`
+	FirstPublishDone  bool       `json:"first_publish_done"`
+	ProjectID         string     `json:"project_id"`
+	Address           string     `json:"address"`
+	TeamID            string     `json:"team_id"`
+	AutoPublish       bool       `json:"auto_publish"`
+	Enabled           bool       `json:"enabled"`
+	Restored          bool       `json:"restored"`
+	LastPublishedAt   *time.Time `json:"last_published_at"`
+	LastFailedAt      *time.Time `json:"last_failed_at"`
+	LastFailureReason string     `json:"last_failure_reason"`
+	Revision          int        `json:"-"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
 // HostConnectionInput is the connection metadata that remains after the host
@@ -95,7 +98,7 @@ func (s *HostConnectionStore) open(id uuid.UUID, sealed []byte) (string, error) 
 }
 
 const hostConnectionColumns = `id, kind, label, account_id, project, production_branch, project_id, address, team_id,
-	auto_publish, first_publish_done, enabled, restored, revision, created_at, updated_at`
+	auto_publish, first_publish_done, enabled, restored, last_published_at, last_failed_at, last_failure_reason, revision, created_at, updated_at`
 
 // hostConnectionVersion makes the opaque API version from the row identity and
 // revision. ParseHostConnectionVersion is the only reader of its shape.
@@ -130,7 +133,7 @@ func ParseHostConnectionVersion(version string) (uuid.UUID, int, bool) {
 func scanHostConnection(row pgx.Row) (HostConnection, error) {
 	var c HostConnection
 	err := row.Scan(&c.ID, &c.Kind, &c.Label, &c.AccountID, &c.Project, &c.ProductionBranch, &c.ProjectID, &c.Address, &c.TeamID,
-		&c.AutoPublish, &c.FirstPublishDone, &c.Enabled, &c.Restored, &c.Revision, &c.CreatedAt, &c.UpdatedAt)
+		&c.AutoPublish, &c.FirstPublishDone, &c.Enabled, &c.Restored, &c.LastPublishedAt, &c.LastFailedAt, &c.LastFailureReason, &c.Revision, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNoHostConnection
 	}
@@ -286,14 +289,39 @@ func (s *HostConnectionStore) ReplaceToken(ctx context.Context, id uuid.UUID, re
 	return nil
 }
 
+// RecordPublishSuccess records a successful upload on the connection it
+// used, including one that finished after publishing was turned off. The
+// first manual one turns automatic publishing on only while the connection is
+// still enabled and unrestored; later ones leave the operator's setting
+// unchanged. Upload bookkeeping does not change the version an administrator
+// is writing against.
+func (s *HostConnectionStore) RecordPublishSuccess(ctx context.Context, id uuid.UUID, restored bool, manual bool) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET last_published_at = now(),
+		first_publish_done = true,
+		auto_publish = CASE WHEN $3 AND NOT first_publish_done AND enabled AND NOT restored THEN true ELSE auto_publish END,
+		updated_at = now()
+		WHERE id = $1 AND restored = $2`, id, restored, manual)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrHostConnectionChanged
+	}
+	return nil
+}
+
 // RecordManualPublish records a successful manual publish on the connection
-// the upload used. The first one turns automatic publishing on; later ones
-// leave the operator's setting unchanged. It never re-enables a disabled or
-// restored connection.
+// the upload used.
 func (s *HostConnectionStore) RecordManualPublish(ctx context.Context, id uuid.UUID, restored bool) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET first_publish_done = true,
-		auto_publish = CASE WHEN first_publish_done THEN auto_publish ELSE true END, updated_at = now()
-		WHERE id = $1 AND restored = $2 AND enabled`, id, restored)
+	return s.RecordPublishSuccess(ctx, id, restored, true)
+}
+
+// RecordPublishFailure records the fixed reason an upload through this
+// connection failed. A later success does not erase it: the times say which
+// outcome is newer.
+func (s *HostConnectionStore) RecordPublishFailure(ctx context.Context, id uuid.UUID, restored bool, reason string) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET last_failed_at = now(), last_failure_reason = $3, updated_at = now()
+		WHERE id = $1 AND restored = $2`, id, restored, reason)
 	if err != nil {
 		return err
 	}

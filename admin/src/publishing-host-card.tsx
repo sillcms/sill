@@ -5,7 +5,6 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError, errorText, sessionQuery } from './api';
 import { formatDateTime } from './format';
-import { liveDeployQuery } from './home';
 import { deployHistoryQuery } from './deploys';
 import { can } from './capabilities';
 import { applyServerErrors } from './form-errors';
@@ -118,7 +117,6 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   const [replaceVersion, setReplaceVersion] = useState('');
   const [disconnectVersion, setDisconnectVersion] = useState('');
-  const liveQuery = useQuery(liveDeployQuery);
   const historyQuery = useQuery(deployHistoryQuery(1));
   const [settingsError, setSettingsError] = useState('');
   const [conflictNotice, setConflictNotice] = useState(false);
@@ -163,12 +161,15 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
       }
     },
   });
-  const live = liveQuery.data?.live ?? null;
-  const firstLive = useRef<number | null | undefined>(undefined);
+  const firstUpload = useRef<{ id: string; at: string | null } | undefined>(undefined);
   useEffect(() => {
-    // The first answer is this visit's baseline; only a newer live run is announced as just published.
-    if (firstLive.current === undefined && liveQuery.data) firstLive.current = live?.id ?? null;
-  }, [live?.id, liveQuery.data]);
+    // The first answer for this connection is this visit's baseline; only a
+    // newer upload through it is announced as just published.
+    if (!connection) return;
+    if (firstUpload.current === undefined || firstUpload.current.id !== connection.id) {
+      firstUpload.current = { id: connection.id, at: connection.last_published_at };
+    }
+  }, [connection]);
 
   if (!connection) return null;
   const openReplaceDialog = (open: boolean) => {
@@ -179,17 +180,19 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
     if (open) setDisconnectVersion(connection.version);
     setDisconnectOpen(open);
   };
-  const mayUseAutomatic = live !== null;
+  const mayUseAutomatic = connection.first_publish_done;
   const address = safeHostAddress(connection.address);
   const off = connection.restored || !connection.enabled;
-  const publishing = off
-    ? undefined
-    : historyQuery.data?.runs.find((entry) => entry.status === 'running' && (entry.kind === 'publish' || entry.kind === 'republish'));
-  const failed = off ? null : (liveQuery.data?.latest_failed ?? null);
-  const failureText = failed ? publishFailureText(failed.failure_reason, live) : '';
+  const running = historyQuery.data?.runs.find((entry) => entry.status === 'running' && (entry.kind === 'publish' || entry.kind === 'republish'));
+  const publishing = off || !running || (running.kind !== 'republish' && !connection.auto_publish) ? undefined : running;
+  const failureIsNewest = Boolean(
+    connection.last_failed_at && (!connection.last_published_at || Date.parse(connection.last_failed_at) > Date.parse(connection.last_published_at)),
+  );
+  const failed = off || !failureIsNewest ? null : { failure_reason: connection.last_failure_reason };
+  const failureText = failed ? publishFailureText(failed.failure_reason, connection.last_published_at) : '';
   const keyRefused = failed?.failure_reason === PAGES_TOKEN_REFUSED;
-  const liveNow = !off && !publishing && !failed && live !== null;
-  const justPublished = liveNow && firstLive.current !== undefined && live?.id !== firstLive.current;
+  const liveNow = !off && !publishing && !failed && connection.last_published_at !== null;
+  const justPublished = liveNow && firstUpload.current?.id === connection.id && connection.last_published_at !== firstUpload.current.at;
   return (
     <Card
       title="Cloudflare Pages"
@@ -239,7 +242,7 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
         </div>
         <div className="pg-dl-row">
           <dt>Last publish</dt>
-          <dd>{live ? <time dateTime={live.finished_at ?? live.started_at}>{formatDateTime(live.finished_at ?? live.started_at)}</time> : 'Not published yet'}</dd>
+          <dd>{connection.last_published_at ? <time dateTime={connection.last_published_at}>{formatDateTime(connection.last_published_at)}</time> : 'Not published yet'}</dd>
         </div>
         <div className="pg-dl-row">
           <dt>Key</dt>
@@ -327,8 +330,8 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
 }
 
 
-function publishFailureText(reason: string, live: { finished_at: string | null; started_at: string } | null): string {
-  const lastGood = live ? ` Visitors still see the version from ${formatDateTime(live.finished_at ?? live.started_at)}.` : ' No version has been uploaded yet.';
+function publishFailureText(reason: string, lastPublishedAt: string | null): string {
+  const lastGood = lastPublishedAt ? ` Visitors still see the version from ${formatDateTime(lastPublishedAt)}.` : ' No version has been uploaded yet.';
   if (reason === PAGES_TOKEN_REFUSED) {
     return `Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again.${lastGood}`;
   }

@@ -261,6 +261,9 @@ func TestPublishingHostConnectsOnlyAfterTheHostAcceptsTheKey(t *testing.T) {
 	if !state.Connected || state.Connection == nil || state.Connection.Project != "site" || state.Connection.Key != "saved" {
 		t.Fatalf("connected status = %+v", state)
 	}
+	if state.Connection.FirstPublishDone || state.Connection.LastPublishedAt != nil || state.Connection.LastFailedAt != nil || state.Connection.LastFailureReason != "" {
+		t.Fatalf("new connection upload state = %+v, want no publish and no failure", state.Connection)
+	}
 	if bytes.Contains(body, []byte("good-key")) || bytes.Contains(body, []byte("token_sealed")) {
 		t.Fatalf("status answer exposes secret material: %s", body)
 	}

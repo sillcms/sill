@@ -7855,6 +7855,20 @@ export interface components {
             enabled: boolean;
             /** @description True while a restored backup keeps publishing switched off until an administrator turns it on again */
             restored: boolean;
+            /** @description True after the first successful upload through this connection */
+            first_publish_done: boolean;
+            /**
+             * Format: date-time
+             * @description When the last upload through this connection succeeded
+             */
+            last_published_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the last upload through this connection failed
+             */
+            last_failed_at: string | null;
+            /** @description The fixed failure reason of the last failed upload through this connection, empty when none failed */
+            last_failure_reason: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */

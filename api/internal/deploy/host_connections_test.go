@@ -144,6 +144,38 @@ func TestHostConnectionStoreDisablesATokenItCannotOpen(t *testing.T) {
 	}
 }
 
+func TestHostConnectionStoreRecordsAnUploadFinishedAfterPublishingWasTurnedOff(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatalf("NewHostConnectionStore: %v", err)
+	}
+	connection, err := store.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "0123456789abcdef0123456789abcdef", Project: "site-one",
+	}, "cf-secret-token")
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	connection, err = store.UpdateSettings(t.Context(), connection.ID, connection.Revision, connection.Restored, false, false)
+	if err != nil {
+		t.Fatalf("turn publishing off: %v", err)
+	}
+
+	if err := store.RecordManualPublish(t.Context(), connection.ID, connection.Restored); err != nil {
+		t.Fatalf("RecordManualPublish for the finished upload: %v", err)
+	}
+	connection, err = store.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connection.LastPublishedAt == nil || !connection.FirstPublishDone {
+		t.Fatalf("finished upload state last_published_at=%v first_publish_done=%v, want both recorded", connection.LastPublishedAt, connection.FirstPublishDone)
+	}
+	if connection.Enabled || connection.AutoPublish {
+		t.Fatalf("disabled connection enabled=%v auto_publish=%v, want both still off", connection.Enabled, connection.AutoPublish)
+	}
+}
+
 func TestHostConnectionStoreWritesRefuseAChangedConnection(t *testing.T) {
 	pool := testdb.Open(t)
 	store, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
