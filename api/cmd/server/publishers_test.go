@@ -2,11 +2,13 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"gocms/api/internal/config"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/sitecache"
 	"gocms/api/internal/storage"
+	"gocms/api/internal/testdb"
 )
 
 func TestNewPublishersStaticMemoryKeepsRedirectCacheInvalidationFirst(t *testing.T) {
@@ -135,5 +137,67 @@ func TestNewPublishersRunsPagesAfterStatic(t *testing.T) {
 	}
 	if pages.OutputDir != "out" || pages.WebDir != "web" || pages.AccountID != "account" || pages.Token != "token" || pages.Project != "site" || pages.Branch != "main" || pages.SiteURL != "https://site.example" {
 		t.Fatalf("pages publisher = %+v, want the Cloudflare Pages settings", pages)
+	}
+}
+
+func TestNewPublishersWiresTheStoredHostConnection(t *testing.T) {
+	pool := testdb.Open(t)
+	publishers := newPublishers(config.Config{
+		SiteRenderMode: "static", PageCache: "off", Publishers: []string{"pages", "static"},
+		StaticOutputDir: "out", WebDir: "web", StaticBuildTimeout: 1,
+		SessionEncryptionKey: "test session encryption key",
+		SiteURL:              "https://site.example",
+	}, pool, nil, nil, nil)
+
+	pages, ok := publishers[2].(*deploy.PagesPublisher)
+	if !ok {
+		t.Fatalf("third publisher = %T, want *deploy.PagesPublisher", publishers[2])
+	}
+	if pages.Connections == nil {
+		t.Fatal("pages publisher has no stored-connection source")
+	}
+}
+
+func TestAPublishByHandIsForTheEnvironmentConnectionWhenThereIsOne(t *testing.T) {
+	cfg := config.Config{
+		Publishers: []string{"static", "pages"}, DeployDebounce: time.Minute,
+		CloudflareAccountID: "account-1", CloudflareAPIToken: "token-1", CloudflarePagesProject: "site-one",
+	}
+	if got, want := deploySettings(cfg), (deploy.Settings{Debounce: time.Minute, HostFromEnvironment: true}); got != want {
+		t.Errorf("settings with an environment connection = %+v, want %+v", got, want)
+	}
+	cfg.CloudflareAccountID, cfg.CloudflareAPIToken, cfg.CloudflarePagesProject = "", "", ""
+	if got, want := deploySettings(cfg), (deploy.Settings{Debounce: time.Minute}); got != want {
+		t.Errorf("settings without one = %+v, want %+v", got, want)
+	}
+}
+
+func TestOnlyACompleteEnvironmentConnectionWithThePagesPublisherIsShown(t *testing.T) {
+	complete := config.Config{
+		Publishers:          []string{"static", "pages"},
+		CloudflareAccountID: "account-1", CloudflareAPIToken: "token-1", CloudflarePagesProject: "site-one",
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*config.Config)
+		want   *deploy.HostEnvironment
+	}{
+		{"complete", func(*config.Config) {}, &deploy.HostEnvironment{Kind: "cloudflare", Project: "site-one"}},
+		{"no account id", func(c *config.Config) { c.CloudflareAccountID = "" }, nil},
+		{"no token", func(c *config.Config) { c.CloudflareAPIToken = "" }, nil},
+		{"no project", func(c *config.Config) { c.CloudflarePagesProject = "" }, nil},
+		{"without the pages publisher", func(c *config.Config) { c.Publishers = []string{"static"} }, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := complete
+			tc.change(&cfg)
+			got := publishingHostEnvironment(cfg)
+			if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+				t.Errorf("environment connection = %+v, want %+v", got, tc.want)
+			}
+			if on := deploySettings(cfg).HostFromEnvironment; on != (tc.want != nil) {
+				t.Errorf("a publish by hand is for the environment connection = %v, want %v", on, tc.want != nil)
+			}
+		})
 	}
 }

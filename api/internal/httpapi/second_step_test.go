@@ -39,6 +39,7 @@ type preparedAction struct {
 	body        string
 	form        bool
 	idempotency string
+	headers     map[string]string
 	unchanged   func() bool
 }
 
@@ -53,6 +54,9 @@ func sendProtected(t *testing.T, app *fiber.App, cookie *http.Cookie, in prepare
 	req.Header.Set(auth.CSRFHeader, "1")
 	if in.idempotency != "" {
 		req.Header.Set("Idempotency-Key", in.idempotency)
+	}
+	for name, value := range in.headers {
+		req.Header.Set(name, value)
 	}
 	req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
 	resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})

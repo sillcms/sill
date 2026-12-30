@@ -100,6 +100,7 @@ GET /api/v1/admin/entries/:id/translation/progress 2
 GET /api/v1/admin/integrations 2
 GET /api/v1/admin/integrations/analytics 2
 GET /api/v1/admin/integrations/analytics/status 2
+GET /api/v1/admin/integrations/publishing 2
 GET /api/v1/admin/integrations/email 2
 GET /api/v1/admin/integrations/email/events 2
 GET /api/v1/admin/integrations/email/previews 2
@@ -251,6 +252,9 @@ POST /api/v1/admin/cache/purge 3
 POST /api/v1/admin/cache/cdn/test 2
 POST /api/v1/admin/languages 3
 POST /api/v1/admin/entries/:id/translation/up-to-date 2
+POST /api/v1/admin/integrations/publishing/test 5
+POST /api/v1/admin/integrations/publishing/connection/test 5
+POST /api/v1/admin/integrations/publishing/connection/replace-key 5
 POST /api/v1/admin/integrations/email/texts/:key/preview 2
 POST /api/v1/admin/integrations/email/domain/check 3
 POST /api/v1/admin/integrations/email/test 3
@@ -332,6 +336,8 @@ PUT /api/v1/admin/settings 2
 PUT /api/v1/admin/themes/preview 2
 PUT /api/v1/admin/cache/cdn 2
 PUT /api/v1/admin/integrations/analytics 2
+PUT /api/v1/admin/integrations/publishing/connection 5
+PUT /api/v1/admin/integrations/publishing/connection/settings 2
 PUT /api/v1/admin/integrations/email 3
 PUT /api/v1/admin/integrations/email/events 2
 PUT /api/v1/admin/integrations/email/texts/:key 3
@@ -370,6 +376,7 @@ DELETE /api/v1/admin/media/:id 2
 DELETE /api/v1/admin/menus/:id 2
 DELETE /api/v1/admin/globals/:id 2
 DELETE /api/v1/admin/terms/:id 2
+DELETE /api/v1/admin/integrations/publishing/connection 4
 DELETE /api/v1/admin/integrations/email/texts/:key 3
 DELETE /api/v1/admin/integrations/email/marks/:id 3
 DELETE /api/v1/admin/backups/:id 2

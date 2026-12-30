@@ -1,0 +1,12 @@
+{
+  "source": "wrangler 4.175.0 pages deploy, captured against the local stand-in on 2026-12-30; the asset paths are Wrangler's own, not Cloudflare's published API schema",
+  "requests": [
+    "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one",
+    "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/upload-token",
+    "POST /client/v4/pages/assets/check-missing {\"hashes\":[\"4bf972236887aaf7679490e409d744f6\"]}",
+    "POST /client/v4/pages/assets/upload [{\"key\":\"4bf972236887aaf7679490e409d744f6\",\"value\":\"PGgxPndyYW5nbGVyIHByb2JlPC9oMT4=\",\"metadata\":{\"contentType\":\"text/html\"},\"base64\":true}]",
+    "POST /client/v4/pages/assets/upsert-hashes {\"hashes\":[\"4bf972236887aaf7679490e409d744f6\"]}",
+    "POST /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/deployments multipart manifest {\"/index.html\":\"4bf972236887aaf7679490e409d744f6\"}, branch main",
+    "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/deployments/deployment-one"
+  ]
+}

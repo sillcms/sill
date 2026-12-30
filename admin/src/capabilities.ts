@@ -22,6 +22,7 @@ export type Capability =
   | 'deploys:run'
   | 'cache:purge_paths'
   | 'integrations:read'
+  | 'integrations:manage'
   | 'backups:manage'
   | 'exports:manage'
   | 'imports:manage'

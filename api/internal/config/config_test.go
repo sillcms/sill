@@ -1122,6 +1122,16 @@ func TestLoadAcceptsPagesPublisherWithStatic(t *testing.T) {
 	}
 }
 
+func TestLoadAcceptsPagesPublisherWithoutCloudflareEnvironment(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cache,static,pages")
+	t.Setenv("SITE_URL", "https://site.example")
+
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load without Cloudflare environment = %v, want the stored connection to be allowed", err)
+	}
+}
+
 func TestLoadRejectsPagesPublisherWithoutARequiredSetting(t *testing.T) {
 	for name, tt := range map[string]struct {
 		env  map[string]string

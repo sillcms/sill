@@ -248,13 +248,13 @@ export interface paths {
         };
         /**
          * Deploy history, newest first
-         * @description A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started by hand are empty. Without entries:read or users:manage, actor and impersonator are null.
+         * @description A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started manually are empty. Without entries:read or users:manage, actor and impersonator are null.
          */
         get: operations["listDeploys"];
         put?: never;
         /**
          * Publish the site now
-         * @description Queues a publish of the site. Requires deploys:run, which editors and administrators have, or deploys:manage, which includes it. Editors are rate-limited to 10 calls a minute per user, counted separately on each API instance.
+         * @description Queues a publish of the site. The run belongs to the publishing connection stored at that moment: when that one has been removed or another one took its place before the upload, nothing is uploaded and the run fails with that failure_reason, without another attempt. Requires deploys:run, which editors and administrators have, or deploys:manage, which includes it. Editors are rate-limited to 10 calls a minute per user, counted separately on each API instance.
          */
         post: operations["triggerDeploy"];
         delete?: never;
@@ -314,7 +314,7 @@ export interface paths {
         put?: never;
         /**
          * Run a past deploy again
-         * @description Accepts a new run of the same kind, credited to the caller with the summary "Retried run N (<original summary>)". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409, and so is a publish or republish run whose earlier retry has not finished; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.
+         * @description Accepts a new run of the same kind, credited to the caller with the summary "Retried run N (<original summary>)". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409, and so is a publish or republish run whose earlier retry has not finished; an unknown id is a 404. A publish or republish retry belongs to the publishing connection stored when it is queued, as for POST /api/v1/admin/deploys. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.
          */
         post: operations["retryDeploy"];
         delete?: never;
@@ -2774,6 +2774,130 @@ export interface paths {
          * @description Sends one of the previews to the caller's own address, only ever from the saved sender, and waits for the mail server's answer. Five tests per user in ten minutes. 503 when the server sends no mail. Needs settings:manage (administrators).
          */
         post: operations["sendTestEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/publishing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Publishing host connection status
+         * @description The saved publishing host connection, if there is one, the connection from the process environment when it is complete and PUBLISHERS includes pages, and whether this server can upload now. upload_unavailable_reason is publisher_off when PUBLISHERS lacks static or pages, render_mode when the site is not in static mode, and empty when upload_available is true. environment carries no token. connection.key is only ever "saved" or "unreadable"; the sealed token is never returned. A stored token the server can no longer open is switched off with automatic publishing when the server next tries to use it. Needs integrations:read.
+         */
+        get: operations["getPublishingHost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/publishing/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a publishing host key
+         * @description Checks an unsaved key with the publishing host and lists the projects it can reach, at most 1,000. kind is cloudflare; account_id is required for it, and project is optional but checked with the host when present. A check without project proves only that the key can list projects and does not claim that it can publish; a named project also makes the host prove publishing permission. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten checks per user per minute; a refused key counts double. Needs integrations:manage.
+         */
+        post: operations["testPublishingHostKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/publishing/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Connect a publishing host
+         * @description Checks the key, the named existing Cloudflare Pages project and the key's permission to publish to it, seals the token and stores the one publishing host connection. The token is never returned. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. 409 when a host is already connected or PUBLISHERS lacks static or pages. Needs integrations:manage.
+         */
+        put: operations["connectPublishingHost"];
+        post?: never;
+        /**
+         * Disconnect the publishing host
+         * @description Deletes the saved connection and its sealed token. The already uploaded site stays on the host. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Requires If-Match with the version this connection showed when the decision was made: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read or is gone. Needs integrations:manage.
+         */
+        delete: operations["disconnectPublishingHost"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/publishing/connection/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retest the saved publishing host key
+         * @description Checks the sealed token with the publishing host again without exposing it, including its permission to publish to the connected project. A key the host refuses, or a saved key that can no longer be read, is 422 on key; a project that no longer exists at the host, or whose name another project has taken, is 422 on project. Ten key checks per user per minute, shared with the other key checks; a refused key counts double. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.
+         */
+        post: operations["retestPublishingHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/publishing/connection/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change publishing host settings
+         * @description Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning either on needs an unscoped caller and, in a browser session, a fresh second-step proof; turning either off needs neither. Turning publishing on for a connection that is off checks the saved key with the host, including its publishing permission, and clears the restored mark; that check shares the ten key checks per user per minute. A key the host refuses, or a saved key that can no longer be read, is 422 on key; a project that no longer exists at the host, or whose name another project has taken, is 422 on project. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read or is gone. Needs integrations:manage.
+         */
+        put: operations["putPublishingHostSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/publishing/connection/replace-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the saved publishing host key
+         * @description Checks the replacement key with the host, including its permission to publish to the connected project, and only then seals it over the stored token. The old token and the replacement never appear in the response. A refused key is 422 on key; a project that no longer exists at the host, or whose name another project has taken, is 422 on project. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read or is gone. Needs integrations:manage.
+         */
+        post: operations["replacePublishingHostKey"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7775,6 +7899,99 @@ export interface components {
              * @enum {string}
              */
             state?: "expired" | "used" | "revoked";
+        };
+        /** @description Publishing host status. environment and connection are null when absent; neither carries a token. */
+        PublishingHostStatus: {
+            connected: boolean;
+            /** @description True when this server can upload a static build to Cloudflare Pages now */
+            upload_available: boolean;
+            /** @description Why an upload cannot run: publisher_off when PUBLISHERS lacks static or pages, render_mode when the site is not in static mode, empty when upload_available is true */
+            upload_unavailable_reason: string;
+            environment: components["schemas"]["PublishingHostEnvironment"] | null;
+            connection: components["schemas"]["PublishingHostConnection"] | null;
+        };
+        /** @description The complete publishing connection in the process environment. It wins over the stored connection. */
+        PublishingHostEnvironment: {
+            /** @enum {string} */
+            kind: "cloudflare";
+            project: string;
+            address: string;
+        };
+        /** @description The saved publishing host connection. key is only ever "saved" or "unreadable"; the token itself never leaves the server. version is the opaque concurrency token for writes to this connection; every change to its key or settings, the first publish by hand turning automatic publishing on, and a restore from a backup give it a new value that never comes back. Recording the outcome of an upload keeps it. */
+        PublishingHostConnection: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "cloudflare";
+            label: string;
+            /**
+             * @description "unreadable" when the saved key cannot be decrypted any more; replace it before publishing can continue
+             * @enum {string}
+             */
+            key: "saved" | "unreadable";
+            /** @description Opaque version of this connection. Send it as one quoted If-Match value when changing settings, replacing the key or disconnecting. It changes when an administrator-visible write lands. */
+            version: string;
+            account_id: string;
+            project: string;
+            project_id: string;
+            address: string;
+            team_id: string;
+            /** @description Automatic publishing after a successful static build. It starts off for a new connection and turns on after the first successful publish started manually. */
+            auto_publish: boolean;
+            enabled: boolean;
+            /** @description True while a restored backup keeps publishing switched off until an administrator turns it on again */
+            restored: boolean;
+            /** @description True after the first successful upload through this connection */
+            first_publish_done: boolean;
+            /**
+             * Format: date-time
+             * @description When the last upload through this connection succeeded
+             */
+            last_published_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the last upload through this connection failed
+             */
+            last_failed_at: string | null;
+            /** @description The fixed failure reason of the last failed upload through this connection, empty when none failed */
+            last_failure_reason: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        PublishingHostProject: {
+            id: string;
+            name: string;
+            address: string;
+            production_branch: string;
+        };
+        PublishingHostTestResult: {
+            /** @description True when the key passed the checks the request made. A key check without a project does not check or claim publishing permission. */
+            ok: boolean;
+            projects: components["schemas"]["PublishingHostProject"][] | null;
+        };
+        PublishingHostKeyInput: {
+            /** @enum {string} */
+            kind: "cloudflare";
+            key: string;
+            account_id: string;
+            project?: string;
+        };
+        PublishingHostConnectInput: {
+            /** @enum {string} */
+            kind: "cloudflare";
+            key: string;
+            account_id: string;
+            /** @description Existing Cloudflare Pages project name */
+            project: string;
+        };
+        PublishingHostSettingsInput: {
+            auto_publish: boolean;
+            enabled: boolean;
+        };
+        PublishingHostReplaceKeyInput: {
+            key: string;
         };
         Webhook: {
             /** Format: uuid */
@@ -14794,6 +15011,239 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    getPublishingHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingHostStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    testPublishingHostKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishingHostKeyInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingHostTestResult"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    connectPublishingHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishingHostConnectInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingHostConnection"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    disconnectPublishingHost: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409. */
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            /** @description If-Match is missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    retestPublishingHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingHostTestResult"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putPublishingHostSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409. */
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishingHostSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingHostConnection"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            /** @description If-Match is missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    replacePublishingHostKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409. */
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishingHostReplaceKeyInput"];
+            };
+        };
+        responses: {
+            /** @description No content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            /** @description If-Match is missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
         };
     };
     getAnalyticsSummary: {

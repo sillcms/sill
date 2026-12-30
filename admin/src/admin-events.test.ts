@@ -7,6 +7,7 @@ import { entryKeys } from './entries';
 import { homeKeys } from './home';
 import { shellKeys } from './nav';
 import { notificationKeys } from './notifications';
+import { publishingHostKeys } from './publishing-host';
 import { toolKeys } from './tools';
 import { translationKeys } from './translations';
 
@@ -77,7 +78,7 @@ test('job.changed invalidates tool queries, and deploy also the live state and t
   source.emit('job.changed', { type: 'job.changed', kind: 'import', job_id: 'j1', status: 'running' });
   expect(keys()).toEqual([toolKeys.all]);
   source.emit('job.changed', { type: 'job.changed', kind: 'deploy', job_id: 'j2', status: 'done' });
-  expect(keys()).toEqual([toolKeys.all, toolKeys.all, homeKeys.live(), deployKeys.all]);
+  expect(keys()).toEqual([toolKeys.all, toolKeys.all, homeKeys.live(), deployKeys.all, publishingHostKeys.status()]);
   detach();
 });
 
@@ -114,6 +115,7 @@ const reconcileKeys = [
   toolKeys.all,
   translationKeys.all,
   deployKeys.all,
+  publishingHostKeys.status(),
 ];
 
 test('only a reconnect reconciles missed updates', () => {

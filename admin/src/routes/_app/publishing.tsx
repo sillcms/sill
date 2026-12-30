@@ -53,9 +53,11 @@ import {
   siteZipQuery,
   siteZipDownloadURL,
 } from '../../sitezip';
-import type { HasCapabilities } from '../../capabilities';
+import { can, type HasCapabilities } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { durationText, homeKeys, liveDeployQuery, type DeployLiveState } from '../../home';
+import { PublishingHostCard } from '../../publishing-host-card';
+import { connectionFailure, isCloudflarePagesFailure, publishingHostKeys, publishingHostStatusQuery } from '../../publishing-host';
 import { showToast } from '../../toast';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -94,6 +96,7 @@ const WATCH_MS = 60_000;
 function PublishingPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
   const access = publishingAccess(me);
+  const hostStatus = useQuery({ ...publishingHostStatusQuery, enabled: access.history && can(me, 'integrations:read') });
   const queryClient = useQueryClient();
   const [watchUntil, setWatchUntil] = useState(0);
   const watch = () => setWatchUntil(Date.now() + WATCH_MS);
@@ -120,6 +123,12 @@ function PublishingPage() {
     );
   }
 
+  const connection = hostStatus.data?.connection;
+  const uploadAvailable = hostStatus.data?.upload_available === true;
+  const connectedHostPublishes = Boolean(uploadAvailable && hostStatus.data?.connected && connection?.enabled && !connection.restored);
+  // An environment connection's card explains no failure, whatever is stored.
+  const hostCardFailure = connectedHostPublishes && !hostStatus.data?.environment && connection ? connectionFailure(connection) : null;
+  const hostPublishes = Boolean(uploadAvailable && (hostStatus.data?.environment || connectedHostPublishes));
   return (
     <Page className="pb">
       <PageHeader
@@ -128,14 +137,15 @@ function PublishingPage() {
         actions={
           access.republish && (
             <Button variant="primary" onClick={() => republish.mutate()} busy={republish.isPending}>
-              {republish.isPending ? 'Queuing…' : 'Republish site'}
+              {republish.isPending ? 'Queuing…' : hostPublishes ? 'Publish now' : 'Republish site'}
             </Button>
           )
         }
       />
       {access.history && (
         <>
-          <LiveStatusCard />
+          <PublishingHostCard />
+          <LiveStatusCard hostCardFailure={hostCardFailure} />
           <HistoryCard who={me} watchUntil={watchUntil} onQueued={watch} />
         </>
       )}
@@ -290,7 +300,7 @@ function SiteZipCard() {
   );
 }
 
-function LiveStatusCard() {
+function LiveStatusCard({ hostCardFailure }: { hostCardFailure: string | null }) {
   const query = useQuery(liveDeployQuery);
   if (query.isError) {
     return (
@@ -308,15 +318,18 @@ function LiveStatusCard() {
     );
   }
   const { live, latest_failed: failed, cloudflare_pages: pages } = query.data;
+  const failureReason = failed?.failure_reason || 'reason not recorded';
+  const failureSentence = failureReason.endsWith('.') ? failureReason : `${failureReason}.`;
+  const hostExplainsFailure = Boolean(failed && failed.failure_reason === hostCardFailure && isCloudflarePagesFailure(failed.failure_reason));
   return (
     <Card
       title="Live site"
       actions={live || failed ? failed ? <Badge tone="err">Last publish failed</Badge> : <Badge tone="ok">Live</Badge> : undefined}
     >
-      {failed && (
+      {failed && !hostExplainsFailure && (
         <p className="pg-alert" role="status">
           The publish at <time dateTime={failed.finished_at ?? failed.started_at}>{formatDateTime(failed.finished_at ?? failed.started_at)}</time>{' '}
-          failed{failed.failed_page ? ` at ${failed.failed_page}` : ''}: {failed.failure_reason || 'reason not recorded'}.
+          failed{failed.failed_page ? ` at ${failed.failed_page}` : ''}: {failureSentence}
         </p>
       )}
       {live ? (
@@ -438,6 +451,7 @@ function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watc
     } else if (newestFinished !== lastFinished.current && !eventsLive) {
       void queryClient.invalidateQueries({ queryKey: homeKeys.live() });
       void queryClient.invalidateQueries({ queryKey: deployKeys.hooks() });
+      void queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
     }
     lastFinished.current = newestFinished;
   }, [runs, newestFinished, eventsLive, queryClient]);

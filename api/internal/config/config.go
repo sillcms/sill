@@ -516,13 +516,14 @@ func Load() (Config, error) {
 			if !slices.Contains(c.Publishers, "static") {
 				return c, errors.New("PUBLISHERS must include static when it includes pages")
 			}
-			if c.CloudflareAccountID == "" {
+			envConnection := c.CloudflareAccountID != "" || c.CloudflareAPIToken != "" || c.CloudflarePagesProject != ""
+			if envConnection && c.CloudflareAccountID == "" {
 				return c, errors.New("CLOUDFLARE_ACCOUNT_ID is required when PUBLISHERS includes pages")
 			}
-			if c.CloudflareAPIToken == "" {
+			if envConnection && c.CloudflareAPIToken == "" {
 				return c, errors.New("CLOUDFLARE_API_TOKEN is required when PUBLISHERS includes pages")
 			}
-			if c.CloudflarePagesProject == "" {
+			if envConnection && c.CloudflarePagesProject == "" {
 				return c, errors.New("CLOUDFLARE_PAGES_PROJECT is required when PUBLISHERS includes pages")
 			}
 			site, err := url.Parse(c.SiteURL)

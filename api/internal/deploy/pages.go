@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // PagesPublisher uploads the newest static build to Cloudflare Pages.
@@ -28,6 +30,12 @@ type PagesPublisher struct {
 	Branch    string
 	SiteURL   string
 	Timeout   time.Duration
+	// Connections is the admin-saved publishing connection used when the
+	// environment sets no Cloudflare credentials. Environment credentials win.
+	Connections *HostConnectionStore
+	// Host reads the stored connection's current project directly before each
+	// upload and once more after it.
+	Host Host
 	// Active reports whether the site is in static mode.
 	Active ModeReader
 }
@@ -37,6 +45,75 @@ func (p *PagesPublisher) uploadTimeout() time.Duration {
 		return 5 * time.Minute
 	}
 	return p.Timeout
+}
+
+type pagesCredentials struct {
+	accountID          string
+	token              string
+	project            string
+	projectID          string
+	branch             string
+	connectionID       uuid.UUID
+	connectionRestored bool
+}
+
+// publishCredentials chooses the operator's environment connection first. A
+// stored connection is used only when the environment has none; a disabled or
+// restored one is no connection at all. A publish queued by hand for a stored
+// connection gets that one or ErrHostConnectionChanged.
+func (p *PagesPublisher) publishCredentials(ctx context.Context, queuedFor *uuid.UUID) (pagesCredentials, bool, bool, error) {
+	branch := staticValueOr(p.Branch, "main")
+	if p.AccountID != "" || p.Token != "" || p.Project != "" {
+		if queuedFor != nil {
+			return pagesCredentials{}, false, false, fmt.Errorf("pages upload: %w", ErrHostConnectionChanged)
+		}
+		return pagesCredentials{accountID: p.AccountID, token: p.Token, project: p.Project, branch: branch}, true, false, nil
+	}
+	if p.Connections == nil {
+		return pagesCredentials{}, false, false, nil
+	}
+	stored, err := p.Connections.CredentialsForPublish(ctx, queuedFor)
+	if errors.Is(err, ErrNoHostConnection) {
+		return pagesCredentials{}, false, false, nil
+	}
+	if err != nil {
+		return pagesCredentials{}, false, false, fmt.Errorf("pages upload: read host connection: %w", err)
+	}
+	return pagesCredentials{
+		accountID: stored.AccountID, token: stored.Token, project: stored.Project, projectID: stored.ProjectID,
+		connectionID: stored.ConnectionID, connectionRestored: stored.ConnectionRestored,
+	}, true, true, nil
+}
+
+func (p *PagesPublisher) currentStoredProject(ctx context.Context, creds pagesCredentials) (HostProject, error) {
+	if p.Host == nil {
+		return HostProject{}, errors.New("stored connection has no publishing host client")
+	}
+	project, err := p.Host.Project(ctx, HostCredentials{Token: creds.token, AccountID: creds.accountID, Project: creds.project})
+	if err != nil {
+		return HostProject{}, err
+	}
+	if project.ID != creds.projectID {
+		return HostProject{}, ErrHostProjectReplaced
+	}
+	if project.ProductionBranch == "" {
+		return HostProject{}, errors.New("host project has no production branch")
+	}
+	return project, nil
+}
+
+// storedProjectFailure is the recorded reason for an error of currentStoredProject.
+func storedProjectFailure(err error) string {
+	switch {
+	case errors.Is(err, ErrHostKeyRefused):
+		return ReasonPagesTokenRefused
+	case errors.Is(err, ErrHostProjectMissing):
+		return ReasonPagesProjectMissing
+	case errors.Is(err, ErrHostProjectReplaced):
+		return ReasonPagesProjectReplaced
+	default:
+		return ReasonOther
+	}
 }
 
 func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error {
@@ -61,6 +138,16 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			return nil
 		}
 	}
+	creds, ok, storedConnection, err := p.publishCredentials(ctx, event.HostConnectionID)
+	if errors.Is(err, ErrHostConnectionChanged) {
+		return withReason(ReasonPagesConnectionChanged, err)
+	}
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
 	outputDir, err := filepath.Abs(staticValueOr(p.OutputDir, "./data/site"))
 	if err != nil {
 		return fmt.Errorf("pages upload output dir: %w", err)
@@ -70,14 +157,26 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return withReason(ReasonOther, fmt.Errorf("pages upload: no current static build: %w", err))
 	}
 	buildName := filepath.Base(buildDir)
+	recordFailure := func(reason string, publishErr error) error {
+		out := recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, reason, publishErr)
+		if storedConnection {
+			if err := p.Connections.RecordPublishFailure(ctx, creds.connectionID, creds.connectionRestored, reason); err != nil {
+				if errors.Is(err, ErrHostConnectionChanged) {
+					slog.WarnContext(ctx, "pages failure record skipped because the host connection changed", "event", "deploy.pages_failure_conflict")
+				} else {
+					out = errors.Join(out, fmt.Errorf("record the pages failure on the host connection: %w", err))
+				}
+			}
+		}
+		return out
+	}
 	if err := checkPagesBuildLimits(buildDir); err != nil {
 		var tagged *publisherError
 		if errors.As(err, &tagged) {
-			return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, tagged.reason, err)
+			return recordFailure(tagged.reason, err)
 		}
-		return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, ReasonOther, withReason(ReasonOther, err))
+		return recordFailure(ReasonOther, withReason(ReasonOther, err))
 	}
-	branch := staticValueOr(p.Branch, "main")
 	timeout := p.uploadTimeout()
 	// Wrangler appends to this file by name, so its directory is one that only
 	// this user can put files in.
@@ -88,8 +187,6 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	defer func() { _ = os.RemoveAll(resultDir) }()
 	outputPath := filepath.Join(resultDir, "output.ndjson")
 
-	uploadCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	webDir := staticValueOr(p.WebDir, "../web")
 	command := p.Command
 	if command == "" {
@@ -101,11 +198,46 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			return fmt.Errorf("pages upload wrangler path: %w", err)
 		}
 	}
-	cmd := exec.CommandContext(uploadCtx, command, "pages", "deploy", buildDir, "--project-name", p.Project, "--branch", branch)
+	wranglerHome, err := os.MkdirTemp("", "sill-wrangler-home-")
+	if err != nil {
+		return fmt.Errorf("pages upload wrangler home: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(wranglerHome) }()
+	if storedConnection {
+		// Wrangler takes a project name, not an id, so a project replaced after
+		// this read still gets the upload. Keep the read directly before Wrangler
+		// starts; the read after the upload reports what this one missed.
+		project, err := p.currentStoredProject(ctx, creds)
+		if err != nil {
+			reason := storedProjectFailure(err)
+			return recordFailure(reason, withReason(reason, fmt.Errorf("pages upload: read the stored host project: %w", err)))
+		}
+		// The build scan and that read take time, in which an administrator can
+		// disconnect, switch publishing off or replace the key.
+		latest, ok, _, err := p.publishCredentials(ctx, event.HostConnectionID)
+		if errors.Is(err, ErrHostConnectionChanged) {
+			return withReason(ReasonPagesConnectionChanged, err)
+		}
+		if err != nil {
+			return err
+		}
+		if !ok || latest.connectionID != creds.connectionID {
+			slog.InfoContext(ctx, "pages upload skipped because the host connection changed", "event", "deploy.pages_upload_skipped")
+			return nil
+		}
+		creds = latest
+		creds.branch = project.ProductionBranch
+	}
+	uploadCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	// The branch name comes from Cloudflare. As its own argument, one that starts
+	// with -- would be read as another option.
+	cmd := exec.CommandContext(uploadCtx, command, "pages", "deploy", buildDir, "--project-name", creds.project, "--branch="+creds.branch)
 	cmd.Dir = webDir
 	cmd.Env = pagesUploadEnviron(os.Environ(), map[string]string{
-		"CLOUDFLARE_ACCOUNT_ID":     p.AccountID,
-		"CLOUDFLARE_API_TOKEN":      p.Token,
+		"CLOUDFLARE_ACCOUNT_ID":     creds.accountID,
+		"CLOUDFLARE_API_TOKEN":      creds.token,
+		"HOME":                      wranglerHome,
 		"WRANGLER_OUTPUT_FILE_PATH": outputPath,
 		// Wrangler sends the checkout's last commit with a deployment. A git
 		// directory that does not exist leaves it nothing to read.
@@ -136,22 +268,36 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if err := cmd.Run(); err != nil {
 		// Standard output stays unread: after some errors Wrangler reports
 		// the account there, with its email and every account's name and id.
-		logPagesUploadOutput(ctx, stderr.redacted(p.Token, p.AccountID), p.Token, p.AccountID)
+		logPagesUploadOutput(ctx, stderr.redacted(creds.token, creds.accountID), creds.token, creds.accountID)
 		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) {
-			return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, ReasonPagesTimedOut,
-				withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))
+			return recordFailure(ReasonPagesTimedOut, withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))
 		}
 		reason := classifyPagesFailure(readWranglerOutput(outputPath))
-		return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, reason,
-			withReason(reason, fmt.Errorf("pages upload failed: %w", err)))
+		return recordFailure(reason, withReason(reason, fmt.Errorf("pages upload failed: %w", err)))
 	}
 	projectURL, deployed := pagesDeployResult(outputPath)
 	if !deployed {
-		return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, ReasonPagesFailed,
-			withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
+		return recordFailure(ReasonPagesFailed, withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
+	}
+	if storedConnection {
+		if _, err := p.currentStoredProject(ctx, creds); errors.Is(err, ErrHostProjectReplaced) || errors.Is(err, ErrHostProjectMissing) {
+			reason := storedProjectFailure(err)
+			return recordFailure(reason, withReason(reason, fmt.Errorf("pages upload: read the stored host project after the upload: %w", err)))
+		} else if err != nil {
+			// The upload itself finished; a host that can't be reached now says
+			// nothing against it.
+			slog.WarnContext(ctx, "pages project not confirmed after the upload", "event", "deploy.pages_project_unconfirmed", "err", err)
+		}
+		if err := p.Connections.RecordPublishSuccess(ctx, creds.connectionID, creds.connectionRestored, event.HostConnectionID != nil); err != nil {
+			if errors.Is(err, ErrHostConnectionChanged) {
+				slog.WarnContext(ctx, "pages publish record skipped because the host connection changed", "event", "deploy.pages_publish_conflict")
+			} else {
+				return withReason(ReasonOther, fmt.Errorf("record the pages publish on the host connection: %w", err))
+			}
+		}
 	}
 	if err := writePagesState(outputDir, pagesState{
-		Project:    p.Project,
+		Project:    creds.project,
 		SiteURL:    p.SiteURL,
 		URL:        projectURL,
 		UploadedAt: time.Now().UTC(),
@@ -218,7 +364,7 @@ func logPagesUploadOutput(ctx context.Context, output, token, accountID string) 
 
 var pagesEnvNames = map[string]bool{
 	"PATH": true, "HOME": true, "TMPDIR": true, "LANG": true, "TZ": true,
-	"NODE_EXTRA_CA_CERTS": true,
+	"NODE_EXTRA_CA_CERTS": true, "CLOUDFLARE_API_BASE_URL": true,
 }
 
 func pagesUploadEnviron(environ []string, values map[string]string) []string {

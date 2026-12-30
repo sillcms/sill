@@ -74,6 +74,7 @@ var wantCapabilities = map[auth.Role][]string{
 		"settings:manage",
 		"webhooks:manage",
 		"integrations:read",
+		"integrations:manage",
 		"backups:manage",
 		"exports:manage",
 		"imports:manage",

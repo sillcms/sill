@@ -8,6 +8,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
 import { type DeployHook, type DeployRun, deployKeys } from './deploys';
+import { homeKeys } from './home';
 import { routeTree } from './routeTree.gen';
 import { siteZipKeys } from './sitezip';
 
@@ -19,6 +20,7 @@ class SilentEventSource {
 }
 const realEventSource = globalThis.EventSource;
 const realFetch = globalThis.fetch;
+const realScrollIntoView = Element.prototype.scrollIntoView;
 const mountedPages: { root: Root; queryClient: QueryClient }[] = [];
 
 beforeEach(() => {
@@ -27,6 +29,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   globalThis.fetch = realFetch;
+  Element.prototype.scrollIntoView = realScrollIntoView;
   for (const page of mountedPages.splice(0).reverse()) {
     await act(async () => page.root.unmount());
     page.queryClient.clear();
@@ -77,10 +80,35 @@ function run(over: Partial<DeployRun> = {}): DeployRun {
   };
 }
 
+function hostConnection(over: Record<string, unknown> = {}) {
+  return {
+    id: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001',
+    kind: 'cloudflare',
+    label: 'Cloudflare Pages',
+    key: 'saved',
+    version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001',
+    account_id: 'account-1',
+    project: 'site-two',
+    project_id: 'p2',
+    address: 'https://site-two.pages.dev',
+    team_id: '',
+    auto_publish: false,
+    enabled: true,
+    restored: false,
+    first_publish_done: true,
+    last_published_at: '2026-12-17T10:00:04Z',
+    last_failed_at: null,
+    last_failure_reason: '',
+    created_at: '2026-12-17T09:00:00Z',
+    updated_at: '2026-12-17T09:00:00Z',
+    ...over,
+  };
+}
+
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify({ data }), { status, headers: { 'Content-Type': 'application/json' } });
 
-type Handler = (url: URL, init: RequestInit | undefined) => Response | undefined;
+type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response> | undefined;
 
 function fakeApi(handler: Handler) {
   const calls: string[] = [];
@@ -88,12 +116,15 @@ function fakeApi(handler: Handler) {
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://admin.test');
       calls.push(`${init?.method ?? 'GET'} ${url.pathname.replace('/api/v1/admin', '')}${url.search}`);
-      return (
-        handler(url, init) ??
-        (url.pathname.endsWith('/site-zip') && init?.method !== 'POST'
-          ? json({ status: 'none', site_url: 'https://site.example' })
-          : new Response('{}', { status: 404 }))
-      );
+      const given = handler(url, init);
+      if (given) return given;
+      if (url.pathname.endsWith('/integrations/publishing')) {
+        return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null });
+      }
+      if (url.pathname.endsWith('/site-zip') && init?.method !== 'POST') {
+        return json({ status: 'none', site_url: 'https://site.example' });
+      }
+      return new Response('{}', { status: 404 });
     },
     { preconnect: realFetch.preconnect },
   );
@@ -147,6 +178,10 @@ function button(host: HTMLElement, label: string): HTMLButtonElement | undefined
   return [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
 }
 
+function cardByTitle(host: HTMLElement, title: string): HTMLElement | undefined {
+  return [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.querySelector('h2')?.textContent === title);
+}
+
 test('with the event stream down, polling that first sees a finished run refreshes the live card and hooks', async () => {
   let history = [run({ id: 1 })];
   let live = run({ id: 1, actor: { id: 'u1', name: 'Old Publisher' } });
@@ -179,6 +214,34 @@ test('with the event stream down, polling that first sees a finished run refresh
   expect(liveCalls()).toBeGreaterThan(before);
   expect(liveCard()?.textContent).toContain('New Publisher');
   expect(host.textContent).toContain('HTTP 200');
+});
+
+test('with the event stream down, a finished publish refreshes the host connection', async () => {
+  const running = run({ id: 1, kind: 'republish', status: 'running', finished_at: null, duration_ms: null });
+  let history = [running];
+  let connection = hostConnection({ auto_publish: false, first_publish_done: false, last_published_at: null });
+  const calls = fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json(history);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  await waitFor(() => host.querySelector('[role="switch"]') !== null, 'the automatic publishing switch');
+  const statusCalls = () => calls.filter((c) => c === 'GET /integrations/publishing').length;
+  const before = statusCalls();
+
+  history = [run({ id: 1, kind: 'republish' })];
+  connection = hostConnection({ auto_publish: true, first_publish_done: true, last_published_at: '2026-12-17T10:00:04Z' });
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: deployKeys.history(1) });
+  });
+  await waitFor(() => host.querySelector('[role="switch"]')?.getAttribute('aria-checked') === 'true', 'the refreshed automatic publishing switch');
+
+  expect(statusCalls()).toBeGreaterThan(before);
 });
 
 test('Run again from history page 2 goes to page 1', async () => {
@@ -261,7 +324,7 @@ test('the live card shows the Cloudflare Pages address, upload time and failure'
           project: 'site-one',
           url: 'https://site-one.pages.dev',
           uploaded_at: '2026-12-17T10:00:04Z',
-          failure: 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.',
+          failure: 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin.',
         },
       });
     }
@@ -273,9 +336,41 @@ test('the live card shows the Cloudflare Pages address, upload time and failure'
 
   expect(host.textContent).toContain('Cloudflare Pages');
   expect(host.textContent).toContain('Last upload');
-  expect(host.textContent).toContain('The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.');
+  expect(host.textContent).toContain('The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin.');
   expect(host.querySelector('a[href="https://site-one.pages.dev"]')).not.toBeNull();
 });
+
+const fixedFailureReasons = [
+  'The site build failed.',
+  'The site build took longer than the build timeout.',
+  'The deploy hook failed.',
+  'The deploy hook was turned off before it ran.',
+  'The CDN purge failed.',
+  'The site is too large for Cloudflare Pages.',
+  'The Cloudflare Pages upload is not signed in.',
+  'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.',
+  'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin.',
+  'The Cloudflare Pages upload took longer than the upload timeout.',
+  'The Cloudflare Pages upload failed; the server log has the details.',
+  'The deploy failed; the server log has the details.',
+];
+
+for (const [index, reason] of fixedFailureReasons.entries()) {
+  test(`the live card punctuates fixed failure reason ${index + 1} once`, async () => {
+    fakeApi((url) => {
+      if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: run({ id: 2, status: 'failed', failure_reason: reason }) });
+      if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'failed' }), run({ id: 1 })]);
+      if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+      return undefined;
+    });
+    const { host } = await mount('administrator', '/publishing');
+    await waitFor(() => host.textContent?.includes('Last publish failed') === true, 'the failed live state');
+
+    const liveCard = cardByTitle(host, 'Live site');
+    expect(liveCard?.textContent).toContain(reason);
+    expect(liveCard?.textContent).not.toContain(`${reason}.`);
+  });
+}
 
 test('the Cloudflare Pages address is a link only for https', async () => {
   fakeApi((url) => {
@@ -294,6 +389,1537 @@ test('the Cloudflare Pages address is a link only for https', async () => {
 
   expect(host.textContent).toContain('http://site-one.pages.dev');
   expect(host.querySelector('a[href="http://site-one.pages.dev"]')).toBeNull();
+});
+
+
+test('with nothing connected, the host card offers only Cloudflare Pages', async () => {
+  const calls = fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card');
+
+  expect(host.textContent).toContain('Sill builds the pages and uploads them to the host. Visitors keep reading them there, even while this server is off.');
+  expect(host.textContent).toContain('Cloudflare Pages');
+  expect(button(host, 'Connect Cloudflare Pages')).toBeDefined();
+  expect(button(host, 'Republish site')).toBeDefined();
+  expect(host.textContent).not.toContain('Netlify');
+  expect(host.textContent).not.toContain('Vercel');
+  expect(host.textContent).not.toContain('GitHub Pages');
+  expect(host.textContent?.toLowerCase()).not.toContain('coming soon');
+  expect(calls).toContain('GET /integrations/publishing');
+});
+
+test('the main action is Publish now while an enabled host connection can publish', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ first_publish_done: false, last_published_at: null }) });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Not published yet') === true, 'the connected card');
+
+  expect(button(host, 'Publish now')).toBeDefined();
+  expect(button(host, 'Republish site')).toBeUndefined();
+});
+
+
+test('a server that cannot upload does not offer a host connection', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ connected: false, environment: null, connection: null, upload_available: false, upload_unavailable_reason: 'publisher_off' });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card');
+
+  expect(host.textContent).toContain("This server isn't set up to upload the site. Add static and pages to PUBLISHERS in the server configuration, then restart Sill.");
+  expect(button(host, 'Connect Cloudflare Pages')).toBeUndefined();
+});
+
+test('a site not published as static files links to the render mode setting instead of offering a connection', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ connected: false, environment: null, connection: null, upload_available: false, upload_unavailable_reason: 'render_mode' });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card');
+
+  expect(host.textContent).toContain("The site isn't published as static files. Change Render mode in Settings.");
+  const link = host.querySelector('a[href="/settings/publishing"]');
+  expect(link?.textContent).toBe('Render mode');
+  expect(button(host, 'Connect Cloudflare Pages')).toBeUndefined();
+});
+
+test('after a switch away from static files, the card says the copy at the host stays online once something was published', async () => {
+  for (const published of ['2026-12-29T10:00:00Z', null]) {
+    fakeApi((url) => {
+      if (url.pathname.endsWith('/integrations/publishing')) {
+        return json({ connected: true, environment: null, connection: hostConnection({ last_published_at: published }), upload_available: false, upload_unavailable_reason: 'render_mode' });
+      }
+      if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+      if (url.pathname.endsWith('/deploys')) return json([]);
+      if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+      return undefined;
+    });
+    const { host } = await mount('administrator', '/publishing');
+    await waitFor(() => host.textContent?.includes("The site isn't published as static files.") === true, 'the render mode notice');
+    const notice = 'The copy at Cloudflare Pages stays online as last uploaded; remove or replace it at Cloudflare.';
+    expect(host.textContent?.includes(notice)).toBe(published !== null);
+  }
+});
+
+test('an existing connection stays visible without Publish now while uploads cannot run', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ connected: true, environment: null, connection: hostConnection(), upload_available: false, upload_unavailable_reason: 'publisher_off' });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Saved and hidden') === true, 'the connected card');
+
+  expect(host.textContent).toContain("This server isn't set up to upload the site. Add static and pages to PUBLISHERS in the server configuration, then restart Sill.");
+  expect(button(host, 'Replace key')).toBeDefined();
+  expect(button(host, 'Disconnect')).toBeDefined();
+  expect(button(host, 'Republish site')).toBeDefined();
+  expect(button(host, 'Publish now')).toBeUndefined();
+});
+
+
+async function fill(field: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+function dialog(): HTMLElement {
+  const found = document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+  if (!found) throw new Error('no dialog');
+  return found;
+}
+
+test('a refused key shows the API field message beside the key and keeps it only in the open dialog', async () => {
+  const sent: unknown[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json(
+        { detail: 'validation failed', errors: [{ field: 'key', message: 'the host refused the API key' }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Connect Cloudflare Pages') !== undefined, 'the connect button');
+  await act(async () => button(host, 'Connect Cloudflare Pages')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the connect dialog');
+
+  expect(dialog().textContent).toContain('Create a key at Cloudflare');
+  expect(dialog().textContent).toContain('Choose Create Token, then Create Custom Token.');
+  expect(dialog().textContent).toContain('Create a Direct Upload project at Cloudflare first. Such a project cannot be switched to Git later.');
+  expect(dialog().querySelector<HTMLAnchorElement>('a[href="https://dash.cloudflare.com/profile/api-tokens"]')?.textContent).toBe('Open API tokens at Cloudflare');
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  const account = dialog().querySelector<HTMLInputElement>('input[name="account_id"]');
+  if (!key || !account) throw new Error('missing key or account field');
+  expect(key.type).toBe('password');
+  expect(key.autocomplete).toBe('off');
+  await fill(key, 'cf-secret-key');
+  await fill(account, 'account-1');
+  await act(async () => {
+    [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Check key')?.click();
+  });
+  await waitFor(() => dialog().textContent?.includes('the host refused the API key') === true, 'the refused-key message');
+
+  expect(sent).toEqual([{ kind: 'cloudflare', key: 'cf-secret-key', account_id: 'account-1' }]);
+  expect(key.closest('.ui-field')?.textContent).toContain('the host refused the API key');
+  expect(key.getAttribute('aria-invalid')).toBe('true');
+  expect(key.value).toBe('cf-secret-key');
+  expect(dialog().textContent).not.toContain('Choose the project');
+});
+
+
+async function openConnectDialog(host: HTMLElement) {
+  await waitFor(() => button(host, 'Connect Cloudflare Pages') !== undefined, 'the connect button');
+  await act(async () => button(host, 'Connect Cloudflare Pages')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the connect dialog');
+}
+
+async function pasteKey(keyText = 'cf-secret-key', account = 'account-1') {
+  await fillKey(keyText, account);
+  await act(async () => pressCheckKey());
+}
+
+function pressCheckKey() {
+  const check = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Check key');
+  check?.focus();
+  check?.click();
+}
+
+async function fillKey(keyText = 'cf-secret-key', account = 'account-1') {
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  const accountField = dialog().querySelector<HTMLInputElement>('input[name="account_id"]');
+  if (!key || !accountField) throw new Error('missing key or account field');
+  await fill(key, keyText);
+  await fill(accountField, account);
+}
+
+test('an accepted key lists the projects and moves focus to the project choice', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({
+        ok: true,
+        projects: [
+          { id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' },
+          { id: 'p2', name: 'site-two', address: 'https://site-two.pages.dev', production_branch: 'main' },
+        ],
+      });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey();
+  await waitFor(() => dialog().textContent?.includes('Choose the project') === true, 'the project step');
+
+  const trigger = projectTrigger();
+  expect(trigger.textContent).toContain('site-one');
+  expect(document.activeElement).toBe(trigger);
+  const labelId = trigger.getAttribute('aria-labelledby');
+  expect(labelId && document.getElementById(labelId)?.textContent).toBe('Project');
+  await openProjectPicker();
+  expect(projectOptions().map((option) => option.textContent?.trim())).toEqual(['site-one', 'site-two']);
+  await act(async () => projectOptions()[1]?.click());
+  await settle();
+  expect(dialog().textContent).toContain('Cloudflare accepted the key. Choose the project.');
+  expect(dialog().textContent).toContain('Publishing replaces what is online there now.');
+  expect(dialog().textContent).not.toContain('New project');
+  expect(dialog().textContent).not.toContain('Create a new project');
+  expect(dialog().querySelector('[role="status"]')?.textContent).toContain('Cloudflare accepted the key.');
+});
+
+
+test('the project choice has the focus as soon as Check key is gone, so the dialog does not take it', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      const answer = json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] });
+      return new Promise((done) => setTimeout(() => done(answer), 20));
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await fillKey();
+
+  // The dialog looks for lost focus in a microtask after the removal, as this does.
+  // The real order needs a late answer and no act: both would run every effect before that.
+  let focusedAfterRemoval: Element | null | undefined;
+  const removeChild = Node.prototype.removeChild;
+  Node.prototype.removeChild = function <T extends Node>(this: Node, child: T): T {
+    if (child.contains(document.activeElement) && document.activeElement?.textContent !== '') {
+      queueMicrotask(() => {
+        focusedAfterRemoval = document.activeElement;
+      });
+    }
+    removeChild.call(this, child);
+    return child;
+  };
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+  try {
+    pressCheckKey();
+    for (let n = 0; n < 200 && focusedAfterRemoval === undefined; n++) await new Promise((done) => setTimeout(done, 5));
+  } finally {
+    Node.prototype.removeChild = removeChild;
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  }
+  expect(focusedAfterRemoval?.getAttribute('role')).toBe('combobox');
+});
+
+function projectField(): HTMLElement {
+  const field = [...dialog().querySelectorAll<HTMLElement>('.ui-field')].find((f) => f.querySelector('.ui-label')?.textContent === 'Project');
+  if (!field) throw new Error('no Project field');
+  return field;
+}
+
+function projectTrigger(): HTMLElement {
+  const trigger = projectField().querySelector<HTMLElement>('[role="combobox"]');
+  if (!trigger) throw new Error('no project picker');
+  return trigger;
+}
+
+const projectPickerOpen = () => dialog().querySelector('[role="combobox"]') !== null;
+
+async function openProjectPicker() {
+  await act(async () => projectTrigger().click());
+  await settle();
+}
+
+function projectOptions(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+}
+
+async function chooseProject(name: string) {
+  await openProjectPicker();
+  const option = projectOptions().find((o) => o.textContent?.trim() === name);
+  if (!option) throw new Error(`no project option ${name}`);
+  await act(async () => option.click());
+  await settle();
+}
+
+test('connect stores the checked key with the chosen project and closes the dialog', async () => {
+  let status: unknown = { connected: false, environment: null, connection: null };
+  const puts: unknown[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({
+        ok: true,
+        projects: [
+          { id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' },
+          { id: 'p2', name: 'site-two', address: 'https://site-two.pages.dev', production_branch: 'main' },
+        ],
+      });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body));
+      puts.push(body);
+      const connection = hostConnection({ project: body.project, project_id: body.project === 'site-two' ? 'p2' : 'p1' });
+      status = { upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection };
+      return json(connection);
+    }
+    if (url.pathname.endsWith('/integrations/publishing') && (!init || !init.method || init.method === 'GET')) return json(status);
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey();
+  await waitFor(projectPickerOpen, 'the project picker');
+  await chooseProject('site-two');
+  const connectButton = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect');
+  if (!connectButton) throw new Error('no Connect button');
+  expect(connectButton.disabled).toBe(false);
+  await act(async () => connectButton.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the dialog to close');
+
+  expect(puts).toEqual([{ kind: 'cloudflare', key: 'cf-secret-key', account_id: 'account-1', project: 'site-two' }]);
+  await waitFor(() => host.textContent?.includes('site-two') === true, 'the connected project');
+  expect(document.querySelector('input[name="key"]')).toBeNull();
+});
+
+test('a key refused when the project is chosen is shown at the key, scrolled to and focused', async () => {
+  const scrolled: Element[] = [];
+  Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
+    scrolled.push(this);
+  };
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
+      return Response.json(
+        { detail: 'validation failed', errors: [{ field: 'key', message: "the key can read the project but can't publish to it; it needs the permission Account, Cloudflare Pages, Edit" }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey();
+  await waitFor(projectPickerOpen, 'the project picker');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
+  await waitFor(() => dialog().textContent?.includes("the key can read the project but can't publish to it; it needs the permission Account, Cloudflare Pages, Edit") === true, 'the refused project key message');
+
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('missing key field');
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(key.closest('.ui-field')?.textContent).toContain("the key can read the project but can't publish to it; it needs the permission Account, Cloudflare Pages, Edit");
+  expect(document.activeElement).toBe(key);
+  expect(scrolled).toContain(key);
+});
+
+
+test('a publish failure for a replaced project tells the administrator to connect again', async () => {
+  const reason = 'The Cloudflare Pages project was replaced and has to be connected again.';
+  const text = 'The project at Cloudflare is not the one that was connected. Disconnect, then connect again.';
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ last_failed_at: '2026-12-17T10:02:00Z', last_failure_reason: reason }) });
+    }
+    if (url.pathname.endsWith('/deploys/live')) {
+      return json({ live: run({ id: 1 }), latest_failed: run({ id: 2, status: 'failed', failure_reason: reason }) });
+    }
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'failed' }), run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes(text) === true, 'the replaced-project failure');
+
+  const card = cardByTitle(host, 'Cloudflare Pages');
+  expect(card?.textContent).toContain('Last publish failed');
+  expect(card?.querySelector('[role="status"]')?.textContent).toContain(text);
+});
+
+test('a new connection shows its details and explains why automatic publishing is not available yet', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({
+        connected: true,
+        environment: null,
+        connection: hostConnection({ first_publish_done: false, last_published_at: null, last_failed_at: null, last_failure_reason: '' }),
+      });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Saved and hidden') === true, 'the connected card');
+
+  expect(host.textContent).toContain('Not published yet');
+  expect(host.textContent).toContain('Connected');
+  expect(host.textContent).toContain('site-two');
+  expect(host.querySelector('a[href="https://site-two.pages.dev"]')).not.toBeNull();
+  expect(host.textContent).toContain('Saved and hidden');
+  expect(host.textContent).toContain('Publish changes automatically');
+  expect(host.textContent).toContain('Automatic publishing turns on after the first successful publish started by hand.');
+  const toggle = host.querySelector<HTMLElement>('[role="switch"]');
+  expect(toggle?.getAttribute('aria-disabled') === 'true' || toggle?.hasAttribute('disabled')).toBe(true);
+  expect(button(host, 'Replace key')).toBeDefined();
+  expect(button(host, 'Disconnect')).toBeDefined();
+});
+
+
+test('a server refusal of automatic publishing is shown on the card without a toast', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      return Response.json(
+        { detail: 'validation failed', errors: [{ field: 'auto_publish', message: 'automatic publishing needs a successful manual publish first' }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.querySelector('[role="switch"]') !== null, 'the automatic publishing switch');
+  const toggle = host.querySelector<HTMLElement>('[role="switch"]');
+  if (!toggle) throw new Error('no switch');
+  await act(async () => toggle.click());
+  await waitFor(() => host.textContent?.includes('automatic publishing needs a successful manual publish first') === true, 'the automatic publishing refusal');
+
+  const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Publish changes automatically'));
+  expect(card?.textContent).toContain('automatic publishing needs a successful manual publish first');
+  expect(document.body.textContent).not.toContain('Update Cloudflare Pages');
+});
+
+test('a running publish is announced on the host card', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, kind: 'republish', status: 'running', finished_at: null, duration_ms: null, pages_total: 61, pages_done: 38 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Uploading the files') === true, 'the publishing state');
+
+  expect(host.textContent).toContain('Publishing');
+  expect(host.textContent).toContain('Visitors keep seeing the last version until the new one is ready. You can leave this page.');
+  expect(host.querySelector('[role="progressbar"][aria-label="Publish progress"]')).not.toBeNull();
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Uploading the files');
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
+  expect(card?.textContent).not.toContain('38 of 61 pages');
+});
+
+test('a finished publish is announced live on the host card', async () => {
+  let live: DeployRun | null = null;
+  let connection = hostConnection({ first_publish_done: false, last_published_at: null });
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json(live ? [live] : []);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Not published yet') === true, 'the unpublished card');
+  expect(host.textContent).not.toContain('Published. The new version is online.');
+
+  live = run({ id: 1 });
+  connection = hostConnection({ first_publish_done: true, last_published_at: '2026-12-17T10:00:04Z' });
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: homeKeys.live() });
+    await queryClient.invalidateQueries({ queryKey: ['publishing-host'] });
+  });
+  await waitFor(() => host.textContent?.includes('Published. The new version is online.') === true, 'the published state');
+
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
+  expect(card?.textContent).toContain('Live');
+  expect(card?.querySelector('[role="status"]')?.textContent).toBe('Published. The new version is online.');
+  expect(card?.textContent).not.toContain('Last publish failed');
+});
+
+test('a live publish already present when the page opens is not announced as new', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Saved and hidden') === true, 'the connected card');
+
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
+  expect(card?.textContent).toContain('Live');
+  expect(card?.textContent).toContain('Last publish');
+  expect(card?.textContent).not.toContain('Published. The new version is online.');
+});
+
+test('a publish refused by the host key makes Replace key the main action', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({
+        connected: true,
+        environment: null,
+        connection: hostConnection({
+          last_failed_at: '2026-12-17T10:02:00Z',
+          last_failure_reason: 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.',
+        }),
+      });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'failed' }), run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  const text = 'Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again. Visitors still see the version from 12/17/2026, 10:00:04 AM.';
+  await waitFor(() => host.textContent?.includes('Saved and hidden') === true, 'the connected card');
+
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
+  expect(card?.textContent).toContain('Last publish failed');
+  expect(card?.textContent).toContain(text);
+  expect(button(card, 'Replace key')?.className).toContain('ui-btn-primary');
+});
+
+test('a host failure is explained once, in the host card', async () => {
+  const reason = 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.';
+  const explanation = 'Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again. Visitors still see the version from 12/17/2026, 10:00:04 AM.';
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ last_failed_at: '2026-12-17T10:02:00Z', last_failure_reason: reason }) });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: run({ id: 2, status: 'failed', failure_reason: reason }) });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'failed' }), run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes(explanation) === true, 'the host failure explanation');
+
+  const hostCard = cardByTitle(host, 'Cloudflare Pages');
+  const liveCard = cardByTitle(host, 'Live site');
+  expect(hostCard?.textContent).toContain(explanation);
+  expect(liveCard?.textContent).toContain('Last publish failed');
+  expect(liveCard?.textContent).toContain('Visitors still see');
+  expect(liveCard?.textContent).not.toContain(reason);
+  expect(liveCard?.querySelector('.pg-alert')).toBeNull();
+});
+
+test('replace key sends only the new key with the version shown when the dialog opened, closes the dialog and clears it', async () => {
+  const posts: unknown[] = [];
+  const versions: (string | null)[] = [];
+  let status: unknown = { connected: true, environment: null, connection: hostConnection() };
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+    if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
+      posts.push(JSON.parse(String(init?.body)));
+      versions.push(new Headers(init?.headers).get('if-match'));
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Replace key') !== undefined, 'the replace key button');
+  const opener = button(host, 'Replace key');
+  if (!opener) throw new Error('no replace key button');
+  await act(async () => opener.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+  status = { upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0002', project: 'site-three' }) };
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['publishing-host'] });
+  });
+  await waitFor(() => host.textContent?.includes('site-three') === true, 'the newer connection behind the open dialog');
+
+  const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
+  if (!key) throw new Error('no replacement key field');
+  expect(key.autocomplete).toBe('off');
+  await fill(key, 'cf-replacement-secret');
+  const replace = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key');
+  await act(async () => replace?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the replace key dialog to close');
+
+  expect(posts).toEqual([{ key: 'cf-replacement-secret' }]);
+  expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"']);
+  expect(document.querySelector('input[type="password"]')).toBeNull();
+  expect(document.body.innerHTML).not.toContain('cf-replacement-secret');
+  expect(document.activeElement).toBe(opener);
+});
+
+test('a replacement key refusal is shown on the key field', async () => {
+  const message = "the key can read the project but can't publish to it; it needs the permission Account, Cloudflare Pages, Edit";
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
+      return Response.json(
+        { detail: 'validation failed', errors: [{ field: 'key', message }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Replace key') !== undefined, 'the replace key button');
+  await act(async () => button(host, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
+  if (!key) throw new Error('no replacement key field');
+  await fill(key, 'cf-read-only-secret');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await waitFor(() => dialog().textContent?.includes(message) === true, 'the replacement key refusal');
+
+  expect(key.closest('.ui-field')?.textContent).toContain(message);
+  expect(document.activeElement).toBe(key);
+});
+
+test('disconnect asks first, cancel keeps the connection and confirm removes it', async () => {
+  let status: unknown = { connected: true, environment: null, connection: hostConnection() };
+  const deletes: string[] = [];
+  const versions: (string | null)[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'DELETE') {
+      deletes.push('delete');
+      versions.push(new Headers(init?.headers).get('if-match'));
+      status = { upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null };
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Disconnect') !== undefined, 'the disconnect button');
+  await act(async () => button(host, 'Disconnect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null, 'the disconnect question');
+
+  expect(dialog().textContent).toContain('Sill deletes the key and stops publishing there. The site stays online at https://site-two.pages.dev until you remove it at Cloudflare Pages.');
+  expect([...dialog().querySelectorAll('button')].some((b) => b.textContent === 'Keep connected')).toBe(true);
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Keep connected')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"], [role="alertdialog"]') === null, 'the disconnect question to close');
+  expect(deletes).toEqual([]);
+  expect(host.textContent).toContain('Saved and hidden');
+
+  await act(async () => button(host, 'Disconnect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null, 'the disconnect question again');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Disconnect')?.click());
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['publishing-host'] });
+  });
+  await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card after disconnect');
+  expect(deletes).toEqual(['delete']);
+  expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"']);
+  expect(host.textContent).toContain('Connect Cloudflare Pages');
+});
+
+test('the key is nowhere in the document, storage or query cache after closing and after connect', async () => {
+  let status: unknown = { connected: false, environment: null, connection: null };
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
+      status = { upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ project: 'site-one', project_id: 'p1', address: 'https://site-one.pages.dev' }) };
+      return json(hostConnection({ project: 'site-one', project_id: 'p1', address: 'https://site-one.pages.dev' }));
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  const secret = 'cf-secret-key';
+  const assertSecretGone = () => {
+    expect(document.documentElement.innerHTML).not.toContain(secret);
+    expect(JSON.stringify(localStorage)).not.toContain(secret);
+    expect(JSON.stringify(sessionStorage)).not.toContain(secret);
+    expect(JSON.stringify(queryClient.getQueryCache().getAll().map((query) => [query.queryKey, query.state.data]))).not.toContain(secret);
+  };
+
+  await openConnectDialog(host);
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  const account = dialog().querySelector<HTMLInputElement>('input[name="account_id"]');
+  if (!key || !account) throw new Error('missing key or account field');
+  await fill(key, secret);
+  await fill(account, 'account-1');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Cancel')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the connect dialog to close');
+  assertSecretGone();
+
+  await openConnectDialog(host);
+  await pasteKey(secret);
+  await waitFor(projectPickerOpen, 'the project picker');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the connect dialog to close after connect');
+  assertSecretGone();
+});
+
+test('an environment-configured connection is read-only and says the server configuration decides', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: { kind: 'cloudflare', project: 'env-site', address: 'https://env-site.pages.dev' }, connection: null });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('The server’s configuration decides this connection.') === true, 'the environment connection card');
+
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
+  expect(card?.textContent).toContain('env-site');
+  expect(card?.querySelector('a[href="https://env-site.pages.dev"]')).not.toBeNull();
+  expect(card?.textContent).toContain('Connected');
+  expect(card?.textContent).not.toContain('Publish changes automatically');
+  expect(button(card, 'Replace key')).toBeUndefined();
+  expect(button(card, 'Disconnect')).toBeUndefined();
+});
+
+test('an environment-configured connection without an address leaves the Address row out', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: { kind: 'cloudflare', project: 'env-site', address: '' }, connection: null });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('The server’s configuration decides this connection.') === true, 'the environment connection card');
+
+  const card = cardByTitle(host, 'Cloudflare Pages');
+  const labels = [...(card?.querySelectorAll('dt') ?? [])].map((el) => el.textContent);
+  expect(labels).not.toContain('Address');
+  expect(labels).toContain('Project');
+});
+
+test('an environment-configured connection does not promise uploads while the server cannot upload', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ upload_available: false, upload_unavailable_reason: 'publisher_off', connected: false, environment: { kind: 'cloudflare', project: 'env-site', address: 'https://env-site.pages.dev' }, connection: null });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('The server’s configuration decides this connection.') === true, 'the environment connection card');
+
+  expect(host.textContent).toContain("This server isn't set up to upload the site. Add static and pages to PUBLISHERS in the server configuration, then restart Sill.");
+  expect(button(host, 'Republish site')).toBeDefined();
+  expect(button(host, 'Publish now')).toBeUndefined();
+});
+
+test('a restored connection says publishing is off and can be turned on again', async () => {
+  const puts: unknown[] = [];
+  let connection = hostConnection({ restored: true, enabled: false });
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      const body = JSON.parse(String(init?.body));
+      puts.push(body);
+      connection = hostConnection({ restored: false, enabled: true, auto_publish: Boolean(body.auto_publish) });
+      return json(connection);
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  const warning = 'Publishing is off because this connection was restored from a backup. Turn it on again when the key should be used for publishing.';
+  await waitFor(() => host.textContent?.includes(warning) === true, 'the restored warning');
+
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes(warning));
+  if (!card) throw new Error('no restored host card');
+  expect(card.querySelector('.ui-badge')?.textContent).toBe('Publishing is off');
+  expect(card.textContent).not.toContain('Published. The new version is online.');
+  expect(card.textContent).not.toContain('Nothing is uploaded until you press Publish now.');
+  expect(button(host, 'Publish now')).toBeUndefined();
+  expect(button(host, 'Republish site')).toBeDefined();
+
+  const turnOn = button(host, 'Turn publishing on');
+  expect(turnOn).toBeDefined();
+  await act(async () => turnOn?.click());
+  await waitFor(() => host.textContent?.includes(warning) === false, 'the restored warning to go');
+
+  expect(puts).toEqual([{ auto_publish: false, enabled: true }]);
+  expect(button(host, 'Publish now')).toBeDefined();
+});
+
+test('an unreadable saved key asks for a replacement and a checked replacement turns publishing on', async () => {
+  let connection = hostConnection({ key: 'unreadable', enabled: false, auto_publish: false });
+  const posts: unknown[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
+      posts.push(JSON.parse(String(init?.body)));
+      connection = hostConnection({ key: 'saved', enabled: true, auto_publish: false, version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0003' });
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  const warning = "The saved key can't be read any more, so publishing is off. Paste a new key to continue.";
+  await waitFor(() => host.textContent?.includes(warning) === true, 'the unreadable-key warning');
+
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no host card');
+  expect(card.textContent).toContain(warning);
+  expect(card.querySelector('.ui-badge')?.textContent).toBe('Publishing is off');
+  expect(button(card, 'Replace key')?.className).toContain('ui-btn-primary');
+  expect(button(card, 'Turn publishing on')).toBeUndefined();
+
+  await act(async () => button(card, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
+  if (!key) throw new Error('no replacement key field');
+  await fill(key, 'cf-replacement-secret');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await waitFor(() => host.textContent?.includes(warning) === false, 'the unreadable-key warning to go');
+
+  expect(posts).toEqual([{ key: 'cf-replacement-secret' }]);
+  expect(card.textContent).not.toContain(warning);
+});
+
+test('a connection switched off offers Turn publishing on and keeps automatic publishing disabled', async () => {
+  const puts: unknown[] = [];
+  let connection = hostConnection({ enabled: false, auto_publish: false });
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      const body = JSON.parse(String(init?.body));
+      puts.push(body);
+      connection = hostConnection({ enabled: Boolean(body.enabled), auto_publish: Boolean(body.auto_publish), version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0002' });
+      return json(connection);
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Publishing is off') === true, 'the off state');
+
+  expect(host.querySelector('[role="switch"]')?.getAttribute('aria-disabled')).toBe('true');
+  const turnOn = button(host, 'Turn publishing on');
+  expect(turnOn).toBeDefined();
+  await act(async () => turnOn?.click());
+  await waitFor(() => host.textContent?.includes('Turn publishing on before choosing automatic publishing.') === false, 'the off copy to go');
+
+  expect(puts).toEqual([{ auto_publish: false, enabled: true }]);
+  expect(button(host, 'Publish now')).toBeDefined();
+});
+
+test('a person with only integrations read sees the state and no change controls', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('editor', '/publishing');
+  await waitFor(() => host.textContent?.includes('Saved and hidden') === true, 'the read-only host state');
+
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
+  expect(card?.textContent).toContain('Publish changes automatically');
+  expect(card?.querySelector('[role="switch"]')?.getAttribute('aria-disabled')).toBe('true');
+  expect(button(card, 'Replace key')).toBeUndefined();
+  expect(button(card, 'Disconnect')).toBeUndefined();
+  expect(button(card, 'Turn publishing on')).toBeUndefined();
+});
+
+test('a person with only integrations read sees no connect button on an empty card', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('editor', '/publishing');
+  await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the read-only empty host card');
+
+  expect(host.textContent).toContain('Cloudflare Pages');
+  expect(button(host, 'Connect Cloudflare Pages')).toBeUndefined();
+});
+
+function changedElsewhere(host: HTMLElement): boolean {
+  return [...host.querySelectorAll('[role="alert"]')].some((el) => el.textContent?.trim() === 'Someone else changed this connection. The latest state is shown.');
+}
+
+test('a conflict because someone else changed the connection refreshes the card instead of saving over it', async () => {
+  let connection = hostConnection({ project: 'site-two' });
+  let refused = true;
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      if (!refused) {
+        connection = { ...connection, auto_publish: true };
+        return json(connection);
+      }
+      connection = hostConnection({ first_publish_done: true, project: 'site-three', project_id: 'p3', address: 'https://site-three.pages.dev' });
+      return Response.json(
+        { detail: 'the publishing host connection changed since it was read' },
+        { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.querySelector('[role="switch"]') !== null, 'the automatic publishing switch');
+  await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
+  await waitFor(() => host.textContent?.includes('Someone else changed this connection. The latest state is shown.') === true, 'the conflict notice');
+  await waitFor(() => host.textContent?.includes('site-three') === true, 'the refreshed connection');
+
+  expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+
+  refused = false;
+  await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
+  await waitFor(() => host.querySelector('[role="switch"]')?.getAttribute('aria-checked') === 'true', 'the switch after the change that was saved');
+  expect(changedElsewhere(host)).toBe(false);
+});
+
+test('turning on and replacing the key for a replaced project say to disconnect and connect again', async () => {
+  const message = 'the project at the host is not the one that was connected; disconnect, then connect again';
+  fakeApi((url) => {
+    if (url.pathname.includes('/integrations/publishing/connection')) {
+      return Response.json(
+        { detail: message, errors: [{ field: 'project', message }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ enabled: false }) });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Turn publishing on') !== undefined, 'the turn on button');
+  await act(async () => button(host, 'Turn publishing on')?.click());
+  await waitFor(() => host.querySelector('[role="alert"]')?.textContent === message, 'the refusal on the card');
+
+  await act(async () => button(host, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
+  if (!key) throw new Error('no replacement key field');
+  await fill(key, 'cf-replacement-secret');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await waitFor(() => dialog().textContent?.includes(message) === true, 'the refusal in the dialog');
+});
+
+test('a disconnect or a switch for a connection someone else removed shows the empty card', async () => {
+  for (const press of ['disconnect', 'switch']) {
+    let status: unknown = { upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ first_publish_done: true, auto_publish: true }) };
+    fakeApi((url) => {
+      if (url.pathname.includes('/integrations/publishing/connection')) {
+        status = { upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null };
+        return Response.json(
+          { detail: 'the publishing host connection changed since it was read' },
+          { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+        );
+      }
+      if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+      if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+      if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+      if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+      return undefined;
+    });
+    const { host } = await mount('administrator', '/publishing');
+    await waitFor(() => button(host, 'Disconnect') !== undefined, 'the connected card');
+    if (press === 'disconnect') {
+      await act(async () => button(host, 'Disconnect')?.click());
+      await waitFor(() => document.querySelector('[role="alertdialog"]') !== null, 'the disconnect question');
+      await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Disconnect')?.click());
+    } else {
+      await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
+    }
+
+    await waitFor(() => host.textContent?.includes('Connect a host') === true, `the empty host card after the ${press}`);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(changedElsewhere(host)).toBe(true);
+    expect(document.body.textContent).not.toContain('the publishing host connection changed since it was read');
+  }
+});
+
+test('too many key tries shows the wait message in the dialog and keeps the key there', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return new Response(JSON.stringify({ detail: 'too many publishing host key checks' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/problem+json', 'Retry-After': '42' },
+      });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey('cf-secret-key');
+  await waitFor(() => dialog().textContent?.includes('Too many attempts. Wait a few minutes and try again.') === true, 'the too-many-tries message');
+
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  expect(key?.value).toBe('cf-secret-key');
+  expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('Too many attempts. Wait a few minutes and try again.');
+});
+
+test('every returned project is listed when the host answer is longer than one page at the host', async () => {
+  const projects = Array.from({ length: 101 }, (_, index) => ({
+    id: `p${index + 1}`,
+    name: `site-${String(index + 1).padStart(3, '0')}`,
+    address: `https://site-${String(index + 1).padStart(3, '0')}.pages.dev`,
+    production_branch: 'main',
+  }));
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) return json({ ok: true, projects });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey();
+  await waitFor(projectPickerOpen, 'the project picker');
+
+  await openProjectPicker();
+  expect(projectOptions().length).toBe(101);
+  expect(projectOptions()[100]?.textContent?.trim()).toBe('site-101');
+});
+
+const publishFailureCases = [
+  {
+    name: 'too large',
+    reason: 'The site is too large for Cloudflare Pages.',
+    text: 'The site is too large for Cloudflare Pages, which takes at most 20,000 files of up to 25 MiB each. Make the site smaller, then publish again. For another host, create the files under Host it yourself. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
+  },
+  {
+    name: 'project missing',
+    reason: 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin.',
+    text: 'The Cloudflare Pages project no longer exists. Create it at Cloudflare, then disconnect and connect again, or disconnect and connect another one.',
+  },
+  {
+    name: 'project replaced',
+    reason: 'The Cloudflare Pages project was replaced and has to be connected again.',
+    text: 'The project at Cloudflare is not the one that was connected. Disconnect, then connect again.',
+  },
+  {
+    name: 'timed out',
+    reason: 'The Cloudflare Pages upload took longer than the upload timeout.',
+    text: 'The upload to Cloudflare Pages took too long, so nothing was uploaded. Publish again. If it keeps happening, check the server’s connection to Cloudflare. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
+  },
+  {
+    name: 'not signed in',
+    reason: 'The Cloudflare Pages upload is not signed in.',
+    text: 'Cloudflare Pages was not signed in, so nothing was uploaded. Replace the key, then publish again. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
+  },
+  {
+    name: 'upload failed',
+    reason: 'The Cloudflare Pages upload failed; the server log has the details.',
+    text: 'The upload to Cloudflare Pages failed, so nothing was uploaded. Publish again. The server log has the details. Visitors still see the version from 12/17/2026, 10:00:04 AM.',
+  },
+];
+
+for (const failure of publishFailureCases) {
+  test(`a publish failed because it was ${failure.name} says the cause and next step`, async () => {
+    fakeApi((url) => {
+      if (url.pathname.endsWith('/integrations/publishing')) {
+        return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ last_failed_at: '2026-12-17T10:02:00Z', last_failure_reason: failure.reason }) });
+      }
+      if (url.pathname.endsWith('/deploys/live')) {
+        return json({ live: run({ id: 1 }), latest_failed: run({ id: 2, status: 'failed', failure_reason: failure.reason }) });
+      }
+      if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'failed' }), run({ id: 1 })]);
+      if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+      return undefined;
+    });
+    const { host } = await mount('administrator', '/publishing');
+    await waitFor(() => host.textContent?.includes(failure.text) === true, 'the publish failure explanation');
+
+    const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
+    expect(card?.textContent).toContain('Last publish failed');
+    expect(card?.querySelector('[role="status"]')?.textContent).toBe(failure.text);
+  });
+}
+
+test('a connect conflict closes the dialog and shows the connection someone else made', async () => {
+  let status: unknown = { connected: false, environment: null, connection: null };
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
+      status = { upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ project: 'site-three', project_id: 'p3', address: 'https://site-three.pages.dev' }) };
+      return Response.json(
+        { detail: 'a publishing host is already connected' },
+        { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey('cf-secret-key');
+  await waitFor(projectPickerOpen, 'the project picker');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the dialog to close after the conflict');
+
+  await waitFor(() => host.textContent?.includes('site-three') === true, 'the other connection');
+  expect(changedElsewhere(host)).toBe(true);
+  expect(document.body.innerHTML).not.toContain('cf-secret-key');
+});
+
+test('connecting on a server that can no longer upload says that, not that someone changed the connection', async () => {
+  let status: unknown = { upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null };
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
+      status = { upload_available: false, upload_unavailable_reason: 'publisher_off', connected: false, environment: null, connection: null };
+      return Response.json(
+        { detail: 'this server is not set up to upload to a publishing host' },
+        { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey('cf-secret-key');
+  await waitFor(projectPickerOpen, 'the project picker');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the dialog to close');
+  await waitFor(() => host.textContent?.includes("This server isn't set up to upload the site.") === true, 'the reason on the card');
+
+  expect(changedElsewhere(host)).toBe(false);
+});
+
+test('a disconnect that fails for another reason keeps its question open', async () => {
+  fakeApi((url) => {
+    if (url.pathname.includes('/integrations/publishing/connection')) {
+      return Response.json(
+        { detail: 'a publish is running; try again when it is done' },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Disconnect') !== undefined, 'the connected card');
+  await act(async () => button(host, 'Disconnect')?.click());
+  await waitFor(() => document.querySelector('[role="alertdialog"]') !== null, 'the disconnect question');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Disconnect')?.click());
+  await settle();
+
+  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+  expect(changedElsewhere(host)).toBe(false);
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Keep connected')?.click());
+});
+
+test('a replace-key conflict clears the key and shows the newest connection state', async () => {
+  let status: unknown = { connected: true, environment: null, connection: hostConnection() };
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
+      status = { upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null };
+      return Response.json(
+        { detail: 'the publishing host connection changed since it was read' },
+        { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json(status);
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Replace key') !== undefined, 'the replace key button');
+  await act(async () => button(host, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
+  if (!key) throw new Error('no replacement key field');
+  await fill(key, 'cf-replacement-secret');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the replace key dialog to close after the conflict');
+
+  await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card after the conflict');
+  expect(changedElsewhere(host)).toBe(true);
+  expect(document.body.innerHTML).not.toContain('cf-replacement-secret');
+
+  await openConnectDialog(host);
+  expect(changedElsewhere(host)).toBe(false);
+});
+
+test('automatic publishing can be switched on after a successful publish', async () => {
+  const puts: unknown[] = [];
+  const versions: (string | null)[] = [];
+  let connection = hostConnection();
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      const body = JSON.parse(String(init?.body));
+      puts.push(body);
+      versions.push(new Headers(init?.headers).get('if-match'));
+      connection = hostConnection({ auto_publish: Boolean(body.auto_publish), enabled: Boolean(body.enabled) });
+      return json(connection);
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.querySelector('[role="switch"]') !== null, 'the automatic publishing switch');
+  await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
+  await waitFor(() => host.textContent?.includes('Every change that goes live in Sill is uploaded.') === true, 'automatic publishing on');
+
+  expect(puts).toEqual([{ auto_publish: true, enabled: true }]);
+  expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"']);
+  expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
+});
+
+test('switching automatic publishing on asks for the second step and is on after it', async () => {
+  let proved = false;
+  let connection = hostConnection();
+  const sent: string[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/session/proof')) {
+      proved = true;
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      sent.push(`${String(init?.body)} ${new Headers(init?.headers).get('if-match')}`);
+      if (!proved) return Response.json({ detail: 'second step proof is required', code: 'second_step_required' }, { status: 403 });
+      connection = hostConnection({ auto_publish: true });
+      return json(connection);
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.querySelector('[role="switch"]') !== null, 'the automatic publishing switch');
+  await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
+  await waitFor(() => document.body.textContent?.includes("Confirm it's you") === true, 'the second-step dialog');
+  expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+
+  const password = document.querySelector<HTMLInputElement>('input[type="password"]');
+  if (!password) throw new Error('no password field');
+  await fill(password, 'pw');
+  await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Continue')?.click());
+  await waitFor(() => host.querySelector('[role="switch"]')?.getAttribute('aria-checked') === 'true', 'automatic publishing on after the proof');
+
+  const write = '{"auto_publish":true,"enabled":true} "7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"';
+  expect(sent).toEqual([write, write]);
+});
+
+test('a restored connection with an unreadable key asks for the key first and offers turning on after it', async () => {
+  const message = "the saved key can't be read any more; replace it";
+  const warning = "The saved key can't be read any more, so publishing is off. Paste a new key to continue.";
+  // The server learns the key is unreadable only when something tries to open it.
+  let connection = hostConnection({ restored: true, enabled: false });
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      connection = hostConnection({ restored: true, enabled: false, key: 'unreadable', version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0002' });
+      return Response.json(
+        { detail: 'validation failed', errors: [{ field: 'key', message }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
+      connection = hostConnection({ restored: true, enabled: false, version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0003' });
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Turn publishing on') !== undefined, 'the restored card');
+  await act(async () => button(host, 'Turn publishing on')?.click());
+  await waitFor(() => host.textContent?.includes(warning) === true, 'the unreadable-key notice');
+
+  const card = cardByTitle(host, 'Cloudflare Pages');
+  if (!card) throw new Error('no host card');
+  expect(button(card, 'Turn publishing on')).toBeUndefined();
+  expect(button(card, 'Replace key')?.className).toContain('ui-btn-primary');
+  expect(card.textContent).not.toContain('restored from a backup');
+  expect(card.textContent).not.toContain(message);
+
+  await act(async () => button(card, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
+  if (!key) throw new Error('no replacement key field');
+  await fill(key, 'cf-replacement-secret');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await waitFor(() => button(host, 'Turn publishing on') !== undefined, 'turning on offered again');
+
+  expect(cardByTitle(host, 'Cloudflare Pages')?.textContent).toContain('restored from a backup');
+});
+
+test('while uploads are unavailable the host card claims nothing is uploading or live', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({
+        upload_available: false,
+        upload_unavailable_reason: 'publisher_off',
+        connected: true,
+        environment: null,
+        connection: hostConnection({ auto_publish: true, last_failed_at: null }),
+      });
+    }
+    const running = run({ id: 2, kind: 'republish', status: 'running', finished_at: null });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([running, run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('A run is in progress.') === true && host.textContent.includes('site-two'), 'the connected card and the running publish');
+
+  const card = cardByTitle(host, 'Cloudflare Pages');
+  if (!card) throw new Error('no host card');
+  expect(card.querySelector('.ui-badge')?.textContent).toBe('Publishing is off');
+  expect(card.textContent).toContain("This server isn't set up to upload the site.");
+  for (const claim of ['Uploading the files', 'Every change that goes live in Sill is uploaded.', 'press Publish now', 'Turn publishing on']) {
+    expect(card.textContent).not.toContain(claim);
+  }
+  expect(card.querySelector('[role="switch"]')?.getAttribute('aria-disabled')).toBe('true');
+});
+
+test('a refusal to turn publishing on because of the key says what the key field says', async () => {
+  const message = 'the host refused the API key';
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      return Response.json(
+        { detail: 'validation failed', errors: [{ field: 'key', message }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ enabled: false }) });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Turn publishing on') !== undefined, 'the turn on button');
+  await act(async () => button(host, 'Turn publishing on')?.click());
+  await waitFor(() => cardByTitle(host, 'Cloudflare Pages')?.querySelector('[role="alert"]') != null, 'the refusal');
+
+  expect(cardByTitle(host, 'Cloudflare Pages')?.querySelector('[role="alert"]')?.textContent).toBe(message);
+});
+
+test('changing the token or the account id throws the accepted key and its projects away', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  const checkButton = () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Check key');
+
+  for (const [name, value] of [['key', 'another-key'], ['account_id', 'account-2']] as const) {
+    await pasteKey();
+    await waitFor(projectPickerOpen, 'the project picker');
+    const field = dialog().querySelector<HTMLInputElement>(`input[name="${name}"]`);
+    if (!field) throw new Error(`no ${name} field`);
+    await fill(field, value);
+    await settle();
+
+    expect(dialog().textContent).not.toContain('Cloudflare accepted the key.');
+    expect(dialog().textContent).not.toContain('Choose the project');
+    expect(checkButton()).toBeDefined();
+  }
+});
+
+test('an account with no Pages project says so and can be checked again', async () => {
+  let projects: unknown[] = [];
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) return json({ ok: true, projects });
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey();
+  const message = 'This account has no Pages project yet. Create one at Cloudflare, then check again.';
+  await waitFor(() => dialog().textContent?.includes(message) === true, 'the no-projects message');
+
+  expect(dialog().textContent).not.toContain('Choose the project');
+  const again = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Check again');
+  expect(again).toBeDefined();
+  projects = [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }];
+  await act(async () => again?.click());
+  await waitFor(projectPickerOpen, 'the project picker after checking again');
+  expect(dialog().textContent).not.toContain(message);
+});
+
+test('an answer to a check of a key that was changed meanwhile is ignored', async () => {
+  let answer: (() => void) | undefined;
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return new Promise<Response>((resolve) => {
+        answer = () => resolve(json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] }));
+      });
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey();
+  await waitFor(() => answer !== undefined, 'the check to reach the server');
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('no key field');
+  await fill(key, 'another-key');
+  await act(async () => answer?.());
+  await settle();
+
+  expect(dialog().textContent).not.toContain('Cloudflare accepted the key.');
+  expect([...dialog().querySelectorAll('button')].some((b) => b.textContent === 'Check key')).toBe(true);
+});
+
+test.each([
+  ['an environment connection is on screen beside a stored one', { kind: 'cloudflare', project: 'env-site', address: '' }, { last_failed_at: '2026-12-18T10:00:00Z', last_failure_reason: 'The Cloudflare Pages upload failed; the server log has the details.' }],
+  ['the connection on screen has no failure of its own', null, {}],
+])('the Live site card keeps its explanation when %s', async (_name, environment, over) => {
+  const reason = 'The Cloudflare Pages upload failed; the server log has the details.';
+  const failed = run({ id: 2, status: 'failed', failure_reason: reason });
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment, connection: hostConnection(over) });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: failed });
+    if (url.pathname.endsWith('/deploys')) return json([failed, run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Project') === true && cardByTitle(host, 'Live site')?.textContent?.includes('Visitors still see') === true, 'the cards');
+  await settle();
+
+  expect(cardByTitle(host, 'Live site')?.textContent).toContain(reason);
 });
 
 type SiteZipState = {

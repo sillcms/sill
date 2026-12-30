@@ -618,7 +618,7 @@
       "get": {
         "operationId": "listDeploys",
         "summary": "Deploy history, newest first",
-        "description": "A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started by hand are empty. Without entries:read or users:manage, actor and impersonator are null.",
+        "description": "A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started manually are empty. Without entries:read or users:manage, actor and impersonator are null.",
         "tags": [
           "deploys"
         ],
@@ -669,7 +669,7 @@
       "post": {
         "operationId": "triggerDeploy",
         "summary": "Publish the site now",
-        "description": "Queues a publish of the site. Requires deploys:run, which editors and administrators have, or deploys:manage, which includes it. Editors are rate-limited to 10 calls a minute per user, counted separately on each API instance.",
+        "description": "Queues a publish of the site. The run belongs to the publishing connection stored at that moment: when that one has been removed or another one took its place before the upload, nothing is uploaded and the run fails with that failure_reason, without another attempt. Requires deploys:run, which editors and administrators have, or deploys:manage, which includes it. Editors are rate-limited to 10 calls a minute per user, counted separately on each API instance.",
         "tags": [
           "deploys"
         ],
@@ -799,7 +799,7 @@
       "post": {
         "operationId": "retryDeploy",
         "summary": "Run a past deploy again",
-        "description": "Accepts a new run of the same kind, credited to the caller with the summary \"Retried run N (<original summary>)\". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409, and so is a publish or republish run whose earlier retry has not finished; an unknown id is a 404. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.",
+        "description": "Accepts a new run of the same kind, credited to the caller with the summary \"Retried run N (<original summary>)\". Runs of kind unknown, hook or cache_purge, and runs still running, are a 409, and so is a publish or republish run whose earlier retry has not finished; an unknown id is a 404. A publish or republish retry belongs to the publishing connection stored when it is queued, as for POST /api/v1/admin/deploys. Retrying cache_clear also requires settings:manage, uses the same cache clear as POST /api/v1/admin/cache/clear, and keeps its once-a-minute limit.",
         "tags": [
           "deploys"
         ],
@@ -10210,6 +10210,389 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/publishing": {
+      "get": {
+        "operationId": "getPublishingHost",
+        "summary": "Publishing host connection status",
+        "description": "The saved publishing host connection, if there is one, the connection from the process environment when it is complete and PUBLISHERS includes pages, and whether this server can upload now. upload_unavailable_reason is publisher_off when PUBLISHERS lacks static or pages, render_mode when the site is not in static mode, and empty when upload_available is true. environment carries no token. connection.key is only ever \"saved\" or \"unreadable\"; the sealed token is never returned. A stored token the server can no longer open is switched off with automatic publishing when the server next tries to use it. Needs integrations:read.",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublishingHostStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/publishing/test": {
+      "post": {
+        "operationId": "testPublishingHostKey",
+        "summary": "Check a publishing host key",
+        "description": "Checks an unsaved key with the publishing host and lists the projects it can reach, at most 1,000. kind is cloudflare; account_id is required for it, and project is optional but checked with the host when present. A check without project proves only that the key can list projects and does not claim that it can publish; a named project also makes the host prove publishing permission. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten checks per user per minute; a refused key counts double. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishingHostKeyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublishingHostTestResult"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/publishing/connection": {
+      "put": {
+        "operationId": "connectPublishingHost",
+        "summary": "Connect a publishing host",
+        "description": "Checks the key, the named existing Cloudflare Pages project and the key's permission to publish to it, seals the token and stores the one publishing host connection. The token is never returned. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. 409 when a host is already connected or PUBLISHERS lacks static or pages. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishingHostConnectInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublishingHostConnection"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectPublishingHost",
+        "summary": "Disconnect the publishing host",
+        "description": "Deletes the saved connection and its sealed token. The already uploaded site stays on the host. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Requires If-Match with the version this connection showed when the decision was made: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read or is gone. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. \"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001\". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "428": {
+            "description": "If-Match is missing"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/publishing/connection/test": {
+      "post": {
+        "operationId": "retestPublishingHost",
+        "summary": "Retest the saved publishing host key",
+        "description": "Checks the sealed token with the publishing host again without exposing it, including its permission to publish to the connected project. A key the host refuses, or a saved key that can no longer be read, is 422 on key; a project that no longer exists at the host, or whose name another project has taken, is 422 on project. Ten key checks per user per minute, shared with the other key checks; a refused key counts double. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublishingHostTestResult"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/publishing/connection/settings": {
+      "put": {
+        "operationId": "putPublishingHostSettings",
+        "summary": "Change publishing host settings",
+        "description": "Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning either on needs an unscoped caller and, in a browser session, a fresh second-step proof; turning either off needs neither. Turning publishing on for a connection that is off checks the saved key with the host, including its publishing permission, and clears the restored mark; that check shares the ten key checks per user per minute. A key the host refuses, or a saved key that can no longer be read, is 422 on key; a project that no longer exists at the host, or whose name another project has taken, is 422 on project. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read or is gone. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. \"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001\". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishingHostSettingsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublishingHostConnection"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "428": {
+            "description": "If-Match is missing"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/publishing/connection/replace-key": {
+      "post": {
+        "operationId": "replacePublishingHostKey",
+        "summary": "Replace the saved publishing host key",
+        "description": "Checks the replacement key with the host, including its permission to publish to the connected project, and only then seals it over the stored token. The old token and the replacement never appear in the response. A refused key is 422 on key; a project that no longer exists at the host, or whose name another project has taken, is 422 on project. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read or is gone. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The publishing host connection version the write is based on, as one strong quoted entity tag, e.g. \"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001\". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishingHostReplaceKeyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "428": {
+            "description": "If-Match is missing"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -26708,6 +27091,309 @@
           "request_id"
         ],
         "description": "RFC 9457 problem details"
+      },
+      "PublishingHostStatus": {
+        "type": "object",
+        "description": "Publishing host status. environment and connection are null when absent; neither carries a token.",
+        "required": [
+          "connected",
+          "environment",
+          "connection",
+          "upload_available",
+          "upload_unavailable_reason"
+        ],
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "upload_available": {
+            "type": "boolean",
+            "description": "True when this server can upload a static build to Cloudflare Pages now"
+          },
+          "upload_unavailable_reason": {
+            "type": "string",
+            "description": "Why an upload cannot run: publisher_off when PUBLISHERS lacks static or pages, render_mode when the site is not in static mode, empty when upload_available is true"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublishingHostEnvironment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublishingHostConnection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PublishingHostEnvironment": {
+        "type": "object",
+        "description": "The complete publishing connection in the process environment. It wins over the stored connection.",
+        "required": [
+          "kind",
+          "project",
+          "address"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cloudflare"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          }
+        }
+      },
+      "PublishingHostConnection": {
+        "type": "object",
+        "description": "The saved publishing host connection. key is only ever \"saved\" or \"unreadable\"; the token itself never leaves the server. version is the opaque concurrency token for writes to this connection; every change to its key or settings, the first publish by hand turning automatic publishing on, and a restore from a backup give it a new value that never comes back. Recording the outcome of an upload keeps it.",
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "key",
+          "version",
+          "account_id",
+          "project",
+          "project_id",
+          "address",
+          "team_id",
+          "auto_publish",
+          "enabled",
+          "restored",
+          "first_publish_done",
+          "last_published_at",
+          "last_failed_at",
+          "last_failure_reason",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cloudflare"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "unreadable"
+            ],
+            "description": "\"unreadable\" when the saved key cannot be decrypted any more; replace it before publishing can continue"
+          },
+          "version": {
+            "type": "string",
+            "description": "Opaque version of this connection. Send it as one quoted If-Match value when changing settings, replacing the key or disconnecting. It changes when an administrator-visible write lands."
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "auto_publish": {
+            "type": "boolean",
+            "description": "Automatic publishing after a successful static build. It starts off for a new connection and turns on after the first successful publish started manually."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "restored": {
+            "type": "boolean",
+            "description": "True while a restored backup keeps publishing switched off until an administrator turns it on again"
+          },
+          "first_publish_done": {
+            "type": "boolean",
+            "description": "True after the first successful upload through this connection"
+          },
+          "last_published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last upload through this connection succeeded"
+          },
+          "last_failed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last upload through this connection failed"
+          },
+          "last_failure_reason": {
+            "type": "string",
+            "description": "The fixed failure reason of the last failed upload through this connection, empty when none failed"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PublishingHostProject": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "address",
+          "production_branch"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "production_branch": {
+            "type": "string"
+          }
+        }
+      },
+      "PublishingHostTestResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "projects"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "True when the key passed the checks the request made. A key check without a project does not check or claim publishing permission."
+          },
+          "projects": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PublishingHostProject"
+            }
+          }
+        }
+      },
+      "PublishingHostKeyInput": {
+        "type": "object",
+        "required": [
+          "kind",
+          "key",
+          "account_id"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cloudflare"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        }
+      },
+      "PublishingHostConnectInput": {
+        "type": "object",
+        "required": [
+          "kind",
+          "key",
+          "account_id",
+          "project"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cloudflare"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string",
+            "description": "Existing Cloudflare Pages project name"
+          }
+        }
+      },
+      "PublishingHostSettingsInput": {
+        "type": "object",
+        "required": [
+          "auto_publish",
+          "enabled"
+        ],
+        "properties": {
+          "auto_publish": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PublishingHostReplaceKeyInput": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "writeOnly": true
+          }
+        }
       },
       "Webhook": {
         "type": "object",
