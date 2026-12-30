@@ -132,6 +132,18 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if in.Enabled == nil {
 			return deploy.ValidationError{Msg: "enabled is required", Field: "enabled"}
 		}
+		current, err := d.HostConnections.Connection(c.Context())
+		if err != nil {
+			return err
+		}
+		if *in.Enabled && current.Restored {
+			if u, _ := auth.UserFromContext(c); u.Scopes != nil {
+				return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot turn on a restored publishing host")
+			}
+			if err := secondStepMissing(c, d); err != nil {
+				return err
+			}
+		}
 		connection, err := d.HostConnections.UpdateSettings(c.Context(), *in.AutoPublish, *in.Enabled)
 		if err != nil {
 			return err

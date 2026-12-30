@@ -1,0 +1,44 @@
+package backups
+
+import (
+	"errors"
+	"testing"
+
+	"gocms/api/internal/deploy"
+	"gocms/api/internal/testdb"
+)
+
+func TestRestoreDisablesAPublishingHostConnection(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	admin := testdb.User(t, pool, "administrator")
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev", CreatedBy: admin,
+	}, "host-token"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.UpdateSettings(t.Context(), true, true); err != nil {
+		t.Fatal(err)
+	}
+	backupID := backUp(t, s, pool)
+
+	restoreAs(t, s, pool, admin, backupID)
+
+	var enabled, autoPublish, restored bool
+	if err := pool.QueryRow(t.Context(), `SELECT enabled, auto_publish, restored FROM host_connections`).Scan(&enabled, &autoPublish, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if enabled || autoPublish || !restored {
+		t.Fatalf("restored connection enabled=%v auto_publish=%v restored=%v, want off, off, true", enabled, autoPublish, restored)
+	}
+	if _, err := deploy.NewHostConnectionStore(pool, "test session encryption key"); err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := connections.Credentials(t.Context())
+	if !errors.Is(err, deploy.ErrNoHostConnection) {
+		t.Fatalf("restored connection credentials = %+v, %v; want no publishable credentials", credentials, err)
+	}
+}

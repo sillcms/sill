@@ -287,3 +287,41 @@ func TestPublishingHostCredentialWritesNeedSecondStepProof(t *testing.T) {
 		t.Fatalf("connect after proof = %d %s, want 200", resp.StatusCode, body)
 	}
 }
+
+func TestReenablingARestoredPublishingHostNeedsSecondStepProof(t *testing.T) {
+	app, pool, store := twoStepApp(t, trustEveryProxy)
+	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
+	cookie, secret, actorID := trustedAdmin(t, app, pool, store)
+	hostStore := mustHostConnectionStore(t, pool)
+	connection, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev", CreatedBy: actorID,
+	}, "good-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, enabled = false, auto_publish = false`); err != nil {
+		t.Fatal(err)
+	}
+	enable := preparedAction{path: "/api/v1/admin/integrations/publishing/connection/settings", body: `{"auto_publish":true,"enabled":true}`}
+	resp, body := sendProtected(t, app, cookie, enable, http.MethodPut)
+	assertSecondStepProblem(t, resp, body)
+	var restored bool
+	if err := pool.QueryRow(t.Context(), `SELECT restored FROM host_connections WHERE id = $1`, connection.ID).Scan(&restored); err != nil {
+		t.Fatal(err)
+	}
+	if !restored {
+		t.Fatal("settings cleared the restored mark without the second-step proof")
+	}
+
+	proofSecondStep(t, app, pool, cookie, secret)
+	resp, body = sendProtected(t, app, cookie, enable, http.MethodPut)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("enable after proof = %d %s, want 200", resp.StatusCode, body)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT restored FROM host_connections WHERE id = $1`, connection.ID).Scan(&restored); err != nil {
+		t.Fatal(err)
+	}
+	if restored {
+		t.Fatal("the proven enable did not clear the restored mark")
+	}
+}
