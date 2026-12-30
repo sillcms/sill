@@ -59,7 +59,7 @@ admin.example.com {
 }
 ```
 
-The admin listener serves the admin files and forwards to the internal API only what the admin calls: `/api/v1/admin` and below, and `GET /api/public/v1/settings`. It answers `404` to every other `/api` path, and to any path with a `.` or `..` segment or an encoded slash. The public API is on the site's port. Do not proxy the admin API as a separate public service.
+The admin listener serves the admin files and forwards to the internal API only what the admin calls: `/api/v1/admin` and below, and `GET /api/public/v1/settings`. It answers `404` to every other `/api` path, and to any path with a `.` or `..` segment, an encoded slash or a control character. Uploaded files under `/media/` can be read there too, with `GET` and `HEAD`: the listener asks the site for them, so a file the site does not serve is not served on the admin port either. The public API is on the site's port. Do not proxy the admin API as a separate public service.
 
 `TRUSTED_PROXIES` controls which proxy may supply `X-Forwarded-For` and `X-Forwarded-Proto`. Sign-in, invite, search and comment limits use the visitor address those headers carry, so the setting must be right for the TLS proxy. List only the outside proxy in `sill.env`; the container adds its own admin listener at `127.0.0.1/32` where the internal API needs it. The example's `/32` trusts exactly one IPv4 address; use `/128` for one IPv6 address. Do not use `0.0.0.0/0`, the whole Docker network or another wide range: every peer in that range could choose visitor addresses, evade its own limits or make other visitors share one limit. If the proxy runs somewhere other than the Docker host, inspect the network the container uses and trust only the proxy address the container sees.
 
