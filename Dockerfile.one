@@ -27,8 +27,10 @@ RUN bun run build
 FROM node:24-trixie@sha256:d1ad65ef0c4244223de9fb5fb5752cf756231585484fd1de67e1d66e156ca4c5 AS node-runtime
 
 FROM postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
-RUN groupadd --system cms \
-  && useradd --system --gid cms --home-dir /home/cms --create-home --shell /usr/sbin/nologin cms \
+# A fixed number, so a newer base image cannot shift it and lock cms out of an
+# existing volume. The base image's own accounts stay below 1000, except nobody.
+RUN groupadd --system --gid 10001 cms \
+  && useradd --system --uid 10001 --gid cms --home-dir /home/cms --create-home --shell /usr/sbin/nologin cms \
   && mkdir -p /data /opt/sill \
   && chown cms:cms /data /home/cms
 COPY --from=go-build /out/sill-server /usr/local/bin/sill-server
