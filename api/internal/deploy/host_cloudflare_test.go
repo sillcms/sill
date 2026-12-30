@@ -76,7 +76,7 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 	if assetUpload && r.Header.Get("Authorization") != "Bearer "+wranglerUploadJWT {
 		s.t.Errorf("asset upload authorization = %q, want the upload JWT", r.Header.Get("Authorization"))
 		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprint(w, `{"success":false,"errors":[],"messages":[],"result":null}`)
+		_, _ = fmt.Fprint(w, `{"success":false,"errors":[],"messages":[],"result":null}`)
 		return
 	}
 	if !assetUpload && r.Header.Get("Authorization") != "Bearer cf-test-token" {
@@ -91,15 +91,15 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects":
-		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":[{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main"}],"result_info":{"page":1,"per_page":10,"count":1,"total_count":1,"total_pages":1}}`)
+		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":[{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main"}],"result_info":{"page":1,"per_page":10,"count":1,"total_count":1,"total_pages":1}}`)
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one":
-		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main","deployment_configs":{"production":{},"preview":{}}}}`)
+		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main","deployment_configs":{"production":{},"preview":{}}}}`)
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-two":
 		// No real missing-project answer is recorded; the client keys only on the status.
 		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprint(w, `{"success":false,"errors":[],"messages":[],"result":null}`)
+		_, _ = fmt.Fprint(w, `{"success":false,"errors":[],"messages":[],"result":null}`)
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/upload-token":
-		fmt.Fprintf(w, `{"success":true,"errors":[],"messages":[],"result":{"jwt":%q}}`, wranglerUploadJWT)
+		_, _ = fmt.Fprintf(w, `{"success":true,"errors":[],"messages":[],"result":{"jwt":%q}}`, wranglerUploadJWT)
 	case "POST /client/v4/pages/assets/check-missing":
 		var request struct {
 			Hashes []string `json:"hashes"`
@@ -125,9 +125,9 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			s.assets[file.Key] = contents
 		}
-		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":null}`)
+		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":null}`)
 	case "POST /client/v4/pages/assets/upsert-hashes":
-		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":null}`)
+		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":null}`)
 	case "POST /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/deployments":
 		manifest, err := wranglerDeploymentManifest(body, r.Header.Get("Content-Type"))
 		if err != nil {
@@ -135,9 +135,9 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.manifest = manifest
 		}
-		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"deployment-one","project_name":"site-one","url":"https://abc.site-one.pages.dev","environment":"production","production_branch":"main","aliases":["https://abc.site-one.pages.dev"]}}`)
+		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"deployment-one","project_name":"site-one","url":"https://abc.site-one.pages.dev","environment":"production","production_branch":"main","aliases":["https://abc.site-one.pages.dev"]}}`)
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/deployments/deployment-one":
-		fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"deployment-one","url":"https://abc.site-one.pages.dev","aliases":["https://abc.site-one.pages.dev"],"latest_stage":{"name":"deploy","status":"success"}}}`)
+		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"deployment-one","url":"https://abc.site-one.pages.dev","aliases":["https://abc.site-one.pages.dev"],"latest_stage":{"name":"deploy","status":"success"}}}`)
 	default:
 		s.t.Errorf("stand-in has no recorded answer for %s %s", r.Method, r.URL.Path)
 		http.Error(w, "no recorded answer", 590)
@@ -409,8 +409,11 @@ func validateWranglerAssetRequest(r *http.Request) error {
 		var request struct {
 			Hashes []string `json:"hashes"`
 		}
-		if err := json.Unmarshal(body, &request); err != nil || len(request.Hashes) == 0 {
-			return fmt.Errorf("wrangler hash request is not an object with hashes: %v", err)
+		if err := json.Unmarshal(body, &request); err != nil {
+			return fmt.Errorf("wrangler hash request is not an object with hashes: %w", err)
+		}
+		if len(request.Hashes) == 0 {
+			return errors.New("wrangler hash request has no hashes")
 		}
 		var object map[string]any
 		if err := json.Unmarshal(body, &object); err != nil {
@@ -429,8 +432,11 @@ func validateWranglerAssetRequest(r *http.Request) error {
 		return nil
 	case "/pages/assets/upload":
 		var files []map[string]any
-		if err := json.Unmarshal(body, &files); err != nil || len(files) == 0 {
-			return fmt.Errorf("wrangler asset upload is not a non-empty array: %v", err)
+		if err := json.Unmarshal(body, &files); err != nil {
+			return fmt.Errorf("wrangler asset upload is not an array: %w", err)
+		}
+		if len(files) == 0 {
+			return errors.New("wrangler asset upload is empty")
 		}
 		for i, file := range files {
 			for field := range file {
