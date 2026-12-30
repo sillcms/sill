@@ -87,15 +87,18 @@ type SiteZipStatus struct {
 
 type siteZipState struct {
 	Token string `json:"token,omitempty"`
-	JobID int64  `json:"job_id,omitempty"`
-	File  string `json:"file,omitempty"`
+	// JobCreatedAt tells a leftover job from a newer one. A job number cannot:
+	// a database made new beside an old output folder counts from 1 again.
+	JobCreatedAt time.Time `json:"job_created_at,omitzero"`
+	File         string    `json:"file,omitempty"`
 	SiteZipStatus
 }
 
 type siteZipJobRow struct {
-	id    int64
-	token string
-	state rivertype.JobState
+	id        int64
+	token     string
+	state     rivertype.JobState
+	createdAt time.Time
 }
 
 func siteZipFileName(token string) string {
@@ -188,7 +191,7 @@ func (s *SiteZipStore) consistentJobAndState(ctx context.Context) (siteZipJobRow
 func (s *SiteZipStore) resolveStatus(job siteZipJobRow, hasJob bool, state siteZipState, changing bool) SiteZipStatus {
 	st := SiteZipStatus{Status: "none", SiteURL: s.siteURL}
 	outcome := state.SiteZipStatus
-	if hasJob && !siteZipActiveState(job.state) && job.id < state.JobID {
+	if hasJob && !siteZipActiveState(job.state) && job.createdAt.Before(state.JobCreatedAt) {
 		hasJob = false
 	}
 	switch {
@@ -305,8 +308,8 @@ func (s *SiteZipStore) Open(ctx context.Context) (SiteZipStatus, io.ReadCloser, 
 func (s *SiteZipStore) newestJob(ctx context.Context) (siteZipJobRow, bool, error) {
 	var job siteZipJobRow
 	var state string
-	err := s.pool.QueryRow(ctx, `SELECT id, COALESCE(args->>'token', ''), state FROM river_job
-		WHERE kind = $1 ORDER BY id DESC LIMIT 1`, SiteZipArgs{}.Kind()).Scan(&job.id, &job.token, &state)
+	err := s.pool.QueryRow(ctx, `SELECT id, COALESCE(args->>'token', ''), state, created_at FROM river_job
+		WHERE kind = $1 ORDER BY id DESC LIMIT 1`, SiteZipArgs{}.Kind()).Scan(&job.id, &job.token, &state, &job.createdAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return siteZipJobRow{}, false, nil
 	}
@@ -413,7 +416,7 @@ func (s *SiteZipStore) noteProgress(token string, done int) {
 	_ = s.writeState(state)
 }
 
-func (s *SiteZipStore) start(token string, jobID int64) error {
+func (s *SiteZipStore) start(token string, jobCreatedAt time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, err := s.readState()
@@ -422,9 +425,9 @@ func (s *SiteZipStore) start(token string, jobID int64) error {
 	}
 	started := time.Now().UTC()
 	return s.writeState(siteZipState{
-		Token: token,
-		JobID: jobID,
-		File:  state.File,
+		Token:        token,
+		JobCreatedAt: jobCreatedAt.UTC(),
+		File:         state.File,
 		SiteZipStatus: SiteZipStatus{
 			Status:    "running",
 			Files:     state.Files,
@@ -537,7 +540,7 @@ func (w *SiteZipWorker) Timeout(*river.Job[SiteZipArgs]) time.Duration {
 }
 
 func (w *SiteZipWorker) Work(ctx context.Context, job *river.Job[SiteZipArgs]) error {
-	if err := w.store.start(job.Args.Token, job.ID); err != nil {
+	if err := w.store.start(job.Args.Token, job.CreatedAt); err != nil {
 		return err
 	}
 	result, err := w.store.build(ctx, job.Args.Token)

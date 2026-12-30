@@ -114,12 +114,13 @@ func runSiteZipJob(t *testing.T, pool *pgxpool.Pool, store *deploy.SiteZipStore)
 	t.Helper()
 	var id int64
 	var token string
-	if err := pool.QueryRow(t.Context(), `SELECT id, args->>'token' FROM river_job WHERE kind = 'site_zip' ORDER BY id DESC`).Scan(&id, &token); err != nil {
+	var createdAt time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT id, args->>'token', created_at FROM river_job WHERE kind = 'site_zip' ORDER BY id DESC`).Scan(&id, &token, &createdAt); err != nil {
 		t.Fatalf("read site ZIP job: %v", err)
 	}
 	worker := deploy.NewSiteZipWorker(store)
 	if err := worker.Work(t.Context(), &river.Job[deploy.SiteZipArgs]{
-		JobRow: &rivertype.JobRow{ID: id, Attempt: 1, MaxAttempts: 3},
+		JobRow: &rivertype.JobRow{ID: id, Attempt: 1, MaxAttempts: 3, CreatedAt: createdAt},
 		Args:   deploy.SiteZipArgs{Token: token},
 	}); err != nil {
 		t.Fatalf("site ZIP worker: %v", err)
@@ -358,19 +359,6 @@ printf good > "$ASTRO_OUT_DIR/index.html"
 	if st.Files != 1 || st.SizeBytes == 0 || st.CreatedAt == nil {
 		t.Fatalf("ready ZIP metadata = files %d, size %d, created %v, want the finished build", st.Files, st.SizeBytes, st.CreatedAt)
 	}
-	var state struct {
-		JobID int64 `json:"job_id"`
-	}
-	body, err := os.ReadFile(filepath.Join(outputDir, ".site-zip.json"))
-	if err != nil {
-		t.Fatalf("read state file: %v", err)
-	}
-	if err := json.Unmarshal(body, &state); err != nil {
-		t.Fatalf("decode state file: %v", err)
-	}
-	if state.JobID != finishedID {
-		t.Fatalf("state job id = %d, want finished River job id %d", state.JobID, finishedID)
-	}
 }
 
 // A database made new beside an old output folder numbers its jobs from 1 again.
@@ -403,6 +391,43 @@ printf good > "$ASTRO_OUT_DIR/index.html"
 	}
 	if st.Status != "running" {
 		t.Fatalf("status with a queued job = %q, want running", st.Status)
+	}
+}
+
+// The same new database, but the creation ends before the worker can write its state.
+func TestSiteZipStatusReportsAFailedJobNumberedBelowTheFinishedOne(t *testing.T) {
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	writeSiteZipServiceBuild(t, webDir, `mkdir -p "$ASTRO_OUT_DIR"
+printf good > "$ASTRO_OUT_DIR/index.html"
+`)
+	pool, jobs, store := newScriptedSiteZipStore(t, webDir, outputDir)
+	jobs.finishImmediately = false
+
+	if _, err := store.Create(t.Context()); err != nil {
+		t.Fatalf("first create: %v", err)
+	}
+	finishedID := runSiteZipJob(t, pool, store)
+	if _, err := pool.Exec(t.Context(), `DELETE FROM river_job WHERE id = $1`, finishedID); err != nil {
+		t.Fatalf("remove the finished job: %v", err)
+	}
+	if _, err := store.Create(t.Context()); err != nil {
+		t.Fatalf("second create: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE river_job SET id = $1, state = 'discarded', finalized_at = now()
+		WHERE kind = 'site_zip'`, finishedID-1); err != nil {
+		t.Fatalf("discard the second creation below the finished one: %v", err)
+	}
+
+	st, err := store.Status(t.Context())
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if st.Status != "failed" || st.FailureReason == "" {
+		t.Fatalf("status = %q with reason %q, want the second creation's failure", st.Status, st.FailureReason)
+	}
+	if st.Files != 1 || st.CreatedAt == nil {
+		t.Fatalf("finished ZIP = files %d, created %v, want the first one still offered", st.Files, st.CreatedAt)
 	}
 }
 
