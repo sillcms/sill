@@ -1027,3 +1027,31 @@ func TestReenablingARestoredPublishingHostNeedsSecondStepProof(t *testing.T) {
 		t.Fatal("the proven enable did not clear the restored mark")
 	}
 }
+
+// A copy restored under another session encryption key has both marks at once.
+func TestARestoredConnectionWithAnUnreadableKeyAsksForANewKey(t *testing.T) {
+	app, pool := newApp(t)
+	rotated, err := deploy.NewHostConnectionStore(pool, "another session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := rotated.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
+	}, "good-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, enabled = false`); err != nil {
+		t.Fatal(err)
+	}
+	want := `"field":"key","message":"the saved key can't be read any more; replace it"`
+
+	status, body := requestIfMatch(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":false,"enabled":true}`, quotedHostVersion(connection.Version))
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), want) {
+		t.Fatalf("turn on with an unreadable key = %d %s, want 422 on key", status, body)
+	}
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/test", adminToken, `{}`)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), want) {
+		t.Fatalf("test the unreadable stored key = %d %s, want 422 on key", status, body)
+	}
+}

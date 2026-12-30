@@ -1447,3 +1447,49 @@ test('automatic publishing can be switched on after a successful publish', async
   expect(versions).toEqual(['"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:1"']);
   expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
 });
+
+test('a restored connection with an unreadable key asks for the key first and offers turning on after it', async () => {
+  const message = "the saved key can't be read any more; replace it";
+  const warning = "The saved key can't be read any more, so publishing is off. Paste a new key to continue.";
+  // The server learns the key is unreadable only when something tries to open it.
+  let connection = hostConnection({ restored: true, enabled: false });
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      connection = hostConnection({ restored: true, enabled: false, key: 'unreadable', version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:2' });
+      return Response.json(
+        { detail: 'validation failed', errors: [{ field: 'key', message }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection/replace-key')) {
+      connection = hostConnection({ restored: true, enabled: false, version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001:3' });
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Turn publishing on') !== undefined, 'the restored card');
+  await act(async () => button(host, 'Turn publishing on')?.click());
+  await waitFor(() => host.textContent?.includes(warning) === true, 'the unreadable-key notice');
+
+  const card = cardByTitle(host, 'Cloudflare Pages');
+  if (!card) throw new Error('no host card');
+  expect(button(card, 'Turn publishing on')).toBeUndefined();
+  expect(button(card, 'Replace key')?.className).toContain('ui-btn-primary');
+  expect(card.textContent).not.toContain('restored from a backup');
+  expect(card.textContent).not.toContain(message);
+
+  await act(async () => button(card, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
+  if (!key) throw new Error('no replacement key field');
+  await fill(key, 'cf-replacement-secret');
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await waitFor(() => button(host, 'Turn publishing on') !== undefined, 'turning on offered again');
+
+  expect(cardByTitle(host, 'Cloudflare Pages')?.textContent).toContain('restored from a backup');
+});

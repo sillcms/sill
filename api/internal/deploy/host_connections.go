@@ -26,6 +26,10 @@ var ErrHostConnectionExists = db.Conflict("a publishing host is already connecte
 // against changed before the write.
 var ErrHostConnectionChanged = db.Conflict("the publishing host connection changed since it was read")
 
+// ErrHostKeyUnreadable is returned when the saved token no longer opens, as
+// after a restore under another session encryption key.
+var ErrHostKeyUnreadable = errors.New("host connection token cannot be unsealed")
+
 // HostConnection is the admin view of a publishing-host connection. Key is
 // only ever "saved" or "unreadable"; the token itself never leaves the store.
 type HostConnection struct {
@@ -269,7 +273,7 @@ func (s *HostConnectionStore) openStoredToken(ctx context.Context, stored stored
 		WHERE id = $1 AND token_sealed = $2 AND NOT key_unreadable`, stored.creds.ConnectionID, stored.sealed); err != nil {
 		return "", err
 	}
-	return "", errors.New("host connection token cannot be unsealed")
+	return "", ErrHostKeyUnreadable
 }
 
 // ReplaceToken seals a replacement token over the stored one. The caller has

@@ -180,7 +180,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		}
 		creds, err := d.HostConnections.CredentialsForCheck(c.Context())
 		if err != nil {
-			return err
+			return publishingHostError(err)
 		}
 		if _, err := host.Test(c.Context(), creds); err != nil {
 			return publishingHostError(err)
@@ -233,7 +233,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 			}
 			creds, err := d.HostConnections.CredentialsForCheck(c.Context())
 			if err != nil {
-				return err
+				return publishingHostError(err)
 			}
 			decision := keyChecks.Decide(byUser(c))
 			setRateLimitHeaders(c, keyChecks.Max, decision)
@@ -357,6 +357,8 @@ func publishingHostPublishError(err error) error {
 // without copying a host response body into the answer.
 func publishingHostError(err error) error {
 	switch {
+	case errors.Is(err, deploy.ErrHostKeyUnreadable):
+		return deploy.ValidationError{Msg: "the saved key can't be read any more; replace it", Field: "key"}
 	case errors.Is(err, deploy.ErrHostKeyRefused):
 		return deploy.ValidationError{Msg: "the host refused the API key", Field: "key"}
 	case errors.Is(err, deploy.ErrHostProjectMissing):

@@ -178,6 +178,8 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
         void queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
       } else if (err instanceof ApiError) {
         setSettingsError(err.errors.find((entry) => entry.field === 'auto_publish')?.message ?? err.message);
+        // Trying the saved key is how the server finds it can't be read.
+        if (err.status === 422) void queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
       } else {
         setSettingsError(errorText(err));
       }
@@ -278,7 +280,7 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
           <dd>{keyUnreadable ? "Can't be read" : 'Saved and hidden'}</dd>
         </div>
       </dl>
-      {connection.restored && (
+      {connection.restored && !keyUnreadable && (
         <div className="pg-alert" role="status">
           <p>Publishing is off because this connection was restored from a backup. Turn it on again when the key should be used for publishing.</p>
           {mayManage && (
@@ -333,7 +335,7 @@ function ConnectedHostCard({ connection, mayManage, uploadUnavailableReason }: {
           Someone else changed this connection. The latest state is shown.
         </p>
       )}
-      {settingsError && (
+      {settingsError && !keyUnreadable && (
         <p role="alert" className="pg-alert">
           {settingsError}
         </p>
