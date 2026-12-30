@@ -307,3 +307,71 @@ func TestPrepareEnvironmentLogsWhenEnvironmentSessionKeyOverridesADifferentFile(
 		}
 	}
 }
+
+func TestPrepareEnvironmentStopsWhenTheDatabaseHasLostItsKey(t *testing.T) {
+	for name, keyFile := range map[string]*string{"missing": nil, "empty": new(string)} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			keyPath := filepath.Join(dataDir, "secrets", "SESSION_ENCRYPTION_KEY")
+			for _, dir := range []string{"secrets", "postgres"} {
+				if err := os.MkdirAll(filepath.Join(dataDir, dir), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(dataDir, "postgres", "PG_VERSION"), []byte("17\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if keyFile != nil {
+				if err := os.WriteFile(keyPath, []byte(*keyFile), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			_, err := PrepareEnvironment([]string{"SITE_URL=https://www.example.com", "ADMIN_URL=https://admin.example.com"}, dataDir, io.Discard)
+			if err == nil {
+				t.Fatal("PrepareEnvironment made a new key for an existing database")
+			}
+			for _, want := range []string{keyPath, "put the old key back"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want it to say %q", err, want)
+				}
+			}
+			if raw, _ := os.ReadFile(keyPath); len(raw) != 0 {
+				t.Errorf("key file holds %d bytes, want no new key", len(raw))
+			}
+		})
+	}
+}
+
+// A second name for the empty key file shows whether the key was written into
+// it or into a new file renamed over it.
+func TestPrepareEnvironmentReplacesTheKeyFileWhole(t *testing.T) {
+	dataDir := t.TempDir()
+	secretsDir := filepath.Join(dataDir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(secretsDir, "SESSION_ENCRYPTION_KEY")
+	if err := os.WriteFile(keyPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(t.TempDir(), "old")
+	if err := os.Link(keyPath, old); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := PrepareEnvironment([]string{"SITE_URL=https://www.example.com", "ADMIN_URL=https://admin.example.com"}, dataDir, io.Discard); err != nil {
+		t.Fatalf("PrepareEnvironment: %v", err)
+	}
+	if raw, err := os.ReadFile(old); err != nil || len(raw) != 0 {
+		t.Errorf("old file holds %d bytes (%v), want the key written to a new file", len(raw), err)
+	}
+	info, err := os.Stat(keyPath)
+	if err != nil || info.Size() != 64 || info.Mode().Perm() != 0o600 {
+		t.Errorf("key file = %v (%v), want 64 bytes at 0600", info, err)
+	}
+	entries, err := os.ReadDir(secretsDir)
+	if err != nil || len(entries) != 1 {
+		t.Errorf("secrets directory = %v (%v), want only the key", entries, err)
+	}
+}

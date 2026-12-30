@@ -184,18 +184,42 @@ func sessionEncryptionKey(dataDir string) (string, error) {
 	} else if !os.IsNotExist(err) {
 		return "", fmt.Errorf("read session encryption key: %w", err)
 	}
+	// PG_VERSION means a database from an earlier start, whose sealed values only
+	// the old key opens.
+	if _, err := os.Stat(filepath.Join(dataDir, "postgres", "PG_VERSION")); err == nil {
+		return "", fmt.Errorf("%s is missing or empty but the database already exists: put the old key back in that file, or set SESSION_ENCRYPTION_KEY to it", keyPath)
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("read PostgreSQL data directory: %w", err)
+	}
 	random := make([]byte, 32)
 	if _, err := rand.Read(random); err != nil {
 		return "", fmt.Errorf("generate session encryption key: %w", err)
 	}
 	key := hex.EncodeToString(random)
-	if err := os.WriteFile(keyPath, []byte(key), 0o600); err != nil {
+	if err := writeKeyFile(keyPath, key); err != nil {
 		return "", fmt.Errorf("write session encryption key: %w", err)
 	}
-	if err := os.Chmod(keyPath, 0o600); err != nil {
-		return "", fmt.Errorf("secure session encryption key: %w", err)
-	}
 	return key, nil
+}
+
+// writeKeyFile puts the whole key at path or nothing, so a stop halfway never
+// leaves a short key behind.
+func writeKeyFile(path, key string) error {
+	// CreateTemp makes the file at mode 0600.
+	temp, err := os.CreateTemp(filepath.Dir(path), ".session-key-*")
+	if err != nil {
+		return err
+	}
+	// After the rename there is nothing left to remove.
+	defer func() { _ = os.Remove(temp.Name()) }()
+	_, err = temp.WriteString(key)
+	if err == nil {
+		err = temp.Sync()
+	}
+	if err := errors.Join(err, temp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(temp.Name(), path)
 }
 
 func withLoopbackTrustedProxy(value string) string {
