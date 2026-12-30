@@ -3,13 +3,80 @@ package deploy_test
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/testdb"
 )
+
+type cloudflareStandInTransport struct {
+	target *url.URL
+}
+
+func (t cloudflareStandInTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rewritten := req.Clone(req.Context())
+	rewritten.URL.Scheme = t.target.Scheme
+	rewritten.URL.Host = t.target.Host
+	return http.DefaultTransport.RoundTrip(rewritten)
+}
+
+func TestRealWranglerProductionBranchUpdatesTheLiveAddress(t *testing.T) {
+	wrangler, err := filepath.Abs(filepath.Join("..", "..", "..", "web", "node_modules", ".bin", "wrangler"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wrangler); err != nil {
+		t.Skip("web/node_modules is not installed; run bun install in web/")
+	}
+	standin := newCloudflareStandIn(t)
+	standin.productionBranch = "master"
+	t.Setenv("CLOUDFLARE_API_BASE_URL", standin.server.URL+"/client/v4")
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>master production upload</h1>"})
+	pool := testdb.Open(t)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "0123456789abcdef0123456789abcdef", Project: "site-one",
+		ProductionBranch: "main", ProjectID: "project-id-one", Address: "https://site-one.pages.dev",
+	}, "cf-test-token"); err != nil {
+		t.Fatal(err)
+	}
+	target, err := url.Parse(standin.server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := deploy.NewCloudflareHost(&http.Client{Transport: cloudflareStandInTransport{target: target}})
+
+	publisher := pagesTestPublisher(outputDir, webDir, wrangler)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+	publisher.Host = host
+	publisher.Timeout = 30 * 1e9
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish with the real Wrangler: %v", err)
+	}
+
+	resp, err := http.Get(standin.server.URL + "/site/index.html")
+	if err != nil {
+		t.Fatalf("read the live address: %v", err)
+	}
+	uploaded, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read the live body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK || string(uploaded) != "<h1>master production upload</h1>" {
+		t.Fatalf("live address serves status %d body %q, want the production upload", resp.StatusCode, uploaded)
+	}
+}
 
 func TestRealWranglerUploadsThroughTheCloudflareStandIn(t *testing.T) {
 	wrangler, err := filepath.Abs(filepath.Join("..", "..", "..", "web", "node_modules", ".bin", "wrangler"))

@@ -39,3 +39,17 @@ func (h testPublishingHost) Project(ctx context.Context, creds deploy.HostCreden
 	}
 	return deploy.HostProject{ID: "project-id", Name: "site", Address: "https://site.pages.dev", ProductionBranch: "main"}, nil
 }
+
+// publishingHostTestHook runs a test change inside the host call, where a
+// remote credential check gives a concurrent change its window.
+type publishingHostTestHook struct {
+	deploy.Host
+	beforeTest func()
+}
+
+func (h publishingHostTestHook) Test(ctx context.Context, creds deploy.HostCredentials) (deploy.HostTestResult, error) {
+	if h.beforeTest != nil {
+		h.beforeTest()
+	}
+	return h.Host.Test(ctx, creds)
+}

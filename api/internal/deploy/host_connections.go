@@ -20,36 +20,45 @@ var ErrNoHostConnection = db.NotFound("no publishing host is connected")
 // ErrHostConnectionExists refuses a second connection in this version.
 var ErrHostConnectionExists = db.Conflict("a publishing host is already connected")
 
+// ErrHostConnectionChanged refuses a write when the connection it was checked
+// against changed before the write.
+var ErrHostConnectionChanged = db.Conflict("the publishing host connection changed since it was read")
+
 // HostConnection is the admin view of a publishing-host connection. Key is
 // only ever the constant "saved"; the token itself never leaves the store.
 type HostConnection struct {
-	ID          uuid.UUID `json:"id"`
-	Kind        string    `json:"kind"`
-	Label       string    `json:"label"`
-	Key         string    `json:"key"`
-	AccountID   string    `json:"account_id"`
-	Project     string    `json:"project"`
-	ProjectID   string    `json:"project_id"`
-	Address     string    `json:"address"`
-	TeamID      string    `json:"team_id"`
-	AutoPublish bool      `json:"auto_publish"`
-	Enabled     bool      `json:"enabled"`
-	Restored    bool      `json:"restored"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID        uuid.UUID `json:"id"`
+	Kind      string    `json:"kind"`
+	Label     string    `json:"label"`
+	Key       string    `json:"key"`
+	AccountID string    `json:"account_id"`
+	Project   string    `json:"project"`
+	// ProductionBranch and FirstPublishDone are publish bookkeeping; the branch
+	// is read again from the host before an upload because it can change there.
+	ProductionBranch string    `json:"-"`
+	FirstPublishDone bool      `json:"-"`
+	ProjectID        string    `json:"project_id"`
+	Address          string    `json:"address"`
+	TeamID           string    `json:"team_id"`
+	AutoPublish      bool      `json:"auto_publish"`
+	Enabled          bool      `json:"enabled"`
+	Restored         bool      `json:"restored"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // HostConnectionInput is the connection metadata that remains after the host
 // accepted the token. CreatedBy is nil for a caller since deleted.
 type HostConnectionInput struct {
-	Kind      string
-	Label     string
-	AccountID string
-	Project   string
-	ProjectID string
-	Address   string
-	TeamID    string
-	CreatedBy uuid.UUID
+	Kind             string
+	Label            string
+	AccountID        string
+	Project          string
+	ProductionBranch string
+	ProjectID        string
+	Address          string
+	TeamID           string
+	CreatedBy        uuid.UUID
 }
 
 // HostConnectionStore keeps the one host connection and seals its token.
@@ -81,13 +90,13 @@ func (s *HostConnectionStore) open(id uuid.UUID, sealed []byte) (string, error) 
 	return s.sealer.Open(string(sealed), sha256.Sum256(id[:]))
 }
 
-const hostConnectionColumns = `id, kind, label, account_id, project, project_id, address, team_id,
-	auto_publish, enabled, restored, created_at, updated_at`
+const hostConnectionColumns = `id, kind, label, account_id, project, production_branch, project_id, address, team_id,
+	auto_publish, first_publish_done, enabled, restored, created_at, updated_at`
 
 func scanHostConnection(row pgx.Row) (HostConnection, error) {
 	var c HostConnection
-	err := row.Scan(&c.ID, &c.Kind, &c.Label, &c.AccountID, &c.Project, &c.ProjectID, &c.Address, &c.TeamID,
-		&c.AutoPublish, &c.Enabled, &c.Restored, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.ID, &c.Kind, &c.Label, &c.AccountID, &c.Project, &c.ProductionBranch, &c.ProjectID, &c.Address, &c.TeamID,
+		&c.AutoPublish, &c.FirstPublishDone, &c.Enabled, &c.Restored, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNoHostConnection
 	}
@@ -133,10 +142,10 @@ func (s *HostConnectionStore) Connect(ctx context.Context, in HostConnectionInpu
 		createdBy = &in.CreatedBy
 	}
 	tag, err := s.pool.Exec(ctx, `INSERT INTO host_connections
-		(id, kind, label, token_sealed, account_id, project, project_id, address, team_id, created_by)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+		(id, kind, label, token_sealed, account_id, project, production_branch, project_id, address, team_id, created_by)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
 		WHERE NOT EXISTS (SELECT 1 FROM host_connections)`,
-		id, in.Kind, in.Label, sealed, in.AccountID, in.Project, in.ProjectID, in.Address, in.TeamID, createdBy)
+		id, in.Kind, in.Label, sealed, in.AccountID, in.Project, in.ProductionBranch, in.ProjectID, in.Address, in.TeamID, createdBy)
 	if db.Constraint(err) == "host_connections_singleton" {
 		return HostConnection{}, ErrHostConnectionExists
 	}
@@ -151,115 +160,148 @@ func (s *HostConnectionStore) Connect(ctx context.Context, in HostConnectionInpu
 
 // CredentialsForPublish returns the stored token for one publish. Automatic
 // publishes have no credentials until the connection's automatic publishing
-// switch is on; a manual publish always does.
+// switch is on; a manual publish does while the connection is enabled and not
+// restored.
 func (s *HostConnectionStore) CredentialsForPublish(ctx context.Context, manual bool) (HostCredentials, error) {
-	creds, enabled, restored, autoPublish, err := s.storedCredentials(ctx)
+	stored, err := s.storedCredentials(ctx)
 	if err != nil {
-		return creds, err
+		return HostCredentials{}, err
 	}
-	if !enabled || restored || (!manual && !autoPublish) {
+	if !stored.enabled || stored.restored || (!manual && !stored.autoPublish) {
 		return HostCredentials{}, ErrNoHostConnection
 	}
-	return creds, nil
+	token, err := s.openStoredToken(ctx, stored)
+	if err != nil {
+		return HostCredentials{}, err
+	}
+	stored.creds.Token = token
+	return stored.creds, nil
 }
 
 // CredentialsForCheck returns the stored token for an administrative retest,
 // whether publishing is enabled or not.
 func (s *HostConnectionStore) CredentialsForCheck(ctx context.Context) (HostCredentials, error) {
-	creds, _, _, _, err := s.storedCredentials(ctx)
-	return creds, err
+	stored, err := s.storedCredentials(ctx)
+	if err != nil {
+		return HostCredentials{}, err
+	}
+	token, err := s.openStoredToken(ctx, stored)
+	if err != nil {
+		return HostCredentials{}, err
+	}
+	stored.creds.Token = token
+	return stored.creds, nil
 }
 
-func (s *HostConnectionStore) storedCredentials(ctx context.Context) (HostCredentials, bool, bool, bool, error) {
+type storedHostCredentials struct {
+	creds       HostCredentials
+	sealed      []byte
+	enabled     bool
+	restored    bool
+	autoPublish bool
+}
+
+func (s *HostConnectionStore) storedCredentials(ctx context.Context) (storedHostCredentials, error) {
+	var stored storedHostCredentials
 	var id uuid.UUID
-	var sealed []byte
-	var creds HostCredentials
-	var enabled, restored, autoPublish bool
 	err := s.pool.QueryRow(ctx, `SELECT id, token_sealed, account_id, project, enabled, restored, auto_publish
-		FROM host_connections ORDER BY created_at, id LIMIT 1`).Scan(&id, &sealed, &creds.AccountID, &creds.Project, &enabled, &restored, &autoPublish)
+		FROM host_connections ORDER BY created_at, id LIMIT 1`).Scan(&id, &stored.sealed, &stored.creds.AccountID, &stored.creds.Project, &stored.enabled, &stored.restored, &stored.autoPublish)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return creds, false, false, false, ErrNoHostConnection
+		return stored, ErrNoHostConnection
 	}
 	if err != nil {
-		return creds, false, false, false, err
+		return stored, err
 	}
-	token, err := s.open(id, sealed)
-	if err != nil {
-		if _, err := s.pool.Exec(ctx, `UPDATE host_connections SET enabled = false, auto_publish = false, updated_at = now() WHERE id = $1`, id); err != nil {
-			return creds, false, false, false, err
-		}
-		return creds, false, false, false, errors.New("host connection token cannot be unsealed")
+	stored.creds.ConnectionID = id
+	stored.creds.ConnectionRestored = stored.restored
+	return stored, nil
+}
+
+func (s *HostConnectionStore) openStoredToken(ctx context.Context, stored storedHostCredentials) (string, error) {
+	token, err := s.open(stored.creds.ConnectionID, stored.sealed)
+	if err == nil {
+		return token, nil
 	}
-	creds.Token = token
-	return creds, enabled, restored, autoPublish, nil
+	if _, err := s.pool.Exec(ctx, `UPDATE host_connections SET enabled = false, auto_publish = false, updated_at = now() WHERE id = $1`, stored.creds.ConnectionID); err != nil {
+		return "", err
+	}
+	return "", errors.New("host connection token cannot be unsealed")
 }
 
 // ReplaceToken seals a replacement token over the stored one. The caller has
-// already checked the replacement with the host.
-func (s *HostConnectionStore) ReplaceToken(ctx context.Context, token string) error {
+// already checked the replacement with the host. id and restored must be the
+// connection that check belonged to.
+func (s *HostConnectionStore) ReplaceToken(ctx context.Context, id uuid.UUID, restored bool, token string) error {
 	if token == "" {
 		return ValidationError{Msg: "key is required", Field: "key"}
 	}
-	connection, err := s.Connection(ctx)
+	sealed, err := s.seal(id, token)
 	if err != nil {
 		return err
 	}
-	sealed, err := s.seal(connection.ID, token)
-	if err != nil {
-		return err
-	}
-	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET token_sealed = $2, updated_at = now() WHERE id = $1`, connection.ID, sealed)
+	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET token_sealed = $1, updated_at = now()
+		WHERE id = $2 AND restored = $3`, sealed, id, restored)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return ErrNoHostConnection
+		return ErrHostConnectionChanged
 	}
 	return nil
 }
 
-// RecordManualPublish records a successful manual publish. The first
-// one turns automatic publishing on; later ones leave the operator's setting
-// unchanged. It never re-enables a disabled or restored connection.
-func (s *HostConnectionStore) RecordManualPublish(ctx context.Context) error {
+// RecordManualPublish records a successful manual publish on the connection
+// the upload used. The first one turns automatic publishing on; later ones
+// leave the operator's setting unchanged. It never re-enables a disabled or
+// restored connection.
+func (s *HostConnectionStore) RecordManualPublish(ctx context.Context, id uuid.UUID, restored bool) error {
 	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET first_publish_done = true,
 		auto_publish = CASE WHEN first_publish_done THEN auto_publish ELSE true END, updated_at = now()
-		WHERE enabled AND NOT restored`)
+		WHERE id = $1 AND restored = $2 AND enabled`, id, restored)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return ErrNoHostConnection
+		return ErrHostConnectionChanged
 	}
 	return nil
 }
 
-// UpdateSettings changes automatic publishing and the enabled safety switch.
-// Enabling after a restore clears the restored mark; disabling also turns
-// automatic publishing off.
-func (s *HostConnectionStore) UpdateSettings(ctx context.Context, autoPublish, enabled bool) (HostConnection, error) {
+// UpdateSettings changes automatic publishing and the enabled safety switch on
+// the connection the caller checked. Enabling after a restore clears the
+// restored mark; disabling also turns automatic publishing off.
+func (s *HostConnectionStore) UpdateSettings(ctx context.Context, id uuid.UUID, restored bool, autoPublish, enabled bool) (HostConnection, error) {
 	if !enabled {
 		autoPublish = false
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE host_connections SET auto_publish = $1, enabled = $2,
-		restored = CASE WHEN $2 THEN false ELSE restored END, updated_at = now()`, autoPublish, enabled)
+		restored = CASE WHEN $2 THEN false ELSE restored END, updated_at = now()
+		WHERE id = $3 AND restored = $4 AND (NOT $1 OR first_publish_done)`, autoPublish, enabled, id, restored)
 	if err != nil {
 		return HostConnection{}, err
 	}
 	if tag.RowsAffected() == 0 {
-		return HostConnection{}, ErrNoHostConnection
+		var sameConnection bool
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM host_connections WHERE id = $1 AND restored = $2)`, id, restored).Scan(&sameConnection); err != nil {
+			return HostConnection{}, err
+		}
+		if sameConnection && autoPublish {
+			return HostConnection{}, ValidationError{Msg: "automatic publishing needs a successful manual publish first", Field: "auto_publish"}
+		}
+		return HostConnection{}, ErrHostConnectionChanged
 	}
-	return s.Connection(ctx)
+	return scanHostConnection(s.pool.QueryRow(ctx, `SELECT `+hostConnectionColumns+` FROM host_connections WHERE id = $1`, id))
 }
 
-// Disconnect deletes the connection and its sealed token.
-func (s *HostConnectionStore) Disconnect(ctx context.Context) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM host_connections`)
+// Disconnect deletes the connection and its sealed token. id and restored must
+// be the connection the caller decided to delete.
+func (s *HostConnectionStore) Disconnect(ctx context.Context, id uuid.UUID, restored bool) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM host_connections WHERE id = $1 AND restored = $2`, id, restored)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return ErrNoHostConnection
+		return ErrHostConnectionChanged
 	}
 	return nil
 }

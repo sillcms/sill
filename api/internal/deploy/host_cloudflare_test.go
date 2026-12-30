@@ -23,13 +23,14 @@ import (
 )
 
 type cloudflareStandIn struct {
-	t            *testing.T
-	server       *httptest.Server
-	requests     []*http.Request
-	bodies       map[*http.Request][]byte
-	assets       map[string][]byte
-	manifest     map[string]string
-	projectPages map[int]string
+	t                *testing.T
+	server           *httptest.Server
+	requests         []*http.Request
+	bodies           map[*http.Request][]byte
+	assets           map[string][]byte
+	manifest         map[string]string
+	projectPages     map[int]string
+	productionBranch string
 }
 
 type cloudflareOperation struct {
@@ -50,6 +51,13 @@ func newCloudflareStandIn(t *testing.T) *cloudflareStandIn {
 	s.server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.server.Close)
 	return s
+}
+
+func (s *cloudflareStandIn) branch() string {
+	if s.productionBranch == "" {
+		return "main"
+	}
+	return s.productionBranch
 }
 
 func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +113,7 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = fmt.Fprint(w, answer)
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one":
-		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":"main","deployment_configs":{"production":{},"preview":{}}}}`)
+		_, _ = fmt.Fprintf(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"project-id-one","name":"site-one","subdomain":"site-one.pages.dev","production_branch":%q,"deployment_configs":{"production":{},"preview":{}}}}`, s.branch())
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-two":
 		// No real missing-project answer is recorded; the client keys only on the status.
 		w.WriteHeader(http.StatusNotFound)
@@ -141,13 +149,18 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 	case "POST /client/v4/pages/assets/upsert-hashes":
 		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":null}`)
 	case "POST /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/deployments":
-		manifest, err := wranglerDeploymentManifest(body, r.Header.Get("Content-Type"))
+		manifest, branch, err := wranglerDeployment(body, r.Header.Get("Content-Type"))
 		if err != nil {
 			s.t.Errorf("read deployment manifest: %v", err)
-		} else {
-			s.manifest = manifest
 		}
-		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"deployment-one","project_name":"site-one","url":"https://abc.site-one.pages.dev","environment":"production","production_branch":"main","aliases":["https://abc.site-one.pages.dev"]}}`)
+		environment := "preview"
+		if branch == "" || branch == s.branch() {
+			environment = "production"
+			if err == nil {
+				s.manifest = manifest
+			}
+		}
+		_, _ = fmt.Fprintf(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"deployment-one","project_name":"site-one","url":"https://abc.site-one.pages.dev","environment":%q,"production_branch":%q,"aliases":["https://abc.site-one.pages.dev"]}}`, environment, s.branch())
 	case "GET /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/deployments/deployment-one":
 		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"deployment-one","url":"https://abc.site-one.pages.dev","aliases":["https://abc.site-one.pages.dev"],"latest_stage":{"name":"deploy","status":"success"}}}`)
 	default:
@@ -169,32 +182,37 @@ func (s *cloudflareStandIn) serveUploadedSite(w http.ResponseWriter, r *http.Req
 	_, _ = w.Write(contents)
 }
 
-func wranglerDeploymentManifest(body []byte, contentType string) (map[string]string, error) {
+func wranglerDeployment(body []byte, contentType string) (map[string]string, string, error) {
 	_, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	var manifest map[string]string
+	branch := ""
 	for {
 		part, err := reader.NextPart()
 		if errors.Is(err, io.EOF) {
-			return nil, errors.New("multipart body has no manifest field")
+			if manifest == nil {
+				return nil, "", errors.New("multipart body has no manifest field")
+			}
+			return manifest, branch, nil
 		}
 		if err != nil {
-			return nil, err
-		}
-		if part.FormName() != "manifest" {
-			continue
+			return nil, "", err
 		}
 		data, err := io.ReadAll(part)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		var manifest map[string]string
-		if err := json.Unmarshal(data, &manifest); err != nil {
-			return nil, err
+		switch part.FormName() {
+		case "manifest":
+			if err := json.Unmarshal(data, &manifest); err != nil {
+				return nil, "", err
+			}
+		case "branch":
+			branch = string(data)
 		}
-		return manifest, nil
 	}
 }
 

@@ -44,12 +44,38 @@ func writeCurrentBuild(t *testing.T, outputDir string, files map[string]string) 
 	return buildDir
 }
 
+type pagesHostStub struct {
+	project deploy.HostProject
+	err     error
+}
+
+func (*pagesHostStub) Kind() string { return "cloudflare" }
+
+func (*pagesHostStub) Test(context.Context, deploy.HostCredentials) (deploy.HostTestResult, error) {
+	return deploy.HostTestResult{}, nil
+}
+
+func (*pagesHostStub) Projects(context.Context, deploy.HostCredentials) ([]deploy.HostProject, error) {
+	return nil, nil
+}
+
+func (h *pagesHostStub) Project(context.Context, deploy.HostCredentials) (deploy.HostProject, error) {
+	if h.err != nil {
+		return deploy.HostProject{}, h.err
+	}
+	if h.project != (deploy.HostProject{}) {
+		return h.project, nil
+	}
+	return deploy.HostProject{ID: "project-id", Name: "stored-site", Address: "https://stored-site.pages.dev", ProductionBranch: "main"}, nil
+}
+
 func pagesTestPublisher(outputDir, webDir, command string) *deploy.PagesPublisher {
 	return &deploy.PagesPublisher{
 		OutputDir: outputDir, WebDir: webDir, Command: command,
 		AccountID: "account-1", Token: "token-1", Project: "site-one", Branch: "main",
 		SiteURL: "https://site-one.pages.dev", Timeout: 5 * time.Second,
 		Active: func(context.Context, deploy.RowQuerier) (bool, error) { return true, nil },
+		Host:   &pagesHostStub{},
 	}
 }
 
@@ -225,6 +251,134 @@ exit 1
 	want := "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`."
 	if state.Failure != want {
 		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
+	}
+}
+
+func TestPagesPublisherRecordsAMissingStoredProjectBeforeUploading(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	argsLog := filepath.Join(logDir, "args")
+	command := writeFakeWrangler(t, logDir, `printf '%s
+' "$*" > `+argsLog+`
+printf '%s
+' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "stored-account", Project: "stored-site", ProjectID: "project-id", Address: "https://stored-site.pages.dev",
+	}, "stored-token"); err != nil {
+		t.Fatal(err)
+	}
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+	publisher.Host = &pagesHostStub{err: deploy.ErrHostProjectMissing}
+	err = publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"})
+	if err == nil || !strings.Contains(err.Error(), "the host project does not exist") {
+		t.Fatalf("Publish error = %v, want the plain missing-project reason", err)
+	}
+	if _, statErr := os.Stat(argsLog); !os.IsNotExist(statErr) {
+		t.Fatalf("wrangler ran for a missing stored project; stat error = %v", statErr)
+	}
+	state, stateErr := deploy.ReadPagesState(outputDir, "stored-site")
+	if stateErr != nil {
+		t.Fatalf("ReadPagesState: %v", stateErr)
+	}
+	want := "The Cloudflare Pages project does not exist; create it with `wrangler pages project create`."
+	if state.Failure != want {
+		t.Fatalf("state Failure = %q, want %q", state.Failure, want)
+	}
+}
+
+func TestPagesPublisherDoesNotRecordTheFirstPublishOnAReplacementConnection(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	started := filepath.Join(logDir, "upload-started")
+	changed := filepath.Join(logDir, "connection-changed")
+	command := writeFakeWrangler(t, logDir, `printf started > `+started+`
+n=0
+while [ ! -f `+changed+` ] && [ "$n" -lt 100 ]; do
+	n=$((n + 1))
+	sleep 0.01
+done
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "stored-account", Project: "stored-site", ProjectID: "project-id", Address: "https://stored-site.pages.dev",
+	}, "stored-token"); err != nil {
+		t.Fatal(err)
+	}
+	changeErr := make(chan error, 1)
+	go func() {
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			if _, err := os.Stat(started); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				changeErr <- fmt.Errorf("wrangler did not start the upload")
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM host_connections`); err != nil {
+			changeErr <- fmt.Errorf("disconnect during the upload: %w", err)
+			return
+		}
+		if _, err := connections.Connect(context.Background(), deploy.HostConnectionInput{
+			Kind: "cloudflare", AccountID: "stored-account", Project: "replacement-site", ProjectID: "replacement-id", Address: "https://replacement-site.pages.dev",
+		}, "replacement-token"); err != nil {
+			changeErr <- fmt.Errorf("connect the replacement during the upload: %w", err)
+			return
+		}
+		if err := os.WriteFile(changed, []byte("done"), 0o644); err != nil {
+			changeErr <- fmt.Errorf("release the upload: %w", err)
+			return
+		}
+		changeErr <- nil
+	}()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if err := <-changeErr; err != nil {
+		t.Fatal(err)
+	}
+
+	replacement, err := connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstPublishDone, autoPublish bool
+	if err := pool.QueryRow(t.Context(), `SELECT first_publish_done, auto_publish FROM host_connections`).Scan(&firstPublishDone, &autoPublish); err != nil {
+		t.Fatal(err)
+	}
+	if replacement.Project != "replacement-site" || firstPublishDone || autoPublish {
+		t.Fatalf("replacement connection after the old upload = %+v first_publish_done=%v auto_publish=%v, want no first-publish record", replacement, firstPublishDone, autoPublish)
+	}
+	if !strings.Contains(logs.String(), "deploy.pages_first_publish_conflict") {
+		t.Fatalf("server log misses the skipped first-publish record:\n%s", logs.String())
 	}
 }
 
@@ -841,7 +995,11 @@ printf '%s
 	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
 		t.Fatalf("first manual Publish: %v", err)
 	}
-	if _, err := connections.UpdateSettings(t.Context(), false, true); err != nil {
+	connection, err := connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.UpdateSettings(t.Context(), connection.ID, connection.Restored, false, true); err != nil {
 		t.Fatalf("turn automatic publishing off: %v", err)
 	}
 	if err := os.Remove(filepath.Join(outputDir, "pages-upload.json")); err != nil {
@@ -851,7 +1009,7 @@ printf '%s
 	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
 		t.Fatalf("second manual Publish: %v", err)
 	}
-	connection, err := connections.Connection(t.Context())
+	connection, err = connections.Connection(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -961,5 +1119,43 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 	}
 	if strings.TrimSpace(string(homeCount)) != "0" {
 		t.Fatalf("wrangler home holds %s entries, want an empty directory", strings.TrimSpace(string(homeCount)))
+	}
+}
+
+func TestPagesPublisherSkipsAStoredConnectionAfterItsKeyDisablesIt(t *testing.T) {
+	pool := testdb.Open(t)
+	outputDir := t.TempDir()
+	webDir := t.TempDir()
+	logDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	argsLog := filepath.Join(logDir, "args")
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "stored-account", Project: "stored-site", ProjectID: "project-id", Address: "https://stored-site.pages.dev",
+	}, "stored-token"); err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := deploy.NewHostConnectionStore(pool, "another session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	publisher := pagesTestPublisher(outputDir, webDir, command)
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = rotated
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("first Publish error = nil, want the unreadable key failure")
+	}
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("second Publish error = %v, want the disabled connection skipped", err)
+	}
+	if _, err := os.Stat(argsLog); !os.IsNotExist(err) {
+		t.Fatalf("wrangler ran for a disabled connection; stat error = %v", err)
 	}
 }

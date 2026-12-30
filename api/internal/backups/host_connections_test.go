@@ -15,12 +15,13 @@ func TestRestoreDisablesAPublishingHostConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
+	connection, err := connections.Connect(t.Context(), deploy.HostConnectionInput{
 		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev", CreatedBy: admin,
-	}, "host-token"); err != nil {
+	}, "host-token")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := connections.UpdateSettings(t.Context(), true, true); err != nil {
+	if err := connections.RecordManualPublish(t.Context(), connection.ID, connection.Restored); err != nil {
 		t.Fatal(err)
 	}
 	backupID := backUp(t, s, pool)

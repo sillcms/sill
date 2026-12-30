@@ -91,8 +91,8 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		}
 		u, _ := auth.UserFromContext(c)
 		connection, err := d.HostConnections.Connect(c.Context(), deploy.HostConnectionInput{
-			Kind: in.Kind, AccountID: in.AccountID, Project: project.Name, ProjectID: project.ID,
-			Address: project.Address, CreatedBy: u.ID,
+			Kind: in.Kind, AccountID: in.AccountID, Project: project.Name, ProductionBranch: project.ProductionBranch,
+			ProjectID: project.ID, Address: project.Address, CreatedBy: u.ID,
 		}, in.Key)
 		if err != nil {
 			return err
@@ -145,6 +145,9 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if *in.Enabled && *in.AutoPublish && !current.FirstPublishDone {
+			return deploy.ValidationError{Msg: "automatic publishing needs a successful manual publish first", Field: "auto_publish"}
+		}
 		if *in.Enabled && current.Restored {
 			if u, _ := auth.UserFromContext(c); u.Scopes != nil {
 				return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot turn on a restored publishing host")
@@ -170,7 +173,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 				return publishingHostError(err)
 			}
 		}
-		connection, err := d.HostConnections.UpdateSettings(c.Context(), *in.AutoPublish, *in.Enabled)
+		connection, err := d.HostConnections.UpdateSettings(c.Context(), current.ID, current.Restored, *in.AutoPublish, *in.Enabled)
 		if err != nil {
 			return err
 		}
@@ -186,7 +189,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.HostConnections.Disconnect(c.Context()); err != nil {
+		if err := d.HostConnections.Disconnect(c.Context(), connection.ID, connection.Restored); err != nil {
 			return err
 		}
 		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
@@ -219,7 +222,7 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostError(err)
 		}
-		if err := d.HostConnections.ReplaceToken(c.Context(), in.Key); err != nil {
+		if err := d.HostConnections.ReplaceToken(c.Context(), connection.ID, connection.Restored, in.Key); err != nil {
 			return err
 		}
 		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})

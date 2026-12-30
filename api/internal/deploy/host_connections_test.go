@@ -1,6 +1,7 @@
 package deploy_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -58,8 +59,8 @@ func TestHostConnectionStoreConcurrentConnectKeepsOneRow(t *testing.T) {
 		t.Fatalf("create pause trigger: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(t.Context(), `DROP TRIGGER IF EXISTS host_connections_test_pause ON host_connections`)
-		_, _ = pool.Exec(t.Context(), `DROP FUNCTION IF EXISTS host_connections_test_pause()`)
+		_, _ = pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS host_connections_test_pause ON host_connections`)
+		_, _ = pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS host_connections_test_pause()`)
 	})
 	store, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
 	if err != nil {
@@ -114,13 +115,14 @@ func TestHostConnectionStoreDisablesATokenItCannotOpen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewHostConnectionStore: %v", err)
 	}
-	if _, err := store.Connect(t.Context(), deploy.HostConnectionInput{
+	connection, err := store.Connect(t.Context(), deploy.HostConnectionInput{
 		Kind: "cloudflare", AccountID: "0123456789abcdef0123456789abcdef", Project: "site-one",
-	}, "cf-secret-token"); err != nil {
+	}, "cf-secret-token")
+	if err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	if _, err := store.UpdateSettings(t.Context(), true, true); err != nil {
-		t.Fatalf("UpdateSettings: %v", err)
+	if err := store.RecordManualPublish(t.Context(), connection.ID, connection.Restored); err != nil {
+		t.Fatalf("RecordManualPublish: %v", err)
 	}
 	other, err := deploy.NewHostConnectionStore(pool, "another session encryption key")
 	if err != nil {
@@ -142,6 +144,43 @@ func TestHostConnectionStoreDisablesATokenItCannotOpen(t *testing.T) {
 	}
 }
 
+func TestHostConnectionStoreWritesRefuseAChangedConnection(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatalf("NewHostConnectionStore: %v", err)
+	}
+	connection, err := store.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "0123456789abcdef0123456789abcdef", Project: "site-one",
+	}, "cf-secret-token")
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true`); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.ReplaceToken(t.Context(), connection.ID, connection.Restored, "cf-replacement"); !errors.Is(err, deploy.ErrHostConnectionChanged) {
+		t.Fatalf("ReplaceToken with the old restored state = %v, want ErrHostConnectionChanged", err)
+	}
+	if err := store.RecordManualPublish(t.Context(), connection.ID, connection.Restored); !errors.Is(err, deploy.ErrHostConnectionChanged) {
+		t.Fatalf("RecordManualPublish with the old restored state = %v, want ErrHostConnectionChanged", err)
+	}
+	if _, err := store.UpdateSettings(t.Context(), connection.ID, connection.Restored, false, false); !errors.Is(err, deploy.ErrHostConnectionChanged) {
+		t.Fatalf("UpdateSettings with the old restored state = %v, want ErrHostConnectionChanged", err)
+	}
+	if err := store.Disconnect(t.Context(), connection.ID, connection.Restored); !errors.Is(err, deploy.ErrHostConnectionChanged) {
+		t.Fatalf("Disconnect with the old restored state = %v, want ErrHostConnectionChanged", err)
+	}
+	var rows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM host_connections`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("connection rows after the refused writes = %d, want the row unchanged", rows)
+	}
+}
+
 func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
 	pool := testdb.Open(t)
 	store, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
@@ -157,7 +196,7 @@ func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
 	if connection.Project != "site-one" {
 		t.Fatalf("connected project = %q, want site-one", connection.Project)
 	}
-	if err := store.ReplaceToken(t.Context(), "cf-second-token"); err != nil {
+	if err := store.ReplaceToken(t.Context(), connection.ID, connection.Restored, "cf-second-token"); err != nil {
 		t.Fatalf("ReplaceToken: %v", err)
 	}
 	creds, err := store.CredentialsForPublish(t.Context(), true)
@@ -167,7 +206,7 @@ func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
 	if creds.Token != "cf-second-token" {
 		t.Errorf("token after replace = %q, want cf-second-token", creds.Token)
 	}
-	updated, err := store.UpdateSettings(t.Context(), true, false)
+	updated, err := store.UpdateSettings(t.Context(), connection.ID, connection.Restored, true, false)
 	if err != nil {
 		t.Fatalf("UpdateSettings off: %v", err)
 	}
@@ -177,17 +216,17 @@ func TestHostConnectionStoreReplaceSettingsAndDisconnect(t *testing.T) {
 	if _, err := store.CredentialsForPublish(t.Context(), true); err == nil {
 		t.Error("publish credentials of a disabled connection did not fail")
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true`); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true`); err != nil {
 		t.Fatalf("mark restored: %v", err)
 	}
-	updated, err = store.UpdateSettings(t.Context(), true, true)
+	updated, err = store.UpdateSettings(t.Context(), connection.ID, true, true, true)
 	if err != nil {
 		t.Fatalf("UpdateSettings on: %v", err)
 	}
 	if !updated.AutoPublish || !updated.Enabled || updated.Restored {
 		t.Errorf("settings after enabling = %+v, want publishing on and the restored mark cleared", updated)
 	}
-	if err := store.Disconnect(t.Context()); err != nil {
+	if err := store.Disconnect(t.Context(), connection.ID, updated.Restored); err != nil {
 		t.Fatalf("Disconnect: %v", err)
 	}
 	if _, err := store.Connection(t.Context()); err == nil {

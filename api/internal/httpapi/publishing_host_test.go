@@ -2,7 +2,6 @@ package httpapi_test
 
 import (
 	"bytes"
-	"encoding/json"
 	"gocms/api/internal/auth"
 	"net/http"
 	"strings"
@@ -121,12 +120,99 @@ func TestPublishingHostConnectsOnlyAfterTheHostAcceptsTheKey(t *testing.T) {
 	if !state.Connected || state.Connection == nil || state.Connection.Project != "site" || state.Connection.Key != "saved" {
 		t.Fatalf("connected status = %+v", state)
 	}
-	encoded, err := json.Marshal(state)
+	if bytes.Contains(body, []byte("good-key")) || bytes.Contains(body, []byte("token_sealed")) {
+		t.Fatalf("status answer exposes secret material: %s", body)
+	}
+}
+
+func TestPublishingHostAutomaticPublishingNeedsTheFirstManualPublish(t *testing.T) {
+	app, pool := newApp(t)
+	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, body)
+	}
+
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"auto_publish"`) {
+		t.Fatalf("automatic publishing before the first manual publish = %d %s, want 422 on auto_publish", status, body)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET first_publish_done = true`); err != nil {
+		t.Fatal(err)
+	}
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`)
+	if status != http.StatusOK {
+		t.Fatalf("automatic publishing after the first manual publish = %d %s, want 200", status, body)
+	}
+}
+
+func TestPublishingHostReplaceKeyRefusesAConnectionChangedDuringTheCheck(t *testing.T) {
+	var changeConnection func()
+	host := publishingHostTestHook{Host: testPublishingHost{}, beforeTest: func() { changeConnection() }}
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.PublishingHosts = map[string]deploy.Host{"cloudflare": host}
+	})
+	hostStore := mustHostConnectionStore(t, pool)
+	changeConnection = func() {
+		if _, err := pool.Exec(t.Context(), `DELETE FROM host_connections`); err != nil {
+			t.Errorf("delete the first connection during the key check: %v", err)
+		}
+		if _, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+			Kind: "cloudflare", AccountID: "acct-1", Project: "other", ProjectID: "other-id", Address: "https://other.pages.dev",
+		}, "other-token"); err != nil {
+			t.Errorf("connect another project during the key check: %v", err)
+		}
+	}
+	connect := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"site"}`
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, body)
+	}
+
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"replacement-key"}`)
+	if status != http.StatusConflict {
+		t.Fatalf("replace key after the connection changed = %d %s, want 409", status, body)
+	}
+	creds, err := hostStore.CredentialsForCheck(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(encoded, []byte("good-key")) {
-		t.Fatalf("status answer exposes the token: %s", encoded)
+	if creds.Token != "other-token" || creds.Project != "other" {
+		t.Fatalf("connection after the refused replacement = %+v, want the other project's token unchanged", creds)
+	}
+}
+
+func TestPublishingHostSettingsRefuseAConnectionChangedDuringTheRetest(t *testing.T) {
+	var changeRestored func()
+	host := publishingHostTestHook{Host: testPublishingHost{}, beforeTest: func() { changeRestored() }}
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.PublishingHosts = map[string]deploy.Host{"cloudflare": host}
+	})
+	hostStore := mustHostConnectionStore(t, pool)
+	if _, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev",
+	}, "good-key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true, enabled = false, auto_publish = false`); err != nil {
+		t.Fatal(err)
+	}
+	changeRestored = func() {
+		if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = false`); err != nil {
+			t.Errorf("change the restored state during the retest: %v", err)
+		}
+	}
+
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":false,"enabled":true}`)
+	if status != http.StatusConflict {
+		t.Fatalf("settings after the connection changed = %d %s, want 409", status, body)
+	}
+	var enabled bool
+	if err := pool.QueryRow(t.Context(), `SELECT enabled FROM host_connections`).Scan(&enabled); err != nil {
+		t.Fatal(err)
+	}
+	if enabled {
+		t.Fatal("the conflicting settings write enabled the connection")
 	}
 }
 
@@ -172,13 +258,13 @@ func TestPublishingHostSettingsReplaceKeyRetestAndDisconnect(t *testing.T) {
 		t.Fatalf("disabled connection = %+v, want off and no automatic publishing", disabled)
 	}
 
-	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":true,"enabled":true}`)
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection/settings", adminToken, `{"auto_publish":false,"enabled":true}`)
 	if status != http.StatusOK {
 		t.Fatalf("enable = %d %s", status, body)
 	}
 	enabled := dataOf[deploy.HostConnection](t, body)
-	if !enabled.Enabled || !enabled.AutoPublish {
-		t.Fatalf("enabled connection = %+v", enabled)
+	if !enabled.Enabled || enabled.AutoPublish {
+		t.Fatalf("enabled connection = %+v, want enabled without automatic publishing", enabled)
 	}
 
 	var before []byte
@@ -317,9 +403,10 @@ func TestPublishingHostCredentialWritesNeedSecondStepProof(t *testing.T) {
 	}
 
 	hostStore := mustHostConnectionStore(t, pool)
-	if _, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
+	connection, err := hostStore.Connect(t.Context(), deploy.HostConnectionInput{
 		Kind: "cloudflare", AccountID: "acct-1", Project: "site", ProjectID: "project-id", Address: "https://site.pages.dev", CreatedBy: actorID,
-	}, "good-key"); err != nil {
+	}, "good-key")
+	if err != nil {
 		t.Fatal(err)
 	}
 	for _, action := range []preparedAction{
@@ -336,7 +423,7 @@ func TestPublishingHostCredentialWritesNeedSecondStepProof(t *testing.T) {
 	}
 
 	proofSecondStep(t, app, pool, cookie, secret)
-	if err := hostStore.Disconnect(t.Context()); err != nil {
+	if err := hostStore.Disconnect(t.Context(), connection.ID, connection.Restored); err != nil {
 		t.Fatal(err)
 	}
 	resp, body = sendProtected(t, app, cookie, connect, http.MethodPut)
@@ -354,10 +441,10 @@ func TestReenablingARestoredPublishingHostRetestsTheSavedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := hostStore.ReplaceToken(t.Context(), "bad-key"); err != nil {
+	if err := hostStore.ReplaceToken(t.Context(), connection.ID, connection.Restored, "bad-key"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, enabled = false, auto_publish = false`); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true, enabled = false, auto_publish = false`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -382,7 +469,7 @@ func TestReenablingARestoredPublishingHostSharesTheKeyCheckLimit(t *testing.T) {
 	}, "good-key"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, enabled = false, auto_publish = false`); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true, enabled = false, auto_publish = false`); err != nil {
 		t.Fatal(err)
 	}
 	check := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1"}`
@@ -417,7 +504,7 @@ func TestReenablingARestoredPublishingHostNeedsSecondStepProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, enabled = false, auto_publish = false`); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE host_connections SET restored = true, first_publish_done = true, enabled = false, auto_publish = false`); err != nil {
 		t.Fatal(err)
 	}
 	enable := preparedAction{path: "/api/v1/admin/integrations/publishing/connection/settings", body: `{"auto_publish":true,"enabled":true}`}

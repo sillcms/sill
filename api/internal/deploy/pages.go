@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // PagesPublisher uploads the newest static build to Cloudflare Pages.
@@ -31,6 +33,8 @@ type PagesPublisher struct {
 	// Connections is the admin-saved publishing connection used when the
 	// environment sets no Cloudflare credentials. Environment credentials win.
 	Connections *HostConnectionStore
+	// Host reads the stored connection's current project before each upload.
+	Host Host
 	// Active reports whether the site is in static mode.
 	Active ModeReader
 }
@@ -43,10 +47,12 @@ func (p *PagesPublisher) uploadTimeout() time.Duration {
 }
 
 type pagesCredentials struct {
-	accountID string
-	token     string
-	project   string
-	branch    string
+	accountID          string
+	token              string
+	project            string
+	branch             string
+	connectionID       uuid.UUID
+	connectionRestored bool
 }
 
 // publishCredentials chooses the operator's environment connection first. A
@@ -67,7 +73,24 @@ func (p *PagesPublisher) publishCredentials(ctx context.Context, manual bool) (p
 	if err != nil {
 		return pagesCredentials{}, false, false, fmt.Errorf("pages upload: read host connection: %w", err)
 	}
-	return pagesCredentials{accountID: stored.AccountID, token: stored.Token, project: stored.Project, branch: branch}, true, true, nil
+	return pagesCredentials{
+		accountID: stored.AccountID, token: stored.Token, project: stored.Project,
+		connectionID: stored.ConnectionID, connectionRestored: stored.ConnectionRestored,
+	}, true, true, nil
+}
+
+func (p *PagesPublisher) currentStoredProject(ctx context.Context, creds pagesCredentials) (HostProject, error) {
+	if p.Host == nil {
+		return HostProject{}, errors.New("stored connection has no publishing host client")
+	}
+	project, err := p.Host.Project(ctx, HostCredentials{Token: creds.token, AccountID: creds.accountID, Project: creds.project})
+	if err != nil {
+		return HostProject{}, err
+	}
+	if project.ProductionBranch == "" {
+		return HostProject{}, errors.New("host project has no production branch")
+	}
+	return project, nil
 }
 
 func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error {
@@ -108,6 +131,18 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return withReason(ReasonOther, fmt.Errorf("pages upload: no current static build: %w", err))
 	}
 	buildName := filepath.Base(buildDir)
+	if storedConnection {
+		project, err := p.currentStoredProject(ctx, creds)
+		if err != nil {
+			reason := ReasonOther
+			if errors.Is(err, ErrHostProjectMissing) {
+				reason = ReasonPagesProjectMissing
+			}
+			return recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, reason,
+				withReason(reason, fmt.Errorf("pages upload: read the stored host project: %w", err)))
+		}
+		creds.branch = project.ProductionBranch
+	}
 	if err := checkPagesBuildLimits(buildDir); err != nil {
 		var tagged *publisherError
 		if errors.As(err, &tagged) {
@@ -192,8 +227,12 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			withReason(ReasonPagesFailed, errors.New("pages upload finished without a deployment result")))
 	}
 	if storedConnection && event.Reason == "manual" {
-		if err := p.Connections.RecordManualPublish(ctx); err != nil {
-			return withReason(ReasonOther, fmt.Errorf("record the first manual pages publish: %w", err))
+		if err := p.Connections.RecordManualPublish(ctx, creds.connectionID, creds.connectionRestored); err != nil {
+			if errors.Is(err, ErrHostConnectionChanged) {
+				slog.WarnContext(ctx, "pages first-publish record skipped because the host connection changed", "event", "deploy.pages_first_publish_conflict")
+			} else {
+				return withReason(ReasonOther, fmt.Errorf("record the first manual pages publish: %w", err))
+			}
 		}
 	}
 	if err := writePagesState(outputDir, pagesState{

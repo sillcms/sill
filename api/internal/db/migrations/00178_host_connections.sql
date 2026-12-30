@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS host_connections (
     token_sealed bytea NOT NULL,
     account_id   text NOT NULL DEFAULT '' CHECK (char_length(account_id) <= 120),
     project      text NOT NULL DEFAULT '' CHECK (char_length(project) <= 120),
+    production_branch text NOT NULL DEFAULT '' CHECK (char_length(production_branch) <= 120),
     project_id   text NOT NULL DEFAULT '' CHECK (char_length(project_id) <= 120),
     address      text NOT NULL DEFAULT '' CHECK (char_length(address) <= 500),
     team_id      text NOT NULL DEFAULT '' CHECK (char_length(team_id) <= 120),

@@ -3,6 +3,8 @@ package deploy
 import (
 	"context"
 	"errors"
+
+	"github.com/google/uuid"
 )
 
 // HostCredentials are the unsealed secrets and identifiers a publishing host
@@ -12,6 +14,10 @@ type HostCredentials struct {
 	AccountID string
 	Project   string
 	Branch    string
+	// ConnectionID and ConnectionRestored identify the stored connection a
+	// publish read, so its completion record cannot land on a replacement.
+	ConnectionID       uuid.UUID
+	ConnectionRestored bool
 }
 
 // HostTestResult reports what a credential check reached.
