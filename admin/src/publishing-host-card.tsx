@@ -51,6 +51,9 @@ export function PublishingHostCard() {
       </Card>
     );
   }
+  if (query.data.environment) {
+    return <EnvironmentHostCard environment={query.data.environment} />;
+  }
   if (!query.data.connected) {
     return (
       <Card title="Connect a host" description="Sill builds the pages and uploads them to the host. Visitors keep reading them there, even while this server is off.">
@@ -78,6 +81,26 @@ export function PublishingHostCard() {
     );
   }
   return <ConnectedHostCard connection={query.data.connection} mayManage={mayManage} />;
+}
+
+
+function EnvironmentHostCard({ environment }: { environment: import('./publishing-host').PublishingHostEnvironment }) {
+  const address = safeHostAddress(environment.address);
+  return (
+    <Card title="Cloudflare Pages" actions={<Badge tone="ok">Connected</Badge>}>
+      <dl className="pg-dl">
+        <div className="pg-dl-row">
+          <dt>Address</dt>
+          <dd>{address ? <a href={address} target="_blank" rel="noreferrer">{environment.address}</a> : environment.address}</dd>
+        </div>
+        <div className="pg-dl-row">
+          <dt>Project</dt>
+          <dd>{environment.project}</dd>
+        </div>
+      </dl>
+      <p className="pg-note">The server’s configuration decides this connection.</p>
+    </Card>
+  );
 }
 
 function ConnectedHostCard({ connection, mayManage }: { connection: import('./publishing-host').PublishingHostConnection | null; mayManage: boolean }) {

@@ -4,6 +4,7 @@ import { api, type Fetcher } from './api';
 
 export type PublishingHostStatus = components['schemas']['PublishingHostStatus'];
 export type PublishingHostConnection = components['schemas']['PublishingHostConnection'];
+export type PublishingHostEnvironment = components['schemas']['PublishingHostEnvironment'];
 export type PublishingHostProject = components['schemas']['PublishingHostProject'];
 export type PublishingHostTestResult = components['schemas']['PublishingHostTestResult'];
 

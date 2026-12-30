@@ -715,3 +715,25 @@ test('the key is nowhere in the document, storage or query cache after closing a
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the connect dialog to close after connect');
   assertSecretGone();
 });
+
+test('an environment-configured connection is read-only and says the server configuration decides', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) {
+      return json({ connected: false, environment: { kind: 'cloudflare', project: 'env-site', address: 'https://env-site.pages.dev' }, connection: null });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('The server’s configuration decides this connection.') === true, 'the environment connection card');
+
+  const card = [...host.querySelectorAll('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  expect(card?.textContent).toContain('env-site');
+  expect(card?.querySelector('a[href="https://env-site.pages.dev"]')).not.toBeNull();
+  expect(card?.textContent).toContain('Connected');
+  expect(card?.textContent).not.toContain('Publish changes automatically');
+  expect(button(card as HTMLElement, 'Replace key')).toBeUndefined();
+  expect(button(card as HTMLElement, 'Disconnect')).toBeUndefined();
+});
