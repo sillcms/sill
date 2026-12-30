@@ -76,6 +76,26 @@ function run(over: Partial<DeployRun> = {}): DeployRun {
   };
 }
 
+function hostConnection(over: Record<string, unknown> = {}) {
+  return {
+    id: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001',
+    kind: 'cloudflare',
+    label: 'Cloudflare Pages',
+    key: 'saved',
+    account_id: 'account-1',
+    project: 'site-two',
+    project_id: 'p2',
+    address: 'https://site-two.pages.dev',
+    team_id: '',
+    auto_publish: false,
+    enabled: true,
+    restored: false,
+    created_at: '2026-12-17T09:00:00Z',
+    updated_at: '2026-12-17T09:00:00Z',
+    ...over,
+  };
+}
+
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify({ data }), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -369,4 +389,107 @@ test('a refused key shows the API field message beside the key and keeps it only
   expect(key.getAttribute('aria-invalid')).toBe('true');
   expect(key.value).toBe('cf-secret-key');
   expect(dialog().textContent).not.toContain('Choose the project');
+});
+
+
+async function openConnectDialog(host: HTMLElement) {
+  await waitFor(() => button(host, 'Connect Cloudflare Pages') !== undefined, 'the connect button');
+  await act(async () => button(host, 'Connect Cloudflare Pages')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the connect dialog');
+}
+
+async function pasteKey(keyText = 'cf-secret-key', account = 'account-1') {
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  const accountField = dialog().querySelector<HTMLInputElement>('input[name="account_id"]');
+  if (!key || !accountField) throw new Error('missing key or account field');
+  await fill(key, keyText);
+  await fill(accountField, account);
+  await act(async () => {
+    [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Check key')?.click();
+  });
+}
+
+test('an accepted key lists the projects and moves focus to the project choice', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({
+        ok: true,
+        projects: [
+          { id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' },
+          { id: 'p2', name: 'site-two', address: 'https://site-two.pages.dev', production_branch: 'main' },
+        ],
+      });
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey();
+  await waitFor(() => dialog().textContent?.includes('Choose the project') === true, 'the project step');
+
+  const select = dialog().querySelector<HTMLSelectElement>('select[name="project"]');
+  if (!select) throw new Error('no project select');
+  expect([...select.options].map((option) => option.value)).toEqual(['site-one', 'site-two']);
+  expect(select.value).toBe('site-one');
+  expect(dialog().textContent).toContain('The key works. Sill can publish with it.');
+  expect(dialog().textContent).toContain('Publishing replaces what is online there now.');
+  expect(dialog().textContent).not.toContain('New project');
+  expect(dialog().textContent).not.toContain('Create a new project');
+  expect(document.activeElement).toBe(select);
+  expect(dialog().querySelector('[role="status"]')?.textContent).toContain('The key works.');
+});
+
+
+async function chooseProject(name: string) {
+  const select = dialog().querySelector<HTMLSelectElement>('select[name="project"]');
+  if (!select) throw new Error('no project select');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(select, name);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+test('connect stores the checked key with the chosen project and closes the dialog', async () => {
+  let status: unknown = { connected: false, environment: null, connection: null };
+  const puts: unknown[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({
+        ok: true,
+        projects: [
+          { id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' },
+          { id: 'p2', name: 'site-two', address: 'https://site-two.pages.dev', production_branch: 'main' },
+        ],
+      });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body));
+      puts.push(body);
+      const connection = hostConnection({ project: body.project, project_id: body.project === 'site-two' ? 'p2' : 'p1' });
+      status = { connected: true, environment: null, connection };
+      return json(connection);
+    }
+    if (url.pathname.endsWith('/integrations/publishing') && (!init || !init.method || init.method === 'GET')) return json(status);
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey();
+  await waitFor(() => dialog().querySelector('select[name="project"]') !== null, 'the project select');
+  await chooseProject('site-two');
+  const connectButton = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect');
+  if (!connectButton) throw new Error('no Connect button');
+  expect(connectButton.disabled).toBe(false);
+  await act(async () => connectButton.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the dialog to close');
+
+  expect(puts).toEqual([{ kind: 'cloudflare', key: 'cf-secret-key', account_id: 'account-1', project: 'site-two' }]);
+  await waitFor(() => host.textContent?.includes('site-two') === true, 'the connected project');
+  expect(document.querySelector('input[name="key"]')).toBeNull();
 });

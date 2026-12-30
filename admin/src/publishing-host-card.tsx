@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { sessionQuery } from './api';
+import { formatDateTime } from './format';
+import { liveDeployQuery } from './home';
 import { can } from './capabilities';
 import { applyServerErrors } from './form-errors';
 import {
@@ -15,9 +17,10 @@ import {
 } from './publishing-host';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
+import { Switch } from './ui/Choice';
 import { Field, FormAlert, Input } from './ui/Field';
 import { Dialog } from './ui/Overlay';
-import { Card, EmptyState, LoadError } from './ui/Page';
+import { Card, LoadError } from './ui/Page';
 
 const cloudflareLine = 'Serves the site from Cloudflare’s network. The key can be limited to Pages.';
 const directUploadGuide = 'https://developers.cloudflare.com/pages/get-started/direct-upload/';
@@ -70,11 +73,60 @@ export function PublishingHostCard() {
       </Card>
     );
   }
+  return <ConnectedHostCard connection={query.data.connection} mayManage={mayManage} />;
+}
+
+function ConnectedHostCard({ connection, mayManage }: { connection: import('./publishing-host').PublishingHostConnection | null; mayManage: boolean }) {
+  const liveQuery = useQuery(liveDeployQuery);
+  if (!connection) return null;
+  const live = liveQuery.data?.live ?? null;
+  const address = safeHostAddress(connection.address);
   return (
     <Card title="Cloudflare Pages" actions={<Badge tone="ok">Connected</Badge>}>
-      <EmptyState title="Connected" />
+      <dl className="pg-dl">
+        <div className="pg-dl-row">
+          <dt>Address</dt>
+          <dd>{address ? <a href={address} target="_blank" rel="noreferrer">{connection.address}</a> : connection.address}</dd>
+        </div>
+        <div className="pg-dl-row">
+          <dt>Project</dt>
+          <dd>{connection.project}</dd>
+        </div>
+        <div className="pg-dl-row">
+          <dt>Last publish</dt>
+          <dd>{live ? <time dateTime={live.finished_at ?? live.started_at}>{formatDateTime(live.finished_at ?? live.started_at)}</time> : 'Not published yet'}</dd>
+        </div>
+        <div className="pg-dl-row">
+          <dt>Key</dt>
+          <dd>Saved and hidden</dd>
+        </div>
+      </dl>
+      <div className="pb-auto">
+        <div className="pb-auto-copy">
+          <span id="pb-auto-label">Publish changes automatically</span>
+          <span className="pg-note">{connection.auto_publish ? 'Every change that goes live in Sill is uploaded.' : 'Nothing is uploaded until you press Publish now.'}</span>
+        </div>
+        <Switch checked={connection.auto_publish} disabled={!mayManage} aria-labelledby="pb-auto-label">
+          <span className="ui-sr">Publish changes automatically</span>
+        </Switch>
+      </div>
+      {mayManage && (
+        <div className="pg-row">
+          <Button>Replace key</Button>
+          <Button variant="danger">Disconnect</Button>
+        </div>
+      )}
     </Card>
   );
+}
+
+function safeHostAddress(address: string): string | undefined {
+  try {
+    const url = new URL(address);
+    return url.protocol === 'https:' ? address : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const ConnectSchema = z.object({

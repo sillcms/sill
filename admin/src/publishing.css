@@ -250,3 +250,22 @@
   color: var(--ok, #17603e);
   font-size: var(--text-sm);
 }
+
+.pb-auto {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+}
+
+.pb-auto-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pb-auto-copy > span:first-child {
+  font-weight: 500;
+  color: var(--ink);
+}
