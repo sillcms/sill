@@ -40,6 +40,20 @@ test("the image endpoint takes only the transforms the site uses", async () => {
   }
 });
 
+
+test("the image endpoint takes the site icon's two PNG widths", () => {
+  for (const width of ["32", "180"]) {
+    expect(allowedTransform(new URLSearchParams(`href=${encodeURIComponent(file)}&w=${width}&f=png&q=85`))).toBe(true);
+  }
+  for (const query of [
+    `href=${encodeURIComponent(file)}&w=32&f=webp&q=85`,
+    `href=${encodeURIComponent(file)}&w=640&f=png&q=85`,
+    `href=${encodeURIComponent(file)}&w=181&f=png&q=85`,
+  ]) {
+    expect(allowedTransform(new URLSearchParams(query))).toBe(false);
+  }
+});
+
 test("the image endpoint takes an optional v of exactly 8 lowercase hex characters", async () => {
   expect(allowedTransform(new URLSearchParams(`${allowed}&v=0123abcd`))).toBe(true);
   const transform = await service.parseURL(new URL(`https://site.test/_image/?${allowed}&v=0123abcd`), imageConfig, logger);

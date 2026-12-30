@@ -157,9 +157,17 @@ type Config struct {
 	PurgeGate *PurgeGate
 }
 
+// SiteIcon is the chosen site icon as the front door links and serves it.
+type SiteIcon struct {
+	URL     string
+	Version string
+}
+
 // SiteBehavior is the part of the site settings the front door applies itself.
 type SiteBehavior struct {
 	MaintenanceMode bool
+	// SiteIcon is the chosen icon's media path and file version; empty while none is set.
+	SiteIcon SiteIcon
 	// RobotsTxt replaces the renderer's /robots.txt when not empty.
 	RobotsTxt string
 	// Static serves the build in StaticDir instead of the renderer. Without
@@ -405,6 +413,8 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		app.Get("/media/*", door.serveMedia)
 		app.Head("/media/*", door.serveMedia)
 	}
+	app.Get("/favicon.ico", door.serveFavicon)
+	app.Head("/favicon.ico", door.serveFavicon)
 	app.Get("/readyz", health.Ready(cfg.ReadyCheck))
 	app.Get("/preview/:token", door.servePreview)
 	app.Head("/preview/:token", door.servePreview)
@@ -504,20 +514,50 @@ func serveMaintenance(c fiber.Ctx, head bool) error {
 	return c.SendString("This site is down for maintenance. Please try again later.\n")
 }
 
+// serveFavicon answers the browser's fixed icon address from the settings
+// snapshot. A redirect an editor added for the address still wins.
+func (d *frontDoor) serveFavicon(c fiber.Ctx) error {
+	rule, hasRule := d.findRedirect(c, c.Path(), c.Path())
+	if hasRule && !rule.OnlyWhenMissing {
+		return d.serveRedirect(c, rule)
+	}
+	b, ok := d.behavior(c)
+	key, isMedia := strings.CutPrefix(b.SiteIcon.URL, "/media/")
+	if !ok || !isMedia || key == "" || d.media == nil {
+		if !ok && d.servesStatic(c) {
+			return d.handle(c)
+		}
+		if hasRule {
+			return d.serveFallbackRedirect(c, rule, c.Path())
+		}
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
+	}
+	// A permanent media redirect would keep sending browsers to the key of an
+	// icon the administrator has since replaced.
+	return d.serveMediaKey(c, key, false, "site")
+}
+
 func (d *frontDoor) serveMedia(c fiber.Ctx) error {
+	return d.serveMediaKey(c, c.Params("*"), true)
+}
+
+func (d *frontDoor) serveMediaKey(c fiber.Ctx, key string, publicRedirect bool, extraTags ...string) error {
 	logging.SetCacheStatus(c, "bypass")
-	key := c.Params("*")
 	// Browser uploads land under pending/ before they are checked.
 	if hasPendingSegment(key) {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
 	if tag := mediaTag("/media/" + key); tag != "" {
-		d.setCDNTags(c, []string{tag})
+		extraTags = append(extraTags, tag)
 	}
-	if public, ok := d.media.(mediaPublicURLer); ok {
-		if target := public.PublicURL(key); target != "" {
-			c.Set(fiber.HeaderLocation, target)
-			return c.SendStatus(fiber.StatusMovedPermanently)
+	d.setCDNTags(c, extraTags)
+	if publicRedirect {
+		if public, ok := d.media.(mediaPublicURLer); ok {
+			if target := public.PublicURL(key); target != "" {
+				c.Set(fiber.HeaderLocation, target)
+				return c.SendStatus(fiber.StatusMovedPermanently)
+			}
 		}
 	}
 	r, err := d.media.Open(requestContext(c), key)
@@ -1026,9 +1066,10 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 
 // Each transform costs the renderer a full decode of the original, so only
 // the exact URLs the site's images use are passed on: one of the srcset
-// widths in web/src/lib/media.ts, as WebP at quality 85. That leaves a fixed
-// set of copies per image for the cache to hold.
+// widths in web/src/lib/media.ts: WebP for pages, PNG for the site icon,
+// at quality 85. That leaves a fixed set of copies per image for the cache to hold.
 var imageWidths = []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"}
+var iconWidths = []string{"32", "180"}
 
 const (
 	imageFormat  = "webp"
@@ -1051,16 +1092,22 @@ var errImageRendersBusy = errors.New("image renders busy")
 // a version of any other shape is skipped.
 func ImagePaths(href string, versions ...string) []string {
 	href = url.QueryEscape(href)
-	paths := make([]string, 0, len(imageWidths)*(1+len(versions)))
-	for _, w := range imageWidths {
-		paths = append(paths, "/_image/?href="+href+"&w="+w+"&q="+imageQuality+"&f="+imageFormat)
+	paths := make([]string, 0, (len(imageWidths)+len(iconWidths))*(1+len(versions)))
+	for _, width := range imageWidths {
+		paths = append(paths, "/_image/?href="+href+"&w="+width+"&q="+imageQuality+"&f="+imageFormat)
+	}
+	for _, width := range iconWidths {
+		paths = append(paths, "/_image/?href="+href+"&w="+width+"&q="+imageQuality+"&f=png")
 	}
 	for _, v := range versions {
 		if !imageVersion.MatchString(v) {
 			continue
 		}
-		for _, w := range imageWidths {
-			paths = append(paths, "/_image/?href="+href+"&w="+w+"&q="+imageQuality+"&f="+imageFormat+"&v="+v)
+		for _, width := range imageWidths {
+			paths = append(paths, "/_image/?href="+href+"&w="+width+"&q="+imageQuality+"&f="+imageFormat+"&v="+v)
+		}
+		for _, width := range iconWidths {
+			paths = append(paths, "/_image/?href="+href+"&w="+width+"&q="+imageQuality+"&f=png&v="+v)
 		}
 	}
 	return paths
@@ -1095,11 +1142,13 @@ func canonicalImageQuery(raw, publicBase string) (query string, purgeable, ok bo
 			return "", false, false
 		}
 	}
-	if !imageHref(values.Get("href"), publicBase) || !slices.Contains(imageWidths, values.Get("w")) ||
-		values.Get("f") != imageFormat || values.Get("q") != imageQuality {
+	width := values.Get("w")
+	format := values.Get("f")
+	validFormat := (slices.Contains(imageWidths, width) && format == imageFormat) || (slices.Contains(iconWidths, width) && format == "png")
+	if !imageHref(values.Get("href"), publicBase) || !validFormat || values.Get("q") != imageQuality {
 		return "", false, false
 	}
-	listed := "href=" + url.QueryEscape(values.Get("href")) + "&w=" + values.Get("w") + "&q=" + imageQuality + "&f=" + imageFormat
+	listed := "href=" + url.QueryEscape(values.Get("href")) + "&w=" + width + "&q=" + imageQuality + "&f=" + format
 	return values.Encode(), raw == listed, true
 }
 

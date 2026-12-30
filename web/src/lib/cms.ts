@@ -431,6 +431,8 @@ export type SiteSettings = {
   bing_site_verification?: string;
   seo_templates?: TermSeoTemplates;
   default_share_image?: string;
+  /** The square PNG chosen in Settings; url is its site path. */
+  site_icon?: ThemeImage;
   language_fallback?: LanguageFallback;
   robots_txt?: string;
   languages: Record<string, LanguageSettings>;

@@ -19,7 +19,7 @@ export function settingSection(key: string): typeof settingsSections[number]['id
   if (key === 'scheduled_publishing' || key === 'render_mode' || key.startsWith('language_fallback')) return 'publishing';
   if (key.startsWith('cache_lifetime_seconds')) return 'cache';
   if (key === 'description' || key.endsWith('.description') || key.startsWith('seo_templates') ||
-    key === 'default_share_image_id' || key.endsWith('_site_verification') || key === 'robots_txt') return 'seo';
+    key === 'default_share_image_id' || key === 'site_icon_id' || key.endsWith('_site_verification') || key === 'robots_txt') return 'seo';
   return 'general';
 }
 

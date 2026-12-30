@@ -831,6 +831,8 @@ func TestImageEndpointAllowsOnlyKnownTransforms(t *testing.T) {
 		"href=" + a + "&w=640&h=320" + rest,
 		"href=" + a + "&w=640&f=avif&q=85",
 		"href=" + a + "&w=640&f=png&q=85",
+		"href=" + a + "&w=32&f=webp&q=85",
+		"href=" + a + "&w=180&f=webp&q=85",
 		"href=" + a + "&w=640&f=webp&q=90",
 		"href=" + a + "&w=640&w=750" + rest,
 		"href=" + a + "&w=640&fit=cover" + rest,
@@ -884,6 +886,8 @@ func TestImageEndpointAllowsOnlyKnownTransforms(t *testing.T) {
 		"href=" + a + "&w=1920" + rest,
 		"href=" + a + "&w=828" + rest,
 		"href=" + url.QueryEscape(cdn) + "&w=750" + rest,
+		"href=" + a + "&w=32&f=png&q=85",
+		"href=" + a + "&w=180&f=png&q=85",
 	} {
 		if status, _, _ := request(t, app, http.MethodGet, "/_image/?"+query, nil); status != http.StatusOK {
 			t.Errorf("/_image/?%s = %d, want 200", query, status)

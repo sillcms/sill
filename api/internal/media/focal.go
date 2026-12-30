@@ -94,9 +94,10 @@ type ThemeUse struct {
 // the other entries that use it, which the caller may not see, and the themes
 // that show it on every page while they are the site's theme.
 type Usage struct {
-	Uses   []Use      `json:"data"`
-	Hidden int        `json:"hidden"`
-	Themes []ThemeUse `json:"themes"`
+	Uses     []Use      `json:"data"`
+	Hidden   int        `json:"hidden"`
+	Themes   []ThemeUse `json:"themes"`
+	Settings []string   `json:"settings"`
 }
 
 // Usage lists the entries that show the file as their cover, in their
@@ -109,7 +110,11 @@ type Usage struct {
 // counted in Hidden.
 func (s *Store) Usage(ctx context.Context, id uuid.UUID, user *auth.User) (Usage, error) {
 	var live bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM media WHERE id=$1 AND status='live')`, id).Scan(&live); err != nil {
+	var shareImage bool
+	var siteIcon bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM media WHERE id=$1 AND status='live'),
+			EXISTS (SELECT 1 FROM site_settings WHERE seo_share_image_id=$1),
+			EXISTS (SELECT 1 FROM site_settings WHERE site_icon_id=$1)`, id).Scan(&live, &shareImage, &siteIcon); err != nil {
 		return Usage{}, err
 	}
 	if !live {
@@ -145,7 +150,13 @@ func (s *Store) Usage(ctx context.Context, id uuid.UUID, user *auth.User) (Usage
 		return Usage{}, err
 	}
 	defer rows.Close()
-	out := Usage{Uses: []Use{}, Themes: themeUses}
+	out := Usage{Uses: []Use{}, Themes: themeUses, Settings: []string{}}
+	if shareImage {
+		out.Settings = append(out.Settings, "Default share image")
+	}
+	if siteIcon {
+		out.Settings = append(out.Settings, "Site icon")
+	}
 	for rows.Next() {
 		var u Use
 		var visible bool
