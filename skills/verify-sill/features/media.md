@@ -1,7 +1,7 @@
 ---
 id: media
 sources: [admin/src/routes/_app/media.tsx, admin/src/media*.ts, admin/src/media*.tsx, admin/src/media-library.css, api/internal/media/**, api/internal/httpapi/media*.go, api/internal/storage/**]
-last-verified: 9cb921fc 2026-12-30
+last-verified: e25260e2 2026-12-30
 ---
 # Media library
 
