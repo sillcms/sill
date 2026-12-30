@@ -1334,8 +1334,13 @@ function changedElsewhere(host: HTMLElement): boolean {
 
 test('a conflict because someone else changed the connection refreshes the card instead of saving over it', async () => {
   let connection = hostConnection({ project: 'site-two' });
+  let refused = true;
   fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      if (!refused) {
+        connection = { ...connection, auto_publish: true };
+        return json(connection);
+      }
       connection = hostConnection({ first_publish_done: true, project: 'site-three', project_id: 'p3', address: 'https://site-three.pages.dev' });
       return Response.json(
         { detail: 'the publishing host connection changed since it was read' },
@@ -1355,6 +1360,11 @@ test('a conflict because someone else changed the connection refreshes the card 
   await waitFor(() => host.textContent?.includes('site-three') === true, 'the refreshed connection');
 
   expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+
+  refused = false;
+  await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
+  await waitFor(() => host.querySelector('[role="switch"]')?.getAttribute('aria-checked') === 'true', 'the switch after the change that was saved');
+  expect(changedElsewhere(host)).toBe(false);
 });
 
 test('turning on and replacing the key for a replaced project say to disconnect and connect again', async () => {
@@ -1639,6 +1649,9 @@ test('a replace-key conflict clears the key and shows the newest connection stat
   await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card after the conflict');
   expect(changedElsewhere(host)).toBe(true);
   expect(document.body.innerHTML).not.toContain('cf-replacement-secret');
+
+  await openConnectDialog(host);
+  expect(changedElsewhere(host)).toBe(false);
 });
 
 test('automatic publishing can be switched on after a successful publish', async () => {

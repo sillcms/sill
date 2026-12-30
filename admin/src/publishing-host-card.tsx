@@ -81,7 +81,10 @@ export function PublishingHostCard() {
             {mayManage && !uploadUnavailableReason && (
               <Dialog
                 open={connectOpen}
-                onOpenChange={setConnectOpen}
+                onOpenChange={(open) => {
+                  if (open) setChangedElsewhere(false);
+                  setConnectOpen(open);
+                }}
                 trigger={<Button variant="primary">Connect Cloudflare Pages</Button>}
                 size="lg"
                 title="Connect Cloudflare Pages"
@@ -189,7 +192,7 @@ function ConnectedHostCard({
     },
     onSuccess: async (disconnected) => {
       setDisconnectOpen(false);
-      if (!disconnected) onChangedElsewhere(true);
+      onChangedElsewhere(!disconnected);
       await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
     },
   });
@@ -199,6 +202,7 @@ function ConnectedHostCard({
     meta: { errorToast: false },
     onSuccess: (saved) => {
       setSettingsError('');
+      onChangedElsewhere(false);
       queryClient.setQueryData(publishingHostKeys.status(), (old: import('./publishing-host').PublishingHostStatus | undefined) =>
         old ? { ...old, connection: saved, connected: true } : old,
       );
@@ -231,11 +235,17 @@ function ConnectedHostCard({
 
   if (!connection) return null;
   const openReplaceDialog = (open: boolean) => {
-    if (open) setReplaceVersion(connection.version);
+    if (open) {
+      setReplaceVersion(connection.version);
+      onChangedElsewhere(false);
+    }
     setReplaceOpen(open);
   };
   const openDisconnectDialog = (open: boolean) => {
-    if (open) setDisconnectVersion(connection.version);
+    if (open) {
+      setDisconnectVersion(connection.version);
+      onChangedElsewhere(false);
+    }
     setDisconnectOpen(open);
   };
   const mayUseAutomatic = connection.first_publish_done;
