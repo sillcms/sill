@@ -493,3 +493,27 @@ test('connect stores the checked key with the chosen project and closes the dial
   await waitFor(() => host.textContent?.includes('site-two') === true, 'the connected project');
   expect(document.querySelector('input[name="key"]')).toBeNull();
 });
+
+
+test('a new connection shows its details and explains why automatic publishing is not available yet', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Not published yet') === true, 'the connected card');
+
+  expect(host.textContent).toContain('Connected');
+  expect(host.textContent).toContain('site-two');
+  expect(host.querySelector('a[href="https://site-two.pages.dev"]')).not.toBeNull();
+  expect(host.textContent).toContain('Saved and hidden');
+  expect(host.textContent).toContain('Publish changes automatically');
+  expect(host.textContent).toContain('Automatic publishing turns on after the first successful publish started by hand.');
+  const toggle = host.querySelector<HTMLElement>('[role="switch"]');
+  expect(toggle?.getAttribute('aria-disabled') === 'true' || toggle?.hasAttribute('disabled')).toBe(true);
+  expect(button(host, 'Replace key')).toBeDefined();
+  expect(button(host, 'Disconnect')).toBeDefined();
+});

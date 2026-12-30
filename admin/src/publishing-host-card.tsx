@@ -80,6 +80,7 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
   const liveQuery = useQuery(liveDeployQuery);
   if (!connection) return null;
   const live = liveQuery.data?.live ?? null;
+  const mayUseAutomatic = live !== null;
   const address = safeHostAddress(connection.address);
   return (
     <Card title="Cloudflare Pages" actions={<Badge tone="ok">Connected</Badge>}>
@@ -104,9 +105,15 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
       <div className="pb-auto">
         <div className="pb-auto-copy">
           <span id="pb-auto-label">Publish changes automatically</span>
-          <span className="pg-note">{connection.auto_publish ? 'Every change that goes live in Sill is uploaded.' : 'Nothing is uploaded until you press Publish now.'}</span>
+          <span className="pg-note">
+            {connection.auto_publish
+              ? 'Every change that goes live in Sill is uploaded.'
+              : mayUseAutomatic
+                ? 'Nothing is uploaded until you press Publish now.'
+                : 'Automatic publishing turns on after the first successful publish started by hand.'}
+          </span>
         </div>
-        <Switch checked={connection.auto_publish} disabled={!mayManage} aria-labelledby="pb-auto-label">
+        <Switch checked={connection.auto_publish} disabled={!mayManage || !mayUseAutomatic} aria-labelledby="pb-auto-label">
           <span className="ui-sr">Publish changes automatically</span>
         </Switch>
       </div>
