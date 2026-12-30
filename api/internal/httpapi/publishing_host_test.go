@@ -42,6 +42,16 @@ func TestPublishingHostDatabaseErrorIsNotNoConnection(t *testing.T) {
 	}
 }
 
+func TestPublishingHostKeyCheckReportsAMissingProject(t *testing.T) {
+	app, _ := newApp(t)
+
+	check := `{"kind":"cloudflare","key":"good-key","account_id":"acct-1","project":"missing"}`
+	status, body := request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/test", adminToken, check)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"project"`) {
+		t.Fatalf("missing project key check = %d %s, want 422 on project", status, body)
+	}
+}
+
 func TestPublishingHostConnectsOnlyAfterTheHostAcceptsTheKey(t *testing.T) {
 	app, pool := newApp(t)
 

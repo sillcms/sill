@@ -60,6 +60,12 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 			countRefusedPublishingKey(c, keyChecks, err)
 			return publishingHostError(err)
 		}
+		if in.Project != "" {
+			if _, err := host.Project(c.Context(), creds); err != nil {
+				countRefusedPublishingKey(c, keyChecks, err)
+				return publishingHostError(err)
+			}
+		}
 		return sendData(c, fiber.StatusOK, publishingHostTestResult{OK: true, Projects: projects})
 	})
 
