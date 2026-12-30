@@ -681,3 +681,31 @@ exit 1
 		t.Fatalf("wrangler invocations = %d, want the first failure and both retries", lines)
 	}
 }
+
+func TestPagesPublisherLeavesNoPartOfTheTokenWhereOutputIsCut(t *testing.T) {
+	outputDir := t.TempDir()
+	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
+	// 65,500 bytes, then the token over the 64 KiB mark.
+	command := writeFakeWrangler(t, t.TempDir(), `
+awk 'BEGIN { for (i = 0; i < 655; i++) printf "%099d\n", 0 }' >&2
+printf '%s' "$CLOUDFLARE_API_TOKEN" >&2
+exit 1
+`)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), command)
+	publisher.Token = "QzXv-made-up-token-of-forty-characters-1"
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the upload failure")
+	}
+	text := logs.String()
+	if !strings.Contains(text, "000000") {
+		t.Fatalf("server log misses the upload output:\n%.500s", text)
+	}
+	if strings.Contains(text, "QzXv") {
+		t.Fatalf("server log carries part of the token: %q", text[strings.Index(text, "QzXv"):])
+	}
+}

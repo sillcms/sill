@@ -134,7 +134,7 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
-		logPagesUploadOutput(ctx, stdout.String()+stderr.String(), p.Token, p.AccountID)
+		logPagesUploadOutput(ctx, stdout.redacted(p.Token)+stderr.redacted(p.Token), p.Token, p.AccountID)
 		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) {
 			return recordPagesFailure(outputDir, p.Project, p.SiteURL, buildName, event.runID, ReasonPagesTimedOut,
 				withReason(ReasonPagesTimedOut, fmt.Errorf("pages upload timed out after %s: %w", timeout, err)))
@@ -177,6 +177,21 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (b *limitedBuffer) String() string { return b.buf.String() }
+
+// redacted replaces the token and, when the output reached the limit, drops
+// the end, where the cut can have left the first part of a token.
+func (b *limitedBuffer) redacted(token string) string {
+	out := b.String()
+	if token == "" {
+		return out
+	}
+	full := len(out) == b.limit
+	out = strings.ReplaceAll(out, token, "[redacted]")
+	if full {
+		out = out[:max(0, len(out)-len(token)+1)]
+	}
+	return out
+}
 
 func logPagesUploadOutput(ctx context.Context, output, token, accountID string) {
 	if token != "" {
