@@ -105,19 +105,20 @@ A retry of a failed upload uses that run's build while it is still the current b
 
 Each upload makes a new deployment, and Sill deletes none. Every deployment keeps an address of its own, such as `https://abc123.example-site.pages.dev`, with the pages as they were at that upload. Cloudflare keeps a project's 100 most recent deployments and its current production deployment; it deletes other deployments after 30 days.
 
-After you unpublish something that must not stay readable, wait until the next upload has finished, then delete the older deployments. List them from the checkout, with the token and account id in the environment:
+After you unpublish something that must not stay readable, wait until the next upload has finished, then delete the older deployments. `wrangler pages deployment list` shows only the newest 25, so list them with Cloudflare's [API](https://developers.cloudflare.com/api/resources/pages/subresources/projects/subresources/deployments/methods/list/), which has pages. This needs `curl` and `jq`:
+
+```sh
+export CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token>
+curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/example-site/deployments?page=1" \
+  | jq -r 'if .success then .result[] | "\(.created_on) \(.id) \(.url)" else .errors end'
+```
+
+Repeat it with `page=2`, `page=3` and so on until a page is empty, and note the id of each deployment made before that upload. Note them all before you delete the first one, because deleting moves the others to earlier pages. Then delete each from the checkout:
 
 ```sh
 cd web
-CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token> \
-  ./node_modules/.bin/wrangler pages deployment list --project-name example-site
-```
-
-Delete each deployment made before that upload, by its id. The list shows the newest 25. After deleting, list again until no older deployment is left.
-
-```sh
-CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token> \
-  ./node_modules/.bin/wrangler pages deployment delete <deployment-id> --project-name example-site
+./node_modules/.bin/wrangler pages deployment delete <deployment-id> --project-name example-site
 ```
 
 Wrangler asks you to confirm. Add `--force` for a deployment that has a branch alias. Cloudflare does not delete the latest deployment of a branch. A deleted deployment's address stops working.
