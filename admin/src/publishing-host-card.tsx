@@ -1,17 +1,32 @@
-import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { z } from 'zod';
 import { sessionQuery } from './api';
 import { can } from './capabilities';
-import { publishingHostStatusQuery } from './publishing-host';
+import { applyServerErrors } from './form-errors';
+import {
+  connectPublishingHost,
+  publishingHostKeys,
+  publishingHostStatusQuery,
+  testPublishingHostKey,
+  type PublishingHostProject,
+} from './publishing-host';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
+import { Field, FormAlert, Input } from './ui/Field';
+import { Dialog } from './ui/Overlay';
 import { Card, EmptyState, LoadError } from './ui/Page';
 
 const cloudflareLine = 'Serves the site from Cloudflare’s network. The key can be limited to Pages.';
+const directUploadGuide = 'https://developers.cloudflare.com/pages/get-started/direct-upload/';
 
 export function PublishingHostCard() {
   const { data: me } = useSuspenseQuery(sessionQuery);
   const mayRead = can(me, 'integrations:read');
   const mayManage = can(me, 'integrations:manage');
+  const [connectOpen, setConnectOpen] = useState(false);
   const query = useQuery({ ...publishingHostStatusQuery, enabled: mayRead });
   if (!mayRead) return null;
   if (query.isError) {
@@ -38,7 +53,18 @@ export function PublishingHostCard() {
               <h3>Cloudflare Pages</h3>
               <p>{cloudflareLine}</p>
             </div>
-            {mayManage && <Button variant="primary">Connect Cloudflare Pages</Button>}
+            {mayManage && (
+              <Dialog
+                open={connectOpen}
+                onOpenChange={setConnectOpen}
+                trigger={<Button variant="primary">Connect Cloudflare Pages</Button>}
+                size="lg"
+                title="Connect Cloudflare Pages"
+                description="You do this once. After that, publishing is one click."
+              >
+                <ConnectCloudflareForm open={connectOpen} onClose={() => setConnectOpen(false)} />
+              </Dialog>
+            )}
           </li>
         </ul>
       </Card>
@@ -48,5 +74,162 @@ export function PublishingHostCard() {
     <Card title="Cloudflare Pages" actions={<Badge tone="ok">Connected</Badge>}>
       <EmptyState title="Connected" />
     </Card>
+  );
+}
+
+const ConnectSchema = z.object({
+  key: z.string(),
+  account_id: z.string(),
+  project: z.string(),
+});
+type ConnectValues = z.infer<typeof ConnectSchema>;
+const connectFields = ['key', 'account_id', 'project'] as const;
+
+function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const [projects, setProjects] = useState<PublishingHostProject[] | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const projectRef = useRef<HTMLSelectElement | null>(null);
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    clearErrors,
+    setValue,
+    getValues,
+    formState: { errors },
+  } = useForm<ConnectValues>({
+    resolver: zodResolver(ConnectSchema),
+    defaultValues: { key: '', account_id: '', project: '' },
+  });
+
+  const clearSecret = () => {
+    reset({ key: '', account_id: '', project: '' });
+    setProjects(null);
+  };
+
+  useEffect(() => {
+    if (!open) clearSecret();
+    // reset's identity changes with each render; the dialog's open state is the boundary.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    if (projects?.length) projectRef.current?.focus();
+  }, [projects]);
+
+  const projectRegistration = register('project');
+
+  const check = handleSubmit(async (values) => {
+    clearErrors();
+    setChecking(true);
+    try {
+      const result = await testPublishingHostKey({ key: values.key, account_id: values.account_id });
+      const list = result.projects ?? [];
+      setProjects(list);
+      setValue('project', list[0]?.name ?? '');
+    } catch (err) {
+      setProjects(null);
+      applyServerErrors(err, setError, connectFields);
+    } finally {
+      setChecking(false);
+    }
+  });
+
+  const connect = handleSubmit(async (values) => {
+    clearErrors();
+    setConnecting(true);
+    try {
+      await connectPublishingHost({ key: values.key, account_id: values.account_id, project: values.project });
+      clearSecret();
+      await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
+      onClose();
+    } catch (err) {
+      applyServerErrors(err, setError, connectFields);
+    } finally {
+      setConnecting(false);
+    }
+  });
+
+  return (
+    <form className="pb-connect" noValidate onSubmit={(event) => event.preventDefault()}>
+      <FormAlert errors={errors} />
+      <section className="pb-step">
+        <span className="pb-step-no" aria-hidden>1</span>
+        <div className="pb-step-body">
+          <h3>Create a key at Cloudflare</h3>
+          <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">
+            Open API tokens at Cloudflare
+          </a>
+          <ol>
+            <li>Choose Create Token, then Create Custom Token.</li>
+            <li>Under Permissions pick Account, Cloudflare Pages, Edit. Add nothing else.</li>
+            <li>Under Account Resources pick only your account, then create the token and copy it.</li>
+          </ol>
+          <p className="pg-note">
+            Create a Direct Upload project at Cloudflare first. Such a project cannot be switched to Git later.{' '}
+            <a href={directUploadGuide} target="_blank" rel="noreferrer">
+              Cloudflare's Direct Upload guide
+            </a>
+          </p>
+        </div>
+      </section>
+      <section className="pb-step">
+        <span className="pb-step-no" aria-hidden>2</span>
+        <div className="pb-step-body">
+          <h3>Paste the key</h3>
+          <Field label="API token" error={errors.key?.message} description="Stored encrypted and never shown again. You can replace or remove it at any time.">
+            <Input type="password" autoComplete="off" spellCheck={false} {...register('key')} />
+          </Field>
+          <Field label="Account ID" error={errors.account_id?.message} description="Copy it from the Cloudflare dashboard's address bar.">
+            <Input autoComplete="off" autoCapitalize="none" spellCheck={false} {...register('account_id')} />
+          </Field>
+          {projects ? (
+            <p role="status" className="pb-good">
+              The key works. Sill can publish with it.
+            </p>
+          ) : (
+            <div className="pg-row">
+              <Button variant="primary" onClick={() => void check()} busy={checking}>
+                {checking ? 'Checking…' : 'Check key'}
+              </Button>
+            </div>
+          )}
+        </div>
+      </section>
+      {projects && (
+        <section className="pb-step">
+          <span className="pb-step-no" aria-hidden>3</span>
+          <div className="pb-step-body">
+            <h3>Choose the project</h3>
+            <Field label="Project" error={errors.project?.message} description="Publishing replaces what is online there now.">
+              <select
+                className="ui-inp"
+                {...projectRegistration}
+                ref={(node) => {
+                  projectRegistration.ref(node);
+                  projectRef.current = node;
+                }}
+              >
+                {projects.map((project) => (
+                  <option key={project.id || project.name} value={project.name}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <div className="pg-row">
+              <Button variant="primary" onClick={() => void connect()} busy={connecting} disabled={!getValues('project')}>
+                {connecting ? 'Connecting…' : 'Connect'}
+              </Button>
+              <Button onClick={onClose}>Cancel</Button>
+            </div>
+          </div>
+        </section>
+      )}
+      {!projects && <Button onClick={onClose}>Cancel</Button>}
+    </form>
   );
 }

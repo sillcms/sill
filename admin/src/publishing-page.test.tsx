@@ -313,3 +313,60 @@ test('with nothing connected, the host card offers only Cloudflare Pages', async
   expect(host.textContent?.toLowerCase()).not.toContain('coming soon');
   expect(calls).toContain('GET /integrations/publishing');
 });
+
+
+async function fill(field: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+function dialog(): HTMLElement {
+  const found = document.querySelector<HTMLElement>('[role="dialog"]');
+  if (!found) throw new Error('no dialog');
+  return found;
+}
+
+test('a refused key shows the API field message beside the key and keeps it only in the open dialog', async () => {
+  const sent: unknown[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json(
+        { detail: 'validation failed', errors: [{ field: 'key', message: 'the host refused the API key' }] },
+        { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+      );
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => button(host, 'Connect Cloudflare Pages') !== undefined, 'the connect button');
+  await act(async () => button(host, 'Connect Cloudflare Pages')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the connect dialog');
+
+  expect(dialog().textContent).toContain('Create a key at Cloudflare');
+  expect(dialog().textContent).toContain('Choose Create Token, then Create Custom Token.');
+  expect(dialog().textContent).toContain('Create a Direct Upload project at Cloudflare first. Such a project cannot be switched to Git later.');
+  expect(dialog().querySelector<HTMLAnchorElement>('a[href="https://dash.cloudflare.com/profile/api-tokens"]')?.textContent).toBe('Open API tokens at Cloudflare');
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  const account = dialog().querySelector<HTMLInputElement>('input[name="account_id"]');
+  if (!key || !account) throw new Error('missing key or account field');
+  expect(key.type).toBe('password');
+  expect(key.autocomplete).toBe('off');
+  await fill(key, 'cf-secret-key');
+  await fill(account, 'account-1');
+  await act(async () => {
+    [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Check key')?.click();
+  });
+  await waitFor(() => dialog().textContent?.includes('the host refused the API key') === true, 'the refused-key message');
+
+  expect(sent).toEqual([{ kind: 'cloudflare', key: 'cf-secret-key', account_id: 'account-1' }]);
+  expect(key.closest('.ui-field')?.textContent).toContain('the host refused the API key');
+  expect(key.getAttribute('aria-invalid')).toBe('true');
+  expect(key.value).toBe('cf-secret-key');
+  expect(dialog().textContent).not.toContain('Choose the project');
+});
