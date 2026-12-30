@@ -1,5 +1,5 @@
 import type { PTObject } from '../pt/convert';
-import { slugify, slugifyKept } from '../slug';
+import { canonicalSlug, slugify, slugifyKept } from '../slug';
 import { bodyHeadings, type Heading, headingLevel } from './headings';
 
 export type CheckStatus = 'good' | 'warn' | 'bad';
@@ -116,8 +116,9 @@ function keywordChecks(input: AnalysisInput, seoTitle: string, blocks: TextBlock
   // A keyword with no letters has no slug form to look for; accented keywords
   // count in both their kept spelling and the accent-free suggestion.
   if (slugForms.length > 0) {
+    const stored = canonicalSlug(input.slug) ?? input.slug;
     checks.push(
-      slugForms.some((form) => `-${input.slug}-`.includes(`-${form}-`))
+      slugForms.some((form) => `-${stored}-`.includes(`-${form}-`))
         ? { id: 'keyword-slug', status: 'good', message: 'The focus keyword is in the slug.' }
         : { id: 'keyword-slug', status: 'warn', message: `Put the focus keyword in the slug, e.g. "${slugKeyword}".` },
     );
