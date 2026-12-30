@@ -979,3 +979,28 @@ test('a replace-key conflict clears the key and shows the newest connection stat
   await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card after the conflict');
   expect(document.body.innerHTML).not.toContain('cf-replacement-secret');
 });
+
+test('automatic publishing can be switched on after a successful publish', async () => {
+  const puts: unknown[] = [];
+  let connection = hostConnection();
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/connection/settings')) {
+      const body = JSON.parse(String(init?.body));
+      puts.push(body);
+      connection = hostConnection({ auto_publish: Boolean(body.auto_publish), enabled: Boolean(body.enabled) });
+      return json(connection);
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.querySelector('[role="switch"]') !== null, 'the automatic publishing switch');
+  await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
+  await waitFor(() => host.textContent?.includes('Every change that goes live in Sill is uploaded.') === true, 'automatic publishing on');
+
+  expect(puts).toEqual([{ auto_publish: true, enabled: true }]);
+  expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
+});

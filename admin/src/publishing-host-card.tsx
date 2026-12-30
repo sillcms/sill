@@ -111,6 +111,7 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
   const historyQuery = useQuery(deployHistoryQuery(1));
   const [settingsError, setSettingsError] = useState('');
   const [conflictNotice, setConflictNotice] = useState(false);
+  const settingsBusy = useRef(false);
   const refreshAfterConflict = async () => {
     await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
   };
@@ -135,6 +136,9 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
       queryClient.setQueryData(publishingHostKeys.status(), (old: import('./publishing-host').PublishingHostStatus | undefined) =>
         old ? { ...old, connection: saved, connected: true } : old,
       );
+    },
+    onSettled: () => {
+      settingsBusy.current = false;
     },
     onError: (err) => {
       if (err instanceof ApiError && err.status === 409) {
@@ -239,7 +243,11 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
         <Switch
           checked={connection.auto_publish}
           disabled={!mayManage || !mayUseAutomatic || connection.restored || settings.isPending}
-          onCheckedChange={(next) => settings.mutate({ auto_publish: next, enabled: connection.enabled })}
+          onCheckedChange={(next) => {
+            if (settingsBusy.current) return;
+            settingsBusy.current = true;
+            settings.mutate({ auto_publish: next, enabled: connection.enabled });
+          }}
           aria-labelledby="pb-auto-label"
         >
           <span className="ui-sr">Publish changes automatically</span>
