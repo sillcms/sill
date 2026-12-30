@@ -138,7 +138,7 @@ The API host needs the same build prerequisites as static mode even while the si
 
 The files are made for the site address the build used. Links, canonical addresses and the site map use `SITE_URL`, so change that address and create the files again before uploading them somewhere else. Publishing another change does not change a ZIP that was already made; create and upload it again when visitors should see the change.
 
-Unpack `site.zip` and upload everything inside it, including hidden files and directories, to the folder the web server shows to visitors. Do not upload the ZIP file itself as a page. The export includes the pages, styles, scripts, search index, media used by the build, `404.html`, `_redirects` and `_headers`.
+Unpack `site.zip` and upload everything inside it, including hidden files and directories, to the folder the web server shows to visitors. Do not upload the ZIP file itself as a page. With a newer ZIP, replace the whole folder, or sync it so that files missing from the ZIP are deleted. Files copied over an older upload leave unpublished pages and deleted media online at their old addresses. The export includes the pages, styles, scripts, search index, media used by the build, `404.html`, `_redirects` and `_headers`.
 
 ### Redirects, headers and the 404 page on the web server
 
