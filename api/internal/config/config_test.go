@@ -895,18 +895,47 @@ func TestLoadReadsSessionEncryptionKey(t *testing.T) {
 
 func TestLoadReadsTOTPEncryptionKeyAndIssuer(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("TOTP_ENCRYPTION_KEY", "1234567890123456")
+	t.Setenv("TOTP_ENCRYPTION_KEY", "k9vW2xQ8zR4yT7uI")
 	t.Setenv("TOTP_ISSUER", "Example CMS")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.TOTPEncryptionKey != "1234567890123456" || cfg.TOTPIssuer != "Example CMS" {
+	if cfg.TOTPEncryptionKey != "k9vW2xQ8zR4yT7uI" || cfg.TOTPIssuer != "Example CMS" {
 		t.Fatalf("TOTP config = %q %q", cfg.TOTPEncryptionKey, cfg.TOTPIssuer)
 	}
 	t.Setenv("TOTP_ENCRYPTION_KEY", "short")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load succeeded with a short TOTP_ENCRYPTION_KEY")
+	}
+}
+
+func TestLoadRefusesGuessableTOTPEncryptionKey(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, tt := range []struct {
+		name string
+		key  string
+		load bool
+	}{
+		{"a random key", "k9vW2xQ8zR4yT7uI", true},
+		{"unset", "", true},
+		{"a rising digit run", "1234567890123456", false},
+		{"a falling run", "fedcba9876543210", false},
+		{"a common word", "password7x2m9k4p", false},
+		{"a keyboard row", "qwertyuiopasdfgh", false},
+		{"a repeated pattern", "abababababababab", false},
+		{"fewer than four different characters", "aaaaaaaaaaaaaaaa", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("TOTP_ENCRYPTION_KEY", tt.key)
+			_, err := Load()
+			if tt.load && err != nil {
+				t.Fatalf("Load refused TOTP_ENCRYPTION_KEY %q: %v", tt.key, err)
+			}
+			if !tt.load && (err == nil || !strings.Contains(err.Error(), "TOTP_ENCRYPTION_KEY is too easy to guess")) {
+				t.Fatalf("TOTP_ENCRYPTION_KEY %q: err = %v, want a refusal", tt.key, err)
+			}
+		})
 	}
 }
 

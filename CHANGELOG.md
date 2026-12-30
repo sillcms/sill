@@ -216,6 +216,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - A page's FAQ structured data follows the **Page type (article or page)** switch in Settings → Agents.
 - A webhook delivery whose last attempt was cut off no longer stays **Pending** for good, and a resend that was held back still counts in the limit.
 - The body editor numbers lists as the published page does. In a right-to-left entry the SEO fields and the **New entry** form follow the entry's direction.
+- The server refuses a `TOTP_ENCRYPTION_KEY` that is easy to guess, as it does for `SESSION_ENCRYPTION_KEY`. If yours is refused, follow the [upgrade steps](docs/api/upgrading.md#replace-a-totp_encryption_key-the-start-check-refuses) before you upgrade: a new key can't read the saved authenticator secrets.
 - The links and references lists read an address the way the site does, escapes and `..` included.
 - Merging or deleting terms no longer runs into a deadlock with entries that are saved at the same time.
 - When the storage answers a media replace with an error but finishes the write later, the old file is put back again.
