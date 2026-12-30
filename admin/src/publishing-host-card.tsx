@@ -153,8 +153,14 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
       }
     },
   });
-  if (!connection) return null;
   const live = liveQuery.data?.live ?? null;
+  const firstLive = useRef<number | null | undefined>(undefined);
+  useEffect(() => {
+    // The first answer is this visit's baseline; only a newer live run is announced as just published.
+    if (firstLive.current === undefined && liveQuery.data) firstLive.current = live?.id ?? null;
+  }, [live?.id, liveQuery.data]);
+
+  if (!connection) return null;
   const mayUseAutomatic = live !== null;
   const address = safeHostAddress(connection.address);
   const off = connection.restored || !connection.enabled;
@@ -164,7 +170,8 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
   const failed = off ? null : (liveQuery.data?.latest_failed ?? null);
   const failureText = failed ? publishFailureText(failed.failure_reason, live) : '';
   const keyRefused = failed?.failure_reason === PAGES_TOKEN_REFUSED;
-  const published = !off && !publishing && !failed && live !== null;
+  const liveNow = !off && !publishing && !failed && live !== null;
+  const justPublished = liveNow && firstLive.current !== undefined && live?.id !== firstLive.current;
   return (
     <Card
       title="Cloudflare Pages"
@@ -175,7 +182,7 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
           <Badge tone="info">Publishing</Badge>
         ) : failed ? (
           <Badge tone="err">Last publish failed</Badge>
-        ) : published ? (
+        ) : liveNow ? (
           <Badge tone="ok">Live</Badge>
         ) : (
           <Badge tone="ok">Connected</Badge>
@@ -187,7 +194,7 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
           {failureText}
         </p>
       )}
-      {published && (
+      {justPublished && (
         <p role="status" className="pb-good">
           Published. The new version is online.
         </p>

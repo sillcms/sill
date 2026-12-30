@@ -8,6 +8,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
 import { type DeployHook, type DeployRun, deployKeys } from './deploys';
+import { homeKeys } from './home';
 import { routeTree } from './routeTree.gen';
 
 // The real route tree mounts the shell, which opens the admin event stream.
@@ -645,6 +646,32 @@ test('a running publish is announced on the host card', async () => {
 });
 
 test('a finished publish is announced live on the host card', async () => {
+  let live: DeployRun | null = null;
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json(live ? [live] : []);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Not published yet') === true, 'the unpublished card');
+  expect(host.textContent).not.toContain('Published. The new version is online.');
+
+  live = run({ id: 1 });
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: homeKeys.live() });
+  });
+  await waitFor(() => host.textContent?.includes('Published. The new version is online.') === true, 'the published state');
+
+  const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
+  if (!card) throw new Error('no Cloudflare Pages card');
+  expect(card?.textContent).toContain('Live');
+  expect(card?.querySelector('[role="status"]')?.textContent).toBe('Published. The new version is online.');
+  expect(card?.textContent).not.toContain('Last publish failed');
+});
+
+test('a live publish already present when the page opens is not announced as new', async () => {
   fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
     if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
@@ -653,13 +680,13 @@ test('a finished publish is announced live on the host card', async () => {
     return undefined;
   });
   const { host } = await mount('administrator', '/publishing');
-  await waitFor(() => host.textContent?.includes('Published. The new version is online.') === true, 'the published state');
+  await waitFor(() => host.textContent?.includes('Saved and hidden') === true, 'the connected card');
 
   const card = [...host.querySelectorAll<HTMLElement>('.pg-card')].find((el) => el.textContent?.includes('Cloudflare Pages'));
   if (!card) throw new Error('no Cloudflare Pages card');
   expect(card?.textContent).toContain('Live');
-  expect(card?.querySelector('[role="status"]')?.textContent).toBe('Published. The new version is online.');
-  expect(card?.textContent).not.toContain('Last publish failed');
+  expect(card?.textContent).toContain('Last publish');
+  expect(card?.textContent).not.toContain('Published. The new version is online.');
 });
 
 test('a publish refused by the host key makes Replace key the main action', async () => {
