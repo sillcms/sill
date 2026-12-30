@@ -126,7 +126,6 @@ sh -eu <<'EOF'
 docker stop sill
 old_image=$(docker inspect sill --format '{{.Image}}')
 docker volume create sill-data-new
-trap 'docker rm -f sill-move-db >/dev/null 2>&1 || true' EXIT
 docker run -d --name sill-move-db --network none \
   -v sill-data:/old \
   -v sill-data-new:/data \
@@ -135,6 +134,7 @@ docker run -d --name sill-move-db --network none \
     chmod 700 /tmp/postgres-run &&
     exec /usr/lib/postgresql/$PG_MAJOR/bin/postgres -D /old/postgres -k /tmp/postgres-run -c listen_addresses= -c unix_socket_permissions=0700
   '
+trap 'docker rm -f sill-move-db >/dev/null 2>&1 || true' EXIT
 ready=no
 for i in $(seq 1 30); do
   if docker exec sill-move-db pg_isready -h /tmp/postgres-run -U cms -d postgres >/dev/null 2>&1; then
@@ -170,7 +170,6 @@ Start a temporary container that runs only PostgreSQL on the new volume. Run the
 
 ```sh
 sh -eu <<'EOF'
-trap 'docker rm -f sill-restore-db >/dev/null 2>&1 || true' EXIT
 docker run -d --name sill-restore-db --network none \
   -v sill-data-new:/data \
   -v "$PWD:/src:ro" \
@@ -182,6 +181,7 @@ docker run -d --name sill-restore-db --network none \
     fi &&
     exec /usr/lib/postgresql/$PG_MAJOR/bin/postgres -D /data/postgres -k /data/postgres-run -c listen_addresses= -c unix_socket_permissions=0700
   '
+trap 'docker rm -f sill-restore-db >/dev/null 2>&1 || true' EXIT
 ready=no
 for i in $(seq 1 30); do
   if docker exec sill-restore-db pg_isready -h /data/postgres-run -U cms -d postgres >/dev/null 2>&1; then
