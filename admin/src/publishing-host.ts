@@ -8,6 +8,18 @@ export type PublishingHostEnvironment = components['schemas']['PublishingHostEnv
 export type PublishingHostProject = components['schemas']['PublishingHostProject'];
 export type PublishingHostTestResult = components['schemas']['PublishingHostTestResult'];
 
+
+export const PAGES_TOKEN_REFUSED = 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.';
+export const PAGES_TOO_LARGE = 'The site is too large for Cloudflare Pages.';
+export const PAGES_NOT_SIGNED_IN = 'The Cloudflare Pages upload is not signed in.';
+export const PAGES_PROJECT_MISSING = 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`.';
+export const PAGES_TIMED_OUT = 'The Cloudflare Pages upload took longer than the upload timeout.';
+export const PAGES_FAILED = 'The Cloudflare Pages upload failed; the server log has the details.';
+
+export function isCloudflarePagesFailure(reason: string): boolean {
+  return [PAGES_TOKEN_REFUSED, PAGES_TOO_LARGE, PAGES_NOT_SIGNED_IN, PAGES_PROJECT_MISSING, PAGES_TIMED_OUT, PAGES_FAILED].includes(reason);
+}
+
 export const publishingHostKeys = {
   all: ['publishing-host'] as const,
   status: () => [...publishingHostKeys.all, 'status'] as const,

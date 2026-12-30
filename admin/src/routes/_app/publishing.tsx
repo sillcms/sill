@@ -45,8 +45,8 @@ import {
 import { can, type HasCapabilities } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { durationText, homeKeys, liveDeployQuery, type DeployLiveState } from '../../home';
-import { isCloudflarePagesFailure, PublishingHostCard } from '../../publishing-host-card';
-import { publishingHostStatusQuery } from '../../publishing-host';
+import { PublishingHostCard } from '../../publishing-host-card';
+import { isCloudflarePagesFailure, publishingHostStatusQuery } from '../../publishing-host';
 import { showToast } from '../../toast';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
