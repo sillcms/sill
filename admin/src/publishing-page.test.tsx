@@ -544,3 +544,20 @@ test('a server refusal of automatic publishing is shown on the card without a to
   expect(card?.textContent).toContain('automatic publishing needs a successful manual publish first');
   expect(document.body.textContent).not.toContain('Update Cloudflare Pages');
 });
+
+test('a running publish is announced on the host card', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ connected: true, environment: null, connection: hostConnection() });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([run({ id: 2, status: 'running', finished_at: null, duration_ms: null, pages_total: 61, pages_done: 38 })]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.textContent?.includes('Uploading the files') === true, 'the publishing state');
+
+  expect(host.textContent).toContain('Publishing');
+  expect(host.textContent).toContain('Visitors keep seeing the last version until the new one is ready. You can leave this page.');
+  expect(host.querySelector('[role="progressbar"][aria-label="Publish progress"]')).not.toBeNull();
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Uploading the files');
+});

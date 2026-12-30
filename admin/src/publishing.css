@@ -269,3 +269,45 @@
   font-weight: 500;
   color: var(--ink);
 }
+
+
+.pb-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.pb-progress-line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-12);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.pb-progress-line span:last-child {
+  color: var(--mut);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-progressbar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line2);
+  overflow: hidden;
+}
+
+.pb-progressbar span {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--acc);
+}
+
+.pb-progress p {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--mut);
+}

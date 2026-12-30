@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { ApiError, errorText, sessionQuery } from './api';
 import { formatDateTime } from './format';
 import { liveDeployQuery } from './home';
+import { deployHistoryQuery, pageCount } from './deploys';
 import { can } from './capabilities';
 import { applyServerErrors } from './form-errors';
 import {
@@ -80,6 +81,7 @@ export function PublishingHostCard() {
 function ConnectedHostCard({ connection, mayManage }: { connection: import('./publishing-host').PublishingHostConnection | null; mayManage: boolean }) {
   const queryClient = useQueryClient();
   const liveQuery = useQuery(liveDeployQuery);
+  const historyQuery = useQuery(deployHistoryQuery(1));
   const [settingsError, setSettingsError] = useState('');
   const settings = useMutation({
     mutationFn: (input: { auto_publish: boolean; enabled: boolean }) => updatePublishingHostSettings(input),
@@ -102,8 +104,26 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
   const live = liveQuery.data?.live ?? null;
   const mayUseAutomatic = live !== null;
   const address = safeHostAddress(connection.address);
+  const publishing = historyQuery.data?.runs.find(
+    (entry) => entry.status === 'running' && (entry.kind === 'publish' || entry.kind === 'republish'),
+  );
   return (
-    <Card title="Cloudflare Pages" actions={<Badge tone="ok">Connected</Badge>}>
+    <Card
+      title="Cloudflare Pages"
+      actions={publishing ? <Badge tone="info">Publishing</Badge> : <Badge tone="ok">Connected</Badge>}
+    >
+      {publishing && (
+        <div role="status" className="pb-progress">
+          <div className="pb-progress-line">
+            <span>Uploading the files</span>
+            <span>{pageCount(publishing.pages_done, publishing.pages_total) ?? ''}</span>
+          </div>
+          <div role="progressbar" aria-label="Publish progress" className="pb-progressbar">
+            <span />
+          </div>
+          <p>Visitors keep seeing the last version until the new one is ready. You can leave this page.</p>
+        </div>
+      )}
       <dl className="pg-dl">
         <div className="pg-dl-row">
           <dt>Address</dt>
@@ -147,7 +167,7 @@ function ConnectedHostCard({ connection, mayManage }: { connection: import('./pu
           {settingsError}
         </p>
       )}
-      {mayManage && (
+      {mayManage && !publishing && (
         <div className="pg-row">
           <Button>Replace key</Button>
           <Button variant="danger">Disconnect</Button>
