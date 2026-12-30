@@ -20,6 +20,19 @@ var (
 	ErrExists   = errors.New("storage object already exists")
 )
 
+// HasPendingSegment reports whether any segment of a decoded key or path is
+// "pending" in any letter case. Such an object has not been checked, or is the
+// old version of a replaced file, so nothing may serve or publish it. A store
+// or gateway that folds case would otherwise serve it under another spelling.
+func HasPendingSegment(key string) bool {
+	for segment := range strings.SplitSeq(key, "/") {
+		if strings.EqualFold(segment, "pending") {
+			return true
+		}
+	}
+	return false
+}
+
 type Driver interface {
 	Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error
 	Open(ctx context.Context, key string) (io.ReadCloser, error)

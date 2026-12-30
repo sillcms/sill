@@ -411,6 +411,9 @@ func staticMediaKey(raw string) (string, bool) {
 	if key == "" || strings.ContainsRune(key, '\\') || strings.ContainsFunc(key, unicode.IsControl) || !utf8.ValidString(key) {
 		return "", false
 	}
+	if storage.HasPendingSegment(key) {
+		return "", false
+	}
 	for _, segment := range strings.Split(key, "/") {
 		if segment == "" || segment == "." || segment == ".." {
 			return "", false

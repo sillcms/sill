@@ -762,3 +762,52 @@ printf '<h1>build %s</h1>' "$count" > "$ASTRO_OUT_DIR/index.html"
 		t.Fatalf("static builds after retrying a successful static-only publish = %s, want 2", buildCount)
 	}
 }
+
+func TestStaticPublisherNeverCopiesPendingUploads(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	local, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		"pending/2026/12/lower.png", "Pending/2026/12/upper.png", "pending/2026/12/escaped.png",
+		"pending/replace/old.png", "2026/pending/inner.png",
+	} {
+		if err := local.Put(t.Context(), key, strings.NewReader("unchecked"), 9, "image/png"); err != nil {
+			t.Fatalf("store %s: %v", key, err)
+		}
+	}
+	driver := &staticRecordingDriver{Driver: local}
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+cat > "$ASTRO_OUT_DIR/index.html" <<'EOF'
+<img src="/media/pending/2026/12/lower.png">
+<img src="/media/Pending/2026/12/upper.png">
+<img src="/media/%70ending/2026/12/escaped.png">
+<img src="/media/pending/replace/old.png">
+<img src="/media/2026/pending/inner.png">
+EOF
+`)
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	publisher.Media = driver
+
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	current := currentStaticBuild(t, outputDir)
+	if _, err := os.Stat(filepath.Join(current, "media")); !os.IsNotExist(err) {
+		t.Fatalf("build has a media folder (stat error %v), want no pending copies", err)
+	}
+	if len(driver.keys) != 0 {
+		t.Fatalf("storage was asked for %#v, want nothing", driver.keys)
+	}
+	page, err := os.ReadFile(filepath.Join(current, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(page), `<img src="/media/pending/2026/12/lower.png">`) {
+		t.Fatalf("page = %q, want the link kept", page)
+	}
+}
