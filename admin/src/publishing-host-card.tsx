@@ -500,6 +500,15 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
     defaultValues: { key: '', account_id: '', project: '' },
   });
 
+  // Projects and the accepted message belong to one token and account; a check
+  // that answers after either changed is dropped.
+  const typed = useRef(0);
+  const discardCheck = () => {
+    typed.current += 1;
+    setProjects(null);
+    setValue('project', '');
+  };
+
   const clearSecret = () => {
     reset({ key: '', account_id: '', project: '' });
     setProjects(null);
@@ -526,12 +535,15 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
   const check = handleSubmit(async (values) => {
     clearErrors();
     setChecking(true);
+    const checked = typed.current;
     try {
       const result = await testPublishingHostKey({ key: values.key, account_id: values.account_id });
+      if (checked !== typed.current) return;
       const list = result.projects ?? [];
       setProjects(list);
       setValue('project', list[0]?.name ?? '');
     } catch (err) {
+      if (checked !== typed.current) return;
       setProjects(null);
       applyServerErrors(err, setError, connectFields);
     } finally {
@@ -588,25 +600,32 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
         <div className="pb-step-body">
           <h3>Paste the key</h3>
           <Field label="API token" error={errors.key?.message} description="Stored encrypted and never shown again. You can replace or remove it at any time.">
-            <Input type="password" autoComplete="off" spellCheck={false} {...register('key')} />
+            <Input type="password" autoComplete="off" spellCheck={false} {...register('key', { onChange: discardCheck })} />
           </Field>
           <Field label="Account ID" error={errors.account_id?.message} description="Copy it from the Cloudflare dashboard's address bar.">
-            <Input autoComplete="off" autoCapitalize="none" spellCheck={false} {...register('account_id')} />
+            <Input autoComplete="off" autoCapitalize="none" spellCheck={false} {...register('account_id', { onChange: discardCheck })} />
           </Field>
-          {projects ? (
+          {projects?.length ? (
             <p role="status" className="pb-good">
               Cloudflare accepted the key. Choose the project.
             </p>
           ) : (
-            <div className="pg-row">
-              <Button variant="primary" onClick={() => void check()} busy={checking}>
-                {checking ? 'Checking…' : 'Check key'}
-              </Button>
-            </div>
+            <>
+              {projects && (
+                <p role="status" className="pg-alert">
+                  This account has no Pages project yet. Create one at Cloudflare, then check again.
+                </p>
+              )}
+              <div className="pg-row">
+                <Button variant="primary" onClick={() => void check()} busy={checking}>
+                  {checking ? 'Checking…' : projects ? 'Check again' : 'Check key'}
+                </Button>
+              </div>
+            </>
           )}
         </div>
       </section>
-      {projects && (
+      {projects?.length ? (
         <section className="pb-step">
           <span className="pb-step-no" aria-hidden>3</span>
           <div className="pb-step-body">
@@ -633,15 +652,16 @@ function ConnectCloudflareForm({ open, onClose }: { open: boolean; onClose: () =
               )}
             />
             <div className="pg-row">
-              <Button variant="primary" onClick={() => void connect()} busy={connecting} disabled={projects.length === 0}>
+              <Button variant="primary" onClick={() => void connect()} busy={connecting}>
                 {connecting ? 'Connecting…' : 'Connect'}
               </Button>
               <Button onClick={onClose}>Cancel</Button>
             </div>
           </div>
         </section>
+      ) : (
+        <Button onClick={onClose}>Cancel</Button>
       )}
-      {!projects && <Button onClick={onClose}>Cancel</Button>}
     </form>
   );
 }

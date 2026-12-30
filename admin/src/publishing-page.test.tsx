@@ -107,7 +107,7 @@ function hostConnection(over: Record<string, unknown> = {}) {
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify({ data }), { status, headers: { 'Content-Type': 'application/json' } });
 
-type Handler = (url: URL, init: RequestInit | undefined) => Response | undefined;
+type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response> | undefined;
 
 function fakeApi(handler: Handler) {
   const calls: string[] = [];
@@ -1564,4 +1564,86 @@ test('a refusal to turn publishing on because of the key says what the key field
   await waitFor(() => cardByTitle(host, 'Cloudflare Pages')?.querySelector('[role="alert"]') != null, 'the refusal');
 
   expect(cardByTitle(host, 'Cloudflare Pages')?.querySelector('[role="alert"]')?.textContent).toBe(message);
+});
+
+test('changing the token or the account id throws the accepted key and its projects away', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  const checkButton = () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Check key');
+
+  for (const [name, value] of [['key', 'another-key'], ['account_id', 'account-2']] as const) {
+    await pasteKey();
+    await waitFor(projectPickerOpen, 'the project picker');
+    const field = dialog().querySelector<HTMLInputElement>(`input[name="${name}"]`);
+    if (!field) throw new Error(`no ${name} field`);
+    await fill(field, value);
+    await settle();
+
+    expect(dialog().textContent).not.toContain('Cloudflare accepted the key.');
+    expect(dialog().textContent).not.toContain('Choose the project');
+    expect(checkButton()).toBeDefined();
+  }
+});
+
+test('an account with no Pages project says so and can be checked again', async () => {
+  let projects: unknown[] = [];
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) return json({ ok: true, projects });
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey();
+  const message = 'This account has no Pages project yet. Create one at Cloudflare, then check again.';
+  await waitFor(() => dialog().textContent?.includes(message) === true, 'the no-projects message');
+
+  expect(dialog().textContent).not.toContain('Choose the project');
+  const again = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Check again');
+  expect(again).toBeDefined();
+  projects = [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }];
+  await act(async () => again?.click());
+  await waitFor(projectPickerOpen, 'the project picker after checking again');
+  expect(dialog().textContent).not.toContain(message);
+});
+
+test('an answer to a check of a key that was changed meanwhile is ignored', async () => {
+  let answer: (() => void) | undefined;
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return new Promise<Response>((resolve) => {
+        answer = () => resolve(json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site-one.pages.dev', production_branch: 'main' }] }));
+      });
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await openConnectDialog(host);
+  await pasteKey();
+  await waitFor(() => answer !== undefined, 'the check to reach the server');
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('no key field');
+  await fill(key, 'another-key');
+  await act(async () => answer?.());
+  await settle();
+
+  expect(dialog().textContent).not.toContain('Cloudflare accepted the key.');
+  expect([...dialog().querySelectorAll('button')].some((b) => b.textContent === 'Check key')).toBe(true);
 });
