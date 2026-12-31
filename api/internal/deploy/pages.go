@@ -183,7 +183,7 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	if p.Now != nil {
 		now = p.Now().UTC()
 	}
-	removed, err := prepareRemovedPages(outputDir, buildDir, creds.project, now)
+	removed, err := prepareRemovedPages(ctx, outputDir, buildDir, creds.project, now)
 	if err != nil {
 		return recordFailure(ReasonOther, withReason(ReasonOther, err))
 	}

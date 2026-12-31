@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -32,7 +33,7 @@ type removedPagesPlan struct {
 // prepareRemovedPages compares the build with the last successful upload and
 // makes the upload copy whose redirect rules send removed addresses to a missing
 // page. The build itself is never rewritten.
-func prepareRemovedPages(outputDir, buildDir, project string, now time.Time) (removedPagesPlan, error) {
+func prepareRemovedPages(ctx context.Context, outputDir, buildDir, project string, now time.Time) (removedPagesPlan, error) {
 	plan := removedPagesPlan{uploadDir: buildDir, cleanup: func() {}}
 	uploaded, err := publicBuildAddresses(buildDir)
 	if err != nil {
@@ -46,7 +47,7 @@ func prepareRemovedPages(outputDir, buildDir, project string, now time.Time) (re
 		return plan, err
 	}
 	if leftOut > 0 {
-		slog.Info("pages removed-address rules left out", "event", "deploy.pages_removed_rules_left_out", "count", leftOut)
+		slog.InfoContext(ctx, "pages removed-address rules left out", "event", "deploy.pages_removed_rules_left_out", "count", leftOut)
 	}
 	if len(lines) == 0 {
 		return plan, nil
