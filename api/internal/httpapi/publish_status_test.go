@@ -655,8 +655,7 @@ func TestPublishStatusReadsOneMomentWhileAPublishStarts(t *testing.T) {
 		got := statusOf(t, app)
 		if got.Count+got.More != 1 || got.State == "idle" {
 			cancel()
-			<-done
-			t.Fatalf("status = %+v, want exactly the 1 change at any moment", got)
+			t.Fatalf("status = %+v, want exactly the 1 change at any moment (mover: %v)", got, <-done)
 		}
 	}
 	cancel()
