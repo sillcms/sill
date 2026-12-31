@@ -10,6 +10,7 @@ import type { Profile } from './api';
 import { contentModelQuery } from './content-model';
 import { type Entry, entryKeys } from './entries';
 import { siteQuery } from './nav';
+import { publishStateKeys } from './publish-state-query';
 import { QuickEditDrawer } from './QuickEdit';
 import { closeToasts } from './toast';
 import { Toasts } from './Toasts';
@@ -110,13 +111,15 @@ test('saving a published entry says the change is not live yet', async () => {
     },
     { preconnect: realFetch.preconnect },
   );
-  const { mounted } = await renderDrawer('ltr', admin, published);
+  const { client, mounted } = await renderDrawer('ltr', admin, published);
   try {
+    client.setQueryData(publishStateKeys.all, {});
     const form = () => document.querySelector<HTMLFormElement>('#quick-edit');
     await settle(() => form() !== null);
     await act(async () => form()?.requestSubmit());
     await settle(() => document.body.textContent?.includes('Saved to the working draft.') ?? false);
     expect(document.body.textContent).toContain('Saved to the working draft. The change is not live yet.');
+    expect(client.getQueryState(publishStateKeys.all)?.isInvalidated).toBe(true);
   } finally {
     await act(async () => mounted.unmount());
   }

@@ -13,6 +13,7 @@ import { saveEntry, StaleVersionError, typistOf } from './entry-save';
 import { applyServerErrors } from './form-errors';
 import { shellKeys, siteQuery } from './nav';
 import { byteLength, canQuickEdit, quickEditInput, QuickEditSchema, type QuickEditValues, quickEditValues } from './quick-edit';
+import { invalidatePublishState } from './publish-state-query';
 import { ENTRY_WRITE_TOAST, showToast } from './toast';
 import { changeEntryTerms, createTerm, entryTermsKey, entryTermsQuery, everyTermQuery, newTermInput, type Term, termKeys, withChanges } from './terms';
 import { translationKeys } from './translations';
@@ -241,6 +242,7 @@ function QuickEditForm({
       void queryClient.invalidateQueries({ queryKey: entryTermsKey(saved.id) });
       void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
       void queryClient.invalidateQueries({ queryKey: translationKeys.all });
+      invalidatePublishState(queryClient);
       showToast(saved.has_draft ? 'Saved to the working draft. The change is not live yet.' : 'Entry saved.', undefined, { id: ENTRY_WRITE_TOAST });
       onSaved();
     },
