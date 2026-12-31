@@ -488,3 +488,20 @@ func TestPathHidesPreviewTokensInEverySpelling(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvironmentConfiguresMonitoringWithAnyOTLPMonitorEndpoint(t *testing.T) {
+	for _, key := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+			t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
+			t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
+			if EnvironmentConfiguresMonitoring() {
+				t.Fatal("no endpoint configures monitoring")
+			}
+			t.Setenv(key, "http://collector.example")
+			if !EnvironmentConfiguresMonitoring() {
+				t.Fatal(key + " does not configure monitoring")
+			}
+		})
+	}
+}

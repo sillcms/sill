@@ -45,6 +45,7 @@ import (
 	"gocms/api/internal/metrics"
 	"gocms/api/internal/model"
 	"gocms/api/internal/model/types"
+	monitoringconn "gocms/api/internal/monitoring"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -431,6 +432,15 @@ func main() {
 			slog.Error("admin event listener stopped", "event", "adminevents.listener_stopped", "err", err)
 		}
 	}()
+
+	monitoringStore, err := monitoringconn.NewStore(pool, sessionSecret, cfg.MonitoringAllowPrivate)
+	if err != nil {
+		fatal("monitoring connection store", err)
+	}
+	if !logging.EnvironmentConfiguresMonitoring() {
+		follower := monitoringconn.NewFollower(monitoringStore, monitoring, monitoringconn.ExportTransport(cfg.MonitoringAllowPrivate))
+		go func() { _ = follower.Run(ctx) }()
+	}
 
 	// The front door and the API share this key in memory, so the API can tell
 	// the door's own requests from direct callers.

@@ -187,6 +187,13 @@ func otlpMetricsEndpointConfigured() bool {
 	return os.Getenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") != "" || os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
 }
 
+// EnvironmentConfiguresMonitoring reports whether any OTLP endpoint variable
+// chooses the monitoring service. Then the server keeps the environment's
+// exporters and a stored connection neither applies nor can connect.
+func EnvironmentConfiguresMonitoring() bool {
+	return otlpLogsEndpointConfigured() || otlpMetricsEndpointConfigured()
+}
+
 func buildVersion() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
