@@ -224,6 +224,30 @@ test('a publish this tab saw waiting reads live for six seconds after the answer
   }
 });
 
+test('on the phone the number stays while the updates are live', async () => {
+  statusAnswer = { ...idleStatus(), state: 'waiting', count: 2, goes_live_at: new Date(T0.getTime() + 5_000).toISOString() };
+  const { client, host } = await mountShell();
+  statusAnswer = idleStatus();
+  await act(async () => client.invalidateQueries({ queryKey: publishStateKeys.all }));
+  await settle();
+  expect(host.querySelector('.shell-ps-text')?.textContent).toBe('2 updates are live');
+  expect(host.querySelector('.shell-ps-count')?.textContent).toBe('2');
+});
+
+test('a build without counted changes shows no number', async () => {
+  statusAnswer = { ...idleStatus(), state: 'publishing', run_id: 9 };
+  const { host } = await mountShell();
+  expect(host.querySelector('.shell-ps-text')?.textContent).toBe('Publishing…');
+  expect(host.querySelector('.shell-ps-count')).toBeNull();
+  expect(host.querySelector('[data-publish-state-live]')?.textContent).toBe('Publishing');
+});
+
+test('changes without a queued publish get no countdown', async () => {
+  statusAnswer = { ...idleStatus(), state: 'waiting', count: 2 };
+  const { host } = await mountShell();
+  expect(host.querySelector('.shell-ps-text')?.textContent).toBe('2 updates wait to go live');
+});
+
 test('a hidden tab never asks for the publish state', async () => {
   Object.defineProperty(document, 'hidden', { configurable: true, value: true });
   try {

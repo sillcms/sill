@@ -34,21 +34,20 @@ function activeInterval(status: PublishStatus, dataUpdatedAt: number): number {
   return Date.parse(status.goes_live_at) - serverTime(status, dataUpdatedAt) <= 5000 ? 3000 : 30_000;
 }
 
-
-function countdownText(status: PublishStatus, serverNow: number): string {
-  if (!status.goes_live_at) return '0:00';
-  const left = Math.max(0, Math.ceil((Date.parse(status.goes_live_at) - serverNow) / 1000));
+function countdownText(goesLiveAt: string, serverNow: number): string {
+  const left = Math.max(0, Math.ceil((Date.parse(goesLiveAt) - serverNow) / 1000));
   return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
 }
 
 export function publishStateText(status: PublishStatus, serverNow = Date.parse(status.now)): string {
   if (status.state === 'waiting') {
+    if (!status.goes_live_at) return `${updates(status.count)} ${status.count === 1 ? 'waits' : 'wait'} to go live`;
     const verb = status.count === 1 ? 'goes' : 'go';
-    return `${updates(status.count)} ${verb} live in ${countdownText(status, serverNow)}`;
+    return `${updates(status.count)} ${verb} live in ${countdownText(status.goes_live_at, serverNow)}`;
   }
   if (status.state === 'publishing') {
     const more = status.more === 1 ? '1 more waits' : `${status.more} more wait`;
-    return `Publishing ${updates(status.count)}…${status.more ? ` ${more}` : ''}`;
+    return `Publishing${status.count ? ` ${updates(status.count)}` : ''}…${status.more ? ` ${more}` : ''}`;
   }
   if (status.state === 'failed') return `${updates(status.count)} ${status.count === 1 ? 'is' : 'are'} not live`;
   if (status.state === 'held') return `${updates(status.count)} wait${status.count === 1 ? 's' : ''} for Publish now`;
@@ -119,7 +118,7 @@ export function PublishState({ user }: { user: Profile }) {
     if (displayState === 'waiting') {
       setAnnouncement(`${updates(data.count)} ${data.count === 1 ? 'is' : 'are'} waiting to go live`);
     } else if (displayState === 'publishing') {
-      setAnnouncement(`Publishing ${updates(data.count)}`);
+      setAnnouncement(data.count ? `Publishing ${updates(data.count)}` : 'Publishing');
     } else if (displayState === 'failed' || displayState === 'held') {
       setAnnouncement(publishStateText(data));
     } else if (displayState === 'live') {
@@ -136,60 +135,61 @@ export function PublishState({ user }: { user: Profile }) {
     </div>
   );
   if (!data || !text) return liveRegion;
+  const number = data.state === 'idle' ? live?.count : data.count + data.more;
   const mayPublish = can(user, 'deploys:run') || can(user, 'deploys:manage');
   return (
     <>
       {liveRegion}
       <Popover
-      label="Publish state"
-      open={open}
-      onOpenChange={setOpen}
-      align="end"
-      trigger={
-        <button type="button" className="shell-ps" aria-label={text}>
-          <CloudUpload size={16} aria-hidden />
-          <span className="shell-ps-text">{text}</span>
-          <span className="shell-ps-count" aria-hidden>{data.count + data.more}</span>
-        </button>
-      }
-    >
-      <div className="shell-ps-pop">
-        <div className="shell-ps-h">{text}</div>
-        {data.changes.length > 0 && (
-          <ul className="shell-ps-list">
-            {data.changes.map((change, index) => {
-              const summary = change.summary.trim() || 'A change';
-              return (
-                <li key={`${change.created_at}-${index}`} className="shell-ps-i">
-                  {change.entry_id ? (
-                    <Link to="/entries/$id" params={{ id: change.entry_id }} className="shell-ps-summary" onClick={() => setOpen(false)}>
-                      {summary}
-                    </Link>
-                  ) : (
-                    <span className="shell-ps-summary">{summary}</span>
-                  )}
-                  <span className="shell-ps-meta">
-                    {change.actor?.name.trim() || 'System'} · <time dateTime={change.created_at}>{formatDateTime(change.created_at)}</time>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {data.hidden > 0 && <p className="shell-ps-hidden">{data.hidden === 1 ? '1 more change' : `${data.hidden} more changes`}</p>}
-        <div className="shell-ps-actions">
-          {mayPublish && (
-            <Button size="sm" onClick={() => publishNow.mutate()} busy={publishNow.isPending}>
-              Publish now
-            </Button>
+        label="Publish state"
+        open={open}
+        onOpenChange={setOpen}
+        align="end"
+        trigger={
+          <button type="button" className="shell-ps" aria-label={text}>
+            <CloudUpload size={16} aria-hidden />
+            <span className="shell-ps-text">{text}</span>
+            {number ? <span className="shell-ps-count" aria-hidden>{number}</span> : null}
+          </button>
+        }
+      >
+        <div className="shell-ps-pop">
+          <div className="shell-ps-h">{text}</div>
+          {data.changes.length > 0 && (
+            <ul className="shell-ps-list">
+              {data.changes.map((change, index) => {
+                const summary = change.summary.trim() || 'A change';
+                return (
+                  <li key={`${change.created_at}-${index}`} className="shell-ps-i">
+                    {change.entry_id ? (
+                      <Link to="/entries/$id" params={{ id: change.entry_id }} className="shell-ps-summary" onClick={() => setOpen(false)}>
+                        {summary}
+                      </Link>
+                    ) : (
+                      <span className="shell-ps-summary">{summary}</span>
+                    )}
+                    <span className="shell-ps-meta">
+                      {change.actor?.name.trim() || 'System'} · <time dateTime={change.created_at}>{formatDateTime(change.created_at)}</time>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
           )}
-          {publishingAccess(user).page && (
-            <Link to="/publishing" className="shell-ps-publishing" onClick={() => setOpen(false)}>
-              Publishing
-            </Link>
-          )}
+          {data.hidden > 0 && <p className="shell-ps-hidden">{data.hidden === 1 ? '1 more change' : `${data.hidden} more changes`}</p>}
+          <div className="shell-ps-actions">
+            {mayPublish && (
+              <Button size="sm" onClick={() => publishNow.mutate()} busy={publishNow.isPending}>
+                Publish now
+              </Button>
+            )}
+            {publishingAccess(user).page && (
+              <Link to="/publishing" className="shell-ps-publishing" onClick={() => setOpen(false)}>
+                Publishing
+              </Link>
+            )}
+          </div>
         </div>
-      </div>
       </Popover>
     </>
   );
