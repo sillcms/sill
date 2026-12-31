@@ -218,6 +218,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - Text in a section's Markdown copy that starts like a quote is escaped, and the copy's images, in sections and out of them, point only to the site's own media.
 - A release comparison names what its comment pin does to comments on the live entry, and the release page marks an update whose pin closes them even when nothing changed after the pin.
 - A public comments API answer asked for with a query or another spelling of its address must be revalidated before a CDN serves it again; a purge by URL lists only the normal address.
+- Comment forms are signed with a key of their own, which the server makes and stores in the database. A form that was opened before the upgrade is refused once and the visitor sends it again; what they typed stays.
 - With the `pages` publisher, **Publishing** says when the copy at Cloudflare Pages is no longer updated, and the guide covers removing it and earlier deployments.
 - A Pages upload no longer sends the checkout's commit details, logs only Wrangler's error output without part of the token, and keeps its result file in a private directory.
 - A connected app whose client id holds a character such as `/`, `:` or a space can be disconnected, and the audit log names that id and an ignored missing page's path as written, not percent-encoded.
@@ -227,6 +228,7 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - A page's FAQ structured data follows the **Page type (article or page)** switch in Settings → Agents.
 - A webhook delivery whose last attempt was cut off no longer stays **Pending** for good, and a resend that was held back still counts in the limit.
 - The body editor numbers lists as the published page does. In a right-to-left entry the SEO fields and the **New entry** form follow the entry's direction.
+- The server refuses a `TOTP_ENCRYPTION_KEY` that is easy to guess, as it does for `SESSION_ENCRYPTION_KEY`. If yours is refused, follow the [upgrade steps](docs/api/upgrading.md#replace-a-totp_encryption_key-the-start-check-refuses) before you upgrade: a new key can't read the saved authenticator secrets.
 - The links and references lists read an address the way the site does, escapes and `..` included.
 - Merging or deleting terms no longer runs into a deadlock with entries that are saved at the same time.
 - When the storage answers a media replace with an error but finishes the write later, the old file is put back again.

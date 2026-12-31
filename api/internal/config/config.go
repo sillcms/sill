@@ -718,6 +718,9 @@ func Load() (Config, error) {
 	if c.TOTPEncryptionKey != "" && len(c.TOTPEncryptionKey) < 16 {
 		return c, errors.New("TOTP_ENCRYPTION_KEY must be at least 16 characters")
 	}
+	if c.TOTPEncryptionKey != "" && guessableEncryptionKey(string(c.TOTPEncryptionKey)) {
+		return c, errors.New("TOTP_ENCRYPTION_KEY is too easy to guess; use a long random value")
+	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")
 	}
