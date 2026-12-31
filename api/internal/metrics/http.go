@@ -21,7 +21,7 @@ func (m *Instruments) HTTP() fiber.Handler {
 		start := time.Now()
 		if err := c.Next(); err != nil {
 			if err := c.App().ErrorHandler(c, err); err != nil {
-				return err
+				_ = c.SendStatus(fiber.StatusInternalServerError)
 			}
 		}
 		m.recordHTTP(c, time.Since(start))
@@ -30,12 +30,8 @@ func (m *Instruments) HTTP() fiber.Handler {
 }
 
 func (m *Instruments) recordHTTP(c fiber.Ctx, elapsed time.Duration) {
-	scheme := c.Protocol()
-	if scheme != "https" {
-		scheme = "http"
-	}
 	status := c.Response().StatusCode()
-	attrs := []attribute.KeyValue{semconv.HTTPRequestMethodKey.String(c.Method()), semconv.URLScheme(scheme), semconv.HTTPResponseStatusCode(status)}
+	attrs := []attribute.KeyValue{semconv.HTTPRequestMethodKey.String(c.Method()), semconv.URLScheme(c.Scheme()), semconv.HTTPResponseStatusCode(status)}
 	if endpoint := c.Endpoint(); endpoint != nil {
 		attrs = append(attrs, semconv.HTTPRoute(endpoint.Path))
 	}

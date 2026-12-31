@@ -1,6 +1,7 @@
 package emailsettings
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -32,7 +33,7 @@ func TestSendMetrics(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 			t.Cleanup(func() {
-				if err := provider.Shutdown(t.Context()); err != nil {
+				if err := provider.Shutdown(context.Background()); err != nil {
 					t.Error(err)
 				}
 			})

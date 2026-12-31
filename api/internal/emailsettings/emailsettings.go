@@ -318,25 +318,24 @@ func (s *Store) WithMetrics(instruments *metrics.Instruments) *Store {
 // for a whole second try. It returns auth.ErrEmailDeliveryUnavailable when the
 // server sends no mail, and email.ErrAddressMarked for a notification to a marked
 // address.
-func (s *Store) Send(ctx context.Context, m email.Message) (err error) {
+func (s *Store) Send(ctx context.Context, m email.Message) error {
 	if s.mailer == nil {
 		return auth.ErrEmailDeliveryUnavailable
 	}
-	if s.metrics != nil {
-		defer func() {
-			result := "sent"
-			var refusal *email.Refusal
-			switch {
-			case errors.Is(err, email.ErrAddressMarked):
-				result = "withheld"
-			case errors.As(err, &refusal):
-				result = "refused"
-			case err != nil:
-				result = "failed"
-			}
-			s.metrics.Mail(ctx, result)
-		}()
+	err := s.send(ctx, m)
+	result := "failed"
+	if _, refused := errors.AsType[*email.Refusal](err); refused {
+		result = "refused"
+	} else if errors.Is(err, email.ErrAddressMarked) {
+		result = "withheld"
+	} else if err == nil {
+		result = "sent"
 	}
+	s.metrics.Mail(ctx, result)
+	return err
+}
+
+func (s *Store) send(ctx context.Context, m email.Message) error {
 	if marked, err := s.withheld(ctx, m); err != nil {
 		return err
 	} else if marked {

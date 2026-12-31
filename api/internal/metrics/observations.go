@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,6 +30,7 @@ func (m *Instruments) ObserveJobs(pool *pgxpool.Pool) error {
 		defer cancel()
 		rows, err := pool.Query(ctx, jobCountsQuery)
 		if err != nil {
+			slog.WarnContext(ctx, "job counts unavailable", "event", "metrics.job_count_failed", "err", err)
 			return nil
 		}
 		defer rows.Close()
@@ -41,7 +43,8 @@ func (m *Instruments) ObserveJobs(pool *pgxpool.Pool) error {
 			}
 			counts[state] = count
 		}
-		if rows.Err() != nil {
+		if err := rows.Err(); err != nil {
+			slog.WarnContext(ctx, "job counts unavailable", "event", "metrics.job_count_failed", "err", err)
 			return nil
 		}
 		for state, count := range counts {

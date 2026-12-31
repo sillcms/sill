@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -39,7 +40,7 @@ func TestRequestMetrics(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 			t.Cleanup(func() {
-				if err := provider.Shutdown(t.Context()); err != nil {
+				if err := provider.Shutdown(context.Background()); err != nil {
 					t.Error(err)
 				}
 			})

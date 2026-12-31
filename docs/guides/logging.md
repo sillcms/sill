@@ -59,6 +59,7 @@ Records that dashboards and alerts should key on carry a stable `event` field. M
 | `db.migration_applied` | info | A database migration ran at startup; `file` names it, `river/` and a number for the job queue's own |
 | `db.migration_lock_timeout` | warn | A migration waited too long for a table lock at startup and will be tried again |
 | `db.migration_deadlock` | warn | A migration and another session, such as a save on a server that still runs, waited for each other at startup. PostgreSQL ended the migration, which will be tried again |
+| `metrics.job_count_failed` | warn | The number of waiting and failed jobs could not be read for one metrics export |
 | `server.stopped` | error | An HTTP server stopped unexpectedly |
 
 Every record made during a request carries its `request_id` when the code logs through `logging.FromContext(ctx)`, the same id the client sees in `X-Request-Id`. When the request runs under an OpenTelemetry span, records also carry `trace_id` and `span_id`, so a log line opens its trace.
@@ -95,14 +96,16 @@ With a metrics endpoint set, the server exports these instruments:
 API duration excludes `/healthz` and `/readyz`. Routes use Fiber's matched pattern,
 such as `/api/v1/admin/entries/:id`, never the request path; a request without a
 matching route has no `http.route`. A method the server doesn't know is refused
-with `501` before it is measured. `error.type` contains only the numeric 5xx status.
+with `501` before it is measured, but a request too broken to have a method counts
+as a `GET`, so such requests can raise the share of errors without a route. `error.type` contains only the numeric 5xx status.
 
 Every server reports the same `cms.jobs.count` for its database, so take the
 **maximum, not the sum**, across servers. Waiting includes available jobs and
 scheduled or pending jobs whose time has come. Retrying means River's retryable
 state. All four states report zero when empty. Each collection makes one grouped
-query with a five-second timeout; a failed query omits that collection without
-stopping the other instruments. Pool observations read in-memory statistics.
+query with a five-second timeout; a failed query is logged as
+`metrics.job_count_failed` and omits that collection without stopping the other
+instruments. Pool observations read in-memory statistics.
 These collectors add no database queries to visitor requests.
 
 ## Slow database queries
