@@ -16,15 +16,18 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	apilog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/metric"
 	otellog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/sdk/resource"
 	collogpb "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
 	colmetricpb "go.opentelemetry.io/proto/slim/otlp/collector/metrics/v1"
 	"google.golang.org/protobuf/proto"
@@ -63,7 +66,14 @@ var (
 type Monitor struct {
 	logs    signalStatus
 	metrics signalStatus
-	test    *monitorTest
+	test    atomic.Pointer[monitorTest]
+
+	logState    atomic.Pointer[logExportState]
+	metricState atomic.Pointer[metricExportState]
+	resource    *resource.Resource
+
+	metricListenersMu sync.Mutex
+	metricListeners   []func(metric.MeterProvider)
 }
 
 func newMonitor() *Monitor {
@@ -99,32 +109,33 @@ func (m *Monitor) Status() MonitoringStatus {
 // TestLog sends one log record through the monitoring test exporter. It waits
 // for the service's answer, for ten seconds at most.
 func (m *Monitor) TestLog(ctx context.Context) (MonitoringTestResult, error) {
-	if m == nil || m.test == nil {
+	test := m.test.Load()
+	if m == nil || test == nil {
 		return MonitoringTestResult{}, ErrMonitoringLogsOff
 	}
-	if !m.test.mu.TryLock() {
+	if !test.mu.TryLock() {
 		return MonitoringTestResult{}, ErrMonitoringTestRunning
 	}
-	defer m.test.mu.Unlock()
+	defer test.mu.Unlock()
 
 	testCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	m.test.processor.reset()
+	test.processor.reset()
 	record := apilog.Record{}
 	record.SetTimestamp(time.Now())
 	record.SetSeverity(apilog.SeverityInfo)
 	record.SetSeverityText("INFO")
 	record.AddAttributes(attribute.String("event", "monitoring.test"))
 	record.SetBody(attribute.StringValue("Test log from Sill"))
-	m.test.logger.Emit(testCtx, record)
-	sent, err := m.test.processor.outcome()
+	test.logger.Emit(testCtx, record)
+	sent, err := test.processor.outcome()
 	if !sent {
 		// After the shutdown, the provider drops the record without an error.
 		return MonitoringTestResult{}, ErrMonitoringLogsOff
 	}
 	result := MonitoringTestResult{Accepted: err == nil, AnsweredAt: time.Now().UTC()}
 	if err != nil {
-		result.Failure = m.test.processor.exporter.watcher.failureCode()
+		result.Failure = test.processor.exporter.watcher.failureCode()
 	}
 	return result, nil
 }
@@ -225,6 +236,19 @@ func (s *signalStatus) snapshot() SignalStatus {
 		out.LastFailedAt = &at
 	}
 	return out
+}
+
+func (s *signalStatus) configure(on bool, host string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.on = on
+	if !on {
+		host = ""
+	}
+	s.host = host
+	s.lastAccepted = time.Time{}
+	s.lastFailed = time.Time{}
+	s.failure = ""
 }
 
 type statusLogExporter struct {

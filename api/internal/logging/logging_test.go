@@ -306,8 +306,8 @@ func TestNoExporterWithoutEndpoint(t *testing.T) {
 	if !strings.Contains(buf.String(), "stdout only") {
 		t.Error("stdout did not get the record")
 	}
-	if MeterProvider() != nil {
-		t.Error("MeterProvider is non-nil without an OTLP metrics endpoint")
+	if MeterProvider() == nil {
+		t.Error("MeterProvider is nil; instruments must exist before a connection")
 	}
 }
 

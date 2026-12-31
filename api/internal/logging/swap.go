@@ -1,0 +1,290 @@
+package logging
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"go.opentelemetry.io/contrib/bridges/otelslog"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+	otellog "go.opentelemetry.io/otel/sdk/log"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+)
+
+// ExporterConfig is the stored monitoring connection. A nil config turns both
+// exporters off. Transport carries the dial-time address checks; no proxy or
+// redirect is added here.
+type ExporterConfig struct {
+	Address    string
+	HeaderName string
+	Key        Secret
+	Logs       bool
+	Metrics    bool
+	Transport  http.RoundTripper
+}
+
+type logExportState struct {
+	handler  slog.Handler
+	provider *otellog.LoggerProvider
+	test     *monitorTest
+}
+
+type metricExportState struct {
+	provider *sdkmetric.MeterProvider
+}
+
+type logHandlerOperation struct {
+	group string
+	attrs []slog.Attr
+}
+
+// swappableLogHandler is the always-present part of the default handler whose
+// OTLP half is empty until a connection is connected. With the empty state it
+// copies, queues and sends nothing.
+type swappableLogHandler struct {
+	state *atomic.Pointer[logExportState]
+	ops   []logHandlerOperation
+}
+
+func newSwappableLogHandler(state *atomic.Pointer[logExportState]) *swappableLogHandler {
+	return &swappableLogHandler{state: state}
+}
+
+func (h *swappableLogHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	state := h.state.Load()
+	return state != nil && state.handler.Enabled(ctx, level)
+}
+
+func (h *swappableLogHandler) Handle(ctx context.Context, record slog.Record) error {
+	state := h.state.Load()
+	if state == nil {
+		return nil
+	}
+	handler := state.handler
+	for _, op := range h.ops {
+		if op.group != "" {
+			handler = handler.WithGroup(op.group)
+		} else {
+			handler = handler.WithAttrs(op.attrs)
+		}
+	}
+	return handler.Handle(ctx, record)
+}
+
+func (h *swappableLogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	out := *h
+	out.ops = append(append([]logHandlerOperation{}, h.ops...), logHandlerOperation{attrs: attrs})
+	return &out
+}
+
+func (h *swappableLogHandler) WithGroup(name string) slog.Handler {
+	out := *h
+	out.ops = append(append([]logHandlerOperation{}, h.ops...), logHandlerOperation{group: name})
+	return &out
+}
+
+var processMonitor atomic.Pointer[Monitor]
+
+// MeterProvider returns the process-wide meter provider. Before a connection
+// it is a no-op provider, so instruments can exist without collecting or
+// exporting anything.
+func MeterProvider() metric.MeterProvider {
+	monitor := processMonitor.Load()
+	if monitor == nil {
+		return nil
+	}
+	return monitor.meterProvider()
+}
+
+func (m *Monitor) meterProvider() metric.MeterProvider {
+	state := m.metricState.Load()
+	if state == nil {
+		return noop.NewMeterProvider()
+	}
+	return state.provider
+}
+
+// OnMeterProvider registers one follower of exporter swaps. The callback runs
+// at once with the current provider and again after each swap.
+func (m *Monitor) OnMeterProvider(follow func(metric.MeterProvider)) {
+	if m == nil || follow == nil {
+		return
+	}
+	m.metricListenersMu.Lock()
+	m.metricListeners = append(m.metricListeners, follow)
+	m.metricListenersMu.Unlock()
+	follow(m.meterProvider())
+}
+
+func (m *Monitor) tellMeterProvider(provider metric.MeterProvider) {
+	m.metricListenersMu.Lock()
+	listeners := append([]func(metric.MeterProvider){}, m.metricListeners...)
+	m.metricListenersMu.Unlock()
+	for _, follow := range listeners {
+		follow(provider)
+	}
+}
+
+// Swap replaces the running exporters, or turns them off with a nil config.
+// The old providers flush and shut down after the new state is visible, outside
+// the atomic read a log call makes, for five seconds at most.
+func (m *Monitor) Swap(ctx context.Context, config *ExporterConfig) error {
+	if m == nil {
+		return nil
+	}
+	var logState *logExportState
+	var metricState *metricExportState
+	host := ""
+	if config != nil {
+		parsed, err := url.Parse(config.Address)
+		if err != nil || parsed.Host == "" {
+			return errors.New("monitoring connection address is invalid")
+		}
+		host = parsed.Host
+		if config.Logs {
+			logState, err = m.newStoredLogState(ctx, config)
+			if err != nil {
+				return err
+			}
+		}
+		if config.Metrics {
+			metricState, err = m.newStoredMetricState(ctx, config)
+			if err != nil {
+				if logState != nil {
+					_ = shutdownLogState(context.WithoutCancel(ctx), logState)
+				}
+				return err
+			}
+		}
+	}
+
+	oldLog := m.logState.Swap(logState)
+	if logState == nil {
+		m.test.Store(nil)
+	} else {
+		m.test.Store(logState.test)
+	}
+	oldMetric := m.metricState.Swap(metricState)
+	m.logs.configure(config != nil && config.Logs, host)
+	m.metrics.configure(config != nil && config.Metrics, host)
+	provider := m.meterProvider()
+	otel.SetMeterProvider(provider)
+	m.tellMeterProvider(provider)
+
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return errors.Join(shutdownLogState(shutdownCtx, oldLog), shutdownMetricState(shutdownCtx, oldMetric))
+}
+
+func shutdownLogState(ctx context.Context, state *logExportState) error {
+	if state == nil {
+		return nil
+	}
+	return errors.Join(state.provider.Shutdown(ctx), state.test.provider.Shutdown(ctx))
+}
+
+func shutdownMetricState(ctx context.Context, state *metricExportState) error {
+	if state == nil {
+		return nil
+	}
+	return state.provider.Shutdown(ctx)
+}
+
+func (m *Monitor) newStoredLogState(ctx context.Context, config *ExporterConfig) (*logExportState, error) {
+	client, watcher := newStoredOTLPHTTPClient(config.Transport, logsPartialSuccess)
+	endpoint := strings.TrimSuffix(config.Address, "/") + "/v1/logs"
+	headers := map[string]string{config.HeaderName: string(config.Key)}
+	exporter, err := otlploghttp.New(ctx,
+		otlploghttp.WithEndpointURL(endpoint),
+		otlploghttp.WithHeaders(headers),
+		otlploghttp.WithHTTPClient(client),
+		otlploghttp.WithTimeout(10*time.Second),
+	)
+	if err != nil {
+		return nil, err
+	}
+	provider := otellog.NewLoggerProvider(
+		otellog.WithProcessor(otellog.NewBatchProcessor(&statusLogExporter{exporter: exporter, status: &m.logs, watcher: watcher})),
+		otellog.WithResource(m.resource),
+	)
+
+	testClient, testWatcher := newStoredOTLPHTTPClient(config.Transport, logsPartialSuccess)
+	testExporter, err := otlploghttp.New(ctx,
+		otlploghttp.WithEndpointURL(endpoint),
+		otlploghttp.WithHeaders(headers),
+		otlploghttp.WithHTTPClient(testClient),
+		otlploghttp.WithTimeout(10*time.Second),
+		otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false}),
+	)
+	if err != nil {
+		_ = provider.Shutdown(ctx)
+		return nil, err
+	}
+	testProcessor := &captureProcessor{exporter: &statusLogExporter{exporter: testExporter, status: &m.logs, watcher: testWatcher}}
+	testProvider := otellog.NewLoggerProvider(
+		otellog.WithProcessor(testProcessor),
+		otellog.WithResource(m.resource),
+	)
+	return &logExportState{
+		handler:  otelslog.NewHandler("gocms/api", otelslog.WithLoggerProvider(provider)),
+		provider: provider,
+		test: &monitorTest{
+			logger:    testProvider.Logger("gocms/api"),
+			processor: testProcessor,
+			provider:  testProvider,
+		},
+	}, nil
+}
+
+func (m *Monitor) newStoredMetricState(ctx context.Context, config *ExporterConfig) (*metricExportState, error) {
+	client, watcher := newStoredOTLPHTTPClient(config.Transport, metricsPartialSuccess)
+	endpoint := strings.TrimSuffix(config.Address, "/") + "/v1/metrics"
+	exporter, err := otlpmetrichttp.New(ctx,
+		otlpmetrichttp.WithEndpointURL(endpoint),
+		otlpmetrichttp.WithHeaders(map[string]string{config.HeaderName: string(config.Key)}),
+		otlpmetrichttp.WithHTTPClient(client),
+		otlpmetrichttp.WithTimeout(10*time.Second),
+	)
+	if err != nil {
+		return nil, err
+	}
+	provider := sdkmetric.NewMeterProvider(
+		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(&statusMetricExporter{exporter: exporter, status: &m.metrics, watcher: watcher})),
+		sdkmetric.WithResource(m.resource),
+	)
+	return &metricExportState{provider: provider}, nil
+}
+
+func newStoredOTLPHTTPClient(base http.RoundTripper, partial func([]byte) (rejected, warned bool)) (*http.Client, *observedTransport) {
+	if base == nil {
+		base = &http.Transport{
+			Proxy: nil,
+			DialContext: (&net.Dialer{
+				Timeout:   10 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		}
+	}
+	watcher := newObservedTransport(base, partial, 10*time.Second)
+	return &http.Client{
+		Transport: watcher,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, watcher
+}
