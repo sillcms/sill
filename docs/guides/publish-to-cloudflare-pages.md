@@ -128,6 +128,8 @@ Publishing works as it does in other static-mode installations:
 2. Wait for the build and upload to finish. The Cloudflare Pages card shows progress, then the online address.
 3. Open the project address.
 
+A change is online only after the publish wait, the static build and the upload finish; with the default wait this is at least 30 seconds, plus the build and upload time. `DEPLOY_DEBOUNCE` sets the wait, and the job queue can add a few seconds.
+
 A retry of a failed upload uses that run's build while it is still the current build and the project and `SITE_URL` are unchanged; it does not build the site again. Retrying a successful publish, or a failure whose build is no longer current or whose project or site address changed, builds again. An upload is refused before it starts when the build has more than 20,000 files or a file larger than 25 MiB.
 
 Cloudflare's edge cache can keep answering a removed file at its old address for up to a week. For eight days after a file leaves the build, the uploaded copy therefore redirects that address to a missing one, which leads to the site's 404 page; an address that returns sooner loses the rule. These rules are added only to the copy uploaded to Cloudflare, not to the build folder or `site.zip`.

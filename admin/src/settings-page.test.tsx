@@ -74,6 +74,8 @@ async function renderPage(role: Profile['role'], section: SettingsSection = 'gen
     name: 'Example site',
     site_url: 'https://example.org',
     timezone: 'UTC',
+    effective_render_mode: 'live',
+    automatic_publishing: true,
     languages: [
       { code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true },
       { code: 'ar', name: 'العربية', direction: 'rtl', url_prefix: 'ar', is_default: false },

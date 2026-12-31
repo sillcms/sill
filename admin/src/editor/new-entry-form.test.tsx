@@ -70,6 +70,8 @@ async function mount(fields = EVENT_FIELDS, component?: () => ReactNode) {
     name: 'Site',
     site_url: 'http://site.test',
     timezone: 'UTC',
+    effective_render_mode: 'live',
+    automatic_publishing: true,
     languages: [
       { code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true },
       { code: 'he', name: 'Hebrew', direction: 'rtl', url_prefix: 'he', is_default: false },

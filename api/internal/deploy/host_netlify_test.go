@@ -1009,3 +1009,45 @@ func TestNetlifyPacingSurvivesNewClient(t *testing.T) {
 		t.Fatalf("fresh client pacing = %s, want 15s", waited)
 	}
 }
+
+func TestNetlifyRunRecordsThatItSkippedTheUpload(t *testing.T) {
+	pool := testdb.Open(t)
+	s := newNetlifyStandIn(t)
+	connections, err := deploy.NewHostConnectionStore(pool, "fixture sealing key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connectNetlifyTestSite(t, connections)
+	if err := connections.RecordPublishSuccess(t.Context(), c.ID, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = connections.Connection(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.beforeSite = func() {
+		if _, err := connections.UpdateSettings(t.Context(), c.ID, c.Version, false, false, true); err != nil {
+			t.Error(err)
+		}
+		s.beforeSite = nil
+	}
+	output, web := t.TempDir(), t.TempDir()
+	script := writeStaticBuildScript(t, web, `mkdir -p "$ASTRO_OUT_DIR"
+printf 'home' > "$ASTRO_OUT_DIR/index.html"`)
+	p := &deploy.PagesPublisher{OutputDir: output, Connections: connections, Host: s.host()}
+	worker := deploy.NewWorker(pool, deploy.Settings{}, staticTestPublisher(pool, output, web, script), p)
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		return deploy.RecordPublicChangeTx(t.Context(), tx, []string{"site"}, deploy.Change{Kind: deploy.KindPublish, Summary: "Updated"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Work(t.Context(), staticJob("content_changed")); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := deploy.ListRuns(t.Context(), pool, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.posts != 0 || len(runs) != 1 || runs[0].Status != "succeeded" || !runs[0].UploadSkipped {
+		t.Fatalf("deploys created = %d, runs = %+v, want none and one run that skipped the upload", s.posts, runs)
+	}
+}

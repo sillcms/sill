@@ -7370,6 +7370,8 @@ export interface components {
             impersonator?: components["schemas"]["DeployActor"] | null;
             /** @description Null for a system change, a write not named yet, a user since deleted, or a caller who may not list people. */
             actor: components["schemas"]["DeployActor"] | null;
+            /** @description True when a publishing host is connected and the run built the site without uploading it there, because automatic publishing or publishing was off, or the connection changed */
+            upload_skipped: boolean;
             /** @description What changed in this run; empty on rows recorded before summaries were, and for a caller who may not see what it names. */
             summary: string;
             /** Format: date-time */
@@ -7749,6 +7751,13 @@ export interface components {
             site_url: string;
             /** @description The site's scheduling zone, an IANA time zone name */
             timezone: string;
+            /**
+             * @description The render mode the server follows after configuration and storage are resolved
+             * @enum {string}
+             */
+            effective_render_mode: "live" | "static";
+            /** @description False when a static content publish is not uploaded to a publishing host automatically */
+            automatic_publishing: boolean;
             /** @description The site's writing brief; absent when it is empty or the caller may not edit entries */
             writing_brief?: string;
             /** @description Every active language, the default language first */
@@ -9635,6 +9644,10 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                /** @description Lists only the runs that hold a change of this entry; needs since, entries:read and an entry the caller may open */
+                entry?: string;
+                /** @description With entry: only runs started at or after this time */
+                since?: string;
             };
             header?: never;
             path?: never;
@@ -9656,6 +9669,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

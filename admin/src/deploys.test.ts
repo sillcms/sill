@@ -28,6 +28,7 @@ function run(over: Partial<DeployRun> = {}): DeployRun {
     kind: 'publish',
     status: 'succeeded',
     actor: { id: 'u1', name: 'Ada Admin' },
+    upload_skipped: false,
     summary: 'Published About',
     started_at: '2026-12-17T10:00:00Z',
     finished_at: '2026-12-17T10:00:04Z',

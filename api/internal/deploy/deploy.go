@@ -142,6 +142,13 @@ type runReport struct {
 	pagesTotal      *int
 	pagesDone       *int
 	staticSucceeded bool
+	uploadSkipped   bool
+}
+
+func (r *runReport) setUploadSkipped() {
+	if r != nil {
+		r.uploadSkipped = true
+	}
 }
 
 func (r *runReport) setPages(total, done *int) {
@@ -754,6 +761,44 @@ type runPayload struct {
 	Changes      []payloadChange `json:"changes"`
 	ActorID      *uuid.UUID      `json:"actor_id,omitempty"`
 	AddressPurge bool            `json:"address_purge"`
+	EntryIDs     []uuid.UUID     `json:"entry_ids,omitempty"`
+}
+
+func entryIDsFromPayloadTags(tags []payloadTag) []uuid.UUID {
+	set := map[uuid.UUID]bool{}
+	for _, tag := range tags {
+		if !strings.HasPrefix(tag.Tag, "entry:") {
+			continue
+		}
+		id, err := uuid.Parse(strings.TrimPrefix(tag.Tag, "entry:"))
+		if err == nil {
+			set[id] = true
+		}
+	}
+	ids := make([]uuid.UUID, 0, len(set))
+	for id := range set {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
+	return ids
+}
+
+// finishedRunPayload keeps only the entry ids of a settled run and whether it
+// skipped the upload to the host. The drained work itself must not stay in the
+// history: a failure has put it back, and a success does not need it again.
+func finishedRunPayload(tags []payloadTag, uploadSkipped bool) (any, error) {
+	ids := entryIDsFromPayloadTags(tags)
+	if len(ids) == 0 && !uploadSkipped {
+		return nil, nil
+	}
+	payload, err := json.Marshal(struct {
+		EntryIDs      []uuid.UUID `json:"entry_ids,omitempty"`
+		UploadSkipped bool        `json:"upload_skipped,omitempty"`
+	}{EntryIDs: ids, UploadSkipped: uploadSkipped})
+	if err != nil {
+		return nil, err
+	}
+	return payload, nil
 }
 
 type payloadChange struct {
@@ -967,7 +1012,7 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 }
 
 func newRunPayload(r startedRun) runPayload {
-	p := runPayload{Tags: append([]payloadTag(nil), r.tags...), Changes: []payloadChange{}, ActorID: r.actorID, AddressPurge: r.addressPurge}
+	p := runPayload{Tags: append([]payloadTag(nil), r.tags...), Changes: []payloadChange{}, ActorID: r.actorID, AddressPurge: r.addressPurge, EntryIDs: entryIDsFromPayloadTags(r.tags)}
 	for _, c := range r.changes {
 		p.Changes = append(p.Changes, payloadChange{
 			ID: c.id, Kind: c.Kind, ActorID: c.ActorID, ImpersonatorID: c.ImpersonatorID, Summary: c.Summary, At: c.at, HostConnectionID: c.HostConnectionID,
@@ -1028,6 +1073,18 @@ func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPa
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("recover interrupted deploys: %w", err)
+	}
+	for i, payload := range payloads {
+		kept, err := finishedRunPayload(payload.Tags, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		if kept == nil {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `UPDATE deploys SET payload = $2 WHERE id = $1`, ids[i], kept); err != nil {
+			return nil, nil, fmt.Errorf("keep interrupted deploy entries: %w", err)
+		}
 	}
 	return payloads, ids, nil
 }
@@ -1198,9 +1255,13 @@ func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, 
 				return fmt.Errorf("restore publish changes: %w", err)
 			}
 		}
-		_, err := tx.Exec(ctx, `UPDATE deploys SET status = $2, detail = $3, finished_at = now(),
-			pages_total = $4, pages_done = $5, failure_reason = $6, failed_page = $7, payload = NULL WHERE id = $1`,
-			r.id, status, detail, report.pagesTotal, report.pagesDone, reason, page)
+		payload, err := finishedRunPayload(r.tags, report.uploadSkipped)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE deploys SET status = $2, detail = $3, finished_at = now(),
+			pages_total = $4, pages_done = $5, failure_reason = $6, failed_page = $7, payload = $8 WHERE id = $1`,
+			r.id, status, detail, report.pagesTotal, report.pagesDone, reason, page, payload)
 		if err != nil {
 			return fmt.Errorf("record deploy %d: %w", r.id, err)
 		}

@@ -628,6 +628,24 @@
           },
           {
             "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "name": "entry",
+            "in": "query",
+            "description": "Lists only the runs that hold a change of this entry; needs since, entries:read and an entry the caller may open",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "With entry: only runs started at or after this time",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
           }
         ],
         "responses": {
@@ -660,6 +678,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -25586,6 +25607,10 @@
             ],
             "description": "Null for a system change, a write not named yet, a user since deleted, or a caller who may not list people."
           },
+          "upload_skipped": {
+            "type": "boolean",
+            "description": "True when a publishing host is connected and the run built the site without uploading it there, because automatic publishing or publishing was off, or the connection changed"
+          },
           "summary": {
             "type": "string",
             "description": "What changed in this run; empty on rows recorded before summaries were, and for a caller who may not see what it names."
@@ -25647,6 +25672,7 @@
           "kind",
           "status",
           "actor",
+          "upload_skipped",
           "summary",
           "started_at",
           "finished_at",
@@ -26620,6 +26646,8 @@
           "name",
           "site_url",
           "timezone",
+          "effective_render_mode",
+          "automatic_publishing",
           "languages"
         ],
         "properties": {
@@ -26633,6 +26661,18 @@
           "timezone": {
             "type": "string",
             "description": "The site's scheduling zone, an IANA time zone name"
+          },
+          "effective_render_mode": {
+            "type": "string",
+            "enum": [
+              "live",
+              "static"
+            ],
+            "description": "The render mode the server follows after configuration and storage are resolved"
+          },
+          "automatic_publishing": {
+            "type": "boolean",
+            "description": "False when a static content publish is not uploaded to a publishing host automatically"
           },
           "writing_brief": {
             "type": "string",

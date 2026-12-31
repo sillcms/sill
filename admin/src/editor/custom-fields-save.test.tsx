@@ -102,7 +102,7 @@ async function mount(entry: Entry = server, role: Profile['role'] = 'editor') {
   client.setQueryData(sessionQuery.queryKey, profileFor(role));
   client.setQueryData(preferencesQuery.queryKey, {});
   client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
-  client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }, { code: 'de', name: 'Deutsch', direction: 'ltr', url_prefix: 'de', is_default: false }] });
+  client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', effective_render_mode: 'live', automatic_publishing: true, languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }, { code: 'de', name: 'Deutsch', direction: 'ltr', url_prefix: 'de', is_default: false }] });
   const root = createRootRoute();
   const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={entry} onReload={() => {}} /> });
   const router = createRouter({ routeTree: root.addChildren([page]), history: createMemoryHistory({ initialEntries: ['/'] }), origin: 'http://localhost' });

@@ -37,6 +37,7 @@ type Run struct {
 	// Impersonator is the administrator who made the change while viewing
 	// the admin as Actor, or null.
 	Impersonator  *RunActor  `json:"impersonator"`
+	UploadSkipped bool       `json:"upload_skipped"`
 	Summary       string     `json:"summary"`
 	StartedAt     time.Time  `json:"started_at"`
 	FinishedAt    *time.Time `json:"finished_at"`
@@ -69,7 +70,8 @@ const runColumns = `deploys.id, deploys.kind, deploys.status, ` + actorExpr + `,
 	deploys.started_at, deploys.finished_at,
 	floor(extract(epoch FROM deploys.finished_at - deploys.started_at) * 1000)::bigint,
 	deploys.pages_total, deploys.pages_done, deploys.failed_page, deploys.failure_reason,
-	deploys.hook_name, deploys.hook_http_status, impersonator.id, impersonator.name`
+	deploys.hook_name, deploys.hook_http_status, impersonator.id, impersonator.name,
+	COALESCE((deploys.payload->>'upload_skipped')::boolean, false)`
 
 func scanRun(row pgx.Row) (Run, error) {
 	var r Run
@@ -80,7 +82,7 @@ func scanRun(row pgx.Row) (Run, error) {
 	err := row.Scan(&r.ID, &r.Kind, &r.Status, &actorID, &actorName, &r.Summary,
 		&r.StartedAt, &r.FinishedAt, &r.DurationMS,
 		&r.PagesTotal, &r.PagesDone, &r.FailedPage, &r.FailureReason, &r.HookName, &r.HTTPStatus,
-		&impersonatorID, &impersonatorName)
+		&impersonatorID, &impersonatorName, &r.UploadSkipped)
 	if actorID != nil && actorName != nil {
 		r.Actor = &RunActor{ID: *actorID, Name: *actorName}
 	}
@@ -100,6 +102,22 @@ func ListRuns(ctx context.Context, pool *pgxpool.Pool, limit, offset int) ([]Run
 	if err != nil {
 		return nil, err
 	}
+	return collectRuns(rows)
+}
+
+// ListEntryRuns returns the runs started at or after since that hold a change
+// of entry, newest first.
+func ListEntryRuns(ctx context.Context, pool *pgxpool.Pool, entry uuid.UUID, since time.Time, limit, offset int) ([]Run, error) {
+	rows, err := pool.Query(ctx, `SELECT `+runColumns+runFrom+`
+		WHERE deploys.started_at >= $1 AND deploys.payload->'entry_ids' ? $2::text
+		ORDER BY deploys.id DESC LIMIT $3 OFFSET $4`, since, entry.String(), limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	return collectRuns(rows)
+}
+
+func collectRuns(rows pgx.Rows) ([]Run, error) {
 	defer rows.Close()
 	out := []Run{}
 	for rows.Next() {

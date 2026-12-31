@@ -131,7 +131,7 @@ test('the JSON-LD tab lists the graph types and the parsed JSON', () => {
 
 test('the picked entry shows its search result from the SEO fields', () => {
   const client = new QueryClient();
-  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', languages: [] });
+  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', effective_render_mode: 'live', automatic_publishing: true, languages: [] });
   client.setQueryData(languagesQuery.queryKey, [lang('en', '', true)]);
   client.setQueryData(entryQuery(id).queryKey, entry({ title: 'SEO title', description: 'SEO text' }));
   const html = renderToStaticMarkup(
@@ -157,7 +157,7 @@ test('the public path has the type base, the language prefix and a trailing slas
 
 test('a localized entry shows its prefixed public path', () => {
   const client = new QueryClient();
-  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', languages: [] });
+  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', effective_render_mode: 'live', automatic_publishing: true, languages: [] });
   client.setQueryData(languagesQuery.queryKey, [lang('fr', 'fr', false)]);
   client.setQueryData(entryQuery(id).queryKey, { ...entry({}), lang: 'fr', slug: 'bonjour' });
   const html = renderToStaticMarkup(
@@ -170,7 +170,7 @@ test('a localized entry shows its prefixed public path', () => {
 
 test('the configured homepage shows the language root as its address', () => {
   const client = new QueryClient();
-  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', languages: [] });
+  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', effective_render_mode: 'live', automatic_publishing: true, languages: [] });
   client.setQueryData(languagesQuery.queryKey, [lang('en', '', true), lang('fr', 'fr', false)]);
   client.setQueryData(entryQuery(id).queryKey, { ...entry({}), lang: 'fr', slug: 'bonjour' });
   const site = settings();
@@ -191,7 +191,7 @@ test('the configured homepage shows the language root as its address', () => {
 });
 
 function localizedSearchTab(client: QueryClient): string {
-  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', languages: [] });
+  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', effective_render_mode: 'live', automatic_publishing: true, languages: [] });
   client.setQueryData(entryQuery(id).queryKey, { ...entry({}), lang: 'fr', slug: 'bonjour' });
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -246,7 +246,7 @@ test('a document-relative or protocol-relative share image never resolves agains
 
 test('the social card loads a root-relative share image from the public site', () => {
   const client = new QueryClient();
-  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', languages: [] });
+  client.setQueryData(siteQuery.queryKey, { name: 'Example site', site_url: 'https://example.org', timezone: 'UTC', effective_render_mode: 'live', automatic_publishing: true, languages: [] });
   client.setQueryData(entryQuery(id).queryKey, entry({ og_image: '/media/share.jpg' }));
   const html = renderToStaticMarkup(
     <QueryClientProvider client={client}>
