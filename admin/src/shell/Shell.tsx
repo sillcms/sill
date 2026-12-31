@@ -69,6 +69,7 @@ import { cx } from '../ui/cx';
 import { Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../ui/Menu';
 import { Popover, Tooltip } from '../ui/Overlay';
 import { CommandPalette } from './CommandPalette';
+import { PublishState } from './PublishState';
 import { ImpersonationBanner } from './ImpersonationBanner';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { TwoStepBanner } from './TwoStepBanner';
@@ -250,6 +251,7 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
               <div className="shell-tools">
                 <CommandPalette groups={groups} lang={lang} />
                 <ThemeSwitcher />
+                <PublishState user={user} />
                 <Notifications />
                 <div className="shell-status" ref={setStatusSlot} />
                 <LanguageMenu value={lang ?? ''} languages={site.data?.languages} onChange={setLang} />

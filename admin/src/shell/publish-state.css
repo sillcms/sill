@@ -1,0 +1,44 @@
+/* Publish state beside the notification bell. */
+.shell-ps {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-height: 32px;
+  padding: 0 var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-ps:hover {
+  background: var(--muted);
+}
+
+.shell-ps-count {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .shell-ps {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .shell-ps-text {
+    display: none;
+  }
+
+  .shell-ps-count {
+    display: initial;
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
+}

@@ -1,0 +1,135 @@
+/// <reference types="bun" />
+import '../test-dom';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { components } from '../../../web/src/lib/api/admin-schema';
+import { type Profile, sessionQuery } from '../api';
+import { holder } from '../test-capabilities';
+import { Shell } from './Shell';
+
+export type PublishStatus = components['schemas']['PublishStatus'];
+
+const T0 = new Date('2026-02-01T12:00:00Z');
+
+const user: Profile = {
+  id: 'u1',
+  email: 'a@example.com',
+  name: 'Admin',
+  role: 'administrator',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+  display_name: '',
+  time_zone: '',
+  theme: 'system',
+  avatar_media_id: null,
+  avatar_url: null,
+  email_managed_by: null,
+  password_change_due: false,
+  password_age_days: null,
+  can_publish: true,
+  ...holder('administrator'),
+};
+
+const real = { fetch: globalThis.fetch, eventSource: Object.getOwnPropertyDescriptor(globalThis, 'EventSource') };
+const cleanups: (() => Promise<void>)[] = [];
+let statusAnswer: PublishStatus = idleStatus();
+let fetches: string[] = [];
+
+function idleStatus(): PublishStatus {
+  return { state: 'idle', count: 0, more: 0, goes_live_at: null, now: T0.toISOString(), run_id: null, changes: [], hidden: 0 };
+}
+
+function json(body: unknown, status = 200) {
+  return Response.json(body, { status });
+}
+
+async function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const url = new URL(String(input), 'http://admin.test');
+  fetches.push(`${init?.method ?? 'GET'} ${url.pathname}${url.search}`);
+  if (url.pathname === '/api/v1/admin/publish-status') return json({ data: statusAnswer });
+  if (url.pathname === '/api/v1/admin/site') {
+    return json({
+      data: {
+        name: 'Site',
+        site_url: 'http://site.test',
+        timezone: 'UTC',
+        effective_render_mode: 'static',
+        automatic_publishing: true,
+        languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }],
+      },
+    });
+  }
+  if (url.pathname === '/api/v1/admin/counts') return json({ data: { lang: 'en', pages: 0, posts: 0, assigned_to_me: null, open_comments: null } });
+  if (url.pathname === '/api/v1/admin/content-model') return json({ data: { model_hash: 'x', types: [], taxonomies: [] } });
+  if (url.pathname === '/api/v1/admin/comments') return json({ data: [], total: 0 });
+  if (url.pathname === '/api/v1/admin/notifications') return json({ data: { items: [], unread_count: 0 } });
+  return json({ detail: `unanswered ${url.pathname}` }, 404);
+}
+
+beforeEach(() => {
+  fetches = [];
+  statusAnswer = idleStatus();
+  setSystemTime(T0);
+  globalThis.fetch = Object.assign(fakeFetch, { preconnect: real.fetch.preconnect });
+  Object.defineProperty(globalThis, 'EventSource', { configurable: true, value: class { addEventListener() {} close() {} } });
+});
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  globalThis.fetch = real.fetch;
+  if (real.eventSource) Object.defineProperty(globalThis, 'EventSource', real.eventSource);
+  else Reflect.deleteProperty(globalThis, 'EventSource');
+  setSystemTime();
+});
+
+async function settle(ms = 20) {
+  await act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+}
+
+async function mountShell(who: Profile = user) {
+  const root = createRootRoute({
+    component: () => (
+      <Shell user={who}>
+        <Outlet />
+      </Shell>
+    ),
+  });
+  const home = createRoute({ getParentRoute: () => root, path: '/', component: () => <h1>Home</h1> });
+  const publishing = createRoute({ getParentRoute: () => root, path: '/publishing', component: () => <h1>Publishing</h1> });
+  const entry = createRoute({ getParentRoute: () => root, path: '/entries/$id', component: () => <h1>Entry</h1> });
+  const router = createRouter({ routeTree: root.addChildren([home, publishing, entry]), history: createMemoryHistory({ initialEntries: ['/'] }) });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(sessionQuery.queryKey, who);
+  const host = document.body.appendChild(document.createElement('div'));
+  const page = createRoot(host);
+  cleanups.push(async () => {
+    await act(async () => page.unmount());
+    host.remove();
+    client.clear();
+  });
+  await act(async () =>
+    page.render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+  );
+  await settle();
+  return { client, host, router };
+}
+
+test('a waiting publish says how many updates go live and when', async () => {
+  statusAnswer = {
+    ...idleStatus(),
+    state: 'waiting',
+    count: 2,
+    goes_live_at: new Date(T0.getTime() + 24_000).toISOString(),
+    run_id: 8,
+    changes: [],
+  };
+  await mountShell();
+  expect(document.body.textContent).toContain('2 updates go live in 0:24');
+});
