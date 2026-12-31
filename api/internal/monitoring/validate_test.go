@@ -92,7 +92,7 @@ func TestPrivateAndPlainHTTPAddressesNeedTheSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, address := range []string{"http://169.254.169.254", "http://[fd00:ec2::254]"} {
+	for _, address := range []string{"http://169.254.169.254", "http://[fd00:ec2::254]", "http://[::ffff:169.254.169.254]"} {
 		in.Address = address
 		_, err := private.Connect(t.Context(), in, testdb.User(t, pool, "administrator"))
 		validation, ok := errors.AsType[monitoring.ValidationError](err)

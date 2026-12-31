@@ -134,5 +134,9 @@ func NormalizeAddress(raw string, allowPrivate bool) (string, error) {
 
 func metadataAddress(host string) bool {
 	ip, err := netip.ParseAddr(host)
-	return err == nil && (ip == netip.MustParseAddr("169.254.169.254") || ip == netip.MustParseAddr("fd00:ec2::254"))
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap().WithZone("")
+	return ip == netip.MustParseAddr("169.254.169.254") || ip == netip.MustParseAddr("fd00:ec2::254")
 }
