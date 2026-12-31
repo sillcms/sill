@@ -9,6 +9,7 @@ import (
 
 type Instruments struct {
 	mail    metric.Int64Counter
+	hook    metric.Int64Counter
 	publish metric.Int64Counter
 	http    metric.Float64Histogram
 }
@@ -31,6 +32,10 @@ func New(provider metric.MeterProvider) (*Instruments, error) {
 	if err != nil {
 		return nil, fmt.Errorf("publish counter: %w", err)
 	}
+	m.hook, err = provider.Meter("gocms/api/internal/metrics").Int64Counter("cms.publish.hook_deliveries", metric.WithUnit("{delivery}"))
+	if err != nil {
+		return nil, fmt.Errorf("hook counter: %w", err)
+	}
 	return m, nil
 }
 
@@ -43,5 +48,11 @@ func (m *Instruments) Mail(ctx context.Context, result string) {
 func (m *Instruments) Publish(ctx context.Context, result string) {
 	if m != nil {
 		m.publish.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+	}
+}
+
+func (m *Instruments) Hook(ctx context.Context, result string) {
+	if m != nil {
+		m.hook.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 	}
 }

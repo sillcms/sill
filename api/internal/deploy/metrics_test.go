@@ -7,8 +7,12 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/logging"
 	"gocms/api/internal/metrics"
 	"gocms/api/internal/testdb"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
 
@@ -68,6 +72,60 @@ func TestPublishMetrics(t *testing.T) {
 				t.Fatalf("Work = %v, want %v", err, cause)
 			}
 			checkDeployMetric(t, reader, "cms.publish.runs", result, 1)
+		})
+	}
+}
+
+func TestHookMetrics(t *testing.T) {
+	for _, result := range []string{"succeeded", "failed", "off", "removed"} {
+		t.Run(result, func(t *testing.T) {
+			pool := testdb.Open(t)
+			instruments, reader := deployMetrics(t)
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempt := calls.Add(1)
+				if attempt < 3 || result == "failed" {
+					w.WriteHeader(500)
+				}
+			}))
+			defer server.Close()
+			configs := []deploy.HookConfig{{Name: "backup", URL: logging.Secret(server.URL)}}
+			store := deploy.NewHookStore(pool, hookJobsClient(t, pool), configs)
+			if err := store.Run(t.Context(), "backup", nil); err != nil {
+				t.Fatal(err)
+			}
+			id := queuedHookRunID(t, pool, "backup")
+			if result == "off" {
+				off := false
+				if _, err := store.Update(t.Context(), "backup", deploy.HookInput{Enabled: &off}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if result == "removed" {
+				configs = nil
+			}
+			worker := deploy.NewHookWorker(pool, configs, "", nil).WithMetrics(instruments)
+			for attempt := 1; attempt <= 3; attempt++ {
+				err := worker.Work(t.Context(), hookJob(id, "backup", attempt))
+				if result == "off" || result == "removed" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					checkDeployMetric(t, reader, "cms.publish.hook_deliveries", result, 0)
+					if calls.Load() != 0 {
+						t.Fatal("disabled hook delivered")
+					}
+					break
+				}
+				if (err != nil) != (attempt < 3 || result == "failed") {
+					t.Fatalf("attempt %d: %v", attempt, err)
+				}
+				want := int64(0)
+				if attempt == 3 {
+					want = 1
+				}
+				checkDeployMetric(t, reader, "cms.publish.hook_deliveries", result, want)
+			}
 		})
 	}
 }
