@@ -292,7 +292,7 @@ export interface paths {
         };
         /**
          * When pending changes go live on a static site
-         * @description For every signed-in caller with entries:read. state is idle on a live site or when nothing is waiting, waiting before the queued publish job starts, publishing while a run builds, failed while a failed run's changes are pending again, or held when changes wait for a publish by hand because the connected publishing host gets no automatic uploads. count is the changes the state is about, 0 when only a publish by hand waits; more is the changes that arrived during a build. goes_live_at is the queued publish job's start time, in failed the next try, and is null in the other states or when no job is queued; now is the server's time. changes lists at most 50 newest first. Callers who may read the deploy history see every change with the same blanking as GET /deploys; others see only their own changes, and hidden counts the rest. entry_id is present only when the entry still exists and the caller may open it. The route uses passive session resolution, so polling it is not session activity.
+         * @description For every signed-in caller with entries:read. state is idle on a live site or when nothing is waiting, waiting before the queued publish job starts, publishing while a run builds, failed while a failed run's changes are pending again, or held when changes wait for a publish by hand because the connected publishing host gets no automatic uploads. count is the changes the state is about, 0 when only a publish by hand waits; it includes changes that were built but not uploaded, until an upload succeeds; more is the changes that arrived during a build. goes_live_at is the queued publish job's start time, in failed the next try, and is null in the other states or when no job is queued; now is the server's time. changes lists at most 50 newest first. Callers who may read the deploy history see every change with the same blanking as GET /deploys; others see only their own changes, and hidden counts the rest. entry_id is present only when the entry still exists and the caller may open it. The route uses passive session resolution, so polling it is not session activity.
          */
         get: operations["getPublishStatus"];
         put?: never;
@@ -7465,14 +7465,14 @@ export interface components {
         };
         /** @description One change the publish state is about. summary and actor follow the publishing history's read rules. */
         PublishStatusChange: {
-            /** @description The kind of the write; for a held run, the kind of that run */
+            /** @description The kind of the write; a skipped upload recorded before runs kept their changes is one entry with the run's kind */
             kind: string;
             /** @description What changed; empty when the caller may not see what it names */
             summary: string;
             actor: components["schemas"]["DeployActor"] | null;
             /**
              * Format: date-time
-             * @description When the change was written; for a held run, when that run started
+             * @description When the change was written; for a skipped upload recorded before runs kept their changes, when that run started
              */
             created_at: string;
             /**

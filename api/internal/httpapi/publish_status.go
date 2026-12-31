@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"sort"
 	"time"
@@ -35,19 +36,27 @@ type publishStatus struct {
 
 type publishStatusRow struct {
 	publishStatusChange
-	order  int64
-	weight int
+	order int64
 }
 
-type publishStatusPayload struct {
-	Changes []struct {
-		ID      int64      `json:"id"`
-		Kind    string     `json:"kind"`
-		ActorID *uuid.UUID `json:"actor_id"`
-		EntryID *uuid.UUID `json:"entry_id"`
-		Summary string     `json:"summary"`
-		At      time.Time  `json:"at"`
-	} `json:"changes"`
+type publishStatusPayloadChange struct {
+	ID      int64      `json:"id"`
+	Kind    string     `json:"kind"`
+	ActorID *uuid.UUID `json:"actor_id"`
+	EntryID *uuid.UUID `json:"entry_id"`
+	Summary string     `json:"summary"`
+	At      time.Time  `json:"at"`
+}
+
+func (p publishStatusPayloadChange) row() publishStatusRow {
+	row := publishStatusRow{
+		order:               p.ID,
+		publishStatusChange: publishStatusChange{Kind: p.Kind, Summary: p.Summary, CreatedAt: p.At, EntryID: p.EntryID},
+	}
+	if p.ActorID != nil {
+		row.Actor = &deploy.RunActor{ID: *p.ActorID}
+	}
+	return row
 }
 
 // registerPublishStatusRoute mounts the shell's polling route before the
@@ -72,89 +81,89 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 			return sendData(c, fiber.StatusOK, out)
 		}
 
-		pending, publishNow, err := pendingPublishStatusChanges(c, d)
+		// One snapshot: a publish that starts or ends between two reads would
+		// count its changes twice or lose them.
+		err = pgx.BeginTxFunc(c.Context(), d.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			return readPublishStatus(c.Context(), tx, d, u, &out)
+		})
 		if err != nil {
 			return err
-		}
-		running, runID, err := runningPublishStatusChanges(c, d)
-		if err != nil {
-			return err
-		}
-		latestFinishedID, latestFinishedStatus, err := latestFinishedPublish(c, d)
-		if err != nil {
-			return err
-		}
-		held, heldCount, heldRunID, err := heldPublishStatusChanges(c, d, latestFinishedID)
-		if err != nil {
-			return err
-		}
-		onlyByHand, err := uploadsOnlyByHand(c, d)
-		if err != nil {
-			return err
-		}
-		onlyByHand = onlyByHand && !publishNow
-		waiting := publishNow || len(pending) != 0
-		var rows []publishStatusRow
-		switch {
-		case runID != nil:
-			out.State = "publishing"
-			out.Count = len(running)
-			out.More = len(pending)
-			out.RunID = runID
-			rows = mergePublishStatusChanges(pending, running)
-		case waiting && latestFinishedStatus == "failed":
-			out.State = "failed"
-			out.Count = len(pending)
-			out.RunID = latestFinishedID
-			rows = pending
-		case waiting && !onlyByHand:
-			out.State = "waiting"
-			out.Count = heldCount + len(pending)
-			rows = mergePublishStatusChanges(pending, held)
-		case waiting || heldCount != 0:
-			out.State = "held"
-			out.Count = heldCount + len(pending)
-			out.RunID = heldRunID
-			rows = mergePublishStatusChanges(pending, held)
-		}
-		if out.State == "waiting" || out.State == "failed" {
-			out.GoesLiveAt, err = queuedPublishStart(c, d)
-			if err != nil {
-				return err
-			}
-		}
-		if len(rows) != 0 {
-			out.Changes, out.Hidden, err = publishStatusChangesFor(c, d, u, rows)
-			if err != nil {
-				return err
-			}
-		}
-		if out.RunID == nil {
-			out.RunID = latestFinishedID
 		}
 		return sendData(c, fiber.StatusOK, out)
 	})
 }
 
+func readPublishStatus(ctx context.Context, tx pgx.Tx, d Deps, u *auth.User, out *publishStatus) error {
+	pending, publishNow, err := pendingPublishStatusChanges(ctx, tx)
+	if err != nil {
+		return err
+	}
+	running, err := runningPublish(ctx, tx)
+	if err != nil {
+		return err
+	}
+	latestFinishedID, latestFinishedStatus, err := latestFinishedPublish(ctx, tx)
+	if err != nil {
+		return err
+	}
+	held, err := heldPublishStatusChanges(ctx, tx)
+	if err != nil {
+		return err
+	}
+	onlyByHand, err := uploadsOnlyByHand(ctx, tx, d)
+	if err != nil {
+		return err
+	}
+	waiting := publishNow || len(pending) != 0
+	out.Count = held.count + len(running.rows) + len(pending)
+	switch {
+	case running.id != nil && (!onlyByHand || running.byHand):
+		out.State = "publishing"
+		out.Count -= len(pending)
+		out.More = len(pending)
+		out.RunID = running.id
+	case waiting && latestFinishedStatus == "failed":
+		out.State = "failed"
+	case waiting && (!onlyByHand || publishNow):
+		out.State = "waiting"
+	case out.Count != 0:
+		out.State = "held"
+	}
+	if out.State == "waiting" || out.State == "failed" {
+		out.GoesLiveAt, err = queuedPublishStart(ctx, tx)
+		if err != nil {
+			return err
+		}
+	}
+	if out.RunID == nil {
+		out.RunID = latestFinishedID
+	}
+	rows := append(append(pending, running.rows...), held.rows...)
+	if err := fillPublishStatusActors(ctx, tx, rows); err != nil {
+		return err
+	}
+	out.Changes, out.Hidden, err = publishStatusChangesFor(ctx, tx, u, rows, out.Count+out.More)
+	return err
+}
+
 // uploadsOnlyByHand reports whether changes wait for a publish by hand: a host
 // is connected here and automatic publishing to it doesn't run.
-func uploadsOnlyByHand(c fiber.Ctx, d Deps) (bool, error) {
+func uploadsOnlyByHand(ctx context.Context, tx pgx.Tx, d Deps) (bool, error) {
 	if !d.PublishingUploadsConfigured || d.PublishingHostEnv != nil {
 		return false, nil
 	}
 	var byHand bool
-	err := d.Pool.QueryRow(c.Context(), `SELECT EXISTS (SELECT 1 FROM host_connections
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM host_connections
 		WHERE NOT enabled OR restored OR NOT auto_publish)`).Scan(&byHand)
 	return byHand, err
 }
 
 // pendingPublishStatusChanges reads the updates that wait for a publish, and
 // whether a publish by hand is among the waiting work.
-func pendingPublishStatusChanges(c fiber.Ctx, d Deps) ([]publishStatusRow, bool, error) {
-	rows, err := d.Pool.Query(c.Context(), `SELECT c.id, c.kind, c.actor_id, users.name, c.summary, c.created_at, c.entry_id
-		FROM pending_publish_changes c LEFT JOIN users ON users.id = c.actor_id
-		WHERE c.kind <> $1 AND c.kind <> $2
-		ORDER BY c.id`, deploy.KindTagsOnly, deploy.KindRepurge)
+func pendingPublishStatusChanges(ctx context.Context, tx pgx.Tx) ([]publishStatusRow, bool, error) {
+	rows, err := tx.Query(ctx, `SELECT id, kind, actor_id, summary, created_at, entry_id
+		FROM pending_publish_changes WHERE kind <> $1 AND kind <> $2
+		ORDER BY id`, deploy.KindTagsOnly, deploy.KindRepurge)
 	if err != nil {
 		return nil, false, err
 	}
@@ -162,76 +171,52 @@ func pendingPublishStatusChanges(c fiber.Ctx, d Deps) ([]publishStatusRow, bool,
 	out := []publishStatusRow{}
 	publishNow := false
 	for rows.Next() {
-		change, order, err := scanPublishStatusRow(rows)
-		if err != nil {
+		var change publishStatusPayloadChange
+		if err := rows.Scan(&change.ID, &change.Kind, &change.ActorID, &change.Summary, &change.At, &change.EntryID); err != nil {
 			return nil, false, err
 		}
 		if !deploy.CountsAsUpdate(change.Kind) {
 			publishNow = true
 			continue
 		}
-		change.order = order
-		out = append(out, change)
+		out = append(out, change.row())
 	}
 	return out, publishNow, rows.Err()
 }
 
-type publishStatusScanner interface {
-	Scan(dest ...any) error
+type runningPublishStatus struct {
+	id     *int64
+	byHand bool
+	rows   []publishStatusRow
 }
 
-func scanPublishStatusRow(row publishStatusScanner) (publishStatusRow, int64, error) {
-	var change publishStatusRow
-	var order int64
-	var actorID *uuid.UUID
-	var actorName *string
-	err := row.Scan(&order, &change.Kind, &actorID, &actorName, &change.Summary, &change.CreatedAt, &change.EntryID)
-	if actorID != nil && actorName != nil {
-		change.Actor = &deploy.RunActor{ID: *actorID, Name: *actorName}
+func runningPublish(ctx context.Context, tx pgx.Tx) (runningPublishStatus, error) {
+	var id int64
+	var payload struct {
+		Changes []publishStatusPayloadChange `json:"changes"`
 	}
-	change.weight = 1
-	return change, order, err
-}
-
-func runningPublishStatusChanges(c fiber.Ctx, d Deps) ([]publishStatusRow, *int64, error) {
-	var runID int64
-	var payload publishStatusPayload
-	err := d.Pool.QueryRow(c.Context(), `SELECT id, payload FROM deploys
+	err := tx.QueryRow(ctx, `SELECT id, payload FROM deploys
 		WHERE status = 'running' AND kind IN ('unknown', 'publish', 'republish') AND payload IS NOT NULL
-		ORDER BY id DESC LIMIT 1`).Scan(&runID, &payload)
+		ORDER BY id DESC LIMIT 1`).Scan(&id, &payload)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, nil
+		return runningPublishStatus{}, nil
 	}
 	if err != nil {
-		return nil, nil, err
+		return runningPublishStatus{}, err
 	}
-	out := []publishStatusRow{}
-	for _, c := range payload.Changes {
-		if !deploy.CountsAsUpdate(c.Kind) {
-			continue
+	out := runningPublishStatus{id: &id}
+	for _, change := range payload.Changes {
+		if change.Kind == deploy.KindRepublish {
+			out.byHand = true
 		}
-		row := publishStatusRow{
-			order:  c.ID,
-			weight: 1,
-			publishStatusChange: publishStatusChange{
-				Kind:      c.Kind,
-				Summary:   c.Summary,
-				CreatedAt: c.At,
-				EntryID:   c.EntryID,
-			},
+		if deploy.CountsAsUpdate(change.Kind) {
+			out.rows = append(out.rows, change.row())
 		}
-		if c.ActorID != nil {
-			row.Actor = &deploy.RunActor{ID: *c.ActorID}
-		}
-		out = append(out, row)
 	}
-	if err := fillPublishStatusActors(c, d, out); err != nil {
-		return nil, nil, err
-	}
-	return out, &runID, nil
+	return out, nil
 }
 
-func fillPublishStatusActors(c fiber.Ctx, d Deps, rows []publishStatusRow) error {
+func fillPublishStatusActors(ctx context.Context, tx pgx.Tx, rows []publishStatusRow) error {
 	ids := []uuid.UUID{}
 	seen := map[uuid.UUID]bool{}
 	for _, row := range rows {
@@ -245,7 +230,7 @@ func fillPublishStatusActors(c fiber.Ctx, d Deps, rows []publishStatusRow) error
 		return nil
 	}
 	names := map[uuid.UUID]string{}
-	queried, err := d.Pool.Query(c.Context(), `SELECT id, name FROM users WHERE id = ANY($1)`, ids)
+	queried, err := tx.Query(ctx, `SELECT id, name FROM users WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return err
 	}
@@ -275,82 +260,54 @@ func fillPublishStatusActors(c fiber.Ctx, d Deps, rows []publishStatusRow) error
 	return nil
 }
 
-func heldPublishStatusChanges(c fiber.Ctx, d Deps, latestFinishedID *int64) ([]publishStatusRow, int, *int64, error) {
-	if latestFinishedID == nil {
-		return nil, 0, nil, nil
-	}
-	var connected bool
-	if err := d.Pool.QueryRow(c.Context(), `SELECT EXISTS (SELECT 1 FROM host_connections)`).Scan(&connected); err != nil {
-		return nil, 0, nil, err
-	}
-	if !connected {
-		return nil, 0, nil, nil
-	}
-	var newestSkipped int64
-	err := d.Pool.QueryRow(c.Context(), `SELECT id FROM deploys
-		WHERE status = 'succeeded' AND kind IN ('unknown', 'publish', 'republish')
-		AND COALESCE((payload->>'upload_skipped')::boolean, false)
-		ORDER BY id DESC LIMIT 1`).Scan(&newestSkipped)
-	if errors.Is(err, pgx.ErrNoRows) || newestSkipped != *latestFinishedID {
-		return nil, 0, nil, nil
-	}
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	var count int
-	if err := d.Pool.QueryRow(c.Context(), `WITH last_upload AS (
-			SELECT COALESCE(max(id), 0) AS id FROM deploys
-			WHERE status = 'succeeded' AND kind IN ('unknown', 'publish', 'republish')
-			AND NOT COALESCE((payload->>'upload_skipped')::boolean, false)
-		)
-		SELECT COALESCE(sum((payload->>'changes_count')::int), 0) FROM deploys, last_upload
-		WHERE deploys.status = 'succeeded' AND deploys.kind IN ('unknown', 'publish', 'republish')
-		AND deploys.id > last_upload.id
-		AND COALESCE((deploys.payload->>'upload_skipped')::boolean, false)`).Scan(&count); err != nil {
-		return nil, 0, nil, err
-	}
-	if count == 0 {
-		return nil, 0, nil, nil
-	}
-	rows, err := d.Pool.Query(c.Context(), `WITH last_upload AS (
-			SELECT COALESCE(max(id), 0) AS id FROM deploys
-			WHERE status = 'succeeded' AND kind IN ('unknown', 'publish', 'republish')
-			AND NOT COALESCE((payload->>'upload_skipped')::boolean, false)
-		)
-		SELECT deploys.id, deploys.kind, deploys.actor_id, users.name, deploys.summary, deploys.started_at,
-			COALESCE((deploys.payload->>'changes_count')::int, 0)
-		FROM deploys CROSS JOIN last_upload LEFT JOIN users ON users.id = deploys.actor_id
-		WHERE deploys.status = 'succeeded' AND deploys.kind IN ('unknown', 'publish', 'republish')
-		AND deploys.id > last_upload.id
-		AND COALESCE((deploys.payload->>'upload_skipped')::boolean, false)
-		ORDER BY deploys.id DESC LIMIT 50`)
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	defer rows.Close()
-	out := []publishStatusRow{}
-	for rows.Next() {
-		var row publishStatusRow
-		var actorID *uuid.UUID
-		var actorName *string
-		if err := rows.Scan(&row.order, &row.Kind, &actorID, &actorName, &row.Summary, &row.CreatedAt, &row.weight); err != nil {
-			return nil, 0, nil, err
-		}
-		if actorID != nil && actorName != nil {
-			row.Actor = &deploy.RunActor{ID: *actorID, Name: *actorName}
-		}
-		out = append(out, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, nil, err
-	}
-	return out, count, &newestSkipped, nil
+type heldPublishStatus struct {
+	count int
+	rows  []publishStatusRow
 }
 
-func latestFinishedPublish(c fiber.Ctx, d Deps) (*int64, string, error) {
+// heldPublishStatusChanges reads the updates that were built but not uploaded
+// since the last run that did upload. A failed publish by hand uploads
+// nothing, so it leaves them held. Runs recorded before a run kept its held
+// updates count by their entries and are listed as one row.
+func heldPublishStatusChanges(ctx context.Context, tx pgx.Tx) (heldPublishStatus, error) {
+	var out heldPublishStatus
+	rows, err := tx.Query(ctx, `WITH skipped AS (
+			SELECT id, kind, actor_id, summary, started_at, payload,
+				COALESCE((payload->>'changes_count')::int, GREATEST(jsonb_array_length(COALESCE(payload->'entry_ids', '[]')), 1)) AS count
+			FROM deploys
+			WHERE status = 'succeeded' AND kind IN ('unknown', 'publish', 'republish')
+			AND COALESCE((payload->>'upload_skipped')::boolean, false)
+			AND EXISTS (SELECT 1 FROM host_connections)
+			AND id > (SELECT COALESCE(max(id), 0) FROM deploys
+				WHERE status = 'succeeded' AND kind IN ('unknown', 'publish', 'republish')
+				AND NOT COALESCE((payload->>'upload_skipped')::boolean, false))
+		)
+		SELECT id, kind, actor_id, summary, started_at, COALESCE(payload->'held', '[]'), sum(count) OVER ()
+		FROM skipped WHERE count > 0 ORDER BY id DESC LIMIT 50`)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var run publishStatusPayloadChange
+		var changes []publishStatusPayloadChange
+		if err := rows.Scan(&run.ID, &run.Kind, &run.ActorID, &run.Summary, &run.At, &changes, &out.count); err != nil {
+			return out, err
+		}
+		if len(changes) == 0 {
+			changes = []publishStatusPayloadChange{run}
+		}
+		for _, change := range changes {
+			out.rows = append(out.rows, change.row())
+		}
+	}
+	return out, rows.Err()
+}
+
+func latestFinishedPublish(ctx context.Context, tx pgx.Tx) (*int64, string, error) {
 	var id int64
 	var status string
-	err := d.Pool.QueryRow(c.Context(), `SELECT id, status FROM deploys
+	err := tx.QueryRow(ctx, `SELECT id, status FROM deploys
 		WHERE status <> 'running' AND kind IN ('unknown', 'publish', 'republish')
 		ORDER BY id DESC LIMIT 1`).Scan(&id, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -362,9 +319,9 @@ func latestFinishedPublish(c fiber.Ctx, d Deps) (*int64, string, error) {
 	return &id, status, nil
 }
 
-func queuedPublishStart(c fiber.Ctx, d Deps) (*time.Time, error) {
+func queuedPublishStart(ctx context.Context, tx pgx.Tx) (*time.Time, error) {
 	var at *time.Time
-	err := d.Pool.QueryRow(c.Context(), `SELECT scheduled_at FROM river_job
+	err := tx.QueryRow(ctx, `SELECT scheduled_at FROM river_job
 		WHERE kind = 'static_deploy' AND state IN ('available', 'pending', 'retryable', 'scheduled')
 		AND COALESCE((args->>'address_purge')::boolean, false) = false
 		ORDER BY scheduled_at, id LIMIT 1`).Scan(&at)
@@ -374,29 +331,22 @@ func queuedPublishStart(c fiber.Ctx, d Deps) (*time.Time, error) {
 	return at, err
 }
 
-func mergePublishStatusChanges(first, second []publishStatusRow) []publishStatusRow {
-	all := append(append([]publishStatusRow{}, first...), second...)
-	sort.SliceStable(all, func(i, j int) bool {
-		if all[i].CreatedAt.Equal(all[j].CreatedAt) {
-			return all[i].order > all[j].order
-		}
-		return all[i].CreatedAt.After(all[j].CreatedAt)
-	})
-	return all
-}
-
 // publishStatusChangesFor applies the publishing history's read rules, then
 // checks every entry id in one query. A caller who may read runs gets the same
-// blanking as the run list; anyone else gets only changes they made.
-func publishStatusChangesFor(c fiber.Ctx, d Deps, u *auth.User, rows []publishStatusRow) ([]publishStatusChange, int, error) {
-	rows = mergePublishStatusChanges(rows, nil)
+// blanking as the run list; anyone else gets only changes they made, and the
+// rest of total is hidden.
+func publishStatusChangesFor(ctx context.Context, tx pgx.Tx, u *auth.User, rows []publishStatusRow, total int) ([]publishStatusChange, int, error) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].CreatedAt.Equal(rows[j].CreatedAt) {
+			return rows[i].order > rows[j].order
+		}
+		return rows[i].CreatedAt.After(rows[j].CreatedAt)
+	})
 	visible := []publishStatusRow{}
-	hidden := 0
 	readRuns := mayReadRuns(u)
 	for _, row := range rows {
 		own := row.Actor != nil && u != nil && row.Actor.ID == u.ID
 		if !readRuns && !own {
-			hidden += max(row.weight, 1)
 			continue
 		}
 		if readRuns {
@@ -406,20 +356,22 @@ func publishStatusChangesFor(c fiber.Ctx, d Deps, u *auth.User, rows []publishSt
 		}
 		visible = append(visible, row)
 	}
-	if err := filterAccessibleEntryIDs(c, d, u, visible); err != nil {
+	hidden := 0
+	if !readRuns {
+		hidden = max(0, total-len(visible))
+	}
+	visible = visible[:min(len(visible), 50)]
+	if err := filterAccessibleEntryIDs(ctx, tx, u, visible); err != nil {
 		return nil, 0, err
 	}
 	out := []publishStatusChange{}
-	for i, row := range visible {
-		if i == 50 {
-			break
-		}
+	for _, row := range visible {
 		out = append(out, row.publishStatusChange)
 	}
 	return out, hidden, nil
 }
 
-func filterAccessibleEntryIDs(c fiber.Ctx, d Deps, u *auth.User, rows []publishStatusRow) error {
+func filterAccessibleEntryIDs(ctx context.Context, tx pgx.Tx, u *auth.User, rows []publishStatusRow) error {
 	ids := []uuid.UUID{}
 	seen := map[uuid.UUID]bool{}
 	for _, row := range rows {
@@ -433,7 +385,7 @@ func filterAccessibleEntryIDs(c fiber.Ctx, d Deps, u *auth.User, rows []publishS
 		return nil
 	}
 	authors := map[uuid.UUID]*uuid.UUID{}
-	entries, err := d.Pool.Query(c.Context(), `SELECT id, author_id FROM entries WHERE id = ANY($1)`, ids)
+	entries, err := tx.Query(ctx, `SELECT id, author_id FROM entries WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return err
 	}

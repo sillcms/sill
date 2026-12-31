@@ -224,7 +224,7 @@ test('a publish this tab saw waiting reads live for six seconds after the answer
   }
 });
 
-test('on the phone the number stays while the updates are live', async () => {
+test('the number for narrow bars stays while the updates are live', async () => {
   statusAnswer = { ...idleStatus(), state: 'waiting', count: 2, goes_live_at: new Date(T0.getTime() + 5_000).toISOString() };
   const { client, host } = await mountShell();
   statusAnswer = idleStatus();
@@ -323,6 +323,23 @@ test('the shared query asks slowly while calm and quickly around the build', asy
     fakeTimers = false;
     jest.useRealTimers();
   }
+});
+
+test('a publish queued after a long quiet time starts with the right countdown', async () => {
+  const { client, host } = await mountShell();
+  setSystemTime(new Date(T0.getTime() + 3_600_000));
+  dynamicNow = true;
+  statusAnswer = { ...idleStatus(), state: 'waiting', count: 1, goes_live_at: new Date(T0.getTime() + 3_624_000).toISOString() };
+  const seen: string[] = [];
+  const watch = new MutationObserver(() => {
+    const text = host.querySelector('.shell-ps')?.getAttribute('aria-label');
+    if (text) seen.push(text);
+  });
+  watch.observe(host, { subtree: true, childList: true, attributes: true, characterData: true });
+  await act(async () => client.invalidateQueries({ queryKey: publishStateKeys.all }));
+  await settle();
+  watch.disconnect();
+  expect(seen[0]).toBe('1 update goes live in 0:24');
 });
 
 test('a failed publish that goes through at its next try says the updates are live', async () => {

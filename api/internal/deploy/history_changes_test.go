@@ -806,13 +806,14 @@ func TestEntryIDSurvivesAFailedRun(t *testing.T) {
 	}
 }
 
-func TestSkippedUploadKeepsOnlyEntryIDsAndTheChangeCount(t *testing.T) {
+func TestSkippedUploadKeepsItsUpdates(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
 	clearPendingWork(t, pool)
 	entry := uuid.New()
+	actor := createEditor(t, pool, "Holder")
 	for _, change := range []Change{
-		{Kind: KindPublish, Summary: "Published 'Held'", EntryID: &entry},
+		{Kind: KindPublish, ActorID: &actor.ID, Summary: "Published 'Held'", EntryID: &entry},
 		{Kind: KindRepublish, Summary: "Republished the site"},
 		{Kind: KindTagsOnly},
 		{Kind: KindRepurge},
@@ -835,6 +836,15 @@ func TestSkippedUploadKeepsOnlyEntryIDsAndTheChangeCount(t *testing.T) {
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		t.Fatalf("decode finished payload: %v", err)
 	}
+	held, _ := payload["held"].([]any)
+	if len(held) != 1 {
+		t.Fatalf("held = %#v, want the one update", payload["held"])
+	}
+	kept, _ := held[0].(map[string]any)
+	if kept["summary"] != "Published 'Held'" || kept["actor_id"] != actor.ID.String() || kept["entry_id"] != entry.String() {
+		t.Fatalf("held update = %#v, want its summary, actor and entry", kept)
+	}
+	delete(payload, "held")
 	want := map[string]any{
 		"entry_ids":      []any{entry.String()},
 		"upload_skipped": true,

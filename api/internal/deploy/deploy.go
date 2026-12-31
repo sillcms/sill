@@ -775,22 +775,36 @@ func entryIDsFromPayloadTags(tags []payloadTag) []uuid.UUID {
 	return ids
 }
 
-// finishedRunPayload keeps only the entry ids of a settled run and whether it
-// skipped the upload to the host. The drained work itself must not stay in the
-// history: a failure has put it back, and a success does not need it again.
-func finishedRunPayload(tags []payloadTag, changesCount int, uploadSkipped bool) (any, error) {
+// maxHeldChanges bounds the updates a run that skipped its upload keeps by
+// name; changes_count still counts them all.
+const maxHeldChanges = 50
+
+// finishedRunPayload keeps only the entry ids of a settled run and, when it
+// skipped the upload to the host, the updates that still wait for one. Other
+// drained work must not stay in the history: a failure has put it back, and a
+// success does not need it again.
+func finishedRunPayload(tags []payloadTag, changes []pendingChange, uploadSkipped bool) (any, error) {
 	ids := entryIDsFromPayloadTags(tags)
 	if len(ids) == 0 && !uploadSkipped {
 		return nil, nil
 	}
-	if !uploadSkipped {
-		changesCount = 0
+	kept := struct {
+		EntryIDs      []uuid.UUID     `json:"entry_ids,omitempty"`
+		ChangesCount  *int            `json:"changes_count,omitempty"`
+		Held          []payloadChange `json:"held,omitempty"`
+		UploadSkipped bool            `json:"upload_skipped,omitempty"`
+	}{EntryIDs: ids, UploadSkipped: uploadSkipped}
+	if uploadSkipped {
+		for _, c := range changes {
+			if CountsAsUpdate(c.Kind) {
+				kept.Held = append(kept.Held, newPayloadChange(c))
+			}
+		}
+		count := len(kept.Held)
+		kept.ChangesCount = &count
+		kept.Held = kept.Held[max(0, count-maxHeldChanges):]
 	}
-	payload, err := json.Marshal(struct {
-		EntryIDs      []uuid.UUID `json:"entry_ids,omitempty"`
-		ChangesCount  int         `json:"changes_count,omitempty"`
-		UploadSkipped bool        `json:"upload_skipped,omitempty"`
-	}{EntryIDs: ids, ChangesCount: changesCount, UploadSkipped: uploadSkipped})
+	payload, err := json.Marshal(kept)
 	if err != nil {
 		return nil, err
 	}
@@ -1008,12 +1022,16 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 	return r, nil
 }
 
+func newPayloadChange(c pendingChange) payloadChange {
+	return payloadChange{
+		ID: c.id, Kind: c.Kind, ActorID: c.ActorID, EntryID: c.EntryID, ImpersonatorID: c.ImpersonatorID, Summary: c.Summary, At: c.at, HostConnectionID: c.HostConnectionID,
+	}
+}
+
 func newRunPayload(r startedRun) runPayload {
 	p := runPayload{Tags: append([]payloadTag(nil), r.tags...), Changes: []payloadChange{}, ActorID: r.actorID, AddressPurge: r.addressPurge, EntryIDs: entryIDsFromPayloadTags(r.tags)}
 	for _, c := range r.changes {
-		p.Changes = append(p.Changes, payloadChange{
-			ID: c.id, Kind: c.Kind, ActorID: c.ActorID, EntryID: c.EntryID, ImpersonatorID: c.ImpersonatorID, Summary: c.Summary, At: c.at, HostConnectionID: c.HostConnectionID,
-		})
+		p.Changes = append(p.Changes, newPayloadChange(c))
 	}
 	return p
 }
@@ -1072,7 +1090,7 @@ func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPa
 		return nil, nil, fmt.Errorf("recover interrupted deploys: %w", err)
 	}
 	for i, payload := range payloads {
-		kept, err := finishedRunPayload(payload.Tags, 0, false)
+		kept, err := finishedRunPayload(payload.Tags, nil, false)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1169,16 +1187,6 @@ func CountsAsUpdate(kind string) bool {
 	return kind != KindTagsOnly && kind != KindRepurge && kind != KindRepublish
 }
 
-func countedChanges(changes []pendingChange) int {
-	count := 0
-	for _, c := range changes {
-		if CountsAsUpdate(c.Kind) {
-			count++
-		}
-	}
-	return count
-}
-
 // describeRun picks a run's kind, actor and summary from its changes. The
 // newest change names them; an unnamed newest change becomes a count because
 // writes that cannot name themselves yet still count once each. KindRepurge
@@ -1269,7 +1277,7 @@ func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, 
 				return fmt.Errorf("restore publish changes: %w", err)
 			}
 		}
-		payload, err := finishedRunPayload(r.tags, countedChanges(r.changes), report.uploadSkipped)
+		payload, err := finishedRunPayload(r.tags, r.changes, report.uploadSkipped)
 		if err != nil {
 			return err
 		}

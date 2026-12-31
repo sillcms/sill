@@ -1,7 +1,9 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -502,5 +504,160 @@ func TestPublishStatusHeldChangesGoLiveWithTheNextUpload(t *testing.T) {
 				t.Fatalf("status = %+v, want %d waiting for %v", got, tc.want, goesLiveAt)
 			}
 		})
+	}
+}
+
+// skippedPayload is what a finished run keeps when its upload was skipped.
+func skippedPayload(changes ...string) string {
+	return fmt.Sprintf(`{"upload_skipped":true,"changes_count":%d,"held":[%s]}`, len(changes), strings.Join(changes, ","))
+}
+
+func heldChange(actor uuid.UUID, summary string) string {
+	return fmt.Sprintf(`{"id":1,"kind":"publish","actor_id":%q,"summary":%q,"at":"2026-01-01T00:00:00Z"}`, actor, summary)
+}
+
+func insertRunningPublish(t *testing.T, pool *pgxpool.Pool, kind, changes string) int64 {
+	t.Helper()
+	var id int64
+	if err := pool.QueryRow(t.Context(), `INSERT INTO deploys (status, kind, payload, static_build)
+		VALUES ('running', $1, $2::jsonb, true) RETURNING id`, kind, `{"tags":[],"changes":[`+changes+`],"address_purge":false}`).Scan(&id); err != nil {
+		t.Fatalf("insert running publish: %v", err)
+	}
+	return id
+}
+
+func TestPublishStatusKeepsHeldChangesThroughAPublishByHandAndItsFailure(t *testing.T) {
+	app, pool := staticStatusApp(t, uploadsConfigured)
+	var actor uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users LIMIT 1`).Scan(&actor); err != nil {
+		t.Fatalf("read actor: %v", err)
+	}
+	connectStatusHost(t, pool, false)
+	insertFinishedPublish(t, pool, actor, "Published 'Two' and 1 more change", skippedPayload(heldChange(actor, "Published 'One'"), heldChange(actor, "Published 'Two'")), true)
+	run := insertRunningPublish(t, pool, "republish", `{"id":9,"kind":"republish","summary":"Republished the site","at":"2026-01-02T00:00:00Z"}`)
+	if got := statusOf(t, app); got.State != "publishing" || got.Count != 2 || len(got.Changes) != 2 {
+		t.Fatalf("status = %+v, want publishing the 2 held changes", got)
+	}
+
+	if _, err := pool.Exec(t.Context(), `UPDATE deploys SET status = 'failed', payload = NULL, finished_at = now() WHERE id = $1`, run); err != nil {
+		t.Fatalf("fail the run: %v", err)
+	}
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindRepublish, Summary: "Republished the site"})
+	if got := statusOf(t, app); got.State != "failed" || got.Count != 2 || len(got.Changes) != 2 {
+		t.Fatalf("status = %+v, want 2 changes that are not live", got)
+	}
+
+	insertFinishedPublish(t, pool, actor, "Republished the site", `{}`, false)
+	if _, err := pool.Exec(t.Context(), `DELETE FROM pending_publish_changes`); err != nil {
+		t.Fatalf("drain the retry: %v", err)
+	}
+	if got := statusOf(t, app); got.State != "idle" || got.Count != 0 {
+		t.Fatalf("status = %+v, want idle after the upload", got)
+	}
+}
+
+func TestPublishStatusKeepsHoldingWhileABuildThatIsNotUploadedRuns(t *testing.T) {
+	app, pool := staticStatusApp(t, uploadsConfigured)
+	var actor uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users LIMIT 1`).Scan(&actor); err != nil {
+		t.Fatalf("read actor: %v", err)
+	}
+	connectStatusHost(t, pool, false)
+	insertFinishedPublish(t, pool, actor, "Published 'One'", skippedPayload(heldChange(actor, "Published 'One'")), true)
+	insertRunningPublish(t, pool, "publish", heldChange(actor, "Published 'Two'"))
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &actor, Summary: "Published 'Three'"})
+	if got := statusOf(t, app); got.State != "held" || got.Count != 3 || got.More != 0 || len(got.Changes) != 3 {
+		t.Fatalf("status = %+v, want 3 held changes", got)
+	}
+}
+
+func TestPublishStatusShowsAnAuthorTheirOwnHeldChanges(t *testing.T) {
+	app, pool := staticStatusApp(t, uploadsConfigured)
+	store := auth.NewStore(pool)
+	alice, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Alice", auth.RoleAuthor)
+	if err != nil {
+		t.Fatalf("create Alice: %v", err)
+	}
+	bob, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Bob", auth.RoleAuthor)
+	if err != nil {
+		t.Fatalf("create Bob: %v", err)
+	}
+	connectStatusHost(t, pool, false)
+	insertFinishedPublish(t, pool, bob.ID, "Published 'By Bob' and 1 more change", skippedPayload(heldChange(alice.ID, "Published 'By Alice'"), heldChange(bob.ID, "Published 'By Bob'")), true)
+	for _, tc := range []struct {
+		user auth.User
+		want string
+	}{{alice, "Published 'By Alice'"}, {bob, "Published 'By Bob'"}} {
+		token, _, err := store.CreateToken(t.Context(), tc.user.ID, "test", nil)
+		if err != nil {
+			t.Fatalf("create token: %v", err)
+		}
+		status, body := request(t, app, http.MethodGet, "/api/v1/admin/publish-status", token, "")
+		if status != http.StatusOK {
+			t.Fatalf("status = %d body %s, want 200", status, body)
+		}
+		got := decodePublishStatus(t, body)
+		if got.Count != 2 || got.Hidden != 1 || len(got.Changes) != 1 || got.Changes[0].Summary != tc.want {
+			t.Fatalf("%s sees %+v, want only %q and 1 hidden", tc.user.Name, got, tc.want)
+		}
+	}
+}
+
+func TestPublishStatusCountsUploadsSkippedBeforeTheUpgrade(t *testing.T) {
+	app, pool := staticStatusApp(t, uploadsConfigured)
+	var actor uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users LIMIT 1`).Scan(&actor); err != nil {
+		t.Fatalf("read actor: %v", err)
+	}
+	connectStatusHost(t, pool, false)
+	insertFinishedPublish(t, pool, actor, "Updated the menu", `{"upload_skipped":true}`, true)
+	insertFinishedPublish(t, pool, actor, "Published 'B' and 1 more change", `{"upload_skipped":true,"entry_ids":["`+uuid.NewString()+`","`+uuid.NewString()+`"]}`, true)
+	if got := statusOf(t, app); got.State != "held" || got.Count != 3 || len(got.Changes) != 2 {
+		t.Fatalf("status = %+v, want 3 held changes in 2 runs", got)
+	}
+}
+
+func TestPublishStatusReadsOneMomentWhileAPublishStarts(t *testing.T) {
+	app, pool := staticStatusApp(t)
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, Summary: "Published 'One'"})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		for ctx.Err() == nil {
+			err := pgx.BeginFunc(context.Background(), pool, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(context.Background(), `DELETE FROM pending_publish_changes`); err != nil {
+					return err
+				}
+				_, err := tx.Exec(context.Background(), `INSERT INTO deploys (status, kind, payload, static_build)
+					VALUES ('running', 'publish', '{"changes":[{"id":1,"kind":"publish","summary":"Published ''One''","at":"2026-01-01T00:00:00Z"}]}', true)`)
+				return err
+			})
+			if err == nil {
+				err = pgx.BeginFunc(context.Background(), pool, func(tx pgx.Tx) error {
+					if _, err := tx.Exec(context.Background(), `DELETE FROM deploys`); err != nil {
+						return err
+					}
+					_, err := tx.Exec(context.Background(), `INSERT INTO pending_publish_changes (kind, summary) VALUES ('publish', 'Published ''One''')`)
+					return err
+				})
+			}
+			if err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for range 300 {
+		got := statusOf(t, app)
+		if got.Count+got.More != 1 || got.State == "idle" {
+			cancel()
+			<-done
+			t.Fatalf("status = %+v, want exactly the 1 change at any moment", got)
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("move the change: %v", err)
 	}
 }

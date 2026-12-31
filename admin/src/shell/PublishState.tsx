@@ -136,7 +136,7 @@ export function PublishState({ user }: { user: Profile }) {
       setAnnouncement('');
     }
   }, [data, displayState, liveText]);
-  const serverNow = data ? serverTime(data, dataUpdatedAt, now) : 0;
+  const serverNow = data ? serverTime(data, dataUpdatedAt, Math.max(now, dataUpdatedAt)) : 0;
   const text = data && data.state !== 'idle' ? publishStateText(data, serverNow) : liveText;
   const liveRegion = (
     <div className="visually-hidden" data-publish-state-live aria-live="polite" aria-atomic="true">
