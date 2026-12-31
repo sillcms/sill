@@ -8,6 +8,11 @@ export type PublishingHostEnvironment = components['schemas']['PublishingHostEnv
 export type PublishingHostProject = components['schemas']['PublishingHostProject'];
 export type PublishingHostTestResult = components['schemas']['PublishingHostTestResult'];
 
+export const publishingHosts = [
+  { kind: 'cloudflare', name: 'Cloudflare Pages', line: 'Serves the site from Cloudflare’s network. The key can be limited to Pages.' },
+  { kind: 'netlify', name: 'Netlify', line: "Serves the site from Netlify's network. The key covers the whole Netlify account." },
+];
+
 
 export const PAGES_TOKEN_REFUSED = 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.';
 export const PAGES_TOO_LARGE = 'The site is too large for Cloudflare Pages.';

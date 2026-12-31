@@ -10,6 +10,7 @@ import { deployHistoryQuery } from './deploys';
 import { can } from './capabilities';
 import { applyServerErrors } from './form-errors';
 import {
+  publishingHosts,
   connectionFailure,
   connectPublishingHost,
   disconnectPublishingHost,
@@ -35,14 +36,13 @@ import { Dialog } from './ui/Overlay';
 import { Select } from './ui/Select';
 import { Card, LoadError } from './ui/Page';
 
-const cloudflareLine = 'Serves the site from Cloudflare’s network. The key can be limited to Pages.';
 const directUploadGuide = 'https://developers.cloudflare.com/pages/get-started/direct-upload/';
 
 export function PublishingHostCard() {
   const { data: me } = useSuspenseQuery(sessionQuery);
   const mayRead = can(me, 'integrations:read');
   const mayManage = can(me, 'integrations:manage');
-  const [connectOpen, setConnectOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState('');
   // Kept here because the refreshed state can show the other card.
   const [changedElsewhere, setChangedElsewhere] = useState(false);
   const query = useQuery({ ...publishingHostStatusQuery, enabled: mayRead });
@@ -72,28 +72,27 @@ export function PublishingHostCard() {
         {uploadUnavailableReason && <UploadUnavailableNotice reason={uploadUnavailableReason} />}
         {changedElsewhere && <ChangedElsewhereNotice />}
         <ul className="pb-hosts">
-          <li className="pb-host-row">
-            <span className="pb-host-mark" aria-hidden>C</span>
+          {publishingHosts.map((host) => <li className="pb-host-row" key={host.kind}>
             <div className="pb-host-copy">
-              <h3>Cloudflare Pages</h3>
-              <p>{cloudflareLine}</p>
+              <h3>{host.name}</h3>
+              <p>{host.line}</p>
             </div>
             {mayManage && !uploadUnavailableReason && (
               <Dialog
-                open={connectOpen}
+                open={connectOpen === host.kind}
                 onOpenChange={(open) => {
                   if (open) setChangedElsewhere(false);
-                  setConnectOpen(open);
+                  setConnectOpen(open ? host.kind : '');
                 }}
-                trigger={<Button variant="primary">Connect Cloudflare Pages</Button>}
+                trigger={<Button variant="primary">Connect {host.name}</Button>}
                 size="lg"
-                title="Connect Cloudflare Pages"
+                title={`Connect ${host.name}`}
                 description="You do this once. After that, publishing is one click."
               >
-                <ConnectCloudflareForm open={connectOpen} onClose={() => setConnectOpen(false)} onConflict={() => setChangedElsewhere(true)} />
+                <ConnectCloudflareForm open={connectOpen === host.kind} onClose={() => setConnectOpen('')} onConflict={() => setChangedElsewhere(true)} />
               </Dialog>
             )}
-          </li>
+          </li>)}
         </ul>
       </Card>
     );

@@ -109,6 +109,17 @@ function hostConnection(over: Record<string, unknown> = {}) {
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify({ data }), { status, headers: { 'Content-Type': 'application/json' } });
 
+test('the host chooser offers Netlify with its account-wide key warning', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys') || url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  expect(button(host, 'Connect Netlify')).toBeDefined();
+  expect(host.textContent).toContain("Serves the site from Netlify's network. The key covers the whole Netlify account.");
+});
+
 type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response> | undefined;
 
 function fakeApi(handler: Handler) {
