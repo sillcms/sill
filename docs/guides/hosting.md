@@ -56,6 +56,7 @@ server {
 
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
 
     location /_comments/ { proxy_pass http://127.0.0.1:8080; }
     location /_astro/    { proxy_pass http://127.0.0.1:8080; }
