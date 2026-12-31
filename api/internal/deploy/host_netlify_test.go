@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/testdb"
 )
 
 func TestNetlifyHostAvailable(t *testing.T) {
@@ -347,5 +348,34 @@ func TestNetlifyUpload(t *testing.T) {
 	}
 	if _, ok := s.files["/page.html"]; ok {
 		t.Fatal("deleted page remains online")
+	}
+}
+
+func TestNetlifyPagesPublisher(t *testing.T) {
+	pool := testdb.Open(t)
+	s := newNetlifyStandIn(t)
+	connections, err := deploy.NewHostConnectionStore(pool, "fixture sealing key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = connections.Connect(t.Context(), deploy.HostConnectionInput{Kind: "netlify", Project: "site", ProjectID: netlifyTestSite}, "fixture-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := t.TempDir()
+	writeCurrentBuild(t, output, map[string]string{"index.html": "home"})
+	p := &deploy.PagesPublisher{OutputDir: output, Connections: connections, Host: s.host()}
+	if err := p.Publish(t.Context(), manualPublish(t, connections)); err != nil {
+		t.Fatal(err)
+	}
+	c, err := connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LastPublishedAt == nil || !c.AutoPublish || !c.FirstPublishDone || s.blobs[s.files["/index.html"]] != "home" {
+		t.Fatalf("publish not recorded: %+v", c)
+	}
+	if _, err := os.Stat(filepath.Join(output, "pages-upload.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("Netlify wrote Cloudflare state")
 	}
 }

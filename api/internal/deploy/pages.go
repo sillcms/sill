@@ -19,7 +19,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// PagesPublisher uploads the newest static build to Cloudflare Pages.
+// PagesPublisher uploads the newest static build to the connected host.
 type PagesPublisher struct {
 	OutputDir string
 	WebDir    string
@@ -35,7 +35,8 @@ type PagesPublisher struct {
 	Connections *HostConnectionStore
 	// Host reads the stored connection's current project directly before each
 	// upload and once more after it.
-	Host Host
+	Host  Host
+	Hosts map[string]Host
 	// Active reports whether the site is in static mode.
 	Active ModeReader
 }
@@ -48,6 +49,7 @@ func (p *PagesPublisher) uploadTimeout() time.Duration {
 }
 
 type pagesCredentials struct {
+	kind               string
 	accountID          string
 	token              string
 	project            string
@@ -80,7 +82,7 @@ func (p *PagesPublisher) publishCredentials(ctx context.Context, queuedFor *uuid
 		return pagesCredentials{}, false, false, fmt.Errorf("pages upload: read host connection: %w", err)
 	}
 	return pagesCredentials{
-		accountID: stored.AccountID, token: stored.Token, project: stored.Project, projectID: stored.ProjectID,
+		kind: stored.Kind, accountID: stored.AccountID, token: stored.Token, project: stored.Project, projectID: stored.ProjectID,
 		connectionID: stored.ConnectionID, connectionRestored: stored.ConnectionRestored,
 	}, true, true, nil
 }
@@ -158,7 +160,10 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	}
 	buildName := filepath.Base(buildDir)
 	recordFailure := func(reason string, publishErr error) error {
-		out := recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, reason, publishErr)
+		out := publishErr
+		if creds.kind != "netlify" {
+			out = recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, reason, publishErr)
+		}
 		if storedConnection {
 			if err := p.Connections.RecordPublishFailure(ctx, creds.connectionID, creds.connectionRestored, reason); err != nil {
 				if errors.Is(err, ErrHostConnectionChanged) {
@@ -169,6 +174,37 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			}
 		}
 		return out
+	}
+	if creds.kind == "netlify" {
+		host := p.Host
+		if host == nil || host.Kind() != "netlify" {
+			host = p.Hosts["netlify"]
+		}
+		netlify, ok := host.(*NetlifyHost)
+		if !ok {
+			return recordFailure(ReasonNetlifyFailed, withReason(ReasonNetlifyFailed, errors.New("Netlify host is unavailable")))
+		}
+		uploadCtx, cancel := context.WithTimeout(ctx, p.uploadTimeout())
+		defer cancel()
+		err := netlify.upload(uploadCtx, creds.hostCredentials(), buildDir, func() (HostCredentials, error) {
+			latest, err := p.recheckConnection(uploadCtx, creds, event.HostConnectionID)
+			if err != nil {
+				return HostCredentials{}, err
+			}
+			creds = latest
+			return creds.hostCredentials(), nil
+		})
+		if err != nil {
+			if errors.Is(err, ErrHostConnectionChanged) {
+				return withReason(ReasonPagesConnectionChanged, err)
+			}
+			reason := NetlifyFailureReason(err)
+			if reason == "" {
+				reason = ReasonNetlifyFailed
+			}
+			return recordFailure(reason, withReason(reason, err))
+		}
+		return p.recordStoredSuccess(ctx, creds, event)
 	}
 	if err := checkPagesBuildLimits(buildDir); err != nil {
 		var tagged *publisherError
@@ -214,16 +250,12 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		}
 		// The build scan and that read take time, in which an administrator can
 		// disconnect, switch publishing off or replace the key.
-		latest, ok, _, err := p.publishCredentials(ctx, event.HostConnectionID)
-		if errors.Is(err, ErrHostConnectionChanged) {
-			return withReason(ReasonPagesConnectionChanged, err)
+		latest, err := p.recheckConnection(ctx, creds, event.HostConnectionID)
+		if errors.Is(err, ErrNoHostConnection) {
+			return nil
 		}
 		if err != nil {
-			return err
-		}
-		if !ok || latest.connectionID != creds.connectionID {
-			slog.InfoContext(ctx, "pages upload skipped because the host connection changed", "event", "deploy.pages_upload_skipped")
-			return nil
+			return withReason(ReasonPagesConnectionChanged, err)
 		}
 		creds = latest
 		creds.branch = project.ProductionBranch
@@ -288,12 +320,8 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			// nothing against it.
 			slog.WarnContext(ctx, "pages project not confirmed after the upload", "event", "deploy.pages_project_unconfirmed", "err", err)
 		}
-		if err := p.Connections.RecordPublishSuccess(ctx, creds.connectionID, creds.connectionRestored, event.HostConnectionID != nil); err != nil {
-			if errors.Is(err, ErrHostConnectionChanged) {
-				slog.WarnContext(ctx, "pages publish record skipped because the host connection changed", "event", "deploy.pages_publish_conflict")
-			} else {
-				return withReason(ReasonOther, fmt.Errorf("record the pages publish on the host connection: %w", err))
-			}
+		if err := p.recordStoredSuccess(ctx, creds, event); err != nil {
+			return err
 		}
 	}
 	if err := writePagesState(outputDir, pagesState{
@@ -616,4 +644,33 @@ func ReadPagesState(outputDir, project string) (PagesState, error) {
 	return PagesState{
 		Project: state.Project, URL: state.URL, UploadedAt: state.UploadedAt, Failure: state.Failure,
 	}, nil
+}
+
+func (c pagesCredentials) hostCredentials() HostCredentials {
+	return HostCredentials{Kind: c.kind, Token: c.token, AccountID: c.accountID, Project: c.project, ProjectID: c.projectID, ConnectionID: c.connectionID, ConnectionRestored: c.connectionRestored}
+}
+
+func (p *PagesPublisher) recheckConnection(ctx context.Context, creds pagesCredentials, queuedFor *uuid.UUID) (pagesCredentials, error) {
+	latest, ok, _, err := p.publishCredentials(ctx, queuedFor)
+	if err != nil {
+		return latest, err
+	}
+	if !ok || latest.connectionID != creds.connectionID {
+		if queuedFor != nil {
+			return latest, ErrHostConnectionChanged
+		}
+		return latest, ErrNoHostConnection
+	}
+	return latest, nil
+}
+
+func (p *PagesPublisher) recordStoredSuccess(ctx context.Context, creds pagesCredentials, event PublishEvent) error {
+	if err := p.Connections.RecordPublishSuccess(ctx, creds.connectionID, creds.connectionRestored, event.HostConnectionID != nil); err != nil {
+		if errors.Is(err, ErrHostConnectionChanged) {
+			slog.WarnContext(ctx, "pages publish record skipped because the host connection changed", "event", "deploy.pages_publish_conflict")
+		} else {
+			return withReason(ReasonOther, fmt.Errorf("record the pages publish on the host connection: %w", err))
+		}
+	}
+	return nil
 }
