@@ -2,11 +2,14 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/puddle/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/semconv/v1.37.0"
@@ -28,22 +31,19 @@ func (m *Instruments) ObserveJobs(pool *pgxpool.Pool) error {
 	_, err := m.meter.Int64ObservableGauge("cms.jobs.count", metric.WithUnit("{job}"), metric.WithInt64Callback(func(ctx context.Context, observer metric.Int64Observer) error {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		rows, err := pool.Query(ctx, jobCountsQuery)
-		if err != nil {
-			slog.WarnContext(ctx, "job counts unavailable", "event", "metrics.job_count_failed", "err", err)
+		counts := map[string]int64{"waiting": 0, "running": 0, "retrying": 0, "discarded": 0}
+		var state string
+		var count int64
+		rows, _ := pool.Query(ctx, jobCountsQuery) // ForEachRow returns the query's error.
+		_, err := pgx.ForEachRow(rows, []any{&state, &count}, func() error {
+			counts[state] = count
+			return nil
+		})
+		// A normal stop closes the pool before the last export.
+		if errors.Is(err, puddle.ErrClosedPool) {
 			return nil
 		}
-		defer rows.Close()
-		counts := map[string]int64{"waiting": 0, "running": 0, "retrying": 0, "discarded": 0}
-		for rows.Next() {
-			var state string
-			var count int64
-			if err := rows.Scan(&state, &count); err != nil {
-				return nil
-			}
-			counts[state] = count
-		}
-		if err := rows.Err(); err != nil {
+		if err != nil {
 			slog.WarnContext(ctx, "job counts unavailable", "event", "metrics.job_count_failed", "err", err)
 			return nil
 		}

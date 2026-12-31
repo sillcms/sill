@@ -1,6 +1,8 @@
 package metrics_test
 
 import (
+	"bytes"
+	"log/slog"
 	"reflect"
 	"testing"
 
@@ -61,9 +63,16 @@ func TestJobCounts(t *testing.T) {
 		t.Fatalf("counts = %v, want %v", got, want)
 	}
 	pool.Close()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	instruments.Mail(t.Context(), "sent")
 	if got := queueCounts(t, reader); len(got) != 0 {
 		t.Fatalf("closed pool reports %v", got)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("a pool closed by a normal stop logs %s", logs.String())
 	}
 	var data metricdata.ResourceMetrics
 	if err := reader.Collect(t.Context(), &data); err != nil {
