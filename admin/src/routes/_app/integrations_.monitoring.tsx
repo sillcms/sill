@@ -14,6 +14,12 @@ export const Route = createFileRoute('/_app/integrations_/monitoring')({ compone
 
 const GUIDE_URL = 'https://github.com/sillcms/sill/blob/main/docs/guides/logging.md';
 
+// Both times are the server's, in UTC, without trailing zeros. Date would drop
+// everything below a millisecond; as text without the Z they sort in full.
+function isLater(time: string | null | undefined, than: string) {
+  return !!time && time.replace('Z', '') > than.replace('Z', '');
+}
+
 function MonitoringPage() {
   const { data: profile } = useSuspenseQuery(sessionQuery);
   const queryClient = useQueryClient();
@@ -23,9 +29,8 @@ function MonitoringPage() {
     mutationFn: async () => (await sendMonitoringTestLog()).data,
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: monitoringKeys.status() }),
   });
-  // A refused test is old news once the service has accepted logs after it. Within one
-  // millisecond, all that Date tells apart, the accepted export counts as later.
-  const outdated = testLog.data?.accepted === false && Date.parse(status.data?.logs.last_accepted_at ?? '') >= Date.parse(testLog.data.answered_at);
+  // A refused test is old news once the service has accepted logs after it.
+  const outdated = testLog.data?.accepted === false && isLater(status.data?.logs.last_accepted_at, testLog.data.answered_at);
   if (!allowed) return <Page><PageHeader title="Monitoring" /><EmptyState title="Your role cannot view monitoring" /></Page>;
   return <Page label="Monitoring" className="integration-page">
     <PageHeader title="Monitoring" sub="Send Sill's logs and metrics to the monitoring service you use." />
