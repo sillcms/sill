@@ -86,6 +86,10 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 		if err != nil {
 			return err
 		}
+		held, heldCount, heldRunID, err := heldPublishStatusChanges(c, d, latestFinishedID)
+		if err != nil {
+			return err
+		}
 		switch {
 		case runID != nil:
 			out.State = "publishing"
@@ -93,6 +97,11 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 			out.More = len(pending)
 			out.RunID = runID
 			out.Changes = mergePublishStatusChanges(pending, running)
+		case len(held) != 0:
+			out.State = "held"
+			out.Count = heldCount
+			out.RunID = heldRunID
+			out.Changes = changesForAnswer(held)
 		case len(pending) != 0 && latestFinishedStatus == "failed":
 			out.State = "failed"
 			out.Count = len(pending)
@@ -227,6 +236,77 @@ func fillPublishStatusActors(c fiber.Ctx, d Deps, rows []publishStatusRow) error
 		rows[i].Actor.Name = name
 	}
 	return nil
+}
+
+func heldPublishStatusChanges(c fiber.Ctx, d Deps, latestFinishedID *int64) ([]publishStatusRow, int, *int64, error) {
+	if latestFinishedID == nil {
+		return nil, 0, nil, nil
+	}
+	var connected bool
+	if err := d.Pool.QueryRow(c.Context(), `SELECT EXISTS (SELECT 1 FROM host_connections)`).Scan(&connected); err != nil {
+		return nil, 0, nil, err
+	}
+	if !connected {
+		return nil, 0, nil, nil
+	}
+	var newestSkipped int64
+	err := d.Pool.QueryRow(c.Context(), `SELECT id FROM deploys
+		WHERE status = 'succeeded' AND kind IN ('unknown', 'publish', 'republish')
+		AND COALESCE((payload->>'upload_skipped')::boolean, false)
+		ORDER BY id DESC LIMIT 1`).Scan(&newestSkipped)
+	if errors.Is(err, pgx.ErrNoRows) || newestSkipped != *latestFinishedID {
+		return nil, 0, nil, nil
+	}
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	var count int
+	if err := d.Pool.QueryRow(c.Context(), `WITH last_upload AS (
+			SELECT COALESCE(max(id), 0) AS id FROM deploys
+			WHERE status = 'succeeded' AND kind IN ('unknown', 'publish', 'republish')
+			AND NOT COALESCE((payload->>'upload_skipped')::boolean, false)
+		)
+		SELECT COALESCE(sum((payload->>'changes_count')::int), 0) FROM deploys, last_upload
+		WHERE deploys.status = 'succeeded' AND deploys.kind IN ('unknown', 'publish', 'republish')
+		AND deploys.id > last_upload.id
+		AND COALESCE((deploys.payload->>'upload_skipped')::boolean, false)`).Scan(&count); err != nil {
+		return nil, 0, nil, err
+	}
+	if count == 0 {
+		return nil, 0, nil, nil
+	}
+	rows, err := d.Pool.Query(c.Context(), `WITH last_upload AS (
+			SELECT COALESCE(max(id), 0) AS id FROM deploys
+			WHERE status = 'succeeded' AND kind IN ('unknown', 'publish', 'republish')
+			AND NOT COALESCE((payload->>'upload_skipped')::boolean, false)
+		)
+		SELECT deploys.id, deploys.kind, deploys.actor_id, users.name, deploys.summary, deploys.started_at
+		FROM deploys CROSS JOIN last_upload LEFT JOIN users ON users.id = deploys.actor_id
+		WHERE deploys.status = 'succeeded' AND deploys.kind IN ('unknown', 'publish', 'republish')
+		AND deploys.id > last_upload.id
+		AND COALESCE((deploys.payload->>'upload_skipped')::boolean, false)
+		ORDER BY deploys.id DESC LIMIT 50`)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	defer rows.Close()
+	out := []publishStatusRow{}
+	for rows.Next() {
+		var row publishStatusRow
+		var actorID *uuid.UUID
+		var actorName *string
+		if err := rows.Scan(&row.order, &row.Kind, &actorID, &actorName, &row.Summary, &row.CreatedAt); err != nil {
+			return nil, 0, nil, err
+		}
+		if actorID != nil && actorName != nil {
+			row.Actor = &deploy.RunActor{ID: *actorID, Name: *actorName}
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, nil, err
+	}
+	return out, count, &newestSkipped, nil
 }
 
 func latestFinishedPublish(c fiber.Ctx, d Deps) (*int64, string, error) {

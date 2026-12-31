@@ -176,3 +176,49 @@ func TestPublishStatusFailedWhileItsChangesArePendingAgain(t *testing.T) {
 		t.Fatalf("goes_live_at = %v, want null while failed", got.GoesLiveAt)
 	}
 }
+
+func insertFinishedPublish(t *testing.T, pool *pgxpool.Pool, actor uuid.UUID, summary, payload string, skipped bool) int64 {
+	t.Helper()
+	if payload == "" {
+		payload = `{}`
+	}
+	var id int64
+	if err := pool.QueryRow(t.Context(), `INSERT INTO deploys (status, kind, actor_id, summary, payload, finished_at, static_build)
+		VALUES ('succeeded', 'publish', $1, $2, $3, now(), true) RETURNING id`, actor, summary, payload).Scan(&id); err != nil {
+		t.Fatalf("insert finished publish: %v", err)
+	}
+	return id
+}
+
+func TestPublishStatusHeldCountsTheSkippedUploadsSinceTheLastUpload(t *testing.T) {
+	app, pool := staticStatusApp(t)
+	var actor uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users LIMIT 1`).Scan(&actor); err != nil {
+		t.Fatalf("read actor: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO host_connections (id, kind, token_sealed, auto_publish, enabled)
+		VALUES ($1, 'cloudflare', '\\x0102', false, true)`, uuid.New()); err != nil {
+		t.Fatalf("connect publishing host: %v", err)
+	}
+	insertFinishedPublish(t, pool, actor, "Published 'Before'", `{}`, false)
+	insertFinishedPublish(t, pool, actor, "Updated 'One' and 1 more change", `{"upload_skipped":true,"changes_count":2}`, true)
+	newest := insertFinishedPublish(t, pool, actor, "Published 'Four' and 2 more changes", `{"upload_skipped":true,"changes_count":3}`, true)
+
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/publish-status", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body %s, want 200", status, body)
+	}
+	got := decodePublishStatus(t, body)
+	if got.State != "held" || got.Count != 5 || got.More != 0 {
+		t.Fatalf("status = %+v, want held for 5 changes", got)
+	}
+	if got.RunID == nil || *got.RunID != newest {
+		t.Fatalf("run_id = %v, want newest skipped run %d", got.RunID, newest)
+	}
+	if len(got.Changes) != 2 || got.Changes[0].Summary != "Published 'Four' and 2 more changes" || got.Changes[1].Summary != "Updated 'One' and 1 more change" {
+		t.Fatalf("changes = %+v, want the two skipped runs newest first", got.Changes)
+	}
+	if got.Changes[0].Actor == nil || got.Changes[0].Actor.ID != actor {
+		t.Fatalf("first actor = %+v, want %s", got.Changes[0].Actor, actor)
+	}
+}
