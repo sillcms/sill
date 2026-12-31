@@ -56,7 +56,7 @@ function fakeApi(start: MonitoringStatus, testAnswer: Answer | undefined = undef
       } else {
         current = { ...current, logs: { ...current.logs, last_failed_at: '2026-12-19T10:00:01Z', failure: answer.failure } };
       }
-      return Response.json({ data: { ...answer, answered_at: '2026-12-19T10:00:01Z' } });
+      return Response.json({ data: { ...answer, answered_at: '2026-12-19T10:00:01.1231Z' } });
     }
     if (url.pathname === '/api/v1/admin/integrations') {
       return Response.json({ data: { items: [], counts: { total: 0, connected: 0, attention: 0, not_connected: 0 }, webhooks: { endpoints: 0, off: 0 } } });
@@ -319,9 +319,9 @@ test('the answer does not wait for the status, and a recovery meanwhile counts',
     await click(find('button', 'Send a test log'));
     await until(() => text().includes('The test log was not accepted.'), 'the answer');
     expect(find('button', 'Send a test log').getAttribute('aria-disabled')).not.toBe('true');
-    api.acceptLogs('2026-12-19T10:00:02Z');
+    api.acceptLogs('2026-12-19T10:00:01.1239Z');
     release();
-    await until(() => document.querySelector('time[datetime="2026-12-19T10:00:02Z"]') !== null, 'the recovery');
+    await until(() => document.querySelector('time[datetime="2026-12-19T10:00:01.1239Z"]') !== null, 'the recovery');
     expect(text()).not.toContain('The test log was not accepted.');
   } finally {
     await page.unmount();

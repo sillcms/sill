@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	collogpb "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
+	colmetricpb "go.opentelemetry.io/proto/slim/otlp/collector/metrics/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 type lockedBuffer struct {
@@ -33,13 +36,33 @@ func (b *lockedBuffer) String() string {
 }
 
 func TestFailedExportIsLoggedInFixedWordsAndNotSentAgain(t *testing.T) {
-	for _, signal := range []string{"LOGS", "METRICS"} {
-		t.Run(signal, func(t *testing.T) {
+	partialLogs, err := proto.Marshal(&collogpb.ExportLogsServiceResponse{PartialSuccess: &collogpb.ExportLogsPartialSuccess{RejectedLogRecords: 1, ErrorMessage: "answer-body-secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	partialMetrics, err := proto.Marshal(&colmetricpb.ExportMetricsServiceResponse{PartialSuccess: &colmetricpb.ExportMetricsPartialSuccess{RejectedDataPoints: 1, ErrorMessage: "answer-body-secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, signal string
+		status       int
+		answer       []byte
+		code         string
+	}{
+		{"logs refused", "LOGS", http.StatusUnauthorized, []byte("answer-body-secret"), "key_refused"},
+		{"metrics refused", "METRICS", http.StatusUnauthorized, []byte("answer-body-secret"), "key_refused"},
+		{"logs partly rejected", "LOGS", http.StatusOK, partialLogs, "rejected"},
+		{"metrics partly rejected", "METRICS", http.StatusOK, partialMetrics, "rejected"},
+	} {
+		signal := tc.signal
+		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
 			collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				requests.Add(1)
-				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte("answer-body-secret"))
+				w.Header().Set("Content-Type", "application/x-protobuf")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write(tc.answer)
 			}))
 			defer collector.Close()
 			t.Setenv("LOG_FORMAT", "json")
@@ -81,7 +104,7 @@ func TestFailedExportIsLoggedInFixedWordsAndNotSentAgain(t *testing.T) {
 					t.Errorf("%q is in the server log: %s", secret, seen)
 				}
 			}
-			if !strings.Contains(seen, "key_refused") {
+			if !strings.Contains(seen, tc.code) {
 				t.Errorf("the server log does not name the failure: %s", seen)
 			}
 		})

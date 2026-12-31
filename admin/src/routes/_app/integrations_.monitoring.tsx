@@ -23,8 +23,9 @@ function MonitoringPage() {
     mutationFn: async () => (await sendMonitoringTestLog()).data,
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: monitoringKeys.status() }),
   });
-  // A refused test is old news once the service has accepted logs after it.
-  const outdated = testLog.data?.accepted === false && Date.parse(status.data?.logs.last_accepted_at ?? '') > Date.parse(testLog.data.answered_at);
+  // A refused test is old news once the service has accepted logs after it. Within one
+  // millisecond, all that Date tells apart, the accepted export counts as later.
+  const outdated = testLog.data?.accepted === false && Date.parse(status.data?.logs.last_accepted_at ?? '') >= Date.parse(testLog.data.answered_at);
   if (!allowed) return <Page><PageHeader title="Monitoring" /><EmptyState title="Your role cannot view monitoring" /></Page>;
   return <Page label="Monitoring" className="integration-page">
     <PageHeader title="Monitoring" sub="Send Sill's logs and metrics to the monitoring service you use." />
