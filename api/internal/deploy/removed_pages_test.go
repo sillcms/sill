@@ -338,11 +338,10 @@ func TestASiteRedirectWinsOverARemovalRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uploads := strings.Split(string(body), own)
-	if len(uploads) != 3 {
-		t.Fatalf("uploaded _redirects copies = %d, want 2; body:\n%s", len(uploads)-1, body)
+	second, ok := strings.CutPrefix(string(body), own)
+	if !ok {
+		t.Fatalf("the first upload changed the site's own rules; body:\n%s", body)
 	}
-	second := uploads[2]
 	if strings.Contains(second, "/gone/ /removed_page 302") || strings.Contains(second, "/news/2026/ /removed_page 302") {
 		t.Fatalf("removal rules overrode the site's own redirects:\n%s", second)
 	}
@@ -426,6 +425,33 @@ func TestRemovalRulesOverTheStaticLimitKeepPagesThenFilesNewestFirst(t *testing.
 	}
 }
 
+// Wrangler counts every rule after the first one with * or a placeholder as a
+// dynamic one, and drops all rules after the hundredth of those.
+func TestRemovalRulesStandBeforeTheSitesFirstPatternRule(t *testing.T) {
+	outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	writeRemovalHistory(t, outputDir, map[string]time.Time{"/a/": now, "/b/": now.Add(-time.Hour)})
+	writePagesBuild(t, outputDir, "build-one", map[string]string{
+		"index.html": "<h1>home</h1>",
+		"_redirects": "# rules: *\n/old /new 301\n/docs/* /guide/:splat 301\n/blog/page/1/ /blog/ 301\n",
+	})
+	redirectsLog := filepath.Join(logDir, "redirects")
+	publisher := pagesTestPublisher(outputDir, webDir, successfulWrangler(t, logDir, redirectsLog))
+	publisher.Now = func() time.Time { return now }
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	body, err := os.ReadFile(redirectsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# rules: *\n/old /new 301\n/a/ /removed_page 302\n/b/ /removed_page 302\n/docs/* /guide/:splat 301\n/blog/page/1/ /blog/ 301\n"
+	if string(body) != want {
+		t.Fatalf("uploaded _redirects = %q, want %q", body, want)
+	}
+}
+
 func TestRemovalSourcesTheRedirectsFormatCannotExpressAreLeftOutAndCounted(t *testing.T) {
 	outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
 	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
@@ -433,6 +459,10 @@ func TestRemovalSourcesTheRedirectsFormatCannotExpressAreLeftOutAndCounted(t *te
 		"/bad space/":                   now,
 		"/bad*star/":                    now,
 		"/:colon/":                      now,
+		"/in:side/":                     now,
+		"/question?mark/":               now,
+		"/number#sign.pdf":              now,
+		"/percent%20sign.pdf":           now,
 		"/" + strings.Repeat("x", 1000): now,
 	})
 	writePagesBuild(t, outputDir, "build-one", map[string]string{"index.html": "<h1>home</h1>", "_redirects": ""})
@@ -451,8 +481,8 @@ func TestRemovalSourcesTheRedirectsFormatCannotExpressAreLeftOutAndCounted(t *te
 	if strings.Contains(string(body), "/removed_page 302") {
 		t.Fatalf("an inexpressible source was written to _redirects:\n%s", body)
 	}
-	if !strings.Contains(logs.String(), "count=4") {
-		t.Fatalf("log misses the number left out (4):\n%s", logs.String())
+	if !strings.Contains(logs.String(), "count=8") {
+		t.Fatalf("log misses the number left out (8):\n%s", logs.String())
 	}
 }
 

@@ -63,7 +63,7 @@ func prepareRemovedPages(ctx context.Context, outputDir, buildDir, project strin
 		plan.cleanup()
 		return plan, fmt.Errorf("copy the build for the pages upload: %w", err)
 	}
-	if err := appendRemovedPageRules(plan.uploadDir, lines); err != nil {
+	if err := addRemovedPageRules(plan.uploadDir, lines); err != nil {
 		plan.cleanup()
 		return plan, err
 	}
@@ -210,15 +210,9 @@ func redirectSourceSafe(address string) bool {
 			return false
 		}
 	}
-	if strings.Contains(address, "*") {
-		return false
-	}
-	for segment := range strings.SplitSeq(address, "/") {
-		if strings.HasPrefix(segment, ":") {
-			return false
-		}
-	}
-	return true
+	// Wrangler reads a source as a URL: * and : make a pattern, ? and # cut the
+	// path short, and % starts an escape.
+	return !strings.ContainsAny(address, "*:?#%")
 }
 
 type uploadRedirectRule struct {
@@ -226,6 +220,8 @@ type uploadRedirectRule struct {
 	valid  bool
 }
 
+// readUploadRedirectRules returns the site's own rules and how many of them
+// Wrangler counts as static: those before the first pattern.
 func readUploadRedirectRules(path string) ([]uploadRedirectRule, int, error) {
 	body, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -235,7 +231,7 @@ func readUploadRedirectRules(path string) ([]uploadRedirectRule, int, error) {
 		return nil, 0, err
 	}
 	var rules []uploadRedirectRule
-	staticRules := 0
+	staticRules, patternSeen := 0, false
 	for line := range strings.Lines(string(body)) {
 		line = strings.TrimSuffix(line, "\n")
 		line = strings.TrimSuffix(line, "\r")
@@ -248,7 +244,8 @@ func readUploadRedirectRules(path string) ([]uploadRedirectRule, int, error) {
 		}
 		valid := validRedirectSourcePattern(fields[0])
 		rules = append(rules, uploadRedirectRule{source: fields[0], valid: valid})
-		if valid && redirectSourceStatic(fields[0]) {
+		patternSeen = patternSeen || redirectLineHasPattern(line)
+		if !patternSeen {
 			staticRules++
 		}
 	}
@@ -262,6 +259,14 @@ func redirectRulesAnswer(rules []uploadRedirectRule, address string) bool {
 		}
 	}
 	return false
+}
+
+// redirectLineHasPattern reports whether line is a rule that Wrangler may take
+// for a pattern. From the first one on it counts every rule, exact ones too,
+// against its limit of 100 pattern rules.
+func redirectLineHasPattern(line string) bool {
+	fields := strings.Fields(line)
+	return len(fields) > 0 && !strings.HasPrefix(fields[0], "#") && strings.ContainsAny(fields[0], "*:")
 }
 
 func redirectSourceStatic(source string) bool {
@@ -343,17 +348,29 @@ func redirectSourceMatches(source, address string) bool {
 	return true
 }
 
-func appendRemovedPageRules(uploadDir string, lines []string) error {
+// addRemovedPageRules puts lines before the first pattern rule. None of the
+// site's own rules answers these addresses, so the order changes no answer.
+func addRemovedPageRules(uploadDir string, lines []string) error {
 	path := filepath.Join(uploadDir, "_redirects")
 	body, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read the upload copy's redirect rules: %w", err)
 	}
-	text := string(body)
+	var before, after strings.Builder
+	patternSeen := false
+	for line := range strings.Lines(string(body)) {
+		patternSeen = patternSeen || redirectLineHasPattern(line)
+		if patternSeen {
+			after.WriteString(line)
+		} else {
+			before.WriteString(line)
+		}
+	}
+	text := before.String()
 	if text != "" && !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
-	text += strings.Join(lines, "\n") + "\n"
+	text += strings.Join(lines, "\n") + "\n" + after.String()
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
 		return fmt.Errorf("write the upload copy's redirect rules: %w", err)
