@@ -220,3 +220,13 @@ test('a publish this tab saw waiting reads live for six seconds after the answer
     jest.useRealTimers();
   }
 });
+
+test('a hidden tab never asks for the publish state', async () => {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  try {
+    await mountShell();
+    expect(fetches.filter((call) => call.includes('/publish-status'))).toEqual([]);
+  } finally {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  }
+});
