@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -348,7 +347,7 @@ func (s *Store) validate(ctx context.Context, in Changes) (Changes, error) {
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(in.URL) > 2000 {
 		return in, ValidationError{Msg: "url must be an absolute https URL without credentials", Field: "url"}
 	}
-	if !s.allowPrivate && !publicHost(u.Hostname()) {
+	if !s.allowPrivate && !botauth.PublicHost(u.Hostname()) {
 		return in, ValidationError{Msg: "url must point to a public address", Field: "url"}
 	}
 	if len(in.Events) == 0 {
@@ -384,30 +383,4 @@ func MaskURL(raw string) string {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host + "/…"
-}
-
-// publicHost checks what can be known without DNS. A name that resolves to a
-// non-public address is refused by the delivery client when it dials.
-func publicHost(host string) bool {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	if ip, err := netip.ParseAddr(host); err == nil {
-		return botauth.IsPublicAddr(ip)
-	}
-	return host != "" && host != "localhost" && !strings.HasSuffix(host, ".localhost") && !numericIPv4Form(host)
-}
-
-// numericIPv4Form reports whether host is made only of decimal or 0x labels,
-// such as 2130706433, 0x7f.1, 127.1 or 0177.0.0.1. Resolvers read these as
-// IPv4 addresses, while netip accepts only the canonical dotted form.
-func numericIPv4Form(host string) bool {
-	for label := range strings.SplitSeq(host, ".") {
-		digits, hex := label, "0123456789"
-		if rest, ok := strings.CutPrefix(label, "0x"); ok {
-			digits, hex = rest, "0123456789abcdef"
-		}
-		if strings.Trim(digits, hex) != "" {
-			return false
-		}
-	}
-	return true
 }
