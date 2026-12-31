@@ -248,6 +248,10 @@ const q = <T extends HTMLElement>(sel: string): T => {
   if (!el) throw new Error(`no ${sel}`);
   return el;
 };
+const announcementText = () => {
+  const regions = [...document.querySelectorAll('.visually-hidden[aria-live="polite"]')];
+  return regions[regions.length - 1]?.textContent;
+};
 const click = async (el: HTMLElement) => {
   await act(async () => el.click());
   await settle();
@@ -310,8 +314,7 @@ test('a static publish says when the change is online', async () => {
     if (!publish) throw new Error('no Publish changes button');
     await press(publish);
     expect(document.body.textContent).toContain('Published. The change is going online.');
-    const announcing = [...document.querySelectorAll('[aria-live]')].filter((el) => el.textContent?.includes('Published. The change is going online.'));
-    expect(announcing).toHaveLength(1);
+    expect(announcementText()).toBe('Published. The change is going online.');
     expect(deploysRequests).toBe(1);
 
     await advancePublishClock(2999);
@@ -325,6 +328,7 @@ test('a static publish says when the change is online', async () => {
     expect(deploysRequests).toBe(3);
     expect(document.body.textContent).toContain('The change is online.');
     expect(document.body.textContent).not.toContain('Published. The change is going online.');
+    expect(announcementText()).toBe('The change is online.');
     const action = document.querySelector<HTMLAnchorElement>('.ui-toast-act');
     expect(action?.textContent).toBe('View page');
     expect(action?.getAttribute('href')).toBe('http://site.test/');

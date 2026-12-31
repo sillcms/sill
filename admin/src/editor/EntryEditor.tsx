@@ -526,6 +526,7 @@ export function EntryEditor({
     const automatic = site.data.automatic_publishing !== false;
     const publishing = { label: 'Open Publishing', href: '/publishing' };
     const initial = !automatic ? 'Saved for the next publish.' : offline ? 'The page is being taken offline.' : 'Published. The change is going online.';
+    setAnnouncement(initial);
     showToast(initial, automatic ? undefined : publishing, { id: ENTRY_WRITE_TOAST });
     if (!automatic) {
       stopPublishWatch.current = null;
@@ -535,6 +536,7 @@ export function EntryEditor({
     stopPublishWatch.current = watchEntryPublish(saved.id, saved.updated_at, (state) => {
       const text = state === 'failed' ? 'The change is not online yet: publishing failed.' : offline ? 'The page is offline.' : 'The change is online.';
       const action = state === 'failed' ? publishing : state === 'succeeded' && !offline && pageAddress ? { label: 'View page', href: pageAddress } : undefined;
+      setAnnouncement(text);
       showToast(text, action, { id: ENTRY_WRITE_TOAST });
     });
     return true;
