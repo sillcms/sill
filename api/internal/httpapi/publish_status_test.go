@@ -145,3 +145,34 @@ func TestPublishStatusPublishingSeparatesChangesThatArriveDuringTheBuild(t *test
 		t.Fatalf("changes = %+v, want the later change and the build's two changes newest first", got.Changes)
 	}
 }
+
+func TestPublishStatusFailedWhileItsChangesArePendingAgain(t *testing.T) {
+	app, pool := staticStatusApp(t)
+	var actor uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users LIMIT 1`).Scan(&actor); err != nil {
+		t.Fatalf("read actor: %v", err)
+	}
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &actor, Summary: "Published 'One'"})
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &actor, Summary: "Updated 'Two'"})
+	queueStaticPublish(t, pool, time.Now().Add(20*time.Second))
+	var runID int64
+	if err := pool.QueryRow(t.Context(), `INSERT INTO deploys (status, kind, summary, finished_at, failure_reason, static_build)
+		VALUES ('failed', 'publish', 'Updated ''Two'' and 1 more change', now(), 'The build failed', true) RETURNING id`).Scan(&runID); err != nil {
+		t.Fatalf("insert failed publish: %v", err)
+	}
+
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/publish-status", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body %s, want 200", status, body)
+	}
+	got := decodePublishStatus(t, body)
+	if got.State != "failed" || got.Count != 2 || got.More != 0 {
+		t.Fatalf("status = %+v, want failed for 2 pending changes", got)
+	}
+	if got.RunID == nil || *got.RunID != runID {
+		t.Fatalf("run_id = %v, want failed run %d", got.RunID, runID)
+	}
+	if got.GoesLiveAt != nil {
+		t.Fatalf("goes_live_at = %v, want null while failed", got.GoesLiveAt)
+	}
+}

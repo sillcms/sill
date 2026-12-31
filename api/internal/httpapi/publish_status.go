@@ -82,6 +82,10 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 		if err != nil {
 			return err
 		}
+		latestFinishedID, latestFinishedStatus, err := latestFinishedPublish(c, d)
+		if err != nil {
+			return err
+		}
 		switch {
 		case runID != nil:
 			out.State = "publishing"
@@ -89,6 +93,11 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 			out.More = len(pending)
 			out.RunID = runID
 			out.Changes = mergePublishStatusChanges(pending, running)
+		case len(pending) != 0 && latestFinishedStatus == "failed":
+			out.State = "failed"
+			out.Count = len(pending)
+			out.RunID = latestFinishedID
+			out.Changes = changesForAnswer(pending)
 		case len(pending) != 0:
 			out.State = "waiting"
 			out.Count = len(pending)
@@ -218,6 +227,21 @@ func fillPublishStatusActors(c fiber.Ctx, d Deps, rows []publishStatusRow) error
 		rows[i].Actor.Name = name
 	}
 	return nil
+}
+
+func latestFinishedPublish(c fiber.Ctx, d Deps) (*int64, string, error) {
+	var id int64
+	var status string
+	err := d.Pool.QueryRow(c.Context(), `SELECT id, status FROM deploys
+		WHERE status <> 'running' AND kind IN ('unknown', 'publish', 'republish')
+		ORDER BY id DESC LIMIT 1`).Scan(&id, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return &id, status, nil
 }
 
 func queuedPublishStart(c fiber.Ctx, d Deps) (*time.Time, error) {
