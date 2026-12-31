@@ -1017,7 +1017,7 @@ test('replace key sends only the new key with the version shown when the dialog 
   if (!key) throw new Error('no replacement key field');
   expect(key.autocomplete).toBe('off');
   await fill(key, 'cf-replacement-secret');
-  const replace = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key');
+  const replace = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key');
   await act(async () => replace?.click());
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the replace key dialog to close');
 
@@ -1050,7 +1050,7 @@ test('a replacement key refusal is shown on the key field', async () => {
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
   if (!key) throw new Error('no replacement key field');
   await fill(key, 'cf-read-only-secret');
-  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key')?.click());
   await waitFor(() => dialog().textContent?.includes(message) === true, 'the replacement key refusal');
 
   expect(key.closest('.ui-field')?.textContent).toContain(message);
@@ -1269,7 +1269,7 @@ test('an unreadable saved key asks for a replacement and a checked replacement t
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
   if (!key) throw new Error('no replacement key field');
   await fill(key, 'cf-replacement-secret');
-  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key')?.click());
   await waitFor(() => host.textContent?.includes(warning) === false, 'the unreadable-key warning to go');
 
   expect(posts).toEqual([{ key: 'cf-replacement-secret' }]);
@@ -1404,7 +1404,7 @@ test('turning on and replacing the key for a replaced project say to disconnect 
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
   if (!key) throw new Error('no replacement key field');
   await fill(key, 'cf-replacement-secret');
-  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key')?.click());
   await waitFor(() => dialog().textContent?.includes(message) === true, 'the refusal in the dialog');
 });
 
@@ -1655,7 +1655,7 @@ test('a replace-key conflict clears the key and shows the newest connection stat
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
   if (!key) throw new Error('no replacement key field');
   await fill(key, 'cf-replacement-secret');
-  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key')?.click());
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the replace key dialog to close after the conflict');
 
   await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card after the conflict');
@@ -1771,7 +1771,7 @@ test('a restored connection with an unreadable key asks for the key first and of
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
   if (!key) throw new Error('no replacement key field');
   await fill(key, 'cf-replacement-secret');
-  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key')?.click());
   await waitFor(() => button(host, 'Turn publishing on') !== undefined, 'turning on offered again');
 
   expect(cardByTitle(host, 'Cloudflare Pages')?.textContent).toContain('restored from a backup');
@@ -2286,4 +2286,64 @@ test.each([false, true])('the rebuild section distinguishes external builds with
     expect(link?.closest('.pg-card')).toBeNull();
   }
   expect(host.querySelector('input[name="url"]')).toBeNull();
+});
+
+test.each([
+  { kind: 'cloudflare', name: 'Cloudflare Pages', empty: 'This account has no Pages project yet. Create one at Cloudflare, then check again.' },
+  { kind: 'netlify', name: 'Netlify', empty: 'This account has no site yet. Create an empty one at Netlify, then check again.' },
+])('$name keeps the key and announces fieldless errors through check, connect and replacement', async ({ kind, name, empty }) => {
+  let answer = 'error';
+  let connected = false;
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      if (answer === 'empty') return json({ ok: true, projects: [] });
+      if (answer === 'good') return json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site.example', production_branch: '' }] });
+    }
+    if (init?.method === 'POST' || init?.method === 'PUT') return Response.json({ detail: 'The host is unavailable. Try again later.', errors: [{ message: 'The host is unavailable. Try again later.' }] }, { status: 422 });
+    if (url.pathname.endsWith('/integrations/publishing')) return json({
+      upload_available: true, upload_unavailable_reason: '', connected, environment: null,
+      connection: connected ? hostConnection({ kind, label: name }) : null,
+    });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys') || url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  await act(async () => button(host, 'Connect ' + name)?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'connection form');
+  let key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('missing key');
+  await fill(key, 'kept-secret');
+  const account = dialog().querySelector<HTMLInputElement>('input[name="account_id"]');
+  if (account) await fill(account, 'account-1');
+  await act(async () => pressCheckKey());
+  await waitFor(() => dialog().querySelector('[role="alert"]') !== null, 'check error');
+  expect(dialog().querySelector('form')?.firstElementChild?.textContent).toContain('The host is unavailable. Try again later.');
+  expect(key.value).toBe('kept-secret');
+  answer = 'empty';
+  await act(async () => pressCheckKey());
+  await waitFor(() => dialog().textContent?.includes(empty) === true, 'empty account');
+  expect(dialog().querySelector('[role="combobox"]')).toBeNull();
+  if (kind === 'netlify') expect(dialog().textContent).not.toContain('Cloudflare');
+  answer = 'good';
+  await act(async () => button(dialog(), 'Check again')?.click());
+  await waitFor(projectPickerOpen, 'site choice');
+  await act(async () => button(dialog(), 'Connect')?.click());
+  await waitFor(() => dialog().querySelector('[role="alert"]') !== null, 'connection error');
+  expect(key.value).toBe('kept-secret');
+  expect(dialog().querySelector('form')?.firstElementChild?.textContent).toContain('The host is unavailable. Try again later.');
+  await act(async () => button(dialog(), 'Cancel')?.click());
+  connected = true;
+  await act(async () => queryClient.refetchQueries());
+  await waitFor(() => button(host, 'Replace key') !== undefined, 'connected card');
+  await act(async () => button(host, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'replacement form');
+  key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('missing replacement key');
+  await fill(key, 'kept-replacement');
+  await act(async () => button(dialog(), 'Replace ' + name + ' key')?.click());
+  await waitFor(() => dialog().querySelector('[role="alert"]') !== null, 'replacement error');
+  expect(key.value).toBe('kept-replacement');
+  expect(dialog().querySelector('form')?.firstElementChild?.textContent).toContain('The host is unavailable. Try again later.');
+  if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
 });
