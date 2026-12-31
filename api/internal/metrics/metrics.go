@@ -8,8 +8,9 @@ import (
 )
 
 type Instruments struct {
-	mail metric.Int64Counter
-	http metric.Float64Histogram
+	mail    metric.Int64Counter
+	publish metric.Int64Counter
+	http    metric.Float64Histogram
 }
 
 func New(provider metric.MeterProvider) (*Instruments, error) {
@@ -26,11 +27,21 @@ func New(provider metric.MeterProvider) (*Instruments, error) {
 	if err != nil {
 		return nil, fmt.Errorf("HTTP duration: %w", err)
 	}
+	m.publish, err = provider.Meter("gocms/api/internal/metrics").Int64Counter("cms.publish.runs", metric.WithUnit("{run}"))
+	if err != nil {
+		return nil, fmt.Errorf("publish counter: %w", err)
+	}
 	return m, nil
 }
 
 func (m *Instruments) Mail(ctx context.Context, result string) {
 	if m != nil {
 		m.mail.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+	}
+}
+
+func (m *Instruments) Publish(ctx context.Context, result string) {
+	if m != nil {
+		m.publish.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 	}
 }
