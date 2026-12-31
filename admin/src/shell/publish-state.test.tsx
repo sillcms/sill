@@ -90,10 +90,6 @@ afterEach(async () => {
   setSystemTime();
 });
 
-async function flushMicrotasks(times = 8) {
-  for (let i = 0; i < times; i++) await act(async () => Promise.resolve());
-}
-
 async function settle(ms = 20) {
   await act(async () => {
     if (fakeTimers) jest.advanceTimersByTime(ms);
