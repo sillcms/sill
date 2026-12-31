@@ -2262,3 +2262,28 @@ test.each([
     if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
   }
 });
+
+test.each([false, true])('the rebuild section distinguishes external builds with hooks configured: %s', async (configured) => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json(configured ? [
+      { name: 'external', url: 'https://build.example/…abcd', enabled: true, runs: 'publish', last_run: null },
+    ] : []);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  expect(host.textContent).not.toContain('Deploy hooks');
+  if (configured) {
+    const card = cardByTitle(host, 'Rebuild on another service');
+    expect(card?.textContent).toContain('Sill calls these addresses after a publish, so that a service that builds the site itself starts a new build. To upload the finished site to a host, connect it above.');
+    expect(card?.textContent).toContain('https://build.example/…abcd');
+    expect(card?.textContent).toContain('DEPLOY_HOOKS');
+  } else {
+    expect(cardByTitle(host, 'Rebuild on another service')).toBeUndefined();
+    const link = host.querySelector<HTMLAnchorElement>('a[href="https://docs.sillcms.com/guides/caching-and-publishing/#deploy-hooks"]');
+    expect(link?.textContent).toBe('Rebuild on another service');
+    expect(link?.closest('.pg-card')).toBeNull();
+  }
+  expect(host.querySelector('input[name="url"]')).toBeNull();
+});

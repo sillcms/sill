@@ -676,19 +676,21 @@ const RUNS_OPTIONS = [
 
 function HooksCard({ onQueued }: { onQueued: () => void }) {
   const query = useQuery(deployHooksQuery);
+  if (!query.isError && query.data?.length === 0) {
+    return <p className="pg-note"><a href="https://docs.sillcms.com/guides/caching-and-publishing/#deploy-hooks" target="_blank" rel="noreferrer">Rebuild on another service</a> — configure a deploy hook on the server.</p>;
+  }
   const note = (
     <p className="pg-note">
       To add a hook, set <code>DEPLOY_HOOKS</code> in the server configuration and restart the server.
     </p>
   );
   return (
-    <Card title="Deploy hooks" description="Addresses the server calls to rebuild or notify other services.">
+    <Card title="Rebuild on another service" description="Sill calls these addresses after a publish, so that a service that builds the site itself starts a new build. To upload the finished site to a host, connect it above.">
       {query.isError ? (
         <LoadError what="the deploy hooks" onRetry={() => void query.refetch()} />
       ) : !query.data ? (
         <span className="pg-skel" aria-hidden />
-      ) : query.data.length === 0 ? (
-        <EmptyState title="No deploy hook configured" />
+
       ) : (
         <ul className="pb-hooks">
           {query.data.map((hook) => (
