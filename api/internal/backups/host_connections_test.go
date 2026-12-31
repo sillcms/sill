@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/logging"
+	"gocms/api/internal/monitoring"
 	"gocms/api/internal/testdb"
 )
 
@@ -181,5 +183,36 @@ func TestRestoreScriptTurnsPublishingToAHostOff(t *testing.T) {
 				t.Errorf("output says that publishing is off = %v, want %v:\n%s", said, tc.off, out)
 			}
 		})
+	}
+}
+
+func TestRestoreDisablesAMonitoringConnection(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	admin := testdb.User(t, pool, "administrator")
+	connections, err := monitoring.NewStore(pool, "test session encryption key", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := connections.Connect(t.Context(), monitoring.Input{
+		Label: "Operations", Address: "https://otel.example.test", HeaderName: "x-api-key",
+		Key: logging.Secret("monitoring-key"), Logs: true, Metrics: true,
+	}, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupID := backUp(t, s, pool)
+
+	restoreAs(t, s, pool, admin, backupID)
+
+	var enabled, restored bool
+	var version uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT enabled, restored, version FROM monitoring_connections`).Scan(&enabled, &restored, &version); err != nil {
+		t.Fatal(err)
+	}
+	if enabled || !restored {
+		t.Fatalf("restored monitoring connection enabled=%v restored=%v, want off, true", enabled, restored)
+	}
+	if version == connection.Version {
+		t.Fatal("restore kept the monitoring connection version")
 	}
 }
