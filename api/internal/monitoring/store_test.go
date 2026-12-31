@@ -112,3 +112,56 @@ func TestStoreReplaceNeedsTheShownVersion(t *testing.T) {
 		t.Fatal("the replacement key was not sealed")
 	}
 }
+
+func TestStoreUpdateChangesSettingsOnTheShownVersion(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := monitoring.NewStore(pool, "test session encryption key", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := store.Connect(t.Context(), monitoring.Input{
+		Label: "Operations", Address: "https://otel.example.test", HeaderName: "x-api-key",
+		Key: logging.Secret("first-key"), Logs: true, Metrics: true,
+	}, testdb.User(t, pool, "administrator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	label, off, on := "Operations copy", false, true
+	settings := monitoring.Settings{Label: &label, Metrics: &off, Enabled: &off}
+	if _, err := store.Update(t.Context(), connection.ID, monitoringZeroVersion(), settings); !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("update with a stale version = %v, want a conflict", err)
+	}
+	updated, err := store.Update(t.Context(), connection.ID, connection.Version, settings)
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if updated.Label != label || !updated.Logs || updated.Metrics || updated.Enabled {
+		t.Fatalf("updated connection = %+v", updated)
+	}
+
+	logsOff := false
+	if _, err := store.Update(t.Context(), updated.ID, updated.Version, monitoring.Settings{Logs: &logsOff}); err == nil {
+		t.Fatal("update turned both signals off")
+	} else {
+		validation, ok := errors.AsType[monitoring.ValidationError](err)
+		if !ok || validation.Field != "logs" {
+			t.Fatalf("update both signals off error = %v, want a logs validation error", err)
+		}
+	}
+
+	if _, err := pool.Exec(t.Context(), `UPDATE monitoring_connections SET enabled = false, restored = true, version = gen_random_uuid()`); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := store.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err = store.Update(t.Context(), restored.ID, restored.Version, monitoring.Settings{Enabled: &on})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !updated.Enabled || updated.Restored {
+		t.Fatalf("enabling after a restore = %+v, want on and not restored", updated)
+	}
+}

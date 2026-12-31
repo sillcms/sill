@@ -16,13 +16,22 @@ var refusedHeaderNames = map[string]bool{
 	"transfer-encoding": true, "connection": true, "user-agent": true,
 }
 
-func validateInput(in Input, allowPrivate bool) (Input, error) {
-	in.Label = strings.TrimSpace(in.Label)
-	if in.Label == "" {
-		return in, ValidationError{Msg: "label is required", Field: "label"}
+func validateLabel(label string) (string, error) {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return "", ValidationError{Msg: "label is required", Field: "label"}
 	}
-	if utf8.RuneCountInString(in.Label) > 120 {
-		return in, ValidationError{Msg: "label must be at most 120 characters", Field: "label"}
+	if utf8.RuneCountInString(label) > 120 {
+		return "", ValidationError{Msg: "label must be at most 120 characters", Field: "label"}
+	}
+	return label, nil
+}
+
+func validateInput(in Input, allowPrivate bool) (Input, error) {
+	var err error
+	in.Label, err = validateLabel(in.Label)
+	if err != nil {
+		return in, err
 	}
 	address, err := NormalizeAddress(in.Address, allowPrivate)
 	if err != nil {

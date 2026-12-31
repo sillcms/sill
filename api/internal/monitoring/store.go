@@ -252,6 +252,58 @@ func (s *Store) Replace(ctx context.Context, id, version uuid.UUID, in Input) (C
 	})
 }
 
+// Settings is a partial change to the stored connection. Nil fields stay as
+// they are.
+type Settings struct {
+	Label   *string
+	Logs    *bool
+	Metrics *bool
+	Enabled *bool
+}
+
+// Update changes settings on the connection the caller read. Turning it on
+// after a restore clears the restored mark; the check with the service happens
+// before Update is called.
+func (s *Store) Update(ctx context.Context, id, version uuid.UUID, settings Settings) (Connection, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Connection, error) {
+		current, err := scanConnection(tx.QueryRow(ctx, `SELECT `+connectionColumns+` FROM monitoring_connections WHERE id = $1 FOR UPDATE`, id))
+		if err != nil {
+			return Connection{}, err
+		}
+		if current.Version != version {
+			return Connection{}, ErrConnectionChanged
+		}
+		label, logs, metrics, enabled := current.Label, current.Logs, current.Metrics, current.Enabled
+		if settings.Label != nil {
+			label, err = validateLabel(*settings.Label)
+			if err != nil {
+				return Connection{}, err
+			}
+		}
+		if settings.Logs != nil {
+			logs = *settings.Logs
+		}
+		if settings.Metrics != nil {
+			metrics = *settings.Metrics
+		}
+		if settings.Enabled != nil {
+			enabled = *settings.Enabled
+		}
+		if !logs && !metrics {
+			return Connection{}, ValidationError{Msg: "logs or metrics must be on", Field: "logs"}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE monitoring_connections SET label = $1, logs = $2, metrics = $3, enabled = $4,
+			restored = CASE WHEN $4 THEN false ELSE restored END, version = gen_random_uuid(), updated_at = now()
+			WHERE id = $5`, label, logs, metrics, enabled, id); err != nil {
+			return Connection{}, err
+		}
+		if err := notify(ctx, tx); err != nil {
+			return Connection{}, err
+		}
+		return scanConnection(tx.QueryRow(ctx, `SELECT `+connectionColumns+` FROM monitoring_connections WHERE id = $1`, id))
+	})
+}
+
 func notify(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `SELECT pg_notify('monitoring_connection', '')`)
 	return err
