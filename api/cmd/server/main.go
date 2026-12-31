@@ -60,7 +60,8 @@ func main() {
 	_ = godotenv.Load("../.env")
 	_ = godotenv.Load(".env")
 	var err error
-	shutdownLogs, _, err = logging.Setup(logging.Config{})
+	var monitoring *logging.Monitor
+	shutdownLogs, monitoring, err = logging.Setup(logging.Config{})
 	if err != nil {
 		fatal("logging setup", err)
 	}
@@ -602,6 +603,7 @@ func main() {
 		CloudflarePagesOutputDir:    pagesOutputDir,
 		PublishingHostEnv:           publishingHostEnvironment(cfg),
 		PublishingUploadsConfigured: slices.Contains(cfg.Publishers, "static") && slices.Contains(cfg.Publishers, "pages"),
+		Monitoring:                  monitoring,
 	}
 	if hostConnections := hostConnectionsFor(cfg, pool); hostConnections != nil {
 		apiDeps.HostConnections = hostConnections

@@ -120,6 +120,7 @@ GET /api/v1/admin/media/folders/:id none=401 administrator=passed author=passed 
 GET /api/v1/admin/menus none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/menus/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/metrics/summary none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/monitoring none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/not-found none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/not-found/export none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/notifications none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -248,6 +249,7 @@ POST /api/v1/admin/media/uploads none=401 administrator=passed author=passed con
 POST /api/v1/admin/media/uploads/:id/complete none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/menus/:location/:lang none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/menus/:location/:lang/copy-from/:source_lang none=401 administrator=passed author=403 contributor=403 editor=passed
+POST /api/v1/admin/monitoring/test none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/not-found/:path/ignore none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/not-found/ignore none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/not-found/seen none=401 administrator=passed author=403 contributor=403 editor=passed

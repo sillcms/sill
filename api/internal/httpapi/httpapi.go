@@ -164,6 +164,9 @@ type Deps struct {
 	// build and the Pages upload. Without both, connecting another host cannot
 	// make an upload run.
 	PublishingUploadsConfigured bool
+	// Monitoring is this server's OTLP export state and test sender. Nil means
+	// the test route sends nothing.
+	Monitoring monitoringSource
 }
 
 func New(d Deps) *fiber.App {
@@ -289,6 +292,7 @@ func New(d Deps) *fiber.App {
 	registerTranslationRoutes(adm, d)
 	registerIntegrationRoutes(adm, d)
 	registerPublishingHostRoutes(adm, d)
+	registerMonitoringRoutes(adm, d)
 	registerEmailRoutes(adm, d)
 	registerAnalyticsReportRoutes(adm, d)
 	registerSeoCheckRoutes(adm, d)
