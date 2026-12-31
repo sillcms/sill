@@ -437,8 +437,10 @@ func main() {
 	if err != nil {
 		fatal("monitoring connection store", err)
 	}
-	if !logging.EnvironmentConfiguresMonitoring() {
-		follower := monitoringconn.NewFollower(monitoringStore, monitoring, monitoringconn.ExportTransport(cfg.MonitoringAllowPrivate))
+	monitoringEnvironment := logging.EnvironmentConfiguresMonitoring()
+	monitoringTransport := monitoringconn.ExportTransport(cfg.MonitoringAllowPrivate)
+	if !monitoringEnvironment {
+		follower := monitoringconn.NewFollower(monitoringStore, monitoring, monitoringTransport)
 		go func() { _ = follower.Run(ctx) }()
 	}
 
@@ -631,6 +633,9 @@ func main() {
 		PublishingHostEnv:           publishingHostEnvironment(cfg),
 		PublishingUploadsConfigured: slices.Contains(cfg.Publishers, "static") && slices.Contains(cfg.Publishers, "pages"),
 		Monitoring:                  monitoring,
+		MonitoringConnections:       monitoringStore,
+		MonitoringEnvironment:       monitoringEnvironment,
+		MonitoringTransport:         monitoringTransport,
 	}
 	if hostConnections := hostConnectionsFor(cfg, pool); hostConnections != nil {
 		apiDeps.HostConnections = hostConnections
