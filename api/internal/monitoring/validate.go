@@ -111,7 +111,7 @@ func isTokenByte(c byte) bool {
 // export client dials.
 func NormalizeAddress(raw string, allowPrivate bool) (string, error) {
 	invalid := ValidationError{Msg: "address must be an absolute https URL without credentials, a query or a fragment", Field: "address"}
-	if len(raw) > 500 {
+	if utf8.RuneCountInString(raw) > 500 {
 		return "", ValidationError{Msg: "address must be at most 500 characters", Field: "address"}
 	}
 	u, err := url.Parse(raw)

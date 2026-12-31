@@ -61,6 +61,16 @@ func TestConnectValidatesTheConnectionInput(t *testing.T) {
 	}
 }
 
+func TestAddressLengthCountsCharacters(t *testing.T) {
+	address := "https://" + strings.Repeat("é", 245) + ".test"
+	if len(address) <= 500 {
+		t.Fatalf("test address is %d bytes, want over 500", len(address))
+	}
+	if got, err := monitoring.NormalizeAddress(address, false); err != nil || got != address {
+		t.Fatalf("NormalizeAddress = %q, %v, want the 258-character address accepted", got, err)
+	}
+}
+
 func TestPrivateAndPlainHTTPAddressesNeedTheSetting(t *testing.T) {
 	pool := testdb.Open(t)
 	private, err := monitoring.NewStore(pool, "test session encryption key", true)
