@@ -1,5 +1,5 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CloudUpload } from 'lucide-react';
 import type { components } from '../../../web/src/lib/api/admin-schema';
 import { api, type Profile } from '../api';
@@ -40,19 +40,37 @@ export function publishStateText(status: PublishStatus, serverNow = Date.parse(s
 export function PublishState({ user }: { user: Profile }) {
   void user;
   const [now, setNow] = useState(() => Date.now());
+  const [live, setLive] = useState<{ count: number; until: number } | null>(null);
+  const outstanding = useRef(0);
   const { data, dataUpdatedAt } = useQuery({
     queryKey: publishStateKeys.all,
     queryFn: async ({ signal }) => (await api<{ data: PublishStatus }>('/publish-status', { signal })).data,
     refetchInterval: 30_000,
   });
   useEffect(() => {
+    if (!data) return;
+    if (data.state === 'waiting' || data.state === 'publishing') {
+      outstanding.current = Math.max(outstanding.current, data.count + data.more);
+      setLive(null);
+    } else if (data.state === 'idle' && outstanding.current > 0) {
+      setLive({ count: outstanding.current, until: Date.now() + 6000 });
+      outstanding.current = 0;
+    }
+  }, [data]);
+  useEffect(() => {
+    if (!live) return;
+    const timer = setTimeout(() => setLive(null), Math.max(0, live.until - Date.now()));
+    return () => clearTimeout(timer);
+  }, [live]);
+  useEffect(() => {
     if (data?.state !== 'waiting') return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [data?.state]);
-  if (!data || data.state === 'idle') return null;
+  const liveText = live ? `${updates(live.count)} ${live.count === 1 ? 'is' : 'are'} live` : '';
+  if (!data || (data.state === 'idle' && !liveText)) return null;
   const serverNow = Date.parse(data.now) + now - dataUpdatedAt;
-  const text = publishStateText(data, serverNow);
+  const text = data.state === 'idle' ? liveText : publishStateText(data, serverNow);
   if (!text) return null;
   return (
     <button type="button" className="shell-ps" aria-label={text}>

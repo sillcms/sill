@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 import type { components } from '../../../web/src/lib/api/admin-schema';
 import { type Profile, sessionQuery } from '../api';
 import { holder } from '../test-capabilities';
+import { publishStateKeys } from './PublishState';
 import { Shell } from './Shell';
 
 export type PublishStatus = components['schemas']['PublishStatus'];
@@ -190,4 +191,32 @@ test('held changes wait for Publish now, and an idle answer shows no status', as
 test('nothing waiting shows no status control', async () => {
   await mountShell();
   expect(document.querySelector('.shell-ps')).toBeNull();
+});
+
+test('a publish this tab saw waiting reads live for six seconds after the answer turns idle', async () => {
+  statusAnswer = { ...idleStatus(), state: 'waiting', count: 2, goes_live_at: new Date(T0.getTime() + 5_000).toISOString(), changes: [] };
+  fakeTimers = true;
+  jest.useFakeTimers();
+  try {
+    const { client } = await mountShell();
+    statusAnswer = idleStatus();
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: publishStateKeys.all });
+    });
+    await settle();
+    expect(document.body.textContent).toContain('2 updates are live');
+    await act(async () => {
+      jest.advanceTimersByTime(5999);
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain('2 updates are live');
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).not.toContain('2 updates are live');
+  } finally {
+    fakeTimers = false;
+    jest.useRealTimers();
+  }
 });
