@@ -87,7 +87,8 @@ func removeStaleUploadCopies(outputDir string) {
 
 func publicBuildAddresses(buildDir string) ([]string, error) {
 	seen := map[string]bool{}
-	var out []string
+	// Not nil when empty: a missing list means that the history is unknown.
+	out := []string{}
 	err := filepath.WalkDir(buildDir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -153,12 +154,23 @@ func removedAddresses(ctx context.Context, outputDir, project string, uploaded [
 	}
 	for _, address := range state.Uploaded {
 		if !current[strings.TrimSuffix(address, "/")] {
-			if _, ok := removed[address]; !ok {
-				removed[address] = now
-			}
+			removed[address] = now
 		}
 	}
 	return removed
+}
+
+// missingAddress returns an address that no page can have and none of the
+// site's own rules answers, or "" when they answer every one tried.
+func missingAddress(own []uploadRedirectRule) string {
+	address := ""
+	for range 8 {
+		address += removedPageTarget
+		if !redirectRulesAnswer(own, address) {
+			return address
+		}
+	}
+	return ""
 }
 
 type removedPageRule struct {
@@ -176,10 +188,14 @@ func removedPageRules(buildDir string, removed map[string]time.Time) ([]string, 
 	if room < 0 {
 		room = 0
 	}
+	target := missingAddress(own)
+	if target == "" {
+		return nil, len(removed), nil
+	}
 	rules := make([]removedPageRule, 0, len(removed))
 	leftOut := 0
 	for address, at := range removed {
-		line := address + " " + removedPageTarget + " " + removedPageRuleStatus
+		line := address + " " + target + " " + removedPageRuleStatus
 		answered := redirectRulesAnswer(own, address)
 		if !redirectSourceSafe(address) || utf8.RuneCountInString(line) > redirectLineLimit || answered {
 			if !answered {

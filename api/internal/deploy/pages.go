@@ -561,7 +561,7 @@ type pagesStateFile struct {
 	Failure    string               `json:"failure"`
 	Build      string               `json:"build,omitempty"`
 	RunID      int64                `json:"run_id,omitempty"`
-	Uploaded   []string             `json:"uploaded,omitempty"`
+	Uploaded   []string             `json:"uploaded"`
 	Removed    map[string]time.Time `json:"removed,omitempty"`
 }
 

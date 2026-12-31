@@ -382,6 +382,68 @@ func TestAPageFromAFailedUploadGetsARuleWhenItIsRemoved(t *testing.T) {
 	}
 }
 
+func TestAPageBackInAFailedUploadCountsAsRemovedAgain(t *testing.T) {
+	outputDir, webDir := t.TempDir(), t.TempDir()
+	start := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	without := map[string]string{"index.html": "home", "_redirects": ""}
+	with := map[string]string{"index.html": "home", "gone/index.html": "gone", "_redirects": ""}
+	redirectsLog := filepath.Join(t.TempDir(), "redirects")
+	publisher := pagesTestPublisher(outputDir, webDir, successfulWrangler(t, t.TempDir(), redirectsLog))
+	publishAt := func(day int, build string, files map[string]string) {
+		t.Helper()
+		publisher.Now = func() time.Time { return start.AddDate(0, 0, day) }
+		publishOnceWithBuild(t, publisher, outputDir, build, files)
+	}
+	publishAt(0, "build-one", with)
+	publishAt(0, "build-two", without)
+
+	failing := pagesTestPublisher(outputDir, webDir, writeFakeWrangler(t, t.TempDir(), "exit 1\n"))
+	failing.Now = func() time.Time { return start.AddDate(0, 0, 7) }
+	writePagesBuild(t, outputDir, "build-three", with)
+	if err := failing.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the failed upload")
+	}
+	publishAt(7, "build-four", without)
+	if err := os.Remove(redirectsLog); err != nil {
+		t.Fatal(err)
+	}
+	publishAt(9, "build-five", without)
+	body, err := os.ReadFile(redirectsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "/gone/ /removed_page 302\n"; string(body) != want {
+		t.Fatalf("two days after the second removal, _redirects = %q, want %q", body, want)
+	}
+}
+
+func TestRemovalRulesOutliveABuildWithoutPublicFiles(t *testing.T) {
+	empty := map[string]string{"404.html": "missing", "_redirects": ""}
+	got := lastUploadedRedirects(t, t.TempDir(),
+		map[string]string{"gone/index.html": "gone", "_redirects": ""}, empty, empty)
+	if want := "/gone/ /removed_page 302\n"; got != want {
+		t.Fatalf("uploaded _redirects = %q, want %q", got, want)
+	}
+}
+
+func TestTheMissingAddressIsOneNoSiteRuleAnswers(t *testing.T) {
+	for own, want := range map[string]string{
+		"/:slug /archive/ 301\n":                          "/news/article/ /removed_page/removed_page 302\n",
+		"/:slug /archive/ 301\n/removed_page/* /x/ 301\n": "",
+		"/removed_page /x/ 301\n":                         "/news/article/ /removed_page/removed_page 302\n",
+	} {
+		t.Run(own, func(t *testing.T) {
+			got := lastUploadedRedirects(t, t.TempDir(),
+				map[string]string{"index.html": "home", "news/article/index.html": "a", "_redirects": own},
+				map[string]string{"index.html": "home", "_redirects": own},
+			)
+			if rules := strings.Replace(got, own, "", 1); rules != want {
+				t.Fatalf("uploaded _redirects = %q, want the site's rules and %q", got, want)
+			}
+		})
+	}
+}
+
 func publishOnceWithBuild(t *testing.T, publisher *deploy.PagesPublisher, outputDir, buildName string, files map[string]string) {
 	t.Helper()
 	writePagesBuild(t, outputDir, buildName, files)
