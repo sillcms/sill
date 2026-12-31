@@ -32,7 +32,7 @@ func setupTestLogger(t *testing.T, stdout *bytes.Buffer, format string) func(con
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
-	shutdown, err := setup(Config{}, stdout)
+	shutdown, _, err := setup(Config{}, stdout)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestOTLPEndpointFansOut(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
-	shutdown, err := setup(Config{}, &buf)
+	shutdown, _, err := setup(Config{}, &buf)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -265,7 +265,7 @@ func TestOTLPEndpointExportsMetrics(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
-	shutdown, err := setup(Config{}, &buf)
+	shutdown, _, err := setup(Config{}, &buf)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -315,10 +315,10 @@ func TestSetupInvalidValues(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
-	if _, err := setup(Config{Format: "xml"}, &bytes.Buffer{}); err == nil {
+	if _, _, err := setup(Config{Format: "xml"}, &bytes.Buffer{}); err == nil {
 		t.Error("expected error for unknown format")
 	}
-	if _, err := setup(Config{Format: "json", Level: "shout"}, &bytes.Buffer{}); err == nil {
+	if _, _, err := setup(Config{Format: "json", Level: "shout"}, &bytes.Buffer{}); err == nil {
 		t.Error("expected error for unknown level")
 	}
 }

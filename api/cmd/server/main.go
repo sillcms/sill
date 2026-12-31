@@ -60,7 +60,7 @@ func main() {
 	_ = godotenv.Load("../.env")
 	_ = godotenv.Load(".env")
 	var err error
-	shutdownLogs, err = logging.Setup(logging.Config{})
+	shutdownLogs, _, err = logging.Setup(logging.Config{})
 	if err != nil {
 		fatal("logging setup", err)
 	}
