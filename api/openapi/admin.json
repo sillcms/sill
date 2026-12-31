@@ -10657,6 +10657,87 @@
         }
       }
     },
+    "/api/v1/admin/monitoring": {
+      "get": {
+        "operationId": "getMonitoringStatus",
+        "summary": "Monitoring export status",
+        "description": "Whether this server sends logs and metrics to the configured OTLP service, the host each signal goes to, when an export was last accepted or failed, and the fixed failure code of the last failure. The state is in memory on the server that answers; it is not shared between servers. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MonitoringStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/monitoring/test": {
+      "post": {
+        "operationId": "sendMonitoringTestLog",
+        "summary": "Send a monitoring test log",
+        "description": "Sends one log record with message \"Test log from Sill\" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. 409 when logs are not being sent or another test is already running on this server. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MonitoringTestResult"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/analytics/summary": {
       "get": {
         "operationId": "getAnalyticsSummary",
@@ -27588,6 +27669,98 @@
           "key": {
             "type": "string",
             "writeOnly": true
+          }
+        }
+      },
+      "MonitoringStatus": {
+        "type": "object",
+        "description": "This server's in-memory OTLP export status. It is not shared between servers.",
+        "required": [
+          "logs",
+          "metrics"
+        ],
+        "properties": {
+          "logs": {
+            "$ref": "#/components/schemas/MonitoringSignalStatus"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/MonitoringSignalStatus"
+          }
+        }
+      },
+      "MonitoringSignalStatus": {
+        "type": "object",
+        "required": [
+          "on",
+          "host",
+          "last_accepted_at",
+          "last_failed_at",
+          "failure"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "Whether this signal is sent to the monitoring service"
+          },
+          "host": {
+            "type": "string",
+            "description": "Only the host and port of the configured endpoint; never a user name, path or query"
+          },
+          "last_accepted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the monitoring service last accepted an export"
+          },
+          "last_failed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When an export last failed"
+          },
+          "failure": {
+            "type": "string",
+            "enum": [
+              "",
+              "key_refused",
+              "not_found",
+              "rejected",
+              "rate_limited",
+              "service_error",
+              "unreachable",
+              "certificate",
+              "timeout"
+            ],
+            "description": "The fixed code of the last failure, empty after a later success or before the first failure"
+          }
+        }
+      },
+      "MonitoringTestResult": {
+        "type": "object",
+        "required": [
+          "accepted"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "failure": {
+            "type": "string",
+            "enum": [
+              "key_refused",
+              "not_found",
+              "rejected",
+              "rate_limited",
+              "service_error",
+              "unreachable",
+              "certificate",
+              "timeout"
+            ],
+            "description": "Why the test log was not accepted; present only when accepted is false"
           }
         }
       },

@@ -2924,6 +2924,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/monitoring": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Monitoring export status
+         * @description Whether this server sends logs and metrics to the configured OTLP service, the host each signal goes to, when an export was last accepted or failed, and the fixed failure code of the last failure. The state is in memory on the server that answers; it is not shared between servers. Needs integrations:manage.
+         */
+        get: operations["getMonitoringStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/monitoring/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a monitoring test log
+         * @description Sends one log record with message "Test log from Sill" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. 409 when logs are not being sent or another test is already running on this server. Needs integrations:manage.
+         */
+        post: operations["sendMonitoringTestLog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/analytics/summary": {
         parameters: {
             query?: never;
@@ -8069,6 +8109,40 @@ export interface components {
         };
         PublishingHostReplaceKeyInput: {
             key: string;
+        };
+        /** @description This server's in-memory OTLP export status. It is not shared between servers. */
+        MonitoringStatus: {
+            logs: components["schemas"]["MonitoringSignalStatus"];
+            metrics: components["schemas"]["MonitoringSignalStatus"];
+        };
+        MonitoringSignalStatus: {
+            /** @description Whether this signal is sent to the monitoring service */
+            on: boolean;
+            /** @description Only the host and port of the configured endpoint; never a user name, path or query */
+            host: string;
+            /**
+             * Format: date-time
+             * @description When the monitoring service last accepted an export
+             */
+            last_accepted_at: string | null;
+            /**
+             * Format: date-time
+             * @description When an export last failed
+             */
+            last_failed_at: string | null;
+            /**
+             * @description The fixed code of the last failure, empty after a later success or before the first failure
+             * @enum {string}
+             */
+            failure: "" | "key_refused" | "not_found" | "rejected" | "rate_limited" | "service_error" | "unreachable" | "certificate" | "timeout";
+        };
+        MonitoringTestResult: {
+            accepted: boolean;
+            /**
+             * @description Why the test log was not accepted; present only when accepted is false
+             * @enum {string}
+             */
+            failure?: "key_refused" | "not_found" | "rejected" | "rate_limited" | "service_error" | "unreachable" | "certificate" | "timeout";
         };
         Webhook: {
             /** Format: uuid */
@@ -15350,6 +15424,57 @@ export interface operations {
                 content?: never;
             };
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getMonitoringStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MonitoringStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    sendMonitoringTestLog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MonitoringTestResult"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
         };
     };
