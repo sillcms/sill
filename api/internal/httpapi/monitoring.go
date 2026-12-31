@@ -21,7 +21,9 @@ type monitoringSource interface {
 
 type monitoringConnectionStore interface {
 	Connection(context.Context) (monitoring.Connection, error)
+	Credentials(context.Context) (monitoring.Credentials, error)
 	Connect(context.Context, monitoring.Input, uuid.UUID) (monitoring.Connection, error)
+	Replace(context.Context, uuid.UUID, uuid.UUID, monitoring.Input) (monitoring.Connection, error)
 	ValidateDetails(monitoring.Input) (monitoring.Input, error)
 }
 
@@ -128,6 +130,28 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		in.Key = body.Key
+		existing, err := d.MonitoringConnections.Connection(c.Context())
+		if err != nil && !errors.Is(err, monitoring.ErrNoConnection) {
+			return err
+		}
+		exists := err == nil
+		if exists && (body.Version == nil || *body.Version != existing.Version) {
+			return monitoring.ErrConnectionChanged
+		}
+		if in.Key == "" {
+			if exists && in.Address == existing.Address && in.HeaderName == existing.HeaderName {
+				credentials, err := d.MonitoringConnections.Credentials(c.Context())
+				switch {
+				case errors.Is(err, monitoring.ErrNoConnection):
+					return monitoring.ErrConnectionChanged
+				case errors.Is(err, monitoring.ErrKeyUnreadable):
+					return monitoring.ValidationError{Msg: "key is required because the saved key cannot be read", Field: "key"}
+				case err != nil:
+					return err
+				}
+				in.Key = credentials.Key
+			}
+		}
 		if err := monitoring.ValidateKey(in.Key); err != nil {
 			return err
 		}
@@ -135,7 +159,12 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		connection, err := d.MonitoringConnections.Connect(c.Context(), in, u.ID)
+		var connection monitoring.Connection
+		if exists {
+			connection, err = d.MonitoringConnections.Replace(c.Context(), existing.ID, existing.Version, in)
+		} else {
+			connection, err = d.MonitoringConnections.Connect(c.Context(), in, u.ID)
+		}
 		if err != nil {
 			return err
 		}

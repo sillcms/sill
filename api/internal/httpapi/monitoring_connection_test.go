@@ -166,3 +166,66 @@ func TestConnectingAMonitoringServiceChecksThenStoresIt(t *testing.T) {
 		t.Fatalf("audit row holds connection details: %+v", rows[0])
 	}
 }
+
+func TestReplacingAMonitoringConnectionVersionsAndReusesOnlyAnUnchangedKey(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{}
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		monitoringConnectionDeps(t, d)
+		d.MonitoringConnectionTester = tester
+	})
+	connect := `{"label":"Operations","address":"http://127.0.0.1:4318","header_name":"x-api-key","key":"first-key-marker","logs":true,"metrics":false}`
+	status, raw := request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, raw)
+	}
+	first := dataOf[monitoring.Connection](t, raw)
+
+	reuse := `{"label":"Operations renamed","address":"http://127.0.0.1:4318/","header_name":"x-api-key","logs":false,"metrics":true,"version":"` + first.Version.String() + `"}`
+	status, raw = request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, reuse)
+	if status != http.StatusOK {
+		t.Fatalf("replace reusing the key = %d %s", status, raw)
+	}
+	reused := dataOf[monitoring.Connection](t, raw)
+	if reused.Version == first.Version || reused.Label != "Operations renamed" || reused.Logs || !reused.Metrics {
+		t.Fatalf("reused replacement = %+v, want a new version and changed settings", reused)
+	}
+	calls := tester.calls()
+	if len(calls) != 2 || string(calls[1].Key) != "first-key-marker" {
+		t.Fatalf("checks = %+v, want the second check to reuse the first key in memory only", calls)
+	}
+
+	missingKey := `{"label":"Operations","address":"http://127.0.0.1:4319","header_name":"x-api-key","logs":true,"metrics":false,"version":"` + reused.Version.String() + `"}`
+	status, raw = request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, missingKey)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"field":"key"`) {
+		t.Fatalf("changed address without a key = %d %s, want 422 on key", status, raw)
+	}
+	if len(tester.calls()) != 2 {
+		t.Fatalf("changed address without a key was checked with the service")
+	}
+
+	stale := `{"label":"Operations","address":"http://127.0.0.1:4318","header_name":"x-api-key","key":"second-key-marker","logs":true,"metrics":false,"version":"` + first.Version.String() + `"}`
+	status, raw = request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, stale)
+	if status != http.StatusConflict || !strings.Contains(string(raw), "changed since it was read") {
+		t.Fatalf("stale replacement = %d %s, want 409 changed", status, raw)
+	}
+	if len(tester.calls()) != 2 {
+		t.Fatalf("stale replacement was checked with the service")
+	}
+
+	replace := `{"label":"Operations","address":"http://127.0.0.1:4319","header_name":"x-api-key","key":"second-key-marker","logs":true,"metrics":false,"version":"` + reused.Version.String() + `"}`
+	status, raw = request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, replace)
+	if status != http.StatusOK {
+		t.Fatalf("replacement = %d %s", status, raw)
+	}
+	replaced := dataOf[monitoring.Connection](t, raw)
+	if replaced.Address != "http://127.0.0.1:4319" || replaced.Key != "saved" || !replaced.Enabled {
+		t.Fatalf("replacement = %+v", replaced)
+	}
+	calls = tester.calls()
+	if len(calls) != 3 || string(calls[2].Key) != "second-key-marker" {
+		t.Fatalf("final checks = %+v, want the replacement key checked", calls)
+	}
+	if strings.Contains(string(raw), "second-key-marker") {
+		t.Fatalf("replacement answer contains the key: %s", raw)
+	}
+}
