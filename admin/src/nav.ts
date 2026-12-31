@@ -4,6 +4,7 @@ import { api } from './api';
 import { can, type HasCapabilities } from './capabilities';
 import type { ContentModel, ContentType } from './content-model';
 import { publishingAccess } from './deploys';
+import { invalidatePublishState } from './publish-state-query';
 import { entryKeys } from './entries';
 import { settingsSections } from './settings-sections';
 import { toolSections } from './tools';
@@ -239,6 +240,7 @@ export const shellKeys = {
 export function invalidateEntryWrites(queryClient: QueryClient, entries: QueryKey = entryKeys.lists()) {
   void queryClient.invalidateQueries({ queryKey: entries });
   void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
+  invalidatePublishState(queryClient);
 }
 
 export const siteQuery = queryOptions({

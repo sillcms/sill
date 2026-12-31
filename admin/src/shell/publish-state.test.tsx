@@ -8,7 +8,7 @@ import { createRoot } from 'react-dom/client';
 import type { components } from '../../../web/src/lib/api/admin-schema';
 import { type Profile, sessionQuery } from '../api';
 import { holder } from '../test-capabilities';
-import { publishStateKeys } from './PublishState';
+import { publishStateKeys } from '../publish-state-query';
 import { Shell } from './Shell';
 
 export type PublishStatus = components['schemas']['PublishStatus'];

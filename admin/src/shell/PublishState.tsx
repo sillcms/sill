@@ -1,9 +1,9 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { CloudUpload } from 'lucide-react';
-import type { components } from '../../../web/src/lib/api/admin-schema';
 import { api, type Profile } from '../api';
+import { invalidatePublishState, publishStateKeys, type PublishStatus } from '../publish-state-query';
 import { can } from '../capabilities';
 import { publishingAccess, publishingErrorMessage, republishSite } from '../deploys';
 import { formatDateTime } from '../format';
@@ -11,16 +11,6 @@ import { showToast } from '../toast';
 import { Button } from '../ui/Button';
 import { Popover } from '../ui/Overlay';
 import './publish-state.css';
-
-export type PublishStatus = components['schemas']['PublishStatus'];
-
-export const publishStateKeys = {
-  all: ['publish-state'] as const,
-};
-
-export function invalidatePublishState(queryClient: QueryClient) {
-  void queryClient.invalidateQueries({ queryKey: publishStateKeys.all });
-}
 
 const updates = (count: number) => (count === 1 ? '1 update' : `${count} updates`);
 
