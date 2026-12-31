@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/valyala/fasthttp"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
@@ -55,9 +56,25 @@ type errorMapping struct {
 	state    string
 }
 
+type unreadableRequestKey struct{}
+
+// markUnreadableRequests marks requests the server can't parse for errorHandler:
+// the parser's error quotes their headers.
+func markUnreadableRequests(app *fiber.App) {
+	server := app.Server()
+	handle := server.ErrorHandler
+	server.ErrorHandler = func(ctx *fasthttp.RequestCtx, err error) {
+		ctx.SetUserValue(unreadableRequestKey{}, true)
+		handle(ctx, err)
+	}
+}
+
 // errorHandler maps known errors to status codes and hides everything else.
 func errorHandler(c fiber.Ctx, err error) error {
 	mapping := mapError(err)
+	if mapping.status == fiber.StatusBadRequest && c.Locals(unreadableRequestKey{}) != nil {
+		mapping.detail = "The request could not be read."
+	}
 	requestID := ensureRequestID(c)
 	if mapping.logCause {
 		// Log the cause server-side; never send it to the client.

@@ -204,6 +204,7 @@ func New(d Deps) *fiber.App {
 		WriteTimeout:      2 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	})
+	markUnreadableRequests(app)
 	app.Use(recoverMiddleware())
 	app.Use(requestIDMiddleware)
 	app.Use(admitBody(d))
