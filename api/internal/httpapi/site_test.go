@@ -13,10 +13,12 @@ import (
 )
 
 type siteBody struct {
-	Name      string `json:"name"`
-	SiteURL   string `json:"site_url"`
-	Timezone  string `json:"timezone"`
-	Languages []struct {
+	Name                string `json:"name"`
+	SiteURL             string `json:"site_url"`
+	Timezone            string `json:"timezone"`
+	EffectiveRenderMode string `json:"effective_render_mode"`
+	AutomaticPublishing bool   `json:"automatic_publishing"`
+	Languages           []struct {
 		Code      string `json:"code"`
 		Name      string `json:"name"`
 		URLPrefix string `json:"url_prefix"`
@@ -104,5 +106,49 @@ func TestAdminSiteForEveryRole(t *testing.T) {
 		if strings.Contains(string(raw), secret) {
 			t.Errorf("site exposes %s: %s", secret, raw)
 		}
+	}
+}
+
+func TestAdminSiteReportsStaticPublishingState(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.Settings.StaticBuilds = true
+		d.Settings.DefaultRenderMode = settings.RenderStatic
+		d.Languages = languages.NewStore(d.Pool, &testdb.Notifier{})
+	})
+	_, token := shellUser(t, pool, "editor")
+	got := shellGet[siteBody](t, app, "/api/v1/admin/site", token, http.StatusOK)
+	if got.EffectiveRenderMode != settings.RenderStatic || !got.AutomaticPublishing {
+		t.Fatalf("static without a host = mode %q automatic %v, want static true", got.EffectiveRenderMode, got.AutomaticPublishing)
+	}
+
+	insertHost := func(autoPublish, enabled, restored bool) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), `DELETE FROM host_connections`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(t.Context(), `INSERT INTO host_connections (id, kind, token_sealed, account_id, project, auto_publish, enabled, restored)
+			VALUES (gen_random_uuid(), 'cloudflare', '\x00', 'acct-1', 'site', $1, $2, $3)`, autoPublish, enabled, restored); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name        string
+		autoPublish bool
+		enabled     bool
+		restored    bool
+		want        bool
+	}{
+		{"automatic on", true, true, false, true},
+		{"automatic off", false, true, false, false},
+		{"publishing paused", true, false, false, false},
+		{"restored", true, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			insertHost(tc.autoPublish, tc.enabled, tc.restored)
+			got := shellGet[siteBody](t, app, "/api/v1/admin/site", token, http.StatusOK)
+			if got.AutomaticPublishing != tc.want {
+				t.Fatalf("automatic_publishing = %v, want %v", got.AutomaticPublishing, tc.want)
+			}
+		})
 	}
 }

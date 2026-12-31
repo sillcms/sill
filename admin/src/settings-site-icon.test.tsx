@@ -81,6 +81,8 @@ test('the SEO settings show the chosen site icon and save its removal', async ()
     name: 'Example site',
     site_url: 'https://example.org',
     timezone: 'UTC',
+    effective_render_mode: 'live',
+    automatic_publishing: true,
     languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }],
   });
   client.setQueryData(contentModelQuery.queryKey, BUILT_IN_MODEL);

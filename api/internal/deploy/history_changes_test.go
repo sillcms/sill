@@ -413,7 +413,8 @@ func TestRecoveryHandsBatchToRetryAndClearsFailedPayload(t *testing.T) {
 	ctx := context.Background()
 	clearPendingWork(t, pool)
 	actor := createEditor(t, pool, "Payload Editor")
-	tag := "entry:payload-clear-" + uuid.NewString()[:8]
+	entry := uuid.NewString()
+	tag := "entry:" + entry
 	summary := "Published 'Payload clear'"
 	recordPublicChange(t, pool, tag, Change{Kind: KindPublish, ActorID: &actor.ID, Summary: summary})
 	jobID := time.Now().UnixNano()
@@ -430,15 +431,27 @@ func TestRecoveryHandsBatchToRetryAndClearsFailedPayload(t *testing.T) {
 		len(retry.changes) != 1 || retry.changes[0].Summary != summary {
 		t.Fatalf("retry tags = %+v, changes = %+v, want the abandoned batch", retry.tags, retry.changes)
 	}
-	var failedPayloadNull, retryPayloadSet bool
+	var failedPayload string
+	var retryPayloadSet bool
 	if err := pool.QueryRow(ctx, `SELECT
-		(SELECT payload IS NULL FROM deploys WHERE id = $1 AND status = 'failed'),
+		(SELECT payload::text FROM deploys WHERE id = $1 AND status = 'failed'),
 		(SELECT payload IS NOT NULL FROM deploys WHERE id = $2 AND status = 'running')`,
-		abandoned.id, retry.id).Scan(&failedPayloadNull, &retryPayloadSet); err != nil {
+		abandoned.id, retry.id).Scan(&failedPayload, &retryPayloadSet); err != nil {
 		t.Fatalf("read payloads: %v", err)
 	}
-	if !failedPayloadNull || !retryPayloadSet {
-		t.Fatalf("failed row payload null = %v, retry payload set = %v, want both true", failedPayloadNull, retryPayloadSet)
+	if want := `{"entry_ids": ["` + entry + `"]}`; failedPayload != want || !retryPayloadSet {
+		t.Fatalf("failed row payload = %s, retry payload set = %v, want only the entry id %s and true", failedPayload, retryPayloadSet, want)
+	}
+
+	if err := w.finishRun(ctx, retry, nil, &runReport{}); err != nil {
+		t.Fatalf("finish retry: %v", err)
+	}
+	var finished string
+	if err := pool.QueryRow(ctx, `SELECT payload::text FROM deploys WHERE id = $1`, retry.id).Scan(&finished); err != nil {
+		t.Fatalf("read finished payload: %v", err)
+	}
+	if finished != failedPayload {
+		t.Fatalf("finished row payload = %s, want only the entry id", finished)
 	}
 }
 

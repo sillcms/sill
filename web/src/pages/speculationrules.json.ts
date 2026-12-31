@@ -1,7 +1,8 @@
 import type { APIRoute } from "astro";
+import { isStaticOutput } from "../lib/mode";
 
 const speculationRules = {
-  prefetch: [{ tag: "cms-prefetch", where: { href_matches: "/*" }, eagerness: "eager" }],
+  prefetch: [{ tag: "cms-prefetch", where: { href_matches: "/*" }, eagerness: isStaticOutput ? "moderate" : "eager" }],
   prerender: [{ tag: "cms-prerender", where: { href_matches: "/*" }, eagerness: "moderate" }],
 };
 

@@ -149,6 +149,15 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return err
 	}
 	if !ok {
+		if p.Connections == nil {
+			return nil
+		}
+		if _, err := p.Connections.Connection(ctx); errors.Is(err, ErrNoHostConnection) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("pages upload: read host connection: %w", err)
+		}
+		event.report.setUploadSkipped()
 		return nil
 	}
 	outputDir, err := filepath.Abs(staticValueOr(p.OutputDir, "./data/site"))
@@ -237,6 +246,7 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		}
 		if !ok || latest.connectionID != creds.connectionID {
 			slog.InfoContext(ctx, "pages upload skipped because the host connection changed", "event", "deploy.pages_upload_skipped")
+			event.report.setUploadSkipped()
 			return nil
 		}
 		creds = latest

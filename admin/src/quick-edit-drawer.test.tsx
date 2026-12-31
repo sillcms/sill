@@ -73,7 +73,7 @@ async function renderDrawer(direction: 'ltr' | 'rtl' = 'ltr', profile = admin, e
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(entryKeys.detail('e1'), edited);
   client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
-  client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [{ code: 'en', name: 'English', direction, url_prefix: '', is_default: true }] });
+  client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', effective_render_mode: 'live', automatic_publishing: true, languages: [{ code: 'en', name: 'English', direction, url_prefix: '', is_default: true }] });
   const root = createRootRoute();
   const page = createRoute({
     getParentRoute: () => root,

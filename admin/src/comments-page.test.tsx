@@ -148,6 +148,8 @@ async function mountComments({
     name: 'Example site',
     site_url: 'https://example.org',
     timezone: 'UTC',
+    effective_render_mode: 'live',
+    automatic_publishing: true,
     languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }],
   });
   const root = createRootRoute();
