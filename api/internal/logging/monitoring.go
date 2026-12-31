@@ -66,8 +66,8 @@ type Monitor struct {
 
 func newMonitor() *Monitor {
 	return &Monitor{
-		logs:    signalStatus{on: otlpLogsEndpointConfigured(), host: otlHost("LOGS")},
-		metrics: signalStatus{on: otlpMetricsEndpointConfigured(), host: otlHost("METRICS")},
+		logs:    signalStatus{name: "logs", on: otlpLogsEndpointConfigured(), host: otlHost("LOGS")},
+		metrics: signalStatus{name: "metrics", on: otlpMetricsEndpointConfigured(), host: otlHost("METRICS")},
 	}
 }
 
@@ -142,16 +142,14 @@ type captureProcessor struct {
 
 func (p *captureProcessor) Enabled(context.Context, otellog.EnabledParameters) bool { return true }
 
-// OnEmit keeps the error for the caller: a returned error reaches the server
-// log, with the service's answer and the whole address in it.
+// OnEmit keeps the error for TestLog, which answers with it. A returned error
+// would also reach the server log.
 func (p *captureProcessor) OnEmit(ctx context.Context, record *otellog.Record) error {
 	err := p.exporter.Export(ctx, []otellog.Record{*record})
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.sent = true
-	if !p.exporter.watcher.accepted(err) {
-		p.lastErr = err
-	}
+	p.lastErr = err
 	return nil
 }
 
@@ -176,6 +174,7 @@ func (p *captureProcessor) outcome() (sent bool, err error) {
 }
 
 type signalStatus struct {
+	name         string
 	mu           sync.Mutex
 	on           bool
 	host         string
@@ -196,6 +195,18 @@ func (s *signalStatus) failed(code string) {
 	defer s.mu.Unlock()
 	s.lastFailed = time.Now().UTC()
 	s.failure = code
+}
+
+// record notes the outcome of an export. The exporter's own error holds the
+// service's answer and the whole address, so callers get only the fixed code.
+func (s *signalStatus) record(watcher *observedTransport, err error) error {
+	if watcher.accepted(err) {
+		s.accepted()
+		return nil
+	}
+	code := watcher.failureCode()
+	s.failed(code)
+	return fmt.Errorf("the monitoring service did not accept the %s: %s", s.name, code)
 }
 
 func (s *signalStatus) snapshot() SignalStatus {
@@ -227,12 +238,7 @@ func (e *statusLogExporter) Export(ctx context.Context, records []otellog.Record
 		defer cancel()
 	}
 	err := e.exporter.Export(ctx, records)
-	if e.watcher.accepted(err) {
-		e.status.accepted()
-	} else {
-		e.status.failed(e.watcher.failureCode())
-	}
-	return err
+	return e.status.record(e.watcher, err)
 }
 
 func (e *statusLogExporter) Shutdown(ctx context.Context) error {
@@ -265,12 +271,7 @@ func (e *statusMetricExporter) Export(ctx context.Context, metrics *metricdata.R
 		defer cancel()
 	}
 	err := e.exporter.Export(ctx, metrics)
-	if e.watcher.accepted(err) {
-		e.status.accepted()
-	} else {
-		e.status.failed(e.watcher.failureCode())
-	}
-	return err
+	return e.status.record(e.watcher, err)
 }
 
 func (e *statusMetricExporter) ForceFlush(ctx context.Context) error {

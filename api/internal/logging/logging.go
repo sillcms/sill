@@ -71,6 +71,16 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 		return nil, nil, fmt.Errorf("LOG_FORMAT must be json or text")
 	}
 
+	attrs := []slog.Attr{slog.String("service", service)}
+	if version != "" {
+		attrs = append(attrs, slog.String("version", version))
+	}
+	// Only to stdout: a failed export that is itself exported fails again, without end.
+	stdoutOnly := slog.New(levelHandler{min: level, next: stdoutHandler}.WithAttrs(attrs))
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+		stdoutOnly.Warn("monitoring export problem", "event", "monitoring.export_problem", "err", err)
+	}))
+
 	monitor := newMonitor()
 	resourceAttrs := []attribute.KeyValue{semconv.ServiceName(service)}
 	if version != "" {
@@ -125,10 +135,6 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 		handler = handlers[0]
 	} else {
 		handler = slog.NewMultiHandler(handlers...)
-	}
-	attrs := []slog.Attr{slog.String("service", service)}
-	if version != "" {
-		attrs = append(attrs, slog.String("version", version))
 	}
 	handler = levelHandler{min: level, next: handler}.WithAttrs(attrs)
 	slog.SetDefault(slog.New(handler))
