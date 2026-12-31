@@ -1,10 +1,10 @@
-import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery, type UseQueryResult } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { sessionQuery } from '../../api';
 import { can } from '../../capabilities';
 import { formatDateTime } from '../../format';
-import { MONITORING_FAILURE_TEXT, monitoringKeys, monitoringQuery, sendMonitoringTestLog, type MonitoringSignalStatus } from '../../monitoring';
+import { MONITORING_FAILURE_TEXT, monitoringKeys, monitoringQuery, sendMonitoringTestLog, type MonitoringSignalStatus, type MonitoringStatus, type MonitoringTestResult } from '../../monitoring';
 import { Badge, type BadgeTone } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { Card, EmptyState, LoadError, Page, PageHeader } from '../../ui/Page';
@@ -27,23 +27,31 @@ function MonitoringPage() {
   return <Page label="Monitoring" className="integration-page">
     <PageHeader title="Monitoring" sub="Send Sill's logs and metrics to the monitoring service you use." />
     <p className="pg-note">Each server keeps its own status.</p>
-    {status.isPending ? <p role="status">Loading the monitoring status…</p> : status.isError ? <LoadError what="the monitoring status" onRetry={() => void status.refetch()} /> : !status.data.logs.on && !status.data.metrics.on ? (
-      <EmptyState title="Nothing is sent. Set OTEL_EXPORTER_OTLP_ENDPOINT on the server and restart Sill.">
-        <a href={GUIDE_URL} target="_blank" rel="noreferrer">Logging guide</a>
-      </EmptyState>
-    ) : (
-      <Card title="Arrival" className="integration-category">
-        <ul>
-          <SignalRow name="Logs" signal={status.data.logs}
-            action={status.data.logs.on && <Button busy={testLog.isPending} onClick={() => testLog.mutate()}>Send a test log</Button>}
-            result={<div role="status" aria-live="polite">
-              {testLog.data && <p>{testLog.data.data.accepted ? 'The service accepted the test log. Search for "Test log from Sill".' : `The test log was not accepted. ${testLog.data.data.failure ? MONITORING_FAILURE_TEXT[testLog.data.data.failure] : ''}`}</p>}
-            </div>} />
-          <SignalRow name="Metrics" signal={status.data.metrics} />
-        </ul>
-      </Card>
-    )}
+    <MonitoringContent status={status} testAnswer={testLog.data?.data} testing={testLog.isPending} onTest={() => testLog.mutate()} />
   </Page>;
+}
+
+function MonitoringContent({ status, testAnswer, testing, onTest }: { status: UseQueryResult<MonitoringStatus>; testAnswer: MonitoringTestResult | undefined; testing: boolean; onTest: () => void }) {
+  if (status.isPending) return <p role="status">Loading the monitoring status…</p>;
+  if (status.isError) return <LoadError what="the monitoring status" onRetry={() => void status.refetch()} />;
+  if (!status.data.logs.on && !status.data.metrics.on) {
+    return <EmptyState title="Nothing is sent. Set OTEL_EXPORTER_OTLP_ENDPOINT on the server and restart Sill.">
+      <a href={GUIDE_URL} target="_blank" rel="noreferrer">Logging guide</a>
+    </EmptyState>;
+  }
+  return <Card title="Arrival" className="integration-category">
+    <ul>
+      <SignalRow name="Logs" signal={status.data.logs}
+        action={status.data.logs.on && <Button busy={testing} onClick={onTest}>Send a test log</Button>}
+        result={<div role="status" aria-live="polite">{testAnswer && <p>{testAnswerText(testAnswer)}</p>}</div>} />
+      <SignalRow name="Metrics" signal={status.data.metrics} />
+    </ul>
+  </Card>;
+}
+
+function testAnswerText(answer: MonitoringTestResult): string {
+  if (answer.accepted) return 'The service accepted the test log. Search for "Test log from Sill".';
+  return `The test log was not accepted. ${answer.failure ? MONITORING_FAILURE_TEXT[answer.failure] : ''}`;
 }
 
 function SignalRow({ name, signal, action, result }: { name: string; signal: MonitoringSignalStatus; action?: ReactNode; result?: ReactNode }) {
