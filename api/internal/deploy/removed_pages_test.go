@@ -3,6 +3,7 @@ package deploy_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -381,13 +382,13 @@ func TestRemovalRulesOverTheStaticLimitKeepPagesThenFilesNewestFirst(t *testing.
 	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
 	removed := map[string]time.Time{}
 	for i := 0; i < 1500; i++ {
-		removed[fmtPageAddress(i)] = now.Add(time.Duration(i) * time.Second)
+		removed[fmt.Sprintf("/p%04d/", i)] = now.Add(time.Duration(i) * time.Second)
 	}
 	for i := 0; i < 700; i++ {
-		removed[fmtFileAddress(i)] = now.Add(time.Duration(i) * time.Second)
+		removed[fmt.Sprintf("/f%04d.bin", i)] = now.Add(time.Duration(i) * time.Second)
 	}
 	for i := 0; i < 100; i++ {
-		removed[fmtPagefindAddress(i)] = now.Add(time.Duration(i) * time.Second)
+		removed[fmt.Sprintf("/pagefind/f%04d", i)] = now.Add(time.Duration(i) * time.Second)
 	}
 	writeRemovalHistory(t, outputDir, removed)
 	writePagesBuild(t, outputDir, "build-one", map[string]string{
@@ -423,27 +424,6 @@ func TestRemovalRulesOverTheStaticLimitKeepPagesThenFilesNewestFirst(t *testing.
 	if !strings.Contains(logs.String(), "count=301") {
 		t.Fatalf("log misses the number left out (301):\n%s", logs.String())
 	}
-}
-
-func fmtPageAddress(i int) string {
-	return "/p" + fourDigits(i) + "/"
-}
-
-func fmtFileAddress(i int) string {
-	return "/f" + fourDigits(i) + ".bin"
-}
-
-func fmtPagefindAddress(i int) string {
-	return "/pagefind/f" + fourDigits(i)
-}
-
-func fourDigits(i int) string {
-	digits := []byte{'0', '0', '0', '0'}
-	for pos := 3; i > 0 && pos >= 0; pos-- {
-		digits[pos] = byte('0' + i%10)
-		i /= 10
-	}
-	return string(digits)
 }
 
 func TestRemovalSourcesTheRedirectsFormatCannotExpressAreLeftOutAndCounted(t *testing.T) {
