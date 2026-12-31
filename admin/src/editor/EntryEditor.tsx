@@ -44,6 +44,7 @@ import { formatTime } from '../format';
 import { shellKeys, siteQuery } from '../nav';
 import { focusModeWriter, preferencesQuery } from '../preferences';
 import { createPreviewLink, sendLivePreview } from '../preview';
+import { invalidatePublishState } from '../publish-state-query';
 import { watchEntryPublish } from '../publish-status';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
 import { registerShellCommand } from '../shell/commands';
@@ -563,6 +564,7 @@ export function EntryEditor({
     meta: { errorMessage: (err) => `Not changed: ${failText(err)}` },
     onSuccess: (saved, change) => {
       setScheduling(false);
+      invalidatePublishState(queryClient);
       void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
       const ended = change !== 'cancel-schedule' && statusWriteEndsReview(change) && entry.review_state !== undefined && entry.review_state !== 'draft';
       const offline =

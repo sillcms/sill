@@ -10,6 +10,7 @@ import { contentModelQuery } from '../content-model';
 import type { Entry } from '../entries';
 import type { DeployRun } from '../deploys';
 import { type AdminSite, siteQuery } from '../nav';
+import { publishStateKeys } from '../publish-state-query';
 import { preferencesQuery, type UserPreferences } from '../preferences';
 import type { PTObject } from '../pt/convert';
 import { startLiveEdit } from '../../../web/src/scripts/live-edit';
@@ -329,9 +330,11 @@ test('a static publish says when the change is online', async () => {
   deployRunResponses = [[], [deployRun('running', started)], [deployRun('succeeded', started)]];
   jest.useFakeTimers();
   try {
+    page.client.setQueryData(publishStateKeys.all, {});
     const publish = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Publish changes');
     if (!publish) throw new Error('no Publish changes button');
     await press(publish);
+    expect(page.client.getQueryState(publishStateKeys.all)?.isInvalidated).toBe(true);
     expect(document.body.textContent).toContain('Published. The change is going online.');
     expect(announcementText()).toBe('Published. The change is going online.');
     expect(deploysRequests).toBe(1);
