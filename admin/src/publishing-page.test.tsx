@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
 import { type DeployHook, type DeployRun, deployKeys } from './deploys';
 import { homeKeys } from './home';
+import { PAGES_PROJECT_MISSING } from './publishing-host';
 import { routeTree } from './routeTree.gen';
 import { siteZipKeys } from './sitezip';
 
@@ -108,6 +109,17 @@ function hostConnection(over: Record<string, unknown> = {}) {
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify({ data }), { status, headers: { 'Content-Type': 'application/json' } });
+
+test('the host chooser offers Netlify with its account-wide key warning', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys') || url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  expect(button(host, 'Connect Netlify')).toBeDefined();
+  expect(host.textContent).toContain("Serves the site from Netlify's network. The key covers the whole Netlify account.");
+});
 
 type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response> | undefined;
 
@@ -393,7 +405,7 @@ test('the Cloudflare Pages address is a link only for https', async () => {
 });
 
 
-test('with nothing connected, the host card offers only Cloudflare Pages', async () => {
+test('with nothing connected, the host card offers Cloudflare Pages and Netlify', async () => {
   const calls = fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null });
     if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
@@ -408,7 +420,7 @@ test('with nothing connected, the host card offers only Cloudflare Pages', async
   expect(host.textContent).toContain('Cloudflare Pages');
   expect(button(host, 'Connect Cloudflare Pages')).toBeDefined();
   expect(button(host, 'Republish site')).toBeDefined();
-  expect(host.textContent).not.toContain('Netlify');
+  expect(button(host, 'Connect Netlify')).toBeDefined();
   expect(host.textContent).not.toContain('Vercel');
   expect(host.textContent).not.toContain('GitHub Pages');
   expect(host.textContent?.toLowerCase()).not.toContain('coming soon');
@@ -482,7 +494,7 @@ test('after a switch away from static files, the card says the copy at the host 
     });
     const { host } = await mount('administrator', '/publishing');
     await waitFor(() => host.textContent?.includes("The site isn't published as static files.") === true, 'the render mode notice');
-    const notice = 'The copy at Cloudflare Pages stays online as last uploaded; remove or replace it at Cloudflare.';
+    const notice = 'The copy at Cloudflare Pages stays online as last uploaded; remove or replace it at Cloudflare Pages.';
     expect(host.textContent?.includes(notice)).toBe(published !== null);
   }
 });
@@ -668,7 +680,7 @@ test('the project choice has the focus as soon as Check key is gone, so the dial
 });
 
 function projectField(): HTMLElement {
-  const field = [...dialog().querySelectorAll<HTMLElement>('.ui-field')].find((f) => f.querySelector('.ui-label')?.textContent === 'Project');
+  const field = [...dialog().querySelectorAll<HTMLElement>('.ui-field')].find((f) => ['Project', 'Site'].includes(f.querySelector('.ui-label')?.textContent ?? ''));
   if (!field) throw new Error('no Project field');
   return field;
 }
@@ -1006,7 +1018,7 @@ test('replace key sends only the new key with the version shown when the dialog 
   if (!key) throw new Error('no replacement key field');
   expect(key.autocomplete).toBe('off');
   await fill(key, 'cf-replacement-secret');
-  const replace = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key');
+  const replace = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key');
   await act(async () => replace?.click());
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the replace key dialog to close');
 
@@ -1039,12 +1051,36 @@ test('a replacement key refusal is shown on the key field', async () => {
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
   if (!key) throw new Error('no replacement key field');
   await fill(key, 'cf-read-only-secret');
-  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key')?.click());
   await waitFor(() => dialog().textContent?.includes(message) === true, 'the replacement key refusal');
 
   expect(key.closest('.ui-field')?.textContent).toContain(message);
   expect(document.activeElement).toBe(key);
 });
+
+for (const gone of [
+  { kind: 'cloudflare', reason: PAGES_PROJECT_MISSING },
+  { kind: 'netlify', reason: 'The Netlify site does not exist.' },
+]) {
+  test(`disconnect doesn't promise that a deleted ${gone.kind} site stays online`, async () => {
+    fakeApi((url) => {
+      if (url.pathname.endsWith('/integrations/publishing')) {
+        return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ kind: gone.kind, last_failed_at: '2026-12-17T10:02:00Z', last_failure_reason: gone.reason }) });
+      }
+      if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+      if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+      if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+      return undefined;
+    });
+    const { host } = await mount('administrator', '/publishing');
+    await waitFor(() => button(host, 'Disconnect') !== undefined, 'the disconnect button');
+    expect(host.textContent).toContain('no longer exists');
+    await act(async () => button(host, 'Disconnect')?.click());
+    await waitFor(() => document.querySelector('[role="alertdialog"]') !== null, 'the disconnect question');
+    expect(dialog().textContent).toContain('Sill deletes the key and stops publishing there.');
+    expect(dialog().textContent).not.toContain('stays online');
+  });
+}
 
 test('disconnect asks first, cancel keeps the connection and confirm removes it', async () => {
   let status: unknown = { connected: true, environment: null, connection: hostConnection() };
@@ -1258,7 +1294,7 @@ test('an unreadable saved key asks for a replacement and a checked replacement t
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
   if (!key) throw new Error('no replacement key field');
   await fill(key, 'cf-replacement-secret');
-  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key')?.click());
   await waitFor(() => host.textContent?.includes(warning) === false, 'the unreadable-key warning to go');
 
   expect(posts).toEqual([{ key: 'cf-replacement-secret' }]);
@@ -1393,7 +1429,7 @@ test('turning on and replacing the key for a replaced project say to disconnect 
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
   if (!key) throw new Error('no replacement key field');
   await fill(key, 'cf-replacement-secret');
-  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key')?.click());
   await waitFor(() => dialog().textContent?.includes(message) === true, 'the refusal in the dialog');
 });
 
@@ -1644,7 +1680,7 @@ test('a replace-key conflict clears the key and shows the newest connection stat
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
   if (!key) throw new Error('no replacement key field');
   await fill(key, 'cf-replacement-secret');
-  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key')?.click());
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the replace key dialog to close after the conflict');
 
   await waitFor(() => host.textContent?.includes('Connect a host') === true, 'the empty host card after the conflict');
@@ -1760,7 +1796,7 @@ test('a restored connection with an unreadable key asks for the key first and of
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
   if (!key) throw new Error('no replacement key field');
   await fill(key, 'cf-replacement-secret');
-  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace key')?.click());
+  await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key')?.click());
   await waitFor(() => button(host, 'Turn publishing on') !== undefined, 'turning on offered again');
 
   expect(cardByTitle(host, 'Cloudflare Pages')?.textContent).toContain('restored from a backup');
@@ -2088,4 +2124,312 @@ test('Download proves this session before following the ZIP link', async () => {
   } finally {
     Object.defineProperty(window.location, 'assign', { configurable: true, value: realAssign });
   }
+});
+
+test.each([
+  { kind: 'cloudflare', name: 'Cloudflare Pages', accepted: 'Cloudflare accepted the key. Choose the project.' },
+  { kind: 'netlify', name: 'Netlify', accepted: 'Netlify accepted the key. Choose the site.' },
+])('$name checks a key and connects the chosen project with the host request body', async ({ kind, name, accepted }) => {
+  const sent: unknown[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      sent.push(JSON.parse(String(init?.body)));
+      return json({ ok: true, projects: [
+        { id: 'p1', name: 'site-one', address: 'https://one.example', production_branch: '' },
+        { id: 'p2', name: 'site-two', address: 'https://two.example', production_branch: '' },
+      ] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
+      sent.push(JSON.parse(String(init.body)));
+      return json(hostConnection({ kind, label: name }));
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys') || url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await act(async () => button(host, `Connect ${name}`)?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the connect dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('missing key');
+  await fill(key, 'test-secret');
+  const account = dialog().querySelector<HTMLInputElement>('input[name="account_id"]');
+  if (kind === 'cloudflare') {
+    if (!account) throw new Error('missing account');
+    await fill(account, 'account-1');
+  } else {
+    expect(account).toBeNull();
+    expect(dialog().textContent).not.toContain('Cloudflare');
+    for (const text of ['User settings', 'Applications', 'Personal access tokens', 'New access token', 'expiry date', 'SSO', 'everything in that Netlify account', 'no narrower']) {
+      expect(dialog().textContent).toContain(text);
+    }
+    expect(dialog().querySelector('a[href="https://app.netlify.com/user/applications"]')).not.toBeNull();
+  }
+  await act(async () => pressCheckKey());
+  await waitFor(projectPickerOpen, 'the project picker');
+  expect(dialog().textContent).toContain(accepted);
+  await chooseProject('site-two');
+  await act(async () => button(dialog(), 'Connect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the closed dialog');
+  expect(sent).toEqual(kind === 'cloudflare' ? [
+    { kind: 'cloudflare', key: 'test-secret', account_id: 'account-1' },
+    { kind: 'cloudflare', key: 'test-secret', account_id: 'account-1', project: 'site-two' },
+  ] : [
+    { kind: 'netlify', key: 'test-secret' },
+    { kind: 'netlify', key: 'test-secret', project: 'p2' },
+  ]);
+});
+
+const connectedHostStates = [
+  { state: 'live', over: {}, text: 'Live' },
+  { state: 'first publish', over: { first_publish_done: false, last_published_at: null }, text: 'Not published yet' },
+  { state: 'off', over: { enabled: false }, text: 'Publishing is off' },
+  { state: 'restored', over: { restored: true, enabled: false }, text: 'restored from a backup' },
+  { state: 'unreadable', over: { key: 'unreadable', enabled: false }, text: "can't be read" },
+  { state: 'running', over: {}, text: 'Uploading the files to' },
+  { state: 'live mode', over: {}, text: 'stays online as last uploaded' },
+];
+
+test.each(['cloudflare', 'netlify'])('%s names the connected host in every state and both dialogs', async (kind) => {
+  const name = kind === 'netlify' ? 'Netlify' : 'Cloudflare Pages';
+  let state = connectedHostStates[0];
+  if (!state) throw new Error('no states');
+  let replaced: unknown;
+  const versions: (string | null)[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/replace-key')) {
+      replaced = JSON.parse(String(init?.body));
+      versions.push(new Headers(init?.headers).get('If-Match'));
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({
+      upload_available: state?.state !== 'live mode', upload_unavailable_reason: state?.state === 'live mode' ? 'render_mode' : '',
+      connected: true, environment: null,
+      connection: hostConnection({ kind, label: name, address: 'https://site.example', ...state?.over }),
+    });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run(), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json(state?.state === 'running' ? [run({ status: 'running', kind: 'republish' })] : []);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  for (const next of connectedHostStates) {
+    state = next;
+    await act(async () => queryClient.refetchQueries());
+    await settle();
+    const card = cardByTitle(host, name);
+    expect(card).toBeDefined();
+    expect(card?.textContent).toContain(next.text);
+    if (next.state === 'running') expect(card?.textContent).toContain(`Uploading the files to ${name}`);
+    if (next.state === 'live mode') expect(card?.textContent).toContain(`The copy at ${name} stays online`);
+    if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
+  }
+  await act(async () => button(host, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'replace dialog');
+  expect(dialog().textContent).toContain(`Replace the ${name} key`);
+  expect(dialog().textContent).toContain(`checked by ${name}`);
+  expect(button(dialog(), `Replace ${name} key`)).toBeDefined();
+  // The project exists already, so nothing here may ask for a new one.
+  expect(dialog().textContent).not.toContain('Create a Direct Upload project');
+  expect(dialog().querySelector(`a[href="${kind === 'netlify' ? 'https://app.netlify.com/user/applications' : 'https://dash.cloudflare.com/profile/api-tokens'}"]`)).not.toBeNull();
+  if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('missing replacement key');
+  await fill(key, 'replacement-secret');
+  await act(async () => button(dialog(), `Replace ${name} key`)?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'replacement to finish');
+  expect(replaced).toEqual({ key: 'replacement-secret' });
+  expect(versions[0]).toBe('"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"');
+  await act(async () => button(host, 'Disconnect')?.click());
+  await waitFor(() => document.querySelector('[role="alertdialog"]') !== null, 'disconnect dialog');
+  expect(document.body.textContent).toContain(`Disconnect ${name}?`);
+  expect(document.body.textContent).toContain(`until you remove it at ${name}.`);
+  if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
+});
+
+const netlifyFailureCases = [
+  { reason: 'Netlify refused the API key.', text: 'Netlify refused the key. It may have expired or been deleted. Replace the key, then publish again.' },
+  { reason: 'The Netlify site does not exist.', text: 'The Netlify site no longer exists. Create a site at Netlify, then disconnect and connect again.' },
+  { reason: 'Publishing is locked at Netlify; the ready deploy is not the published deploy.', text: 'Publishing is locked at Netlify. Unlock publishing at Netlify, then use Publish now.' },
+  { reason: 'The Netlify site prevents production deploys through the API.', text: 'The Netlify site only allows Git production deploys. Allow production deploys through the API at Netlify, then use Publish now.' },
+  { reason: 'Netlify allows no more deploys for now; Sill will try again later.', text: 'Netlify allows no more deploys for now. Sill tries again by itself. Publish now works too.' },
+  { reason: 'The Netlify upload timed out.', text: 'The upload to Netlify took too long. Publish again. If it keeps happening, check the server’s connection to Netlify.' },
+  { reason: 'The Netlify upload failed.', text: 'The upload to Netlify failed. Publish again. The server log has the details.' },
+];
+
+test.each([
+  { kind: 'cloudflare', name: 'Cloudflare Pages', cases: publishFailureCases },
+  { kind: 'netlify', name: 'Netlify', cases: netlifyFailureCases },
+])('$name explains every server failure once on its host card', async ({ kind, name, cases }) => {
+  if (kind === 'netlify') {
+    const source = await Bun.file(new URL('../../api/internal/deploy/failure.go', import.meta.url)).text();
+    const reasons = [...source.matchAll(/ReasonNetlify\w+\s*=\s*"([^"]+)"/g)].map((match) => match[1]);
+    expect(reasons.sort()).toEqual(netlifyFailureCases.map((entry) => entry.reason).sort());
+  }
+  let failure = cases[0];
+  if (!failure) throw new Error('no failure cases');
+  fakeApi((url) => {
+    const failed = run({ id: 2, status: 'failed', failure_reason: failure?.reason ?? '' });
+    if (url.pathname.endsWith('/integrations/publishing')) return json({
+      upload_available: true, upload_unavailable_reason: '', connected: true, environment: null,
+      connection: hostConnection({ kind, label: name, last_failed_at: '2026-12-18T10:00:00Z', last_failure_reason: failure?.reason }),
+    });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run(), latest_failed: failed });
+    if (url.pathname.endsWith('/deploys')) return json([failed]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  for (const entry of cases) {
+    failure = entry;
+    await act(async () => queryClient.refetchQueries());
+    await settle();
+    expect(cardByTitle(host, name)?.textContent).toContain(entry.text);
+    expect(cardByTitle(host, 'Live site')?.textContent).not.toContain(entry.reason);
+    expect(cardByTitle(host, 'History')?.textContent).not.toContain(entry.reason);
+    if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
+  }
+});
+
+test.each([false, true])('the rebuild section distinguishes external builds with hooks configured: %s', async (configured) => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json(configured ? [
+      { name: 'external', url: 'https://build.example/…abcd', enabled: true, runs: 'publish', last_run: null },
+    ] : []);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  expect(host.textContent).not.toContain('Deploy hooks');
+  if (configured) {
+    const card = cardByTitle(host, 'Rebuild on another service');
+    expect(card?.textContent).toContain('Sill calls these addresses after a publish, so that a service that builds the site itself starts a new build. To upload the finished site to a host, connect it above.');
+    expect(card?.textContent).toContain('https://build.example/…abcd');
+    expect(card?.textContent).toContain('DEPLOY_HOOKS');
+  } else {
+    expect(cardByTitle(host, 'Rebuild on another service')).toBeUndefined();
+    const link = host.querySelector<HTMLAnchorElement>('a[href="https://github.com/sillcms/sill/blob/main/docs/guides/caching-and-publishing.md#deploy-hooks"]');
+    expect(link?.textContent).toBe('Rebuild on another service');
+    expect(link?.closest('.pg-card')).toBeNull();
+  }
+  expect(host.querySelector('input[name="url"]')).toBeNull();
+});
+
+test.each([
+  { kind: 'cloudflare', name: 'Cloudflare Pages', empty: 'This account has no Pages project yet. Create one at Cloudflare, then check again.' },
+  { kind: 'netlify', name: 'Netlify', empty: 'This account has no site yet. Create an empty one at Netlify, then check again.' },
+])('$name keeps the key and announces fieldless errors through check, connect and replacement', async ({ kind, name, empty }) => {
+  let answer = 'error';
+  let connected = false;
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      if (answer === 'empty') return json({ ok: true, projects: [] });
+      if (answer === 'good') return json({ ok: true, projects: [{ id: 'p1', name: 'site-one', address: 'https://site.example', production_branch: '' }] });
+    }
+    if (init?.method === 'POST' || init?.method === 'PUT') return Response.json({ detail: 'The host is unavailable. Try again later.', errors: [{ message: 'The host is unavailable. Try again later.' }] }, { status: 422 });
+    if (url.pathname.endsWith('/integrations/publishing')) return json({
+      upload_available: true, upload_unavailable_reason: '', connected, environment: null,
+      connection: connected ? hostConnection({ kind, label: name }) : null,
+    });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys') || url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  await act(async () => button(host, 'Connect ' + name)?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'connection form');
+  let key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('missing key');
+  await fill(key, 'kept-secret');
+  const account = dialog().querySelector<HTMLInputElement>('input[name="account_id"]');
+  if (account) await fill(account, 'account-1');
+  await act(async () => pressCheckKey());
+  await waitFor(() => dialog().querySelector('[role="alert"]') !== null, 'check error');
+  expect(dialog().querySelector('form')?.firstElementChild?.textContent).toContain('The host is unavailable. Try again later.');
+  expect(key.value).toBe('kept-secret');
+  answer = 'empty';
+  await act(async () => pressCheckKey());
+  await waitFor(() => dialog().textContent?.includes(empty) === true, 'empty account');
+  expect(dialog().querySelector('[role="combobox"]')).toBeNull();
+  if (kind === 'netlify') expect(dialog().textContent).not.toContain('Cloudflare');
+  answer = 'good';
+  await act(async () => button(dialog(), 'Check again')?.click());
+  await waitFor(projectPickerOpen, 'site choice');
+  await act(async () => button(dialog(), 'Connect')?.click());
+  await waitFor(() => dialog().querySelector('[role="alert"]') !== null, 'connection error');
+  expect(key.value).toBe('kept-secret');
+  expect(dialog().querySelector('form')?.firstElementChild?.textContent).toContain('The host is unavailable. Try again later.');
+  await act(async () => button(dialog(), 'Cancel')?.click());
+  connected = true;
+  await act(async () => queryClient.refetchQueries());
+  await waitFor(() => button(host, 'Replace key') !== undefined, 'connected card');
+  await act(async () => button(host, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'replacement form');
+  key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('missing replacement key');
+  await fill(key, 'kept-replacement');
+  await act(async () => button(dialog(), 'Replace ' + name + ' key')?.click());
+  await waitFor(() => dialog().querySelector('[role="alert"]') !== null, 'replacement error');
+  expect(key.value).toBe('kept-replacement');
+  expect(dialog().querySelector('form')?.firstElementChild?.textContent).toContain('The host is unavailable. Try again later.');
+  if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
+});
+
+test('an unfamiliar connected host uses its server label and general key instructions', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({
+      upload_available: true, upload_unavailable_reason: '', connected: true, environment: null,
+      connection: hostConnection({ kind: 'unfamiliar', label: 'Private host' }),
+    });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys') || url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  expect(cardByTitle(host, 'Private host')).toBeDefined();
+  await act(async () => button(host, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'replacement dialog');
+  expect(dialog().textContent).toContain('Replace the Private host key');
+  expect(dialog().textContent).toContain('Create a replacement key at the connected host.');
+  expect(document.body.textContent).not.toContain('Cloudflare');
+  expect(document.body.textContent).not.toContain('Netlify');
+});
+
+test('a deleted Netlify site is not said to be online', async () => {
+  const gone = 'The Netlify site does not exist.';
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({
+      upload_available: true, upload_unavailable_reason: '', connected: true, environment: null,
+      connection: hostConnection({ kind: 'netlify', label: 'Netlify', last_failed_at: '2026-12-18T10:00:00Z', last_failure_reason: gone }),
+    });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run(), latest_failed: null });
+    if (url.pathname.endsWith('/deploys') || url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  const card = cardByTitle(host, 'Netlify');
+  expect(card?.textContent).toContain('The Netlify site no longer exists.');
+  expect(card?.textContent).not.toContain('Visitors still see');
+});
+
+test('History keeps the reason of an earlier failure that the host card does not explain', async () => {
+  const refused = 'Netlify refused the API key.';
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({
+      upload_available: true, upload_unavailable_reason: '', connected: true, environment: null,
+      connection: hostConnection({ kind: 'netlify', label: 'Netlify', last_failed_at: '2026-12-18T10:00:00Z', last_failure_reason: refused }),
+    });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 2 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([
+      run({ id: 3, status: 'failed', failure_reason: refused }), run({ id: 2 }), run({ id: 1, status: 'failed', failure_reason: refused }),
+    ]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.querySelectorAll('tr[data-status="failed"]').length === 2, 'both failed runs');
+  const [newest, earlier] = host.querySelectorAll('tr[data-status="failed"]');
+  expect(newest?.textContent).not.toContain(refused);
+  expect(earlier?.textContent).toContain(refused);
 });

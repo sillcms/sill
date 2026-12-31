@@ -57,7 +57,7 @@ import { can, type HasCapabilities } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { durationText, homeKeys, liveDeployQuery, type DeployLiveState } from '../../home';
 import { PublishingHostCard } from '../../publishing-host-card';
-import { connectionFailure, isCloudflarePagesFailure, publishingHostKeys, publishingHostStatusQuery } from '../../publishing-host';
+import { connectionFailure, isPublishingHostFailure, publishingHostKeys, publishingHostStatusQuery } from '../../publishing-host';
 import { showToast } from '../../toast';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -127,7 +127,7 @@ function PublishingPage() {
   const uploadAvailable = hostStatus.data?.upload_available === true;
   const connectedHostPublishes = Boolean(uploadAvailable && hostStatus.data?.connected && connection?.enabled && !connection.restored);
   // An environment connection's card explains no failure, whatever is stored.
-  const hostCardFailure = connectedHostPublishes && !hostStatus.data?.environment && connection ? connectionFailure(connection) : null;
+  const hostCardFailure = connectedHostPublishes && !hostStatus.data?.environment && connection && isPublishingHostFailure(connection.kind, connectionFailure(connection) ?? '') ? connectionFailure(connection) : null;
   const hostPublishes = Boolean(uploadAvailable && (hostStatus.data?.environment || connectedHostPublishes));
   return (
     <Page className="pb">
@@ -146,7 +146,7 @@ function PublishingPage() {
         <>
           <PublishingHostCard />
           <LiveStatusCard hostCardFailure={hostCardFailure} />
-          <HistoryCard who={me} watchUntil={watchUntil} onQueued={watch} />
+          <HistoryCard hostCardFailure={hostCardFailure} who={me} watchUntil={watchUntil} onQueued={watch} />
         </>
       )}
       {access.siteZip && <SiteZipCard />}
@@ -320,7 +320,7 @@ function LiveStatusCard({ hostCardFailure }: { hostCardFailure: string | null })
   const { live, latest_failed: failed, cloudflare_pages: pages } = query.data;
   const failureReason = failed?.failure_reason || 'reason not recorded';
   const failureSentence = failureReason.endsWith('.') ? failureReason : `${failureReason}.`;
-  const hostExplainsFailure = Boolean(failed && failed.failure_reason === hostCardFailure && isCloudflarePagesFailure(failed.failure_reason));
+  const hostExplainsFailure = Boolean(failed && failed.failure_reason === hostCardFailure);
   return (
     <Card
       title="Live site"
@@ -409,7 +409,7 @@ function CloudflarePagesRows({ pages }: { pages: NonNullable<DeployLiveState['cl
   );
 }
 
-function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watchUntil: number; onQueued: () => void }) {
+function HistoryCard({ hostCardFailure, who, watchUntil, onQueued }: { hostCardFailure: string | null; who: HasCapabilities; watchUntil: number; onQueued: () => void }) {
   const { page } = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
@@ -455,6 +455,7 @@ function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watc
     }
     lastFinished.current = newestFinished;
   }, [runs, newestFinished, eventsLive, queryClient]);
+  const explainedRun = page === 1 ? runs?.find((run) => run.status === 'failed' && run.failure_reason === hostCardFailure)?.id : undefined;
   return (
     <Card title="History" description="Every publish, republish, cleared address, cache clear and hook run, newest first.">
       {query.isError && !runs ? (
@@ -485,6 +486,7 @@ function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watc
                   <HistoryRow
                     key={run.id}
                     run={run}
+                    reasonOnHostCard={run.id === explainedRun}
                     canRetry={canRunAgain(run, who)}
                     retrying={retry.isPending && retry.variables === run.id}
                     onRetry={() => retry.mutate(run.id)}
@@ -512,18 +514,20 @@ function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watc
 }
 
 function HistoryRow({
+  reasonOnHostCard,
   run,
   canRetry,
   retrying,
   onRetry,
 }: {
+  reasonOnHostCard: boolean;
   run: DeployRun;
   canRetry: boolean;
   retrying: boolean;
   onRetry: () => void;
 }) {
   const status = runStatus(run);
-  const details = runDetails(run);
+  const details = runDetails(run).filter((detail) => !reasonOnHostCard || detail !== run.failure_reason);
   return (
     <tr data-status={run.status}>
       <td data-label="Result">
@@ -673,19 +677,20 @@ const RUNS_OPTIONS = [
 
 function HooksCard({ onQueued }: { onQueued: () => void }) {
   const query = useQuery(deployHooksQuery);
+  if (!query.isError && query.data?.length === 0) {
+    return <p className="pg-note"><a href="https://github.com/sillcms/sill/blob/main/docs/guides/caching-and-publishing.md#deploy-hooks" target="_blank" rel="noreferrer">Rebuild on another service</a>: call a service that builds the site itself after each publish.</p>;
+  }
   const note = (
     <p className="pg-note">
       To add a hook, set <code>DEPLOY_HOOKS</code> in the server configuration and restart the server.
     </p>
   );
   return (
-    <Card title="Deploy hooks" description="Addresses the server calls to rebuild or notify other services.">
+    <Card title="Rebuild on another service" description="Sill calls these addresses after a publish, so that a service that builds the site itself starts a new build. To upload the finished site to a host, connect it above.">
       {query.isError ? (
         <LoadError what="the deploy hooks" onRetry={() => void query.refetch()} />
       ) : !query.data ? (
         <span className="pg-skel" aria-hidden />
-      ) : query.data.length === 0 ? (
-        <EmptyState title="No deploy hook configured" />
       ) : (
         <ul className="pb-hooks">
           {query.data.map((hook) => (
