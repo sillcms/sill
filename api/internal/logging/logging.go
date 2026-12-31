@@ -162,8 +162,8 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 
 // The exporters' own errors hold the whole address, which may contain a key.
 var (
-	errLogsExporter    = errors.New("the logs exporter did not start: check OTEL_EXPORTER_OTLP_LOGS_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT")
-	errMetricsExporter = errors.New("the metrics exporter did not start: check OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT")
+	errLogsExporter    = errors.New("the logs exporter did not start: check OTEL_EXPORTER_OTLP_LOGS_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT; a certificate setting needs an https:// address")
+	errMetricsExporter = errors.New("the metrics exporter did not start: check OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT; a certificate setting needs an https:// address")
 )
 
 func getenv(key, fallback string) string {

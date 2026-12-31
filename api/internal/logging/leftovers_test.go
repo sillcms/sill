@@ -3,10 +3,14 @@ package logging
 import (
 	"bufio"
 	"context"
+	"encoding/pem"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -85,6 +89,31 @@ func TestRefusedAddressIsNotInTheSetupError(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), "hidden-path") || !strings.Contains(err.Error(), variable) {
 				t.Errorf("error = %q, want the variable's name without the address", err)
+			}
+		})
+	}
+}
+
+// OpenTelemetry refuses a certificate for a plain http address.
+func TestCertificateWithoutHTTPSIsExplained(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	file := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, signal := range []string{"LOGS", "METRICS"} {
+		t.Run(signal, func(t *testing.T) {
+			t.Setenv("LOG_FORMAT", "json")
+			t.Setenv("LOG_LEVEL", "")
+			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+			t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
+			t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
+			t.Setenv("OTEL_EXPORTER_OTLP_"+signal+"_ENDPOINT", "http://collector.example/v1")
+			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", file)
+			_, _, err := setup(Config{}, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), "a certificate setting needs an https:// address") {
+				t.Errorf("error = %v, want the reason", err)
 			}
 		})
 	}
