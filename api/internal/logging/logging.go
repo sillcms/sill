@@ -153,8 +153,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 		metricState := monitor.metricState.Swap(nil)
 		provider := monitor.meterProvider()
 		otel.SetMeterProvider(provider)
-		monitor.tellMeterProvider(provider)
-		return errors.Join(shutdownLogState(shutdownCtx, logState), shutdownMetricState(shutdownCtx, metricState))
+		return errors.Join(monitor.tellMeterProvider(provider), shutdownLogState(shutdownCtx, logState), shutdownMetricState(shutdownCtx, metricState))
 	}, monitor, nil
 }
 

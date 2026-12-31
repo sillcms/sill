@@ -118,7 +118,7 @@ func NormalizeAddress(raw string, allowPrivate bool) (string, error) {
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !u.IsAbs() {
 		return "", invalid
 	}
-	if u.Scheme != "https" && !(allowPrivate && u.Scheme == "http") {
+	if u.Scheme != "https" && (!allowPrivate || u.Scheme != "http") {
 		return "", invalid
 	}
 	address := strings.TrimSuffix(raw, "/")

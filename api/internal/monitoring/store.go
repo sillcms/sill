@@ -110,7 +110,6 @@ const connectionColumns = `id, label, address, header_name, logs, metrics, enabl
 
 type connectionRow struct {
 	connection Connection
-	sealed     []byte
 }
 
 func scanConnectionRow(row pgx.Row) (connectionRow, error) {
