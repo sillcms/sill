@@ -6,6 +6,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/semconv/v1.37.0"
 	"time"
 )
 
@@ -49,6 +50,32 @@ func (m *Instruments) ObserveJobs(pool *pgxpool.Pool) error {
 	}))
 	if err != nil {
 		return fmt.Errorf("job count gauge: %w", err)
+	}
+	return nil
+}
+
+func (m *Instruments) ObservePool(pool *pgxpool.Pool) error {
+	if m == nil {
+		return nil
+	}
+	count, err := m.meter.Int64ObservableUpDownCounter("db.client.connection.count", metric.WithUnit("{connection}"))
+	if err != nil {
+		return fmt.Errorf("pool connection count: %w", err)
+	}
+	limit, err := m.meter.Int64ObservableUpDownCounter("db.client.connection.limit", metric.WithUnit("{connection}"))
+	if err != nil {
+		return fmt.Errorf("pool connection limit: %w", err)
+	}
+	_, err = m.meter.RegisterCallback(func(_ context.Context, observer metric.Observer) error {
+		stat := pool.Stat()
+		name := semconv.DBClientConnectionPoolName("cms")
+		observer.ObserveInt64(count, int64(stat.IdleConns()), metric.WithAttributes(name, semconv.DBClientConnectionStateIdle))
+		observer.ObserveInt64(count, int64(stat.AcquiredConns()), metric.WithAttributes(name, semconv.DBClientConnectionStateUsed))
+		observer.ObserveInt64(limit, int64(stat.MaxConns()), metric.WithAttributes(name))
+		return nil
+	}, count, limit)
+	if err != nil {
+		return fmt.Errorf("pool observations: %w", err)
 	}
 	return nil
 }

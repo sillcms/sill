@@ -76,3 +76,53 @@ func TestJobCounts(t *testing.T) {
 	}
 	t.Fatal("failed query stopped mail collection")
 }
+
+func TestPoolMetrics(t *testing.T) {
+	pool := testdb.Open(t)
+	instruments, reader := metricReader(t)
+	if err := instruments.ObservePool(pool); err != nil {
+		t.Fatal(err)
+	}
+	connection, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Release()
+	before := pool.Stat()
+	var data metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &data); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int64{}
+	for _, scope := range data.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != "db.client.connection.count" && m.Name != "db.client.connection.limit" {
+				continue
+			}
+			if m.Unit != "{connection}" {
+				t.Errorf("unit = %q", m.Unit)
+			}
+			for _, point := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				labels := []attribute.KeyValue{attribute.String("db.client.connection.pool.name", "cms")}
+				key := "limit"
+				if m.Name == "db.client.connection.count" {
+					state, _ := point.Attributes.Value("db.client.connection.state")
+					key = state.AsString()
+					labels = append(labels, attribute.String("db.client.connection.state", key))
+				}
+				want := attribute.NewSet(labels...)
+				if !point.Attributes.Equals(&want) {
+					t.Errorf("labels = %v, want %v", point.Attributes, want)
+				}
+				counts[key] = point.Value
+			}
+		}
+	}
+	want := map[string]int64{"used": 1, "idle": int64(before.IdleConns()), "limit": int64(before.MaxConns())}
+	if !reflect.DeepEqual(counts, want) {
+		t.Errorf("pool = %v, want %v", counts, want)
+	}
+	if after := pool.Stat().AcquireCount(); after != before.AcquireCount() {
+		t.Errorf("collection acquired a connection: %d -> %d", before.AcquireCount(), after)
+	}
+}
