@@ -69,6 +69,7 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
   if (url.pathname === '/api/v1/admin/content-model') return json({ data: { model_hash: 'x', types: [], taxonomies: [] } });
   if (url.pathname === '/api/v1/admin/comments') return json({ data: [], total: 0 });
   if (url.pathname === '/api/v1/admin/notifications') return json({ data: { items: [], unread_count: 0 } });
+  if (url.pathname === '/api/v1/admin/deploys' && init?.method === 'POST') return new Response(null, { status: 202 });
   return json({ detail: `unanswered ${url.pathname}` }, 404);
 }
 
@@ -357,4 +358,32 @@ test('the status opens the changes, their entry links, and the publishing action
   expect(entryLink?.getAttribute('href')).toBe('/entries/11111111-1111-1111-1111-111111111111');
   expect([...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Publish now')).toBe(true);
   expect([...document.querySelectorAll<HTMLAnchorElement>('a')].some((a) => a.textContent?.trim() === 'Publishing' && a.getAttribute('href') === '/publishing')).toBe(true);
+});
+
+test('Publish now starts the existing publish request and asks for the state again', async () => {
+  statusAnswer = { ...idleStatus(), state: 'held', count: 2, changes: [] };
+  await mountShell();
+  const trigger = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.getAttribute('aria-label') === '2 updates wait for Publish now');
+  if (!trigger) throw new Error('no publish state trigger');
+  await act(async () => trigger.click());
+  await settle();
+  const publish = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Publish now');
+  if (!publish) throw new Error('no Publish now button');
+  const before = fetches.filter((call) => call.includes('/publish-status')).length;
+  await act(async () => publish.click());
+  await settle();
+  expect(fetches).toContain('POST /api/v1/admin/deploys');
+  expect(fetches.filter((call) => call.includes('/publish-status')).length).toBeGreaterThan(before);
+});
+
+test('a writer without deploy rights gets the list without the publish actions', async () => {
+  statusAnswer = { ...idleStatus(), state: 'held', count: 1, changes: [] };
+  const writer = { ...user, id: 'u2', role: 'author', ...holder('author') };
+  await mountShell(writer);
+  const trigger = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.getAttribute('aria-label') === '1 update waits for Publish now');
+  if (!trigger) throw new Error('no publish state trigger');
+  await act(async () => trigger.click());
+  await settle();
+  expect([...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Publish now')).toBe(false);
+  expect([...document.querySelectorAll<HTMLAnchorElement>('a')].some((a) => a.textContent?.trim() === 'Publishing' && a.getAttribute('href') === '/publishing')).toBe(false);
 });
