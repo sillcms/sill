@@ -21,14 +21,13 @@ function MonitoringPage() {
   const status = useQuery({ ...monitoringQuery, enabled: allowed });
   const testLog = useMutation({
     mutationFn: async () => {
-      const acceptedBefore = queryClient.getQueryData(monitoringQuery.queryKey)?.logs.last_accepted_at;
-      return { ...(await sendMonitoringTestLog()).data, acceptedBefore };
+      const answer = (await sendMonitoringTestLog()).data;
+      await queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
+      return { ...answer, lastAcceptedAt: queryClient.getQueryData(monitoringQuery.queryKey)?.logs.last_accepted_at };
     },
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: monitoringKeys.status() }),
   });
-  const logs = status.data?.logs;
   // A refused test is old news once the service has accepted logs after it.
-  const outdated = testLog.data?.accepted === false && logs?.failure === '' && logs.last_accepted_at !== testLog.data.acceptedBefore;
+  const outdated = testLog.data?.accepted === false && status.data?.logs.last_accepted_at !== testLog.data.lastAcceptedAt;
   if (!allowed) return <Page><PageHeader title="Monitoring" /><EmptyState title="Your role cannot view monitoring" /></Page>;
   return <Page label="Monitoring" className="integration-page">
     <PageHeader title="Monitoring" sub="Send Sill's logs and metrics to the monitoring service you use." />

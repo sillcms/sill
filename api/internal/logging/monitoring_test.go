@@ -583,7 +583,7 @@ func TestMonitoringRedirects(t *testing.T) {
 }
 
 func TestMonitoringRunsOneTestLogAtATime(t *testing.T) {
-	arrived, answer := make(chan struct{}), make(chan struct{})
+	arrived, answer := make(chan struct{}, 2), make(chan struct{})
 	collector := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		arrived <- struct{}{}
 		<-answer
@@ -704,5 +704,22 @@ func TestMonitoringMetricsKeepTheGoodCertificate(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_TIMEOUT", " 25")
 	if got := otlTimeout("METRICS"); got != 25*time.Millisecond {
 		t.Errorf("metrics timeout = %v, want 25ms", got)
+	}
+}
+
+func TestMonitoringRefusesHTTPAfterHTTPS(t *testing.T) {
+	step := func(raw string) *http.Request {
+		req, err := http.NewRequest(http.MethodPost, raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+	first, second := step("http://collector.example/v1/logs"), step("https://collector.example/v1/logs")
+	if err := keepPost(second, []*http.Request{first}); err != nil {
+		t.Errorf("HTTP to HTTPS = %v, want it followed", err)
+	}
+	if err := keepPost(step("http://collector.example/plain"), []*http.Request{first, second}); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Errorf("HTTP to HTTPS to HTTP = %v, want it refused", err)
 	}
 }

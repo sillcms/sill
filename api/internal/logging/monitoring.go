@@ -516,7 +516,7 @@ func newOTLPHTTPClient(signal string, partial func([]byte) (rejected, warned boo
 // sign-in page behind it answers 200 without having received anything. It also
 // stops at another host or at plain HTTP, which would get the key headers.
 func keepPost(req *http.Request, via []*http.Request) error {
-	from := via[0].URL
+	from := via[len(via)-1].URL
 	if req.Method != http.MethodPost || req.URL.Hostname() != from.Hostname() || (from.Scheme == "https" && req.URL.Scheme != "https") {
 		return http.ErrUseLastResponse
 	}

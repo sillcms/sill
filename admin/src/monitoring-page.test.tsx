@@ -65,6 +65,7 @@ function fakeApi(start: MonitoringStatus, testAnswer: Answer | undefined = undef
   return {
     calls,
     goDown: () => { down = true; },
+    refuseLogs: () => { current = { ...current, logs: { ...current.logs, last_failed_at: '2026-12-19T10:06:00Z', failure: 'timeout' } }; },
     acceptLogs: (at: string) => { current = { ...current, logs: { ...current.logs, last_accepted_at: at, failure: '' } }; },
     sent: (method: string, path: string) => calls.filter((call) => call.method === method && call.path === `/api/v1/admin${path}`),
   };
@@ -292,6 +293,10 @@ test('a refused test goes away once the service accepts logs again', async () =>
     api.acceptLogs('2026-12-19T10:05:00Z');
     await act(async () => page.client.invalidateQueries({ queryKey: monitoringKeys.all }));
     await until(() => document.querySelector('time[datetime="2026-12-19T10:05:00Z"]') !== null, 'the recovery');
+    expect(text()).not.toContain('The test log was not accepted.');
+    api.refuseLogs();
+    await act(async () => page.client.invalidateQueries({ queryKey: monitoringKeys.all }));
+    await until(() => text().includes("The service didn't answer in time."), 'a later failure');
     expect(text()).not.toContain('The test log was not accepted.');
   } finally {
     await page.unmount();
