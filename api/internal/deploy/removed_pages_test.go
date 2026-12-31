@@ -104,3 +104,43 @@ func TestRemovedPageRedirectTargetCannotBeAPageSlug(t *testing.T) {
 		t.Fatal("removed_page is a valid page slug, want one Sill refuses")
 	}
 }
+
+func TestRealWranglerUploadsRemovedPageRulesToTheCloudflareStandIn(t *testing.T) {
+	wrangler, err := filepath.Abs(filepath.Join("..", "..", "..", "web", "node_modules", ".bin", "wrangler"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wrangler); err != nil {
+		t.Skip("web/node_modules is not installed; run bun install in web/")
+	}
+	standin := newCloudflareStandIn(t)
+	t.Setenv("CLOUDFLARE_API_BASE_URL", standin.server.URL+"/client/v4")
+	outputDir, webDir := t.TempDir(), t.TempDir()
+	writePagesBuild(t, outputDir, "build-one", map[string]string{
+		"index.html":      "<h1>home</h1>",
+		"gone/index.html": "<h1>gone</h1>",
+		"_redirects":      "/old /new 301\n",
+	})
+	publisher := pagesTestPublisher(outputDir, webDir, wrangler)
+	publisher.AccountID = "0123456789abcdef0123456789abcdef"
+	publisher.Token = "cf-test-token"
+	publisher.Timeout = 30 * 1e9
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("first Publish with the real Wrangler: %v", err)
+	}
+	writePagesBuild(t, outputDir, "build-two", map[string]string{
+		"index.html": "<h1>home</h1>",
+		"_redirects": "/old /new 301\n",
+	})
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("second Publish with the real Wrangler: %v", err)
+	}
+
+	uploaded, ok := standin.assets[standin.manifest["/_redirects"]]
+	if !ok {
+		t.Fatalf("the uploaded manifest has no _redirects file; manifest: %v", standin.manifest)
+	}
+	if !strings.Contains(string(uploaded), "/gone/ /removed_page 302\n") {
+		t.Fatalf("uploaded _redirects misses the removed page rule:\n%s", uploaded)
+	}
+}
