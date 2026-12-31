@@ -341,6 +341,7 @@ PUT /api/v1/admin/cache/cdn 2
 PUT /api/v1/admin/integrations/analytics 2
 PUT /api/v1/admin/integrations/publishing/connection 5
 PUT /api/v1/admin/integrations/publishing/connection/settings 2
+PUT /api/v1/admin/monitoring/connection 4
 PUT /api/v1/admin/integrations/email 3
 PUT /api/v1/admin/integrations/email/events 2
 PUT /api/v1/admin/integrations/email/texts/:key 3
@@ -380,6 +381,7 @@ DELETE /api/v1/admin/menus/:id 2
 DELETE /api/v1/admin/globals/:id 2
 DELETE /api/v1/admin/terms/:id 2
 DELETE /api/v1/admin/integrations/publishing/connection 4
+DELETE /api/v1/admin/monitoring/connection 4
 DELETE /api/v1/admin/integrations/email/texts/:key 3
 DELETE /api/v1/admin/integrations/email/marks/:id 3
 DELETE /api/v1/admin/backups/:id 2
@@ -434,6 +436,7 @@ PATCH /api/v1/admin/media/folders/:id 2
 PATCH /api/v1/admin/media/:id 2
 PATCH /api/v1/admin/comments/:id 2
 PATCH /api/v1/admin/languages/:code 2
+PATCH /api/v1/admin/monitoring/connection 4
 PATCH /api/v1/admin/releases/:id 2
 PATCH /api/v1/admin/deploy-hooks/:name 2
 PATCH /api/v1/admin/users/:id 4
