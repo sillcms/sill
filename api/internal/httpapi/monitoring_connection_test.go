@@ -8,9 +8,11 @@ import (
 	"sync"
 	"testing"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/monitoring"
+	"gocms/api/internal/testdb"
 
 	"github.com/google/uuid"
 )
@@ -502,5 +504,135 @@ func TestDeletingAMonitoringConnectionRemovesItAgainstTheShownVersion(t *testing
 	text := audits[0].Action + audits[0].ObjectID + audits[0].ObjectName
 	if strings.Contains(text, "delete-key-marker") || strings.Contains(text, "127.0.0.1") || strings.Contains(text, "x-api-key") {
 		t.Fatalf("remove audit row holds connection details: %+v", audits[0])
+	}
+}
+
+func TestMonitoringConnectionWritesRefuseEditorsAndScopedTokens(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{}
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		monitoringConnectionDeps(t, d)
+		d.MonitoringConnectionTester = tester
+	})
+	body := `{"label":"Operations","address":"http://127.0.0.1:4318","header_name":"x-api-key","key":"guards-key-marker","logs":true,"metrics":false}`
+	editorToken, _, err := auth.NewStore(pool).CreateToken(t.Context(), testdb.User(t, pool, "editor"), "editor", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		status, raw := request(t, app, method, "/api/v1/admin/monitoring/connection", editorToken, body)
+		if status != http.StatusForbidden || !strings.Contains(string(raw), `"required_capability":"integrations:manage"`) {
+			t.Errorf("editor %s = %d %s, want 403 naming integrations:manage", method, status, raw)
+		}
+	}
+
+	scoped := scopedToken(t, pool, testdb.User(t, pool, "administrator"), auth.CapIntegrationsManage)
+	for _, method := range []string{http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		status, raw := request(t, app, method, "/api/v1/admin/monitoring/connection", scoped, body)
+		if status != http.StatusForbidden || !strings.Contains(string(raw), "scoped tokens") {
+			t.Errorf("scoped %s = %d %s, want a scoped-token refusal", method, status, raw)
+		}
+	}
+	if countRows(t, pool, `SELECT count(*) FROM monitoring_connections`) != 0 {
+		t.Fatal("a refused caller wrote a monitoring connection")
+	}
+	if calls := tester.calls(); len(calls) != 0 {
+		t.Fatalf("a refused caller reached the service %d times", len(calls))
+	}
+}
+
+func TestMonitoringConnectionWritesNeedSecondStepProof(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{}
+	var store *monitoring.Store
+	app, pool, authStore := twoStepApp(t, trustEveryProxy, func(d *httpapi.Deps) {
+		store = monitoringConnectionDeps(t, d)
+		d.MonitoringConnectionTester = tester
+	})
+	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
+	cookie, secret, actorID := trustedAdmin(t, app, pool, authStore)
+	connect := preparedAction{
+		path: "/api/v1/admin/monitoring/connection",
+		body: `{"label":"Operations","address":"http://127.0.0.1:4318","header_name":"x-api-key","key":"second-step-key-marker","logs":true,"metrics":false}`,
+	}
+	resp, body := sendProtected(t, app, cookie, connect, http.MethodPut)
+	assertSecondStepProblem(t, resp, body)
+	if countRows(t, pool, `SELECT count(*) FROM monitoring_connections`) != 0 {
+		t.Fatal("connect wrote without the second-step proof")
+	}
+
+	connection, err := store.Connect(t.Context(), monitoring.Input{
+		Label: "Operations", Address: "http://127.0.0.1:4318", HeaderName: "x-api-key",
+		Key: logging.Secret("second-step-key-marker"), Logs: true, Metrics: false,
+	}, actorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := preparedAction{
+		path:    "/api/v1/admin/monitoring/connection",
+		body:    `{"enabled":false}`,
+		headers: map[string]string{"If-Match": quotedHostVersion(connection.Version)},
+	}
+	resp, body = sendProtected(t, app, cookie, patch, http.MethodPatch)
+	assertSecondStepProblem(t, resp, body)
+	remove := preparedAction{
+		path:    "/api/v1/admin/monitoring/connection",
+		headers: map[string]string{"If-Match": quotedHostVersion(connection.Version)},
+	}
+	resp, body = sendProtected(t, app, cookie, remove, http.MethodDelete)
+	assertSecondStepProblem(t, resp, body)
+	var enabled bool
+	if err := pool.QueryRow(t.Context(), `SELECT enabled FROM monitoring_connections`).Scan(&enabled); err != nil {
+		t.Fatal(err)
+	}
+	if !enabled {
+		t.Fatal("PATCH changed the connection without the second-step proof")
+	}
+
+	proofSecondStep(t, app, pool, cookie, secret)
+	resp, body = sendProtected(t, app, cookie, patch, http.MethodPatch)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH after proof = %d %s, want 200", resp.StatusCode, body)
+	}
+	var changed monitoring.Connection
+	if err := json.Unmarshal([]byte(body), &struct {
+		Data *monitoring.Connection `json:"data"`
+	}{Data: &changed}); err != nil {
+		t.Fatal(err)
+	}
+	remove.headers["If-Match"] = quotedHostVersion(changed.Version)
+	resp, body = sendProtected(t, app, cookie, remove, http.MethodDelete)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE after proof = %d %s, want 204", resp.StatusCode, body)
+	}
+	resp, body = sendProtected(t, app, cookie, connect, http.MethodPut)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("connect after proof = %d %s, want 200", resp.StatusCode, body)
+	}
+	if strings.Contains(body, "second-step-key-marker") {
+		t.Fatalf("answer after proof contains the key: %s", body)
+	}
+}
+
+func TestMonitoringConnectionTriesAreLimitedToTenInTenMinutes(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{result: logging.MonitoringTestResult{Accepted: false, Failure: "service_error"}}
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		monitoringConnectionDeps(t, d)
+		d.MonitoringConnectionTester = tester
+	})
+	body := `{"label":"Operations","address":"http://127.0.0.1:4318","header_name":"x-api-key","key":"limited-key-marker","logs":true,"metrics":false}`
+	for i := range 10 {
+		status, raw := request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, body)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("try %d = %d %s, want the refused 422", i+1, status, raw)
+		}
+	}
+	status, raw := request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, body)
+	if status != http.StatusTooManyRequests || !strings.Contains(string(raw), "too many monitoring connection tries") {
+		t.Fatalf("try 11 = %d %s, want 429", status, raw)
+	}
+	if calls := len(tester.calls()); calls != 10 {
+		t.Fatalf("service calls = %d, want 10", calls)
+	}
+	if strings.Contains(string(raw), "limited-key-marker") {
+		t.Fatalf("429 leaks the key: %s", raw)
 	}
 }
