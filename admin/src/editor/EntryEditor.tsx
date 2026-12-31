@@ -161,7 +161,9 @@ export function EntryEditor({
   // A publish can be answered after the editor was left.
   const mounted = useRef(false);
   const staticSite = useRef(false);
-  staticSite.current = site.data?.effective_render_mode === 'static';
+  useEffect(() => {
+    staticSite.current = site.data?.effective_render_mode === 'static';
+  });
   useEffect(() => {
     mounted.current = true;
     return () => {
