@@ -116,23 +116,25 @@ func (m *Monitor) meterProvider() metric.MeterProvider {
 
 // OnMeterProvider registers one follower of exporter swaps. The callback runs
 // at once with the current provider and again after each swap.
-func (m *Monitor) OnMeterProvider(follow func(metric.MeterProvider)) {
+func (m *Monitor) OnMeterProvider(follow func(metric.MeterProvider) error) error {
 	if m == nil || follow == nil {
-		return
+		return nil
 	}
 	m.metricListenersMu.Lock()
 	m.metricListeners = append(m.metricListeners, follow)
 	m.metricListenersMu.Unlock()
-	follow(m.meterProvider())
+	return follow(m.meterProvider())
 }
 
-func (m *Monitor) tellMeterProvider(provider metric.MeterProvider) {
+func (m *Monitor) tellMeterProvider(provider metric.MeterProvider) error {
 	m.metricListenersMu.Lock()
-	listeners := append([]func(metric.MeterProvider){}, m.metricListeners...)
+	listeners := append([]func(metric.MeterProvider) error{}, m.metricListeners...)
 	m.metricListenersMu.Unlock()
+	var errs []error
 	for _, follow := range listeners {
-		follow(provider)
+		errs = append(errs, follow(provider))
 	}
+	return errors.Join(errs...)
 }
 
 // Swap replaces the running exporters, or turns them off with a nil config.
@@ -179,11 +181,11 @@ func (m *Monitor) Swap(ctx context.Context, config *ExporterConfig) error {
 	m.metrics.configure(config != nil && config.Metrics, host)
 	provider := m.meterProvider()
 	otel.SetMeterProvider(provider)
-	m.tellMeterProvider(provider)
+	followErr := m.tellMeterProvider(provider)
 
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return errors.Join(shutdownLogState(shutdownCtx, oldLog), shutdownMetricState(shutdownCtx, oldMetric))
+	return errors.Join(followErr, shutdownLogState(shutdownCtx, oldLog), shutdownMetricState(shutdownCtx, oldMetric))
 }
 
 func shutdownLogState(ctx context.Context, state *logExportState) error {

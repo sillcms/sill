@@ -73,7 +73,7 @@ type Monitor struct {
 	resource    *resource.Resource
 
 	metricListenersMu sync.Mutex
-	metricListeners   []func(metric.MeterProvider)
+	metricListeners   []func(metric.MeterProvider) error
 }
 
 func newMonitor() *Monitor {

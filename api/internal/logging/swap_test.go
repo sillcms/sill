@@ -209,10 +209,13 @@ func TestSwapSendsMetricsAndTurnsThemOff(t *testing.T) {
 
 	var counter metric.Int64Counter
 	var provider metric.MeterProvider
-	monitor.OnMeterProvider(func(next metric.MeterProvider) {
+	if err := monitor.OnMeterProvider(func(next metric.MeterProvider) error {
 		provider = next
 		counter, _ = provider.Meter("swap-test").Int64Counter("swap.counter")
-	})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	counter.Add(context.Background(), 1)
 	time.Sleep(50 * time.Millisecond)
 	if got := receiver.count(); got != 0 {
