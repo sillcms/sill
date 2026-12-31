@@ -542,3 +542,43 @@ func TestRemovedPageRulesAlsoUseTheAdminSavedConnection(t *testing.T) {
 		t.Fatalf("the admin-saved connection's upload misses the removed page rule:\n%s", body)
 	}
 }
+
+func TestRemovedUploadAddressesFollowThePagesFileMapping(t *testing.T) {
+	outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
+	files := map[string]string{
+		"index.html":          "<h1>home</h1>",
+		"leaf.html":           "<h1>leaf</h1>",
+		"branch/index.html":   "<h1>branch</h1>",
+		"branch/leaf.html":    "<h1>branch leaf</h1>",
+		"media/file.bin":      "file",
+		"pagefind/index.json": "{}",
+		"_redirects":          "",
+	}
+	writePagesBuild(t, outputDir, "build-one", files)
+	redirectsLog := filepath.Join(logDir, "redirects")
+	publisher := pagesTestPublisher(outputDir, webDir, successfulWrangler(t, logDir, redirectsLog))
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("first Publish: %v", err)
+	}
+	writePagesBuild(t, outputDir, "build-two", map[string]string{"404.html": "not found", "_redirects": ""})
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("second Publish: %v", err)
+	}
+
+	body, err := os.ReadFile(redirectsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"/ /removed_page 302",
+		"/leaf /removed_page 302",
+		"/branch/ /removed_page 302",
+		"/branch/leaf /removed_page 302",
+		"/media/file.bin /removed_page 302",
+		"/pagefind/index.json /removed_page 302",
+	} {
+		if !strings.Contains(string(body), want+"\n") {
+			t.Errorf("second upload misses %q; redirects:\n%s", want, body)
+		}
+	}
+}
