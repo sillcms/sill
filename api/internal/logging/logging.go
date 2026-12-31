@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"os"
 	"runtime/debug"
@@ -93,7 +94,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 	if otlpLogsEndpointConfigured() {
 		exporter, watcher, err := newMonitoringLogExporter(context.Background(), true)
 		if err != nil {
-			return nil, nil, fmt.Errorf("OTLP logs exporter: %w", err)
+			return nil, nil, errLogsExporter
 		}
 		logProvider = otellog.NewLoggerProvider(
 			otellog.WithProcessor(otellog.NewBatchProcessor(&statusLogExporter{exporter: exporter, status: &monitor.logs, watcher: watcher})),
@@ -103,7 +104,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 
 		testExporter, testWatcher, err := newMonitoringLogExporter(context.Background(), false)
 		if err != nil {
-			return nil, nil, fmt.Errorf("OTLP monitoring test exporter: %w", err)
+			return nil, nil, errLogsExporter
 		}
 		testProcessor := &captureProcessor{exporter: &statusLogExporter{exporter: testExporter, status: &monitor.logs, watcher: testWatcher}}
 		testProvider := otellog.NewLoggerProvider(
@@ -121,7 +122,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 		client, watcher := newOTLPHTTPClient("METRICS", metricsPartialSuccess)
 		exporter, err := otlpmetrichttp.New(context.Background(), otlpmetrichttp.WithHTTPClient(client))
 		if err != nil {
-			return nil, nil, fmt.Errorf("OTLP metrics exporter: %w", err)
+			return nil, nil, errMetricsExporter
 		}
 		meterProvider = sdkmetric.NewMeterProvider(
 			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(&statusMetricExporter{exporter: exporter, status: &monitor.metrics, watcher: watcher})),
@@ -138,6 +139,9 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 	}
 	handler = levelHandler{min: level, next: handler}.WithAttrs(attrs)
 	slog.SetDefault(slog.New(handler))
+	// SetDefault also exports what the standard log package writes. net/http
+	// uses it to report a broken answer of the monitoring service itself.
+	log.SetOutput(slog.NewLogLogger(stdoutOnly.Handler(), slog.LevelInfo).Writer())
 
 	return func(ctx context.Context) error {
 		shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -155,6 +159,12 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 		return errors.Join(errs...)
 	}, monitor, nil
 }
+
+// The exporters' own errors hold the whole address, which may contain a key.
+var (
+	errLogsExporter    = errors.New("the logs exporter did not start: check OTEL_EXPORTER_OTLP_LOGS_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT")
+	errMetricsExporter = errors.New("the metrics exporter did not start: check OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT")
+)
 
 func getenv(key, fallback string) string {
 	if value := os.Getenv(key); value != "" {
