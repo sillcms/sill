@@ -63,38 +63,24 @@ export function publishStateText(status: PublishStatus, serverNow = Date.parse(s
   return '';
 }
 
-// What this tab saw since the status appeared: the most updates outstanding,
-// and the build it saw last: whether it was the only one, and its count unless
-// more waited behind it.
-interface Trail {
-  most: number;
-  run: number | null;
-  onlyRun: boolean;
-  number: number | null;
-}
-
+// What this tab saw since the status appeared: whether an update was
+// outstanding, and the newest run while updates were held. The live text has no
+// number, because a build can start and finish between two answers.
 interface Seen {
   status?: PublishStatus;
-  trail?: Trail;
-  live?: { text: string; number: number | null };
+  trail?: { updates: boolean; heldAfter: number | null };
+  live?: string;
 }
 
 function see({ trail, live }: Seen, status: PublishStatus): Seen {
-  if (status.state === 'held') return { status, ...(trail && { trail }) };
-  if (status.state === 'idle') {
-    if (!trail) return { status, ...(live && { live }) };
-    if (!trail.most) return { status, live: { text: 'Site is live', number: null } };
-    const certain = trail.onlyRun && trail.number === trail.most && trail.run === status.run_id;
-    if (!certain) return { status, live: { text: 'All updates are live', number: null } };
-    return { status, live: { text: `${updates(trail.most)} ${trail.most === 1 ? 'is' : 'are'} live`, number: trail.most } };
+  if (status.state !== 'idle') {
+    const updates = trail?.updates || status.count + status.more > 0;
+    return { status, trail: { updates, heldAfter: status.state === 'held' ? status.run_id : null } };
   }
-  const next = { ...(trail ?? { run: null, onlyRun: true, number: null }), most: Math.max(trail?.most ?? 0, status.count + status.more) };
-  if (status.state === 'publishing') {
-    next.onlyRun &&= next.run === null || next.run === status.run_id;
-    next.run = status.run_id;
-    next.number = status.more ? null : status.count;
-  }
-  return { status, trail: next };
+  if (!trail) return { status, ...(live && { live }) };
+  // No run since the updates were held: their host was disconnected.
+  if (trail.heldAfter !== null && trail.heldAfter === status.run_id) return { status };
+  return { status, live: trail.updates ? 'All updates are live' : 'Site is live' };
 }
 
 export function PublishState({ user }: { user: Profile }) {
@@ -149,7 +135,7 @@ export function PublishState({ user }: { user: Profile }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [data?.state]);
-  const liveText = live?.text ?? '';
+  const liveText = live ?? '';
   const displayState = data?.state === 'idle' && liveText ? 'live' : data?.state;
   useEffect(() => {
     if (!data || displayState === announcedState.current) return;
@@ -174,7 +160,7 @@ export function PublishState({ user }: { user: Profile }) {
     </div>
   );
   if (!data || !text) return liveRegion;
-  const number = data.state === 'idle' ? live?.number : data.count + data.more;
+  const number = data.count + data.more;
   const mayPublish = can(user, 'deploys:run') || can(user, 'deploys:manage');
   return (
     <>

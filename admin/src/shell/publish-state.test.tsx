@@ -210,7 +210,7 @@ test('nothing waiting shows no status control', async () => {
   expect(document.querySelector('.shell-ps')).toBeNull();
 });
 
-test('a build this tab saw reads live with its number for six seconds after it finishes', async () => {
+test('a build this tab saw reads live for six seconds after it finishes', async () => {
   statusAnswer = { ...idleStatus(), state: 'waiting', count: 2, run_id: 6, goes_live_at: new Date(T0.getTime() + 5_000).toISOString() };
   fakeTimers = true;
   jest.useFakeTimers();
@@ -218,10 +218,10 @@ test('a build this tab saw reads live with its number for six seconds after it f
     const { client, host } = await mountShell();
     await answer(client, { state: 'publishing', count: 2, run_id: 7 });
     await answer(client, { run_id: 7 });
-    expect(statusLabel()).toBe('2 updates are live');
-    expect(host.querySelector('.shell-ps-count')?.textContent).toBe('2');
+    expect(statusLabel()).toBe('All updates are live');
+    expect(host.querySelector('.shell-ps-count')).toBeNull();
     await settle(5900);
-    expect(statusLabel()).toBe('2 updates are live');
+    expect(statusLabel()).toBe('All updates are live');
     await settle(100);
     expect(statusLabel()).toBeNull();
   } finally {
@@ -230,18 +230,16 @@ test('a build this tab saw reads live with its number for six seconds after it f
   }
 });
 
-test('a live message names a number only when this tab saw everything that went live', async () => {
-  const cases: [string, Partial<PublishStatus>[], string][] = [
-    ['a build missed between two answers', [{ state: 'waiting', count: 1, run_id: 6 }, { run_id: 7 }], 'All updates are live'],
-    ['more waiting behind the build', [{ state: 'publishing', count: 1, more: 1, run_id: 7 }, { run_id: 7 }], 'All updates are live'],
-    ['a second build finished unseen', [{ state: 'publishing', count: 1, run_id: 7 }, { run_id: 8 }], 'All updates are live'],
+test('a finished publish reads live without a number, whatever this tab missed', async () => {
+  const cases: [string, Partial<PublishStatus>[], string | null][] = [
+    ['one build seen whole', [{ state: 'publishing', count: 1, run_id: 7 }, { run_id: 7 }], 'All updates are live'],
     [
-      'a second build since the status appeared',
-      [{ state: 'publishing', count: 1, run_id: 7 }, { state: 'publishing', count: 1, run_id: 8 }, { state: 'publishing', count: 1, run_id: 8, now: '2026-02-01T12:00:03Z' }, { run_id: 8 }],
+      'a build finished between two waiting answers',
+      [{ state: 'waiting', count: 1, run_id: 6 }, { state: 'waiting', count: 1, run_id: 7 }, { state: 'publishing', count: 1, run_id: 8 }, { run_id: 8 }],
       'All updates are live',
     ],
-    ['fewer in the build than waited before', [{ state: 'waiting', count: 3, run_id: 6 }, { state: 'publishing', count: 1, run_id: 8 }, { run_id: 8 }], 'All updates are live'],
-    ['one build seen whole', [{ state: 'publishing', count: 1, run_id: 7 }, { run_id: 7 }], '1 update is live'],
+    ['held updates published by hand unseen', [{ state: 'held', count: 2, run_id: 7 }, { run_id: 8 }], 'All updates are live'],
+    ['held updates whose host was disconnected', [{ state: 'held', count: 2, run_id: 7 }, { run_id: 7 }], null],
     ['a publish by hand without an update', [{ state: 'publishing', run_id: 7 }, { run_id: 7 }], 'Site is live'],
   ];
   for (const [name, answers, want] of cases) {
@@ -262,7 +260,7 @@ test('the status keeps its button and the focus through live, and goes away once
     const button = host.querySelector<HTMLButtonElement>('.shell-ps');
     button?.focus();
     await answer(client, { run_id: 7 });
-    expect(statusLabel()).toBe('1 update is live');
+    expect(statusLabel()).toBe('All updates are live');
     expect(host.querySelector('.shell-ps')).toBe(button);
     expect(document.activeElement).toBe(button);
     await settle(20_000);
@@ -287,7 +285,7 @@ test('the open list stays open after live until it is closed', async () => {
   try {
     await answer(client, { run_id: 7 });
     await settle(20_000);
-    expect(document.querySelector('.shell-ps-h')?.textContent).toBe('1 update is live');
+    expect(document.querySelector('.shell-ps-h')?.textContent).toBe('All updates are live');
   } finally {
     fakeTimers = false;
     jest.useRealTimers();
