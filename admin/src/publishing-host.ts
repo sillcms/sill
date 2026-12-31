@@ -94,7 +94,7 @@ export const publishingHosts: HostDescription[] = [
     empty: 'This account has no site yet. Create an empty one at Netlify, then check again.',
     failures: {
       [ReasonNetlifyKeyRefused]: { text: 'Netlify refused the key. It may have expired or been deleted. Replace the key, then publish again.', replaceKey: true },
-      [ReasonNetlifySiteMissing]: { text: 'The Netlify site no longer exists. Create a site at Netlify, then disconnect and connect again.' },
+      [ReasonNetlifySiteMissing]: { text: 'The Netlify site no longer exists. Create a site at Netlify, then disconnect and connect again.', hideLastGood: true },
       [ReasonNetlifyLocked]: { text: 'Publishing is locked at Netlify. Unlock publishing at Netlify, then use Publish now.' },
       [ReasonNetlifyGitOnly]: { text: 'The Netlify site only allows Git production deploys. Allow production deploys through the API at Netlify, then use Publish now.' },
       [ReasonNetlifyRateLimited]: { text: 'Netlify allows no more deploys for now. Sill tries again by itself. Publish now works too.' },

@@ -455,6 +455,7 @@ function HistoryCard({ hostCardFailure, who, watchUntil, onQueued }: { hostCardF
     }
     lastFinished.current = newestFinished;
   }, [runs, newestFinished, eventsLive, queryClient]);
+  const explainedRun = page === 1 ? runs?.find((run) => run.status === 'failed' && run.failure_reason === hostCardFailure)?.id : undefined;
   return (
     <Card title="History" description="Every publish, republish, cleared address, cache clear and hook run, newest first.">
       {query.isError && !runs ? (
@@ -485,7 +486,7 @@ function HistoryCard({ hostCardFailure, who, watchUntil, onQueued }: { hostCardF
                   <HistoryRow
                     key={run.id}
                     run={run}
-                    hostCardFailure={hostCardFailure}
+                    reasonOnHostCard={run.id === explainedRun}
                     canRetry={canRunAgain(run, who)}
                     retrying={retry.isPending && retry.variables === run.id}
                     onRetry={() => retry.mutate(run.id)}
@@ -513,20 +514,20 @@ function HistoryCard({ hostCardFailure, who, watchUntil, onQueued }: { hostCardF
 }
 
 function HistoryRow({
-  hostCardFailure,
+  reasonOnHostCard,
   run,
   canRetry,
   retrying,
   onRetry,
 }: {
-  hostCardFailure: string | null;
+  reasonOnHostCard: boolean;
   run: DeployRun;
   canRetry: boolean;
   retrying: boolean;
   onRetry: () => void;
 }) {
   const status = runStatus(run);
-  const details = runDetails(run).filter((detail) => detail !== hostCardFailure);
+  const details = runDetails(run).filter((detail) => !reasonOnHostCard || detail !== run.failure_reason);
   return (
     <tr data-status={run.status}>
       <td data-label="Result">

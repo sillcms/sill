@@ -2370,3 +2370,41 @@ test('an unfamiliar connected host uses its server label and general key instruc
   expect(document.body.textContent).not.toContain('Cloudflare');
   expect(document.body.textContent).not.toContain('Netlify');
 });
+
+test('a deleted Netlify site is not said to be online', async () => {
+  const gone = 'The Netlify site does not exist.';
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({
+      upload_available: true, upload_unavailable_reason: '', connected: true, environment: null,
+      connection: hostConnection({ kind: 'netlify', label: 'Netlify', last_failed_at: '2026-12-18T10:00:00Z', last_failure_reason: gone }),
+    });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run(), latest_failed: null });
+    if (url.pathname.endsWith('/deploys') || url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  const card = cardByTitle(host, 'Netlify');
+  expect(card?.textContent).toContain('The Netlify site no longer exists.');
+  expect(card?.textContent).not.toContain('Visitors still see');
+});
+
+test('History keeps the reason of an earlier failure that the host card does not explain', async () => {
+  const refused = 'Netlify refused the API key.';
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({
+      upload_available: true, upload_unavailable_reason: '', connected: true, environment: null,
+      connection: hostConnection({ kind: 'netlify', label: 'Netlify', last_failed_at: '2026-12-18T10:00:00Z', last_failure_reason: refused }),
+    });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 2 }), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json([
+      run({ id: 3, status: 'failed', failure_reason: refused }), run({ id: 2 }), run({ id: 1, status: 'failed', failure_reason: refused }),
+    ]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await waitFor(() => host.querySelectorAll('tr[data-status="failed"]').length === 2, 'both failed runs');
+  const [newest, earlier] = host.querySelectorAll('tr[data-status="failed"]');
+  expect(newest?.textContent).not.toContain(refused);
+  expect(earlier?.textContent).toContain(refused);
+});
