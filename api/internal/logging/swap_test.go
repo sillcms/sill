@@ -263,3 +263,92 @@ func TestSwapSendsMetricsAndTurnsThemOff(t *testing.T) {
 		t.Fatal("metrics status is still on after off")
 	}
 }
+
+func TestSwapReplacesTheLogExporter(t *testing.T) {
+	firstReceiver := &otlLogReceiver{}
+	first := httptest.NewServer(http.HandlerFunc(firstReceiver.serve))
+	defer first.Close()
+	secondReceiver := &otlLogReceiver{}
+	second := httptest.NewServer(http.HandlerFunc(secondReceiver.serve))
+	defer second.Close()
+	shutdown, monitor := swapTestSetup(t)
+	defer func() { _ = shutdown(context.Background()) }()
+
+	connect := func(address, key string) {
+		t.Helper()
+		if err := monitor.Swap(context.Background(), &ExporterConfig{
+			Address: address, HeaderName: "x-api-key", Key: Secret(key),
+			Logs: true, Metrics: false, Transport: http.DefaultTransport,
+		}); err != nil {
+			t.Fatalf("swap: %v", err)
+		}
+	}
+	connect(first.URL, "first-key")
+	slog.Info("for first")
+	waitForLogRequests(t, firstReceiver, 1)
+	connect(second.URL, "second-key")
+	firstCount := firstReceiver.count()
+	slog.Info("for second")
+	waitForLogRequests(t, secondReceiver, 1)
+	if got := firstReceiver.count(); got != firstCount {
+		t.Fatalf("first service got %d requests after replacement, before %d", got, firstCount)
+	}
+	request := secondReceiver.last()
+	if request.header != "second-key" {
+		t.Fatalf("second service key header = %q", request.header)
+	}
+	if !strings.Contains(strings.Join(request.bodies, "\n"), "for second") {
+		t.Fatalf("second service bodies = %v", request.bodies)
+	}
+}
+
+func TestSwapWaitsForASlowOldExporterForFiveSecondsAtMost(t *testing.T) {
+	arrived := make(chan struct{}, 1)
+	release := make(chan struct{})
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer collector.Close()
+	defer close(release)
+	shutdown, monitor := swapTestSetup(t)
+	defer func() { _ = shutdown(context.Background()) }()
+
+	if err := monitor.Swap(context.Background(), &ExporterConfig{
+		Address: collector.URL, HeaderName: "x-api-key", Key: Secret("slow-key"),
+		Logs: true, Metrics: false, Transport: collector.Client().Transport,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	slog.Info("slow export")
+	select {
+	case <-arrived:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the slow service got no export")
+	}
+
+	done := make(chan error, 1)
+	started := time.Now()
+	go func() { done <- monitor.Swap(context.Background(), nil) }()
+	time.Sleep(50 * time.Millisecond)
+	logStarted := time.Now()
+	slog.Info("while the old exporter closes")
+	if elapsed := time.Since(logStarted); elapsed > 100*time.Millisecond {
+		t.Fatalf("a log call took %s while the old exporter closed", elapsed)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("swap off: %v", err)
+		}
+		if elapsed := time.Since(started); elapsed > 5500*time.Millisecond {
+			t.Fatalf("swap off took %s, want at most about five seconds", elapsed)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("swap off did not finish")
+	}
+}

@@ -185,7 +185,10 @@ func (m *Monitor) Swap(ctx context.Context, config *ExporterConfig) error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return errors.Join(followErr, shutdownLogState(shutdownCtx, oldLog), shutdownMetricState(shutdownCtx, oldMetric))
+	// The new state already runs; a slow old service cannot make the connection
+	// fail, and its five seconds are up.
+	_ = errors.Join(shutdownLogState(shutdownCtx, oldLog), shutdownMetricState(shutdownCtx, oldMetric))
+	return followErr
 }
 
 func shutdownLogState(ctx context.Context, state *logExportState) error {
