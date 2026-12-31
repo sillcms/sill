@@ -854,3 +854,23 @@ func TestSkippedUploadKeepsItsUpdates(t *testing.T) {
 		t.Fatalf("finished payload = %#v, want exactly %#v", payload, want)
 	}
 }
+
+func TestSkippedUploadKeepsEveryUpdate(t *testing.T) {
+	changes := make([]pendingChange, 60)
+	for i := range changes {
+		changes[i] = pendingChange{Change: Change{Kind: KindPublish, Summary: "Updated"}, id: int64(i + 1)}
+	}
+	raw, err := finishedRunPayload(nil, changes, true)
+	if err != nil {
+		t.Fatalf("payload: %v", err)
+	}
+	var kept struct {
+		Held []payloadChange `json:"held"`
+	}
+	if err := json.Unmarshal(raw.([]byte), &kept); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	if len(kept.Held) != 60 {
+		t.Fatalf("held %d updates, want 60", len(kept.Held))
+	}
+}

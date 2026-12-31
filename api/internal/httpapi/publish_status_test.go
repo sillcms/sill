@@ -564,10 +564,12 @@ func TestPublishStatusKeepsHoldingWhileABuildThatIsNotUploadedRuns(t *testing.T)
 	}
 	connectStatusHost(t, pool, false)
 	insertFinishedPublish(t, pool, actor, "Published 'One'", skippedPayload(heldChange(actor, "Published 'One'")), true)
-	insertRunningPublish(t, pool, "publish", heldChange(actor, "Published 'Two'"))
+	run := insertRunningPublish(t, pool, "publish", heldChange(actor, "Published 'Two'"))
 	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &actor, Summary: "Published 'Three'"})
 	if got := statusOf(t, app); got.State != "held" || got.Count != 3 || got.More != 0 || len(got.Changes) != 3 {
 		t.Fatalf("status = %+v, want 3 held changes", got)
+	} else if got.RunID == nil || *got.RunID != run {
+		t.Fatalf("run_id = %v, want the running build %d", got.RunID, run)
 	}
 }
 
@@ -659,5 +661,53 @@ func TestPublishStatusReadsOneMomentWhileAPublishStarts(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("move the change: %v", err)
+	}
+}
+
+func TestPublishStatusListsAnAuthorsOwnHeldChangeBehindManyOthers(t *testing.T) {
+	app, pool := staticStatusApp(t, uploadsConfigured)
+	store := auth.NewStore(pool)
+	alice, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Alice", auth.RoleAuthor)
+	if err != nil {
+		t.Fatalf("create Alice: %v", err)
+	}
+	bob, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Bob", auth.RoleAuthor)
+	if err != nil {
+		t.Fatalf("create Bob: %v", err)
+	}
+	connectStatusHost(t, pool, false)
+	changes := []string{heldChange(alice.ID, "Published 'By Alice'")}
+	for range 55 {
+		changes = append(changes, heldChange(bob.ID, "Published 'By Bob'"))
+	}
+	insertFinishedPublish(t, pool, bob.ID, "Published 'By Bob' and 55 more changes", skippedPayload(changes...), true)
+	for range 55 {
+		insertFinishedPublish(t, pool, bob.ID, "Published 'By Bob'", skippedPayload(heldChange(bob.ID, "Published 'By Bob'")), true)
+	}
+	for _, tc := range []struct {
+		user                 auth.User
+		wantListed, wantHide int
+	}{{alice, 1, 110}, {bob, 50, 1}} {
+		token, _, err := store.CreateToken(t.Context(), tc.user.ID, "test", nil)
+		if err != nil {
+			t.Fatalf("create token: %v", err)
+		}
+		status, body := request(t, app, http.MethodGet, "/api/v1/admin/publish-status", token, "")
+		if status != http.StatusOK {
+			t.Fatalf("status = %d body %s, want 200", status, body)
+		}
+		got := decodePublishStatus(t, body)
+		if got.Count != 111 || len(got.Changes) != tc.wantListed || got.Hidden != tc.wantHide {
+			t.Fatalf("%s: count %d listed %d hidden %d, want 111, %d and %d", tc.user.Name, got.Count, len(got.Changes), got.Hidden, tc.wantListed, tc.wantHide)
+		}
+	}
+}
+
+func TestPublishStatusNamesARunningBuildThatIsNotUploadedAsTheOnlyRun(t *testing.T) {
+	app, pool := staticStatusApp(t, uploadsConfigured)
+	connectStatusHost(t, pool, false)
+	run := insertRunningPublish(t, pool, "publish", `{"id":1,"kind":"publish","summary":"Published 'One'","at":"2026-01-01T00:00:00Z"}`)
+	if got := statusOf(t, app); got.State != "held" || got.RunID == nil || *got.RunID != run {
+		t.Fatalf("status = %+v, want held with the running build %d", got, run)
 	}
 }

@@ -775,10 +775,6 @@ func entryIDsFromPayloadTags(tags []payloadTag) []uuid.UUID {
 	return ids
 }
 
-// maxHeldChanges bounds the updates a run that skipped its upload keeps by
-// name; changes_count still counts them all.
-const maxHeldChanges = 50
-
 // finishedRunPayload keeps only the entry ids of a settled run and, when it
 // skipped the upload to the host, the updates that still wait for one. Other
 // drained work must not stay in the history: a failure has put it back, and a
@@ -802,7 +798,6 @@ func finishedRunPayload(tags []payloadTag, changes []pendingChange, uploadSkippe
 		}
 		count := len(kept.Held)
 		kept.ChangesCount = &count
-		kept.Held = kept.Held[max(0, count-maxHeldChanges):]
 	}
 	payload, err := json.Marshal(kept)
 	if err != nil {

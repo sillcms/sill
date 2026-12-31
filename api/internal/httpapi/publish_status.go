@@ -106,7 +106,7 @@ func readPublishStatus(ctx context.Context, tx pgx.Tx, d Deps, u *auth.User, out
 	if err != nil {
 		return err
 	}
-	held, err := heldPublishStatusChanges(ctx, tx)
+	held, err := heldPublishStatusChanges(ctx, tx, u)
 	if err != nil {
 		return err
 	}
@@ -121,7 +121,6 @@ func readPublishStatus(ctx context.Context, tx pgx.Tx, d Deps, u *auth.User, out
 		out.State = "publishing"
 		out.Count -= len(pending)
 		out.More = len(pending)
-		out.RunID = running.id
 	case waiting && latestFinishedStatus == "failed":
 		out.State = "failed"
 	case waiting && (!onlyByHand || publishNow):
@@ -135,6 +134,7 @@ func readPublishStatus(ctx context.Context, tx pgx.Tx, d Deps, u *auth.User, out
 			return err
 		}
 	}
+	out.RunID = running.id
 	if out.RunID == nil {
 		out.RunID = latestFinishedID
 	}
@@ -142,8 +142,15 @@ func readPublishStatus(ctx context.Context, tx pgx.Tx, d Deps, u *auth.User, out
 	if err := fillPublishStatusActors(ctx, tx, rows); err != nil {
 		return err
 	}
-	out.Changes, out.Hidden, err = publishStatusChangesFor(ctx, tx, u, rows, out.Count+out.More)
-	return err
+	out.Changes, out.Hidden, err = publishStatusChangesFor(ctx, tx, u, rows)
+	if err != nil {
+		return err
+	}
+	out.Hidden += held.count - held.readable
+	if mayReadRuns(u) {
+		out.Hidden = 0
+	}
+	return nil
 }
 
 // uploadsOnlyByHand reports whether changes wait for a publish by hand: a host
@@ -260,19 +267,25 @@ func fillPublishStatusActors(ctx context.Context, tx pgx.Tx, rows []publishStatu
 	return nil
 }
 
+// heldPublishStatus is what was built but not uploaded: how many updates, how
+// many of them the caller may read, and the newest 50 of those.
 type heldPublishStatus struct {
-	count int
-	rows  []publishStatusRow
+	count    int
+	readable int
+	rows     []publishStatusRow
 }
 
 // heldPublishStatusChanges reads the updates that were built but not uploaded
 // since the last run that did upload. A failed publish by hand uploads
-// nothing, so it leaves them held. Runs recorded before a run kept its held
-// updates count by their entries and are listed as one row.
-func heldPublishStatusChanges(ctx context.Context, tx pgx.Tx) (heldPublishStatus, error) {
+// nothing, so it leaves them held. The read rule comes before the limit, so an
+// author's own update is found behind any number of others. Runs recorded
+// before a run kept its held updates count by their entries and are listed as
+// one row.
+func heldPublishStatusChanges(ctx context.Context, tx pgx.Tx, u *auth.User) (heldPublishStatus, error) {
 	var out heldPublishStatus
-	rows, err := tx.Query(ctx, `WITH skipped AS (
-			SELECT id, kind, actor_id, summary, started_at, payload,
+	var changes []publishStatusPayloadChange
+	err := tx.QueryRow(ctx, `WITH skipped AS (
+			SELECT id, kind, actor_id, summary, started_at, payload->'held' AS held,
 				COALESCE((payload->>'changes_count')::int, GREATEST(jsonb_array_length(COALESCE(payload->'entry_ids', '[]')), 1)) AS count
 			FROM deploys
 			WHERE status = 'succeeded' AND kind IN ('unknown', 'publish', 'republish')
@@ -281,27 +294,25 @@ func heldPublishStatusChanges(ctx context.Context, tx pgx.Tx) (heldPublishStatus
 			AND id > (SELECT COALESCE(max(id), 0) FROM deploys
 				WHERE status = 'succeeded' AND kind IN ('unknown', 'publish', 'republish')
 				AND NOT COALESCE((payload->>'upload_skipped')::boolean, false))
+		), readable AS (
+			SELECT * FROM (
+				SELECT h.id, h.kind, h.actor_id, h.entry_id, h.summary, h.at
+				FROM skipped, jsonb_to_recordset(skipped.held)
+					AS h(id bigint, kind text, actor_id uuid, entry_id uuid, summary text, at timestamptz)
+				UNION ALL
+				SELECT id, kind, actor_id, NULL, summary, started_at FROM skipped WHERE held IS NULL AND count > 0
+			) updates WHERE $1 OR actor_id = $2
 		)
-		SELECT id, kind, actor_id, summary, started_at, COALESCE(payload->'held', '[]'), sum(count) OVER ()
-		FROM skipped WHERE count > 0 ORDER BY id DESC LIMIT 50`)
+		SELECT (SELECT COALESCE(sum(count), 0) FROM skipped), (SELECT count(*) FROM readable),
+			(SELECT COALESCE(jsonb_agg(newest), '[]') FROM (SELECT * FROM readable ORDER BY at DESC, id DESC LIMIT 50) newest)`,
+		mayReadRuns(u), u.ID).Scan(&out.count, &out.readable, &changes)
 	if err != nil {
 		return out, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var run publishStatusPayloadChange
-		var changes []publishStatusPayloadChange
-		if err := rows.Scan(&run.ID, &run.Kind, &run.ActorID, &run.Summary, &run.At, &changes, &out.count); err != nil {
-			return out, err
-		}
-		if len(changes) == 0 {
-			changes = []publishStatusPayloadChange{run}
-		}
-		for _, change := range changes {
-			out.rows = append(out.rows, change.row())
-		}
+	for _, change := range changes {
+		out.rows = append(out.rows, change.row())
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func latestFinishedPublish(ctx context.Context, tx pgx.Tx) (*int64, string, error) {
@@ -333,9 +344,9 @@ func queuedPublishStart(ctx context.Context, tx pgx.Tx) (*time.Time, error) {
 
 // publishStatusChangesFor applies the publishing history's read rules, then
 // checks every entry id in one query. A caller who may read runs gets the same
-// blanking as the run list; anyone else gets only changes they made, and the
-// rest of total is hidden.
-func publishStatusChangesFor(ctx context.Context, tx pgx.Tx, u *auth.User, rows []publishStatusRow, total int) ([]publishStatusChange, int, error) {
+// blanking as the run list; anyone else gets only changes they made, and
+// the rest is counted as hidden.
+func publishStatusChangesFor(ctx context.Context, tx pgx.Tx, u *auth.User, rows []publishStatusRow) ([]publishStatusChange, int, error) {
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].CreatedAt.Equal(rows[j].CreatedAt) {
 			return rows[i].order > rows[j].order
@@ -343,10 +354,12 @@ func publishStatusChangesFor(ctx context.Context, tx pgx.Tx, u *auth.User, rows 
 		return rows[i].CreatedAt.After(rows[j].CreatedAt)
 	})
 	visible := []publishStatusRow{}
+	hidden := 0
 	readRuns := mayReadRuns(u)
 	for _, row := range rows {
-		own := row.Actor != nil && u != nil && row.Actor.ID == u.ID
+		own := row.Actor != nil && row.Actor.ID == u.ID
 		if !readRuns && !own {
+			hidden++
 			continue
 		}
 		if readRuns {
@@ -355,10 +368,6 @@ func publishStatusChangesFor(ctx context.Context, tx pgx.Tx, u *auth.User, rows 
 			row.Actor = blanked.Actor
 		}
 		visible = append(visible, row)
-	}
-	hidden := 0
-	if !readRuns {
-		hidden = max(0, total-len(visible))
 	}
 	visible = visible[:min(len(visible), 50)]
 	if err := filterAccessibleEntryIDs(ctx, tx, u, visible); err != nil {
