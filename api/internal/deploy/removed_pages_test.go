@@ -1,6 +1,9 @@
 package deploy_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -343,5 +346,131 @@ func TestASiteRedirectWinsOverARemovalRule(t *testing.T) {
 	}
 	if !strings.Contains(second, "/unanswered/ /removed_page 302") {
 		t.Fatalf("second upload misses the address no site rule answers:\n%s", second)
+	}
+}
+
+func writeRemovalHistory(t *testing.T, outputDir string, removed map[string]time.Time) {
+	t.Helper()
+	state := map[string]any{
+		"project":  "site-one",
+		"url":      "https://site-one.pages.dev",
+		"uploaded": []string{},
+		"removed":  removed,
+	}
+	body, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outputDir, "pages-upload.json"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func captureSlog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &logs
+}
+
+func TestRemovalRulesOverTheStaticLimitKeepPagesThenFilesNewestFirst(t *testing.T) {
+	outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	removed := map[string]time.Time{}
+	for i := 0; i < 1500; i++ {
+		removed[fmtPageAddress(i)] = now.Add(time.Duration(i) * time.Second)
+	}
+	for i := 0; i < 700; i++ {
+		removed[fmtFileAddress(i)] = now.Add(time.Duration(i) * time.Second)
+	}
+	for i := 0; i < 100; i++ {
+		removed[fmtPagefindAddress(i)] = now.Add(time.Duration(i) * time.Second)
+	}
+	writeRemovalHistory(t, outputDir, removed)
+	writePagesBuild(t, outputDir, "build-one", map[string]string{
+		"index.html": "<h1>home</h1>",
+		"_redirects": "/old /new 301\n",
+	})
+	redirectsLog := filepath.Join(logDir, "redirects")
+	logs := captureSlog(t)
+	publisher := pagesTestPublisher(outputDir, webDir, successfulWrangler(t, logDir, redirectsLog))
+	publisher.Now = func() time.Time { return now.Add(24 * time.Hour) }
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	body, err := os.ReadFile(redirectsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	if got := strings.Count(text, " /removed_page 302\n"); got != 1999 {
+		t.Fatalf("removal rules = %d, want 1999 beside the one static site rule", got)
+	}
+	lines := strings.Split(text, "\n")
+	if len(lines) < 4 || lines[1] != "/p1499/ /removed_page 302" || lines[2] != "/p1498/ /removed_page 302" {
+		t.Fatalf("the newest pages do not lead the rules; first lines: %q", lines[:3])
+	}
+	if !strings.Contains(text, "/f0699.bin /removed_page 302\n") || strings.Contains(text, "/f0000.bin /removed_page 302\n") {
+		t.Fatalf("the newest files are not kept oldest-first within the file group")
+	}
+	if strings.Contains(text, "/pagefind/") {
+		t.Fatalf("pagefind removals won space over pages and files")
+	}
+	if !strings.Contains(logs.String(), "count=301") {
+		t.Fatalf("log misses the number left out (301):\n%s", logs.String())
+	}
+}
+
+func fmtPageAddress(i int) string {
+	return "/p" + fourDigits(i) + "/"
+}
+
+func fmtFileAddress(i int) string {
+	return "/f" + fourDigits(i) + ".bin"
+}
+
+func fmtPagefindAddress(i int) string {
+	return "/pagefind/f" + fourDigits(i)
+}
+
+func fourDigits(i int) string {
+	digits := []byte{'0', '0', '0', '0'}
+	for pos := 3; i > 0 && pos >= 0; pos-- {
+		digits[pos] = byte('0' + i%10)
+		i /= 10
+	}
+	return string(digits)
+}
+
+func TestRemovalSourcesTheRedirectsFormatCannotExpressAreLeftOutAndCounted(t *testing.T) {
+	outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	writeRemovalHistory(t, outputDir, map[string]time.Time{
+		"/bad space/":                   now,
+		"/bad*star/":                    now,
+		"/:colon/":                      now,
+		"/" + strings.Repeat("x", 1000): now,
+	})
+	writePagesBuild(t, outputDir, "build-one", map[string]string{"index.html": "<h1>home</h1>", "_redirects": ""})
+	redirectsLog := filepath.Join(logDir, "redirects")
+	logs := captureSlog(t)
+	publisher := pagesTestPublisher(outputDir, webDir, successfulWrangler(t, logDir, redirectsLog))
+	publisher.Now = func() time.Time { return now }
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	body, err := os.ReadFile(redirectsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), "/removed_page 302") {
+		t.Fatalf("an inexpressible source was written to _redirects:\n%s", body)
+	}
+	if !strings.Contains(logs.String(), "count=4") {
+		t.Fatalf("log misses the number left out (4):\n%s", logs.String())
 	}
 }
