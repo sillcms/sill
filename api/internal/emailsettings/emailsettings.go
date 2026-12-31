@@ -32,6 +32,7 @@ import (
 	"gocms/api/internal/email"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mailtexts"
+	"gocms/api/internal/metrics"
 	"gocms/api/internal/notifications"
 )
 
@@ -65,6 +66,7 @@ type Config struct {
 }
 
 type Store struct {
+	metrics  *metrics.Instruments
 	pool     *pgxpool.Pool
 	cfg      Config
 	fallback netmail.Address
@@ -306,14 +308,34 @@ const (
 	jobSpare = 5 * time.Second
 )
 
+func (s *Store) WithMetrics(instruments *metrics.Instruments) *Store {
+	s.metrics = instruments
+	return s
+}
+
 // Send delivers m from the saved sender with the text that is saved now, and once
 // more from MAIL_FROM when the mail server refuses that sender and ctx leaves time
 // for a whole second try. It returns auth.ErrEmailDeliveryUnavailable when the
 // server sends no mail, and email.ErrAddressMarked for a notification to a marked
 // address.
-func (s *Store) Send(ctx context.Context, m email.Message) error {
+func (s *Store) Send(ctx context.Context, m email.Message) (err error) {
 	if s.mailer == nil {
 		return auth.ErrEmailDeliveryUnavailable
+	}
+	if s.metrics != nil {
+		defer func() {
+			result := "sent"
+			var refusal *email.Refusal
+			switch {
+			case errors.Is(err, email.ErrAddressMarked):
+				result = "withheld"
+			case errors.As(err, &refusal):
+				result = "refused"
+			case err != nil:
+				result = "failed"
+			}
+			s.metrics.Mail(ctx, result)
+		}()
 	}
 	if marked, err := s.withheld(ctx, m); err != nil {
 		return err
