@@ -206,6 +206,7 @@ func New(d Deps) *fiber.App {
 		WriteTimeout:      2 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	})
+	markUnreadableRequests(app)
 	if d.Metrics != nil {
 		app.Use(d.Metrics.HTTP())
 	}
