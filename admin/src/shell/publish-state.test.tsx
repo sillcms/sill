@@ -326,3 +326,35 @@ test('a just-finished publish keeps asking quickly while its live message shows'
     jest.useRealTimers();
   }
 });
+
+test('the status opens the changes, their entry links, and the publishing actions', async () => {
+  statusAnswer = {
+    ...idleStatus(),
+    state: 'waiting',
+    count: 2,
+    hidden: 1,
+    goes_live_at: new Date(T0.getTime() + 24_000).toISOString(),
+    changes: [
+      {
+        kind: 'publish',
+        summary: "Updated 'Pricing'",
+        actor: { id: 'u2', name: 'Ada' },
+        created_at: T0.toISOString(),
+        entry_id: '11111111-1111-1111-1111-111111111111',
+      },
+      { kind: 'publish', summary: "Published 'News'", actor: null, created_at: T0.toISOString(), entry_id: null },
+    ],
+  };
+  await mountShell();
+  const trigger = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.getAttribute('aria-label')?.includes('2 updates go live'));
+  if (!trigger) throw new Error('no publish state trigger');
+  await act(async () => trigger.click());
+  await settle();
+  expect(document.body.textContent).toContain("Updated 'Pricing'");
+  expect(document.body.textContent).toContain('Ada');
+  expect(document.body.textContent).toContain('1 more change');
+  const entryLink = [...document.querySelectorAll<HTMLAnchorElement>('a')].find((a) => a.textContent?.includes("Updated 'Pricing'"));
+  expect(entryLink?.getAttribute('href')).toBe('/entries/11111111-1111-1111-1111-111111111111');
+  expect([...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Publish now')).toBe(true);
+  expect([...document.querySelectorAll<HTMLAnchorElement>('a')].some((a) => a.textContent?.trim() === 'Publishing' && a.getAttribute('href') === '/publishing')).toBe(true);
+});

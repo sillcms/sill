@@ -1,8 +1,15 @@
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { CloudUpload } from 'lucide-react';
 import type { components } from '../../../web/src/lib/api/admin-schema';
 import { api, type Profile } from '../api';
+import { can } from '../capabilities';
+import { publishingAccess, publishingErrorMessage, republishSite } from '../deploys';
+import { formatDateTime } from '../format';
+import { showToast } from '../toast';
+import { Button } from '../ui/Button';
+import { Popover } from '../ui/Overlay';
 import './publish-state.css';
 
 export type PublishStatus = components['schemas']['PublishStatus'];
@@ -59,7 +66,6 @@ export function publishStateText(status: PublishStatus, serverNow = Date.parse(s
 }
 
 export function PublishState({ user }: { user: Profile }) {
-  void user;
   const queryClient = useQueryClient();
   const visible = useDocumentVisible();
   const [now, setNow] = useState(() => Date.now());
@@ -76,6 +82,15 @@ export function PublishState({ user }: { user: Profile }) {
       if (live) return 3000;
       return activeInterval(status, query.state.dataUpdatedAt);
     },
+  });
+  const [open, setOpen] = useState(false);
+  const publishNow = useMutation({
+    mutationFn: () => republishSite(),
+    onSuccess: () => {
+      invalidatePublishState(queryClient);
+      setOpen(false);
+    },
+    onError: (err) => showToast(publishingErrorMessage(err, 'Publish now')),
   });
   useEffect(() => {
     if (!data) return;
@@ -109,11 +124,58 @@ export function PublishState({ user }: { user: Profile }) {
   const serverNow = serverTime(data, dataUpdatedAt, now);
   const text = data.state === 'idle' ? liveText : publishStateText(data, serverNow);
   if (!text) return null;
+  const mayPublish = can(user, 'deploys:run') || can(user, 'deploys:manage');
   return (
-    <button type="button" className="shell-ps" aria-label={text}>
-      <CloudUpload size={16} aria-hidden />
-      <span className="shell-ps-text">{text}</span>
-      <span className="shell-ps-count" aria-hidden>{data.count}</span>
-    </button>
+    <Popover
+      label="Publish state"
+      open={open}
+      onOpenChange={setOpen}
+      align="end"
+      trigger={
+        <button type="button" className="shell-ps" aria-label={text}>
+          <CloudUpload size={16} aria-hidden />
+          <span className="shell-ps-text">{text}</span>
+          <span className="shell-ps-count" aria-hidden>{data.count + data.more}</span>
+        </button>
+      }
+    >
+      <div className="shell-ps-pop">
+        <div className="shell-ps-h">{text}</div>
+        {data.changes.length > 0 && (
+          <ul className="shell-ps-list">
+            {data.changes.map((change, index) => {
+              const summary = change.summary.trim() || 'A change';
+              return (
+                <li key={`${change.created_at}-${index}`} className="shell-ps-i">
+                  {change.entry_id ? (
+                    <Link to="/entries/$id" params={{ id: change.entry_id }} className="shell-ps-summary" onClick={() => setOpen(false)}>
+                      {summary}
+                    </Link>
+                  ) : (
+                    <span className="shell-ps-summary">{summary}</span>
+                  )}
+                  <span className="shell-ps-meta">
+                    {change.actor?.name.trim() || 'System'} · <time dateTime={change.created_at}>{formatDateTime(change.created_at)}</time>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {data.hidden > 0 && <p className="shell-ps-hidden">{data.hidden === 1 ? '1 more change' : `${data.hidden} more changes`}</p>}
+        <div className="shell-ps-actions">
+          {mayPublish && (
+            <Button size="sm" onClick={() => publishNow.mutate()} busy={publishNow.isPending}>
+              Publish now
+            </Button>
+          )}
+          {publishingAccess(user).page && (
+            <Link to="/publishing" className="shell-ps-publishing" onClick={() => setOpen(false)}>
+              Publishing
+            </Link>
+          )}
+        </div>
+      </div>
+    </Popover>
   );
 }
