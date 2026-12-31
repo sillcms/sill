@@ -236,6 +236,7 @@ func (m *Monitor) newConnectionTestLogger(ctx context.Context, config *ExporterC
 		otlploghttp.WithEndpointURL(endpoint),
 		otlploghttp.WithHeaders(map[string]string{config.HeaderName: string(config.Key)}),
 		otlploghttp.WithHTTPClient(client),
+		otlploghttp.WithTLSClientConfig(nil),
 		otlploghttp.WithTimeout(10*time.Second),
 		otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false}),
 	)
@@ -262,6 +263,7 @@ func (m *Monitor) testConnectionMetrics(ctx context.Context, config *ExporterCon
 		otlpmetrichttp.WithEndpointURL(endpoint),
 		otlpmetrichttp.WithHeaders(map[string]string{config.HeaderName: string(config.Key)}),
 		otlpmetrichttp.WithHTTPClient(client),
+		otlpmetrichttp.WithTLSClientConfig(nil),
 		otlpmetrichttp.WithTimeout(10*time.Second),
 		otlpmetrichttp.WithRetry(otlpmetrichttp.RetryConfig{Enabled: false}),
 	)
@@ -310,6 +312,7 @@ func (m *Monitor) newStoredLogState(ctx context.Context, config *ExporterConfig)
 		otlploghttp.WithEndpointURL(endpoint),
 		otlploghttp.WithHeaders(headers),
 		otlploghttp.WithHTTPClient(client),
+		otlploghttp.WithTLSClientConfig(nil),
 		otlploghttp.WithTimeout(10*time.Second),
 	)
 	if err != nil {
@@ -325,6 +328,7 @@ func (m *Monitor) newStoredLogState(ctx context.Context, config *ExporterConfig)
 		otlploghttp.WithEndpointURL(endpoint),
 		otlploghttp.WithHeaders(headers),
 		otlploghttp.WithHTTPClient(testClient),
+		otlploghttp.WithTLSClientConfig(nil),
 		otlploghttp.WithTimeout(10*time.Second),
 		otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false}),
 	)
@@ -355,6 +359,7 @@ func (m *Monitor) newStoredMetricState(ctx context.Context, config *ExporterConf
 		otlpmetrichttp.WithEndpointURL(endpoint),
 		otlpmetrichttp.WithHeaders(map[string]string{config.HeaderName: string(config.Key)}),
 		otlpmetrichttp.WithHTTPClient(client),
+		otlpmetrichttp.WithTLSClientConfig(nil),
 		otlpmetrichttp.WithTimeout(10*time.Second),
 	)
 	if err != nil {

@@ -3,10 +3,13 @@ package logging
 import (
 	"bytes"
 	"context"
+	"encoding/pem"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -352,6 +355,84 @@ func TestSwapWaitsForASlowOldExporterForFiveSecondsAtMost(t *testing.T) {
 		}
 	case <-time.After(6 * time.Second):
 		t.Fatal("swap off did not finish")
+	}
+}
+
+func TestStoredConnectionIgnoresEnvironmentExporterSettings(t *testing.T) {
+	type call struct {
+		path   string
+		header string
+	}
+	var mu sync.Mutex
+	var calls []call
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, call{path: r.URL.Path, header: r.Header.Get("x-api-key")})
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer collector.Close()
+	certServer := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certServer.Certificate().Raw})
+	certServer.Close()
+	certPath := filepath.Join(t.TempDir(), "certificate.pem")
+	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shutdown, monitor := swapTestSetup(t)
+	defer func() { _ = shutdown(context.Background()) }()
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1")
+	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "x-api-key=environment-key-marker")
+	t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", certPath)
+
+	config := &ExporterConfig{
+		Address: collector.URL, HeaderName: "x-api-key", Key: Secret("stored-key-marker"),
+		Logs: true, Metrics: true, Transport: collector.Client().Transport,
+	}
+	if err := monitor.Swap(context.Background(), config); err != nil {
+		t.Fatalf("swap with environment exporter settings: %v", err)
+	}
+	slog.Info("stored connection export")
+	waitForCalls := func(count int) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			mu.Lock()
+			got := len(calls)
+			mu.Unlock()
+			if got >= count {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		t.Fatalf("got calls %v, want at least %d", calls, count)
+	}
+	waitForCalls(1)
+	if result, err := monitor.TestConnection(context.Background(), config); err != nil || !result.Accepted {
+		t.Fatalf("candidate with environment exporter settings = %+v, %v, want accepted", result, err)
+	}
+	waitForCalls(3)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, got := range calls {
+		if got.header != "stored-key-marker" {
+			t.Fatalf("%s key header = %q, want the stored key", got.path, got.header)
+		}
+	}
+	var logs, metrics int
+	for _, got := range calls {
+		switch got.path {
+		case "/v1/logs":
+			logs++
+		case "/v1/metrics":
+			metrics++
+		}
+	}
+	if logs == 0 || metrics == 0 {
+		t.Fatalf("calls = %+v, want both signals at the stored address", calls)
 	}
 }
 
