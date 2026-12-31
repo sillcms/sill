@@ -252,6 +252,24 @@ func (s *Store) Replace(ctx context.Context, id, version uuid.UUID, in Input) (C
 	})
 }
 
+// Delete removes the connection the caller read and returns it for the audit
+// row. Its sealed key goes with it.
+func (s *Store) Delete(ctx context.Context, id, version uuid.UUID) (Connection, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Connection, error) {
+		removed, err := scanConnection(tx.QueryRow(ctx, `DELETE FROM monitoring_connections WHERE id = $1 AND version = $2 RETURNING `+connectionColumns, id, version))
+		if errors.Is(err, ErrNoConnection) {
+			return Connection{}, ErrConnectionChanged
+		}
+		if err != nil {
+			return Connection{}, err
+		}
+		if err := notify(ctx, tx); err != nil {
+			return Connection{}, err
+		}
+		return removed, nil
+	})
+}
+
 // Settings is a partial change to the stored connection. Nil fields stay as
 // they are.
 type Settings struct {

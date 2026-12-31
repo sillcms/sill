@@ -165,3 +165,34 @@ func TestStoreUpdateChangesSettingsOnTheShownVersion(t *testing.T) {
 		t.Fatalf("enabling after a restore = %+v, want on and not restored", updated)
 	}
 }
+
+func TestStoreDeleteRemovesOnlyTheShownVersion(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := monitoring.NewStore(pool, "test session encryption key", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := store.Connect(t.Context(), monitoring.Input{
+		Label: "Operations", Address: "https://otel.example.test", HeaderName: "x-api-key",
+		Key: logging.Secret("first-key"), Logs: true, Metrics: false,
+	}, testdb.User(t, pool, "administrator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Delete(t.Context(), connection.ID, monitoringZeroVersion()); !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("delete with a stale version = %v, want a conflict", err)
+	}
+	removed, err := store.Delete(t.Context(), connection.ID, connection.Version)
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if removed.Label != "Operations" {
+		t.Fatalf("removed connection = %+v", removed)
+	}
+	if _, err := store.Connection(t.Context()); !errors.Is(err, monitoring.ErrNoConnection) {
+		t.Fatalf("connection after delete = %v, want ErrNoConnection", err)
+	}
+	if _, err := store.Credentials(t.Context()); !errors.Is(err, monitoring.ErrNoConnection) {
+		t.Fatalf("credentials after delete = %v, want ErrNoConnection", err)
+	}
+}
