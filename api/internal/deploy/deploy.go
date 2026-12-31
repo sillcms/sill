@@ -778,15 +778,19 @@ func entryIDsFromPayloadTags(tags []payloadTag) []uuid.UUID {
 // finishedRunPayload keeps only the entry ids of a settled run and whether it
 // skipped the upload to the host. The drained work itself must not stay in the
 // history: a failure has put it back, and a success does not need it again.
-func finishedRunPayload(tags []payloadTag, uploadSkipped bool) (any, error) {
+func finishedRunPayload(tags []payloadTag, changesCount int, uploadSkipped bool) (any, error) {
 	ids := entryIDsFromPayloadTags(tags)
 	if len(ids) == 0 && !uploadSkipped {
 		return nil, nil
 	}
+	if !uploadSkipped {
+		changesCount = 0
+	}
 	payload, err := json.Marshal(struct {
 		EntryIDs      []uuid.UUID `json:"entry_ids,omitempty"`
+		ChangesCount  int         `json:"changes_count,omitempty"`
 		UploadSkipped bool        `json:"upload_skipped,omitempty"`
-	}{EntryIDs: ids, UploadSkipped: uploadSkipped})
+	}{EntryIDs: ids, ChangesCount: changesCount, UploadSkipped: uploadSkipped})
 	if err != nil {
 		return nil, err
 	}
@@ -1068,7 +1072,7 @@ func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPa
 		return nil, nil, fmt.Errorf("recover interrupted deploys: %w", err)
 	}
 	for i, payload := range payloads {
-		kept, err := finishedRunPayload(payload.Tags, false)
+		kept, err := finishedRunPayload(payload.Tags, 0, false)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1156,6 +1160,18 @@ func payloadTagsOnly(addressPurge bool, tags []payloadTag) bool {
 		}
 	}
 	return true
+}
+
+// countedChanges counts the publishable work in a batch. KindTagsOnly and
+// KindRepurge are markers for the worker, not content changes.
+func countedChanges(changes []pendingChange) int {
+	count := 0
+	for _, c := range changes {
+		if c.Kind != KindRepurge && c.Kind != KindTagsOnly {
+			count++
+		}
+	}
+	return count
 }
 
 // describeRun picks a run's kind, actor and summary from its changes. The
@@ -1248,7 +1264,7 @@ func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, 
 				return fmt.Errorf("restore publish changes: %w", err)
 			}
 		}
-		payload, err := finishedRunPayload(r.tags, report.uploadSkipped)
+		payload, err := finishedRunPayload(r.tags, countedChanges(r.changes), report.uploadSkipped)
 		if err != nil {
 			return err
 		}

@@ -2,9 +2,11 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -801,5 +803,41 @@ func TestEntryIDSurvivesAFailedRun(t *testing.T) {
 	}
 	if restored == nil || *restored != entry {
 		t.Fatalf("restored entry id = %v, want %s", restored, entry)
+	}
+}
+
+func TestSkippedUploadKeepsOnlyEntryIDsAndTheChangeCount(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	entry := uuid.New()
+	recordPublicChange(t, pool, "entry:"+entry.String(),
+		Change{Kind: KindPublish, Summary: "Published 'Held'", EntryID: &entry},
+		Change{Kind: KindTagsOnly},
+		Change{Kind: KindRepurge},
+	)
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	run, err := worker.startRun(ctx, staticJob(time.Now().UnixNano(), "content_changed"), false)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := worker.finishRun(ctx, run, nil, &runReport{uploadSkipped: true}); err != nil {
+		t.Fatalf("finish skipped upload: %v", err)
+	}
+	var raw []byte
+	if err := pool.QueryRow(ctx, `SELECT payload FROM deploys WHERE id = $1`, run.id).Scan(&raw); err != nil {
+		t.Fatalf("read finished payload: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("decode finished payload: %v", err)
+	}
+	want := map[string]any{
+		"entry_ids":      []any{entry.String()},
+		"upload_skipped": true,
+		"changes_count":  float64(1),
+	}
+	if !reflect.DeepEqual(payload, want) {
+		t.Fatalf("finished payload = %#v, want exactly %#v", payload, want)
 	}
 }
