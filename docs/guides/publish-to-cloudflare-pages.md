@@ -130,6 +130,8 @@ Publishing works as it does in other static-mode installations:
 
 A retry of a failed upload uses that run's build while it is still the current build and the project and `SITE_URL` are unchanged; it does not build the site again. Retrying a successful publish, or a failure whose build is no longer current or whose project or site address changed, builds again. An upload is refused before it starts when the build has more than 20,000 files or a file larger than 25 MiB.
 
+Cloudflare's edge cache can keep answering a removed file at its old address for up to a week. For eight days after a file leaves the build, the uploaded copy therefore redirects that address to a missing one, which leads to the site's 404 page; an address that returns sooner loses the rule. These rules are added only to the copy uploaded to Cloudflare, not to the build folder or `site.zip`.
+
 ## Delete earlier deployments
 
 Each upload makes a new deployment, and Sill deletes none. Every deployment keeps an address of its own, such as `https://abc123.example-site.pages.dev`, with the pages as they were at that upload. Cloudflare keeps a project's 100 most recent deployments and its current production deployment; it deletes other deployments after 30 days.
