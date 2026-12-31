@@ -223,6 +223,35 @@ func (s *Store) Connect(ctx context.Context, in Input, createdBy uuid.UUID) (Con
 	return stored, err
 }
 
+// Replace stores a checked replacement over the connection the caller read.
+// A successful check means the replacement is on, including after a restore.
+func (s *Store) Replace(ctx context.Context, id, version uuid.UUID, in Input) (Connection, error) {
+	in, err := validateInput(in, s.allowPrivate)
+	if err != nil {
+		return Connection{}, err
+	}
+	sealed, err := s.seal(id, in.Key)
+	if err != nil {
+		return Connection{}, err
+	}
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Connection, error) {
+		tag, err := tx.Exec(ctx, `UPDATE monitoring_connections SET label = $1, address = $2, header_name = $3,
+			key_sealed = $4, logs = $5, metrics = $6, enabled = true, restored = false,
+			version = gen_random_uuid(), updated_at = now()
+			WHERE id = $7 AND version = $8`, in.Label, in.Address, in.HeaderName, sealed, in.Logs, in.Metrics, id, version)
+		if err != nil {
+			return Connection{}, err
+		}
+		if tag.RowsAffected() == 0 {
+			return Connection{}, ErrConnectionChanged
+		}
+		if err := notify(ctx, tx); err != nil {
+			return Connection{}, err
+		}
+		return scanConnection(tx.QueryRow(ctx, `SELECT `+connectionColumns+` FROM monitoring_connections WHERE id = $1`, id))
+	})
+}
+
 func notify(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `SELECT pg_notify('monitoring_connection', '')`)
 	return err
