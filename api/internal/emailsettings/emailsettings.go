@@ -32,6 +32,7 @@ import (
 	"gocms/api/internal/email"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mailtexts"
+	"gocms/api/internal/metrics"
 	"gocms/api/internal/notifications"
 )
 
@@ -65,6 +66,7 @@ type Config struct {
 }
 
 type Store struct {
+	metrics  *metrics.Instruments
 	pool     *pgxpool.Pool
 	cfg      Config
 	fallback netmail.Address
@@ -306,6 +308,11 @@ const (
 	jobSpare = 5 * time.Second
 )
 
+func (s *Store) WithMetrics(instruments *metrics.Instruments) *Store {
+	s.metrics = instruments
+	return s
+}
+
 // Send delivers m from the saved sender with the text that is saved now, and once
 // more from MAIL_FROM when the mail server refuses that sender and ctx leaves time
 // for a whole second try. It returns auth.ErrEmailDeliveryUnavailable when the
@@ -315,6 +322,20 @@ func (s *Store) Send(ctx context.Context, m email.Message) error {
 	if s.mailer == nil {
 		return auth.ErrEmailDeliveryUnavailable
 	}
+	err := s.send(ctx, m)
+	result := "failed"
+	if _, refused := errors.AsType[*email.Refusal](err); refused {
+		result = "refused"
+	} else if errors.Is(err, email.ErrAddressMarked) {
+		result = "withheld"
+	} else if err == nil {
+		result = "sent"
+	}
+	s.metrics.Mail(ctx, result)
+	return err
+}
+
+func (s *Store) send(ctx context.Context, m email.Message) error {
 	if marked, err := s.withheld(ctx, m); err != nil {
 		return err
 	} else if marked {

@@ -59,6 +59,7 @@ Records that dashboards and alerts should key on carry a stable `event` field. M
 | `db.migration_applied` | info | A database migration ran at startup; `file` names it, `river/` and a number for the job queue's own |
 | `db.migration_lock_timeout` | warn | A migration waited too long for a table lock at startup and will be tried again |
 | `db.migration_deadlock` | warn | A migration and another session, such as a save on a server that still runs, waited for each other at startup. PostgreSQL ended the migration, which will be tried again |
+| `metrics.job_count_failed` | warn | The number of waiting and failed jobs could not be read for one metrics export |
 | `server.stopped` | error | An HTTP server stopped unexpectedly |
 
 Every record made during a request carries its `request_id` when the code logs through `logging.FromContext(ctx)`, the same id the client sees in `X-Request-Id`. When the request runs under an OpenTelemetry span, records also carry `trace_id` and `span_id`, so a log line opens its trace.
@@ -68,7 +69,7 @@ The database URL, deploy hook URLs and their signing secret, the bot signing key
 ## OpenTelemetry export
 
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` and every record goes to stdout *and* to
-the OTLP/HTTP endpoint, batched, and the front door's metrics go to the same
+the OTLP/HTTP endpoint, batched, and the server's metrics go to the same
 endpoint. Use `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` to send only one signal or to split the
 two. The exporters read the standard `OTEL_EXPORTER_OTLP_*` variables
@@ -77,12 +78,35 @@ no settings of its own for them. The OTel resource carries `service.name` and
 `service.version`. On shutdown the exporters flush within 5 seconds. Without
 an endpoint nothing OpenTelemetry-related starts.
 
-The front door exports two instruments:
+With a metrics endpoint set, the server exports these instruments:
 
 | Instrument | Kind | Labels | Meaning |
 |---|---|---|---|
-| `cms.frontdoor.requests` | counter in `{request}` | `cache_status` (`hit`, `miss`, `stale`, `bypass`), `lane` (`pages`, `queries`, `searches`) | Requests in the page-cache lanes |
-| `cms.frontdoor.render.duration` | histogram in `ms` | none | Time spent in a completed Astro render call |
+| `cms.frontdoor.requests` | counter in `{request}` | `cache_status` (`hit`, `miss`, `stale`, `bypass`), `lane` (`pages`, `queries`, `searches`) | Watch the hit share in each page-cache lane. |
+| `cms.frontdoor.render.duration` | histogram in `ms` | none | Watch for slow completed Astro render calls. |
+| `http.server.request.duration` | histogram in `s` | `http.request.method`, `http.route` when matched, `http.response.status_code`, `url.scheme`, `error.type` for 5xx | Watch API latency and the share of server errors. |
+| `cms.publish.runs` | counter in `{run}` | `result` (`succeeded`, `failed`) | Watch failed publish runs. |
+| `cms.publish.hook_deliveries` | counter in `{delivery}` | `result` (`succeeded`, `failed`) | Watch hooks that exhaust their retries; intermediate attempts and disabled or removed hooks do not count. |
+| `cms.mail.messages` | counter in `{message}` | `result` (`sent`, `refused`, `withheld`, `failed`) | Watch mail-server refusals, marked addresses that withhold notifications, and other delivery failures. A mail that is tried again counts once for each try. |
+| `cms.jobs.duration` | histogram in `s` | `kind`, `result` (`succeeded`, `failed`, `snoozed`) | Watch slow jobs and repeated failures; jobs that were cancelled or crashed count as failed. |
+| `cms.jobs.count` | gauge in `{job}` | `state` (`waiting`, `running`, `retrying`, `discarded`) | Watch waiting or retrying work grow and investigate discarded jobs. |
+| `db.client.connection.count` | observable up-down counter in `{connection}` | `db.client.connection.pool.name`, `db.client.connection.state` (`idle`, `used`) | Watch used connections approach the pool limit. |
+| `db.client.connection.limit` | observable up-down counter in `{connection}` | `db.client.connection.pool.name` | Compare the pool's configured capacity with its used connections. |
+
+API duration excludes `/healthz` and `/readyz`. Routes use Fiber's matched pattern,
+such as `/api/v1/admin/entries/:id`, never the request path; a request without a
+matching route has no `http.route`. A method the server doesn't know is refused
+with `501` before it is measured, but a request too broken to have a method counts
+as a `GET`, so such requests can raise the share of errors without a route. `error.type` contains only the numeric 5xx status.
+
+Every server reports the same `cms.jobs.count` for its database, so take the
+**maximum, not the sum**, across servers. Waiting includes available jobs and
+scheduled or pending jobs whose time has come. Retrying means River's retryable
+state. All four states report zero when empty. Each collection makes one grouped
+query with a five-second timeout; a failed query is logged as
+`metrics.job_count_failed` and omits that collection without stopping the other
+instruments. Pool observations read in-memory statistics.
+These collectors add no database queries to visitor requests.
 
 ## Slow database queries
 

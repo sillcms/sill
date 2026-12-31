@@ -31,6 +31,7 @@ import (
 
 	"gocms/api/internal/adminevents"
 	"gocms/api/internal/db"
+	"gocms/api/internal/metrics"
 )
 
 type StaticDeployArgs struct {
@@ -533,6 +534,12 @@ type Worker struct {
 	drainHook func(context.Context, pgx.Tx) error
 	// retryStartedHook runs after a retry's row commits, to stop the worker there in tests.
 	retryStartedHook func(context.Context, int64) error
+	metrics          *metrics.Instruments
+}
+
+func (w *Worker) WithMetrics(instruments *metrics.Instruments) *Worker {
+	w.metrics = instruments
+	return w
 }
 
 func NewWorker(pool *pgxpool.Pool, s Settings, publishers ...Publisher) *Worker {
@@ -655,6 +662,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	if publishErr != nil {
 		status = "failed"
 	}
+	w.metrics.Publish(ctx, status)
 	notifyDeploy(context.WithoutCancel(ctx), w.pool, run.id, status)
 	if publishErr != nil {
 		slog.ErrorContext(ctx, "deploy failed", "event", "deploy.failed", "deploy_id", run.id, "err", publishErr)

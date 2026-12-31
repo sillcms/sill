@@ -21,6 +21,7 @@ import (
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/db"
 	"gocms/api/internal/logging"
+	"gocms/api/internal/metrics"
 )
 
 const (
@@ -399,11 +400,17 @@ func (HookArgs) InsertOpts() river.InsertOpts {
 // to wherever the endpoint points.
 type HookWorker struct {
 	river.WorkerDefaults[HookArgs]
-	pool   *pgxpool.Pool
-	hooks  map[string]HookConfig
-	http   *http.Client
-	secret logging.Secret
-	signer *botauth.Signer
+	pool    *pgxpool.Pool
+	hooks   map[string]HookConfig
+	http    *http.Client
+	secret  logging.Secret
+	signer  *botauth.Signer
+	metrics *metrics.Instruments
+}
+
+func (w *HookWorker) WithMetrics(instruments *metrics.Instruments) *HookWorker {
+	w.metrics = instruments
+	return w
 }
 
 func NewHookWorker(pool *pgxpool.Pool, configs []HookConfig, secret logging.Secret, signer *botauth.Signer) *HookWorker {
@@ -439,6 +446,9 @@ func (w *HookWorker) Work(ctx context.Context, job *river.Job[HookArgs]) error {
 			return cause
 		}
 		finishErr := w.finishWithin(done, job.Args.RunID, "failed", ReasonHookFailed, httpStatus)
+		if finishErr == nil {
+			w.metrics.Hook(ctx, "failed")
+		}
 		slog.ErrorContext(ctx, "deploy hook failed", "event", "deploy.hook_failed", "deploy_id", job.Args.RunID, "hook", job.Args.Name, "err", cause)
 		return errors.Join(cause, finishErr)
 	}
@@ -472,6 +482,7 @@ func (w *HookWorker) Work(ctx context.Context, job *river.Job[HookArgs]) error {
 	if err := w.finishWithin(done, job.Args.RunID, "succeeded", "", status); err != nil {
 		return err
 	}
+	w.metrics.Hook(ctx, "succeeded")
 	slog.InfoContext(ctx, "deploy hook succeeded", "event", "deploy.hook_succeeded", "deploy_id", job.Args.RunID, "hook", job.Args.Name)
 	return nil
 }
