@@ -458,7 +458,7 @@ function ReplaceKeyForm({ host, open, version, onClose, onConflict }: { host: Re
   });
 
   return (
-    <form noValidate onSubmit={(event) => event.preventDefault()}>
+    <form className="pb-connect" noValidate onSubmit={(event) => event.preventDefault()}>
       <FormAlert errors={errors} />
       <p className="pg-note">
         {host.replaceNote}{' '}
