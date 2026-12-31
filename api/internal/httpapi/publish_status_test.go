@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -356,7 +357,7 @@ func TestPublishStatusFollowsRunAndTokenPermissions(t *testing.T) {
 		{name: "administrator", token: adminToken, wantStatus: http.StatusOK, wantSummaries: []string{"Published 'Editor piece'", "Published 'Admin piece'"}},
 		{name: "editor", token: editorToken, wantStatus: http.StatusOK, wantSummaries: []string{"Published 'Editor piece'", "Published 'Admin piece'"}},
 		{name: "custom run role blanked", token: customToken, wantStatus: http.StatusOK, wantSummaries: []string{"", ""}},
-		{name: "scoped token", token: scopedToken, wantStatus: http.StatusOK, wantSummaries: []string{"Published 'Admin piece'"}, wantHidden: 1},
+		{name: "scoped token", token: scopedToken, wantStatus: http.StatusOK, wantSummaries: []string{""}, wantHidden: 1},
 		{name: "without entries read", token: noReadToken, wantStatus: http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -709,5 +710,56 @@ func TestPublishStatusNamesARunningBuildThatIsNotUploadedAsTheOnlyRun(t *testing
 	run := insertRunningPublish(t, pool, "publish", `{"id":1,"kind":"publish","summary":"Published 'One'","at":"2026-01-01T00:00:00Z"}`)
 	if got := statusOf(t, app); got.State != "held" || got.RunID == nil || *got.RunID != run {
 		t.Fatalf("status = %+v, want held with the running build %d", got, run)
+	}
+}
+
+func TestPublishStatusNamesOnlyWhatAScopedTokenMayOpen(t *testing.T) {
+	app, pool := staticStatusApp(t, uploadsConfigured)
+	store := auth.NewStore(pool)
+	owner, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Owner", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create owner: %v", err)
+	}
+	writer, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Writer", auth.RoleAuthor)
+	if err != nil {
+		t.Fatalf("create writer: %v", err)
+	}
+	connectStatusHost(t, pool, false)
+	own := insertStatusEntry(t, pool, "own", owner.ID)
+	foreign := insertStatusEntry(t, pool, "foreign", writer.ID)
+	insertFinishedPublish(t, pool, owner.ID, "Created redirect '/held/'", skippedPayload(heldChange(owner.ID, "Created redirect '/held/'")), true)
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &owner.ID, Summary: "Created redirect '/project-x/'"})
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &owner.ID, Summary: "Published 'Foreign'", EntryID: &foreign})
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &owner.ID, Summary: "Published 'Own'", EntryID: &own})
+
+	for _, tc := range []struct {
+		name   string
+		scopes []string
+		want   []string
+	}{
+		{"entries:read", []string{string(auth.CapEntriesRead)}, []string{"Published 'Own'"}},
+		{"entries:read and edit any", []string{string(auth.CapEntriesRead), string(auth.CapEntriesEditAny)}, []string{"Published 'Foreign'", "Published 'Own'"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token, _, err := store.IssueToken(t.Context(), owner.ID, auth.Credential{}, auth.NewToken{Name: "scoped", Scopes: tc.scopes})
+			if err != nil {
+				t.Fatalf("create token: %v", err)
+			}
+			status, body := request(t, app, http.MethodGet, "/api/v1/admin/publish-status", token, "")
+			if status != http.StatusOK {
+				t.Fatalf("status = %d body %s, want 200", status, body)
+			}
+			got := decodePublishStatus(t, body)
+			named := []string{}
+			for _, change := range got.Changes {
+				if change.Summary != "" {
+					named = append(named, change.Summary)
+				}
+			}
+			slices.Sort(named)
+			if len(got.Changes) != 4 || got.Hidden != 0 || !slices.Equal(named, tc.want) {
+				t.Fatalf("listed %d hidden %d named %q, want 4, 0 and %q", len(got.Changes), got.Hidden, named, tc.want)
+			}
+		})
 	}
 }

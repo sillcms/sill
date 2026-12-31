@@ -375,6 +375,11 @@ func publishStatusChangesFor(ctx context.Context, tx pgx.Tx, u *auth.User, rows 
 	}
 	out := []publishStatusChange{}
 	for _, row := range visible {
+		// A token gets no more than its scopes, also about its owner's own
+		// changes: past the entries it may open, the run list's blanking holds.
+		if u.Scopes != nil && row.EntryID == nil {
+			row.Summary = runFor(u, deploy.Run{Kind: row.Kind, Summary: row.Summary}).Summary
+		}
 		out = append(out, row.publishStatusChange)
 	}
 	return out, hidden, nil
