@@ -42,7 +42,7 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive deploy.Mo
 				AccountID: cfg.CloudflareAccountID, Token: string(cfg.CloudflareAPIToken),
 				Project: cfg.CloudflarePagesProject, Branch: cfg.CloudflarePagesBranch,
 				SiteURL: cfg.SiteURL, Active: staticActive, Connections: hostConnections,
-				Host: deploy.NewCloudflareHost(nil),
+				Host: deploy.NewCloudflareHost(nil), Hosts: deploy.DefaultPublishingHosts(),
 			}
 		}
 	}

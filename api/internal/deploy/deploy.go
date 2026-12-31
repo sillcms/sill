@@ -475,7 +475,14 @@ func (n *Notifier) TriggerTx(ctx context.Context, tx pgx.Tx, change Change) erro
 	if err := RecordChangeTx(ctx, tx, change); err != nil {
 		return err
 	}
-	_, err = n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "manual"}, nil)
+	inserted, err := n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "manual"}, nil)
+	if err != nil {
+		return err
+	}
+	// A manual request must not wait for a host's automatic rate-limit retry.
+	if inserted.Job.State == rivertype.JobStateScheduled {
+		_, err = n.client.JobRetryTx(ctx, tx, inserted.Job.ID)
+	}
 	return err
 }
 
@@ -648,6 +655,10 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	notifyDeploy(context.WithoutCancel(ctx), w.pool, run.id, status)
 	if publishErr != nil {
 		slog.ErrorContext(ctx, "deploy failed", "event", "deploy.failed", "deploy_id", run.id, "err", publishErr)
+		var limited *NetlifyRateLimit
+		if errors.As(publishErr, &limited) {
+			return river.JobSnooze(limited.After)
+		}
 		if !run.connectionGone {
 			return publishErr
 		}
