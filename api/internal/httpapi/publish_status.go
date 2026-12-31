@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"errors"
+	"sort"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
@@ -30,6 +33,26 @@ type publishStatus struct {
 	Hidden     int                   `json:"hidden"`
 }
 
+type publishStatusRow struct {
+	publishStatusChange
+	order int64
+}
+
+type publishStatusPayload struct {
+	Changes []struct {
+		ID      int64      `json:"id"`
+		Kind    string     `json:"kind"`
+		ActorID *uuid.UUID `json:"actor_id"`
+		EntryID *uuid.UUID `json:"entry_id"`
+		Summary string     `json:"summary"`
+		At      time.Time  `json:"at"`
+	} `json:"changes"`
+}
+
+func countsAsPublishChange(kind string) bool {
+	return kind != deploy.KindTagsOnly && kind != deploy.KindRepurge
+}
+
 // registerPublishStatusRoute mounts the shell's polling route before the
 // authenticated admin group so its passive session middleware does not count
 // the poll as activity.
@@ -39,61 +62,201 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 		Passive:      true,
 	})
 	app.Get("/api/v1/admin/publish-status", passiveAuth, auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		out := publishStatus{State: "idle", Now: time.Now(), Changes: []publishStatusChange{}}
 		if d.Settings == nil {
-			return sendData(c, fiber.StatusOK, publishStatus{State: "idle", Now: time.Now(), Changes: []publishStatusChange{}})
+			return sendData(c, fiber.StatusOK, out)
 		}
 		mode, err := d.Settings.RenderMode(c.Context())
 		if err != nil {
 			return err
 		}
 		if mode != settings.RenderStatic {
-			return sendData(c, fiber.StatusOK, publishStatus{State: "idle", Now: time.Now(), Changes: []publishStatusChange{}})
-		}
-
-		var count int
-		if err := d.Pool.QueryRow(c.Context(), `SELECT count(*) FROM pending_publish_changes
-			WHERE kind <> $1 AND kind <> $2`, deploy.KindTagsOnly, deploy.KindRepurge).Scan(&count); err != nil {
-			return err
-		}
-		out := publishStatus{State: "idle", Now: time.Now(), Changes: []publishStatusChange{}}
-		if count == 0 {
 			return sendData(c, fiber.StatusOK, out)
 		}
 
-		var goesLiveAt *time.Time
-		if err := d.Pool.QueryRow(c.Context(), `SELECT scheduled_at FROM river_job
-			WHERE kind = 'static_deploy' AND state IN ('available', 'pending', 'retryable', 'scheduled')
-			AND COALESCE((args->>'address_purge')::boolean, false) = false
-			ORDER BY scheduled_at, id LIMIT 1`).Scan(&goesLiveAt); err != nil {
-			return err
-		}
-		out.State = "waiting"
-		out.Count = count
-		out.GoesLiveAt = goesLiveAt
-
-		rows, err := d.Pool.Query(c.Context(), `SELECT c.kind, c.actor_id, users.name, c.summary, c.created_at, c.entry_id
-			FROM pending_publish_changes c LEFT JOIN users ON users.id = c.actor_id
-			WHERE c.kind <> $1 AND c.kind <> $2
-			ORDER BY c.id DESC LIMIT 50`, deploy.KindTagsOnly, deploy.KindRepurge)
+		pending, err := pendingPublishStatusChanges(c, d)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var change publishStatusChange
-			var actorID *uuid.UUID
-			var actorName *string
-			if err := rows.Scan(&change.Kind, &actorID, &actorName, &change.Summary, &change.CreatedAt, &change.EntryID); err != nil {
+		running, runID, err := runningPublishStatusChanges(c, d)
+		if err != nil {
+			return err
+		}
+		switch {
+		case runID != nil:
+			out.State = "publishing"
+			out.Count = len(running)
+			out.More = len(pending)
+			out.RunID = runID
+			out.Changes = mergePublishStatusChanges(pending, running)
+		case len(pending) != 0:
+			out.State = "waiting"
+			out.Count = len(pending)
+			out.Changes = changesForAnswer(pending)
+			out.GoesLiveAt, err = queuedPublishStart(c, d)
+			if err != nil {
 				return err
 			}
-			if actorID != nil && actorName != nil {
-				change.Actor = &deploy.RunActor{ID: *actorID, Name: *actorName}
-			}
-			out.Changes = append(out.Changes, change)
-		}
-		if err := rows.Err(); err != nil {
-			return err
 		}
 		return sendData(c, fiber.StatusOK, out)
 	})
+}
+
+func pendingPublishStatusChanges(c fiber.Ctx, d Deps) ([]publishStatusRow, error) {
+	rows, err := d.Pool.Query(c.Context(), `SELECT c.id, c.kind, c.actor_id, users.name, c.summary, c.created_at, c.entry_id
+		FROM pending_publish_changes c LEFT JOIN users ON users.id = c.actor_id
+		WHERE c.kind <> $1 AND c.kind <> $2
+		ORDER BY c.id`, deploy.KindTagsOnly, deploy.KindRepurge)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []publishStatusRow{}
+	for rows.Next() {
+		change, order, err := scanPublishStatusRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		change.order = order
+		out = append(out, change)
+	}
+	return out, rows.Err()
+}
+
+type publishStatusScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanPublishStatusRow(row publishStatusScanner) (publishStatusRow, int64, error) {
+	var change publishStatusRow
+	var order int64
+	var actorID *uuid.UUID
+	var actorName *string
+	err := row.Scan(&order, &change.Kind, &actorID, &actorName, &change.Summary, &change.CreatedAt, &change.EntryID)
+	if actorID != nil && actorName != nil {
+		change.Actor = &deploy.RunActor{ID: *actorID, Name: *actorName}
+	}
+	return change, order, err
+}
+
+func runningPublishStatusChanges(c fiber.Ctx, d Deps) ([]publishStatusRow, *int64, error) {
+	var runID int64
+	var payload publishStatusPayload
+	err := d.Pool.QueryRow(c.Context(), `SELECT id, payload FROM deploys
+		WHERE status = 'running' AND kind IN ('unknown', 'publish', 'republish') AND payload IS NOT NULL
+		ORDER BY id DESC LIMIT 1`).Scan(&runID, &payload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	out := []publishStatusRow{}
+	for _, c := range payload.Changes {
+		if !countsAsPublishChange(c.Kind) {
+			continue
+		}
+		row := publishStatusRow{
+			order: c.ID,
+			publishStatusChange: publishStatusChange{
+				Kind:      c.Kind,
+				Summary:   c.Summary,
+				CreatedAt: c.At,
+				EntryID:   c.EntryID,
+			},
+		}
+		if c.ActorID != nil {
+			row.Actor = &deploy.RunActor{ID: *c.ActorID}
+		}
+		out = append(out, row)
+	}
+	if err := fillPublishStatusActors(c, d, out); err != nil {
+		return nil, nil, err
+	}
+	return out, &runID, nil
+}
+
+func fillPublishStatusActors(c fiber.Ctx, d Deps, rows []publishStatusRow) error {
+	ids := []uuid.UUID{}
+	seen := map[uuid.UUID]bool{}
+	for _, row := range rows {
+		if row.Actor == nil || seen[row.Actor.ID] {
+			continue
+		}
+		seen[row.Actor.ID] = true
+		ids = append(ids, row.Actor.ID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	names := map[uuid.UUID]string{}
+	queried, err := d.Pool.Query(c.Context(), `SELECT id, name FROM users WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return err
+	}
+	defer queried.Close()
+	for queried.Next() {
+		var id uuid.UUID
+		var name string
+		if err := queried.Scan(&id, &name); err != nil {
+			return err
+		}
+		names[id] = name
+	}
+	if err := queried.Err(); err != nil {
+		return err
+	}
+	for i := range rows {
+		if rows[i].Actor == nil {
+			continue
+		}
+		name, ok := names[rows[i].Actor.ID]
+		if !ok {
+			rows[i].Actor = nil
+			continue
+		}
+		rows[i].Actor.Name = name
+	}
+	return nil
+}
+
+func queuedPublishStart(c fiber.Ctx, d Deps) (*time.Time, error) {
+	var at *time.Time
+	err := d.Pool.QueryRow(c.Context(), `SELECT scheduled_at FROM river_job
+		WHERE kind = 'static_deploy' AND state IN ('available', 'pending', 'retryable', 'scheduled')
+		AND COALESCE((args->>'address_purge')::boolean, false) = false
+		ORDER BY scheduled_at, id LIMIT 1`).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return at, err
+}
+
+func mergePublishStatusChanges(first, second []publishStatusRow) []publishStatusChange {
+	all := append(append([]publishStatusRow{}, first...), second...)
+	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].CreatedAt.Equal(all[j].CreatedAt) {
+			return all[i].order > all[j].order
+		}
+		return all[i].CreatedAt.After(all[j].CreatedAt)
+	})
+	return changesForAnswer(all)
+}
+
+func changesForAnswer(rows []publishStatusRow) []publishStatusChange {
+	rows = append([]publishStatusRow{}, rows...)
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].CreatedAt.Equal(rows[j].CreatedAt) {
+			return rows[i].order > rows[j].order
+		}
+		return rows[i].CreatedAt.After(rows[j].CreatedAt)
+	})
+	out := []publishStatusChange{}
+	for i, row := range rows {
+		if i == 50 {
+			break
+		}
+		out = append(out, row.publishStatusChange)
+	}
+	return out
 }

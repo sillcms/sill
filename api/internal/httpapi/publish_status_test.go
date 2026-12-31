@@ -106,3 +106,42 @@ func TestPublishStatusWaitingCountsOnlyContentChangesNewestFirst(t *testing.T) {
 		t.Fatalf("first actor = %+v, want %s", got.Changes[0].Actor, actor)
 	}
 }
+
+func TestPublishStatusPublishingSeparatesChangesThatArriveDuringTheBuild(t *testing.T) {
+	app, pool := staticStatusApp(t)
+	var actor uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users LIMIT 1`).Scan(&actor); err != nil {
+		t.Fatalf("read actor: %v", err)
+	}
+	payload := `{
+		"tags":[{"tag":"site","changed_at":"2026-01-01T00:00:00Z","since":"2026-01-01T00:00:00Z"}],
+		"changes":[
+			{"id":1,"kind":"publish","actor_id":"` + actor.String() + `","summary":"Published 'One'","at":"2026-01-01T00:00:00Z"},
+			{"id":2,"kind":"publish","actor_id":"` + actor.String() + `","summary":"Updated 'Two'","at":"2026-01-01T00:01:00Z"},
+			{"id":3,"kind":"tags_only","summary":"","at":"2026-01-01T00:02:00Z"}
+		],"address_purge":false}`
+	var runID int64
+	if err := pool.QueryRow(t.Context(), `INSERT INTO deploys (status, kind, summary, payload, static_build)
+		VALUES ('running', 'publish', 'Updated ''Two'' and 1 more change', $1, true) RETURNING id`, payload).Scan(&runID); err != nil {
+		t.Fatalf("insert running publish: %v", err)
+	}
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &actor, Summary: "Published 'Three'"})
+
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/publish-status", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body %s, want 200", status, body)
+	}
+	got := decodePublishStatus(t, body)
+	if got.State != "publishing" || got.Count != 2 || got.More != 1 {
+		t.Fatalf("status = %+v, want publishing 2 with 1 more", got)
+	}
+	if got.RunID == nil || *got.RunID != runID {
+		t.Fatalf("run_id = %v, want %d", got.RunID, runID)
+	}
+	if got.GoesLiveAt != nil {
+		t.Fatalf("goes_live_at = %v, want null while publishing", got.GoesLiveAt)
+	}
+	if len(got.Changes) != 3 || got.Changes[0].Summary != "Published 'Three'" || got.Changes[1].Summary != "Updated 'Two'" || got.Changes[2].Summary != "Published 'One'" {
+		t.Fatalf("changes = %+v, want the later change and the build's two changes newest first", got.Changes)
+	}
+}
