@@ -9,6 +9,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/logging"
+	"gocms/api/internal/monitoring"
 )
 
 type monitoringSource interface {
@@ -16,13 +17,40 @@ type monitoringSource interface {
 	TestLog(context.Context) (logging.MonitoringTestResult, error)
 }
 
+type monitoringConnectionStore interface {
+	Connection(context.Context) (monitoring.Connection, error)
+}
+
+type monitoringStatusAnswer struct {
+	Logs       logging.SignalStatus   `json:"logs"`
+	Metrics    logging.SignalStatus   `json:"metrics"`
+	Source     string                 `json:"source"`
+	Connection *monitoring.Connection `json:"connection"`
+}
+
 func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/monitoring", auth.Require(auth.CapIntegrationsManage), func(c fiber.Ctx) error {
-		var status logging.MonitoringStatus
+		var runtime logging.MonitoringStatus
 		if d.Monitoring != nil {
-			status = d.Monitoring.Status()
+			runtime = d.Monitoring.Status()
 		}
-		return sendData(c, fiber.StatusOK, status)
+		answer := monitoringStatusAnswer{Logs: runtime.Logs, Metrics: runtime.Metrics}
+		if d.MonitoringConnections != nil {
+			connection, err := d.MonitoringConnections.Connection(c.Context())
+			if err != nil && !errors.Is(err, monitoring.ErrNoConnection) {
+				return err
+			}
+			if err == nil {
+				answer.Connection = &connection
+			}
+		}
+		switch {
+		case d.MonitoringEnvironment:
+			answer.Source = "environment"
+		case answer.Connection != nil:
+			answer.Source = "admin"
+		}
+		return sendData(c, fiber.StatusOK, answer)
 	})
 
 	limitTests := limitBy(auth.NewRateLimiter(10, 10*time.Minute), byUser, "too many test logs; try again in a few minutes")

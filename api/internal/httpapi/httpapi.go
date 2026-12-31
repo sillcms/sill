@@ -169,6 +169,12 @@ type Deps struct {
 	// Monitoring is this server's OTLP export state and test sender. Nil means
 	// the test route sends nothing.
 	Monitoring monitoringSource
+	// MonitoringConnections stores the one monitoring service connection the
+	// admin manages. Nil keeps only the read route.
+	MonitoringConnections monitoringConnectionStore
+	// MonitoringEnvironment reports that an OTEL endpoint variable chooses the
+	// monitoring service, so it wins over the stored connection.
+	MonitoringEnvironment bool
 }
 
 func New(d Deps) *fiber.App {
