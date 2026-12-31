@@ -28,6 +28,16 @@ func (m *Instruments) ObserveJobs(pool *pgxpool.Pool) error {
 	if m == nil {
 		return nil
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.jobsPool = pool
+	if set := m.state.Load(); set != nil {
+		return set.observeJobs(pool)
+	}
+	return nil
+}
+
+func (m *instrumentSet) observeJobs(pool *pgxpool.Pool) error {
 	_, err := m.meter.Int64ObservableGauge("cms.jobs.count", metric.WithUnit("{job}"), metric.WithInt64Callback(func(ctx context.Context, observer metric.Int64Observer) error {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
@@ -62,6 +72,16 @@ func (m *Instruments) ObservePool(pool *pgxpool.Pool) error {
 	if m == nil {
 		return nil
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pool = pool
+	if set := m.state.Load(); set != nil {
+		return set.observePool(pool)
+	}
+	return nil
+}
+
+func (m *instrumentSet) observePool(pool *pgxpool.Pool) error {
 	count, err := m.meter.Int64ObservableUpDownCounter("db.client.connection.count", metric.WithUnit("{connection}"))
 	if err != nil {
 		return fmt.Errorf("pool connection count: %w", err)

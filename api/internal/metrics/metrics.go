@@ -6,13 +6,27 @@ package metrics
 import (
 	"context"
 	"fmt"
+	"sync"
+	"sync/atomic"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Instruments is nil without a metrics endpoint. Every method but HTTP works on nil.
+// Instruments is nil only when no provider ever existed. Its instruments
+// follow monitoring exporter swaps; with the no-op provider recording is a
+// cheap atomic read and a no-op instrument call.
 type Instruments struct {
+	state    atomic.Pointer[instrumentSet]
+	mu       sync.Mutex
+	jobsPool *pgxpool.Pool
+	pool     *pgxpool.Pool
+}
+
+type instrumentSet struct {
 	meter   metric.Meter
 	mail    metric.Int64Counter
 	hook    metric.Int64Counter
@@ -25,7 +39,45 @@ func New(provider metric.MeterProvider) (*Instruments, error) {
 	if provider == nil {
 		return nil, nil
 	}
-	m := &Instruments{meter: provider.Meter("gocms/api/internal/metrics")}
+	m := &Instruments{}
+	if err := m.Rebind(provider); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// Rebind moves every instrument and registered observation to provider. A nil
+// provider means the no-op provider: nothing is collected and no observation
+// query runs.
+func (m *Instruments) Rebind(provider metric.MeterProvider) error {
+	if m == nil {
+		return nil
+	}
+	if provider == nil {
+		provider = noop.NewMeterProvider()
+	}
+	set, err := newInstrumentSet(provider)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.jobsPool != nil {
+		if err := set.observeJobs(m.jobsPool); err != nil {
+			return err
+		}
+	}
+	if m.pool != nil {
+		if err := set.observePool(m.pool); err != nil {
+			return err
+		}
+	}
+	m.state.Store(set)
+	return nil
+}
+
+func newInstrumentSet(provider metric.MeterProvider) (*instrumentSet, error) {
+	m := &instrumentSet{meter: provider.Meter("gocms/api/internal/metrics")}
 	var err error
 	m.mail, err = m.meter.Int64Counter("cms.mail.messages", metric.WithUnit("{message}"))
 	if err != nil {
@@ -50,20 +102,27 @@ func New(provider metric.MeterProvider) (*Instruments, error) {
 	return m, nil
 }
 
+func (m *Instruments) current() *instrumentSet {
+	if m == nil {
+		return nil
+	}
+	return m.state.Load()
+}
+
 func (m *Instruments) Mail(ctx context.Context, result string) {
-	if m != nil {
-		m.mail.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+	if set := m.current(); set != nil {
+		set.mail.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 	}
 }
 
 func (m *Instruments) Publish(ctx context.Context, result string) {
-	if m != nil {
-		m.publish.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+	if set := m.current(); set != nil {
+		set.publish.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 	}
 }
 
 func (m *Instruments) Hook(ctx context.Context, result string) {
-	if m != nil {
-		m.hook.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+	if set := m.current(); set != nil {
+		set.hook.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 	}
 }
