@@ -6,7 +6,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/rea
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
-import { MONITORING_FAILURE_TEXT, type MonitoringStatus } from './monitoring';
+import { MONITORING_FAILURE_TEXT, monitoringKeys, type MonitoringStatus } from './monitoring';
 import { routeTree } from './routeTree.gen';
 import { profileFor } from './test-capabilities';
 
@@ -89,7 +89,7 @@ async function mount(role: Profile['role'], path = '/integrations/monitoring') {
       </QueryClientProvider>,
     );
   });
-  return { host, unmount: () => act(async () => mounted.unmount()) };
+  return { client, host, unmount: () => act(async () => mounted.unmount()) };
 }
 
 async function until(check: () => boolean, what: string) {
@@ -208,6 +208,20 @@ test('a failed refresh says so and keeps the rows, the button and its focus', as
     await until(() => text().includes('Could not load the monitoring status.'), 'the failed refresh');
     expect(text()).toContain('Last accepted');
     expect(document.activeElement).toBe(button);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a failed refresh says so while both signals are off', async () => {
+  const api = fakeApi(status(signal({ on: false, host: '' }), signal({ on: false, host: '' })));
+  const page = await mount('administrator');
+  try {
+    await until(() => text().includes('Nothing is sent.'), 'the empty state');
+    api.goDown();
+    await act(async () => page.client.invalidateQueries({ queryKey: monitoringKeys.all }));
+    await until(() => text().includes('Could not load the monitoring status.'), 'the failed refresh');
+    expect(text()).toContain('Nothing is sent.');
   } finally {
     await page.unmount();
   }

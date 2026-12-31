@@ -36,9 +36,9 @@ function MonitoringContent({ status, testAnswer, testing, onTest }: { status: Us
   const failed = status.isError && <LoadError what="the monitoring status" onRetry={() => void status.refetch()} />;
   if (!status.data) return failed;
   if (!status.data.logs.on && !status.data.metrics.on) {
-    return <EmptyState title="Nothing is sent. Set OTEL_EXPORTER_OTLP_ENDPOINT on the server and restart Sill.">
+    return <>{failed}<EmptyState title="Nothing is sent. Set OTEL_EXPORTER_OTLP_ENDPOINT on the server and restart Sill.">
       <a href={GUIDE_URL} target="_blank" rel="noreferrer">Logging guide</a>
-    </EmptyState>;
+    </EmptyState></>;
   }
   return <>{failed}<Card title="Status" className="integration-category">
     <ul>

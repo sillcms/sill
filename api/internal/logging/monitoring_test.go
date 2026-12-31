@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -504,5 +505,105 @@ func TestMonitoringTestLogKeepsItsOwnFailure(t *testing.T) {
 		if result.Accepted || result.Failure != "key_refused" {
 			t.Fatalf("result = %+v, want key_refused", result)
 		}
+	}
+}
+
+func TestMonitoringWarningIsAccepted(t *testing.T) {
+	logs, err := proto.Marshal(&collogpb.ExportLogsServiceResponse{PartialSuccess: &collogpb.ExportLogsPartialSuccess{ErrorMessage: "use a newer version"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics, err := proto.Marshal(&colmetricpb.ExportMetricsServiceResponse{PartialSuccess: &colmetricpb.ExportMetricsPartialSuccess{ErrorMessage: "use a newer version"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		if strings.HasSuffix(r.URL.Path, "/logs") {
+			_, _ = w.Write(logs)
+			return
+		}
+		_, _ = w.Write(metrics)
+	}))
+	defer collector.Close()
+	shutdown, monitor := monitoringSetup(t, collector.URL)
+
+	result, err := monitor.TestLog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Accepted {
+		t.Fatalf("result = %+v, want accepted", result)
+	}
+	counter, err := otel.GetMeterProvider().Meter("monitoring-test").Int64Counter("monitoring.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter.Add(t.Context(), 1)
+	_ = shutdown(context.Background())
+	for name, status := range map[string]SignalStatus{"logs": monitor.Status().Logs, "metrics": monitor.Status().Metrics} {
+		if status.Failure != "" || status.LastAcceptedAt == nil {
+			t.Errorf("%s status = %+v, want accepted", name, status)
+		}
+	}
+}
+
+func TestMonitoringRedirects(t *testing.T) {
+	for _, tc := range []struct {
+		status   int
+		accepted bool
+	}{
+		// 302 turns the POST into a GET, so the page behind it never gets the log.
+		{http.StatusFound, false},
+		{http.StatusTemporaryRedirect, true},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/login" {
+					http.Redirect(w, r, "/login", tc.status)
+				}
+			}))
+			defer collector.Close()
+			shutdown, monitor := monitoringLogsSetup(t, collector.URL)
+			defer func() { _ = shutdown(context.Background()) }()
+
+			result, err := monitor.TestLog(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := MonitoringTestResult{Accepted: tc.accepted}
+			if !tc.accepted {
+				want.Failure = "not_found"
+			}
+			if result != want {
+				t.Fatalf("result = %+v, want %+v", result, want)
+			}
+		})
+	}
+}
+
+func TestMonitoringRunsOneTestLogAtATime(t *testing.T) {
+	arrived, answer := make(chan struct{}), make(chan struct{})
+	collector := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		arrived <- struct{}{}
+		<-answer
+	}))
+	defer collector.Close()
+	shutdown, monitor := monitoringLogsSetup(t, collector.URL)
+	defer func() { _ = shutdown(context.Background()) }()
+
+	first := make(chan error, 1)
+	go func() {
+		_, err := monitor.TestLog(context.Background())
+		first <- err
+	}()
+	<-arrived
+	_, err := monitor.TestLog(t.Context())
+	close(answer)
+	if !errors.Is(err, ErrMonitoringTestRunning) {
+		t.Errorf("second test log = %v, want %v", err, ErrMonitoringTestRunning)
+	}
+	if err := <-first; err != nil {
+		t.Errorf("first test log = %v", err)
 	}
 }

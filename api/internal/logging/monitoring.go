@@ -139,7 +139,9 @@ func (p *captureProcessor) Enabled(context.Context, otellog.EnabledParameters) b
 func (p *captureProcessor) OnEmit(ctx context.Context, record *otellog.Record) error {
 	err := p.exporter.Export(ctx, []otellog.Record{*record})
 	p.mu.Lock()
-	p.lastErr = err
+	if !p.exporter.watcher.accepted(err) {
+		p.lastErr = err
+	}
 	p.mu.Unlock()
 	return err
 }
@@ -216,7 +218,7 @@ func (e *statusLogExporter) Export(ctx context.Context, records []otellog.Record
 		defer cancel()
 	}
 	err := e.exporter.Export(ctx, records)
-	if err == nil {
+	if e.watcher.accepted(err) {
 		e.status.accepted()
 	} else {
 		e.status.failed(e.watcher.failureCode())
@@ -254,7 +256,7 @@ func (e *statusMetricExporter) Export(ctx context.Context, metrics *metricdata.R
 		defer cancel()
 	}
 	err := e.exporter.Export(ctx, metrics)
-	if err == nil {
+	if e.watcher.accepted(err) {
 		e.status.accepted()
 	} else {
 		e.status.failed(e.watcher.failureCode())
@@ -272,16 +274,17 @@ func (e *statusMetricExporter) Shutdown(ctx context.Context) error {
 
 type observedTransport struct {
 	base       http.RoundTripper
-	partial    func([]byte) bool
+	partial    func([]byte) (rejected, warned bool)
 	timeout    time.Duration
 	mu         sync.Mutex
 	status     int
 	err        error
 	bodyErr    error
 	partialHit bool
+	warned     bool
 }
 
-func newObservedTransport(base http.RoundTripper, partial func([]byte) bool, timeout time.Duration) *observedTransport {
+func newObservedTransport(base http.RoundTripper, partial func([]byte) (rejected, warned bool), timeout time.Duration) *observedTransport {
 	return &observedTransport{base: base, partial: partial, timeout: timeout}
 }
 
@@ -291,7 +294,16 @@ func (t *observedTransport) reset() {
 	t.err = nil
 	t.bodyErr = nil
 	t.partialHit = false
+	t.warned = false
 	t.mu.Unlock()
+}
+
+// accepted reports whether the service took everything. OTLP allows a warning
+// with nothing rejected, which the exporter returns as an error.
+func (t *observedTransport) accepted(err error) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return err == nil || t.warned
 }
 
 func (t *observedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -346,10 +358,12 @@ func (t *observedTransport) failureCode() string {
 			return "service_error"
 		case status >= 400 && status <= 499:
 			return "rejected"
-		case status >= 200 && status <= 299 && partial:
+		case status >= 300 && status <= 399:
+			return "not_found"
+		case partial:
 			return "rejected"
 		}
-		return "unreachable"
+		return "service_error"
 	}
 	if err != nil {
 		if isTimeoutError(err) {
@@ -438,9 +452,9 @@ func (b *captureBody) Close() error {
 
 func (b *captureBody) finish() {
 	b.done.Do(func() {
-		hit := b.transport.partial(b.buf.Bytes())
+		rejected, warned := b.transport.partial(b.buf.Bytes())
 		b.transport.mu.Lock()
-		b.transport.partialHit = hit
+		b.transport.partialHit, b.transport.warned = rejected, warned && b.transport.bodyErr == nil
 		b.transport.mu.Unlock()
 	})
 }
@@ -450,25 +464,27 @@ func isProtobufContentType(contentType string) bool {
 	return err == nil && strings.EqualFold(mediatype, "application/x-protobuf")
 }
 
-func logsPartialSuccess(data []byte) bool {
+func logsPartialSuccess(data []byte) (rejected, warned bool) {
 	var response collogpb.ExportLogsServiceResponse
 	if err := proto.Unmarshal(data, &response); err != nil {
-		return false
+		return false, false
 	}
 	partial := response.GetPartialSuccess()
-	return partial != nil && (partial.GetRejectedLogRecords() != 0 || partial.GetErrorMessage() != "")
+	rejected = partial.GetRejectedLogRecords() != 0
+	return rejected, !rejected && partial.GetErrorMessage() != ""
 }
 
-func metricsPartialSuccess(data []byte) bool {
+func metricsPartialSuccess(data []byte) (rejected, warned bool) {
 	var response colmetricpb.ExportMetricsServiceResponse
 	if err := proto.Unmarshal(data, &response); err != nil {
-		return false
+		return false, false
 	}
 	partial := response.GetPartialSuccess()
-	return partial != nil && (partial.GetRejectedDataPoints() != 0 || partial.GetErrorMessage() != "")
+	rejected = partial.GetRejectedDataPoints() != 0
+	return rejected, !rejected && partial.GetErrorMessage() != ""
 }
 
-func newOTLPHTTPClient(signal string, partial func([]byte) bool) (*http.Client, *observedTransport) {
+func newOTLPHTTPClient(signal string, partial func([]byte) (rejected, warned bool)) (*http.Client, *observedTransport) {
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
@@ -484,7 +500,19 @@ func newOTLPHTTPClient(signal string, partial func([]byte) bool) (*http.Client, 
 	}
 	timeout := otlTimeout(signal)
 	watcher := newObservedTransport(transport, partial, timeout)
-	return &http.Client{Transport: watcher}, watcher
+	return &http.Client{Transport: watcher, CheckRedirect: keepPost}, watcher
+}
+
+// keepPost stops at a redirect that would turn the export into a GET: a sign-in
+// page behind it answers 200 without having received anything.
+func keepPost(req *http.Request, via []*http.Request) error {
+	if req.Method != http.MethodPost {
+		return http.ErrUseLastResponse
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
 }
 
 func otlTimeout(signal string) time.Duration {
