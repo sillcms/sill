@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
 import { type DeployHook, type DeployRun, deployKeys } from './deploys';
 import { homeKeys } from './home';
+import { PAGES_PROJECT_MISSING } from './publishing-host';
 import { routeTree } from './routeTree.gen';
 import { siteZipKeys } from './sitezip';
 
@@ -1056,6 +1057,30 @@ test('a replacement key refusal is shown on the key field', async () => {
   expect(key.closest('.ui-field')?.textContent).toContain(message);
   expect(document.activeElement).toBe(key);
 });
+
+for (const gone of [
+  { kind: 'cloudflare', reason: PAGES_PROJECT_MISSING },
+  { kind: 'netlify', reason: 'The Netlify site does not exist.' },
+]) {
+  test(`disconnect doesn't promise that a deleted ${gone.kind} site stays online`, async () => {
+    fakeApi((url) => {
+      if (url.pathname.endsWith('/integrations/publishing')) {
+        return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ kind: gone.kind, last_failed_at: '2026-12-17T10:02:00Z', last_failure_reason: gone.reason }) });
+      }
+      if (url.pathname.endsWith('/deploys/live')) return json({ live: run({ id: 1 }), latest_failed: null });
+      if (url.pathname.endsWith('/deploys')) return json([run({ id: 1 })]);
+      if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+      return undefined;
+    });
+    const { host } = await mount('administrator', '/publishing');
+    await waitFor(() => button(host, 'Disconnect') !== undefined, 'the disconnect button');
+    expect(host.textContent).toContain('no longer exists');
+    await act(async () => button(host, 'Disconnect')?.click());
+    await waitFor(() => document.querySelector('[role="alertdialog"]') !== null, 'the disconnect question');
+    expect(dialog().textContent).toContain('Sill deletes the key and stops publishing there.');
+    expect(dialog().textContent).not.toContain('stays online');
+  });
+}
 
 test('disconnect asks first, cancel keeps the connection and confirm removes it', async () => {
   let status: unknown = { connected: true, environment: null, connection: hostConnection() };

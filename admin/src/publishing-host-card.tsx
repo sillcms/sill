@@ -248,6 +248,7 @@ function ConnectedHostCard({
   const publishing = off || !running || (running.kind !== 'republish' && !connection.auto_publish) ? undefined : running;
   const failure = off ? null : connectionFailure(connection);
   const failed = failure !== null;
+  const siteGone = host.failures[connectionFailure(connection) ?? '']?.hideLastGood;
   const failureText = failed ? publishFailureText(host, failure, connection.last_published_at) : '';
   const keyRefused = failure !== null && host.failures[failure]?.replaceKey;
   const keyUnreadable = connection.key === 'unreadable';
@@ -390,7 +391,7 @@ function ConnectedHostCard({
             trigger={<Button variant="danger">Disconnect</Button>}
             role="alertdialog"
             title={`Disconnect ${host.name}?`}
-            description={`Sill deletes the key and stops publishing there. The site stays online at ${connection.address} until you remove it at ${host.name}.`}
+            description={`Sill deletes the key and stops publishing there.${siteGone ? '' : ` The site stays online at ${connection.address} until you remove it at ${host.name}.`}`}
           >
             <div className="pg-row pg-end">
               <Button onClick={() => setDisconnectOpen(false)}>Keep connected</Button>
