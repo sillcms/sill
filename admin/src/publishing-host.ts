@@ -38,6 +38,7 @@ type HostDescription = {
   keyPage: string;
   steps: string[];
   keyNote: string;
+  replaceNote: string;
   guide: string;
   guideLabel: string;
   accepted: string;
@@ -58,6 +59,7 @@ export const publishingHosts: HostDescription[] = [
       'Under Account Resources pick only your account, then create the token and copy it.',
     ],
     keyNote: 'Create a Direct Upload project at Cloudflare first. Such a project cannot be switched to Git later.',
+    replaceNote: 'Create a new key with the same permission: Account, Cloudflare Pages, Edit.',
     guide: 'https://developers.cloudflare.com/pages/get-started/direct-upload/',
     guideLabel: "Cloudflare's Direct Upload guide",
     accepted: 'Cloudflare accepted the key. Choose the project.',
@@ -85,6 +87,7 @@ export const publishingHosts: HostDescription[] = [
       'When your team signs in through SSO, allow the token for that team.',
     ],
     keyNote: 'The key reaches everything in that Netlify account. Netlify offers no narrower one.',
+    replaceNote: 'Create a new key from the same Netlify account. It reaches everything in that account.',
     guide: 'https://github.com/sillcms/sill/blob/main/docs/guides/publish-to-netlify.md',
     guideLabel: 'Publish to Netlify guide',
     accepted: 'Netlify accepted the key. Choose the site.',
@@ -106,11 +109,10 @@ export type PublishingHost = typeof publishingHosts[number];
 export function publishingHost(kind: string, label: string) {
   const failures: Record<string, HostFailure> = {};
   return publishingHosts.find((host) => host.kind === kind) ?? {
-    failures, name: label, projectLabel: 'Project', keyNote: 'Create a replacement key at the connected host.',
-    guide: '', guideLabel: '',
+    failures, name: label, projectLabel: 'Project', replaceNote: 'Create a replacement key at the connected host.',
+    keyHost: label, keyPage: '',
   };
 }
-
 
 export function isPublishingHostFailure(kind: string, reason: string): boolean {
   return Boolean(publishingHosts.find((host) => host.kind === kind)?.failures[reason]);

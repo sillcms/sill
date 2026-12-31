@@ -31,7 +31,7 @@ Sign in to Sill as an administrator after [configuring Sill](#configure-sill).
 2. Follow the key steps in the dialog: open **User settings > Applications > Personal access tokens** at Netlify, choose **New access token**, and give it a name and an expiry date. If your team signs in through SSO, allow the token for that team. The key reaches everything in that Netlify account; Netlify offers no narrower one.
 3. Paste the key and choose **Check key**. No account ID is needed. Sill keeps the key in the field if the check fails, with the error above the form or beside the field.
 4. When Netlify accepts the key, choose the site and **Connect**. If the account has no site, create an empty one at Netlify, then choose **Check again**.
-5. Choose **Publish now**. After the first successful manual publish, you can turn on **Publish changes automatically**.
+5. Choose **Publish now**. The first successful publish by hand turns on **Publish changes automatically**; you can switch it off on the card.
 
 The Netlify card shows publishing progress and explains failures with a next step. **Replace key** opens a dialog for a replacement Netlify token; **Disconnect** deletes the saved key and stops uploading, but leaves the published copy at Netlify.
 

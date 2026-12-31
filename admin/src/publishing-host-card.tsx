@@ -31,7 +31,6 @@ import { Dialog } from './ui/Overlay';
 import { Select } from './ui/Select';
 import { Card, LoadError } from './ui/Page';
 
-
 export function PublishingHostCard() {
   const { data: me } = useSuspenseQuery(sessionQuery);
   const mayRead = can(me, 'integrations:read');
@@ -461,8 +460,10 @@ function ReplaceKeyForm({ host, open, version, onClose, onConflict }: { host: Re
   return (
     <form noValidate onSubmit={(event) => event.preventDefault()}>
       <FormAlert errors={errors} />
-      <p className="pg-note">{host.keyNote}</p>
-      {host.guide && <p><a href={host.guide} target="_blank" rel="noreferrer">{host.guideLabel}</a></p>}
+      <p className="pg-note">
+        {host.replaceNote}{' '}
+        {host.keyPage && <a href={host.keyPage} target="_blank" rel="noreferrer">Open API tokens at {host.keyHost}</a>}
+      </p>
       <Field label="New API token" error={errors.key?.message} description="Stored encrypted and never shown again.">
         <Input type="password" autoComplete="off" spellCheck={false} {...register('key')} />
       </Field>

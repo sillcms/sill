@@ -308,19 +308,6 @@
 }
 
 
-.pb-host-mark {
-  flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--r-md);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--rev-bg);
-  color: var(--rev-fg);
-  font-weight: 700;
-}
-
 @keyframes pb-progress-indeterminate {
   from {
     translate: -100% 0;

@@ -2204,6 +2204,9 @@ test.each(['cloudflare', 'netlify'])('%s names the connected host in every state
   expect(dialog().textContent).toContain(`Replace the ${name} key`);
   expect(dialog().textContent).toContain(`checked by ${name}`);
   expect(button(dialog(), `Replace ${name} key`)).toBeDefined();
+  // The project exists already, so nothing here may ask for a new one.
+  expect(dialog().textContent).not.toContain('Create a Direct Upload project');
+  expect(dialog().querySelector(`a[href="${kind === 'netlify' ? 'https://app.netlify.com/user/applications' : 'https://dash.cloudflare.com/profile/api-tokens'}"]`)).not.toBeNull();
   if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
   const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
   if (!key) throw new Error('missing replacement key');

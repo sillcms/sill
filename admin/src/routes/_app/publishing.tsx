@@ -677,7 +677,7 @@ const RUNS_OPTIONS = [
 function HooksCard({ onQueued }: { onQueued: () => void }) {
   const query = useQuery(deployHooksQuery);
   if (!query.isError && query.data?.length === 0) {
-    return <p className="pg-note"><a href="https://github.com/sillcms/sill/blob/main/docs/guides/caching-and-publishing.md#deploy-hooks" target="_blank" rel="noreferrer">Rebuild on another service</a> — configure a deploy hook on the server.</p>;
+    return <p className="pg-note"><a href="https://github.com/sillcms/sill/blob/main/docs/guides/caching-and-publishing.md#deploy-hooks" target="_blank" rel="noreferrer">Rebuild on another service</a>: call a service that builds the site itself after each publish.</p>;
   }
   const note = (
     <p className="pg-note">

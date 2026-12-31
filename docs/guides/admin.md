@@ -316,7 +316,6 @@ WHERE rn = 1
 ORDER BY created_at;
 ```
 
-
 ## Publishing
 
 On **Publishing**, **Connect a host** offers **Cloudflare Pages** and **Netlify**.
