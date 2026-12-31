@@ -1,14 +1,15 @@
 package metrics
 
 import (
+	"slices"
+	"strconv"
+	"time"
+
 	"github.com/gofiber/fiber/v3"
 	"github.com/valyala/fasthttp"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/semconv/v1.37.0"
-	"slices"
-	"strconv"
-	"time"
 )
 
 func (m *Instruments) HTTP() fiber.Handler {
@@ -22,12 +23,12 @@ func (m *Instruments) HTTP() fiber.Handler {
 				return err
 			}
 		}
-		m.RecordHTTP(c, time.Since(start))
+		m.recordHTTP(c, time.Since(start))
 		return nil
 	}
 }
 
-func (m *Instruments) RecordHTTP(c fiber.Ctx, elapsed time.Duration) {
+func (m *Instruments) recordHTTP(c fiber.Ctx, elapsed time.Duration) {
 	method := c.Method()
 	switch method {
 	case "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH", "QUERY":
@@ -49,6 +50,8 @@ func (m *Instruments) RecordHTTP(c fiber.Ctx, elapsed time.Duration) {
 	m.http.Record(c.Context(), elapsed.Seconds(), metric.WithAttributes(attrs...))
 }
 
+// UnknownMethods measures the 501 responses Fiber sends before its middleware.
+// https://github.com/gofiber/fiber/blob/v3.7.0/router.go#L1017
 func (m *Instruments) UnknownMethods(app *fiber.App) {
 	next := app.Server().Handler
 	methods := app.Config().RequestMethods
@@ -62,7 +65,7 @@ func (m *Instruments) UnknownMethods(app *fiber.App) {
 		c := app.AcquireCtx(ctx)
 		defer app.ReleaseCtx(c)
 		if c.Path() != "/healthz" && c.Path() != "/readyz" {
-			m.RecordHTTP(c, time.Since(start))
+			m.recordHTTP(c, time.Since(start))
 		}
 	}
 }

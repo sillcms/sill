@@ -3,16 +3,18 @@ package metrics_test
 import (
 	"context"
 	"errors"
+	"testing"
+	"time"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
 	"gocms/api/internal/metrics"
 	"gocms/api/internal/testdb"
-	"testing"
-	"time"
 )
 
 type metricArgs struct {

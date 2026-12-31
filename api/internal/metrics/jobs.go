@@ -3,11 +3,12 @@ package metrics
 import (
 	"context"
 	"errors"
+	"time"
+
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	"time"
 )
 
 type jobMiddleware struct {

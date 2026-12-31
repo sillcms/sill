@@ -8,6 +8,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
 	"gocms/api/internal/email"
 	"gocms/api/internal/mailtexts"
 	"gocms/api/internal/metrics"

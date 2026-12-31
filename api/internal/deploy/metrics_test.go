@@ -3,17 +3,19 @@ package deploy_test
 import (
 	"context"
 	"errors"
-	"go.opentelemetry.io/otel/attribute"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/metric/metricdata"
-	"gocms/api/internal/deploy"
-	"gocms/api/internal/logging"
-	"gocms/api/internal/metrics"
-	"gocms/api/internal/testdb"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"gocms/api/internal/deploy"
+	"gocms/api/internal/logging"
+	"gocms/api/internal/metrics"
+	"gocms/api/internal/testdb"
 )
 
 func deployMetrics(t *testing.T) (*metrics.Instruments, *sdkmetric.ManualReader) {

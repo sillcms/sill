@@ -1,12 +1,14 @@
 package metrics_test
 
 import (
+	"reflect"
+	"testing"
+
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
 	"gocms/api/internal/testdb"
-	"reflect"
-	"testing"
 )
 
 func queueCounts(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
