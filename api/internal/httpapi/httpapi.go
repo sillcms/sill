@@ -206,12 +206,11 @@ func New(d Deps) *fiber.App {
 		WriteTimeout:      2 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	})
-	app.Use(recoverMiddleware())
-	app.Use(requestIDMiddleware)
 	if d.Metrics != nil {
 		app.Use(d.Metrics.HTTP())
-		d.Metrics.UnknownMethods(app)
 	}
+	app.Use(recoverMiddleware())
+	app.Use(requestIDMiddleware)
 	app.Use(admitBody(d))
 
 	if d.LogRequests {

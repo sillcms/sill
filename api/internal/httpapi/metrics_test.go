@@ -28,9 +28,9 @@ func TestRequestMetrics(t *testing.T) {
 	}{
 		{"id", "GET", "/metric-items/123", "/metric-items/:id", 200, ""},
 		{"unknown path", "GET", "/not-a-route", "", 404, ""},
-		{"unknown method", "BREW", "/metric-items/123", "", 501, ""},
 		{"client error", "GET", "/metric-client", "/metric-client", 422, ""},
 		{"server error", "GET", "/metric-server", "/metric-server", 500, ""},
+		{"panic", "GET", "/metric-panic", "/metric-panic", 500, ""},
 		{"large body", "POST", "/metric-items/123", "", 413, strings.Repeat("x", MaxRequestBody+1)},
 		{"health", "GET", "/healthz", "", 200, ""},
 		{"stream", "GET", "/metric-stream", "/metric-stream", 200, ""},
@@ -51,6 +51,7 @@ func TestRequestMetrics(t *testing.T) {
 			app.Get("/metric-items/:id", func(c fiber.Ctx) error { return c.SendString("ok") })
 			app.Get("/metric-client", func(c fiber.Ctx) error { return fiber.NewError(422) })
 			app.Get("/metric-server", func(c fiber.Ctx) error { return errors.New("secret cause") })
+			app.Get("/metric-panic", func(c fiber.Ctx) error { panic("handler panic") })
 			app.Get("/metric-stream", func(c fiber.Ctx) error { return c.SendStream(strings.NewReader("stream intact")) })
 			resp, err := app.Test(httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
 			if err != nil {
@@ -83,11 +84,7 @@ func TestRequestMetrics(t *testing.T) {
 						t.Errorf("unit = %q", m.Unit)
 					}
 					for _, point := range m.Data.(metricdata.Histogram[float64]).DataPoints {
-						method := tc.method
-						if method == "BREW" {
-							method = "_OTHER"
-						}
-						labels := []attribute.KeyValue{attribute.String("http.request.method", method), attribute.Int("http.response.status_code", tc.status), attribute.String("url.scheme", "http")}
+						labels := []attribute.KeyValue{attribute.String("http.request.method", tc.method), attribute.Int("http.response.status_code", tc.status), attribute.String("url.scheme", "http")}
 						if tc.route != "" {
 							labels = append(labels, attribute.String("http.route", tc.route))
 						}

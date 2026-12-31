@@ -525,7 +525,6 @@ func (n *Notifier) RetryTx(ctx context.Context, tx pgx.Tx, runID int64, change C
 }
 
 type Worker struct {
-	metrics *metrics.Instruments
 	river.WorkerDefaults[StaticDeployArgs]
 	pool       *pgxpool.Pool
 	settings   Settings
@@ -535,6 +534,7 @@ type Worker struct {
 	drainHook func(context.Context, pgx.Tx) error
 	// retryStartedHook runs after a retry's row commits, to stop the worker there in tests.
 	retryStartedHook func(context.Context, int64) error
+	metrics          *metrics.Instruments
 }
 
 func (w *Worker) WithMetrics(instruments *metrics.Instruments) *Worker {

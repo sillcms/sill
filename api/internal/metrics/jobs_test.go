@@ -35,6 +35,8 @@ func (*metricWorker) Work(_ context.Context, job *river.Job[metricArgs]) error {
 		return river.JobSnooze(time.Hour)
 	case "cancelled":
 		return river.JobCancel(errors.New("cancelled"))
+	case "panicked":
+		panic("worker crashed")
 	default:
 		return nil
 	}
@@ -80,7 +82,7 @@ func TestJobDuration(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	for _, result := range []string{"succeeded", "failed", "snoozed", "cancelled"} {
+	for _, result := range []string{"succeeded", "failed", "snoozed", "cancelled", "panicked"} {
 		if _, err := client.Insert(t.Context(), metricArgs{Result: result}, &river.InsertOpts{MaxAttempts: 1}); err != nil {
 			t.Fatal(err)
 		}
@@ -104,6 +106,9 @@ func TestJobDuration(t *testing.T) {
 				t.Errorf("unit = %q", m.Unit)
 			}
 			for _, point := range m.Data.(metricdata.Histogram[float64]).DataPoints {
+				if len(point.Bounds) == 0 || point.Bounds[0] != .01 {
+					t.Errorf("bounds = %v, want the first at 10 ms", point.Bounds)
+				}
 				result, _ := point.Attributes.Value("result")
 				want := attribute.NewSet(attribute.String("result", result.AsString()), attribute.String("kind", "metric_test"))
 				if !point.Attributes.Equals(&want) {
@@ -113,7 +118,7 @@ func TestJobDuration(t *testing.T) {
 			}
 		}
 	}
-	if len(counts) != 3 || counts["succeeded"] != 1 || counts["failed"] != 2 || counts["snoozed"] != 1 {
-		t.Fatalf("counts = %v, want succeeded:1 failed:2 snoozed:1", counts)
+	if len(counts) != 3 || counts["succeeded"] != 1 || counts["failed"] != 3 || counts["snoozed"] != 1 {
+		t.Fatalf("counts = %v, want succeeded:1 failed:3 snoozed:1", counts)
 	}
 }

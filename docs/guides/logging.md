@@ -86,15 +86,16 @@ With a metrics endpoint set, the server exports these instruments:
 | `http.server.request.duration` | histogram in `s` | `http.request.method`, `http.route` when matched, `http.response.status_code`, `url.scheme`, `error.type` for 5xx | Watch API latency and the share of server errors. |
 | `cms.publish.runs` | counter in `{run}` | `result` (`succeeded`, `failed`) | Watch failed publish runs. |
 | `cms.publish.hook_deliveries` | counter in `{delivery}` | `result` (`succeeded`, `failed`) | Watch hooks that exhaust their retries; intermediate attempts and disabled or removed hooks do not count. |
-| `cms.mail.messages` | counter in `{message}` | `result` (`sent`, `refused`, `withheld`, `failed`) | Watch mail-server refusals, marked addresses that withhold notifications, and other delivery failures. |
-| `cms.jobs.duration` | histogram in `s` | `kind`, `result` (`succeeded`, `failed`, `snoozed`) | Watch slow jobs and repeated failures; cancelled jobs count as failed. |
+| `cms.mail.messages` | counter in `{message}` | `result` (`sent`, `refused`, `withheld`, `failed`) | Watch mail-server refusals, marked addresses that withhold notifications, and other delivery failures. A mail that is tried again counts once for each try. |
+| `cms.jobs.duration` | histogram in `s` | `kind`, `result` (`succeeded`, `failed`, `snoozed`) | Watch slow jobs and repeated failures; jobs that were cancelled or crashed count as failed. |
 | `cms.jobs.count` | gauge in `{job}` | `state` (`waiting`, `running`, `retrying`, `discarded`) | Watch waiting or retrying work grow and investigate discarded jobs. |
 | `db.client.connection.count` | observable up-down counter in `{connection}` | `db.client.connection.pool.name`, `db.client.connection.state` (`idle`, `used`) | Watch used connections approach the pool limit. |
 | `db.client.connection.limit` | observable up-down counter in `{connection}` | `db.client.connection.pool.name` | Compare the pool's configured capacity with its used connections. |
 
 API duration excludes `/healthz` and `/readyz`. Routes use Fiber's matched pattern,
-such as `/api/v1/admin/entries/:id`, never the request path. Unknown methods use
-`_OTHER`; `error.type` contains only the numeric 5xx status.
+such as `/api/v1/admin/entries/:id`, never the request path; a request without a
+matching route has no `http.route`. A method the server doesn't know is refused
+with `501` before it is measured. `error.type` contains only the numeric 5xx status.
 
 Every server reports the same `cms.jobs.count` for its database, so take the
 **maximum, not the sum**, across servers. Waiting includes available jobs and

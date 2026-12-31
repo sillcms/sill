@@ -399,13 +399,13 @@ func (HookArgs) InsertOpts() river.InsertOpts {
 // that Go would otherwise forward in Referer, along with the signature headers,
 // to wherever the endpoint points.
 type HookWorker struct {
-	metrics *metrics.Instruments
 	river.WorkerDefaults[HookArgs]
-	pool   *pgxpool.Pool
-	hooks  map[string]HookConfig
-	http   *http.Client
-	secret logging.Secret
-	signer *botauth.Signer
+	pool    *pgxpool.Pool
+	hooks   map[string]HookConfig
+	http    *http.Client
+	secret  logging.Secret
+	signer  *botauth.Signer
+	metrics *metrics.Instruments
 }
 
 func (w *HookWorker) WithMetrics(instruments *metrics.Instruments) *HookWorker {
