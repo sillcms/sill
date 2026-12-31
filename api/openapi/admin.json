@@ -618,7 +618,7 @@
       "get": {
         "operationId": "listDeploys",
         "summary": "Deploy history, newest first",
-        "description": "A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started manually are empty. Without entries:read or users:manage, actor and impersonator are null.",
+        "description": "A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started manually are empty. Without entries:read, entry_ids is empty; without entries:read or users:manage, actor and impersonator are null.",
         "tags": [
           "deploys"
         ],
@@ -25586,6 +25586,14 @@
             ],
             "description": "Null for a system change, a write not named yet, a user since deleted, or a caller who may not list people."
           },
+          "entry_ids": {
+            "type": "array",
+            "description": "The entries whose publish tags this run drained; empty for a caller without entries:read.",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "summary": {
             "type": "string",
             "description": "What changed in this run; empty on rows recorded before summaries were, and for a caller who may not see what it names."
@@ -25647,6 +25655,7 @@
           "kind",
           "status",
           "actor",
+          "entry_ids",
           "summary",
           "started_at",
           "finished_at",
@@ -26620,6 +26629,8 @@
           "name",
           "site_url",
           "timezone",
+          "effective_render_mode",
+          "automatic_publishing",
           "languages"
         ],
         "properties": {
@@ -26633,6 +26644,18 @@
           "timezone": {
             "type": "string",
             "description": "The site's scheduling zone, an IANA time zone name"
+          },
+          "effective_render_mode": {
+            "type": "string",
+            "enum": [
+              "live",
+              "static"
+            ],
+            "description": "The render mode the server follows after configuration and storage are resolved"
+          },
+          "automatic_publishing": {
+            "type": "boolean",
+            "description": "False when a static content publish is not uploaded to a publishing host automatically"
           },
           "writing_brief": {
             "type": "string",

@@ -36,17 +36,19 @@ type Run struct {
 	Actor  *RunActor `json:"actor"`
 	// Impersonator is the administrator who made the change while viewing
 	// the admin as Actor, or null.
-	Impersonator  *RunActor  `json:"impersonator"`
-	Summary       string     `json:"summary"`
-	StartedAt     time.Time  `json:"started_at"`
-	FinishedAt    *time.Time `json:"finished_at"`
-	DurationMS    *int64     `json:"duration_ms"`
-	PagesTotal    *int       `json:"pages_total"`
-	PagesDone     *int       `json:"pages_done"`
-	FailedPage    string     `json:"failed_page"`
-	FailureReason string     `json:"failure_reason"`
-	HookName      string     `json:"hook_name"`
-	HTTPStatus    *int       `json:"http_status"`
+	Impersonator *RunActor `json:"impersonator"`
+	// EntryIDs are the entries the run's drained publish tags name.
+	EntryIDs      []uuid.UUID `json:"entry_ids"`
+	Summary       string      `json:"summary"`
+	StartedAt     time.Time   `json:"started_at"`
+	FinishedAt    *time.Time  `json:"finished_at"`
+	DurationMS    *int64      `json:"duration_ms"`
+	PagesTotal    *int        `json:"pages_total"`
+	PagesDone     *int        `json:"pages_done"`
+	FailedPage    string      `json:"failed_page"`
+	FailureReason string      `json:"failure_reason"`
+	HookName      string      `json:"hook_name"`
+	HTTPStatus    *int        `json:"http_status"`
 }
 
 // LiveState is the run visitors see and, when newer, the run that failed
@@ -69,7 +71,7 @@ const runColumns = `deploys.id, deploys.kind, deploys.status, ` + actorExpr + `,
 	deploys.started_at, deploys.finished_at,
 	floor(extract(epoch FROM deploys.finished_at - deploys.started_at) * 1000)::bigint,
 	deploys.pages_total, deploys.pages_done, deploys.failed_page, deploys.failure_reason,
-	deploys.hook_name, deploys.hook_http_status, impersonator.id, impersonator.name`
+	deploys.hook_name, deploys.hook_http_status, impersonator.id, impersonator.name, deploys.payload`
 
 func scanRun(row pgx.Row) (Run, error) {
 	var r Run
@@ -77,10 +79,22 @@ func scanRun(row pgx.Row) (Run, error) {
 	var actorName *string
 	var impersonatorID *uuid.UUID
 	var impersonatorName *string
+	var payload []byte
 	err := row.Scan(&r.ID, &r.Kind, &r.Status, &actorID, &actorName, &r.Summary,
 		&r.StartedAt, &r.FinishedAt, &r.DurationMS,
 		&r.PagesTotal, &r.PagesDone, &r.FailedPage, &r.FailureReason, &r.HookName, &r.HTTPStatus,
-		&impersonatorID, &impersonatorName)
+		&impersonatorID, &impersonatorName, &payload)
+	if err != nil {
+		return r, err
+	}
+	r.EntryIDs = []uuid.UUID{}
+	if len(payload) != 0 {
+		ids, err := entryIDsFromStoredPayload(payload)
+		if err != nil {
+			return r, err
+		}
+		r.EntryIDs = ids
+	}
 	if actorID != nil && actorName != nil {
 		r.Actor = &RunActor{ID: *actorID, Name: *actorName}
 	}

@@ -79,6 +79,37 @@ func TestPublishEntryRecordsActorAndSummary(t *testing.T) {
 	if len(runs) != 1 || runs[0].Actor == nil || runs[0].Actor.Name != "Ed Editor" || runs[0].Summary != "Published 'Hello'" {
 		t.Fatalf("deploy runs = %+v, want Ed Editor's Published 'Hello' run", runs)
 	}
+	var listed struct {
+		Data []struct {
+			EntryIDs []string `json:"entry_ids"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatalf("decode deploys: %v", err)
+	}
+	if len(listed.Data) != 1 || len(listed.Data[0].EntryIDs) != 1 || listed.Data[0].EntryIDs[0] != entry.ID.String() {
+		t.Fatalf("entry_ids = %+v, want only %s", listed.Data, entry.ID)
+	}
+
+	scopedTok, _, err := authStore.IssueToken(ctx, admin.ID, auth.Credential{}, auth.NewToken{Name: "scoped", Scopes: []string{string(auth.CapDeploysRun)}})
+	if err != nil {
+		t.Fatalf("issue scoped token: %v", err)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys", scopedTok, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("scoped GET /deploys = %d %s, want 200", status, raw)
+	}
+	listed = struct {
+		Data []struct {
+			EntryIDs []string `json:"entry_ids"`
+		} `json:"data"`
+	}{}
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatalf("decode scoped deploys: %v", err)
+	}
+	if len(listed.Data) != 1 || len(listed.Data[0].EntryIDs) != 0 {
+		t.Fatalf("scoped entry_ids = %+v, want none without entries:read", listed.Data)
+	}
 }
 
 func TestManualDeployRecordsActorAndSummary(t *testing.T) {

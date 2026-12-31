@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"errors"
+
 	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/settings"
 )
 
@@ -14,6 +17,10 @@ type adminSite struct {
 	Name     string `json:"name"`
 	SiteURL  string `json:"site_url"`
 	Timezone string `json:"timezone"`
+	// AutomaticPublishing is false when a static content publish is not
+	// uploaded to a publishing host automatically.
+	AutomaticPublishing bool   `json:"automatic_publishing"`
+	EffectiveRenderMode string `json:"effective_render_mode"`
 	// WritingBrief is set only for a caller who may edit entries.
 	WritingBrief string `json:"writing_brief,omitempty"`
 	// Languages lists the active languages, the default first.
@@ -43,11 +50,23 @@ func registerSiteRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		automatic := true
+		if s.EffectiveRenderMode == settings.RenderStatic && d.PublishingHostEnv == nil && d.HostConnections != nil {
+			connection, err := d.HostConnections.Connection(c.Context())
+			switch {
+			case err == nil:
+				automatic = connection.AutoPublish && connection.Enabled && !connection.Restored
+			case !errors.Is(err, deploy.ErrNoHostConnection):
+				return err
+			}
+		}
 		out := adminSite{
-			Name:      s.Languages[s.DefaultLanguage].SiteName,
-			SiteURL:   d.SiteURL,
-			Timezone:  s.Timezone,
-			Languages: make([]siteLanguage, 0, len(langs)),
+			Name:                s.Languages[s.DefaultLanguage].SiteName,
+			SiteURL:             d.SiteURL,
+			Timezone:            s.Timezone,
+			AutomaticPublishing: automatic,
+			EffectiveRenderMode: s.EffectiveRenderMode,
+			Languages:           make([]siteLanguage, 0, len(langs)),
 		}
 		if u, ok := auth.UserFromContext(c); ok && (u.Has(auth.CapEntriesEditOwn) || u.Has(auth.CapEntriesEditAny)) {
 			out.WritingBrief = s.WritingBrief

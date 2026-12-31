@@ -248,7 +248,7 @@ export interface paths {
         };
         /**
          * Deploy history, newest first
-         * @description A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started manually are empty. Without entries:read or users:manage, actor and impersonator are null.
+         * @description A cache_purge run is either an address clear (POST /api/v1/admin/cache/purge), listed with its caller and addresses, or the purge of a change that an earlier run already lists, such as the second purge after a media file is deleted or the purge behind an address clear. The history lists the second kind only when it failed. Requires deploys:run, which editors and administrators have, or deploys:manage. A run shows only the names the caller may open elsewhere. summary and failed_page are empty without all of entries:read, entries:edit_any, terms:manage, menus:manage, redirects:manage, media:upload and media:manage_any; a summary that names a global or a language also needs settings:manage. Without deploys:manage, hook_name and the summary of a hook run started manually are empty. Without entries:read, entry_ids is empty; without entries:read or users:manage, actor and impersonator are null.
          */
         get: operations["listDeploys"];
         put?: never;
@@ -7370,6 +7370,8 @@ export interface components {
             impersonator?: components["schemas"]["DeployActor"] | null;
             /** @description Null for a system change, a write not named yet, a user since deleted, or a caller who may not list people. */
             actor: components["schemas"]["DeployActor"] | null;
+            /** @description The entries whose publish tags this run drained; empty for a caller without entries:read. */
+            entry_ids: string[];
             /** @description What changed in this run; empty on rows recorded before summaries were, and for a caller who may not see what it names. */
             summary: string;
             /** Format: date-time */
@@ -7749,6 +7751,13 @@ export interface components {
             site_url: string;
             /** @description The site's scheduling zone, an IANA time zone name */
             timezone: string;
+            /**
+             * @description The render mode the server follows after configuration and storage are resolved
+             * @enum {string}
+             */
+            effective_render_mode: "live" | "static";
+            /** @description False when a static content publish is not uploaded to a publishing host automatically */
+            automatic_publishing: boolean;
             /** @description The site's writing brief; absent when it is empty or the caller may not edit entries */
             writing_brief?: string;
             /** @description Every active language, the default language first */

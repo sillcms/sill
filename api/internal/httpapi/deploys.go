@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
@@ -108,6 +109,9 @@ func runFor(u *auth.User, r deploy.Run) deploy.Run {
 	r.FailedPage = failedPageFor(u, r.FailedPage)
 	if lacks(auth.CapDeploysManage) {
 		r.HookName = ""
+	}
+	if lacks(auth.CapEntriesRead) {
+		r.EntryIDs = []uuid.UUID{}
 	}
 	if lacks(auth.CapUsersManage) && lacks(auth.CapEntriesRead) {
 		r.Actor, r.Impersonator = nil, nil

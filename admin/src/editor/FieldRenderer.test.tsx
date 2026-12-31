@@ -84,7 +84,7 @@ const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: fa
 async function mount(stored: Stored = {}, { fields = EVENT_FIELDS, readOnly = false, role = 'editor', siteLoaded = true, seed, client = newClient() }: Options = {}) {
   seed?.(client);
   client.setQueryData(sessionQuery.queryKey, profileFor(role));
-  const loadSite = () => client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'Europe/Berlin', languages: [] });
+  const loadSite = () => client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'Europe/Berlin', effective_render_mode: 'live', automatic_publishing: true, languages: [] });
   if (siteLoaded) loadSite();
   client.setQueryData(contentModelQuery.queryKey, EVENT_MODEL);
   let changed: () => Stored = () => ({});
@@ -298,7 +298,7 @@ test('a date and time stays closed when the site time zone cannot be read, until
     async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       if (!String(input).endsWith('/site')) return answer(input, init);
       if (down) return new Response('{}', { status: 500 });
-      return Response.json({ data: { name: 'Site', site_url: 'http://site.test', timezone: 'Europe/Berlin', languages: [] } });
+      return Response.json({ data: { name: 'Site', site_url: 'http://site.test', timezone: 'Europe/Berlin', effective_render_mode: 'live', automatic_publishing: true, languages: [] } });
     },
     { preconnect: realFetch.preconnect },
   );

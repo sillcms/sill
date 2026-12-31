@@ -270,6 +270,8 @@ describe('contentLanguage', () => {
     name: 'Site',
     site_url: '',
     timezone: 'UTC',
+    effective_render_mode: 'live',
+    automatic_publishing: true,
     languages: [
       { code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true },
       { code: 'fr', name: 'Français', direction: 'ltr', url_prefix: 'fr', is_default: false },
