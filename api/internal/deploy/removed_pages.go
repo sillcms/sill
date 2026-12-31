@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -19,6 +20,7 @@ const (
 	removedPageTarget     = "/removed_page"
 	removedPageRuleStatus = "302"
 	removedPageLifetime   = 8 * 24 * time.Hour
+	pagesUploadCopyPrefix = ".pages-upload-"
 	pagesStaticRuleLimit  = 2000
 	redirectLineLimit     = 1000
 )
@@ -40,7 +42,7 @@ func prepareRemovedPages(ctx context.Context, outputDir, buildDir, project strin
 		return plan, fmt.Errorf("list the build's public addresses: %w", err)
 	}
 	plan.uploaded = uploaded
-	plan.removed = removedAddresses(outputDir, project, uploaded, now)
+	plan.removed = removedAddresses(ctx, outputDir, project, uploaded, now)
 
 	lines, leftOut, err := removedPageRules(buildDir, plan.removed)
 	if err != nil {
@@ -53,13 +55,15 @@ func prepareRemovedPages(ctx context.Context, outputDir, buildDir, project strin
 		return plan, nil
 	}
 
-	copyDir, err := os.MkdirTemp("", "sill-pages-upload-")
+	removeStaleUploadCopies(outputDir)
+	// Beside the build, so that the copy can be hard links.
+	copyDir, err := os.MkdirTemp(outputDir, pagesUploadCopyPrefix)
 	if err != nil {
 		return plan, fmt.Errorf("make pages upload copy: %w", err)
 	}
 	plan.cleanup = func() { _ = os.RemoveAll(copyDir) }
 	plan.uploadDir = filepath.Join(copyDir, "site")
-	if err := copyBuildTree(buildDir, plan.uploadDir); err != nil {
+	if err := copyBuildTree(ctx, buildDir, plan.uploadDir); err != nil {
 		plan.cleanup()
 		return plan, fmt.Errorf("copy the build for the pages upload: %w", err)
 	}
@@ -68,6 +72,17 @@ func prepareRemovedPages(ctx context.Context, outputDir, buildDir, project strin
 		return plan, err
 	}
 	return plan, nil
+}
+
+// removeStaleUploadCopies removes copies that a killed process left behind. An
+// hour is longer than any upload may take.
+func removeStaleUploadCopies(outputDir string) {
+	copies, _ := filepath.Glob(filepath.Join(outputDir, pagesUploadCopyPrefix+"*"))
+	for _, dir := range copies {
+		if info, err := os.Stat(dir); err == nil && time.Since(info.ModTime()) > time.Hour {
+			_ = os.RemoveAll(dir)
+		}
+	}
 }
 
 func publicBuildAddresses(buildDir string) ([]string, error) {
@@ -112,28 +127,32 @@ func publicBuildAddresses(buildDir string) ([]string, error) {
 	return out, nil
 }
 
-func removedAddresses(outputDir, project string, uploaded []string, now time.Time) map[string]time.Time {
+func removedAddresses(ctx context.Context, outputDir, project string, uploaded []string, now time.Time) map[string]time.Time {
 	removed := map[string]time.Time{}
 	state, err := readPagesStateFile(outputDir)
-	if err != nil || state.Project != project || state.Uploaded == nil {
+	if err != nil {
+		slog.WarnContext(ctx, "pages upload history unreadable; removed pages get no redirect", "event", "deploy.pages_history_unreadable", "err", err)
+		return removed
+	}
+	if state.Project != project || state.Uploaded == nil {
 		return removed
 	}
 	for address, at := range state.Removed {
 		removed[address] = at
 	}
 	cutoff := now.Add(-removedPageLifetime)
+	// Cloudflare leads /foo to /foo/ and back, whichever of the two exists.
 	current := map[string]bool{}
 	for _, address := range uploaded {
-		current[address] = true
-		delete(removed, address)
+		current[strings.TrimSuffix(address, "/")] = true
 	}
 	for address, at := range removed {
-		if !at.After(cutoff) {
+		if current[strings.TrimSuffix(address, "/")] || !at.After(cutoff) {
 			delete(removed, address)
 		}
 	}
 	for _, address := range state.Uploaded {
-		if !current[address] {
+		if !current[strings.TrimSuffix(address, "/")] {
 			if _, ok := removed[address]; !ok {
 				removed[address] = now
 			}
@@ -206,7 +225,8 @@ func redirectSourceSafe(address string) bool {
 		return false
 	}
 	for _, r := range address {
-		if unicode.IsSpace(r) || unicode.IsControl(r) {
+		// JavaScript's \s, which splits a line in Wrangler, includes U+FEFF.
+		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '\uFEFF' {
 			return false
 		}
 	}
@@ -269,18 +289,6 @@ func redirectLineHasPattern(line string) bool {
 	return len(fields) > 0 && !strings.HasPrefix(fields[0], "#") && strings.ContainsAny(fields[0], "*:")
 }
 
-func redirectSourceStatic(source string) bool {
-	if strings.Contains(source, "*") {
-		return false
-	}
-	for segment := range strings.SplitSeq(source, "/") {
-		if strings.HasPrefix(segment, ":") {
-			return false
-		}
-	}
-	return true
-}
-
 func validRedirectSourcePattern(source string) bool {
 	if strings.HasSuffix(source, "!") {
 		return false
@@ -317,10 +325,9 @@ func redirectIdentifier(value string) bool {
 	return value != ""
 }
 
+// redirectSourceMatches reports whether a rule with this source answers the
+// address. A source may be written with escapes; an address never is.
 func redirectSourceMatches(source, address string) bool {
-	if redirectSourceStatic(source) {
-		return source == address
-	}
 	segments := strings.Split(source, "/")
 	splat := segments[len(segments)-1] == "*"
 	if splat {
@@ -340,6 +347,9 @@ func redirectSourceMatches(source, address string) bool {
 				return false
 			}
 			continue
+		}
+		if unescaped, err := url.PathUnescape(segment); err == nil {
+			segment = unescaped
 		}
 		if parts[i] != segment {
 			return false
@@ -371,7 +381,7 @@ func addRemovedPageRules(uploadDir string, lines []string) error {
 		text += "\n"
 	}
 	text += strings.Join(lines, "\n") + "\n" + after.String()
-	tmp := path + ".tmp"
+	tmp := filepath.Join(filepath.Dir(uploadDir), "_redirects")
 	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
 		return fmt.Errorf("write the upload copy's redirect rules: %w", err)
 	}
@@ -382,9 +392,12 @@ func addRemovedPageRules(uploadDir string, lines []string) error {
 	return nil
 }
 
-func copyBuildTree(source, destination string) error {
+func copyBuildTree(ctx context.Context, source, destination string) error {
 	return filepath.WalkDir(source, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		rel, err := filepath.Rel(source, path)
@@ -406,6 +419,9 @@ func copyBuildTree(source, destination string) error {
 			link, err := os.Readlink(path)
 			if err != nil {
 				return err
+			}
+			if !filepath.IsAbs(link) {
+				link = filepath.Join(filepath.Dir(path), link)
 			}
 			return os.Symlink(link, target)
 		}

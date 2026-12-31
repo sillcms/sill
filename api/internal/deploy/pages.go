@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -159,8 +160,10 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return withReason(ReasonOther, fmt.Errorf("pages upload: no current static build: %w", err))
 	}
 	buildName := filepath.Base(buildDir)
+	// Set once Wrangler starts: an upload that Sill sees fail can still be live.
+	var sent []string
 	recordFailure := func(reason string, publishErr error) error {
-		out := recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, reason, publishErr)
+		out := recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, sent, reason, publishErr)
 		if storedConnection {
 			if err := p.Connections.RecordPublishFailure(ctx, creds.connectionID, creds.connectionRestored, reason); err != nil {
 				if errors.Is(err, ErrHostConnectionChanged) {
@@ -179,11 +182,11 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		}
 		return recordFailure(ReasonOther, withReason(ReasonOther, err))
 	}
-	now := time.Now().UTC()
-	if p.Now != nil {
-		now = p.Now().UTC()
+	now := p.Now
+	if now == nil {
+		now = time.Now
 	}
-	removed, err := prepareRemovedPages(ctx, outputDir, buildDir, creds.project, now)
+	removed, err := prepareRemovedPages(ctx, outputDir, buildDir, creds.project, now().UTC())
 	if err != nil {
 		return recordFailure(ReasonOther, withReason(ReasonOther, err))
 	}
@@ -276,6 +279,7 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	cmd.WaitDelay = 2 * time.Second
 	stderr := &limitedBuffer{limit: 64 * 1024}
 	cmd.Stderr = stderr
+	sent = removed.uploaded
 	if err := cmd.Run(); err != nil {
 		// Standard output stays unread: after some errors Wrangler reports
 		// the account there, with its email and every account's name and id.
@@ -299,6 +303,18 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			// nothing against it.
 			slog.WarnContext(ctx, "pages project not confirmed after the upload", "event", "deploy.pages_project_unconfirmed", "err", err)
 		}
+	}
+	if err := writePagesState(outputDir, pagesState{
+		Project:    creds.project,
+		SiteURL:    p.SiteURL,
+		URL:        projectURL,
+		UploadedAt: now().UTC(),
+		Uploaded:   removed.uploaded,
+		Removed:    removed.removed,
+	}); err != nil {
+		return withReason(ReasonOther, fmt.Errorf("record pages upload: %w", err))
+	}
+	if storedConnection {
 		if err := p.Connections.RecordPublishSuccess(ctx, creds.connectionID, creds.connectionRestored, event.HostConnectionID != nil); err != nil {
 			if errors.Is(err, ErrHostConnectionChanged) {
 				slog.WarnContext(ctx, "pages publish record skipped because the host connection changed", "event", "deploy.pages_publish_conflict")
@@ -306,16 +322,6 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 				return withReason(ReasonOther, fmt.Errorf("record the pages publish on the host connection: %w", err))
 			}
 		}
-	}
-	if err := writePagesState(outputDir, pagesState{
-		Project:    creds.project,
-		SiteURL:    p.SiteURL,
-		URL:        projectURL,
-		UploadedAt: now,
-		Uploaded:   removed.uploaded,
-		Removed:    removed.removed,
-	}); err != nil {
-		return withReason(ReasonOther, fmt.Errorf("record pages upload: %w", err))
 	}
 	return nil
 }
@@ -511,10 +517,15 @@ func classifyPagesFailure(entries []wranglerOutputEntry) string {
 	}
 }
 
-func recordPagesFailure(outputDir, project, siteURL, buildName string, runID int64, reason string, publishErr error) error {
+func recordPagesFailure(outputDir, project, siteURL, buildName string, runID int64, sent []string, reason string, publishErr error) error {
 	file, _ := readPagesStateFile(outputDir)
 	if file.Project != project {
 		file = pagesStateFile{}
+	}
+	if len(sent) > 0 {
+		file.Uploaded = append(file.Uploaded, sent...)
+		slices.Sort(file.Uploaded)
+		file.Uploaded = slices.Compact(file.Uploaded)
 	}
 	var uploadedAt time.Time
 	if file.UploadedAt != nil {

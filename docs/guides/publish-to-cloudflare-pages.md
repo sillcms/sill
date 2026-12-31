@@ -132,6 +132,8 @@ A retry of a failed upload uses that run's build while it is still the current b
 
 Cloudflare's edge cache can keep answering a removed file at its old address for up to a week. For eight days after a file leaves the build, the uploaded copy therefore redirects that address to a missing one, which leads to the site's 404 page; an address that returns sooner loses the rule. These rules are added only to the copy uploaded to Cloudflare, not to the build folder or `site.zip`.
 
+Some removed addresses get no redirect and can answer until Cloudflare's cache forgets them: files under `_astro/`, pages removed before the first publish with this version of Sill, addresses that the format of `_redirects` can't express, and those beyond its limit of 2,000 rules. The server log counts the ones left out as `deploy.pages_removed_rules_left_out`. After taking down a page that nobody may read any more, open its old address and check.
+
 ## Delete earlier deployments
 
 Each upload makes a new deployment, and Sill deletes none. Every deployment keeps an address of its own, such as `https://abc123.example-site.pages.dev`, with the pages as they were at that upload. Cloudflare keeps a project's 100 most recent deployments and its current production deployment; it deletes other deployments after 30 days.

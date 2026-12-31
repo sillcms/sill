@@ -141,12 +141,8 @@ func TestRealWranglerUploadsRemovedPageRulesToTheCloudflareStandIn(t *testing.T)
 		t.Fatalf("second Publish with the real Wrangler: %v", err)
 	}
 
-	uploaded, ok := standin.assets[standin.manifest["/_redirects"]]
-	if !ok {
-		t.Fatalf("the uploaded manifest has no _redirects file; manifest: %v", standin.manifest)
-	}
-	if !strings.Contains(string(uploaded), "/gone/ /removed_page 302\n") {
-		t.Fatalf("uploaded _redirects misses the removed page rule:\n%s", uploaded)
+	if want := "/old /new 301\n/gone/ /removed_page 302\n"; standin.redirects != want {
+		t.Fatalf("uploaded _redirects = %q, want %q", standin.redirects, want)
 	}
 }
 
@@ -267,6 +263,122 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 	}
 	if strings.Contains(string(third), "/gone/ /removed_page 302") {
 		t.Fatalf("the failed upload wrote a removal for a page that is back:\n%s", third)
+	}
+}
+
+// lastUploadedRedirects publishes one build after another and returns the
+// _redirects of the last upload.
+func lastUploadedRedirects(t *testing.T, outputDir string, builds ...map[string]string) string {
+	t.Helper()
+	logDir := t.TempDir()
+	last := filepath.Join(logDir, "last")
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), writeFakeWrangler(t, logDir, `
+cp "$3/_redirects" `+last+`
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://d1.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`))
+	for i, files := range builds {
+		publishOnceWithBuild(t, publisher, outputDir, fmt.Sprintf("build-%d", i), files)
+	}
+	body, err := os.ReadFile(last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func TestASiteRedirectWinsInEitherSpellingOfItsAddress(t *testing.T) {
+	for _, source := range []string{"/%D7%91%D7%9C%D7%95%D7%92/*", "/%d7%91%d7%9c%d7%95%d7%92/:page/", "/בלוג/*"} {
+		t.Run(source, func(t *testing.T) {
+			own := source + " /blog/ 301\n"
+			got := lastUploadedRedirects(t, t.TempDir(),
+				map[string]string{"index.html": "home", "בלוג/a/index.html": "a", "_redirects": own},
+				map[string]string{"index.html": "home", "_redirects": own},
+			)
+			if got != own {
+				t.Fatalf("uploaded _redirects = %q, want only the site's own rule %q", got, own)
+			}
+		})
+	}
+}
+
+func TestAPageThatOnlyChangesItsFinalSlashGetsNoRemovalRule(t *testing.T) {
+	flat := map[string]string{"index.html": "home", "foo.html": "foo", "_redirects": ""}
+	folder := map[string]string{"index.html": "home", "foo/index.html": "foo", "_redirects": ""}
+	for name, builds := range map[string][]map[string]string{"to a folder": {flat, folder}, "to a file": {folder, flat}} {
+		t.Run(name, func(t *testing.T) {
+			if got := lastUploadedRedirects(t, t.TempDir(), builds...); got != "" {
+				t.Fatalf("uploaded _redirects = %q, want no rule", got)
+			}
+		})
+	}
+}
+
+func TestTheUploadCopyLeavesTheBuildAndTheOutputFolderAlone(t *testing.T) {
+	outputDir, outside := t.TempDir(), filepath.Join(t.TempDir(), "shared.txt")
+	if err := os.WriteFile(outside, []byte("shared"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writePagesBuild(t, outputDir, "build-one", map[string]string{"index.html": "home", "gone.html": "gone", "_redirects": ""})
+	logDir := t.TempDir()
+	seen := filepath.Join(logDir, "seen")
+	publisher := pagesTestPublisher(outputDir, t.TempDir(), writeFakeWrangler(t, logDir, `
+cat "$3/shared.txt" > `+seen+` 2>/dev/null || true
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://d1.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`))
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("first Publish: %v", err)
+	}
+
+	stale := filepath.Join(outputDir, ".pages-upload-stale")
+	if err := os.Mkdir(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	yesterday := time.Now().Add(-24 * time.Hour)
+	if err := os.Chtimes(stale, yesterday, yesterday); err != nil {
+		t.Fatal(err)
+	}
+	writePagesBuild(t, outputDir, "build-two", map[string]string{"index.html": "home", "_redirects": "", "_redirects.tmp": "mine"})
+	buildDir := filepath.Join(outputDir, "builds", "build-two")
+	link, err := filepath.Rel(buildDir, outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(link, filepath.Join(buildDir, "shared.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("second Publish: %v", err)
+	}
+
+	if body, err := os.ReadFile(filepath.Join(buildDir, "_redirects.tmp")); err != nil || string(body) != "mine" {
+		t.Errorf("the build's own _redirects.tmp = %q, %v; want it unchanged", body, err)
+	}
+	if body, err := os.ReadFile(seen); err != nil || string(body) != "shared" {
+		t.Errorf("the uploaded relative link reads %q, %v; want the file it points to", body, err)
+	}
+	left, err := filepath.Glob(filepath.Join(outputDir, ".pages-upload-*"))
+	if err != nil || len(left) != 0 {
+		t.Errorf("upload copies left in the output folder = %v, %v; want none", left, err)
+	}
+}
+
+// Cloudflare can have taken an upload that Sill saw fail, as after a timeout.
+func TestAPageFromAFailedUploadGetsARuleWhenItIsRemoved(t *testing.T) {
+	outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
+	writePagesBuild(t, outputDir, "build-one", map[string]string{"index.html": "home", "maybe/index.html": "maybe", "_redirects": ""})
+	failing := pagesTestPublisher(outputDir, webDir, writeFakeWrangler(t, t.TempDir(), "exit 1\n"))
+	if err := failing.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("Publish error = nil, want the failed upload")
+	}
+	redirectsLog := filepath.Join(logDir, "redirects")
+	publisher := pagesTestPublisher(outputDir, webDir, successfulWrangler(t, logDir, redirectsLog))
+	publishOnceWithBuild(t, publisher, outputDir, "build-two", map[string]string{"index.html": "home", "_redirects": ""})
+	body, err := os.ReadFile(redirectsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "/maybe/ /removed_page 302\n"; string(body) != want {
+		t.Fatalf("uploaded _redirects = %q, want %q", body, want)
 	}
 }
 
@@ -463,6 +575,7 @@ func TestRemovalSourcesTheRedirectsFormatCannotExpressAreLeftOutAndCounted(t *te
 		"/question?mark/":               now,
 		"/number#sign.pdf":              now,
 		"/percent%20sign.pdf":           now,
+		"/about/\ufeff":                 now,
 		"/" + strings.Repeat("x", 1000): now,
 	})
 	writePagesBuild(t, outputDir, "build-one", map[string]string{"index.html": "<h1>home</h1>", "_redirects": ""})
@@ -481,8 +594,8 @@ func TestRemovalSourcesTheRedirectsFormatCannotExpressAreLeftOutAndCounted(t *te
 	if strings.Contains(string(body), "/removed_page 302") {
 		t.Fatalf("an inexpressible source was written to _redirects:\n%s", body)
 	}
-	if !strings.Contains(logs.String(), "count=8") {
-		t.Fatalf("log misses the number left out (8):\n%s", logs.String())
+	if !strings.Contains(logs.String(), "count=9") {
+		t.Fatalf("log misses the number left out (9):\n%s", logs.String())
 	}
 }
 
