@@ -215,6 +215,9 @@ type Change struct {
 	Kind    string
 	ActorID *uuid.UUID
 	Summary string
+	// EntryID is the entry the change is about, when there is one. It has no
+	// foreign key: the short-lived row can outlive the entry.
+	EntryID *uuid.UUID
 	// ImpersonatorID is the administrator who made the write while viewing
 	// the admin as ActorID; nil otherwise.
 	ImpersonatorID *uuid.UUID
@@ -326,8 +329,8 @@ func RecordChangeTx(ctx context.Context, tx pgx.Tx, change Change) error {
 	if change.ImpersonatorID == nil {
 		change.ImpersonatorID = ImpersonatorFrom(ctx)
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary, impersonator_id, host_connection_id)
-		VALUES ($1, $2, $3, $4, $5)`, change.Kind, change.ActorID, change.Summary, change.ImpersonatorID, change.HostConnectionID)
+	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary, impersonator_id, host_connection_id, entry_id)
+		VALUES ($1, $2, $3, $4, $5, $6)`, change.Kind, change.ActorID, change.Summary, change.ImpersonatorID, change.HostConnectionID, change.EntryID)
 	return err
 }
 
@@ -783,18 +786,31 @@ func entryIDsFromPayloadTags(tags []payloadTag) []uuid.UUID {
 	return ids
 }
 
-// finishedRunPayload keeps only the entry ids of a settled run and whether it
-// skipped the upload to the host. The drained work itself must not stay in the
-// history: a failure has put it back, and a success does not need it again.
-func finishedRunPayload(tags []payloadTag, uploadSkipped bool) (any, error) {
+// finishedRunPayload keeps only the entry ids of a settled run and, when it
+// skipped the upload to the host, the updates that still wait for one. Other
+// drained work must not stay in the history: a failure has put it back, and a
+// success does not need it again.
+func finishedRunPayload(tags []payloadTag, changes []pendingChange, uploadSkipped bool) (any, error) {
 	ids := entryIDsFromPayloadTags(tags)
 	if len(ids) == 0 && !uploadSkipped {
 		return nil, nil
 	}
-	payload, err := json.Marshal(struct {
-		EntryIDs      []uuid.UUID `json:"entry_ids,omitempty"`
-		UploadSkipped bool        `json:"upload_skipped,omitempty"`
-	}{EntryIDs: ids, UploadSkipped: uploadSkipped})
+	kept := struct {
+		EntryIDs      []uuid.UUID     `json:"entry_ids,omitempty"`
+		ChangesCount  *int            `json:"changes_count,omitempty"`
+		Held          []payloadChange `json:"held,omitempty"`
+		UploadSkipped bool            `json:"upload_skipped,omitempty"`
+	}{EntryIDs: ids, UploadSkipped: uploadSkipped}
+	if uploadSkipped {
+		for _, c := range changes {
+			if CountsAsUpdate(c.Kind) {
+				kept.Held = append(kept.Held, newPayloadChange(c))
+			}
+		}
+		count := len(kept.Held)
+		kept.ChangesCount = &count
+	}
+	payload, err := json.Marshal(kept)
 	if err != nil {
 		return nil, err
 	}
@@ -805,6 +821,7 @@ type payloadChange struct {
 	ID               int64      `json:"id"`
 	Kind             string     `json:"kind"`
 	ActorID          *uuid.UUID `json:"actor_id"`
+	EntryID          *uuid.UUID `json:"entry_id,omitempty"`
 	ImpersonatorID   *uuid.UUID `json:"impersonator_id,omitempty"`
 	Summary          string     `json:"summary"`
 	At               time.Time  `json:"at"`
@@ -895,7 +912,7 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 			recoveredTags = append(recoveredTags, payload.Tags...)
 			for _, c := range payload.Changes {
 				recoveredChanges = append(recoveredChanges, pendingChange{
-					Change: Change{Kind: c.Kind, ActorID: c.ActorID, Summary: c.Summary, ImpersonatorID: c.ImpersonatorID, HostConnectionID: c.HostConnectionID},
+					Change: Change{Kind: c.Kind, ActorID: c.ActorID, Summary: c.Summary, ImpersonatorID: c.ImpersonatorID, HostConnectionID: c.HostConnectionID, EntryID: c.EntryID},
 					id:     c.ID,
 					at:     c.At,
 				})
@@ -1011,12 +1028,16 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 	return r, nil
 }
 
+func newPayloadChange(c pendingChange) payloadChange {
+	return payloadChange{
+		ID: c.id, Kind: c.Kind, ActorID: c.ActorID, EntryID: c.EntryID, ImpersonatorID: c.ImpersonatorID, Summary: c.Summary, At: c.at, HostConnectionID: c.HostConnectionID,
+	}
+}
+
 func newRunPayload(r startedRun) runPayload {
 	p := runPayload{Tags: append([]payloadTag(nil), r.tags...), Changes: []payloadChange{}, ActorID: r.actorID, AddressPurge: r.addressPurge, EntryIDs: entryIDsFromPayloadTags(r.tags)}
 	for _, c := range r.changes {
-		p.Changes = append(p.Changes, payloadChange{
-			ID: c.id, Kind: c.Kind, ActorID: c.ActorID, ImpersonatorID: c.ImpersonatorID, Summary: c.Summary, At: c.at, HostConnectionID: c.HostConnectionID,
-		})
+		p.Changes = append(p.Changes, newPayloadChange(c))
 	}
 	return p
 }
@@ -1075,7 +1096,7 @@ func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPa
 		return nil, nil, fmt.Errorf("recover interrupted deploys: %w", err)
 	}
 	for i, payload := range payloads {
-		kept, err := finishedRunPayload(payload.Tags, false)
+		kept, err := finishedRunPayload(payload.Tags, nil, false)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1110,13 +1131,13 @@ func drainPendingTagsTx(ctx context.Context, tx pgx.Tx) ([]payloadTag, error) {
 
 // drainPendingChangesTx takes every pending change in the order it was written.
 func drainPendingChangesTx(ctx context.Context, tx pgx.Tx) ([]pendingChange, error) {
-	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_changes RETURNING id, kind, actor_id, summary, created_at, impersonator_id, host_connection_id`)
+	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_changes RETURNING id, kind, actor_id, summary, created_at, impersonator_id, host_connection_id, entry_id`)
 	if err != nil {
 		return nil, fmt.Errorf("drain publish changes: %w", err)
 	}
 	changes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pendingChange, error) {
 		var c pendingChange
-		err := row.Scan(&c.id, &c.Kind, &c.ActorID, &c.Summary, &c.at, &c.ImpersonatorID, &c.HostConnectionID)
+		err := row.Scan(&c.id, &c.Kind, &c.ActorID, &c.Summary, &c.at, &c.ImpersonatorID, &c.HostConnectionID, &c.EntryID)
 		return c, err
 	})
 	if err != nil {
@@ -1163,6 +1184,13 @@ func payloadTagsOnly(addressPurge bool, tags []payloadTag) bool {
 		}
 	}
 	return true
+}
+
+// CountsAsUpdate reports whether a change of this kind changed the site's
+// content. KindTagsOnly and KindRepurge are markers for the worker, and
+// KindRepublish asks for a publish.
+func CountsAsUpdate(kind string) bool {
+	return kind != KindTagsOnly && kind != KindRepurge && kind != KindRepublish
 }
 
 // describeRun picks a run's kind, actor and summary from its changes. The
@@ -1255,7 +1283,7 @@ func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, 
 				return fmt.Errorf("restore publish changes: %w", err)
 			}
 		}
-		payload, err := finishedRunPayload(r.tags, report.uploadSkipped)
+		payload, err := finishedRunPayload(r.tags, r.changes, report.uploadSkipped)
 		if err != nil {
 			return err
 		}
@@ -1301,8 +1329,8 @@ func restoreChangesTx(ctx context.Context, tx pgx.Tx, changes []pendingChange) e
 				actorID = nil
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (id, kind, actor_id, summary, created_at, impersonator_id, host_connection_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`, c.id, c.Kind, actorID, c.Summary, c.at, c.ImpersonatorID, c.HostConnectionID); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (id, kind, actor_id, summary, created_at, impersonator_id, host_connection_id, entry_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, c.id, c.Kind, actorID, c.Summary, c.at, c.ImpersonatorID, c.HostConnectionID, c.EntryID); err != nil {
 			return err
 		}
 	}

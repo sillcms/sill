@@ -3,13 +3,14 @@ import '../test-dom';
 import { afterEach, beforeEach, expect, jest, setSystemTime, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { type Profile, sessionQuery } from '../api';
 import { contentModelQuery } from '../content-model';
 import type { Entry } from '../entries';
 import type { DeployRun } from '../deploys';
 import { type AdminSite, siteQuery } from '../nav';
+import { publishStateKeys } from '../publish-state-query';
 import { preferencesQuery, type UserPreferences } from '../preferences';
 import type { PTObject } from '../pt/convert';
 import { startLiveEdit } from '../../../web/src/scripts/live-edit';
@@ -247,19 +248,30 @@ async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who
   const mounted = createRoot(host);
   // The editor's top-bar controls render into the shell's slots.
   const slots = Object.fromEntries(['lead', 'crumb', 'status', 'action'].map((name) => [name, document.body.appendChild(document.createElement('div'))]));
-  await act(async () =>
-    mounted.render(
+  // The toasts outlive the editor, as they do in the shell: leaving the
+  // editor's route does not take their answers with it.
+  let leaveEditor = () => {};
+  const Harness = () => {
+    const [left, setLeft] = useState(false);
+    leaveEditor = () => setLeft(true);
+    return (
       <QueryClientProvider client={client}>
         <SlotContext.Provider value={slots}>
-          <RouterProvider router={router} />
-          <Toasts />
+          {left ? null : <RouterProvider key="editor" router={router} />}
+          <Toasts key="toasts" />
         </SlotContext.Provider>
-      </QueryClientProvider>,
-    ),
-  );
+      </QueryClientProvider>
+    );
+  };
+  await act(async () => mounted.render(<Harness />));
   await settle();
   await settle();
-  return { client, host, unmount: () => act(async () => mounted.unmount()) };
+  return {
+    client,
+    host,
+    leave: () => act(async () => leaveEditor()),
+    unmount: () => act(async () => mounted.unmount()),
+  };
 }
 
 const q = <T extends HTMLElement>(sel: string): T => {
@@ -329,9 +341,11 @@ test('a static publish says when the change is online', async () => {
   deployRunResponses = [[], [deployRun('running', started)], [deployRun('succeeded', started)]];
   jest.useFakeTimers();
   try {
+    page.client.setQueryData(publishStateKeys.all, {});
     const publish = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Publish changes');
     if (!publish) throw new Error('no Publish changes button');
     await press(publish);
+    expect(page.client.getQueryState(publishStateKeys.all)?.isInvalidated).toBe(true);
     expect(document.body.textContent).toContain('Published. The change is going online.');
     expect(announcementText()).toBe('Published. The change is going online.');
     expect(deploysRequests).toBe(1);
@@ -559,6 +573,22 @@ test('a publisher who may not read deploys keeps the first static publish messag
   } finally {
     await page.unmount();
   }
+});
+
+
+test('leaving the editor closes the static publish message for the top bar', async () => {
+  phone(false);
+  const live = { ...entry, author_id: 'u1', status: 'published' as const, has_draft: true, version: 2 };
+  const page = await mount('form', live, me, {}, false, {
+    effective_render_mode: 'static',
+    languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }],
+  });
+  const publish = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Publish changes');
+  if (!publish) throw new Error('no Publish changes button');
+  await press(publish);
+  expect(document.body.textContent).toContain('Published. The change is going online.');
+  await page.leave();
+  expect(document.body.textContent).not.toContain('Published. The change is going online.');
 });
 
 test('a failed static publish links to Publishing', async () => {

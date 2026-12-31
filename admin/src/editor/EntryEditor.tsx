@@ -44,13 +44,14 @@ import { formatTime } from '../format';
 import { shellKeys, siteQuery } from '../nav';
 import { focusModeWriter, preferencesQuery } from '../preferences';
 import { createPreviewLink, sendLivePreview } from '../preview';
+import { invalidatePublishState } from '../publish-state-query';
 import { watchEntryPublish } from '../publish-status';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
 import { registerShellCommand } from '../shell/commands';
 import { useSessionState } from '../SessionDialogs';
 import { PageSlot } from '../shell/Shell';
 import { followsTitle, slugify, slugTaken, withRandomEnding } from '../slug';
-import { ENTRY_WRITE_TOAST, showToast } from '../toast';
+import { ENTRY_WRITE_TOAST, closeToast, showToast } from '../toast';
 import { markTranslationUpToDate, translationKeys } from '../translations';
 import { Button, IconButton } from '../ui/Button';
 import { Menu, MenuItem, MenuSeparator } from '../ui/Menu';
@@ -159,11 +160,17 @@ export function EntryEditor({
   const stopPublishWatch = useRef<(() => void) | null>(null);
   // A publish can be answered after the editor was left.
   const mounted = useRef(false);
+  const staticSite = useRef(false);
+  useEffect(() => {
+    staticSite.current = site.data?.effective_render_mode === 'static';
+  });
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       stopPublishWatch.current?.();
+      // The top bar takes over the answer of a static publish.
+      if (staticSite.current) closeToast(ENTRY_WRITE_TOAST);
     };
   }, []);
   const [status, setStatusLine] = useState('');
@@ -563,6 +570,7 @@ export function EntryEditor({
     meta: { errorMessage: (err) => `Not changed: ${failText(err)}` },
     onSuccess: (saved, change) => {
       setScheduling(false);
+      invalidatePublishState(queryClient);
       void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
       const ended = change !== 'cancel-schedule' && statusWriteEndsReview(change) && entry.review_state !== undefined && entry.review_state !== 'draft';
       const offline =

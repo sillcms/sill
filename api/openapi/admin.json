@@ -763,6 +763,45 @@
         }
       }
     },
+    "/api/v1/admin/publish-status": {
+      "get": {
+        "operationId": "getPublishStatus",
+        "summary": "When pending changes go live on a static site",
+        "description": "For every signed-in caller with entries:read. state is idle on a live site or when nothing is waiting, waiting before the queued publish job starts, publishing while a run builds, failed while a failed run's changes are pending again, or held when changes wait for a publish by hand because the connected publishing host gets no automatic uploads. count is the changes the state is about, 0 when only a publish by hand waits; it includes changes that were built but not uploaded, until an upload succeeds; more is the changes that arrived during a build. goes_live_at is the queued publish job's start time, in failed the next try, and is null in the other states or when no job is queued; now is the server's time. changes lists at most 50 newest first. Callers who may read the deploy history see every change with the same blanking as GET /deploys; others see only their own changes, and hidden counts the rest. A scoped token reads the summary of its owner's own change when it may open the entry the change names; any other summary follows that blanking. entry_id is present only when the entry still exists and the caller may open it. The route uses passive session resolution, so polling it is not session activity.",
+        "tags": [
+          "deploys"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublishStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/deploys/{id}": {
       "get": {
         "operationId": "getDeploy",
@@ -25771,6 +25810,119 @@
         "required": [
           "live",
           "latest_failed"
+        ]
+      },
+      "PublishStatus": {
+        "type": "object",
+        "description": "The static site's pending publish state for the admin shell.",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "waiting",
+              "publishing",
+              "failed",
+              "held"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The changes the state is about, whether or not the caller may read them"
+          },
+          "more": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Changes that arrived during the running build"
+          },
+          "goes_live_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the queued publish job starts, in the failed state the next try; null in the other states or when no job is queued"
+          },
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The server's time when it answered, for the browser's countdown"
+          },
+          "run_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The running publish, or the newest finished one"
+          },
+          "changes": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/PublishStatusChange"
+            }
+          },
+          "hidden": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many counted changes the caller may not read"
+          }
+        },
+        "required": [
+          "state",
+          "count",
+          "more",
+          "goes_live_at",
+          "now",
+          "run_id",
+          "changes",
+          "hidden"
+        ]
+      },
+      "PublishStatusChange": {
+        "type": "object",
+        "description": "One change the publish state is about. summary and actor follow the publishing history's read rules.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "The kind of the write; a skipped upload recorded before runs kept their changes is one entry with the run's kind"
+          },
+          "summary": {
+            "type": "string",
+            "description": "What changed; empty when the caller may not see what it names"
+          },
+          "actor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeployActor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the change was written; for a skipped upload recorded before runs kept their changes, when that run started"
+          },
+          "entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The entry the change is about, only when it still exists and the caller may open it"
+          }
+        },
+        "required": [
+          "kind",
+          "summary",
+          "actor",
+          "created_at",
+          "entry_id"
         ]
       },
       "SiteZipState": {

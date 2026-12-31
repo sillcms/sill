@@ -2,9 +2,11 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -778,5 +780,97 @@ func TestRecoveredRetryRowKeepsItsCallerWhenWorkerStopsAfterRowCreated(t *testin
 	}
 	if status != "failed" || callerID == nil || *callerID != actor.ID {
 		t.Fatalf("interrupted row status = %q, caller = %v, want failed and %v", status, callerID, actor.ID)
+	}
+}
+
+func TestEntryIDSurvivesAFailedRun(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	entry := uuid.New()
+	recordPublicChange(t, pool, "entry:"+entry.String(), Change{Kind: KindPublish, Summary: "Published 'Entry id'", EntryID: &entry})
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	run, err := worker.startRun(ctx, staticJob(time.Now().UnixNano(), "content_changed"), false)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := worker.finishRun(ctx, run, errors.New("publish failed"), &runReport{}); err != nil {
+		t.Fatalf("restore failed run: %v", err)
+	}
+	var restored *uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT entry_id FROM pending_publish_changes WHERE summary = 'Published ''Entry id'''`).Scan(&restored); err != nil {
+		t.Fatalf("read restored entry id: %v", err)
+	}
+	if restored == nil || *restored != entry {
+		t.Fatalf("restored entry id = %v, want %s", restored, entry)
+	}
+}
+
+func TestSkippedUploadKeepsItsUpdates(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	entry := uuid.New()
+	actor := createEditor(t, pool, "Holder")
+	for _, change := range []Change{
+		{Kind: KindPublish, ActorID: &actor.ID, Summary: "Published 'Held'", EntryID: &entry},
+		{Kind: KindRepublish, Summary: "Republished the site"},
+		{Kind: KindTagsOnly},
+		{Kind: KindRepurge},
+	} {
+		recordPublicChange(t, pool, "entry:"+entry.String(), change)
+	}
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	run, err := worker.startRun(ctx, staticJob(time.Now().UnixNano(), "content_changed"), false)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := worker.finishRun(ctx, run, nil, &runReport{uploadSkipped: true}); err != nil {
+		t.Fatalf("finish skipped upload: %v", err)
+	}
+	var raw []byte
+	if err := pool.QueryRow(ctx, `SELECT payload FROM deploys WHERE id = $1`, run.id).Scan(&raw); err != nil {
+		t.Fatalf("read finished payload: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("decode finished payload: %v", err)
+	}
+	held, _ := payload["held"].([]any)
+	if len(held) != 1 {
+		t.Fatalf("held = %#v, want the one update", payload["held"])
+	}
+	kept, _ := held[0].(map[string]any)
+	if kept["summary"] != "Published 'Held'" || kept["actor_id"] != actor.ID.String() || kept["entry_id"] != entry.String() {
+		t.Fatalf("held update = %#v, want its summary, actor and entry", kept)
+	}
+	delete(payload, "held")
+	want := map[string]any{
+		"entry_ids":      []any{entry.String()},
+		"upload_skipped": true,
+		"changes_count":  float64(1),
+	}
+	if !reflect.DeepEqual(payload, want) {
+		t.Fatalf("finished payload = %#v, want exactly %#v", payload, want)
+	}
+}
+
+func TestSkippedUploadKeepsEveryUpdate(t *testing.T) {
+	changes := make([]pendingChange, 60)
+	for i := range changes {
+		changes[i] = pendingChange{Change: Change{Kind: KindPublish, Summary: "Updated"}, id: int64(i + 1)}
+	}
+	raw, err := finishedRunPayload(nil, changes, true)
+	if err != nil {
+		t.Fatalf("payload: %v", err)
+	}
+	var kept struct {
+		Held []payloadChange `json:"held"`
+	}
+	if err := json.Unmarshal(raw.([]byte), &kept); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	if len(kept.Held) != 60 {
+		t.Fatalf("held %d updates, want 60", len(kept.Held))
 	}
 }

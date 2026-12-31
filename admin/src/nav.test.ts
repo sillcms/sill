@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import { publishStateKeys } from './publish-state-query';
 import { holder } from './test-capabilities';
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, test } from 'bun:test';
@@ -248,13 +249,14 @@ describe('entryIdFromPath', () => {
 });
 
 describe('invalidateEntryWrites', () => {
-  test('invalidates entry lists and shell counts in every language, not the shell site', () => {
+  test('invalidates entry lists, shell counts and the publish state, not the shell site', () => {
     const client = new QueryClient();
     const listKey = entryKeys.list({ page: 1, perPage: 25 });
     client.setQueryData(listKey, []);
     client.setQueryData(shellKeys.counts('en'), counts);
     client.setQueryData(shellKeys.counts('de'), counts);
     client.setQueryData(shellKeys.site, {});
+    client.setQueryData(publishStateKeys.all, {});
 
     invalidateEntryWrites(client);
 
@@ -262,6 +264,7 @@ describe('invalidateEntryWrites', () => {
     expect(client.getQueryState(shellKeys.counts('en'))?.isInvalidated).toBe(true);
     expect(client.getQueryState(shellKeys.counts('de'))?.isInvalidated).toBe(true);
     expect(client.getQueryState(shellKeys.site)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(publishStateKeys.all)?.isInvalidated).toBe(true);
   });
 });
 

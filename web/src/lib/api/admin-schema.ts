@@ -283,6 +283,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/publish-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * When pending changes go live on a static site
+         * @description For every signed-in caller with entries:read. state is idle on a live site or when nothing is waiting, waiting before the queued publish job starts, publishing while a run builds, failed while a failed run's changes are pending again, or held when changes wait for a publish by hand because the connected publishing host gets no automatic uploads. count is the changes the state is about, 0 when only a publish by hand waits; it includes changes that were built but not uploaded, until an upload succeeds; more is the changes that arrived during a build. goes_live_at is the queued publish job's start time, in failed the next try, and is null in the other states or when no job is queued; now is the server's time. changes lists at most 50 newest first. Callers who may read the deploy history see every change with the same blanking as GET /deploys; others see only their own changes, and hidden counts the rest. A scoped token reads the summary of its owner's own change when it may open the entry the change names; any other summary follows that blanking. entry_id is present only when the entry still exists and the caller may open it. The route uses passive session resolution, so polling it is not session activity.
+         */
+        get: operations["getPublishStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/deploys/{id}": {
         parameters: {
             query?: never;
@@ -7416,6 +7436,51 @@ export interface components {
             latest_failed: components["schemas"]["Deploy"] | null;
             cloudflare_pages?: components["schemas"]["CloudflarePagesState"];
         };
+        /** @description The static site's pending publish state for the admin shell. */
+        PublishStatus: {
+            /** @enum {string} */
+            state: "idle" | "waiting" | "publishing" | "failed" | "held";
+            /** @description The changes the state is about, whether or not the caller may read them */
+            count: number;
+            /** @description Changes that arrived during the running build */
+            more: number;
+            /**
+             * Format: date-time
+             * @description When the queued publish job starts, in the failed state the next try; null in the other states or when no job is queued
+             */
+            goes_live_at: string | null;
+            /**
+             * Format: date-time
+             * @description The server's time when it answered, for the browser's countdown
+             */
+            now: string;
+            /**
+             * Format: int64
+             * @description The running publish, or the newest finished one
+             */
+            run_id: number | null;
+            changes: components["schemas"]["PublishStatusChange"][];
+            /** @description How many counted changes the caller may not read */
+            hidden: number;
+        };
+        /** @description One change the publish state is about. summary and actor follow the publishing history's read rules. */
+        PublishStatusChange: {
+            /** @description The kind of the write; a skipped upload recorded before runs kept their changes is one entry with the run's kind */
+            kind: string;
+            /** @description What changed; empty when the caller may not see what it names */
+            summary: string;
+            actor: components["schemas"]["DeployActor"] | null;
+            /**
+             * Format: date-time
+             * @description When the change was written; for a skipped upload recorded before runs kept their changes, when that run started
+             */
+            created_at: string;
+            /**
+             * Format: uuid
+             * @description The entry the change is about, only when it still exists and the caller may open it
+             */
+            entry_id: string | null;
+        };
         /** @description The self-hosted site ZIP state. unavailable means this server cannot build static files because a configured directory is missing. created_at is the time the newest good file was made; it stays after a later creation failed or the server can no longer build files. pages_done and pages_total are zero when no count is known. */
         SiteZipState: {
             /** @enum {string} */
@@ -9717,6 +9782,31 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["DeployLiveState"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getPublishStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishStatus"];
                     };
                 };
             };

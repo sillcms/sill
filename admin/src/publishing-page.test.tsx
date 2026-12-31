@@ -8,6 +8,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
 import { type DeployHook, type DeployRun, deployKeys } from './deploys';
+import { publishStateKeys } from './publish-state-query';
 import { homeKeys } from './home';
 import { PAGES_PROJECT_MISSING } from './publishing-host';
 import { routeTree } from './routeTree.gen';
@@ -276,6 +277,23 @@ test('Run again from history page 2 goes to page 1', async () => {
   await settle();
   expect(router.state.location.search).toEqual({ page: 1 });
 });
+
+for (const [label, path] of [['Republish site', '/deploys'], ['Run again', '/retry']] as const) {
+  test(`${label} asks for the top bar's publish status again`, async () => {
+    fakeApi((url, init) => {
+      if (init?.method === 'POST' && url.pathname.endsWith(path)) return new Response('Accepted', { status: 202 });
+      if (url.pathname.endsWith('/deploys/live')) return json({ live: run(), latest_failed: null });
+      if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+      if (url.pathname.endsWith('/deploys')) return json([run()]);
+      return undefined;
+    });
+    const { host, queryClient } = await mount('administrator', '/publishing');
+    queryClient.setQueryData(publishStateKeys.all, {});
+    await act(async () => button(host, label)?.click());
+    await settle();
+    expect(queryClient.getQueryState(publishStateKeys.all)?.isInvalidated).toBe(true);
+  });
+}
 
 test('a failed cache status load shows an error with Try again on the CDN card', async () => {
   let failing = true;
