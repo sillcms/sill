@@ -1,0 +1,276 @@
+/// <reference types="bun" />
+import './test-dom';
+import { afterEach, expect, jest, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { type Profile, sessionQuery } from './api';
+import { MONITORING_FAILURE_TEXT, type MonitoringStatus } from './monitoring';
+import { routeTree } from './routeTree.gen';
+import { profileFor } from './test-capabilities';
+
+// The real route tree mounts the shell, which opens the admin event stream; this one never connects.
+class SilentEventSource {
+  addEventListener() {}
+  close() {}
+}
+Object.assign(globalThis, { EventSource: SilentEventSource });
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  jest.useRealTimers();
+  globalThis.fetch = realFetch;
+  document.body.innerHTML = '';
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+});
+
+type Call = { method: string; path: string };
+type Answer = { accepted: true } | { accepted: false; failure: keyof typeof MONITORING_FAILURE_TEXT };
+
+function signal(over: Partial<MonitoringStatus['logs']> = {}): MonitoringStatus['logs'] {
+  return { on: true, host: 'otlp.example.com:4318', last_accepted_at: null, last_failed_at: null, failure: '', ...over };
+}
+
+function status(logs: MonitoringStatus['logs'], metrics: MonitoringStatus['metrics']): MonitoringStatus {
+  return { logs, metrics };
+}
+
+function fakeApi(start: MonitoringStatus, testAnswer: Answer | undefined = undefined) {
+  let current = start;
+  const calls: Call[] = [];
+  const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost');
+    const method = init?.method ?? 'GET';
+    calls.push({ method, path: url.pathname });
+    if (url.pathname === '/api/v1/admin/monitoring') return Response.json({ data: current });
+    if (url.pathname === '/api/v1/admin/monitoring/test' && method === 'POST') {
+      // Late like the service: the button is already busy when the answer arrives.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const answer = testAnswer ?? { accepted: true as const };
+      if (answer.accepted) {
+        current = { ...current, logs: { ...current.logs, last_accepted_at: '2026-12-19T10:00:00Z', failure: '' } };
+      } else {
+        current = { ...current, logs: { ...current.logs, last_failed_at: '2026-12-19T10:00:01Z', failure: answer.failure } };
+      }
+      return Response.json({ data: answer });
+    }
+    if (url.pathname === '/api/v1/admin/integrations') {
+      return Response.json({ data: { items: [], counts: { total: 0, connected: 0, attention: 0, not_connected: 0 }, webhooks: { endpoints: 0, off: 0 } } });
+    }
+    return Response.json({ detail: 'not found' }, { status: 404 });
+  };
+  globalThis.fetch = Object.assign(fetch, { preconnect: realFetch.preconnect });
+  return {
+    calls,
+    sent: (method: string, path: string) => calls.filter((call) => call.method === method && call.path === `/api/v1/admin${path}`),
+  };
+}
+
+async function mount(role: Profile['role'], path = '/integrations/monitoring') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(sessionQuery.queryKey, profileFor(role));
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: [path] }),
+    context: { queryClient: client },
+    origin: 'http://localhost',
+  });
+  await router.load();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const mounted = createRoot(host);
+  await act(async () => {
+    mounted.render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+  });
+  return { host, unmount: () => act(async () => mounted.unmount()) };
+}
+
+async function until(check: () => boolean, what: string) {
+  for (let i = 0; i < 100 && !check(); i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  if (!check()) throw new Error(`timed out waiting for ${what}: ${document.body.textContent}`);
+}
+
+function find<E extends Element>(selector: string, label: string): E {
+  const found = [...document.querySelectorAll<E>(selector)].find((el) => el.textContent === label);
+  if (!found) throw new Error(`no ${label}: ${document.body.textContent}`);
+  return found;
+}
+async function click(el: Element) {
+  await act(async () => {
+    if (el instanceof HTMLElement) el.click();
+  });
+}
+const text = () => document.body.textContent ?? '';
+
+test('the failure sentences are the fixed table from the monitoring guide', () => {
+  expect(MONITORING_FAILURE_TEXT).toEqual({
+    key_refused: 'The service refused the key. Check the key in OTEL_EXPORTER_OTLP_HEADERS.',
+    not_found: 'The service has nothing at this address. Check OTEL_EXPORTER_OTLP_ENDPOINT.',
+    rejected: 'The service refused the data.',
+    rate_limited: 'The service gets more than it allows. Sill tries again.',
+    service_error: 'The service had an error of its own. Sill tries again.',
+    unreachable: "Sill can't reach the service.",
+    certificate: "Sill doesn't trust the service's certificate.",
+    timeout: "The service didn't answer in time.",
+  });
+});
+
+test('an accepted signal shows accepted, its host and the last accepted time', async () => {
+  fakeApi(status(signal({ last_accepted_at: '2026-12-19T09:30:00Z' }), signal({ host: 'metrics.example.com:4318' })));
+  const page = await mount('administrator');
+  try {
+    await until(() => text().includes('Waiting for the first answer'), 'the status rows');
+    expect(text()).toContain('Send Sill\'s logs and metrics to the monitoring service you use.');
+    expect(text().match(/Each server keeps its own status\./g)).toHaveLength(1);
+    expect(text()).toContain('Accepted');
+    expect(text()).toContain('otlp.example.com:4318');
+    expect(text()).toContain('metrics.example.com:4318');
+    expect(text()).toContain('Last accepted');
+    expect(document.querySelector('time[datetime="2026-12-19T09:30:00Z"]')).not.toBeNull();
+    expect(find('button', 'Send a test log')).toBeDefined();
+    expect(document.querySelector('nav[aria-label="Breadcrumb"]')?.textContent).toContain('IntegrationsMonitoring');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a failed signal shows not accepted and the fixed sentence for its code', async () => {
+  fakeApi(status(signal({ failure: 'certificate', last_failed_at: '2026-12-19T09:31:00Z' }), signal({ on: false, host: '' })));
+  const page = await mount('administrator');
+  try {
+    await until(() => text().includes("Sill doesn't trust the service's certificate."), 'the failure');
+    expect(text()).toContain('Not accepted');
+    expect(text()).toContain('Off');
+    expect(text()).not.toContain('The service had an error of its own.');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('when both signals are off the page says how to turn them on and links the logging guide', async () => {
+  fakeApi(status(signal({ on: false, host: '' }), signal({ on: false, host: '' })));
+  const page = await mount('administrator');
+  try {
+    await until(() => text().includes('Nothing is sent. Set OTEL_EXPORTER_OTLP_ENDPOINT on the server and restart Sill.'), 'the empty state');
+    const link = [...document.querySelectorAll('a')].find((a) => a.textContent === 'Logging guide');
+    expect(link?.getAttribute('href')).toBe('https://github.com/sillcms/sill/blob/main/docs/guides/logging.md');
+    expect(link?.getAttribute('target')).toBe('_blank');
+    expect(link?.getAttribute('rel')).toBe('noreferrer');
+    expect(text()).not.toContain('Send a test log');
+    expect(text().match(/Each server keeps its own status\./g)).toHaveLength(1);
+  } finally {
+    await page.unmount();
+  }
+});
+
+
+test('the status refetches after ten seconds on the visible page', async () => {
+  jest.useFakeTimers();
+  const api = fakeApi(status(signal(), signal()));
+  const page = await mount('administrator');
+  try {
+    await act(async () => Promise.resolve());
+    expect(api.sent('GET', '/monitoring')).toHaveLength(1);
+    await act(async () => {
+      jest.advanceTimersByTime(9_999);
+      await Promise.resolve();
+    });
+    expect(api.sent('GET', '/monitoring')).toHaveLength(1);
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+      await Promise.resolve();
+    });
+    expect(api.sent('GET', '/monitoring')).toHaveLength(2);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('an editor without integrations:manage sees the same kind of empty state and sends no monitoring request', async () => {
+  const api = fakeApi(status(signal(), signal()));
+  const page = await mount('editor');
+  try {
+    await until(() => text().includes('Your role cannot view monitoring'), 'the empty state');
+    expect(api.sent('GET', '/monitoring')).toEqual([]);
+    expect(text()).not.toContain('Send a test log');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('an accepted test announces where to search, keeps the focus and refreshes the status', async () => {
+  const api = fakeApi(status(signal(), signal({ host: 'metrics.example.com:4318' })));
+  const page = await mount('administrator');
+  try {
+    await until(() => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Send a test log'), 'the test button');
+    const button = find<HTMLButtonElement>('button', 'Send a test log');
+    button.focus();
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    try {
+      button.click();
+      for (let i = 0; i < 100 && !text().includes('The service accepted the test log.'); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    } finally {
+      Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    }
+    expect(text()).toContain('The service accepted the test log. Search for "Test log from Sill".');
+    expect(document.activeElement).toBe(button);
+    expect(api.sent('POST', '/monitoring/test')).toHaveLength(1);
+    await until(() => document.querySelector('time[datetime="2026-12-19T10:00:00Z"]') !== null, 'the refreshed status');
+    const region = [...document.querySelectorAll('[role="status"]')].find((el) => el.textContent?.includes('The service accepted the test log.'));
+    expect(region).toBeDefined();
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a refused test announces the fixed failure sentence', async () => {
+  fakeApi(status(signal(), signal()), { accepted: false, failure: 'key_refused' });
+  const page = await mount('administrator');
+  try {
+    await until(() => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Send a test log'), 'the test button');
+    await click(find('button', 'Send a test log'));
+    await until(() => text().includes('The test log was not accepted.'), 'the refusal');
+    expect(text()).toContain('The service refused the key. Check the key in OTEL_EXPORTER_OTLP_HEADERS.');
+    const region = [...document.querySelectorAll('[role="status"]')].find((el) => el.textContent?.includes('The test log was not accepted.'));
+    expect(region).toBeDefined();
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('the test button is only on a logs row that is on', async () => {
+  fakeApi(status(signal({ on: false, host: '' }), signal({ host: 'metrics.example.com:4318' })));
+  const page = await mount('administrator');
+  try {
+    await until(() => text().includes('metrics.example.com:4318'), 'the rows');
+    expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Send a test log')).toBe(false);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('the integrations directory links monitoring only for integrations:manage', async () => {
+  const api = fakeApi(status(signal(), signal()));
+  let page = await mount('administrator', '/integrations');
+  try {
+    await until(() => text().includes('Monitoring'), 'the monitoring card');
+    const link = [...document.querySelectorAll('a')].find((a) => a.textContent === 'Open monitoring');
+    expect(link?.getAttribute('href')).toBe('/integrations/monitoring');
+  } finally {
+    await page.unmount();
+  }
+  document.body.innerHTML = '';
+  page = await mount('editor', '/integrations');
+  try {
+    await until(() => text().includes('Refresh directory'), 'the integrations page');
+    expect(text()).not.toContain('Open monitoring');
+    expect(api.sent('GET', '/monitoring')).toEqual([]);
+  } finally {
+    await page.unmount();
+  }
+});

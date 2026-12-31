@@ -31,6 +31,7 @@ function IntegrationsPage() {
     <PageHeader title="Integrations" sub="Connect analytics and see the connection status of the services your site uses." actions={<Button busy={directory.isFetching} onClick={() => void directory.refetch()}><RefreshCw size={14} aria-hidden />Refresh directory</Button>} />
     <AnalyticsCard profile={profile} />
     {directory.data && <WebhooksCard {...directory.data.webhooks} manage={can(profile, 'webhooks:manage')} />}
+    {can(profile, 'integrations:manage') && <MonitoringCard />}
     {can(profile, 'settings:manage') && <EmailCard />}
     <Toolbar>
       <Segmented label="Connection status" value={filters.status ?? 'all'} onValueChange={(status) => void navigate({ search: { ...filters, status: status === 'connected' || status === 'attention' || status === 'not_connected' ? status : undefined } })} options={[
@@ -59,6 +60,16 @@ function WebhooksCard({ endpoints, off, manage }: { endpoints: number; off: numb
     <ul><li className="integration-row">
       <div className="integration-copy"><h3>Outgoing webhooks</h3><p>Tell your other services when an entry goes live, changes or is taken down.</p><p className="integration-summary">{endpoints === 0 ? 'No endpoints.' : `${endpoints} ${endpoints === 1 ? 'endpoint' : 'endpoints'}`}</p></div>
       <div className="integration-status">{off > 0 ? <Badge tone="warn">{off} turned off</Badge> : endpoints > 0 && <Badge tone="ok">All on</Badge>}<Link className="ui-btn" to="/integrations/webhooks" search={{ view: 'endpoints', page: 1 }}>{manage ? 'Manage webhooks' : 'View webhooks'}</Link></div>
+    </li></ul>
+  </section>;
+}
+
+function MonitoringCard() {
+  return <section className="integration-category" aria-labelledby="category-monitoring">
+    <h2 id="category-monitoring">Monitoring</h2>
+    <ul><li className="integration-row">
+      <div className="integration-copy"><h3>Logs and metrics</h3><p>See whether the monitoring service accepts what this server sends, and send a test log.</p></div>
+      <div className="integration-status"><Link className="ui-btn" to="/integrations/monitoring">Open monitoring</Link></div>
     </li></ul>
   </section>;
 }
