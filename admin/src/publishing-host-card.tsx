@@ -19,13 +19,6 @@ import {
   replacePublishingHostKey,
   updatePublishingHostSettings,
   publishingHostStatusQuery,
-  PAGES_FAILED,
-  PAGES_NOT_SIGNED_IN,
-  PAGES_PROJECT_MISSING,
-  PAGES_PROJECT_REPLACED,
-  PAGES_TIMED_OUT,
-  PAGES_TOKEN_REFUSED,
-  PAGES_TOO_LARGE,
   testPublishingHostKey,
   type PublishingHostProject,
   type PublishingHost,
@@ -256,8 +249,8 @@ function ConnectedHostCard({
   const publishing = off || !running || (running.kind !== 'republish' && !connection.auto_publish) ? undefined : running;
   const failure = off ? null : connectionFailure(connection);
   const failed = failure !== null;
-  const failureText = failed ? publishFailureText(failure, connection.last_published_at) : '';
-  const keyRefused = failure === PAGES_TOKEN_REFUSED;
+  const failureText = failed ? publishFailureText(host, failure, connection.last_published_at) : '';
+  const keyRefused = failure !== null && host.failures[failure]?.replaceKey;
   const keyUnreadable = connection.key === 'unreadable';
   const liveNow = !off && !publishing && !failed && connection.last_published_at !== null;
   const justPublished = liveNow && firstUpload.current?.id === connection.id && connection.last_published_at !== firstUpload.current.at;
@@ -414,32 +407,13 @@ function ConnectedHostCard({
 }
 
 
-function publishFailureText(reason: string, lastPublishedAt: string | null): string {
-  const lastGood = lastPublishedAt ? ` Visitors still see the version from ${formatDateTime(lastPublishedAt)}.` : ' No version has been uploaded yet.';
-  if (reason === PAGES_TOKEN_REFUSED) {
-    return `Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again.${lastGood}`;
-  }
-  if (reason === PAGES_TOO_LARGE) {
-    return `The site is too large for Cloudflare Pages, which takes at most 20,000 files of up to 25 MiB each. Make the site smaller, then publish again. For another host, create the files under Host it yourself.${lastGood}`;
-  }
-  if (reason === PAGES_PROJECT_MISSING) {
-    return 'The Cloudflare Pages project no longer exists. Create it at Cloudflare, then disconnect and connect again, or disconnect and connect another one.';
-  }
-  if (reason === PAGES_PROJECT_REPLACED) {
-    return 'The project at Cloudflare is not the one that was connected. Disconnect, then connect again.';
-  }
-  if (reason === PAGES_TIMED_OUT) {
-    return `The upload to Cloudflare Pages took too long, so nothing was uploaded. Publish again. If it keeps happening, check the server’s connection to Cloudflare.${lastGood}`;
-  }
-  if (reason === PAGES_NOT_SIGNED_IN) {
-    return `Cloudflare Pages was not signed in, so nothing was uploaded. Replace the key, then publish again.${lastGood}`;
-  }
-  if (reason === PAGES_FAILED) {
-    return `The upload to Cloudflare Pages failed, so nothing was uploaded. Publish again. The server log has the details.${lastGood}`;
-  }
-  return `${reason || 'The publish failed.'}${lastGood}`;
+function publishFailureText(host: ReturnType<typeof publishingHost>, reason: string, lastPublishedAt: string | null): string {
+  const failure = host.failures[reason];
+  const text = failure?.text ?? 'Publishing to ' + host.name + ' failed. ' + (reason || 'Check the server log, then publish again.');
+  if (failure?.hideLastGood) return text;
+  const lastGood = lastPublishedAt ? ' Visitors still see the version from ' + formatDateTime(lastPublishedAt) + '.' : ' No version has been uploaded yet.';
+  return text + lastGood;
 }
-
 
 const ReplaceKeySchema = z.object({ key: z.string() });
 type ReplaceKeyValues = z.infer<typeof ReplaceKeySchema>;

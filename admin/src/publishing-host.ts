@@ -8,7 +8,31 @@ export type PublishingHostEnvironment = components['schemas']['PublishingHostEnv
 export type PublishingHostProject = components['schemas']['PublishingHostProject'];
 export type PublishingHostTestResult = components['schemas']['PublishingHostTestResult'];
 
-export const publishingHosts = [
+export const PAGES_TOKEN_REFUSED = 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.';
+export const PAGES_TOO_LARGE = 'The site is too large for Cloudflare Pages.';
+export const PAGES_NOT_SIGNED_IN = 'The Cloudflare Pages upload is not signed in.';
+export const PAGES_PROJECT_MISSING = 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin.';
+export const PAGES_PROJECT_REPLACED = 'The Cloudflare Pages project was replaced and has to be connected again.';
+export const PAGES_TIMED_OUT = 'The Cloudflare Pages upload took longer than the upload timeout.';
+export const PAGES_FAILED = 'The Cloudflare Pages upload failed; the server log has the details.';
+
+export const ReasonNetlifyKeyRefused = 'Netlify refused the API key.';
+export const ReasonNetlifySiteMissing = 'The Netlify site does not exist.';
+export const ReasonNetlifyLocked = 'Publishing is locked at Netlify; the ready deploy is not the published deploy.';
+export const ReasonNetlifyGitOnly = 'The Netlify site prevents production deploys through the API.';
+export const ReasonNetlifyRateLimited = 'Netlify allows no more deploys for now; Sill will try again later.';
+export const ReasonNetlifyTimedOut = 'The Netlify upload timed out.';
+export const ReasonNetlifyFailed = 'The Netlify upload failed.';
+
+type HostFailure = { text: string; replaceKey?: boolean; hideLastGood?: boolean };
+type HostDescription = {
+  kind: string; name: string; keyHost: string; line: string; accountId: boolean;
+  project: string; projectLabel: string; projectValue: 'name' | 'id';
+  keyPage: string; steps: string[]; keyNote: string; guide: string; guideLabel: string;
+  accepted: string; empty: string; failures: Record<string, HostFailure>;
+};
+
+export const publishingHosts: HostDescription[] = [
   {
     kind: 'cloudflare', name: 'Cloudflare Pages', keyHost: 'Cloudflare',
     line: 'Serves the site from Cloudflare’s network. The key can be limited to Pages.',
@@ -24,6 +48,15 @@ export const publishingHosts = [
     guideLabel: "Cloudflare's Direct Upload guide",
     accepted: 'Cloudflare accepted the key. Choose the project.',
     empty: 'This account has no Pages project yet. Create one at Cloudflare, then check again.',
+    failures: {
+      [PAGES_TOKEN_REFUSED]: { text: "Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again.", replaceKey: true },
+      [PAGES_TOO_LARGE]: { text: "The site is too large for Cloudflare Pages, which takes at most 20,000 files of up to 25 MiB each. Make the site smaller, then publish again. For another host, create the files under Host it yourself." },
+      [PAGES_PROJECT_MISSING]: { text: "The Cloudflare Pages project no longer exists. Create it at Cloudflare, then disconnect and connect again, or disconnect and connect another one.", hideLastGood: true },
+      [PAGES_PROJECT_REPLACED]: { text: "The project at Cloudflare is not the one that was connected. Disconnect, then connect again.", hideLastGood: true },
+      [PAGES_TIMED_OUT]: { text: "The upload to Cloudflare Pages took too long, so nothing was uploaded. Publish again. If it keeps happening, check the server’s connection to Cloudflare." },
+      [PAGES_NOT_SIGNED_IN]: { text: "Cloudflare Pages was not signed in, so nothing was uploaded. Replace the key, then publish again." },
+      [PAGES_FAILED]: { text: "The upload to Cloudflare Pages failed, so nothing was uploaded. Publish again. The server log has the details." },
+    },
   },
   {
     kind: 'netlify', name: 'Netlify', keyHost: 'Netlify',
@@ -41,29 +74,31 @@ export const publishingHosts = [
     guideLabel: 'Publish to Netlify guide',
     accepted: 'Netlify accepted the key. Choose the site.',
     empty: 'This account has no site yet. Create an empty one at Netlify, then check again.',
+    failures: {
+      [ReasonNetlifyKeyRefused]: { text: 'Netlify refused the key. It may have expired or been deleted. Replace the key, then publish again.', replaceKey: true },
+      [ReasonNetlifySiteMissing]: { text: 'The Netlify site no longer exists. Create a site at Netlify, then disconnect and connect again.' },
+      [ReasonNetlifyLocked]: { text: 'Publishing is locked at Netlify. Unlock publishing at Netlify, then use Publish now.' },
+      [ReasonNetlifyGitOnly]: { text: 'The Netlify site only allows Git production deploys. Allow production deploys through the API at Netlify, then use Publish now.' },
+      [ReasonNetlifyRateLimited]: { text: 'Netlify allows no more deploys for now. Sill tries again by itself. Publish now works too.' },
+      [ReasonNetlifyTimedOut]: { text: 'The upload to Netlify took too long. Publish again. If it keeps happening, check the server’s connection to Netlify.' },
+      [ReasonNetlifyFailed]: { text: 'The upload to Netlify failed. Publish again. The server log has the details.' },
+    },
   },
-] satisfies { kind: string; name: string; keyHost: string; line: string; accountId: boolean; project: string; projectLabel: string; projectValue: 'name' | 'id'; keyPage: string; steps: string[]; keyNote: string; guide: string; guideLabel: string; accepted: string; empty: string }[];
+];
 
 export type PublishingHost = typeof publishingHosts[number];
 
 export function publishingHost(kind: string, label: string) {
+  const failures: Record<string, HostFailure> = {};
   return publishingHosts.find((host) => host.kind === kind) ?? {
-    name: label, projectLabel: 'Project', keyNote: 'Create a replacement key at the connected host.',
+    failures, name: label, projectLabel: 'Project', keyNote: 'Create a replacement key at the connected host.',
     guide: '', guideLabel: '',
   };
 }
 
 
-export const PAGES_TOKEN_REFUSED = 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.';
-export const PAGES_TOO_LARGE = 'The site is too large for Cloudflare Pages.';
-export const PAGES_NOT_SIGNED_IN = 'The Cloudflare Pages upload is not signed in.';
-export const PAGES_PROJECT_MISSING = 'The Cloudflare Pages project does not exist; create it with `wrangler pages project create`, then connect it again if it was connected in the admin.';
-export const PAGES_PROJECT_REPLACED = 'The Cloudflare Pages project was replaced and has to be connected again.';
-export const PAGES_TIMED_OUT = 'The Cloudflare Pages upload took longer than the upload timeout.';
-export const PAGES_FAILED = 'The Cloudflare Pages upload failed; the server log has the details.';
-
-export function isCloudflarePagesFailure(reason: string): boolean {
-  return [PAGES_TOKEN_REFUSED, PAGES_TOO_LARGE, PAGES_NOT_SIGNED_IN, PAGES_PROJECT_MISSING, PAGES_PROJECT_REPLACED, PAGES_TIMED_OUT, PAGES_FAILED].includes(reason);
+export function isPublishingHostFailure(kind: string, reason: string): boolean {
+  return Boolean(publishingHosts.find((host) => host.kind === kind)?.failures[reason]);
 }
 
 // The failure a connection's card explains: its newest upload outcome, while

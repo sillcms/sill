@@ -57,7 +57,7 @@ import { can, type HasCapabilities } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { durationText, homeKeys, liveDeployQuery, type DeployLiveState } from '../../home';
 import { PublishingHostCard } from '../../publishing-host-card';
-import { connectionFailure, isCloudflarePagesFailure, publishingHostKeys, publishingHostStatusQuery } from '../../publishing-host';
+import { connectionFailure, isPublishingHostFailure, publishingHostKeys, publishingHostStatusQuery } from '../../publishing-host';
 import { showToast } from '../../toast';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -127,7 +127,7 @@ function PublishingPage() {
   const uploadAvailable = hostStatus.data?.upload_available === true;
   const connectedHostPublishes = Boolean(uploadAvailable && hostStatus.data?.connected && connection?.enabled && !connection.restored);
   // An environment connection's card explains no failure, whatever is stored.
-  const hostCardFailure = connectedHostPublishes && !hostStatus.data?.environment && connection ? connectionFailure(connection) : null;
+  const hostCardFailure = connectedHostPublishes && !hostStatus.data?.environment && connection && isPublishingHostFailure(connection.kind, connectionFailure(connection) ?? '') ? connectionFailure(connection) : null;
   const hostPublishes = Boolean(uploadAvailable && (hostStatus.data?.environment || connectedHostPublishes));
   return (
     <Page className="pb">
@@ -146,7 +146,7 @@ function PublishingPage() {
         <>
           <PublishingHostCard />
           <LiveStatusCard hostCardFailure={hostCardFailure} />
-          <HistoryCard who={me} watchUntil={watchUntil} onQueued={watch} />
+          <HistoryCard hostCardFailure={hostCardFailure} who={me} watchUntil={watchUntil} onQueued={watch} />
         </>
       )}
       {access.siteZip && <SiteZipCard />}
@@ -320,7 +320,7 @@ function LiveStatusCard({ hostCardFailure }: { hostCardFailure: string | null })
   const { live, latest_failed: failed, cloudflare_pages: pages } = query.data;
   const failureReason = failed?.failure_reason || 'reason not recorded';
   const failureSentence = failureReason.endsWith('.') ? failureReason : `${failureReason}.`;
-  const hostExplainsFailure = Boolean(failed && failed.failure_reason === hostCardFailure && isCloudflarePagesFailure(failed.failure_reason));
+  const hostExplainsFailure = Boolean(failed && failed.failure_reason === hostCardFailure);
   return (
     <Card
       title="Live site"
@@ -409,7 +409,7 @@ function CloudflarePagesRows({ pages }: { pages: NonNullable<DeployLiveState['cl
   );
 }
 
-function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watchUntil: number; onQueued: () => void }) {
+function HistoryCard({ hostCardFailure, who, watchUntil, onQueued }: { hostCardFailure: string | null; who: HasCapabilities; watchUntil: number; onQueued: () => void }) {
   const { page } = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
@@ -485,6 +485,7 @@ function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watc
                   <HistoryRow
                     key={run.id}
                     run={run}
+                    hostCardFailure={hostCardFailure}
                     canRetry={canRunAgain(run, who)}
                     retrying={retry.isPending && retry.variables === run.id}
                     onRetry={() => retry.mutate(run.id)}
@@ -512,18 +513,20 @@ function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watc
 }
 
 function HistoryRow({
+  hostCardFailure,
   run,
   canRetry,
   retrying,
   onRetry,
 }: {
+  hostCardFailure: string | null;
   run: DeployRun;
   canRetry: boolean;
   retrying: boolean;
   onRetry: () => void;
 }) {
   const status = runStatus(run);
-  const details = runDetails(run);
+  const details = runDetails(run).filter((detail) => detail !== hostCardFailure);
   return (
     <tr data-status={run.status}>
       <td data-label="Result">

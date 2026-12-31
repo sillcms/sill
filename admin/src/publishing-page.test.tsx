@@ -2218,3 +2218,47 @@ test.each(['cloudflare', 'netlify'])('%s names the connected host in every state
   expect(document.body.textContent).toContain(`until you remove it at ${name}.`);
   if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
 });
+
+const netlifyFailureCases = [
+  { reason: 'Netlify refused the API key.', text: 'Netlify refused the key. It may have expired or been deleted. Replace the key, then publish again.' },
+  { reason: 'The Netlify site does not exist.', text: 'The Netlify site no longer exists. Create a site at Netlify, then disconnect and connect again.' },
+  { reason: 'Publishing is locked at Netlify; the ready deploy is not the published deploy.', text: 'Publishing is locked at Netlify. Unlock publishing at Netlify, then use Publish now.' },
+  { reason: 'The Netlify site prevents production deploys through the API.', text: 'The Netlify site only allows Git production deploys. Allow production deploys through the API at Netlify, then use Publish now.' },
+  { reason: 'Netlify allows no more deploys for now; Sill will try again later.', text: 'Netlify allows no more deploys for now. Sill tries again by itself. Publish now works too.' },
+  { reason: 'The Netlify upload timed out.', text: 'The upload to Netlify took too long. Publish again. If it keeps happening, check the server’s connection to Netlify.' },
+  { reason: 'The Netlify upload failed.', text: 'The upload to Netlify failed. Publish again. The server log has the details.' },
+];
+
+test.each([
+  { kind: 'cloudflare', name: 'Cloudflare Pages', cases: publishFailureCases },
+  { kind: 'netlify', name: 'Netlify', cases: netlifyFailureCases },
+])('$name explains every server failure once on its host card', async ({ kind, name, cases }) => {
+  if (kind === 'netlify') {
+    const source = await Bun.file(new URL('../../api/internal/deploy/failure.go', import.meta.url)).text();
+    const reasons = [...source.matchAll(/ReasonNetlify\w+\s*=\s*"([^"]+)"/g)].map((match) => match[1]);
+    expect(reasons.sort()).toEqual(netlifyFailureCases.map((entry) => entry.reason).sort());
+  }
+  let failure = cases[0];
+  if (!failure) throw new Error('no failure cases');
+  fakeApi((url) => {
+    const failed = run({ id: 2, status: 'failed', failure_reason: failure?.reason });
+    if (url.pathname.endsWith('/integrations/publishing')) return json({
+      upload_available: true, upload_unavailable_reason: '', connected: true, environment: null,
+      connection: hostConnection({ kind, label: name, last_failed_at: '2026-12-18T10:00:00Z', last_failure_reason: failure?.reason }),
+    });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run(), latest_failed: failed });
+    if (url.pathname.endsWith('/deploys')) return json([failed]);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  for (const entry of cases) {
+    failure = entry;
+    await act(async () => queryClient.refetchQueries());
+    await settle();
+    expect(cardByTitle(host, name)?.textContent).toContain(entry.text);
+    expect(cardByTitle(host, 'Live site')?.textContent).not.toContain(entry.reason);
+    expect(cardByTitle(host, 'History')?.textContent).not.toContain(entry.reason);
+    if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
+  }
+});
