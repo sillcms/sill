@@ -1162,12 +1162,17 @@ func payloadTagsOnly(addressPurge bool, tags []payloadTag) bool {
 	return true
 }
 
-// countedChanges counts the publishable work in a batch. KindTagsOnly and
-// KindRepurge are markers for the worker, not content changes.
+// CountsAsUpdate reports whether a change of this kind changed the site's
+// content. KindTagsOnly and KindRepurge are markers for the worker, and
+// KindRepublish asks for a publish.
+func CountsAsUpdate(kind string) bool {
+	return kind != KindTagsOnly && kind != KindRepurge && kind != KindRepublish
+}
+
 func countedChanges(changes []pendingChange) int {
 	count := 0
 	for _, c := range changes {
-		if c.Kind != KindRepurge && c.Kind != KindTagsOnly {
+		if CountsAsUpdate(c.Kind) {
 			count++
 		}
 	}

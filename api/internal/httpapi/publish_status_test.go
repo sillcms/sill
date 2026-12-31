@@ -157,7 +157,8 @@ func TestPublishStatusFailedWhileItsChangesArePendingAgain(t *testing.T) {
 	}
 	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &actor, Summary: "Published 'One'"})
 	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &actor, Summary: "Updated 'Two'"})
-	queueStaticPublish(t, pool, time.Now().Add(20*time.Second))
+	nextTry := time.Now().Add(20 * time.Second).UTC().Truncate(time.Second)
+	queueStaticPublish(t, pool, nextTry)
 	var runID int64
 	if err := pool.QueryRow(t.Context(), `INSERT INTO deploys (status, kind, summary, finished_at, failure_reason, static_build)
 		VALUES ('failed', 'publish', 'Updated ''Two'' and 1 more change', now(), 'The build failed', true) RETURNING id`).Scan(&runID); err != nil {
@@ -175,8 +176,8 @@ func TestPublishStatusFailedWhileItsChangesArePendingAgain(t *testing.T) {
 	if got.RunID == nil || *got.RunID != runID {
 		t.Fatalf("run_id = %v, want failed run %d", got.RunID, runID)
 	}
-	if got.GoesLiveAt != nil {
-		t.Fatalf("goes_live_at = %v, want null while failed", got.GoesLiveAt)
+	if got.GoesLiveAt == nil || !got.GoesLiveAt.Equal(nextTry) {
+		t.Fatalf("goes_live_at = %v, want the next try at %v", got.GoesLiveAt, nextTry)
 	}
 }
 
@@ -427,5 +428,79 @@ func TestPublishStatusWaitingNamesTheLastRun(t *testing.T) {
 	got := decodePublishStatus(t, body)
 	if got.State != "waiting" || got.RunID == nil || *got.RunID != last {
 		t.Fatalf("status = %+v, want waiting with last run %d", got, last)
+	}
+}
+
+func statusOf(t *testing.T, app *fiber.App) publishStatusBody {
+	t.Helper()
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/publish-status", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body %s, want 200", status, body)
+	}
+	return decodePublishStatus(t, body)
+}
+
+func connectStatusHost(t *testing.T, pool *pgxpool.Pool, autoPublish bool) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO host_connections (id, kind, token_sealed, auto_publish, enabled)
+		VALUES ($1, 'cloudflare', '\x0102', $2, true)`, uuid.New(), autoPublish); err != nil {
+		t.Fatalf("connect publishing host: %v", err)
+	}
+}
+
+func TestPublishStatusDoesNotCountPublishNowAsAnUpdate(t *testing.T) {
+	app, pool := staticStatusApp(t)
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindRepublish, Summary: "Republished the site"})
+	if got := statusOf(t, app); got.State != "waiting" || got.Count != 0 || len(got.Changes) != 0 || got.Hidden != 0 {
+		t.Fatalf("status = %+v, want waiting without an update", got)
+	}
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, Summary: "Published 'One'"})
+	if got := statusOf(t, app); got.State != "waiting" || got.Count != 1 || len(got.Changes) != 1 {
+		t.Fatalf("status = %+v, want waiting for 1 update", got)
+	}
+}
+
+// uploadsConfigured is a server whose publishes go to the connected host.
+func uploadsConfigured(d *httpapi.Deps) { d.PublishingUploadsConfigured = true }
+
+func TestPublishStatusHoldsChangesAtOnceWhileAutomaticPublishingIsOff(t *testing.T) {
+	app, pool := staticStatusApp(t, uploadsConfigured)
+	connectStatusHost(t, pool, false)
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, Summary: "Published 'One'"})
+	queueStaticPublish(t, pool, time.Now().Add(30*time.Second))
+	if got := statusOf(t, app); got.State != "held" || got.Count != 1 || got.GoesLiveAt != nil {
+		t.Fatalf("status = %+v, want 1 held change and no time", got)
+	}
+}
+
+func TestPublishStatusHeldChangesGoLiveWithTheNextUpload(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		autoPublish bool
+		next        deploy.Change
+		want        int
+	}{
+		{name: "Publish now", next: deploy.Change{Kind: deploy.KindRepublish, Summary: "Republished the site"}, want: 5},
+		{name: "a change with automatic publishing on", autoPublish: true, next: deploy.Change{Kind: deploy.KindPublish, Summary: "Published 'Six'"}, want: 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, pool := staticStatusApp(t, uploadsConfigured)
+			var actor uuid.UUID
+			if err := pool.QueryRow(t.Context(), `SELECT id FROM users LIMIT 1`).Scan(&actor); err != nil {
+				t.Fatalf("read actor: %v", err)
+			}
+			connectStatusHost(t, pool, tc.autoPublish)
+			insertFinishedPublish(t, pool, actor, "Updated 'One' and 4 more changes", `{"upload_skipped":true,"changes_count":5}`, true)
+			if got := statusOf(t, app); got.State != "held" || got.Count != 5 {
+				t.Fatalf("status = %+v, want 5 held changes", got)
+			}
+			insertStatusChange(t, pool, tc.next)
+			goesLiveAt := time.Now().Add(30 * time.Second).UTC().Truncate(time.Second)
+			queueStaticPublish(t, pool, goesLiveAt)
+			got := statusOf(t, app)
+			if got.State != "waiting" || got.Count != tc.want || got.GoesLiveAt == nil || !got.GoesLiveAt.Equal(goesLiveAt) {
+				t.Fatalf("status = %+v, want %d waiting for %v", got, tc.want, goesLiveAt)
+			}
+		})
 	}
 }

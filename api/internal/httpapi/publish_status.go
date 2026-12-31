@@ -50,10 +50,6 @@ type publishStatusPayload struct {
 	} `json:"changes"`
 }
 
-func countsAsPublishChange(kind string) bool {
-	return kind != deploy.KindTagsOnly && kind != deploy.KindRepurge
-}
-
 // registerPublishStatusRoute mounts the shell's polling route before the
 // authenticated admin group so its passive session middleware does not count
 // the poll as activity.
@@ -76,7 +72,7 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 			return sendData(c, fiber.StatusOK, out)
 		}
 
-		pending, err := pendingPublishStatusChanges(c, d)
+		pending, publishNow, err := pendingPublishStatusChanges(c, d)
 		if err != nil {
 			return err
 		}
@@ -92,6 +88,12 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 		if err != nil {
 			return err
 		}
+		onlyByHand, err := uploadsOnlyByHand(c, d)
+		if err != nil {
+			return err
+		}
+		onlyByHand = onlyByHand && !publishNow
+		waiting := publishNow || len(pending) != 0
 		var rows []publishStatusRow
 		switch {
 		case runID != nil:
@@ -100,20 +102,22 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 			out.More = len(pending)
 			out.RunID = runID
 			rows = mergePublishStatusChanges(pending, running)
-		case len(held) != 0:
-			out.State = "held"
-			out.Count = heldCount
-			out.RunID = heldRunID
-			rows = held
-		case len(pending) != 0 && latestFinishedStatus == "failed":
+		case waiting && latestFinishedStatus == "failed":
 			out.State = "failed"
 			out.Count = len(pending)
 			out.RunID = latestFinishedID
 			rows = pending
-		case len(pending) != 0:
+		case waiting && !onlyByHand:
 			out.State = "waiting"
-			out.Count = len(pending)
-			rows = pending
+			out.Count = heldCount + len(pending)
+			rows = mergePublishStatusChanges(pending, held)
+		case waiting || heldCount != 0:
+			out.State = "held"
+			out.Count = heldCount + len(pending)
+			out.RunID = heldRunID
+			rows = mergePublishStatusChanges(pending, held)
+		}
+		if out.State == "waiting" || out.State == "failed" {
 			out.GoesLiveAt, err = queuedPublishStart(c, d)
 			if err != nil {
 				return err
@@ -132,25 +136,44 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 	})
 }
 
-func pendingPublishStatusChanges(c fiber.Ctx, d Deps) ([]publishStatusRow, error) {
+// uploadsOnlyByHand reports whether changes wait for a publish by hand: a host
+// is connected here and automatic publishing to it doesn't run.
+func uploadsOnlyByHand(c fiber.Ctx, d Deps) (bool, error) {
+	if !d.PublishingUploadsConfigured || d.PublishingHostEnv != nil {
+		return false, nil
+	}
+	var byHand bool
+	err := d.Pool.QueryRow(c.Context(), `SELECT EXISTS (SELECT 1 FROM host_connections
+		WHERE NOT enabled OR restored OR NOT auto_publish)`).Scan(&byHand)
+	return byHand, err
+}
+
+// pendingPublishStatusChanges reads the updates that wait for a publish, and
+// whether a publish by hand is among the waiting work.
+func pendingPublishStatusChanges(c fiber.Ctx, d Deps) ([]publishStatusRow, bool, error) {
 	rows, err := d.Pool.Query(c.Context(), `SELECT c.id, c.kind, c.actor_id, users.name, c.summary, c.created_at, c.entry_id
 		FROM pending_publish_changes c LEFT JOIN users ON users.id = c.actor_id
 		WHERE c.kind <> $1 AND c.kind <> $2
 		ORDER BY c.id`, deploy.KindTagsOnly, deploy.KindRepurge)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	out := []publishStatusRow{}
+	publishNow := false
 	for rows.Next() {
 		change, order, err := scanPublishStatusRow(rows)
 		if err != nil {
-			return nil, err
+			return nil, false, err
+		}
+		if !deploy.CountsAsUpdate(change.Kind) {
+			publishNow = true
+			continue
 		}
 		change.order = order
 		out = append(out, change)
 	}
-	return out, rows.Err()
+	return out, publishNow, rows.Err()
 }
 
 type publishStatusScanner interface {
@@ -184,7 +207,7 @@ func runningPublishStatusChanges(c fiber.Ctx, d Deps) ([]publishStatusRow, *int6
 	}
 	out := []publishStatusRow{}
 	for _, c := range payload.Changes {
-		if !countsAsPublishChange(c.Kind) {
+		if !deploy.CountsAsUpdate(c.Kind) {
 			continue
 		}
 		row := publishStatusRow{

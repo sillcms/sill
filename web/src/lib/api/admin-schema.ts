@@ -292,7 +292,7 @@ export interface paths {
         };
         /**
          * When pending changes go live on a static site
-         * @description For every signed-in caller with entries:read. state is idle on a live site or when nothing is waiting, waiting before the queued publish job starts, publishing while a run builds, failed while a failed run's changes are pending again, or held when a connected publishing host's newest finished publish skipped its upload. count is the changes the state is about; more is the changes that arrived during a build. goes_live_at is the queued publish job's start time and is null outside waiting; now is the server's time. changes lists at most 50 newest first. Callers who may read the deploy history see every change with the same blanking as GET /deploys; others see only their own changes, and hidden counts the rest. entry_id is present only when the entry still exists and the caller may open it. The route uses passive session resolution, so polling it is not session activity.
+         * @description For every signed-in caller with entries:read. state is idle on a live site or when nothing is waiting, waiting before the queued publish job starts, publishing while a run builds, failed while a failed run's changes are pending again, or held when changes wait for a publish by hand because the connected publishing host gets no automatic uploads. count is the changes the state is about, 0 when only a publish by hand waits; more is the changes that arrived during a build. goes_live_at is the queued publish job's start time, in failed the next try, and is null in the other states or when no job is queued; now is the server's time. changes lists at most 50 newest first. Callers who may read the deploy history see every change with the same blanking as GET /deploys; others see only their own changes, and hidden counts the rest. entry_id is present only when the entry still exists and the caller may open it. The route uses passive session resolution, so polling it is not session activity.
          */
         get: operations["getPublishStatus"];
         put?: never;
@@ -7446,7 +7446,7 @@ export interface components {
             more: number;
             /**
              * Format: date-time
-             * @description When the queued publish job starts; null unless state is waiting
+             * @description When the queued publish job starts, in the failed state the next try; null in the other states or when no job is queued
              */
             goes_live_at: string | null;
             /**
@@ -7465,7 +7465,7 @@ export interface components {
         };
         /** @description One change the publish state is about. summary and actor follow the publishing history's read rules. */
         PublishStatusChange: {
-            /** @description publish or republish; older runs can answer unknown */
+            /** @description The kind of the write; for a held run, the kind of that run */
             kind: string;
             /** @description What changed; empty when the caller may not see what it names */
             summary: string;

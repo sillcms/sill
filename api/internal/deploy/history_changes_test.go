@@ -811,11 +811,14 @@ func TestSkippedUploadKeepsOnlyEntryIDsAndTheChangeCount(t *testing.T) {
 	ctx := context.Background()
 	clearPendingWork(t, pool)
 	entry := uuid.New()
-	recordPublicChange(t, pool, "entry:"+entry.String(),
-		Change{Kind: KindPublish, Summary: "Published 'Held'", EntryID: &entry},
-		Change{Kind: KindTagsOnly},
-		Change{Kind: KindRepurge},
-	)
+	for _, change := range []Change{
+		{Kind: KindPublish, Summary: "Published 'Held'", EntryID: &entry},
+		{Kind: KindRepublish, Summary: "Republished the site"},
+		{Kind: KindTagsOnly},
+		{Kind: KindRepurge},
+	} {
+		recordPublicChange(t, pool, "entry:"+entry.String(), change)
+	}
 	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
 	run, err := worker.startRun(ctx, staticJob(time.Now().UnixNano(), "content_changed"), false)
 	if err != nil {
