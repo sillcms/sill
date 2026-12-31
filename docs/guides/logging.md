@@ -78,6 +78,8 @@ no settings of its own for them. The OTel resource carries `service.name` and
 `service.version`. On shutdown the exporters flush within 5 seconds. Without
 an endpoint nothing OpenTelemetry-related starts.
 
+When the service doesn't accept an export, the server writes the warning `monitoring export problem` with the signal and one of the codes listed under [See whether it arrives](#see-whether-it-arrives). The warning goes to stdout only, so it can't cause another export, and it never includes the service's answer or the address.
+
 With a metrics endpoint set, the server exports these instruments:
 
 | Instrument | Kind | Labels | Meaning |
