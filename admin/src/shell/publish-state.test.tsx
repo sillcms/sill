@@ -39,6 +39,7 @@ const cleanups: (() => Promise<void>)[] = [];
 let statusAnswer: PublishStatus = idleStatus();
 let fetches: string[] = [];
 let fakeTimers = false;
+let dynamicNow = false;
 
 function idleStatus(): PublishStatus {
   return { state: 'idle', count: 0, more: 0, goes_live_at: null, now: T0.toISOString(), run_id: null, changes: [], hidden: 0 };
@@ -51,7 +52,7 @@ function json(body: unknown, status = 200) {
 async function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const url = new URL(String(input), 'http://admin.test');
   fetches.push(`${init?.method ?? 'GET'} ${url.pathname}${url.search}`);
-  if (url.pathname === '/api/v1/admin/publish-status') return json({ data: statusAnswer });
+  if (url.pathname === '/api/v1/admin/publish-status') return json({ data: dynamicNow ? { ...statusAnswer, now: new Date(Date.now()).toISOString() } : statusAnswer });
   if (url.pathname === '/api/v1/admin/site') {
     return json({
       data: {
@@ -74,6 +75,7 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
 beforeEach(() => {
   fetches = [];
   statusAnswer = idleStatus();
+  dynamicNow = false;
   setSystemTime(T0);
   globalThis.fetch = Object.assign(fakeFetch, { preconnect: real.fetch.preconnect });
   Object.defineProperty(globalThis, 'EventSource', { configurable: true, value: class { addEventListener() {} close() {} } });
@@ -86,6 +88,10 @@ afterEach(async () => {
   else Reflect.deleteProperty(globalThis, 'EventSource');
   setSystemTime();
 });
+
+async function flushMicrotasks(times = 8) {
+  for (let i = 0; i < times; i++) await act(async () => Promise.resolve());
+}
 
 async function settle(ms = 20) {
   await act(async () => {
@@ -228,5 +234,95 @@ test('a hidden tab never asks for the publish state', async () => {
     expect(fetches.filter((call) => call.includes('/publish-status'))).toEqual([]);
   } finally {
     Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  }
+});
+
+test('the shared query asks slowly while calm and quickly around the build', async () => {
+  fakeTimers = true;
+  jest.useFakeTimers();
+  dynamicNow = true;
+  statusAnswer = { ...idleStatus(), state: 'waiting', count: 2, goes_live_at: new Date(Date.now() + 20_000).toISOString(), changes: [] };
+  const publishCalls = () => fetches.filter((call) => call.includes('/publish-status')).length;
+  try {
+    await mountShell();
+    const initial = publishCalls();
+    await act(async () => {
+      jest.advanceTimersByTime(14_900);
+      await Promise.resolve();
+    });
+    expect(publishCalls()).toBe(initial);
+    await act(async () => {
+      jest.advanceTimersByTime(100);
+      await Promise.resolve();
+    });
+    expect(publishCalls()).toBe(initial + 1);
+    await settle();
+    await act(async () => {
+      jest.advanceTimersByTime(2880);
+      await Promise.resolve();
+    });
+    expect(publishCalls()).toBe(initial + 1);
+    await act(async () => {
+      jest.advanceTimersByTime(100);
+      await Promise.resolve();
+    });
+    expect(publishCalls()).toBe(initial + 2);
+  } finally {
+    fakeTimers = false;
+    jest.useRealTimers();
+  }
+});
+
+test('an idle publish state asks again after thirty seconds', async () => {
+  fakeTimers = true;
+  jest.useFakeTimers();
+  const publishCalls = () => fetches.filter((call) => call.includes('/publish-status')).length;
+  try {
+    await mountShell();
+    const initial = publishCalls();
+    await act(async () => {
+      jest.advanceTimersByTime(29_000);
+      await Promise.resolve();
+    });
+    expect(publishCalls()).toBe(initial);
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+      await Promise.resolve();
+    });
+    expect(publishCalls()).toBe(initial + 1);
+  } finally {
+    fakeTimers = false;
+    jest.useRealTimers();
+  }
+});
+
+test('a just-finished publish keeps asking quickly while its live message shows', async () => {
+  fakeTimers = true;
+  jest.useFakeTimers();
+  dynamicNow = true;
+  statusAnswer = { ...idleStatus(), state: 'waiting', count: 2, goes_live_at: new Date(Date.now() + 1000).toISOString(), changes: [] };
+  const publishCalls = () => fetches.filter((call) => call.includes('/publish-status')).length;
+  try {
+    const { client } = await mountShell();
+    statusAnswer = idleStatus();
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: publishStateKeys.all });
+    });
+    await settle();
+    expect(document.body.textContent).toContain('2 updates are live');
+    const before = publishCalls();
+    await act(async () => {
+      jest.advanceTimersByTime(2900);
+      await Promise.resolve();
+    });
+    expect(publishCalls()).toBe(before);
+    await act(async () => {
+      jest.advanceTimersByTime(100);
+      await Promise.resolve();
+    });
+    expect(publishCalls()).toBe(before + 1);
+  } finally {
+    fakeTimers = false;
+    jest.useRealTimers();
   }
 });
