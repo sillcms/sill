@@ -33,6 +33,7 @@ import (
 	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/metrics"
 	"gocms/api/internal/model"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
@@ -46,6 +47,7 @@ import (
 )
 
 type Deps struct {
+	Metrics     *metrics.Instruments
 	Pool        *pgxpool.Pool
 	Store       *content.Store
 	Comments    *comments.Store
@@ -206,6 +208,10 @@ func New(d Deps) *fiber.App {
 	})
 	app.Use(recoverMiddleware())
 	app.Use(requestIDMiddleware)
+	if d.Metrics != nil {
+		app.Use(d.Metrics.HTTP())
+		d.Metrics.UnknownMethods(app)
+	}
 	app.Use(admitBody(d))
 
 	if d.LogRequests {

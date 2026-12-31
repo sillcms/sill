@@ -9,6 +9,7 @@ import (
 
 type Instruments struct {
 	mail metric.Int64Counter
+	http metric.Float64Histogram
 }
 
 func New(provider metric.MeterProvider) (*Instruments, error) {
@@ -20,6 +21,10 @@ func New(provider metric.MeterProvider) (*Instruments, error) {
 	m.mail, err = provider.Meter("gocms/api/internal/metrics").Int64Counter("cms.mail.messages", metric.WithUnit("{message}"))
 	if err != nil {
 		return nil, fmt.Errorf("mail counter: %w", err)
+	}
+	m.http, err = provider.Meter("gocms/api/internal/metrics").Float64Histogram("http.server.request.duration", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(.005, .01, .025, .05, .075, .1, .25, .5, .75, 1, 2.5, 5, 7.5, 10))
+	if err != nil {
+		return nil, fmt.Errorf("HTTP duration: %w", err)
 	}
 	return m, nil
 }
