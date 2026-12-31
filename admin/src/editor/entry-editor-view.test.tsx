@@ -90,8 +90,8 @@ let signedInAs = 'u1';
 let revisionDetailRequests: string[] = [];
 let deploysRequests = 0;
 let deploysQuery = '';
-// What GET /site says about automatic publishing when the run has finished.
-let automaticNow = true;
+// The entry's live time stamp in GET /entries/e1: that of the last write, unless a test changes it.
+let storedAt = '';
 let deployRunResponses: (DeployRun[] | Promise<DeployRun[]>)[] = [];
 // The status GET /entries/e1 answers: what the last write left, unless a test changes it.
 let storedStatus: Entry['status'] = 'draft';
@@ -112,7 +112,7 @@ beforeEach(() => {
   signedInAs = 'u1';
   revisionDetailRequests = [];
   deploysRequests = 0;
-  automaticNow = true;
+  storedAt = '';
   deployRunResponses = [];
   storedStatus = 'draft';
   publishAnswer = null;
@@ -144,12 +144,14 @@ beforeEach(() => {
       if (init?.method === 'POST' && url.pathname.endsWith('/entries/e1/draft/publish')) {
         await publishAnswer;
         storedStatus = 'published';
-        return Response.json({ data: { ...entry, status: 'published', has_draft: false, version: 3, updated_at: new Date().toISOString() } });
+        storedAt = new Date().toISOString();
+        return Response.json({ data: { ...entry, status: 'published', has_draft: false, version: 3, updated_at: storedAt } });
       }
       if (init?.method === 'POST' && url.pathname.endsWith('/entries/e1/status')) {
         const sent: { status: Entry['status'] } = JSON.parse(String(init.body));
         storedStatus = sent.status;
-        return Response.json({ data: { ...entry, status: sent.status, version: 3, updated_at: new Date().toISOString() } });
+        storedAt = new Date().toISOString();
+        return Response.json({ data: { ...entry, status: sent.status, version: 3, updated_at: storedAt } });
       }
       if (url.pathname.endsWith('/deploys')) {
         deploysRequests++;
@@ -157,10 +159,7 @@ beforeEach(() => {
         return Response.json({ data: (await deployRunResponses.shift()) ?? [] });
       }
       if (url.pathname.endsWith('/entries/e1')) {
-        return Response.json({ data: { ...entry, status: storedStatus } });
-      }
-      if (url.pathname.endsWith('/admin/site')) {
-        return Response.json({ data: { automatic_publishing: automaticNow } });
+        return Response.json({ data: { ...entry, status: storedStatus, updated_at: storedAt } });
       }
       if (url.pathname.endsWith('/entries/e1/revisions')) {
         return Response.json({ data: revisionRows });
@@ -217,6 +216,7 @@ function deployRun(status: DeployRun['status'], started: string): DeployRun {
     status,
     actor: null,
     impersonator: null,
+    upload_skipped: false,
     summary: 'Published “Home”',
     started_at: started,
     finished_at: status === 'running' ? null : started,
@@ -378,9 +378,10 @@ const answerLater = () => {
 
 for (const [write, was, now] of [
   ['publish', 'Published. The change is going online.', 'draft'],
+  ['publish', 'Published. The change is going online.', 'published'],
   ['unpublish', 'The page is being taken offline.', 'published'],
 ] as const) {
-  test(`a static ${write} that someone else undid before the run is not reported as done`, async () => {
+  test(`a static ${write} that someone else changed to ${now} before the run is not reported as done`, async () => {
     phone(false);
     const live = { ...entry, author_id: 'u1', status: 'published' as const, has_draft: write === 'publish', version: 2 };
     const page = await mount('form', live, me, {}, false, STATIC_SITE);
@@ -392,6 +393,7 @@ for (const [write, was, now] of [
       await press(write === 'publish' ? publishChanges() : need('Unpublish'));
       expect(document.body.textContent).toContain(was);
       storedStatus = now;
+      storedAt = '2099-01-01T00:00:00Z';
       await advancePublishClock(3000);
       await flushMicrotasks(30);
       expect([...document.querySelectorAll('.ui-toast-text')].map((t) => t.textContent)).toEqual(['This page was changed again after your change.']);
@@ -402,19 +404,18 @@ for (const [write, was, now] of [
   });
 }
 
-test('a change whose upload was switched off meanwhile is saved for the next publish', async () => {
+test('a change whose run skipped the upload is saved for the next publish', async () => {
   phone(false);
   const live = { ...entry, author_id: 'u1', status: 'published' as const, version: 2 };
   const page = await mount('form', live, me, {}, false, STATIC_SITE);
   const started = new Date(Date.now() + 1000).toISOString();
-  deployRunResponses = [[], [deployRun('succeeded', started)]];
+  deployRunResponses = [[], [{ ...deployRun('succeeded', started), upload_skipped: true }]];
   await click(need('More publish options'));
   jest.useFakeTimers();
   try {
     await press(need('Unpublish'));
     expect(new URLSearchParams(deploysQuery).get('entry')).toBe('e1');
     expect(Date.parse(new URLSearchParams(deploysQuery).get('since') ?? '')).toBeGreaterThan(0);
-    automaticNow = false;
     await advancePublishClock(3000);
     await flushMicrotasks(30);
     expect([...document.querySelectorAll('.ui-toast-text')].map((t) => t.textContent)).toEqual(['Saved for the next publish.']);

@@ -142,6 +142,13 @@ type runReport struct {
 	pagesTotal      *int
 	pagesDone       *int
 	staticSucceeded bool
+	uploadSkipped   bool
+}
+
+func (r *runReport) setUploadSkipped() {
+	if r != nil {
+		r.uploadSkipped = true
+	}
 }
 
 func (r *runReport) setPages(total, done *int) {
@@ -765,17 +772,18 @@ func entryIDsFromPayloadTags(tags []payloadTag) []uuid.UUID {
 	return ids
 }
 
-// finishedRunPayload keeps only the entry ids of a settled run. The drained
-// work itself must not stay in the history: a failure has put it back, and a
-// success does not need it again.
-func finishedRunPayload(tags []payloadTag) (any, error) {
+// finishedRunPayload keeps only the entry ids of a settled run and whether it
+// skipped the upload to the host. The drained work itself must not stay in the
+// history: a failure has put it back, and a success does not need it again.
+func finishedRunPayload(tags []payloadTag, uploadSkipped bool) (any, error) {
 	ids := entryIDsFromPayloadTags(tags)
-	if len(ids) == 0 {
+	if len(ids) == 0 && !uploadSkipped {
 		return nil, nil
 	}
 	payload, err := json.Marshal(struct {
-		EntryIDs []uuid.UUID `json:"entry_ids"`
-	}{EntryIDs: ids})
+		EntryIDs      []uuid.UUID `json:"entry_ids,omitempty"`
+		UploadSkipped bool        `json:"upload_skipped,omitempty"`
+	}{EntryIDs: ids, UploadSkipped: uploadSkipped})
 	if err != nil {
 		return nil, err
 	}
@@ -1056,7 +1064,7 @@ func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPa
 		return nil, nil, fmt.Errorf("recover interrupted deploys: %w", err)
 	}
 	for i, payload := range payloads {
-		kept, err := finishedRunPayload(payload.Tags)
+		kept, err := finishedRunPayload(payload.Tags, false)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1236,7 +1244,7 @@ func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, 
 				return fmt.Errorf("restore publish changes: %w", err)
 			}
 		}
-		payload, err := finishedRunPayload(r.tags)
+		payload, err := finishedRunPayload(r.tags, report.uploadSkipped)
 		if err != nil {
 			return err
 		}

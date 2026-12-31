@@ -25607,6 +25607,10 @@
             ],
             "description": "Null for a system change, a write not named yet, a user since deleted, or a caller who may not list people."
           },
+          "upload_skipped": {
+            "type": "boolean",
+            "description": "True when a publishing host is connected and the run built the site without uploading it there, because automatic publishing or publishing was off, or the connection changed"
+          },
           "summary": {
             "type": "string",
             "description": "What changed in this run; empty on rows recorded before summaries were, and for a caller who may not see what it names."
@@ -25668,6 +25672,7 @@
           "kind",
           "status",
           "actor",
+          "upload_skipped",
           "summary",
           "started_at",
           "finished_at",

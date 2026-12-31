@@ -537,7 +537,7 @@ export function EntryEditor({
     }
     if (!mounted.current) return true;
     const pageAddress = publicAddress(site.data, contentType, saved.type, saved.lang, saved.slug);
-    stopPublishWatch.current = watchEntryPublish(saved.id, saved.updated_at, !offline, (state) => {
+    stopPublishWatch.current = watchEntryPublish(saved.id, saved.updated_at, (state) => {
       const text = {
         done: offline ? 'The page is offline.' : 'The change is online.',
         failed: 'The change is not online yet: publishing failed.',

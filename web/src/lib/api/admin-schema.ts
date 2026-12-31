@@ -7370,6 +7370,8 @@ export interface components {
             impersonator?: components["schemas"]["DeployActor"] | null;
             /** @description Null for a system change, a write not named yet, a user since deleted, or a caller who may not list people. */
             actor: components["schemas"]["DeployActor"] | null;
+            /** @description True when a publishing host is connected and the run built the site without uploading it there, because automatic publishing or publishing was off, or the connection changed */
+            upload_skipped: boolean;
             /** @description What changed in this run; empty on rows recorded before summaries were, and for a caller who may not see what it names. */
             summary: string;
             /** Format: date-time */
