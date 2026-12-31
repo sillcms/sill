@@ -115,7 +115,7 @@ func TestMonitoringTestLogLimit(t *testing.T) {
 }
 
 func TestMonitoringTestRouteAnswersAndAudit(t *testing.T) {
-	monitor := &fakeMonitoring{result: logging.MonitoringTestResult{Accepted: true}}
+	monitor := &fakeMonitoring{result: logging.MonitoringTestResult{Accepted: true, AnsweredAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}}
 	app, pool := newApp(t, func(d *httpapi.Deps) {
 		d.Monitoring = monitor
 	})
@@ -124,7 +124,7 @@ func TestMonitoringTestRouteAnswersAndAudit(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("test log = %d %s, want 200", status, body)
 	}
-	if string(body) != `{"data":{"accepted":true}}` {
+	if string(body) != `{"data":{"accepted":true,"answered_at":"2026-01-02T03:04:05Z"}}` {
 		t.Fatalf("accepted answer = %s", body)
 	}
 	rows := auditRows(t, pool)
@@ -132,12 +132,12 @@ func TestMonitoringTestRouteAnswersAndAudit(t *testing.T) {
 		t.Fatalf("audit rows = %+v, want one monitoring.test_log row", rows)
 	}
 
-	monitor.result = logging.MonitoringTestResult{Accepted: false, Failure: "key_refused"}
+	monitor.result = logging.MonitoringTestResult{Failure: "key_refused", AnsweredAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 	status, body = request(t, app, http.MethodPost, "/api/v1/admin/monitoring/test", adminToken, "")
 	if status != http.StatusOK {
 		t.Fatalf("refused test log = %d %s, want 200", status, body)
 	}
-	if string(body) != `{"data":{"accepted":false,"failure":"key_refused"}}` {
+	if string(body) != `{"data":{"accepted":false,"failure":"key_refused","answered_at":"2026-01-02T03:04:05Z"}}` {
 		t.Fatalf("failure answer = %s", body)
 	}
 }

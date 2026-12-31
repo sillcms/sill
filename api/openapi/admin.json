@@ -27745,7 +27745,8 @@
       "MonitoringTestResult": {
         "type": "object",
         "required": [
-          "accepted"
+          "accepted",
+          "answered_at"
         ],
         "properties": {
           "accepted": {
@@ -27764,6 +27765,11 @@
               "timeout"
             ],
             "description": "Why the test log was not accepted; present only when accepted is false"
+          },
+          "answered_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the test ended on the server"
           }
         }
       },

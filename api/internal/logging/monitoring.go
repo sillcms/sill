@@ -50,6 +50,8 @@ type SignalStatus struct {
 type MonitoringTestResult struct {
 	Accepted bool   `json:"accepted"`
 	Failure  string `json:"failure,omitempty"`
+	// AnsweredAt tells callers whether a status is newer than this answer.
+	AnsweredAt time.Time `json:"answered_at"`
 }
 
 var (
@@ -120,10 +122,11 @@ func (m *Monitor) TestLog(ctx context.Context) (MonitoringTestResult, error) {
 		// After the shutdown, the provider drops the record without an error.
 		return MonitoringTestResult{}, ErrMonitoringLogsOff
 	}
+	result := MonitoringTestResult{Accepted: err == nil, AnsweredAt: time.Now().UTC()}
 	if err != nil {
-		return MonitoringTestResult{Accepted: false, Failure: m.test.processor.exporter.watcher.failureCode()}, nil
+		result.Failure = m.test.processor.exporter.watcher.failureCode()
 	}
-	return MonitoringTestResult{Accepted: true}, nil
+	return result, nil
 }
 
 type monitorTest struct {
