@@ -33,6 +33,9 @@ type problemDetails struct {
 	RequiredCapability string `json:"required_capability,omitempty"`
 	// State says why an invite link is gone: expired, used or revoked.
 	State string `json:"state,omitempty"`
+	// Failure is the fixed monitoring-service failure code when a connection
+	// check is refused; never the service's answer.
+	Failure string `json:"failure,omitempty"`
 }
 
 type problemFieldError struct {
@@ -54,6 +57,7 @@ type errorMapping struct {
 	version  *int
 	required string
 	state    string
+	failure  string
 }
 
 type unreadableRequestKey struct{}
@@ -93,6 +97,7 @@ func errorHandler(c fiber.Ctx, err error) error {
 		CurrentVersion:     mapping.version,
 		RequiredCapability: mapping.required,
 		State:              mapping.state,
+		Failure:            mapping.failure,
 	}
 	if mapping.field != "" {
 		problem.Errors = []problemFieldError{{Field: mapping.field, Message: mapping.detail, Path: mapping.path, BlockType: mapping.block}}
@@ -119,6 +124,9 @@ func mapError(err error) errorMapping {
 	}
 	if usage, ok := errors.AsType[content.AIUsageError](err); ok {
 		return errorMapping{status: fiber.StatusBadRequest, detail: usage.Msg, code: "validation", field: "seo.ai_usage"}
+	}
+	if failure, ok := errors.AsType[monitoringTryFailure](err); ok {
+		return errorMapping{status: fiber.StatusUnprocessableEntity, detail: err.Error(), code: "validation", failure: failure.MonitoringFailureCode()}
 	}
 	if detail, field, ok := validationError(err); ok {
 		mapping := errorMapping{status: fiber.StatusUnprocessableEntity, detail: detail, code: "validation", field: field}

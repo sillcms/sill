@@ -28,6 +28,19 @@ func validateLabel(label string) (string, error) {
 }
 
 func validateInput(in Input, allowPrivate bool) (Input, error) {
+	in, err := ValidateDetails(in, allowPrivate)
+	if err != nil {
+		return in, err
+	}
+	if err := ValidateKey(in.Key); err != nil {
+		return in, err
+	}
+	return in, nil
+}
+
+// ValidateDetails checks every connection field except the key, which a
+// replacement may omit when it keeps the saved one.
+func ValidateDetails(in Input, allowPrivate bool) (Input, error) {
 	var err error
 	in.Label, err = validateLabel(in.Label)
 	if err != nil {
@@ -47,9 +60,6 @@ func validateInput(in Input, allowPrivate bool) (Input, error) {
 	}
 	if utf8.RuneCountInString(in.HeaderName) > 120 {
 		return in, ValidationError{Msg: "header_name must be at most 120 characters", Field: "header_name"}
-	}
-	if err := ValidateKey(in.Key); err != nil {
-		return in, err
 	}
 	if !in.Logs && !in.Metrics {
 		return in, ValidationError{Msg: "logs or metrics must be on", Field: "logs"}

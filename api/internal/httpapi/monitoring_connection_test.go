@@ -1,9 +1,11 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"gocms/api/internal/httpapi"
@@ -99,5 +101,68 @@ func TestMonitoringStatusReportsTheEnvironmentSource(t *testing.T) {
 	}
 	if answer.Data.Source != "environment" {
 		t.Fatalf("source = %q, want environment", answer.Data.Source)
+	}
+}
+
+type fakeMonitoringConnectionTester struct {
+	mu      sync.Mutex
+	configs []logging.ExporterConfig
+	result  logging.MonitoringTestResult
+	err     error
+}
+
+func (f *fakeMonitoringConnectionTester) TestConnection(_ context.Context, config *logging.ExporterConfig) (logging.MonitoringTestResult, error) {
+	f.mu.Lock()
+	f.configs = append(f.configs, *config)
+	f.mu.Unlock()
+	if f.result == (logging.MonitoringTestResult{}) {
+		return logging.MonitoringTestResult{Accepted: true}, f.err
+	}
+	return f.result, f.err
+}
+
+func (f *fakeMonitoringConnectionTester) calls() []logging.ExporterConfig {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]logging.ExporterConfig{}, f.configs...)
+}
+
+func TestConnectingAMonitoringServiceChecksThenStoresIt(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{}
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		monitoringConnectionDeps(t, d)
+		d.MonitoringConnectionTester = tester
+	})
+
+	body := `{"label":"Operations","address":"http://127.0.0.1:4318/","header_name":"x-api-key","key":"unique-put-key-marker","logs":true,"metrics":true}`
+	status, raw := request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, body)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s, want 200", status, raw)
+	}
+	connection := dataOf[monitoring.Connection](t, raw)
+	if connection.Label != "Operations" || connection.Address != "http://127.0.0.1:4318" || connection.HeaderName != "x-api-key" ||
+		connection.Key != "saved" || !connection.Logs || !connection.Metrics || !connection.Enabled || connection.Restored {
+		t.Fatalf("connection = %+v, want the normalized stored connection with key saved", connection)
+	}
+	if strings.Contains(string(raw), "unique-put-key-marker") {
+		t.Fatalf("connect answer contains the key: %s", raw)
+	}
+	calls := tester.calls()
+	if len(calls) != 1 {
+		t.Fatalf("connection checks = %d, want 1", len(calls))
+	}
+	candidate := calls[0]
+	if candidate.Address != "http://127.0.0.1:4318" || candidate.HeaderName != "x-api-key" || string(candidate.Key) != "unique-put-key-marker" ||
+		!candidate.Logs || !candidate.Metrics || candidate.Transport == nil {
+		t.Fatalf("candidate = %+v, want both signals checked once with the candidate key and transport", candidate)
+	}
+
+	rows := auditRows(t, pool)
+	if len(rows) != 1 || rows[0].Action != "monitoring.connection_connect" || rows[0].ObjectKind != "monitoring" || rows[0].ObjectName != "Operations" {
+		t.Fatalf("audit rows = %+v, want one monitoring connection connect row named by the label", rows)
+	}
+	forbidden := rows[0].Action + rows[0].ObjectKind + rows[0].ObjectID + rows[0].ObjectName
+	if strings.Contains(forbidden, "unique-put-key-marker") || strings.Contains(forbidden, "127.0.0.1") || strings.Contains(forbidden, "x-api-key") {
+		t.Fatalf("audit row holds connection details: %+v", rows[0])
 	}
 }

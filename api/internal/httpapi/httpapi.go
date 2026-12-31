@@ -5,6 +5,7 @@ package httpapi
 
 import (
 	"net"
+	"net/http"
 	"strings"
 	"time"
 
@@ -175,6 +176,12 @@ type Deps struct {
 	// MonitoringEnvironment reports that an OTEL endpoint variable chooses the
 	// monitoring service, so it wins over the stored connection.
 	MonitoringEnvironment bool
+	// MonitoringConnectionTester checks a candidate connection. New uses
+	// Monitoring when it implements the same check.
+	MonitoringConnectionTester monitoringConnectionTester
+	// MonitoringTransport is the checked no-proxy transport for a stored
+	// monitoring connection; nil refuses private addresses when it dials.
+	MonitoringTransport http.RoundTripper
 }
 
 func New(d Deps) *fiber.App {
@@ -202,6 +209,11 @@ func New(d Deps) *fiber.App {
 	}
 	if d.PublishingHosts == nil {
 		d.PublishingHosts = deploy.DefaultPublishingHosts()
+	}
+	if d.MonitoringConnectionTester == nil {
+		if tester, ok := d.Monitoring.(monitoringConnectionTester); ok {
+			d.MonitoringConnectionTester = tester
+		}
 	}
 	d.entrySaves = newRateLimiter(d.EntrySaveRate)
 	app := fiber.New(fiber.Config{

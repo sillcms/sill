@@ -181,6 +181,12 @@ func (s *Store) Credentials(ctx context.Context) (Credentials, error) {
 	return credentials, nil
 }
 
+// ValidateDetails checks every input field except the key under this store's
+// private-address setting.
+func (s *Store) ValidateDetails(in Input) (Input, error) {
+	return ValidateDetails(in, s.allowPrivate)
+}
+
 // Connect stores the first connection after its key has passed the service's
 // check. The plaintext key is never returned by any store method.
 func (s *Store) Connect(ctx context.Context, in Input, createdBy uuid.UUID) (Connection, error) {

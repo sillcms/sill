@@ -3,9 +3,11 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/logging"
@@ -19,6 +21,58 @@ type monitoringSource interface {
 
 type monitoringConnectionStore interface {
 	Connection(context.Context) (monitoring.Connection, error)
+	Connect(context.Context, monitoring.Input, uuid.UUID) (monitoring.Connection, error)
+	ValidateDetails(monitoring.Input) (monitoring.Input, error)
+}
+
+type monitoringConnectionTester interface {
+	TestConnection(context.Context, *logging.ExporterConfig) (logging.MonitoringTestResult, error)
+}
+
+type monitoringTryFailure string
+
+func (f monitoringTryFailure) Error() string {
+	return "the monitoring service did not accept the connection"
+}
+
+func (f monitoringTryFailure) MonitoringFailureCode() string { return string(f) }
+
+type monitoringConnectionInput struct {
+	Label      string         `json:"label"`
+	Address    string         `json:"address"`
+	HeaderName string         `json:"header_name"`
+	Key        logging.Secret `json:"key"`
+	Logs       bool           `json:"logs"`
+	Metrics    bool           `json:"metrics"`
+	Version    *uuid.UUID     `json:"version"`
+}
+
+func monitoringTransport(d Deps) http.RoundTripper {
+	if d.MonitoringTransport != nil {
+		return d.MonitoringTransport
+	}
+	return monitoring.ExportTransport(false)
+}
+
+func monitoringCandidate(in monitoring.Input, transport http.RoundTripper) *logging.ExporterConfig {
+	return &logging.ExporterConfig{
+		Address: in.Address, HeaderName: in.HeaderName, Key: in.Key,
+		Logs: in.Logs, Metrics: in.Metrics, Transport: transport,
+	}
+}
+
+func tryMonitoringConnection(c fiber.Ctx, d Deps, in monitoring.Input) error {
+	if d.MonitoringConnectionTester == nil {
+		return fiber.NewError(fiber.StatusServiceUnavailable, "monitoring connection checks are not configured")
+	}
+	result, err := d.MonitoringConnectionTester.TestConnection(c.Context(), monitoringCandidate(in, monitoringTransport(d)))
+	if err != nil {
+		return err
+	}
+	if !result.Accepted {
+		return monitoringTryFailure(result.Failure)
+	}
+	return nil
 }
 
 type monitoringStatusAnswer struct {
@@ -51,6 +105,42 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 			answer.Source = "admin"
 		}
 		return sendData(c, fiber.StatusOK, answer)
+	})
+
+	tries := auth.NewRateLimiter(10, 10*time.Minute)
+	limitedTries := limitBy(tries, byUser, "too many monitoring connection tries")
+	adm.Put("/monitoring/connection", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), limitedTries, func(c fiber.Ctx) error {
+		if d.MonitoringEnvironment {
+			return fiber.NewError(fiber.StatusConflict, "The server's environment sets the monitoring service.")
+		}
+		if d.MonitoringConnections == nil {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "monitoring connections are not configured")
+		}
+		body, err := bindBody[monitoringConnectionInput](c)
+		if err != nil {
+			return err
+		}
+		in, err := d.MonitoringConnections.ValidateDetails(monitoring.Input{
+			Label: body.Label, Address: body.Address, HeaderName: body.HeaderName,
+			Logs: body.Logs, Metrics: body.Metrics,
+		})
+		if err != nil {
+			return err
+		}
+		in.Key = body.Key
+		if err := monitoring.ValidateKey(in.Key); err != nil {
+			return err
+		}
+		if err := tryMonitoringConnection(c, d, in); err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		connection, err := d.MonitoringConnections.Connect(c.Context(), in, u.ID)
+		if err != nil {
+			return err
+		}
+		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
+		return sendData(c, fiber.StatusOK, connection)
 	})
 
 	limitTests := limitBy(auth.NewRateLimiter(10, 10*time.Minute), byUser, "too many test logs; try again in a few minutes")
