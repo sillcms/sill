@@ -6,7 +6,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -214,6 +216,11 @@ type statusLogExporter struct {
 
 func (e *statusLogExporter) Export(ctx context.Context, records []otellog.Record) error {
 	e.watcher.reset()
+	if e.watcher.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, e.watcher.timeout)
+		defer cancel()
+	}
 	err := e.exporter.Export(ctx, records)
 	if err == nil {
 		e.status.accepted()
@@ -247,6 +254,11 @@ func (e *statusMetricExporter) Aggregation(kind sdkmetric.InstrumentKind) sdkmet
 
 func (e *statusMetricExporter) Export(ctx context.Context, metrics *metricdata.ResourceMetrics) error {
 	e.watcher.reset()
+	if e.watcher.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, e.watcher.timeout)
+		defer cancel()
+	}
 	err := e.exporter.Export(ctx, metrics)
 	if err == nil {
 		e.status.accepted()
@@ -314,7 +326,7 @@ func (t *observedTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if cancel != nil {
 		body = &cancelBody{ReadCloser: body, cancel: cancel, transport: t}
 	}
-	if resp.StatusCode >= 200 && resp.StatusCode <= 299 && t.partial != nil && strings.Contains(resp.Header.Get("Content-Type"), "protobuf") {
+	if resp.StatusCode >= 200 && resp.StatusCode <= 299 && t.partial != nil && isProtobufContentType(resp.Header.Get("Content-Type")) {
 		body = &captureBody{ReadCloser: body, transport: t}
 	}
 	resp.Body = body
@@ -439,6 +451,11 @@ func (b *captureBody) finish() {
 	})
 }
 
+func isProtobufContentType(contentType string) bool {
+	mediatype, _, err := mime.ParseMediaType(contentType)
+	return err == nil && strings.EqualFold(mediatype, "application/x-protobuf")
+}
+
 func logsPartialSuccess(data []byte) bool {
 	var response collogpb.ExportLogsServiceResponse
 	if err := proto.Unmarshal(data, &response); err != nil {
@@ -478,24 +495,38 @@ func newOTLPHTTPClient(signal string, partial func([]byte) bool) (*http.Client, 
 
 func otlTimeout(signal string) time.Duration {
 	for _, key := range []string{"OTEL_EXPORTER_OTLP_" + signal + "_TIMEOUT", "OTEL_EXPORTER_OTLP_TIMEOUT"} {
-		value := strings.TrimSpace(os.Getenv(key))
+		value := os.Getenv(key)
 		if value == "" {
 			continue
 		}
-		ms, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || ms < 0 {
-			continue
+		timeout, err := parseOTLTimeout(value)
+		if err == nil {
+			return timeout
 		}
-		return time.Duration(ms) * time.Millisecond
+		otel.Handle(fmt.Errorf("invalid value for %s: %w", key, err))
 	}
 	return 10 * time.Second
+}
+
+func parseOTLTimeout(value string) (time.Duration, error) {
+	ms, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0, errors.New("invalid duration: expected integer milliseconds")
+	}
+	if ms < 0 {
+		return 0, errors.New("timeout must be non-negative")
+	}
+	if ms > (1<<63-1)/int64(time.Millisecond) {
+		return 0, errors.New("duration overflows time.Duration")
+	}
+	return time.Duration(ms) * time.Millisecond, nil
 }
 
 func otlTLSConfig(signal string) *tls.Config {
 	var roots *x509.CertPool
 	var certErr error
 	for _, key := range []string{"OTEL_EXPORTER_OTLP_" + signal + "_CERTIFICATE", "OTEL_EXPORTER_OTLP_CERTIFICATE"} {
-		path := strings.TrimSpace(os.Getenv(key))
+		path := os.Getenv(key)
 		if path == "" {
 			continue
 		}
@@ -515,8 +546,8 @@ func otlTLSConfig(signal string) *tls.Config {
 		{"OTEL_EXPORTER_OTLP_" + signal + "_CLIENT_CERTIFICATE", "OTEL_EXPORTER_OTLP_" + signal + "_CLIENT_KEY"},
 		{"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE", "OTEL_EXPORTER_OTLP_CLIENT_KEY"},
 	} {
-		certPath := strings.TrimSpace(os.Getenv(pair[0]))
-		keyPath := strings.TrimSpace(os.Getenv(pair[1]))
+		certPath := os.Getenv(pair[0])
+		keyPath := os.Getenv(pair[1])
 		if certPath == "" || keyPath == "" {
 			continue
 		}
@@ -529,7 +560,8 @@ func otlTLSConfig(signal string) *tls.Config {
 		break
 	}
 	if certErr != nil {
-		otel.Handle(certErr)
+		otel.Handle(fmt.Errorf("failed to load TLS: %w", certErr))
+		return nil
 	}
 	if roots == nil && len(certificates) == 0 {
 		return nil

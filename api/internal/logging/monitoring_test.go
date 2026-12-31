@@ -214,7 +214,7 @@ func TestMonitoringLogPartialSuccessIsRejected(t *testing.T) {
 	partialOn := atomic.Bool{}
 	partialOn.Store(true)
 	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/x-protobuf")
+		w.Header().Set("Content-Type", "Application/X-Protobuf; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		if partialOn.Load() {
 			_, _ = w.Write(partial)
@@ -238,6 +238,51 @@ func TestMonitoringLogPartialSuccessIsRejected(t *testing.T) {
 	if err := shutdown(context.Background()); err != nil {
 		t.Fatalf("shutdown: %v", err)
 	}
+}
+
+func TestMonitoringLogExportTimeoutCoversRetries(t *testing.T) {
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer collector.Close()
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_TIMEOUT", "100")
+	shutdown, monitor := monitoringLogsSetup(t, collector.URL)
+	if monitor == nil {
+		t.Fatal("no monitor")
+	}
+	slog.Info("a log that the service refuses")
+
+	started := time.Now()
+	_ = shutdown(context.Background())
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("shutdown after a refused export took %v; the 100 ms export timeout did not cover the retry wait", elapsed)
+	}
+}
+
+func TestMonitoringTLSStaysOffWhenOneConfiguredFileIsBad(t *testing.T) {
+	collector := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer collector.Close()
+	certFile := filepath.Join(t.TempDir(), "collector.pem")
+	pemCert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: collector.Certificate().Raw})
+	if err := os.WriteFile(certFile, pemCert, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE", certFile)
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_CLIENT_CERTIFICATE", missing)
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_CLIENT_KEY", missing)
+	shutdown, monitor := monitoringLogsSetup(t, collector.URL)
+
+	result, err := monitor.TestLog(context.Background())
+	if err != nil {
+		t.Fatalf("test log: %v", err)
+	}
+	if result.Accepted || result.Failure != "certificate" {
+		t.Fatalf("result = %+v, want a certificate failure because the TLS configuration was not loaded", result)
+	}
+	_ = shutdown(context.Background())
 }
 
 func TestMonitoringMetricPartialSuccessIsRejected(t *testing.T) {
@@ -339,6 +384,31 @@ func TestMonitoringTestLogTransportFailureCodes(t *testing.T) {
 		defer cancel()
 		_ = shutdown(ctx)
 	})
+}
+
+func TestOTLTimeoutVariableRules(t *testing.T) {
+	cases := []struct {
+		name    string
+		signal  string
+		general string
+		want    time.Duration
+	}{
+		{"signal wins", "25", "5000", 25 * time.Millisecond},
+		{"invalid signal falls back", "no-number", "25", 25 * time.Millisecond},
+		{"space is invalid", " 25", "", 10 * time.Second},
+		{"negative is invalid", "-1", "", 10 * time.Second},
+		{"overflow is invalid", "9223372036855", "", 10 * time.Second},
+		{"zero turns the timeout off", "0", "", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_LOGS_TIMEOUT", tc.signal)
+			t.Setenv("OTEL_EXPORTER_OTLP_TIMEOUT", tc.general)
+			if got := otlTimeout("LOGS"); got != tc.want {
+				t.Fatalf("otlTimeout = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestMonitoringCertificateVariable(t *testing.T) {
