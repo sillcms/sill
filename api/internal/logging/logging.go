@@ -15,7 +15,6 @@ import (
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/metric"
 	otellog "go.opentelemetry.io/otel/sdk/log"
@@ -35,11 +34,11 @@ type Config struct {
 
 // Setup installs the default structured logger. When an OTLP endpoint is
 // configured, the returned shutdown function flushes and stops its exporter.
-func Setup(cfg Config) (shutdown func(context.Context) error, err error) {
+func Setup(cfg Config) (shutdown func(context.Context) error, monitor *Monitor, err error) {
 	return setup(cfg, os.Stdout)
 }
 
-func setup(cfg Config, stdout io.Writer) (func(context.Context) error, error) {
+func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor, error) {
 	format := strings.ToLower(strings.TrimSpace(cfg.Format))
 	if format == "" {
 		format = getenv("LOG_FORMAT", "json")
@@ -59,7 +58,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, error) {
 
 	level, err := parseLevel(levelText)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	handlerOptions := &slog.HandlerOptions{Level: slog.LevelDebug}
 	var stdoutHandler slog.Handler
@@ -69,9 +68,10 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, error) {
 	case "text":
 		stdoutHandler = slog.NewTextHandler(stdout, handlerOptions)
 	default:
-		return nil, fmt.Errorf("LOG_FORMAT must be json or text")
+		return nil, nil, fmt.Errorf("LOG_FORMAT must be json or text")
 	}
 
+	monitor := newMonitor()
 	resourceAttrs := []attribute.KeyValue{semconv.ServiceName(service)}
 	if version != "" {
 		resourceAttrs = append(resourceAttrs, semconv.ServiceVersion(version))
@@ -81,24 +81,40 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, error) {
 	handlers := []slog.Handler{contextHandler{next: stdoutHandler}}
 	var logProvider *otellog.LoggerProvider
 	if otlpLogsEndpointConfigured() {
-		exporter, err := otlploghttp.New(context.Background())
+		exporter, watcher, err := newMonitoringLogExporter(context.Background(), true)
 		if err != nil {
-			return nil, fmt.Errorf("OTLP logs exporter: %w", err)
+			return nil, nil, fmt.Errorf("OTLP logs exporter: %w", err)
 		}
 		logProvider = otellog.NewLoggerProvider(
-			otellog.WithProcessor(otellog.NewBatchProcessor(exporter)),
+			otellog.WithProcessor(otellog.NewBatchProcessor(&statusLogExporter{exporter: exporter, status: &monitor.logs, watcher: watcher})),
 			otellog.WithResource(otelResource),
 		)
 		handlers = append(handlers, otelslog.NewHandler("gocms/api", otelslog.WithLoggerProvider(logProvider)))
+
+		testExporter, testWatcher, err := newMonitoringLogExporter(context.Background(), false)
+		if err != nil {
+			return nil, nil, fmt.Errorf("OTLP monitoring test exporter: %w", err)
+		}
+		testProcessor := &captureProcessor{exporter: &statusLogExporter{exporter: testExporter, status: &monitor.logs, watcher: testWatcher}}
+		testProvider := otellog.NewLoggerProvider(
+			otellog.WithProcessor(testProcessor),
+			otellog.WithResource(otelResource),
+		)
+		monitor.test = &monitorTest{
+			logger:    testProvider.Logger("gocms/api"),
+			processor: testProcessor,
+			provider:  testProvider,
+		}
 	}
 	var meterProvider *sdkmetric.MeterProvider
 	if otlpMetricsEndpointConfigured() {
-		exporter, err := otlpmetrichttp.New(context.Background())
+		client, watcher := newOTLPHTTPClient("METRICS", metricsPartialSuccess)
+		exporter, err := otlpmetrichttp.New(context.Background(), otlpmetrichttp.WithHTTPClient(client))
 		if err != nil {
-			return nil, fmt.Errorf("OTLP metrics exporter: %w", err)
+			return nil, nil, fmt.Errorf("OTLP metrics exporter: %w", err)
 		}
 		meterProvider = sdkmetric.NewMeterProvider(
-			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exporter)),
+			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(&statusMetricExporter{exporter: exporter, status: &monitor.metrics, watcher: watcher})),
 			sdkmetric.WithResource(otelResource),
 		)
 		otel.SetMeterProvider(meterProvider)
@@ -127,8 +143,11 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, error) {
 		if meterProvider != nil {
 			errs = append(errs, meterProvider.Shutdown(shutdownCtx))
 		}
+		if monitor.test != nil {
+			errs = append(errs, monitor.test.provider.Shutdown(shutdownCtx))
+		}
 		return errors.Join(errs...)
-	}, nil
+	}, monitor, nil
 }
 
 func getenv(key, fallback string) string {

@@ -37,6 +37,7 @@ import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
 import { Route as AppEntriesNewRouteImport } from './routes/_app/entries/new'
 import { Route as AppIntegrationsEmailRouteImport } from './routes/_app/integrations_.email'
+import { Route as AppIntegrationsMonitoringRouteImport } from './routes/_app/integrations_.monitoring'
 import { Route as AppIntegrationsWebhooksRouteImport } from './routes/_app/integrations_.webhooks'
 import { Route as AppMenusIndexRouteImport } from './routes/_app/menus/index'
 import { Route as AppMenusIdRouteImport } from './routes/_app/menus/$id'
@@ -196,6 +197,12 @@ const AppIntegrationsEmailRoute = AppIntegrationsEmailRouteImport.update({
   path: '/integrations/email',
   getParentRoute: () => AppRoute,
 } as any)
+const AppIntegrationsMonitoringRoute =
+  AppIntegrationsMonitoringRouteImport.update({
+    id: '/integrations_/monitoring',
+    path: '/integrations/monitoring',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppIntegrationsWebhooksRoute = AppIntegrationsWebhooksRouteImport.update({
   id: '/integrations_/webhooks',
   path: '/integrations/webhooks',
@@ -318,6 +325,7 @@ export interface FileRoutesByFullPath {
   '/entries/$id': typeof AppEntriesIdRoute
   '/entries/new': typeof AppEntriesNewRoute
   '/integrations/email': typeof AppIntegrationsEmailRoute
+  '/integrations/monitoring': typeof AppIntegrationsMonitoringRoute
   '/integrations/webhooks': typeof AppIntegrationsWebhooksRoute
   '/menus/$id': typeof AppMenusIdRoute
   '/releases/$id': typeof AppReleasesIdRoute
@@ -366,6 +374,7 @@ export interface FileRoutesByTo {
   '/entries/$id': typeof AppEntriesIdRoute
   '/entries/new': typeof AppEntriesNewRoute
   '/integrations/email': typeof AppIntegrationsEmailRoute
+  '/integrations/monitoring': typeof AppIntegrationsMonitoringRoute
   '/integrations/webhooks': typeof AppIntegrationsWebhooksRoute
   '/menus/$id': typeof AppMenusIdRoute
   '/releases/$id': typeof AppReleasesIdRoute
@@ -416,6 +425,7 @@ export interface FileRoutesById {
   '/_app/entries/$id': typeof AppEntriesIdRoute
   '/_app/entries/new': typeof AppEntriesNewRoute
   '/_app/integrations_/email': typeof AppIntegrationsEmailRoute
+  '/_app/integrations_/monitoring': typeof AppIntegrationsMonitoringRoute
   '/_app/integrations_/webhooks': typeof AppIntegrationsWebhooksRoute
   '/_app/menus/$id': typeof AppMenusIdRoute
   '/_app/releases/$id': typeof AppReleasesIdRoute
@@ -466,6 +476,7 @@ export interface FileRouteTypes {
     | '/entries/$id'
     | '/entries/new'
     | '/integrations/email'
+    | '/integrations/monitoring'
     | '/integrations/webhooks'
     | '/menus/$id'
     | '/releases/$id'
@@ -514,6 +525,7 @@ export interface FileRouteTypes {
     | '/entries/$id'
     | '/entries/new'
     | '/integrations/email'
+    | '/integrations/monitoring'
     | '/integrations/webhooks'
     | '/menus/$id'
     | '/releases/$id'
@@ -563,6 +575,7 @@ export interface FileRouteTypes {
     | '/_app/entries/$id'
     | '/_app/entries/new'
     | '/_app/integrations_/email'
+    | '/_app/integrations_/monitoring'
     | '/_app/integrations_/webhooks'
     | '/_app/menus/$id'
     | '/_app/releases/$id'
@@ -792,6 +805,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIntegrationsEmailRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/integrations_/monitoring': {
+      id: '/_app/integrations_/monitoring'
+      path: '/integrations/monitoring'
+      fullPath: '/integrations/monitoring'
+      preLoaderRoute: typeof AppIntegrationsMonitoringRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/integrations_/webhooks': {
       id: '/_app/integrations_/webhooks'
       path: '/integrations/webhooks'
@@ -950,6 +970,7 @@ interface AppRouteChildren {
   AppEntriesIdRoute: typeof AppEntriesIdRoute
   AppEntriesNewRoute: typeof AppEntriesNewRoute
   AppIntegrationsEmailRoute: typeof AppIntegrationsEmailRoute
+  AppIntegrationsMonitoringRoute: typeof AppIntegrationsMonitoringRoute
   AppIntegrationsWebhooksRoute: typeof AppIntegrationsWebhooksRoute
   AppMenusIdRoute: typeof AppMenusIdRoute
   AppReleasesIdRoute: typeof AppReleasesIdRoute
@@ -995,6 +1016,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppEntriesIdRoute: AppEntriesIdRoute,
   AppEntriesNewRoute: AppEntriesNewRoute,
   AppIntegrationsEmailRoute: AppIntegrationsEmailRoute,
+  AppIntegrationsMonitoringRoute: AppIntegrationsMonitoringRoute,
   AppIntegrationsWebhooksRoute: AppIntegrationsWebhooksRoute,
   AppMenusIdRoute: AppMenusIdRoute,
   AppReleasesIdRoute: AppReleasesIdRoute,

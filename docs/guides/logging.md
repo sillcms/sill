@@ -108,6 +108,29 @@ query with a five-second timeout; a failed query is logged as
 instruments. Pool observations read in-memory statistics.
 These collectors add no database queries to visitor requests.
 
+## See whether it arrives
+
+Open **Integrations → Monitoring** as an administrator. The page reads the memory of the server that answers it; with more than one API server, each server keeps its own status.
+
+For logs and metrics the page shows whether the signal is sent, the host and port it is sent to, when the service last accepted an export, and the fixed failure when an export has failed since the last success. Before the first answer the state is **Waiting for the first answer**. A later success clears the failure state. The host never includes a user name, password, path or query, and no status or failure text includes a response body, header or token.
+
+**Send a test log** sends one log record at once through the server's log settings and waits for the service's answer, for ten seconds at most. Search for the message `Test log from Sill`, or for event `monitoring.test`. The record has info level and the same service name and version as the server's other logs, and says nothing about the person who sent it. Its result also changes the logs status on the page.
+
+Sill follows a redirect only when it keeps the request a POST on the same host, and never from HTTPS to HTTP, because the key headers would go along. Set the final address in `OTEL_EXPORTER_OTLP_ENDPOINT`.
+
+A failure on the page is one of these fixed sentences:
+
+| Code | Sentence |
+| --- | --- |
+| `key_refused` | The service refused the key. Check the key in OTEL_EXPORTER_OTLP_HEADERS. |
+| `not_found` | The service has nothing at this address. Check OTEL_EXPORTER_OTLP_ENDPOINT. |
+| `rejected` | The service refused the data. |
+| `rate_limited` | The service gets more than it allows. |
+| `service_error` | The service had an error of its own. |
+| `unreachable` | Sill can't reach the service. |
+| `certificate` | Sill doesn't trust the service's certificate. |
+| `timeout` | The service didn't answer in time. |
+
 ## Slow database queries
 
 The PostgreSQL service in `docker-compose.yml` logs every statement that takes 500 ms or longer, without its parameter values:

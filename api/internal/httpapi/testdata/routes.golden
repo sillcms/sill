@@ -102,6 +102,7 @@ GET /api/v1/admin/integrations 2
 GET /api/v1/admin/integrations/analytics 2
 GET /api/v1/admin/integrations/analytics/status 2
 GET /api/v1/admin/integrations/publishing 2
+GET /api/v1/admin/monitoring 2
 GET /api/v1/admin/integrations/email 2
 GET /api/v1/admin/integrations/email/events 2
 GET /api/v1/admin/integrations/email/previews 2
@@ -256,6 +257,7 @@ POST /api/v1/admin/entries/:id/translation/up-to-date 2
 POST /api/v1/admin/integrations/publishing/test 5
 POST /api/v1/admin/integrations/publishing/connection/test 5
 POST /api/v1/admin/integrations/publishing/connection/replace-key 5
+POST /api/v1/admin/monitoring/test 3
 POST /api/v1/admin/integrations/email/texts/:key/preview 2
 POST /api/v1/admin/integrations/email/domain/check 3
 POST /api/v1/admin/integrations/email/test 3
