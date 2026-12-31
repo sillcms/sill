@@ -218,3 +218,49 @@ func TestARemovalIsForgottenWhenThePageReturnsOrAfterEightDays(t *testing.T) {
 		t.Fatalf("fourth upload still redirects a removal older than eight days:\n%s", fourth)
 	}
 }
+
+func TestAFailedUploadLeavesTheLastSuccessfulFileListInCharge(t *testing.T) {
+	outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
+	copiesDir := filepath.Join(logDir, "copies")
+	if err := os.Mkdir(copiesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	countFile := filepath.Join(logDir, "count")
+	wrangler := writeFakeWrangler(t, logDir, `
+n=0
+if [ -f `+countFile+` ]; then n=$(cat `+countFile+`); fi
+n=$((n + 1))
+printf '%s' "$n" > `+countFile+`
+if [ "$n" = 2 ]; then
+  printf '%s\n' '{"type":"command-failed","version":1,"message":"upload failed"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+  exit 1
+fi
+if [ -f "$3/_redirects" ]; then cp "$3/_redirects" `+copiesDir+`/$n; fi
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://d1.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+	files := map[string]string{"index.html": "<h1>home</h1>", "gone/index.html": "<h1>gone</h1>", "_redirects": ""}
+	writePagesBuild(t, outputDir, "build-one", files)
+	publisher := pagesTestPublisher(outputDir, webDir, wrangler)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("first Publish: %v", err)
+	}
+
+	delete(files, "gone/index.html")
+	writePagesBuild(t, outputDir, "build-two", files)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err == nil {
+		t.Fatal("second Publish error = nil, want the failed upload")
+	}
+
+	files["gone/index.html"] = "<h1>gone</h1>"
+	writePagesBuild(t, outputDir, "build-three", files)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("third Publish: %v", err)
+	}
+	third, err := os.ReadFile(filepath.Join(copiesDir, "3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(third), "/gone/ /removed_page 302") {
+		t.Fatalf("the failed upload wrote a removal for a page that is back:\n%s", third)
+	}
+}
