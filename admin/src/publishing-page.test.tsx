@@ -679,7 +679,7 @@ test('the project choice has the focus as soon as Check key is gone, so the dial
 });
 
 function projectField(): HTMLElement {
-  const field = [...dialog().querySelectorAll<HTMLElement>('.ui-field')].find((f) => f.querySelector('.ui-label')?.textContent === 'Project');
+  const field = [...dialog().querySelectorAll<HTMLElement>('.ui-field')].find((f) => ['Project', 'Site'].includes(f.querySelector('.ui-label')?.textContent ?? ''));
   if (!field) throw new Error('no Project field');
   return field;
 }
@@ -2099,4 +2099,58 @@ test('Download proves this session before following the ZIP link', async () => {
   } finally {
     Object.defineProperty(window.location, 'assign', { configurable: true, value: realAssign });
   }
+});
+
+test.each([
+  { kind: 'cloudflare', name: 'Cloudflare Pages', accepted: 'Cloudflare accepted the key. Choose the project.' },
+  { kind: 'netlify', name: 'Netlify', accepted: 'Netlify accepted the key. Choose the site.' },
+])('$name checks a key and connects the chosen project with the host request body', async ({ kind, name, accepted }) => {
+  const sent: unknown[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      sent.push(JSON.parse(String(init?.body)));
+      return json({ ok: true, projects: [
+        { id: 'p1', name: 'site-one', address: 'https://one.example', production_branch: '' },
+        { id: 'p2', name: 'site-two', address: 'https://two.example', production_branch: '' },
+      ] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection') && init?.method === 'PUT') {
+      sent.push(JSON.parse(String(init.body)));
+      return json(hostConnection({ kind, label: name }));
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys') || url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await act(async () => button(host, `Connect ${name}`)?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the connect dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('missing key');
+  await fill(key, 'test-secret');
+  const account = dialog().querySelector<HTMLInputElement>('input[name="account_id"]');
+  if (kind === 'cloudflare') {
+    if (!account) throw new Error('missing account');
+    await fill(account, 'account-1');
+  } else {
+    expect(account).toBeNull();
+    expect(dialog().textContent).not.toContain('Cloudflare');
+    for (const text of ['User settings', 'Applications', 'Personal access tokens', 'New access token', 'expiry date', 'SSO', 'everything in that Netlify account', 'no narrower']) {
+      expect(dialog().textContent).toContain(text);
+    }
+    expect(dialog().querySelector('a[href="https://app.netlify.com/user/applications"]')).not.toBeNull();
+  }
+  await act(async () => pressCheckKey());
+  await waitFor(projectPickerOpen, 'the project picker');
+  expect(dialog().textContent).toContain(accepted);
+  await chooseProject('site-two');
+  await act(async () => button(dialog(), 'Connect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the closed dialog');
+  expect(sent).toEqual(kind === 'cloudflare' ? [
+    { kind: 'cloudflare', key: 'test-secret', account_id: 'account-1' },
+    { kind: 'cloudflare', key: 'test-secret', account_id: 'account-1', project: 'site-two' },
+  ] : [
+    { kind: 'netlify', key: 'test-secret' },
+    { kind: 'netlify', key: 'test-secret', project: 'p2' },
+  ]);
 });

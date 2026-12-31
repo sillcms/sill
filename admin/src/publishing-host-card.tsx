@@ -27,6 +27,7 @@ import {
   PAGES_TOO_LARGE,
   testPublishingHostKey,
   type PublishingHostProject,
+  type PublishingHost,
 } from './publishing-host';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -36,7 +37,6 @@ import { Dialog } from './ui/Overlay';
 import { Select } from './ui/Select';
 import { Card, LoadError } from './ui/Page';
 
-const directUploadGuide = 'https://developers.cloudflare.com/pages/get-started/direct-upload/';
 
 export function PublishingHostCard() {
   const { data: me } = useSuspenseQuery(sessionQuery);
@@ -89,7 +89,7 @@ export function PublishingHostCard() {
                 title={`Connect ${host.name}`}
                 description="You do this once. After that, publishing is one click."
               >
-                <ConnectCloudflareForm open={connectOpen === host.kind} onClose={() => setConnectOpen('')} onConflict={() => setChangedElsewhere(true)} />
+                <ConnectHostForm host={host} open={connectOpen === host.kind} onClose={() => setConnectOpen('')} onConflict={() => setChangedElsewhere(true)} />
               </Dialog>
             )}
           </li>)}
@@ -515,7 +515,7 @@ const ConnectSchema = z.object({
 type ConnectValues = z.infer<typeof ConnectSchema>;
 const connectFields = ['key', 'account_id', 'project'] as const;
 
-function ConnectCloudflareForm({ open, onClose, onConflict }: { open: boolean; onClose: () => void; onConflict: () => void }) {
+function ConnectHostForm({ host, open, onClose, onConflict }: { host: PublishingHost; open: boolean; onClose: () => void; onConflict: () => void }) {
   const queryClient = useQueryClient();
   const [projects, setProjects] = useState<PublishingHostProject[] | null>(null);
   const [checking, setChecking] = useState(false);
@@ -574,11 +574,11 @@ function ConnectCloudflareForm({ open, onClose, onConflict }: { open: boolean; o
     setChecking(true);
     const checked = typed.current;
     try {
-      const result = await testPublishingHostKey({ key: values.key, account_id: values.account_id });
+      const result = await testPublishingHostKey({ kind: host.kind, key: values.key, ...(host.accountId ? { account_id: values.account_id } : {}) });
       if (checked !== typed.current) return;
       const list = result.projects ?? [];
       setProjects(list);
-      setValue('project', list[0]?.name ?? '');
+      setValue('project', list[0]?.[host.projectValue] ?? '');
     } catch (err) {
       if (checked !== typed.current) return;
       setProjects(null);
@@ -592,7 +592,7 @@ function ConnectCloudflareForm({ open, onClose, onConflict }: { open: boolean; o
     clearErrors();
     setConnecting(true);
     try {
-      await connectPublishingHost({ key: values.key, account_id: values.account_id, project: values.project });
+      await connectPublishingHost({ kind: host.kind, key: values.key, ...(host.accountId ? { account_id: values.account_id } : {}), project: values.project });
       clearSecret();
       await queryClient.invalidateQueries({ queryKey: publishingHostKeys.status() });
       onClose();
@@ -617,20 +617,16 @@ function ConnectCloudflareForm({ open, onClose, onConflict }: { open: boolean; o
       <section className="pb-step">
         <span className="pb-step-no" aria-hidden>1</span>
         <div className="pb-step-body">
-          <h3>Create a key at Cloudflare</h3>
-          <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">
-            Open API tokens at Cloudflare
+          <h3>Create a key at {host.keyHost}</h3>
+          <a href={host.keyPage} target="_blank" rel="noreferrer">
+            Open API tokens at {host.keyHost}
           </a>
           <ol>
-            <li>Choose Create Token, then Create Custom Token.</li>
-            <li>Under Permissions pick Account, Cloudflare Pages, Edit. Add nothing else.</li>
-            <li>Under Account Resources pick only your account, then create the token and copy it.</li>
+            {host.steps.map((step) => <li key={step}>{step}</li>)}
           </ol>
           <p className="pg-note">
-            Create a Direct Upload project at Cloudflare first. Such a project cannot be switched to Git later.{' '}
-            <a href={directUploadGuide} target="_blank" rel="noreferrer">
-              Cloudflare's Direct Upload guide
-            </a>
+            {host.keyNote}{' '}
+            <a href={host.guide} target="_blank" rel="noreferrer">{host.guideLabel}</a>
           </p>
         </div>
       </section>
@@ -641,18 +637,18 @@ function ConnectCloudflareForm({ open, onClose, onConflict }: { open: boolean; o
           <Field label="API token" error={errors.key?.message} description="Stored encrypted and never shown again. You can replace or remove it at any time.">
             <Input type="password" autoComplete="off" spellCheck={false} {...register('key', { onChange: discardCheck })} />
           </Field>
-          <Field label="Account ID" error={errors.account_id?.message} description="Copy it from the Cloudflare dashboard's address bar.">
+          {host.accountId && <Field label="Account ID" error={errors.account_id?.message} description="Copy it from the Cloudflare dashboard's address bar.">
             <Input autoComplete="off" autoCapitalize="none" spellCheck={false} {...register('account_id', { onChange: discardCheck })} />
-          </Field>
+          </Field>}
           {projects?.length ? (
             <p role="status" className="pb-good">
-              Cloudflare accepted the key. Choose the project.
+              {host.accepted}
             </p>
           ) : (
             <>
               {projects && (
                 <p role="status" className="pg-alert">
-                  This account has no Pages project yet. Create one at Cloudflare, then check again.
+                  {host.empty}
                 </p>
               )}
               <div className="pg-row">
@@ -668,15 +664,15 @@ function ConnectCloudflareForm({ open, onClose, onConflict }: { open: boolean; o
         <section className="pb-step">
           <span className="pb-step-no" aria-hidden>3</span>
           <div className="pb-step-body">
-            <h3>Choose the project</h3>
+            <h3>Choose the {host.project}</h3>
             <Controller
               control={control}
               name="project"
               render={({ field }) => (
                 <div ref={projectStepRef}>
                   <Select
-                    label="Project"
-                    options={projects.map((project) => ({ value: project.name, label: project.name }))}
+                    label={host.project === 'site' ? 'Site' : 'Project'}
+                    options={projects.map((project) => ({ value: project[host.projectValue], label: project.name }))}
                     value={field.value}
                     onValueChange={field.onChange}
                     name={field.name}

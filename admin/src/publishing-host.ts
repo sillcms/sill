@@ -9,9 +9,42 @@ export type PublishingHostProject = components['schemas']['PublishingHostProject
 export type PublishingHostTestResult = components['schemas']['PublishingHostTestResult'];
 
 export const publishingHosts = [
-  { kind: 'cloudflare', name: 'Cloudflare Pages', line: 'Serves the site from Cloudflare’s network. The key can be limited to Pages.' },
-  { kind: 'netlify', name: 'Netlify', line: "Serves the site from Netlify's network. The key covers the whole Netlify account." },
-];
+  {
+    kind: 'cloudflare', name: 'Cloudflare Pages', keyHost: 'Cloudflare',
+    line: 'Serves the site from Cloudflare’s network. The key can be limited to Pages.',
+    accountId: true, project: 'project', projectValue: 'name',
+    keyPage: 'https://dash.cloudflare.com/profile/api-tokens',
+    steps: [
+      'Choose Create Token, then Create Custom Token.',
+      'Under Permissions pick Account, Cloudflare Pages, Edit. Add nothing else.',
+      'Under Account Resources pick only your account, then create the token and copy it.',
+    ],
+    keyNote: 'Create a Direct Upload project at Cloudflare first. Such a project cannot be switched to Git later.',
+    guide: 'https://developers.cloudflare.com/pages/get-started/direct-upload/',
+    guideLabel: "Cloudflare's Direct Upload guide",
+    accepted: 'Cloudflare accepted the key. Choose the project.',
+    empty: 'This account has no Pages project yet. Create one at Cloudflare, then check again.',
+  },
+  {
+    kind: 'netlify', name: 'Netlify', keyHost: 'Netlify',
+    line: "Serves the site from Netlify's network. The key covers the whole Netlify account.",
+    accountId: false, project: 'site', projectValue: 'id',
+    keyPage: 'https://app.netlify.com/user/applications',
+    steps: [
+      'Open User settings, Applications, Personal access tokens.',
+      'Choose New access token.',
+      'Give it a name and an expiry date, then copy it.',
+      'When your team signs in through SSO, allow the token for that team.',
+    ],
+    keyNote: 'The key reaches everything in that Netlify account. Netlify offers no narrower one.',
+    guide: 'https://docs.sillcms.com/guides/publish-to-netlify/',
+    guideLabel: 'Publish to Netlify guide',
+    accepted: 'Netlify accepted the key. Choose the site.',
+    empty: 'This account has no site yet. Create an empty one at Netlify, then check again.',
+  },
+] satisfies { kind: string; name: string; keyHost: string; line: string; accountId: boolean; project: string; projectValue: 'name' | 'id'; keyPage: string; steps: string[]; keyNote: string; guide: string; guideLabel: string; accepted: string; empty: string }[];
+
+export type PublishingHost = typeof publishingHosts[number];
 
 
 export const PAGES_TOKEN_REFUSED = 'Cloudflare refused the API token; check the token, its Cloudflare Pages permission and the account ID.';
@@ -44,18 +77,18 @@ export const publishingHostStatusQuery = queryOptions({
   queryFn: async ({ signal }) => (await api<{ data: PublishingHostStatus }>('/integrations/publishing', { signal })).data,
 });
 
-export function testPublishingHostKey(input: { key: string; account_id: string }, fetcher?: Fetcher) {
+export function testPublishingHostKey(input: { kind: string; key: string; account_id?: string }, fetcher?: Fetcher) {
   return api<{ data: PublishingHostTestResult }>(
     '/integrations/publishing/test',
-    { method: 'POST', body: JSON.stringify({ kind: 'cloudflare', ...input }) },
+    { method: 'POST', body: JSON.stringify(input) },
     fetcher,
   ).then((r) => r.data);
 }
 
-export function connectPublishingHost(input: { key: string; account_id: string; project: string }, fetcher?: Fetcher) {
+export function connectPublishingHost(input: { kind: string; key: string; account_id?: string; project: string }, fetcher?: Fetcher) {
   return api<{ data: PublishingHostConnection }>(
     '/integrations/publishing/connection',
-    { method: 'PUT', body: JSON.stringify({ kind: 'cloudflare', ...input }) },
+    { method: 'PUT', body: JSON.stringify(input) },
     fetcher,
   ).then((r) => r.data);
 }
