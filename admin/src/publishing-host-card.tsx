@@ -11,6 +11,7 @@ import { can } from './capabilities';
 import { applyServerErrors } from './form-errors';
 import {
   publishingHosts,
+  publishingHost,
   connectionFailure,
   connectPublishingHost,
   disconnectPublishingHost,
@@ -116,7 +117,7 @@ function ChangedElsewhereNotice() {
   );
 }
 
-function UploadUnavailableNotice({ reason, published = false }: { reason: string; published?: boolean }) {
+function UploadUnavailableNotice({ reason, published = false, hostName = 'Cloudflare Pages' }: { reason: string; published?: boolean; hostName?: string }) {
   if (reason === 'publisher_off') {
     return (
       <p className="pg-alert" role="status">
@@ -128,7 +129,7 @@ function UploadUnavailableNotice({ reason, published = false }: { reason: string
     return (
       <p className="pg-alert" role="status">
         The site isn't published as static files. Change <Link to="/settings/publishing">Render mode</Link> in Settings.
-        {published && ' The copy at Cloudflare Pages stays online as last uploaded; remove or replace it at Cloudflare.'}
+        {published && ` The copy at ${hostName} stays online as last uploaded; remove or replace it at ${hostName}.`}
       </p>
     );
   }
@@ -233,6 +234,7 @@ function ConnectedHostCard({
   }, [connection]);
 
   if (!connection) return null;
+  const host = publishingHost(connection.kind, connection.label);
   const openReplaceDialog = (open: boolean) => {
     if (open) {
       setReplaceVersion(connection.version);
@@ -261,7 +263,7 @@ function ConnectedHostCard({
   const justPublished = liveNow && firstUpload.current?.id === connection.id && connection.last_published_at !== firstUpload.current.at;
   return (
     <Card
-      title="Cloudflare Pages"
+      title={host.name}
       actions={
         off ? (
           <Badge tone="warn">Publishing is off</Badge>
@@ -291,11 +293,11 @@ function ConnectedHostCard({
           <p>The saved key can't be read any more, so publishing is off. Paste a new key to continue.</p>
         </div>
       )}
-      {uploadUnavailableReason && <UploadUnavailableNotice reason={uploadUnavailableReason} published={connection.last_published_at !== null} />}
+      {uploadUnavailableReason && <UploadUnavailableNotice reason={uploadUnavailableReason} published={connection.last_published_at !== null} hostName={host.name} />}
       {publishing && (
         <div role="status" className="pb-progress">
           <div className="pb-progress-line">
-            <span>Uploading the files</span>
+            <span>Uploading the files to {host.name}</span>
           </div>
           <div role="progressbar" aria-label="Publish progress" className="pb-progressbar">
             <span />
@@ -309,7 +311,7 @@ function ConnectedHostCard({
           <dd>{address ? <a href={address} target="_blank" rel="noreferrer">{connection.address}</a> : connection.address}</dd>
         </div>
         <div className="pg-dl-row">
-          <dt>Project</dt>
+          <dt>{host.projectLabel}</dt>
           <dd>{connection.project}</dd>
         </div>
         <div className="pg-dl-row">
@@ -385,18 +387,18 @@ function ConnectedHostCard({
             open={replaceOpen}
             onOpenChange={openReplaceDialog}
             trigger={<Button variant={keyRefused || keyUnreadable ? 'primary' : 'secondary'}>Replace key</Button>}
-            title="Replace the Cloudflare Pages key"
-            description="The new key is checked before it replaces the saved one. It is never shown again."
+            title={`Replace the ${host.name} key`}
+            description={`The new key is checked by ${host.name} before it replaces the saved one. It is never shown again.`}
           >
-            <ReplaceKeyForm open={replaceOpen} version={replaceVersion} onClose={() => setReplaceOpen(false)} onConflict={() => onChangedElsewhere(true)} />
+            <ReplaceKeyForm host={host} open={replaceOpen} version={replaceVersion} onClose={() => setReplaceOpen(false)} onConflict={() => onChangedElsewhere(true)} />
           </Dialog>
           <Dialog
             open={disconnectOpen}
             onOpenChange={openDisconnectDialog}
             trigger={<Button variant="danger">Disconnect</Button>}
             role="alertdialog"
-            title="Disconnect Cloudflare Pages?"
-            description={`Sill deletes the key and stops publishing there. The site stays online at ${connection.address} until you remove it at Cloudflare Pages.`}
+            title={`Disconnect ${host.name}?`}
+            description={`Sill deletes the key and stops publishing there. The site stays online at ${connection.address} until you remove it at ${host.name}.`}
           >
             <div className="pg-row pg-end">
               <Button onClick={() => setDisconnectOpen(false)}>Keep connected</Button>
@@ -442,7 +444,7 @@ function publishFailureText(reason: string, lastPublishedAt: string | null): str
 const ReplaceKeySchema = z.object({ key: z.string() });
 type ReplaceKeyValues = z.infer<typeof ReplaceKeySchema>;
 
-function ReplaceKeyForm({ open, version, onClose, onConflict }: { open: boolean; version: string; onClose: () => void; onConflict: () => void }) {
+function ReplaceKeyForm({ host, open, version, onClose, onConflict }: { host: ReturnType<typeof publishingHost>; open: boolean; version: string; onClose: () => void; onConflict: () => void }) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const {
@@ -485,12 +487,14 @@ function ReplaceKeyForm({ open, version, onClose, onConflict }: { open: boolean;
   return (
     <form noValidate onSubmit={(event) => event.preventDefault()}>
       <FormAlert errors={errors} />
+      <p className="pg-note">{host.keyNote}</p>
+      {host.guide && <p><a href={host.guide} target="_blank" rel="noreferrer">{host.guideLabel}</a></p>}
       <Field label="New API token" error={errors.key?.message} description="Stored encrypted and never shown again.">
         <Input type="password" autoComplete="off" spellCheck={false} {...register('key')} />
       </Field>
       <div className="pg-row">
         <Button variant="primary" onClick={() => void submit()} busy={busy}>
-          {busy ? 'Replacing…' : 'Replace key'}
+          {busy ? 'Replacing…' : `Replace ${host.name} key`}
         </Button>
         <Button onClick={onClose}>Cancel</Button>
       </div>
@@ -671,7 +675,7 @@ function ConnectHostForm({ host, open, onClose, onConflict }: { host: Publishing
               render={({ field }) => (
                 <div ref={projectStepRef}>
                   <Select
-                    label={host.project === 'site' ? 'Site' : 'Project'}
+                    label={host.projectLabel}
                     options={projects.map((project) => ({ value: project[host.projectValue], label: project.name }))}
                     value={field.value}
                     onValueChange={field.onChange}

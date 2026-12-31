@@ -2154,3 +2154,67 @@ test.each([
     { kind: 'netlify', key: 'test-secret', project: 'p2' },
   ]);
 });
+
+const connectedHostStates = [
+  { state: 'live', over: {}, text: 'Live' },
+  { state: 'first publish', over: { first_publish_done: false, last_published_at: null }, text: 'Not published yet' },
+  { state: 'off', over: { enabled: false }, text: 'Publishing is off' },
+  { state: 'restored', over: { restored: true, enabled: false }, text: 'restored from a backup' },
+  { state: 'unreadable', over: { key: 'unreadable', enabled: false }, text: "can't be read" },
+  { state: 'running', over: {}, text: 'Uploading the files to' },
+  { state: 'live mode', over: {}, text: 'stays online as last uploaded' },
+];
+
+test.each(['cloudflare', 'netlify'])('%s names the connected host in every state and both dialogs', async (kind) => {
+  const name = kind === 'netlify' ? 'Netlify' : 'Cloudflare Pages';
+  let state = connectedHostStates[0];
+  if (!state) throw new Error('no states');
+  let replaced: unknown;
+  let version: string | null = null;
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/replace-key')) {
+      replaced = JSON.parse(String(init?.body));
+      version = new Headers(init?.headers).get('If-Match');
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/integrations/publishing')) return json({
+      upload_available: state?.state !== 'live mode', upload_unavailable_reason: state?.state === 'live mode' ? 'render_mode' : '',
+      connected: true, environment: null,
+      connection: hostConnection({ kind, label: name, address: 'https://site.example', ...state?.over }),
+    });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: run(), latest_failed: null });
+    if (url.pathname.endsWith('/deploys')) return json(state?.state === 'running' ? [run({ status: 'running', kind: 'republish' })] : []);
+    if (url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host, queryClient } = await mount('administrator', '/publishing');
+  for (const next of connectedHostStates) {
+    state = next;
+    await act(async () => queryClient.refetchQueries());
+    await settle();
+    const card = cardByTitle(host, name);
+    expect(card).toBeDefined();
+    expect(card?.textContent).toContain(next.text);
+    if (next.state === 'running') expect(card?.textContent).toContain(`Uploading the files to ${name}`);
+    if (next.state === 'live mode') expect(card?.textContent).toContain(`The copy at ${name} stays online`);
+    if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
+  }
+  await act(async () => button(host, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'replace dialog');
+  expect(dialog().textContent).toContain(`Replace the ${name} key`);
+  expect(dialog().textContent).toContain(`checked by ${name}`);
+  expect(button(dialog(), `Replace ${name} key`)).toBeDefined();
+  if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('missing replacement key');
+  await fill(key, 'replacement-secret');
+  await act(async () => button(dialog(), `Replace ${name} key`)?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'replacement to finish');
+  expect(replaced).toEqual({ key: 'replacement-secret' });
+  expect(version).toBe('"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"');
+  await act(async () => button(host, 'Disconnect')?.click());
+  await waitFor(() => document.querySelector('[role="alertdialog"]') !== null, 'disconnect dialog');
+  expect(document.body.textContent).toContain(`Disconnect ${name}?`);
+  expect(document.body.textContent).toContain(`until you remove it at ${name}.`);
+  if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
+});
