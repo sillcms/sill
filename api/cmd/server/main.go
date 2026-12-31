@@ -42,6 +42,7 @@ import (
 	"gocms/api/internal/logging"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/metrics"
 	"gocms/api/internal/model"
 	"gocms/api/internal/model/types"
 	"gocms/api/internal/notifications"
@@ -101,6 +102,16 @@ func main() {
 	}
 	if err := db.Migrate(ctx, pool); err != nil {
 		fatal("migrate", err)
+	}
+	instruments, err := metrics.New(logging.MeterProvider())
+	if err != nil {
+		fatal("metrics", err)
+	}
+	if err := instruments.ObserveJobs(pool); err != nil {
+		fatal("job metrics", err)
+	}
+	if err := instruments.ObservePool(pool); err != nil {
+		fatal("pool metrics", err)
 	}
 	mediaDriver, err := newMediaDriver(cfg)
 	if err != nil {
@@ -196,7 +207,7 @@ func main() {
 		WebhookSecrets: map[string]logging.Secret{
 			email.Resend.Key: cfg.ResendWebhookSecret, email.Mailgun.Key: cfg.MailgunWebhookKey,
 		},
-	}, mailer)
+	}, mailer).WithMetrics(instruments)
 	river.AddWorker(workers, emailsettings.NewCleanupWorker(pool))
 	notificationStore := notifications.NewStore(pool, cfg.AdminURL)
 	river.AddWorker(workers, notifications.NewTokenExpiryWorker(notificationStore))
@@ -224,6 +235,7 @@ func main() {
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
 		PeriodicJobs: periodicJobs,
+		Middleware:   instruments.JobMiddleware(),
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault:   {MaxWorkers: 2},
@@ -252,7 +264,7 @@ func main() {
 	}
 	hookStore := deploy.NewHookStore(pool, jobs, hookConfigs)
 	publishers := newPublishers(cfg, pool, staticActive, hookStore, mediaDriver)
-	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...).WithModel(contentModel.Manifest().ModelHash))
+	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...).WithModel(contentModel.Manifest().ModelHash).WithMetrics(instruments))
 	zipMedia := mediaDriver
 	if cfg.MediaPublicURL != "" {
 		zipMedia = nil
@@ -263,7 +275,7 @@ func main() {
 		APIURL: cfg.CMSAPIURL, RendererOrigin: cfg.RenderOriginURL, Media: zipMedia,
 	}, cfg.SiteURL)
 	river.AddWorker(workers, deploy.NewSiteZipWorker(siteZips))
-	river.AddWorker(workers, deploy.NewHookWorker(pool, hookConfigs, cfg.DeployHookSecret, signer))
+	river.AddWorker(workers, deploy.NewHookWorker(pool, hookConfigs, cfg.DeployHookSecret, signer).WithMetrics(instruments))
 	if mailer != nil {
 		notificationStore.SetEmailJobs(jobs)
 	}
@@ -551,6 +563,7 @@ func main() {
 		fatal("comment form key", err)
 	}
 	apiDeps := httpapi.Deps{
+		Metrics:                     instruments,
 		Pool:                        pool,
 		Store:                       contentStore,
 		ContentModel:                contentModel,

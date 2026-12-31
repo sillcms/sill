@@ -4,10 +4,12 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"gocms/api/internal/email"
+	"gocms/api/internal/mailtexts"
 	"gocms/api/internal/metrics"
 	"gocms/api/internal/testdb"
 )
@@ -41,8 +43,16 @@ func TestSendMetrics(t *testing.T) {
 			if tc.off {
 				mailer = nil
 			}
+			message := email.Message{To: "ana@example.com", Subject: "Hi"}
+			if tc.name == "withheld" {
+				mailer = &recordingMailer{}
+				message.Key = mailtexts.TokenExpiring.Key
+				if _, err := pool.Exec(t.Context(), `INSERT INTO marked_addresses (id, address, kind, reason) VALUES ($1, $2, 'returned', 'test')`, uuid.New(), message.To); err != nil {
+					t.Fatal(err)
+				}
+			}
 			s := NewStore(pool, testConfig, mailer).WithMetrics(instruments)
-			err = s.Send(t.Context(), email.Message{To: "ana@example.com", Subject: "Hi"})
+			err = s.Send(t.Context(), message)
 			if !tc.off && !errors.Is(err, tc.err) {
 				t.Fatalf("Send = %v, want %v", err, tc.err)
 			}

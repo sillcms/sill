@@ -5,6 +5,7 @@ import (
 	"github.com/valyala/fasthttp"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/semconv/v1.37.0"
 	"slices"
 	"strconv"
 	"time"
@@ -38,12 +39,12 @@ func (m *Instruments) RecordHTTP(c fiber.Ctx, elapsed time.Duration) {
 		scheme = "http"
 	}
 	status := c.Response().StatusCode()
-	attrs := []attribute.KeyValue{attribute.String("http.request.method", method), attribute.String("url.scheme", scheme), attribute.Int("http.response.status_code", status)}
+	attrs := []attribute.KeyValue{semconv.HTTPRequestMethodKey.String(method), semconv.URLScheme(scheme), semconv.HTTPResponseStatusCode(status)}
 	if endpoint := c.Endpoint(); endpoint != nil {
-		attrs = append(attrs, attribute.String("http.route", endpoint.Path))
+		attrs = append(attrs, semconv.HTTPRoute(endpoint.Path))
 	}
 	if status >= 500 {
-		attrs = append(attrs, attribute.String("error.type", strconv.Itoa(status)))
+		attrs = append(attrs, semconv.ErrorTypeKey.String(strconv.Itoa(status)))
 	}
 	m.http.Record(c.Context(), elapsed.Seconds(), metric.WithAttributes(attrs...))
 }

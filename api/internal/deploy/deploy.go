@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gocms/api/internal/metrics"
 	"log/slog"
 	"reflect"
 	"sort"
@@ -32,6 +31,7 @@ import (
 
 	"gocms/api/internal/adminevents"
 	"gocms/api/internal/db"
+	"gocms/api/internal/metrics"
 )
 
 type StaticDeployArgs struct {
