@@ -29,6 +29,7 @@ type cloudflareStandIn struct {
 	bodies           map[*http.Request][]byte
 	assets           map[string][]byte
 	manifest         map[string]string
+	redirects        string
 	projectPages     map[int]string
 	productionBranch string
 }
@@ -158,7 +159,7 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 	case "POST /client/v4/pages/assets/upsert-hashes":
 		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"messages":[],"result":null}`)
 	case "POST /client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/site-one/deployments":
-		manifest, branch, err := wranglerDeployment(body, r.Header.Get("Content-Type"))
+		manifest, branch, redirects, err := wranglerDeployment(body, r.Header.Get("Content-Type"))
 		if err != nil {
 			s.t.Errorf("read deployment manifest: %v", err)
 		}
@@ -166,7 +167,7 @@ func (s *cloudflareStandIn) serve(w http.ResponseWriter, r *http.Request) {
 		if branch == "" || branch == s.branch() {
 			environment = "production"
 			if err == nil {
-				s.manifest = manifest
+				s.manifest, s.redirects = manifest, redirects
 			}
 		}
 		_, _ = fmt.Fprintf(w, `{"success":true,"errors":[],"messages":[],"result":{"id":"deployment-one","project_name":"site-one","url":"https://abc.site-one.pages.dev","environment":%q,"production_branch":%q,"aliases":["https://abc.site-one.pages.dev"]}}`, environment, s.branch())
@@ -222,36 +223,38 @@ func (s *cloudflareStandIn) serveUploadedSite(w http.ResponseWriter, r *http.Req
 	_, _ = w.Write(contents)
 }
 
-func wranglerDeployment(body []byte, contentType string) (map[string]string, string, error) {
+func wranglerDeployment(body []byte, contentType string) (map[string]string, string, string, error) {
 	_, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
 	var manifest map[string]string
-	branch := ""
+	branch, redirects := "", ""
 	for {
 		part, err := reader.NextPart()
 		if errors.Is(err, io.EOF) {
 			if manifest == nil {
-				return nil, "", errors.New("multipart body has no manifest field")
+				return nil, "", "", errors.New("multipart body has no manifest field")
 			}
-			return manifest, branch, nil
+			return manifest, branch, redirects, nil
 		}
 		if err != nil {
-			return nil, "", err
+			return nil, "", "", err
 		}
 		data, err := io.ReadAll(part)
 		if err != nil {
-			return nil, "", err
+			return nil, "", "", err
 		}
 		switch part.FormName() {
 		case "manifest":
 			if err := json.Unmarshal(data, &manifest); err != nil {
-				return nil, "", err
+				return nil, "", "", err
 			}
 		case "branch":
 			branch = string(data)
+		case "_redirects":
+			redirects = string(data)
 		}
 	}
 }
