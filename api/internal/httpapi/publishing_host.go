@@ -335,16 +335,13 @@ func registerPublishingHostRoutes(adm fiber.Router, d Deps) {
 func publishingHostCredentials(d Deps, in publishingHostKeyInput) (deploy.Host, deploy.HostCredentials, error) {
 	host, ok := d.PublishingHosts[in.Kind]
 	if !ok {
-		return nil, deploy.HostCredentials{}, deploy.ValidationError{Msg: "kind must be cloudflare", Field: "kind"}
+		return nil, deploy.HostCredentials{}, deploy.ValidationError{Msg: "kind must be cloudflare or netlify", Field: "kind"}
 	}
 	if in.Key == "" {
 		return nil, deploy.HostCredentials{}, deploy.ValidationError{Msg: "key is required", Field: "key"}
 	}
-	if !deploy.ValidCloudflareIdentifier(in.AccountID) {
-		return nil, deploy.HostCredentials{}, deploy.ValidationError{Msg: "account id is not identifier-shaped", Field: "account_id"}
-	}
-	if in.Project != "" && !deploy.ValidCloudflareProjectName(in.Project) {
-		return nil, deploy.HostCredentials{}, deploy.ValidationError{Msg: "project is not identifier-shaped", Field: "project"}
+	if err := deploy.ValidateHostProject(in.Kind, in.AccountID, in.Project, true); err != nil {
+		return nil, deploy.HostCredentials{}, err
 	}
 	return host, deploy.HostCredentials{Token: in.Key, AccountID: in.AccountID, Project: in.Project, Branch: "main"}, nil
 }
@@ -361,6 +358,9 @@ func countRefusedPublishingKey(c fiber.Ctx, limiter *auth.RateLimiter, err error
 // text only for the upload-token check; an ordinary key refusal keeps the
 // general text.
 func publishingHostPublishError(err error) error {
+	if reason := deploy.NetlifyFailureReason(err); reason != "" {
+		return publishingHostError(err)
+	}
 	if errors.Is(err, deploy.ErrHostKeyRefused) {
 		return deploy.ValidationError{Msg: "the key can read the project but can't publish to it; it needs the permission Account, Cloudflare Pages, Edit", Field: "key"}
 	}
@@ -384,6 +384,13 @@ func storedPublishingHostError(err error) error {
 // publishingHostError turns the fixed host failures into field validation
 // without copying a host response body into the answer.
 func publishingHostError(err error) error {
+	if reason := deploy.NetlifyFailureReason(err); reason != "" {
+		field := "project"
+		if errors.Is(err, deploy.ErrHostKeyRefused) {
+			field = "key"
+		}
+		return deploy.ValidationError{Msg: reason, Field: field}
+	}
 	switch {
 	case errors.Is(err, deploy.ErrHostKeyUnreadable):
 		return deploy.ValidationError{Msg: "the saved key can't be read any more; replace it", Field: "key"}

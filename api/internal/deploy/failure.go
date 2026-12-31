@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"errors"
+	"strings"
 	"unicode"
 )
 
@@ -102,4 +103,13 @@ func safePagePath(path string) string {
 		}
 	}
 	return path
+}
+
+// NetlifyFailureReason exposes only a fixed reason attached by the host client.
+func NetlifyFailureReason(err error) string {
+	var pe *publisherError
+	if errors.As(err, &pe) && strings.Contains(pe.reason, "Netlify") {
+		return pe.reason
+	}
+	return ""
 }

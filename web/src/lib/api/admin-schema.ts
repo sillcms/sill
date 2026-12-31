@@ -2811,7 +2811,7 @@ export interface paths {
         put?: never;
         /**
          * Check a publishing host key
-         * @description Checks an unsaved key with the publishing host and lists the projects it can reach, at most 1,000. kind is cloudflare; account_id is required for it, and project is optional but checked with the host when present. A check without project proves only that the key can list projects and does not claim that it can publish; a named project also makes the host prove publishing permission. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten checks per user per minute; a refused key counts double. Needs integrations:manage.
+         * @description Checks an unsaved key with the publishing host and lists the projects it can reach, at most 1,000 for Cloudflare or 10,000 for Netlify. kind is cloudflare or netlify; account_id is required for Cloudflare and must be empty for Netlify, and project is optional but checked with the host when present. A check without project proves only that the key can list projects and does not claim that it can publish; a named project also checks publishing permission. Netlify reads the site and refuses prevent_non_git_prod_deploys without creating a deploy. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten checks per user per minute; a refused key counts double. Needs integrations:manage.
          */
         post: operations["testPublishingHostKey"];
         delete?: never;
@@ -7922,7 +7922,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            kind: "cloudflare";
+            kind: "cloudflare" | "netlify";
             label: string;
             /**
              * @description "unreadable" when the saved key cannot be decrypted any more; replace it before publishing can continue
@@ -7973,17 +7973,20 @@ export interface components {
         };
         PublishingHostKeyInput: {
             /** @enum {string} */
-            kind: "cloudflare";
+            kind: "cloudflare" | "netlify";
             key: string;
-            account_id: string;
+            /** @description Required for Cloudflare; must be empty for Netlify. */
+            account_id?: string;
+            /** @description Cloudflare Pages project name or Netlify site id from the projects list. */
             project?: string;
         };
         PublishingHostConnectInput: {
             /** @enum {string} */
-            kind: "cloudflare";
+            kind: "cloudflare" | "netlify";
             key: string;
-            account_id: string;
-            /** @description Existing Cloudflare Pages project name */
+            /** @description Required for Cloudflare; must be empty for Netlify. */
+            account_id?: string;
+            /** @description Cloudflare Pages project name or Netlify site id from the projects list. */
             project: string;
         };
         PublishingHostSettingsInput: {

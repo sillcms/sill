@@ -10,6 +10,7 @@ import (
 // HostCredentials are the unsealed secrets and identifiers a publishing host
 // needs. They never cross an API boundary.
 type HostCredentials struct {
+	Kind      string
 	Token     string
 	AccountID string
 	Project   string

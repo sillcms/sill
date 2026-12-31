@@ -129,18 +129,17 @@ func (s *HostConnectionStore) Connection(ctx context.Context) (HostConnection, e
 // Connect stores the first connection after its token has passed the host's
 // own check. The plaintext token is never returned by any store method.
 func (s *HostConnectionStore) Connect(ctx context.Context, in HostConnectionInput, token string) (HostConnection, error) {
-	if in.Kind != "cloudflare" {
-		return HostConnection{}, ValidationError{Msg: "kind must be cloudflare", Field: "kind"}
+	project := in.Project
+	if in.Kind == "netlify" {
+		project = in.ProjectID
+	}
+	if err := ValidateHostProject(in.Kind, in.AccountID, project, false); err != nil {
+		return HostConnection{}, err
 	}
 	if token == "" {
 		return HostConnection{}, ValidationError{Msg: "key is required", Field: "key"}
 	}
-	if !ValidCloudflareIdentifier(in.AccountID) {
-		return HostConnection{}, ValidationError{Msg: "account id is not identifier-shaped", Field: "account_id"}
-	}
-	if !ValidCloudflareProjectName(in.Project) {
-		return HostConnection{}, ValidationError{Msg: "project is not identifier-shaped", Field: "project"}
-	}
+
 	id, err := db.NewID()
 	if err != nil {
 		return HostConnection{}, err
@@ -151,6 +150,9 @@ func (s *HostConnectionStore) Connect(ctx context.Context, in HostConnectionInpu
 	}
 	if in.Label == "" {
 		in.Label = "Cloudflare Pages"
+		if in.Kind == "netlify" {
+			in.Label = "Netlify"
+		}
 	}
 	var createdBy *uuid.UUID
 	if in.CreatedBy != uuid.Nil {
@@ -224,8 +226,8 @@ type storedHostCredentials struct {
 func (s *HostConnectionStore) storedCredentials(ctx context.Context) (storedHostCredentials, error) {
 	var stored storedHostCredentials
 	var id uuid.UUID
-	err := s.pool.QueryRow(ctx, `SELECT id, token_sealed, account_id, project, project_id, enabled, restored, auto_publish
-		FROM host_connections ORDER BY created_at, id LIMIT 1`).Scan(&id, &stored.sealed, &stored.creds.AccountID, &stored.creds.Project, &stored.creds.ProjectID, &stored.enabled, &stored.restored, &stored.autoPublish)
+	err := s.pool.QueryRow(ctx, `SELECT id, token_sealed, account_id, project, project_id, enabled, restored, auto_publish, kind
+		FROM host_connections ORDER BY created_at, id LIMIT 1`).Scan(&id, &stored.sealed, &stored.creds.AccountID, &stored.creds.Project, &stored.creds.ProjectID, &stored.enabled, &stored.restored, &stored.autoPublish, &stored.creds.Kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return stored, ErrNoHostConnection
 	}
