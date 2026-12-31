@@ -49,24 +49,27 @@ func connectNetlifyTestSite(t *testing.T, connections *deploy.HostConnectionStor
 }
 
 type netlifyStandIn struct {
-	mu         sync.Mutex
-	beforeSite func()
-	failMethod string
-	failCount  int
-	paginate   bool
-	t          *testing.T
-	server     *httptest.Server
-	contract   map[string]any
-	files      map[string]string
-	blobs      map[string]string
-	uploads    int
-	posts      int
-	state      string
-	locked     bool
-	prevent    bool
-	status     int
-	reset      string
-	beforePost func()
+	mu           sync.Mutex
+	beforeSite   func()
+	failMethod   string
+	failCount    int
+	paginate     bool
+	alwaysFull   bool
+	listRequests int
+	putPaths     []string
+	t            *testing.T
+	server       *httptest.Server
+	contract     map[string]any
+	files        map[string]string
+	blobs        map[string]string
+	uploads      int
+	posts        int
+	state        string
+	locked       bool
+	prevent      bool
+	status       int
+	reset        string
+	beforePost   func()
 }
 
 func newNetlifyStandIn(t *testing.T) *netlifyStandIn {
@@ -258,7 +261,8 @@ func (s *netlifyStandIn) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case r.URL.Path == "/api/v1/sites":
-		if s.paginate && r.URL.Query().Get("page") == "1" {
+		s.listRequests++
+		if (s.paginate && r.URL.Query().Get("page") == "1") || s.alwaysFull {
 			_, _ = fmt.Fprint(w, `[{"id":"`+netlifyTestSite+`","name":"example","ssl_url":"https://example.netlify.app"}`)
 			for range 99 {
 				_, _ = fmt.Fprint(w, `,{"id":"`+netlifyTestSite+`","name":"example","ssl_url":"https://example.netlify.app"}`)
@@ -295,6 +299,7 @@ func (s *netlifyStandIn) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, `{"id":"deploy-1","state":"preparing"}`)
 	case r.Method == http.MethodPut:
 		s.uploads++
+		s.putPaths = append(s.putPaths, strings.TrimPrefix(r.URL.EscapedPath(), "/api/v1/deploys/deploy-1/files/"))
 		path := strings.TrimPrefix(r.URL.Path, "/api/v1/deploys/deploy-1/files/")
 		digest := fmt.Sprintf("%x", sha1.Sum(body))
 		if s.files["/"+path] != digest {
@@ -324,6 +329,36 @@ func (s *netlifyStandIn) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func TestNetlifyStandInRefusesUndocumentedRequests(t *testing.T) {
+	s := newNetlifyStandIn(t)
+	for _, tc := range []struct {
+		name, method, path, query, body, want string
+	}{
+		{name: "unknown path", method: "GET", path: "/api/v1/unknown", want: "undocumented method or path"},
+		{name: "unknown query", method: "GET", path: "/api/v1/sites", query: "token=x", want: "unknown query token"},
+		{name: "unknown field", method: "POST", path: "/api/v1/sites/" + netlifyTestSite + "/deploys", body: `{"files":{},"async":true,"extra":true}`, want: "unknown field extra"},
+		{name: "unexpected body", method: "GET", path: "/api/v1/sites", body: `{}`, want: "unexpected body"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := "http://netlify.test" + tc.path
+			if tc.query != "" {
+				u += "?" + tc.query
+			}
+			req, err := http.NewRequest(tc.method, u, strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.body != "" && tc.method == "POST" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			err = s.check(req, []byte(tc.body))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("check = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestNetlifyHostConnection(t *testing.T) {
 	s := newNetlifyStandIn(t)
 	h := s.host()
@@ -340,7 +375,7 @@ func TestNetlifyHostConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.prevent = true
-	if err := h.TestPublish(t.Context(), c); err == nil || err.Error() != "The Netlify site prevents production deploys through the API." {
+	if err := h.TestPublish(t.Context(), c); err == nil || err.Error() != "netlify site prevents api production deploys" {
 		t.Fatalf("restricted site = %v", err)
 	}
 	c.Token = "refused"
@@ -361,6 +396,18 @@ func TestNetlifyProjectsFollowsPages(t *testing.T) {
 	}
 	if len(projects) != 101 {
 		t.Fatalf("projects = %d, want 101 from a full page and a short page", len(projects))
+	}
+}
+
+func TestNetlifyProjectPagesStopAtTheUpperBound(t *testing.T) {
+	s := newNetlifyStandIn(t)
+	s.alwaysFull = true
+	projects, err := s.host().Projects(t.Context(), deploy.HostCredentials{Token: "fixture-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 10000 || s.listRequests != 100 {
+		t.Fatalf("projects = %d from %d pages, want 10,000 from the 100-page upper bound", len(projects), s.listRequests)
 	}
 }
 
@@ -412,19 +459,26 @@ func TestNetlifyUpload(t *testing.T) {
 	h := s.host()
 	dir := t.TempDir()
 	input := map[string]string{
-		"index.html": "home",
-		"page.html":  "page",
-		"same.html":  "page",
-		"_headers":   "/*\n  X-Test: yes\n",
+		"index.html":             "home",
+		"nested/עברית page.html": "nested",
+		"page.html":              "page",
+		"same.html":              "page",
+		"_headers":               "/*\n  X-Test: yes\n",
 		"_redirects": "# managed\n" +
 			"/old /new 307\n" +
+			"/same /same 301\n" +
 			"/x /x/ 301\n" +
 			"/x/* /x/:splat/ 301\n" +
+			"/x/* /x/:splat 301\n" +
 			"/עברית /חדש 301\n" +
+			"/100%2/ /target%/ 301\n" +
 			"# Import fallbacks: only where this build has no page or file at the source.\n" +
 			"/missing /page 301\n",
 	}
 	for path, body := range input {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, path)), 0700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(dir, path), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -434,13 +488,15 @@ func TestNetlifyUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[string]string{
-		"/index.html": "home",
-		"/page.html":  "page",
-		"/same.html":  "page",
-		"/_headers":   "/*\n  X-Test: yes\n",
+		"/index.html":             "home",
+		"/nested/עברית page.html": "nested",
+		"/page.html":              "page",
+		"/same.html":              "page",
+		"/_headers":               "/*\n  X-Test: yes\n",
 		"/_redirects": "# managed\n" +
 			"/old /new 302!\n" +
 			"/%D7%A2%D7%91%D7%A8%D7%99%D7%AA /%D7%97%D7%93%D7%A9 301!\n" +
+			"/100%252/ /target%25/ 301!\n" +
 			"# Import fallbacks: only where this build has no page or file at the source.\n" +
 			"/missing /page 301\n",
 	}
@@ -449,8 +505,12 @@ func TestNetlifyUpload(t *testing.T) {
 			t.Errorf("uploaded %s = %q, want %q", path, got, want)
 		}
 	}
-	if s.uploads != 4 {
-		t.Fatalf("uploads=%d, want four distinct digests", s.uploads)
+	if s.uploads != 5 {
+		t.Fatalf("uploads=%d, want five distinct digests", s.uploads)
+	}
+	escaped := "nested/%D7%A2%D7%91%D7%A8%D7%99%D7%AA%20page.html"
+	if len(s.putPaths) == 0 || !strings.Contains(strings.Join(s.putPaths, "\n"), escaped) {
+		t.Fatalf("escaped upload paths = %q, want %q", s.putPaths, escaped)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "_redirects"))
 	if err != nil || string(raw) != input["_redirects"] {
@@ -465,7 +525,7 @@ func TestNetlifyUpload(t *testing.T) {
 	if err := h.Upload(t.Context(), creds, dir); err != nil {
 		t.Fatal(err)
 	}
-	if s.uploads != 5 || s.blobs[s.files["/index.html"]] != "updated" {
+	if s.uploads != 6 || s.blobs[s.files["/index.html"]] != "updated" {
 		t.Fatalf("changed page uploads=%d", s.uploads)
 	}
 	if _, ok := s.files["/page.html"]; ok {
@@ -496,6 +556,39 @@ func TestNetlifyPagesPublisher(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(output, "pages-upload.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("Netlify wrote Cloudflare state")
+	}
+}
+
+func TestNetlifyPublisherRecordsARefusedKey(t *testing.T) {
+	pool := testdb.Open(t)
+	s := newNetlifyStandIn(t)
+	connections, err := deploy.NewHostConnectionStore(pool, "fixture sealing key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connectNetlifyTestSite(t, connections)
+	if err := connections.ReplaceToken(t.Context(), c.ID, c.Version, c.Restored, "refused-netlify-key"); err != nil {
+		t.Fatal(err)
+	}
+	output := t.TempDir()
+	writeCurrentBuild(t, output, map[string]string{"index.html": "home"})
+	p := &deploy.PagesPublisher{OutputDir: output, Connections: connections, Host: s.host()}
+	err = p.Publish(t.Context(), manualPublish(t, connections))
+	if !errors.Is(err, deploy.ErrHostKeyRefused) {
+		t.Fatalf("publish with a refused key = %v", err)
+	}
+	if strings.Contains(err.Error(), "refused-netlify-key") {
+		t.Fatal("publish error contains the key")
+	}
+	c, err = connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LastFailureReason != "Netlify refused the API key." {
+		t.Fatalf("failure reason = %q, want the Netlify key refusal", c.LastFailureReason)
+	}
+	if s.posts != 0 {
+		t.Fatal("refused key created a deploy")
 	}
 }
 
@@ -577,16 +670,16 @@ func TestNetlifyUploadFailures(t *testing.T) {
 		want            string
 		delay           time.Duration
 	}{
-		{name: "error", state: "error", want: "The Netlify upload failed."},
-		{name: "locked", locked: true, want: "Publishing is locked at Netlify; the ready deploy is not the published deploy."},
-		{name: "timeout", state: "preparing", timeout: true, want: "The Netlify upload timed out."},
-		{name: "rate default", status: 429, want: "Netlify allows no more deploys for now; Sill will try again later.", delay: 15 * time.Minute},
+		{name: "error", state: "error", want: "netlify upload failed"},
+		{name: "locked", locked: true, want: "netlify published deploy differs"},
+		{name: "timeout", state: "preparing", timeout: true, want: "netlify upload timed out"},
+		{name: "rate default", status: 429, want: "netlify rate limited", delay: 15 * time.Minute},
 		{name: "rate reset", status: 429, reset: "1800000120", delay: 2 * time.Minute},
 		{name: "rate minimum", status: 429, reset: "1799999999", delay: time.Minute},
 		{name: "rate maximum", status: 429, reset: "1800099999", delay: time.Hour},
 		{name: "missing", status: 404, want: "the host project does not exist"},
-		{name: "fragment path", file: "a#b.html", want: "Netlify cannot upload file paths containing # or ?."},
-		{name: "query path", file: "a?b.html", want: "Netlify cannot upload file paths containing # or ?."},
+		{name: "fragment path", file: "a#b.html", want: "netlify cannot upload file paths containing # or ?"},
+		{name: "query path", file: "a?b.html", want: "netlify cannot upload file paths containing # or ?"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newNetlifyStandIn(t)
@@ -683,7 +776,7 @@ func TestNetlifyBuildMutation(t *testing.T) {
 		}
 	}
 	err := s.host().Upload(t.Context(), deploy.HostCredentials{Token: "fixture-key", ProjectID: netlifyTestSite}, dir)
-	if err == nil || err.Error() != "The Netlify build changed during upload." || s.uploads != 0 {
+	if err == nil || err.Error() != "netlify build changed during upload" || s.uploads != 0 {
 		t.Fatalf("mutated build = %v, uploads=%d", err, s.uploads)
 	}
 }

@@ -18,6 +18,11 @@ const (
 	netlifyDeploySpacing = 20 * time.Second
 )
 
+var (
+	errNetlifyFailed  = errors.New("netlify upload failed")
+	errNetlifyTimeout = errors.New("netlify upload timed out")
+)
+
 // NetlifyHost uses site ids for every operation, even when a site is renamed.
 type NetlifyHost struct {
 	http *http.Client
@@ -35,7 +40,7 @@ func NewNetlifyHost(client *http.Client) *NetlifyHost {
 	}
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 || len(via) > 0 && (req.URL.Host != via[0].URL.Host || req.URL.Scheme != via[0].URL.Scheme) {
-			return errors.New(ReasonNetlifyFailed)
+			return errNetlifyFailed
 		}
 		return nil
 	}
@@ -124,7 +129,7 @@ func (h *NetlifyHost) TestPublish(ctx context.Context, c HostCredentials) error 
 		return err
 	}
 	if s.Prevent {
-		return withReason(ReasonNetlifyGitOnly, errors.New(ReasonNetlifyGitOnly))
+		return withReason(ReasonNetlifyGitOnly, errors.New("netlify site prevents api production deploys"))
 	}
 	return nil
 }
@@ -137,7 +142,11 @@ func ValidateHostProject(kind, account, project string, optional bool) error {
 		if !ValidCloudflareIdentifier(account) {
 			return ValidationError{Msg: "account id is not identifier-shaped", Field: "account_id"}
 		}
-		if !(optional && project == "") && !ValidCloudflareProjectName(project) {
+		if project == "" {
+			if !optional {
+				return ValidationError{Msg: "project is not identifier-shaped", Field: "project"}
+			}
+		} else if !ValidCloudflareProjectName(project) {
 			return ValidationError{Msg: "project is not identifier-shaped", Field: "project"}
 		}
 	case "netlify":
@@ -160,13 +169,13 @@ func ValidateHostProject(kind, account, project string, optional bool) error {
 // NetlifyRateLimit carries only the retry delay, never the remote error body.
 type NetlifyRateLimit struct{ After time.Duration }
 
-func (*NetlifyRateLimit) Error() string { return ReasonNetlifyRateLimited }
+func (*NetlifyRateLimit) Error() string { return "netlify rate limited" }
 
 func (h *NetlifyHost) request(ctx context.Context, c HostCredentials, method, path string, body io.ReadSeeker, contentType string, out any) error {
 	for attempt := 0; attempt < 3; attempt++ {
 		if body != nil {
 			if _, err := body.Seek(0, io.SeekStart); err != nil {
-				return errors.New(ReasonNetlifyFailed)
+				return errNetlifyFailed
 			}
 		}
 		var requestBody io.Reader
@@ -175,7 +184,7 @@ func (h *NetlifyHost) request(ctx context.Context, c HostCredentials, method, pa
 		}
 		req, err := http.NewRequestWithContext(ctx, method, netlifyAPIBase+path, requestBody)
 		if err != nil {
-			return errors.New(ReasonNetlifyFailed)
+			return errNetlifyFailed
 		}
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 		req.Header.Set("User-Agent", "Sill")
@@ -201,24 +210,24 @@ func (h *NetlifyHost) request(ctx context.Context, c HostCredentials, method, pa
 					return withReason(ReasonNetlifySiteMissing, ErrHostProjectMissing)
 				}
 				if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-					return withReason(ReasonNetlifyFailed, errors.New(ReasonNetlifyFailed))
+					return withReason(ReasonNetlifyFailed, errNetlifyFailed)
 				}
 				if out != nil && json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out) != nil {
-					return errors.New(ReasonNetlifyFailed)
+					return errNetlifyFailed
 				}
 				return nil
 			}
 			_ = resp.Body.Close()
 		}
 		if ctx.Err() != nil {
-			return withReason(ReasonNetlifyTimedOut, errors.New(ReasonNetlifyTimedOut))
+			return withReason(ReasonNetlifyTimedOut, errNetlifyTimeout)
 		}
 		if method == http.MethodPost || attempt == 2 {
 			break
 		}
 		if err := h.Wait(ctx, time.Duration(attempt+1)*time.Second); err != nil {
-			return withReason(ReasonNetlifyTimedOut, errors.New(ReasonNetlifyTimedOut))
+			return withReason(ReasonNetlifyTimedOut, errNetlifyTimeout)
 		}
 	}
-	return withReason(ReasonNetlifyFailed, errors.New(ReasonNetlifyFailed))
+	return withReason(ReasonNetlifyFailed, errNetlifyFailed)
 }

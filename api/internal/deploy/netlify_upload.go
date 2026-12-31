@@ -31,12 +31,12 @@ func (h *NetlifyHost) Upload(ctx context.Context, c HostCredentials, dir string)
 func (h *NetlifyHost) upload(ctx context.Context, c HostCredentials, dir string, recheck func() (HostCredentials, error)) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return errors.New(ReasonNetlifyFailed)
+		return errNetlifyFailed
 	}
 	defer func() { _ = root.Close() }()
 	staging, err := os.MkdirTemp("", "sill-netlify-")
 	if err != nil {
-		return errors.New(ReasonNetlifyFailed)
+		return errNetlifyFailed
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
 	files := map[string]string{}
@@ -53,10 +53,10 @@ func (h *NetlifyHost) upload(ctx context.Context, c HostCredentials, dir string,
 			return e
 		}
 		if strings.ContainsAny(rel, "#?") {
-			return errors.New("Netlify cannot upload file paths containing # or ?.")
+			return errors.New("netlify cannot upload file paths containing # or ?")
 		}
 		if !entry.Type().IsRegular() {
-			return errors.New("Netlify uploads require regular files.")
+			return errors.New("netlify uploads require regular files")
 		}
 		sum, e := hashNetlifyFile(root, staging, rel)
 		if e != nil {
@@ -92,7 +92,7 @@ func (h *NetlifyHost) upload(ctx context.Context, c HostCredentials, dir string,
 		return err
 	}
 	if d.ID == "" {
-		return errors.New(ReasonNetlifyFailed)
+		return errNetlifyFailed
 	}
 	deployPath := "/deploys/" + url.PathEscape(d.ID)
 	if err := h.poll(ctx, c, deployPath, &d, false); err != nil {
@@ -100,7 +100,7 @@ func (h *NetlifyHost) upload(ctx context.Context, c HostCredentials, dir string,
 	}
 	for _, sum := range d.Required {
 		if _, ok := paths[sum]; !ok {
-			return errors.New(ReasonNetlifyFailed)
+			return errNetlifyFailed
 		}
 	}
 	unique := make([]string, 0, len(d.Required))
@@ -139,7 +139,7 @@ func (h *NetlifyHost) upload(ctx context.Context, c HostCredentials, dir string,
 		return err
 	}
 	if site.Published.ID != d.ID {
-		return withReason(ReasonNetlifyLocked, errors.New(ReasonNetlifyLocked))
+		return withReason(ReasonNetlifyLocked, errors.New("netlify published deploy differs"))
 	}
 	return nil
 }
@@ -181,21 +181,21 @@ func (h *NetlifyHost) uploadNetlifyFile(ctx context.Context, c HostCredentials, 
 		source, err = root.Open(rel)
 	}
 	if err != nil {
-		return errors.New(ReasonNetlifyFailed)
+		return errNetlifyFailed
 	}
 	// The bytes sent must match the manifest even when a build file changes
 	// during a network request.
 	snapshot, err := os.Create(filepath.Join(staging, sum))
 	if err != nil {
 		_ = source.Close()
-		return errors.New(ReasonNetlifyFailed)
+		return errNetlifyFailed
 	}
 	hash := sha1.New()
 	_, copyErr := io.Copy(io.MultiWriter(snapshot, hash), source)
 	_ = source.Close()
 	if copyErr != nil || fmt.Sprintf("%x", hash.Sum(nil)) != sum {
 		_ = snapshot.Close()
-		return errors.New("The Netlify build changed during upload.")
+		return errors.New("netlify build changed during upload")
 	}
 	segments := strings.Split(filepath.ToSlash(rel), "/")
 	for i := range segments {
@@ -213,7 +213,7 @@ func (h *NetlifyHost) poll(ctx context.Context, c HostCredentials, path string, 
 		}
 		switch d.State {
 		case "error":
-			return withReason(ReasonNetlifyFailed, errors.New(ReasonNetlifyFailed))
+			return withReason(ReasonNetlifyFailed, errNetlifyFailed)
 		case "ready":
 			return nil
 		case "prepared", "uploading", "uploaded", "processing", "processed":
@@ -222,9 +222,29 @@ func (h *NetlifyHost) poll(ctx context.Context, c HostCredentials, path string, 
 			}
 		}
 		if err := h.Wait(ctx, time.Second); err != nil {
-			return withReason(ReasonNetlifyTimedOut, errors.New(ReasonNetlifyTimedOut))
+			return withReason(ReasonNetlifyTimedOut, errNetlifyTimeout)
 		}
 	}
+}
+
+func escapeNetlifyRedirectToken(token string) string {
+	// Preserve URL delimiters, valid escapes and redirect placeholders; encode
+	// literal Unicode and characters not allowed in a URI.
+	var encoded strings.Builder
+	for i := 0; i < len(token); i++ {
+		b := token[i]
+		validEscape := b == '%' && i+2 < len(token) && isHexDigit(token[i+1]) && isHexDigit(token[i+2])
+		if !validEscape && (b >= 128 || b == '%' || b == '"' || b == '<' || b == '>' || b == '`' || b == '{' || b == '}' || b == '|' || b == '\\' || b == '^') {
+			fmt.Fprintf(&encoded, "%%%02X", b)
+		} else {
+			encoded.WriteByte(b)
+		}
+	}
+	return encoded.String()
+}
+
+func isHexDigit(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F'
 }
 
 func netlifyRedirects(in io.Reader, out io.Writer) error {
@@ -239,21 +259,11 @@ func netlifyRedirects(in io.Reader, out io.Writer) error {
 		fields := strings.Fields(line)
 		if len(fields) >= 3 && !strings.HasPrefix(strings.TrimSpace(line), "#") {
 			source := strings.ReplaceAll(fields[0], "*", ":splat")
-			if source != fields[1] && strings.TrimSuffix(source, "/") == strings.TrimSuffix(fields[1], "/") {
+			if strings.TrimSuffix(source, "/") == strings.TrimSuffix(fields[1], "/") {
 				continue
 			}
 			for i := 0; i < 2; i++ {
-				// Preserve URL delimiters, existing escapes and redirect placeholders;
-				// encode literal Unicode and characters not allowed in a URI.
-				var encoded strings.Builder
-				for _, b := range []byte(fields[i]) {
-					if b >= 128 || b == '"' || b == '<' || b == '>' || b == '`' || b == '{' || b == '}' || b == '|' || b == '\\' || b == '^' {
-						fmt.Fprintf(&encoded, "%%%02X", b)
-					} else {
-						encoded.WriteByte(b)
-					}
-				}
-				fields[i] = encoded.String()
+				fields[i] = escapeNetlifyRedirectToken(fields[i])
 			}
 			if fields[2] == "307" {
 				fields[2] = "302"

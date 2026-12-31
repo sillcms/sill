@@ -131,7 +131,7 @@ func (p *PagesPublisher) waitForNetlifyDeploy(ctx context.Context, host *Netlify
 	if !p.netlifyLastStart.IsZero() {
 		if remaining := netlifyDeploySpacing - now.Sub(p.netlifyLastStart); remaining > 0 {
 			if err := host.Wait(ctx, remaining); err != nil {
-				return withReason(ReasonNetlifyTimedOut, errors.New(ReasonNetlifyTimedOut))
+				return withReason(ReasonNetlifyTimedOut, errNetlifyTimeout)
 			}
 		}
 	}
@@ -203,7 +203,7 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		}
 		netlify, ok := host.(*NetlifyHost)
 		if !ok {
-			return recordFailure(ReasonNetlifyFailed, withReason(ReasonNetlifyFailed, errors.New("Netlify host is unavailable")))
+			return recordFailure(ReasonNetlifyFailed, withReason(ReasonNetlifyFailed, errors.New("netlify host is unavailable")))
 		}
 		uploadCtx, cancel := context.WithTimeout(ctx, p.uploadTimeout())
 		defer cancel()

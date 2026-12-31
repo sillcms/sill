@@ -89,3 +89,30 @@ func TestPublishingNetlifyConnection(t *testing.T) {
 		t.Fatalf("disconnect = %d %s", status, answer)
 	}
 }
+
+func TestPublishingNetlifyPermissionFailureNamesNetlify(t *testing.T) {
+	const siteID = "c687c18f-5689-4564-b909-48e7fd5dc409"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/sites" {
+			_, _ = fmt.Fprintf(w, `[{"id":%q,"name":"site","ssl_url":"https://site.netlify.app"}]`, siteID)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"id":%q,"name":"site","ssl_url":"https://site.netlify.app","prevent_non_git_prod_deploys":true}`, siteID)
+	}))
+	defer server.Close()
+	target, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		d.PublishingHosts = map[string]deploy.Host{"netlify": deploy.NewNetlifyHost(&http.Client{Transport: netlifyTransport{target}})}
+	})
+	body := fmt.Sprintf(`{"kind":"netlify","key":"fixture-key","project":%q}`, siteID)
+	status, answer := request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/test", adminToken, body)
+	if status != 422 || !strings.Contains(string(answer), "The Netlify site prevents production deploys through the API.") {
+		t.Fatalf("restricted Netlify site = %d %s", status, answer)
+	}
+	if strings.Contains(string(answer), "Cloudflare Pages") {
+		t.Fatal("Netlify publishing refusal names Cloudflare")
+	}
+}
