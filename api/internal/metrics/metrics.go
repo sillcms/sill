@@ -12,6 +12,7 @@ type Instruments struct {
 	hook    metric.Int64Counter
 	publish metric.Int64Counter
 	http    metric.Float64Histogram
+	jobs    metric.Float64Histogram
 }
 
 func New(provider metric.MeterProvider) (*Instruments, error) {
@@ -35,6 +36,10 @@ func New(provider metric.MeterProvider) (*Instruments, error) {
 	m.hook, err = provider.Meter("gocms/api/internal/metrics").Int64Counter("cms.publish.hook_deliveries", metric.WithUnit("{delivery}"))
 	if err != nil {
 		return nil, fmt.Errorf("hook counter: %w", err)
+	}
+	m.jobs, err = provider.Meter("gocms/api/internal/metrics").Float64Histogram("cms.jobs.duration", metric.WithUnit("s"))
+	if err != nil {
+		return nil, fmt.Errorf("job duration: %w", err)
 	}
 	return m, nil
 }
