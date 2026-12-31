@@ -161,8 +161,9 @@ func removedPageRules(buildDir string, removed map[string]time.Time) ([]string, 
 	leftOut := 0
 	for address, at := range removed {
 		line := address + " " + removedPageTarget + " " + removedPageRuleStatus
-		if !redirectSourceSafe(address) || utf8.RuneCountInString(line) > redirectLineLimit || redirectRulesAnswer(own, address) {
-			if !redirectRulesAnswer(own, address) {
+		answered := redirectRulesAnswer(own, address)
+		if !redirectSourceSafe(address) || utf8.RuneCountInString(line) > redirectLineLimit || answered {
+			if !answered {
 				leftOut++
 			}
 			continue
