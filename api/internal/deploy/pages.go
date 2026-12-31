@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -38,6 +39,8 @@ type PagesPublisher struct {
 	Host Host
 	// Active reports whether the site is in static mode.
 	Active ModeReader
+	// Now reads the clock; nil reads the system clock. Tests replace it.
+	Now func() time.Time
 }
 
 func (p *PagesPublisher) uploadTimeout() time.Duration {
@@ -157,8 +160,10 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		return withReason(ReasonOther, fmt.Errorf("pages upload: no current static build: %w", err))
 	}
 	buildName := filepath.Base(buildDir)
+	// Set once Wrangler starts: an upload that Sill sees fail can still be live.
+	var sent []string
 	recordFailure := func(reason string, publishErr error) error {
-		out := recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, reason, publishErr)
+		out := recordPagesFailure(outputDir, creds.project, p.SiteURL, buildName, event.runID, sent, reason, publishErr)
 		if storedConnection {
 			if err := p.Connections.RecordPublishFailure(ctx, creds.connectionID, creds.connectionRestored, reason); err != nil {
 				if errors.Is(err, ErrHostConnectionChanged) {
@@ -177,6 +182,15 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		}
 		return recordFailure(ReasonOther, withReason(ReasonOther, err))
 	}
+	now := p.Now
+	if now == nil {
+		now = time.Now
+	}
+	removed, err := prepareRemovedPages(ctx, outputDir, buildDir, creds.project, now().UTC())
+	if err != nil {
+		return recordFailure(ReasonOther, withReason(ReasonOther, err))
+	}
+	defer removed.cleanup()
 	timeout := p.uploadTimeout()
 	// Wrangler appends to this file by name, so its directory is one that only
 	// this user can put files in.
@@ -232,7 +246,7 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	defer cancel()
 	// The branch name comes from Cloudflare. As its own argument, one that starts
 	// with -- would be read as another option.
-	cmd := exec.CommandContext(uploadCtx, command, "pages", "deploy", buildDir, "--project-name", creds.project, "--branch="+creds.branch)
+	cmd := exec.CommandContext(uploadCtx, command, "pages", "deploy", removed.uploadDir, "--project-name", creds.project, "--branch="+creds.branch)
 	cmd.Dir = webDir
 	cmd.Env = pagesUploadEnviron(os.Environ(), map[string]string{
 		"CLOUDFLARE_ACCOUNT_ID":     creds.accountID,
@@ -265,6 +279,7 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 	cmd.WaitDelay = 2 * time.Second
 	stderr := &limitedBuffer{limit: 64 * 1024}
 	cmd.Stderr = stderr
+	sent = removed.uploaded
 	if err := cmd.Run(); err != nil {
 		// Standard output stays unread: after some errors Wrangler reports
 		// the account there, with its email and every account's name and id.
@@ -288,6 +303,18 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			// nothing against it.
 			slog.WarnContext(ctx, "pages project not confirmed after the upload", "event", "deploy.pages_project_unconfirmed", "err", err)
 		}
+	}
+	if err := writePagesState(outputDir, pagesState{
+		Project:    creds.project,
+		SiteURL:    p.SiteURL,
+		URL:        projectURL,
+		UploadedAt: now().UTC(),
+		Uploaded:   removed.uploaded,
+		Removed:    removed.removed,
+	}); err != nil {
+		return withReason(ReasonOther, fmt.Errorf("record pages upload: %w", err))
+	}
+	if storedConnection {
 		if err := p.Connections.RecordPublishSuccess(ctx, creds.connectionID, creds.connectionRestored, event.HostConnectionID != nil); err != nil {
 			if errors.Is(err, ErrHostConnectionChanged) {
 				slog.WarnContext(ctx, "pages publish record skipped because the host connection changed", "event", "deploy.pages_publish_conflict")
@@ -295,14 +322,6 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 				return withReason(ReasonOther, fmt.Errorf("record the pages publish on the host connection: %w", err))
 			}
 		}
-	}
-	if err := writePagesState(outputDir, pagesState{
-		Project:    creds.project,
-		SiteURL:    p.SiteURL,
-		URL:        projectURL,
-		UploadedAt: time.Now().UTC(),
-	}); err != nil {
-		return withReason(ReasonOther, fmt.Errorf("record pages upload: %w", err))
 	}
 	return nil
 }
@@ -498,15 +517,23 @@ func classifyPagesFailure(entries []wranglerOutputEntry) string {
 	}
 }
 
-func recordPagesFailure(outputDir, project, siteURL, buildName string, runID int64, reason string, publishErr error) error {
-	state, _ := ReadPagesState(outputDir, project)
+func recordPagesFailure(outputDir, project, siteURL, buildName string, runID int64, sent []string, reason string, publishErr error) error {
+	file, _ := readPagesStateFile(outputDir)
+	if file.Project != project {
+		file = pagesStateFile{}
+	}
+	if len(sent) > 0 {
+		file.Uploaded = append(file.Uploaded, sent...)
+		slices.Sort(file.Uploaded)
+		file.Uploaded = slices.Compact(file.Uploaded)
+	}
 	var uploadedAt time.Time
-	if state.UploadedAt != nil {
-		uploadedAt = *state.UploadedAt
+	if file.UploadedAt != nil {
+		uploadedAt = *file.UploadedAt
 	}
 	writeErr := writePagesState(outputDir, pagesState{
-		Project: project, SiteURL: siteURL, URL: state.URL, UploadedAt: uploadedAt, Failure: reason,
-		Build: buildName, RunID: runID,
+		Project: project, SiteURL: siteURL, URL: file.URL, UploadedAt: uploadedAt, Failure: reason,
+		Build: buildName, RunID: runID, Uploaded: file.Uploaded, Removed: file.Removed,
 	})
 	if writeErr != nil {
 		return errors.Join(publishErr, fmt.Errorf("record pages upload failure: %w", writeErr))
@@ -527,13 +554,15 @@ type PagesState struct {
 }
 
 type pagesStateFile struct {
-	Project    string     `json:"project"`
-	SiteURL    string     `json:"site_url,omitempty"`
-	URL        string     `json:"url"`
-	UploadedAt *time.Time `json:"uploaded_at,omitempty"`
-	Failure    string     `json:"failure"`
-	Build      string     `json:"build,omitempty"`
-	RunID      int64      `json:"run_id,omitempty"`
+	Project    string               `json:"project"`
+	SiteURL    string               `json:"site_url,omitempty"`
+	URL        string               `json:"url"`
+	UploadedAt *time.Time           `json:"uploaded_at,omitempty"`
+	Failure    string               `json:"failure"`
+	Build      string               `json:"build,omitempty"`
+	RunID      int64                `json:"run_id,omitempty"`
+	Uploaded   []string             `json:"uploaded"`
+	Removed    map[string]time.Time `json:"removed,omitempty"`
 }
 
 type pagesState struct {
@@ -544,6 +573,8 @@ type pagesState struct {
 	Failure    string
 	Build      string
 	RunID      int64
+	Uploaded   []string
+	Removed    map[string]time.Time
 }
 
 const pagesStateName = "pages-upload.json"
@@ -555,7 +586,7 @@ func writePagesState(outputDir string, state pagesState) error {
 	}
 	body, err := json.Marshal(pagesStateFile{
 		Project: state.Project, SiteURL: state.SiteURL, URL: state.URL, UploadedAt: uploadedAt, Failure: state.Failure,
-		Build: state.Build, RunID: state.RunID,
+		Build: state.Build, RunID: state.RunID, Uploaded: state.Uploaded, Removed: state.Removed,
 	})
 	if err != nil {
 		return err
