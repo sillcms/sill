@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import '../test-dom';
-import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, setSystemTime, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
@@ -37,6 +37,7 @@ const real = { fetch: globalThis.fetch, eventSource: Object.getOwnPropertyDescri
 const cleanups: (() => Promise<void>)[] = [];
 let statusAnswer: PublishStatus = idleStatus();
 let fetches: string[] = [];
+let fakeTimers = false;
 
 function idleStatus(): PublishStatus {
   return { state: 'idle', count: 0, more: 0, goes_live_at: null, now: T0.toISOString(), run_id: null, changes: [], hidden: 0 };
@@ -86,7 +87,11 @@ afterEach(async () => {
 });
 
 async function settle(ms = 20) {
-  await act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+  await act(async () => {
+    if (fakeTimers) jest.advanceTimersByTime(ms);
+    else await new Promise((resolve) => setTimeout(resolve, ms));
+    await Promise.resolve();
+  });
 }
 
 async function mountShell(who: Profile = user) {
@@ -132,4 +137,34 @@ test('a waiting publish says how many updates go live and when', async () => {
   };
   await mountShell();
   expect(document.body.textContent).toContain('2 updates go live in 0:24');
+});
+
+test('the countdown runs in the browser and never below zero', async () => {
+  statusAnswer = {
+    ...idleStatus(),
+    state: 'waiting',
+    count: 1,
+    goes_live_at: new Date(T0.getTime() + 24_000).toISOString(),
+    changes: [],
+  };
+  fakeTimers = true;
+  jest.useFakeTimers();
+  try {
+    await mountShell();
+    expect(document.body.textContent).toContain('1 update goes live in 0:24');
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain('1 update goes live in 0:22');
+    await act(async () => {
+      jest.advanceTimersByTime(30_000);
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain('1 update goes live in 0:00');
+    expect(document.body.textContent).not.toContain('-');
+  } finally {
+    fakeTimers = false;
+    jest.useRealTimers();
+  }
 });

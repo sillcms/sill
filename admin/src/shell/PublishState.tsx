@@ -1,4 +1,5 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import { CloudUpload } from 'lucide-react';
 import type { components } from '../../../web/src/lib/api/admin-schema';
 import { api, type Profile } from '../api';
@@ -16,26 +17,36 @@ export function invalidatePublishState(queryClient: QueryClient) {
 
 const updates = (count: number) => (count === 1 ? '1 update' : `${count} updates`);
 
-function countdownText(status: PublishStatus): string {
+function countdownText(status: PublishStatus, serverNow: number): string {
   if (!status.goes_live_at) return '0:00';
-  const left = Math.max(0, Math.ceil((Date.parse(status.goes_live_at) - Date.parse(status.now)) / 1000));
+  const left = Math.max(0, Math.ceil((Date.parse(status.goes_live_at) - serverNow) / 1000));
   return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
 }
 
-export function publishStateText(status: PublishStatus): string {
-  if (status.state === 'waiting') return `${updates(status.count)} go live in ${countdownText(status)}`;
+export function publishStateText(status: PublishStatus, serverNow = Date.parse(status.now)): string {
+  if (status.state === 'waiting') {
+    const verb = status.count === 1 ? 'goes' : 'go';
+    return `${updates(status.count)} ${verb} live in ${countdownText(status, serverNow)}`;
+  }
   return '';
 }
 
 export function PublishState({ user }: { user: Profile }) {
   void user;
-  const { data } = useQuery({
+  const [now, setNow] = useState(() => Date.now());
+  const { data, dataUpdatedAt } = useQuery({
     queryKey: publishStateKeys.all,
     queryFn: async ({ signal }) => (await api<{ data: PublishStatus }>('/publish-status', { signal })).data,
     refetchInterval: 30_000,
   });
+  useEffect(() => {
+    if (data?.state !== 'waiting') return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [data?.state]);
   if (!data || data.state === 'idle') return null;
-  const text = publishStateText(data);
+  const serverNow = Date.parse(data.now) + now - dataUpdatedAt;
+  const text = publishStateText(data, serverNow);
   if (!text) return null;
   return (
     <button type="button" className="shell-ps" aria-label={text}>
