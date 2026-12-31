@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
@@ -377,5 +379,197 @@ func TestNetlifyPagesPublisher(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(output, "pages-upload.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("Netlify wrote Cloudflare state")
+	}
+}
+
+func TestNetlifyWorkerRateLimit(t *testing.T) {
+	pool := testdb.Open(t)
+	s := newNetlifyStandIn(t)
+	connections, err := deploy.NewHostConnectionStore(pool, "fixture sealing key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := connections.Connect(t.Context(), deploy.HostConnectionInput{Kind: "netlify", Project: "site", ProjectID: netlifyTestSite}, "fixture-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := connections.RecordPublishSuccess(t.Context(), c.ID, false, true); err != nil {
+		t.Fatal(err)
+	}
+	output, web := t.TempDir(), t.TempDir()
+	script := writeStaticBuildScript(t, web, `mkdir -p "$ASTRO_OUT_DIR"
+printf 'home' > "$ASTRO_OUT_DIR/index.html"`)
+	p := &deploy.PagesPublisher{OutputDir: output, Connections: connections, Host: s.host()}
+	worker := deploy.NewWorker(pool, deploy.Settings{}, staticTestPublisher(pool, output, web, script), p)
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		if err := deploy.RecordTagsTx(t.Context(), tx, []string{"site"}); err != nil {
+			return err
+		}
+		return deploy.RecordChangeTx(t.Context(), tx, deploy.Change{Kind: deploy.KindRepublish, Summary: "Keep this change"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.status = 429
+	err = worker.Work(t.Context(), staticJob("content_changed"))
+	var snooze *river.JobSnoozeError
+	if !errors.As(err, &snooze) || snooze.Duration != 15*time.Minute {
+		t.Fatalf("rate limit = %v, want 15 minute snooze", err)
+	}
+	var pending int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pending_publish_changes WHERE summary = 'Keep this change'`).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != 1 {
+		t.Fatal("rate limit lost the change")
+	}
+	s.status = 0
+	if err := worker.Work(t.Context(), staticJob("content_changed")); err != nil {
+		t.Fatal(err)
+	}
+	if s.blobs[s.files["/index.html"]] != "home" {
+		t.Fatal("rescheduled worker did not publish")
+	}
+}
+
+func TestNetlifyDeferredJobAllowsManualPublish(t *testing.T) {
+	pool := testdb.Open(t)
+	jobs := testdb.Jobs(t, pool)
+	notifier := deploy.NewNotifier(jobs, deploy.Settings{})
+	deferred, err := jobs.Insert(t.Context(), deploy.StaticDeployArgs{Reason: "content_changed"}, &river.InsertOpts{ScheduledAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		return notifier.TriggerTx(t.Context(), tx, deploy.Change{Summary: "Publish now"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := jobs.JobGet(t.Context(), deferred.Job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.ScheduledAt.After(time.Now()) {
+		t.Fatalf("manual publish remains delayed until %s", job.ScheduledAt)
+	}
+}
+
+func TestNetlifyUploadFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, state     string
+		status          int
+		reset           string
+		locked, timeout bool
+		file            string
+		want            string
+		delay           time.Duration
+	}{
+		{name: "error", state: "error", want: "The Netlify upload failed."},
+		{name: "locked", locked: true, want: "Publishing is locked at Netlify; the ready deploy is not the published deploy."},
+		{name: "timeout", state: "preparing", timeout: true, want: "The Netlify upload timed out."},
+		{name: "rate default", status: 429, want: "Netlify allows no more deploys for now; Sill will try again later.", delay: 15 * time.Minute},
+		{name: "rate reset", status: 429, reset: "1800000120", delay: 2 * time.Minute},
+		{name: "rate minimum", status: 429, reset: "1799999999", delay: time.Minute},
+		{name: "rate maximum", status: 429, reset: "1800099999", delay: time.Hour},
+		{name: "missing", status: 404, want: "the host project does not exist"},
+		{name: "fragment path", file: "a#b.html", want: "Netlify cannot upload file paths containing # or ?."},
+		{name: "query path", file: "a?b.html", want: "Netlify cannot upload file paths containing # or ?."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newNetlifyStandIn(t)
+			h := s.host()
+			s.state = tc.state
+			s.status = tc.status
+			s.reset = tc.reset
+			s.locked = tc.locked
+			if tc.timeout {
+				h.Wait = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
+			}
+			dir := t.TempDir()
+			file := tc.file
+			if file == "" {
+				file = "index.html"
+			}
+			if err := os.WriteFile(filepath.Join(dir, file), []byte("home"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := h.Upload(t.Context(), deploy.HostCredentials{Token: "fixture-key", ProjectID: netlifyTestSite}, dir)
+			if err == nil || tc.want != "" && err.Error() != tc.want {
+				t.Fatalf("Upload = %v, want %q", err, tc.want)
+			}
+			if tc.delay != 0 {
+				var limited *deploy.NetlifyRateLimit
+				if !errors.As(err, &limited) || limited.After != tc.delay {
+					t.Fatalf("delay = %v, want %s", err, tc.delay)
+				}
+			}
+			if tc.file != "" && s.posts != 0 {
+				t.Fatal("invalid path created a deploy")
+			}
+		})
+	}
+}
+
+func TestNetlifyConnectionChangesDuringWait(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(fmt.Sprint(replace), func(t *testing.T) {
+			pool := testdb.Open(t)
+			s := newNetlifyStandIn(t)
+			h := s.host()
+			connections, err := deploy.NewHostConnectionStore(pool, "fixture sealing key")
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := deploy.HostConnectionInput{Kind: "netlify", Project: "site", ProjectID: netlifyTestSite}
+			if _, err := connections.Connect(t.Context(), in, "fixture-key"); err != nil {
+				t.Fatal(err)
+			}
+			output := t.TempDir()
+			writeCurrentBuild(t, output, map[string]string{"index.html": "home"})
+			p := &deploy.PagesPublisher{OutputDir: output, Connections: connections, Host: h}
+			if err := p.Publish(t.Context(), manualPublish(t, connections)); err != nil {
+				t.Fatal(err)
+			}
+			event := manualPublish(t, connections)
+			h.Wait = func(ctx context.Context, d time.Duration) error {
+				if d != 20*time.Second {
+					t.Errorf("deploy spacing=%s, want 20s", d)
+				}
+				c, err := connections.Connection(ctx)
+				if err != nil {
+					return err
+				}
+				if err := connections.Disconnect(ctx, c.ID, c.Version, c.Restored); err != nil {
+					return err
+				}
+				if replace {
+					_, err = connections.Connect(ctx, in, "fixture-key")
+				}
+				return err
+			}
+			if err := p.Publish(t.Context(), event); !errors.Is(err, deploy.ErrHostConnectionChanged) {
+				t.Fatalf("changed connection = %v", err)
+			}
+			if s.posts != 1 {
+				t.Fatal("uploaded after connection changed")
+			}
+		})
+	}
+}
+
+func TestNetlifyBuildMutation(t *testing.T) {
+	s := newNetlifyStandIn(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "index.html")
+	if err := os.WriteFile(path, []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.beforePost = func() {
+		if err := os.WriteFile(path, []byte("after"), 0600); err != nil {
+			t.Error(err)
+		}
+	}
+	err := s.host().Upload(t.Context(), deploy.HostCredentials{Token: "fixture-key", ProjectID: netlifyTestSite}, dir)
+	if err == nil || err.Error() != "The Netlify build changed during upload." || s.uploads != 0 {
+		t.Fatalf("mutated build = %v, uploads=%d", err, s.uploads)
 	}
 }
