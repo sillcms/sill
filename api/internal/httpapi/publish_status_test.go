@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/settings"
@@ -249,5 +251,54 @@ func TestPublishStatusLinksAPublishedEntryByID(t *testing.T) {
 	got := decodePublishStatus(t, body)
 	if len(got.Changes) == 0 || got.Changes[0].EntryID == nil || *got.Changes[0].EntryID != created.Data.ID {
 		t.Fatalf("changes = %+v, want the published entry's id first", got.Changes)
+	}
+}
+
+func insertStatusEntry(t *testing.T, pool *pgxpool.Pool, slug string, author uuid.UUID) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title)
+		VALUES ($1, 'post', $2, 'en', $3, $4, $5)`, id, slug, uuid.New(), author, "Title "+slug); err != nil {
+		t.Fatalf("insert entry: %v", err)
+	}
+	return id
+}
+
+func TestPublishStatusShowsAnAuthorOnlyTheirOwnChanges(t *testing.T) {
+	app, pool := staticStatusApp(t)
+	store := auth.NewStore(pool)
+	authorUser, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Writer", auth.RoleAuthor)
+	if err != nil {
+		t.Fatalf("create author: %v", err)
+	}
+	adminUser, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create administrator: %v", err)
+	}
+	ownEntry := insertStatusEntry(t, pool, "own", authorUser.ID)
+	otherEntry := insertStatusEntry(t, pool, "secret", adminUser.ID)
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &adminUser.ID, Summary: "Published 'Secret'", EntryID: &otherEntry})
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &authorUser.ID, Summary: "Published 'Mine'", EntryID: &ownEntry})
+	authorToken, _, err := store.CreateToken(t.Context(), authorUser.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create author token: %v", err)
+	}
+
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/publish-status", authorToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body %s, want 200", status, body)
+	}
+	got := decodePublishStatus(t, body)
+	if got.Count != 2 || got.Hidden != 1 {
+		t.Fatalf("status = %+v, want 2 changes with 1 hidden", got)
+	}
+	if len(got.Changes) != 1 || got.Changes[0].Summary != "Published 'Mine'" {
+		t.Fatalf("changes = %+v, want only the author's change", got.Changes)
+	}
+	if got.Changes[0].EntryID == nil || *got.Changes[0].EntryID != ownEntry {
+		t.Fatalf("own entry id = %v, want %s", got.Changes[0].EntryID, ownEntry)
+	}
+	if strings.Contains(string(body), "Secret") || strings.Contains(string(body), otherEntry.String()) || strings.Contains(string(body), "Admin") {
+		t.Fatalf("answer leaks the other change: %s", body)
 	}
 }

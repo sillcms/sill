@@ -35,7 +35,8 @@ type publishStatus struct {
 
 type publishStatusRow struct {
 	publishStatusChange
-	order int64
+	order  int64
+	weight int
 }
 
 type publishStatusPayload struct {
@@ -62,6 +63,7 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 		Passive:      true,
 	})
 	app.Get("/api/v1/admin/publish-status", passiveAuth, auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		u, _ := auth.UserFromContext(c)
 		out := publishStatus{State: "idle", Now: time.Now(), Changes: []publishStatusChange{}}
 		if d.Settings == nil {
 			return sendData(c, fiber.StatusOK, out)
@@ -90,28 +92,35 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 		if err != nil {
 			return err
 		}
+		var rows []publishStatusRow
 		switch {
 		case runID != nil:
 			out.State = "publishing"
 			out.Count = len(running)
 			out.More = len(pending)
 			out.RunID = runID
-			out.Changes = mergePublishStatusChanges(pending, running)
+			rows = mergePublishStatusChanges(pending, running)
 		case len(held) != 0:
 			out.State = "held"
 			out.Count = heldCount
 			out.RunID = heldRunID
-			out.Changes = changesForAnswer(held)
+			rows = held
 		case len(pending) != 0 && latestFinishedStatus == "failed":
 			out.State = "failed"
 			out.Count = len(pending)
 			out.RunID = latestFinishedID
-			out.Changes = changesForAnswer(pending)
+			rows = pending
 		case len(pending) != 0:
 			out.State = "waiting"
 			out.Count = len(pending)
-			out.Changes = changesForAnswer(pending)
+			rows = pending
 			out.GoesLiveAt, err = queuedPublishStart(c, d)
+			if err != nil {
+				return err
+			}
+		}
+		if len(rows) != 0 {
+			out.Changes, out.Hidden, err = publishStatusChangesFor(c, d, u, rows)
 			if err != nil {
 				return err
 			}
@@ -154,6 +163,7 @@ func scanPublishStatusRow(row publishStatusScanner) (publishStatusRow, int64, er
 	if actorID != nil && actorName != nil {
 		change.Actor = &deploy.RunActor{ID: *actorID, Name: *actorName}
 	}
+	change.weight = 1
 	return change, order, err
 }
 
@@ -175,7 +185,8 @@ func runningPublishStatusChanges(c fiber.Ctx, d Deps) ([]publishStatusRow, *int6
 			continue
 		}
 		row := publishStatusRow{
-			order: c.ID,
+			order:  c.ID,
+			weight: 1,
 			publishStatusChange: publishStatusChange{
 				Kind:      c.Kind,
 				Summary:   c.Summary,
@@ -280,7 +291,8 @@ func heldPublishStatusChanges(c fiber.Ctx, d Deps, latestFinishedID *int64) ([]p
 			WHERE status = 'succeeded' AND kind IN ('unknown', 'publish', 'republish')
 			AND NOT COALESCE((payload->>'upload_skipped')::boolean, false)
 		)
-		SELECT deploys.id, deploys.kind, deploys.actor_id, users.name, deploys.summary, deploys.started_at
+		SELECT deploys.id, deploys.kind, deploys.actor_id, users.name, deploys.summary, deploys.started_at,
+			COALESCE((deploys.payload->>'changes_count')::int, 0)
 		FROM deploys CROSS JOIN last_upload LEFT JOIN users ON users.id = deploys.actor_id
 		WHERE deploys.status = 'succeeded' AND deploys.kind IN ('unknown', 'publish', 'republish')
 		AND deploys.id > last_upload.id
@@ -295,7 +307,7 @@ func heldPublishStatusChanges(c fiber.Ctx, d Deps, latestFinishedID *int64) ([]p
 		var row publishStatusRow
 		var actorID *uuid.UUID
 		var actorName *string
-		if err := rows.Scan(&row.order, &row.Kind, &actorID, &actorName, &row.Summary, &row.CreatedAt); err != nil {
+		if err := rows.Scan(&row.order, &row.Kind, &actorID, &actorName, &row.Summary, &row.CreatedAt, &row.weight); err != nil {
 			return nil, 0, nil, err
 		}
 		if actorID != nil && actorName != nil {
@@ -336,7 +348,7 @@ func queuedPublishStart(c fiber.Ctx, d Deps) (*time.Time, error) {
 	return at, err
 }
 
-func mergePublishStatusChanges(first, second []publishStatusRow) []publishStatusChange {
+func mergePublishStatusChanges(first, second []publishStatusRow) []publishStatusRow {
 	all := append(append([]publishStatusRow{}, first...), second...)
 	sort.SliceStable(all, func(i, j int) bool {
 		if all[i].CreatedAt.Equal(all[j].CreatedAt) {
@@ -344,23 +356,81 @@ func mergePublishStatusChanges(first, second []publishStatusRow) []publishStatus
 		}
 		return all[i].CreatedAt.After(all[j].CreatedAt)
 	})
-	return changesForAnswer(all)
+	return all
 }
 
-func changesForAnswer(rows []publishStatusRow) []publishStatusChange {
-	rows = append([]publishStatusRow{}, rows...)
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i].CreatedAt.Equal(rows[j].CreatedAt) {
-			return rows[i].order > rows[j].order
+// publishStatusChangesFor applies the publishing history's read rules, then
+// checks every entry id in one query. A caller who may read runs gets the same
+// blanking as the run list; anyone else gets only changes they made.
+func publishStatusChangesFor(c fiber.Ctx, d Deps, u *auth.User, rows []publishStatusRow) ([]publishStatusChange, int, error) {
+	rows = mergePublishStatusChanges(rows, nil)
+	visible := []publishStatusRow{}
+	hidden := 0
+	readRuns := mayReadRuns(u)
+	for _, row := range rows {
+		own := row.Actor != nil && u != nil && row.Actor.ID == u.ID
+		if !readRuns && !own {
+			hidden += max(row.weight, 1)
+			continue
 		}
-		return rows[i].CreatedAt.After(rows[j].CreatedAt)
-	})
+		if readRuns {
+			blanked := runFor(u, deploy.Run{Kind: row.Kind, Summary: row.Summary, Actor: row.Actor})
+			row.Summary = blanked.Summary
+			row.Actor = blanked.Actor
+		}
+		visible = append(visible, row)
+	}
+	if err := filterAccessibleEntryIDs(c, d, u, visible); err != nil {
+		return nil, 0, err
+	}
 	out := []publishStatusChange{}
-	for i, row := range rows {
+	for i, row := range visible {
 		if i == 50 {
 			break
 		}
 		out = append(out, row.publishStatusChange)
 	}
-	return out
+	return out, hidden, nil
+}
+
+func filterAccessibleEntryIDs(c fiber.Ctx, d Deps, u *auth.User, rows []publishStatusRow) error {
+	ids := []uuid.UUID{}
+	seen := map[uuid.UUID]bool{}
+	for _, row := range rows {
+		if row.EntryID == nil || seen[*row.EntryID] {
+			continue
+		}
+		seen[*row.EntryID] = true
+		ids = append(ids, *row.EntryID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	authors := map[uuid.UUID]*uuid.UUID{}
+	entries, err := d.Pool.Query(c.Context(), `SELECT id, author_id FROM entries WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return err
+	}
+	defer entries.Close()
+	for entries.Next() {
+		var id uuid.UUID
+		var author *uuid.UUID
+		if err := entries.Scan(&id, &author); err != nil {
+			return err
+		}
+		authors[id] = author
+	}
+	if err := entries.Err(); err != nil {
+		return err
+	}
+	for i := range rows {
+		if rows[i].EntryID == nil {
+			continue
+		}
+		author, exists := authors[*rows[i].EntryID]
+		if !exists || !auth.CanAccessEntry(u, author) {
+			rows[i].EntryID = nil
+		}
+	}
+	return nil
 }
