@@ -63,5 +63,5 @@ type HostEnvironment struct {
 
 // DefaultPublishingHosts are the host implementations the server can connect.
 func DefaultPublishingHosts() map[string]Host {
-	return map[string]Host{"cloudflare": NewCloudflareHost(nil)}
+	return map[string]Host{"cloudflare": NewCloudflareHost(nil), "netlify": NewNetlifyHost(nil)}
 }

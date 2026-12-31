@@ -1,0 +1,303 @@
+package deploy_test
+
+import (
+	"context"
+	"crypto/sha1"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"gocms/api/internal/deploy"
+)
+
+func TestNetlifyHostAvailable(t *testing.T) {
+	host, ok := deploy.DefaultPublishingHosts()["netlify"]
+	if !ok || host.Kind() != "netlify" {
+		t.Fatal("Netlify is not available as a publishing host")
+	}
+}
+
+const netlifyTestSite = "c687c18f-5689-4564-b909-48e7fd5dc409"
+
+type netlifyStandIn struct {
+	t          *testing.T
+	server     *httptest.Server
+	contract   map[string]any
+	files      map[string]string
+	blobs      map[string]string
+	uploads    int
+	posts      int
+	state      string
+	locked     bool
+	prevent    bool
+	status     int
+	reset      string
+	beforePost func()
+}
+
+func newNetlifyStandIn(t *testing.T) *netlifyStandIn {
+	t.Helper()
+	s := &netlifyStandIn{t: t, files: map[string]string{}, blobs: map[string]string{}}
+	raw, err := os.ReadFile("testdata/netlify-openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &s.contract); err != nil {
+		t.Fatal(err)
+	}
+	s.server = httptest.NewServer(http.HandlerFunc(s.serve))
+	t.Cleanup(s.server.Close)
+	return s
+}
+func (s *netlifyStandIn) host() *deploy.NetlifyHost {
+	target, err := url.Parse(s.server.URL)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	h := deploy.NewNetlifyHost(&http.Client{Transport: cloudflareRewrite{target: target, base: http.DefaultTransport}})
+	h.Wait = func(context.Context, time.Duration) error { return nil }
+	h.Now = func() time.Time { return time.Unix(1800000000, 0) }
+	return h
+}
+func (s *netlifyStandIn) resolve(schema map[string]any) map[string]any {
+	if ref, ok := schema["$ref"].(string); ok {
+		var value any = s.contract
+		for _, part := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
+			value = value.(map[string]any)[part]
+		}
+		return value.(map[string]any)
+	}
+	return schema
+}
+func (s *netlifyStandIn) value(value any, schema map[string]any) error {
+	schema = s.resolve(schema)
+	switch schema["type"] {
+	case "string":
+		if _, ok := value.(string); !ok {
+			return fmt.Errorf("expected string")
+		}
+	case "boolean":
+		if _, ok := value.(bool); !ok {
+			return fmt.Errorf("expected boolean")
+		}
+	case "object":
+		object, ok := value.(map[string]any)
+		if !ok {
+			return fmt.Errorf("expected object")
+		}
+		props, _ := schema["properties"].(map[string]any)
+		for key, v := range object {
+			field, ok := props[key].(map[string]any)
+			if !ok {
+				field, ok = schema["additionalProperties"].(map[string]any)
+			}
+			if !ok {
+				return fmt.Errorf("unknown field %s", key)
+			}
+			if err := s.value(v, field); err != nil {
+				return err
+			}
+		}
+		required, _ := schema["required"].([]any)
+		for _, key := range required {
+			if _, ok := object[key.(string)]; !ok {
+				return fmt.Errorf("missing field %s", key)
+			}
+		}
+	default:
+		return fmt.Errorf("unhandled contract type %v", schema["type"])
+	}
+	return nil
+}
+func (s *netlifyStandIn) check(r *http.Request, body []byte) error {
+	prefix := s.contract["basePath"].(string)
+	if !strings.HasPrefix(r.URL.Path, prefix+"/") {
+		return fmt.Errorf("wrong API prefix")
+	}
+	for path, item := range s.contract["paths"].(map[string]any) {
+		pattern := "^" + regexp.MustCompile(`\{[^}]+\}`).ReplaceAllString(regexp.QuoteMeta(path), "[^/]+") + "$"
+		// The file parameter is the rest of the path, including nested directories.
+		pattern = strings.ReplaceAll(pattern, `\[^/]+`, "[^/]+")
+		if strings.HasSuffix(path, "/{path}") {
+			pattern = "^/deploys/[^/]+/files/.+$"
+		}
+		if !regexp.MustCompile(pattern).MatchString(strings.TrimPrefix(r.URL.Path, prefix)) {
+			continue
+		}
+		item := item.(map[string]any)
+		op, ok := item[strings.ToLower(r.Method)].(map[string]any)
+		if !ok {
+			continue
+		}
+		params, _ := item["parameters"].([]any)
+		own, _ := op["parameters"].([]any)
+		params = append(append([]any{}, params...), own...)
+		query := map[string]bool{}
+		hasBody := false
+		for _, p := range params {
+			p := s.resolve(p.(map[string]any))
+			name, _ := p["name"].(string)
+			switch p["in"] {
+			case "query":
+				query[name] = true
+				if v := r.URL.Query().Get(name); v != "" && p["type"] == "integer" {
+					if _, err := strconv.Atoi(v); err != nil {
+						return err
+					}
+				}
+			case "body":
+				hasBody = true
+				schema := s.resolve(p["schema"].(map[string]any))
+				if schema["format"] == "binary" {
+					if r.Header.Get("Content-Type") != "application/octet-stream" {
+						return fmt.Errorf("wrong binary content type")
+					}
+				} else {
+					if r.Header.Get("Content-Type") != "application/json" {
+						return fmt.Errorf("wrong JSON content type")
+					}
+					var value any
+					if err := json.Unmarshal(body, &value); err != nil {
+						return err
+					}
+					if err := s.value(value, schema); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		for name := range r.URL.Query() {
+			if !query[name] {
+				return fmt.Errorf("unknown query %s", name)
+			}
+		}
+		if !hasBody && len(body) != 0 {
+			return fmt.Errorf("unexpected body")
+		}
+		return nil
+	}
+	return fmt.Errorf("undocumented method or path %s %s", r.Method, r.URL.Path)
+}
+func (s *netlifyStandIn) serve(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		s.t.Error(err)
+		return
+	}
+	if err := s.check(r, body); err != nil {
+		s.t.Errorf("stand-in refused request: %v", err)
+		w.WriteHeader(592)
+		return
+	}
+	if r.Header.Get("User-Agent") != "Sill" {
+		s.t.Error("missing neutral User-Agent")
+	}
+	if r.Header.Get("Authorization") != "Bearer fixture-key" {
+		raw, err := os.ReadFile("testdata/netlify-bad.body")
+		if err != nil {
+			s.t.Error(err)
+		}
+		w.WriteHeader(401)
+		_, _ = w.Write(raw)
+		return
+	}
+	if s.status != 0 {
+		w.Header().Set("X-RateLimit-Reset", s.reset)
+		w.WriteHeader(s.status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case r.URL.Path == "/api/v1/sites":
+		_, _ = fmt.Fprintf(w, `[{"id":%q,"name":"example","ssl_url":"https://example.netlify.app"}]`, netlifyTestSite)
+	case r.URL.Path == "/api/v1/sites/"+netlifyTestSite:
+		id := "deploy-1"
+		if s.locked {
+			id = "old-deploy"
+		}
+		_, _ = fmt.Fprintf(w, `{"id":%q,"name":"example","custom_domain":"example.org","prevent_non_git_prod_deploys":%t,"published_deploy":{"id":%q}}`, netlifyTestSite, s.prevent, id)
+	case r.Method == http.MethodPost:
+		s.posts++
+		if s.beforePost != nil {
+			s.beforePost()
+		}
+		var request struct {
+			Files map[string]string `json:"files"`
+			Async bool              `json:"async"`
+		}
+		if err := json.Unmarshal(body, &request); err != nil {
+			s.t.Error(err)
+		}
+		if !request.Async {
+			s.t.Error("deploy must be asynchronous")
+		}
+		s.files = request.Files
+		_, _ = fmt.Fprint(w, `{"id":"deploy-1","state":"preparing"}`)
+	case r.Method == http.MethodPut:
+		s.uploads++
+		path := strings.TrimPrefix(r.URL.Path, "/api/v1/deploys/deploy-1/files/")
+		digest := fmt.Sprintf("%x", sha1.Sum(body))
+		if s.files["/"+path] != digest {
+			s.t.Errorf("file %s digest differs from manifest", path)
+		}
+		s.blobs[digest] = string(body)
+		_, _ = fmt.Fprint(w, `{}`)
+	default:
+		required := []string{}
+		seen := map[string]bool{}
+		for _, digest := range s.files {
+			if _, ok := s.blobs[digest]; !ok && !seen[digest] {
+				required = append(required, digest)
+				seen[digest] = true
+			}
+		}
+		state := "ready"
+		if len(required) > 0 {
+			state = "prepared"
+		}
+		if s.state != "" {
+			state = s.state
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{"id": "deploy-1", "state": state, "required": required}); err != nil {
+			s.t.Error(err)
+		}
+	}
+}
+
+func TestNetlifyHostConnection(t *testing.T) {
+	s := newNetlifyStandIn(t)
+	h := s.host()
+	c := deploy.HostCredentials{Token: "fixture-key", ProjectID: netlifyTestSite, Project: "name-is-not-an-id"}
+	p, err := h.Project(t.Context(), c)
+	if err != nil || p.Name != "example" || p.Address != "https://example.org" {
+		t.Fatalf("Project = %+v, %v", p, err)
+	}
+	projects, err := h.Projects(t.Context(), c)
+	if err != nil || len(projects) != 1 || projects[0].ID != netlifyTestSite {
+		t.Fatalf("Projects = %+v, %v", projects, err)
+	}
+	if err := h.TestPublish(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	s.prevent = true
+	if err := h.TestPublish(t.Context(), c); err == nil || err.Error() != "The Netlify site prevents production deploys through the API." {
+		t.Fatalf("restricted site = %v", err)
+	}
+	c.Token = "refused"
+	if _, err := h.Project(t.Context(), c); !errors.Is(err, deploy.ErrHostKeyRefused) {
+		t.Fatalf("refused key = %v", err)
+	}
+	if s.posts != 0 {
+		t.Fatal("connection test created a deploy")
+	}
+}

@@ -11,6 +11,13 @@ import (
 // never proved complete. The server log gets the failure cause; raw build
 // output is discarded.
 const (
+	ReasonNetlifyKeyRefused    = "Netlify refused the API key."
+	ReasonNetlifySiteMissing   = "The Netlify site does not exist."
+	ReasonNetlifyLocked        = "Publishing is locked at Netlify; the ready deploy is not the published deploy."
+	ReasonNetlifyGitOnly       = "The Netlify site prevents production deploys through the API."
+	ReasonNetlifyRateLimited   = "Netlify allows no more deploys for now; Sill will try again later."
+	ReasonNetlifyTimedOut      = "The Netlify upload timed out."
+	ReasonNetlifyFailed        = "The Netlify upload failed."
 	ReasonBuildFailed          = "The site build failed."
 	ReasonBuildTimedOut        = "The site build took longer than the build timeout."
 	ReasonHookFailed           = "The deploy hook failed."
