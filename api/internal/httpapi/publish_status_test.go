@@ -222,3 +222,32 @@ func TestPublishStatusHeldCountsTheSkippedUploadsSinceTheLastUpload(t *testing.T
 		t.Fatalf("first actor = %+v, want %s", got.Changes[0].Actor, actor)
 	}
 }
+
+func TestPublishStatusLinksAPublishedEntryByID(t *testing.T) {
+	app, _ := staticStatusApp(t)
+	status, body := request(t, app, http.MethodPost, "/api/v1/admin/entries", adminToken, `{"type":"post","slug":"linked","lang":"en","title":"Linked"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("create entry = %d %s, want 201", status, body)
+	}
+	var created struct {
+		Data struct {
+			ID uuid.UUID `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatalf("decode created entry: %v", err)
+	}
+	status, body = request(t, app, http.MethodPost, "/api/v1/admin/entries/"+created.Data.ID.String()+"/status", adminToken, `{"status":"published"}`)
+	if status != http.StatusOK {
+		t.Fatalf("publish entry = %d %s, want 200", status, body)
+	}
+
+	status, body = request(t, app, http.MethodGet, "/api/v1/admin/publish-status", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body %s, want 200", status, body)
+	}
+	got := decodePublishStatus(t, body)
+	if len(got.Changes) == 0 || got.Changes[0].EntryID == nil || *got.Changes[0].EntryID != created.Data.ID {
+		t.Fatalf("changes = %+v, want the published entry's id first", got.Changes)
+	}
+}

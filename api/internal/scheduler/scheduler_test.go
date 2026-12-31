@@ -555,12 +555,15 @@ func TestScheduledPublishNamesTheEntryWithoutAnActor(t *testing.T) {
 	if err := scheduler.NewWorker(pool, &testdb.Notifier{}).Work(ctx, &river.Job[scheduler.PublishDueArgs]{}); err != nil {
 		t.Fatalf("scheduler: %v", err)
 	}
-	var actor *uuid.UUID
+	var actor, entryID *uuid.UUID
 	var summary string
-	if err := pool.QueryRow(ctx, `SELECT actor_id, summary FROM pending_publish_changes`).Scan(&actor, &summary); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT actor_id, summary, entry_id FROM pending_publish_changes`).Scan(&actor, &summary, &entryID); err != nil {
 		t.Fatalf("read pending change: %v", err)
 	}
 	if actor != nil || summary != "Published 'Named Post'" {
 		t.Fatalf("pending change = actor %v, summary %q; want no actor and the entry named", actor, summary)
+	}
+	if entryID == nil {
+		t.Fatal("the scheduled publish did not keep its entry id")
 	}
 }

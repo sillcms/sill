@@ -1285,7 +1285,11 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 // publishChange names the entry and what happened to it, for the deploy
 // history.
 func publishChange(before, after Entry, deleted bool, editor *auth.User) deploy.Change {
-	c := deploy.Change{Kind: deploy.KindPublish}
+	entryID := after.ID
+	if deleted {
+		entryID = before.ID
+	}
+	c := deploy.Change{Kind: deploy.KindPublish, EntryID: &entryID}
 	if editor != nil {
 		c.ActorID = &editor.ID
 	}

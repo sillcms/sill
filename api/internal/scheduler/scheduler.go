@@ -138,6 +138,9 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 		if len(tags) > 0 {
 			// No actor: the schedule, not a user, published these.
 			change := deploy.Change{Kind: deploy.KindPublish, Summary: fmt.Sprintf("Published '%s'", published[0].Title)}
+			if len(published) == 1 {
+				change.EntryID = &published[0].ID
+			}
 			if len(published) > 1 {
 				change.Summary = fmt.Sprintf("Published %d scheduled entries", len(published))
 			}
